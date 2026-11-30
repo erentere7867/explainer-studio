@@ -89,7 +89,21 @@ export function checkNumbers(plan) {
     const where = [['narration', numbersIn(say(beat.say), { spoken: true })]];
     (beat.show || []).forEach((b, si) => {
       const blocks = b.type === 'figure' ? b.items : [b];
-      for (const x of blocks) where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s))]);
+      for (const x of blocks) {
+        // The options of a twin problem are wrong on purpose (distractors): they need no trace, provided the
+        // computed twin answer is one of them.
+        if (x.type === 'options' && ['your_turn', 'drill'].includes(board.role)) {
+          const nums = x.items.flatMap((s) => numbersIn(s));
+          const twin = values.filter((v) => /^twin_?answer/i.test(v.name));
+          if (twin.length && !nums.some((t) => twin.some((v) => matchNumber(t, [v]).ok && !matchNumber(t, []).ok))) {
+            errors.push({ path: `boards[${bi}].beats[${ki}] show[${si}] (options)`, message: 'none of the twin options is the computed twin answer',
+              fix: `include the twin answer (${twin.map((v) => `${v.name} = ${+v.value.toPrecision(7)}`).join(', ')}) at the precision of the options` });
+          }
+          checked += nums.length;
+          continue;
+        }
+        where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s))]);
+      }
     });
     for (const [what, nums] of where) {
       for (const t of new Set(nums)) {

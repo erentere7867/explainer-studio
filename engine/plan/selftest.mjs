@@ -79,6 +79,17 @@ test('number check: catches typed numbers, accepts derived ones', () => {
   plan.derived = [{ name: 'parts', expr: '1 + nonsense' }];
   assert.match(checkNumbers(plan).errors[0].message, /unknown name/);
 });
+test('twin problem: its own answer cue and distractor options are allowed', () => {
+  const plan = withFacts();
+  plan.facts.twin_answer = { value: 9.87, unit: 'L' };
+  const turn = plan.boards.find((b) => b.role === 'your_turn');
+  turn.beats[0].show.push({ type: 'options', id: 'tw', items: ['4.93 L', '9.87 L', '14.81 L'] });
+  turn.beats[1].cues = [{ do: 'answer', target: 'tw.B' }];
+  const r = validatePlan(plan);
+  assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
+  turn.beats[0].show.at(-1).items = ['4.93 L', '9.12 L', '14.81 L'];
+  assert.match(checkNumbers(plan).errors[0].message, /none of the twin options is the computed twin answer/);
+});
 test('number reading: separators, spoken thousands, formulas and exponents', () => {
   assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626']);
   assert.deepEqual(numbersIn('101 thousand 325 pascals', { spoken: true }), ['101325']);

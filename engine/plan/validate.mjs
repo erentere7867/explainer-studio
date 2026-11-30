@@ -193,7 +193,8 @@ export function validatePlan(plan) {
         if (t.kind === 'broken') return;
         if (['answer', 'pick', 'strike'].includes(cue.do)) {
           if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
-          if (cue.do === 'answer') answerCue = { board: board.role, letter: part };
+          // Only the answer board decides the question's answer; a twin problem has options of its own.
+          if (cue.do === 'answer' && board.role === 'answer') answerCue = { board: board.role, letter: part };
         } else if (cue.do === 'reveal') {
           if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
           if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`); return; }
