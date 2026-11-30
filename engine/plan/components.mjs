@@ -415,15 +415,21 @@ export const COMPONENTS = {
   },
 };
 
-// A small, safe expression evaluator for graph curves: numbers, x, + - * / ^, parentheses, pi, e and common functions.
+// A small, safe expression evaluator (no eval): numbers, variables, + - * / ^, parentheses, pi, e and common
+// functions. Graph curves use the variable x; lesson plans use it for derived numbers over computed facts.
 const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, ln: Math.log, log: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
 const compiled = new Map();
-export function evalExpr(src, x) {
+/** Evaluates expr with x (a number) or a scope object of named values. */
+export function evalExpr(src, scope) {
   if (!compiled.has(src)) compiled.set(src, parseExpr(src));
-  return compiled.get(src)(x);
+  return compiled.get(src)(typeof scope === 'number' ? { x: scope } : scope);
+}
+/** Names an expression uses (other than functions and constants). */
+export function exprNames(src) {
+  return [...new Set((src.match(/[a-z_][a-z0-9_]*/gi) || []).filter((t) => !FN[t] && t !== 'pi' && t !== 'e'))];
 }
 export function parseExpr(src) {
-  const toks = src.match(/\d+\.?\d*(?:e[+-]?\d+)?|[a-z]+|[-+*/^()]/gi);
+  const toks = src.match(/\d+\.?\d*(?:e[+-]?\d+)?|[a-z_][a-z0-9_]*|[-+*/^()]/gi);
   if (!toks || toks.join('') !== src.replace(/\s+/g, '')) throw new Error(`cannot read expression "${src}"`);
   let i = 0;
   const peek = () => toks[i], next = () => toks[i++];
@@ -431,26 +437,26 @@ export function parseExpr(src) {
     const t = next();
     if (t === undefined) throw new Error(`expression "${src}" ends early`);
     if (t === '(') { const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return e; }
-    if (t === '-') { const e = power(); return (x) => -e(x); }
+    if (t === '-') { const e = power(); return (s) => -e(s); }
     if (/^\d/.test(t)) { const v = Number(t); return () => v; }
-    if (t === 'x') return (x) => x;
     if (t === 'pi') return () => Math.PI;
     if (t === 'e') return () => Math.E;
-    if (FN[t]) { if (next() !== '(') throw new Error(`${t} needs ( in "${src}"`); const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return (x) => FN[t](e(x)); }
-    throw new Error(`unknown "${t}" in "${src}" (use x, numbers, + - * / ^, pi, e, ${Object.keys(FN).join(', ')})`);
+    if (FN[t]) { if (next() !== '(') throw new Error(`${t} needs ( in "${src}"`); const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return (s) => FN[t](e(s)); }
+    if (/^[a-z_]/i.test(t)) return (s) => { if (!(t in s)) throw new Error(`unknown name "${t}" in "${src}"`); return s[t]; };
+    throw new Error(`unexpected "${t}" in "${src}"`);
   };
-  const power = () => { const b = primary(); if (peek() === '^') { next(); const ex = power(); return (x) => b(x) ** ex(x); } return b; };
+  const power = () => { const b = primary(); if (peek() === '^') { next(); const ex = power(); return (s) => b(s) ** ex(s); } return b; };
   const product = () => {
     let a = power();
-    while (peek() === '*' || peek() === '/' || (peek() && /^[\d(a-z]/i.test(peek()))) {
+    while (peek() === '*' || peek() === '/' || (peek() && /^[\d(a-z_]/i.test(peek()))) {
       const op = /^[*/]$/.test(peek()) ? next() : '*', b = power(), l = a;
-      a = op === '*' ? (x) => l(x) * b(x) : (x) => l(x) / b(x);
+      a = op === '*' ? (s) => l(s) * b(s) : (s) => l(s) / b(s);
     }
     return a;
   };
   const sum = () => {
     let a = product();
-    while (peek() === '+' || peek() === '-') { const op = next(), b = product(), l = a; a = op === '+' ? (x) => l(x) + b(x) : (x) => l(x) - b(x); }
+    while (peek() === '+' || peek() === '-') { const op = next(), b = product(), l = a; a = op === '+' ? (s) => l(s) + b(s) : (s) => l(s) - b(s); }
     return a;
   };
   const e = sum();

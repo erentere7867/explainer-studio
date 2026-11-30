@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
+import { checkNumbers, numbersIn } from './numbers.mjs';
 import { validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
@@ -49,6 +50,41 @@ refuses('unknown field', (p) => { p.boards[0].beats[0].show[1].letters = 'ABCDE'
 refuses('component without its required parameter', (p) => { delete p.boards[8].beats[0].show[1].n; }, /missing the required field "n"/);
 refuses('cue at another board', (p) => { p.boards[3].beats[0].cues[0].target = 'cyl.heat'; }, /no block, component .* "cyl" on this board/);
 
+// The gold lesson with the facts its solver computes (engine/ai/fixtures/q01-2026-solver.py).
+const withFacts = () => {
+  const plan = structuredClone(ref);
+  plan.facts = JSON.parse(readFileSync(new URL('../ai/fixtures/q01-2026-facts.json', import.meta.url), 'utf8')).facts;
+  plan.source = { text: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kJ K^-1, resulting in an observed temperature increase of 18 °C. The identical reaction is then performed in an expandable container under constant pressure of 1 atm, releasing 72.16 kJ of heat to the surroundings. Calculate the volume expansion in the cylinder.',
+    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
+  return plan;
+};
+test('number check: every number of the gold lesson traces to a fact or the question', () => {
+  const r = checkNumbers(withFacts());
+  assert.equal(r.errors.length, 0, JSON.stringify(r.errors, null, 1));
+  assert.ok(r.checked > 100);
+  assert.equal(validatePlan(withFacts()).ok, true);
+});
+test('number check: catches typed numbers, accepts derived ones', () => {
+  const plan = withFacts();
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // digits swapped on the board
+  plan.boards[8].beats[2].say = plan.boards[8].beats[2].say.replace('19.74', '19.47'); // and in the narration
+  const r = checkNumbers(plan);
+  assert.deepEqual(r.errors.map((e) => e.message), ['74.61 is not a computed value', '19.47 is not a computed value']);
+  assert.match(r.errors[0].fix, /nearest known value is q_bomb = 74.16/);
+  plan.boards[4].beats[4].show[0].tex = 'q = 3.591';
+  plan.boards[8].beats[2].say = plan.boards[8].beats[2].say.replace('19.47', '19.74');
+  assert.equal(checkNumbers(plan).errors.length, 1);
+  plan.derived = [{ name: 'parts', expr: '1 + 2.591' }];
+  assert.equal(checkNumbers(plan).errors.length, 0);
+  plan.derived = [{ name: 'parts', expr: '1 + nonsense' }];
+  assert.match(checkNumbers(plan).errors[0].message, /unknown name/);
+});
+test('number reading: separators, spoken thousands, formulas and exponents', () => {
+  assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626']);
+  assert.deepEqual(numbersIn('101 thousand 325 pascals', { spoken: true }), ['101325']);
+  assert.deepEqual(numbersIn('$\\ce{C4H10}$ and CO2 from 2.5 g'), ['2.5']);
+});
+
 test('every component draws its example, with unique part names', () => {
   for (const [name, c] of Object.entries(COMPONENTS)) {
     const r = c.render(c.example);
@@ -64,5 +100,7 @@ test('expression evaluator', () => {
   assert.equal(evalExpr('2(x+1)', 1), 4);
   assert.ok(Math.abs(evalExpr('sin(pi/2) + exp(0)', 0) - 2) < 1e-12);
   assert.throws(() => evalExpr('process.exit()', 0));
+  assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
+  assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
 });
 console.log(`${n} passed`);

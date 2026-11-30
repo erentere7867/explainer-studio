@@ -2,7 +2,8 @@
 // how to fix it. Errors block the build; warnings are reported (and sent back to the model) but do not block.
 import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
-import { COMPONENTS, parseExpr, partNames } from './components.mjs';
+import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
+import { checkNumbers } from './numbers.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, STYLES, blockFieldSchema, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -134,8 +135,21 @@ export function validatePlan(plan) {
             try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
             if (type === 'graph') for (const c of fields.curves || []) {
               if (!c.expr && !c.data) err(p, `curve "${c.id}" needs expr or data`);
-              if (c.expr) { try { parseExpr(c.expr); } catch (e) { err(p, e.message); } }
+              if (c.expr) {
+                try { parseExpr(c.expr); } catch (e) { err(p, e.message); }
+                const other = exprNames(c.expr).filter((n) => n !== 'x');
+                if (other.length) err(p, `curve "${c.id}" uses ${other.join(', ')}; a curve is a function of x only`, 'write the numbers into the expression');
+              }
             }
+            if (type === 'number_line') {
+              const ticks = (fields.max - fields.min) / fields.step;
+              if (!(fields.max > fields.min)) err(p, 'max must be greater than min');
+              else if (ticks > 40) err(p, `${Math.round(ticks)} ticks are too many to read`, `use a step of at least ${+((fields.max - fields.min) / 40).toPrecision(2)} (or narrow min–max)`);
+              const outside = [...(fields.points || []).map((x) => x.value), ...(fields.intervals || []).flatMap((x) => [x.from, x.to]), ...(fields.hops || []).flatMap((x) => [x.from, x.to])]
+                .filter((v) => v < fields.min || v > fields.max);
+              if (outside.length) err(p, `values outside min–max: ${outside.join(', ')}`, 'widen min–max so every marked value is on the line');
+            }
+            if (type === 'graph' && (!(fields.x[1] > fields.x[0]) || !(fields.y[1] > fields.y[0]))) err(p, 'x and y ranges must be [low, high]');
             if (type === 'energy_flow' && new Set(fields.flows.map((f) => f.side)).size < fields.flows.length) err(p, 'two flows on the same side', 'one flow per side (left, right)');
             if (id) addId(p, id, { kind: 'component', type, parts });
             for (const c of componentColors(fields)) checkColor(p, c);
@@ -227,11 +241,18 @@ export function validatePlan(plan) {
     if (!answerCue) err('answer', `the answer is option ${plan.answer.option} but no "answer" cue picks it`, 'on the answer board, add { "do": "answer", "target": "<options id>.' + plan.answer.option + '" }');
     else if (answerCue.letter !== plan.answer.option) err('answer', `the answer cue picks ${answerCue.letter} but answer.option is ${plan.answer.option}`);
   }
+  // Every number must trace back to the question or to the solver's computation.
+  let numbers = null;
+  if (plan.facts) {
+    numbers = checkNumbers(plan);
+    for (const e of numbers.errors.slice(0, 20)) err(e.path, e.message, e.fix);
+    if (numbers.errors.length > 20) err('boards', `${numbers.errors.length - 20} more numbers are not computed values`);
+  } else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
   const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60;
   if (minutes < style.minutes[0] * 0.85 || minutes > style.minutes[1] * 1.15) {
     warn('boards', `about ${minutes.toFixed(1)} min; the ${style.name} style aims for ${style.minutes[0]}–${style.minutes[1]} min`);
   }
-  return { ok: errors.length === 0, errors, warnings, held, stats: { boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount } };
+  return { ok: errors.length === 0, errors, warnings, held, stats: { boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: numbers?.checked ?? 0 } };
 }
 
 /** The report a model gets back when its plan is refused. */

@@ -117,6 +117,12 @@ export const planSchema = obj({
   colors: { type: 'object', minProperties: 1, propertyNames: { enum: QUANTITY_COLORS }, additionalProperties: str },
   key_sentence: str,
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
+  // Provenance, filled in by the harness (not the model): the question as given, and the values the solver's code
+  // computed. With facts present, every number in the lesson must trace back to them (numbers.mjs).
+  source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
+  facts: { type: 'object', additionalProperties: obj({ value: { type: 'number' }, unit: { type: 'string' }, means: { type: 'string' } }, ['value']) },
+  // Numbers the lesson needs beyond the facts, as expressions over facts ("1 + ratio"), so they are computed too.
+  derived: { type: 'array', items: obj({ name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, expr: str, unit: { type: 'string' }, means: { type: 'string' } }, ['name', 'expr']) },
   boards: { type: 'array', minItems: 1, items: obj({
     role: { enum: Object.keys(ROLES) }, title: str, layout: { enum: ['wide', 'split', 'half', 'model'] },
     beats: { type: 'array', minItems: 1, items: obj({

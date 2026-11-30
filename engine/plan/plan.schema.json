@@ -66,6 +66,76 @@
    ],
    "additionalProperties": false
   },
+  "source": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "constants": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "facts": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": "number"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "means": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "value"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "derived": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+     },
+     "expr": {
+      "type": "string",
+      "minLength": 1
+     },
+     "unit": {
+      "type": "string"
+     },
+     "means": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "expr"
+    ],
+    "additionalProperties": false
+   }
+  },
   "boards": {
    "type": "array",
    "minItems": 1,

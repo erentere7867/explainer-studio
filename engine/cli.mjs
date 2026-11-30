@@ -9,10 +9,13 @@
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
 //   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
 //   validate check the JSON lesson plans (qNN.json) without generating anything
+//   generate write lesson plans with a model, one question at a time (engine/ai/pipeline.mjs):
+//            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--teaching teach] [--render] [--dry]
+//            questions come from the file named by lesson.mjs `questions` (or --questions)
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
@@ -44,8 +47,8 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join', 'validate'].includes(cmd) || !lessonArg) {
-  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
+if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate'].includes(cmd) || !lessonArg) {
+  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
 }
@@ -57,7 +60,7 @@ if (overrides.name && !VOICES[overrides.name]) console.warn(`note: ${overrides.n
 lesson.voice = { ...lesson.voice, ...overrides };
 const name = basename(lessonDir) + (overrides.name ? `-${overrides.name.toLowerCase()}` : '');
 const only = flag('only')?.split(',');
-const all = [...new Set(readdirSync(lessonDir).filter((f) => /\.(mjs|json)$/.test(f) && f !== 'lesson.mjs').sort()
+const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'questions.json'].includes(f)).sort()
   .map((f) => f.replace(/\.(mjs|json)$/, '')))];
 const ids = only ? all.filter((p) => only.includes(p)) : all;
 const outOf = (id) => join(ROOT, 'out', name, id);
@@ -76,7 +79,32 @@ async function pool(items, jobs, fn) {
   }));
 }
 
-if (cmd === 'validate') {
+if (cmd === 'generate') {
+  const { generate } = await import('./ai/pipeline.mjs');
+  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
+  const llm = flag('llm');
+  if (!llm) { console.error('generate needs --llm provider:model, e.g. --llm gemini:gemini-4-hydrogen'); process.exit(2); }
+  const todo = set.questions.filter((q) => !only || only.includes(q.id));
+  // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
+  for (const q of todo) {
+    const outDir = outOf(q.id);
+    try {
+      const r = await generate({ q, constants: set.constants, llm, solverLlm: flag('solver-llm', llm), style: flag('teaching', 'teach'),
+        maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+      if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
+      const t = r.summary.totals;
+      console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +
+        `${t.input} in / ${t.output} out / ${t.thinking} thinking tokens, ${(t.ms / 1000).toFixed(0)} s`);
+      console.log(formatReport(r.report));
+      writeFileSync(join(lessonDir, `${q.id}${r.report.ok ? '' : '.rejected'}.json`), JSON.stringify(r.plan, null, 1) + '\n');
+      if (r.report.ok && argv.includes('--render')) {
+        execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), 'check', lessonDir, '--only', q.id], { stdio: 'inherit' });
+        execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), 'render', lessonDir, '--only', q.id], { stdio: 'inherit' });
+      }
+    } catch (e) { console.error(`${q.id}: ${e.message}`); }
+  }
+  process.exit(0);
+} else if (cmd === 'validate') {
   let bad = 0;
   for (const id of ids.filter((i) => existsSync(join(lessonDir, `${i}.json`)))) {
     const r = validatePlan(JSON.parse(readFileSync(join(lessonDir, `${id}.json`), 'utf8')));
