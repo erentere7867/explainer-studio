@@ -35,6 +35,30 @@ export function verifyAnswer(q, ans) {
   return { option, value: ans.value };
 }
 
+const ELEMENT_NAMES = Object.fromEntries(('H hydrogen,He helium,Li lithium,Be beryllium,B boron,C carbon,N nitrogen,O oxygen,' +
+  'F fluorine,Ne neon,Na sodium,Mg magnesium,Al aluminium,Si silicon,P phosphorus,S sulfur,Cl chlorine,Ar argon,K potassium,' +
+  'Ca calcium,Sc scandium,Ti titanium,V vanadium,Cr chromium,Mn manganese,Fe iron,Co cobalt,Ni nickel,Cu copper,Zn zinc,' +
+  'Ga gallium,Ge germanium,As arsenic,Se selenium,Br bromine,Kr krypton,Rb rubidium,Sr strontium,Y yttrium,Zr zirconium,' +
+  'Nb niobium,Mo molybdenum,Tc technetium,Ru ruthenium,Rh rhodium,Pd palladium,Ag silver,Cd cadmium,In indium,Sn tin,' +
+  'Sb antimony,Te tellurium,I iodine,Xe xenon,Cs caesium,Ba barium,La lanthanum,Ce cerium,Nd neodymium,Eu europium,' +
+  'Gd gadolinium,W tungsten,Pt platinum,Au gold,Hg mercury,Tl thallium,Pb lead,Bi bismuth,Po polonium,Rn radon,Ra radium,' +
+  'Th thorium,U uranium,Pu plutonium').split(',').map((x) => x.split(' ')));
+
+/** Safe narration fixes the harness always applies: isotope symbols are spoken as words ("Rb-85" -> "rubidium 85"). */
+export function speakSymbols(plan) {
+  const fixes = [];
+  for (const b of plan.boards || []) for (const beat of b.beats || []) {
+    // Only outside [[shown|spoken]] pairs, which are already spelled out.
+    beat.say = beat.say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
+      : part.replace(/\b([A-Z][a-z]?)-(\d{1,3})\b/g, (m, el, n) => {
+        if (!ELEMENT_NAMES[el]) return m;
+        fixes.push(m);
+        return `[[${m}|${ELEMENT_NAMES[el]} ${n}]]`;
+      }))).join('');
+  }
+  return fixes;
+}
+
 /** Harmless problems the harness fixes itself once the model has had its chances. Returns the list of changes. */
 export function autofix(plan) {
   const fixes = [];
@@ -128,6 +152,8 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     const text = await call('planner', llm, system, pm, { maxTokens: 65536 });
     try {
       plan = parseJsonAnswer(text);
+      const spoken = speakSymbols(plan);
+      if (spoken.length) log(`${q.id}: spoke ${spoken.length} isotope symbol(s) as words`);
       plan.style = style; // the type the student chose, whatever the model wrote
       plan.options = options;
       plan.source = { text: q.text, options: q.options || [], constants: constants || '' };

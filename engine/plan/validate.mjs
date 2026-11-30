@@ -217,6 +217,8 @@ export function validatePlan(plan) {
       if (sym) err(kpath, `narration contains "${sym[0]}" outside [[shown|spoken]]; the voice reads text literally`, `write it as [[shown|how it is said]], e.g. [[ΔH|delta H]], or spell it out ("18 degrees Celsius")`);
       const mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
       if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
+      const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
+      if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
       if (/^\s*(say|read|speak)\b[^:]{0,40}:/i.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
       if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
       const n = countWords(spokenText(beat.say));

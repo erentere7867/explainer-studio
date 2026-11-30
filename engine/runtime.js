@@ -139,6 +139,7 @@ const bar = $('bar');
 // Automatic layout, once the fonts are in: a block wider than its column (a long equation, a wide table) shrinks
 // until it fits, down to 70% (60% for display maths); a column taller than the board shrinks as a whole, down to 80%. The renderer and the
 // browser preview run the same code on the same fonts, so the result is the same. check reports what still overflows.
+// Sparse boards grow instead (see below).
 function fit() {
   const wide = (b) => Math.max(b.scrollWidth, ...[...b.querySelectorAll('.katex-display, .opts, .tbl')].map((c) => c.scrollWidth)) > b.clientWidth + 2;
   for (const b of document.querySelectorAll('.blk')) {
@@ -148,6 +149,21 @@ function fit() {
   for (const c of document.querySelectorAll('.scene .col')) {
     const base = parseFloat(getComputedStyle(c).fontSize);
     for (let s = 0.95; s >= 0.8 - 1e-9 && c.scrollHeight > c.clientHeight + 2; s -= 0.05) c.style.fontSize = `${(base * s).toFixed(1)}px`;
+    // A sparse board (two or three short items, common in the shorter explanation types) grows, up to 30%, while
+    // its column stays within 70% of the board's height and nothing gets too wide.
+    if (c.style.fontSize) continue;
+    // scrollHeight never drops below the column's own height, so measure where its content actually ends.
+    const used = () => (c.lastElementChild ? c.lastElementChild.getBoundingClientRect().bottom - c.getBoundingClientRect().top : 0);
+    // ...and an answer option that breaks onto two lines ("86.6523 / amu") is not allowed either.
+    const wraps = () => [...c.querySelectorAll('.opt > span:last-child')].some((e) => e.offsetHeight > parseFloat(getComputedStyle(e).lineHeight) * 1.5);
+    const fits = () => used() <= c.clientHeight * 0.7 && ![...c.querySelectorAll('.blk')].some(wide) && !wraps();
+    let s = 1;
+    while (s < 1.3 - 1e-9) {
+      c.style.fontSize = `${(base * (s + 0.05)).toFixed(1)}px`;
+      if (!fits()) break;
+      s += 0.05;
+    }
+    c.style.fontSize = s > 1 ? `${(base * s).toFixed(1)}px` : '';
   }
 }
 

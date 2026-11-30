@@ -109,7 +109,8 @@ const FORMAT = `
 OUTPUT: one JSON object, the lesson plan:
 { "version": 1, "style": "<style>", "label": "Question N", "topic": "<short topic>",
   "colors": { "<colour>": "<what it stands for>", ... },
-  "key_sentence": "<the one-line big idea, said word for word at the big idea and in the recap>",
+  "key_sentence": "<the one-line big idea>",   (copy it into "say" character for character, same words and punctuation,
+                   as often as the type asks: a paraphrase does not count)
   "answer": { "option": "<letter>", "text": "<answer in words and units>" },
   "derived": [ { "name": "...", "expr": "...", "unit": "...", "means": "..." } ],   (optional)
   "boards": [ { "role": "...", "title": "...", "layout": "wide|split", "beats": [ ... ] } ] }
@@ -117,7 +118,8 @@ OUTPUT: one JSON object, the lesson plan:
 A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues": [cues], "pause": <seconds, optional> }
 - "say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such
   as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another).
-  Never start with stage directions like "Say warmly:".
+  Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing
+  and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].
 - Blocks appear when their beat starts (or at "at": a phrase copied exactly from this beat's "say").
 - "side": "right" puts a block in the right column (the board becomes split: text left, picture right).
 - Cues fire when their "at" phrase is spoken; "at" must be copied exactly from this beat's "say".

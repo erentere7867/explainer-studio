@@ -30,6 +30,7 @@ export async function browser() {
 
 export async function openPart(b, server, dir) {
   const page = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+  page.setDefaultTimeout(180e3); // parallel renders share the CPU; the 30 s default timed out a screenshot
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -39,10 +40,15 @@ export async function openPart(b, server, dir) {
   return page;
 }
 
-export async function renderPart(b, server, dir, { log = console.log } = {}) {
+/** boards: [first, last] (1-based) renders only those boards, to video-boards-<first>-<last>.mp4 (previews, samples). */
+export async function renderPart(b, server, dir, { log = console.log, boards } = {}) {
   const page = await openPart(b, server, dir);
-  const frames = await page.evaluate((fps) => window.keyFrames(fps), FPS);
-  const dur = await page.evaluate(() => window.TL.dur);
+  const tl = await page.evaluate(() => window.TL);
+  const [t0, t1] = boards ? [tl.scenes[boards[0] - 1].t0, tl.scenes[Math.min(boards[1], tl.scenes.length) - 1].t1] : [0, tl.dur];
+  const [f0, f1] = [Math.ceil(t0 * FPS), Math.floor(t1 * FPS)];
+  const frames = [...new Set([f0, ...(await page.evaluate((fps) => window.keyFrames(fps), FPS)).filter((f) => f >= f0 && f <= f1)])].sort((x, y) => x - y);
+  const dur = t1 - t0;
+  const out = boards ? `video-boards-${boards[0]}-${boards[1]}.mp4` : 'video.mp4';
   const fdir = join(dir, 'frames');
   rmSync(fdir, { recursive: true, force: true });
   mkdirSync(fdir);
@@ -52,7 +58,7 @@ export async function renderPart(b, server, dir, { log = console.log } = {}) {
     await page.evaluate((t) => window.seek(t), f / FPS);
     const name = `${String(f).padStart(6, '0')}.jpg`;
     await page.screenshot({ path: join(fdir, name), type: 'jpeg', quality: 93 });
-    const next = frames[i + 1] ?? Math.round(dur * FPS) + 1;
+    const next = frames[i + 1] ?? f1 + 1;
     list += `file 'frames/${name}'\nduration ${((next - f) / FPS).toFixed(4)}\n`;
     if (i % 500 === 0) log(`${relative(ROOT, dir)}: frame ${i}/${frames.length}`);
   }
@@ -61,11 +67,11 @@ export async function renderPart(b, server, dir, { log = console.log } = {}) {
   await page.close();
   log(`${relative(ROOT, dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
-    '-i', join(dir, 'audio.wav'), '-map', '0:v', '-map', '1:a', '-vf', `fps=${FPS},format=yuv420p`,
+    '-ss', String(t0), '-i', join(dir, 'audio.wav'), '-map', '0:v', '-map', '1:a', '-vf', `fps=${FPS},format=yuv420p`,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000',
-    '-t', String(dur), '-movflags', '+faststart', join(dir, 'video.mp4')]);
+    '-t', String(dur), '-movflags', '+faststart', join(dir, out)]);
   rmSync(fdir, { recursive: true, force: true });
-  return join(dir, 'video.mp4');
+  return join(dir, out);
 }
 
 /** Screenshot of every scene's finished board, for checking layout without rendering the video. */

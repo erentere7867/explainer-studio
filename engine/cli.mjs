@@ -7,7 +7,7 @@
 //   voices   list the prebuilt voices; with --sample, record each one to out/voices/<Voice>.wav to compare them
 //   build    narration + pages (cheap to repeat: narration is cached)
 //   check    build, then a picture of every finished board in out/<lesson>/<part>/check/ and a list of overflows
-//   render   build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
+//   render   [--boards 3 | 2-4] only those boards (a preview clip); otherwise build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
 //   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
 //   validate check the JSON lesson plans (qNN.json) without generating anything
@@ -145,14 +145,16 @@ if (cmd === 'generate') {
     const server = await serve();
     const b = await browser();
     const problems = [];
+    // --boards 3 or --boards 2-4: render only those boards (a preview clip, no joined lesson video).
+    const range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
     await pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
       if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)));
-      else await renderPart(b, server, outOf(id));
+      else await renderPart(b, server, outOf(id), { boards });
     });
     await b.close();
     server.close();
     if (cmd === 'check') console.log(problems.length ? problems.join('\n') : 'check: every board fits');
-    if (cmd === 'render' && ids.length === all.length) await joinParts();
+    if (cmd === 'render' && ids.length === all.length && !boards) await joinParts();
   }
 }
 
