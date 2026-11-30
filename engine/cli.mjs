@@ -1,25 +1,56 @@
 #!/usr/bin/env node
 // node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q03,q07] [--jobs 3]
+//                     [--voice Kore] [--style "calm, friendly teacher"] [--model gemini-3.8-flash-tts]
+// node engine/cli.mjs voices [--sample "text to read"] [--only Kore,Puck] [--style "..."]
+//   voices   list the prebuilt voices; with --sample, record each one to out/voices/<Voice>.wav to compare them
 //   build    narration + pages (cheap to repeat: narration is cached)
 //   check    build, then a picture of every finished board in out/<lesson>/<part>/check/ and a list of overflows
 //   render   build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
 import { execFileSync } from 'node:child_process';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPart, srt } from './build.mjs';
+import { buildPart, srt, wavHeader } from './build.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
+import { VOICES, synthAll } from './tts.mjs';
 
-const [cmd, lessonArg, ...rest] = process.argv.slice(2);
-const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i < 0 ? dflt : rest[i + 1]; };
+const argv = process.argv.slice(2);
+const cmd = argv[0];
+const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 ? dflt : argv[i + 1]; };
+
+if (cmd === 'voices') {
+  const names = flag('only')?.split(',') ?? Object.keys(VOICES);
+  const text = flag('sample');
+  if (!text) {
+    for (const v of names) console.log(`${v.padEnd(14)} ${VOICES[v] ?? '(not a prebuilt voice)'}`);
+    process.exit(0);
+  }
+  const dir = join(ROOT, 'out', 'voices');
+  const voice = (v) => ({ model: flag('model', 'gemini-3.8-flash-lite-tts'), name: v, style: flag('style', '') });
+  for (const v of names) {
+    const [file] = await synthAll([text], voice(v));
+    const pcm = readFileSync(file);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${v}.wav`), Buffer.concat([wavHeader(pcm.length), pcm]));
+    console.log(`${v}: out/voices/${v}.wav`);
+  }
+  process.exit(0);
+}
+
+const lessonArg = argv[1];
 if (!['build', 'check', 'render', 'preview'].includes(cmd) || !lessonArg) {
-  console.error('usage: node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q01,q02] [--jobs 3]');
+  console.error('usage: node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
+    '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
 }
 const lessonDir = resolve(lessonArg);
-const name = basename(lessonDir);
 const lesson = (await import(pathToFileURL(join(lessonDir, 'lesson.mjs')))).default;
+// A different voice, tone or model is a different narration: it gets its own output folder so renders don't mix.
+const overrides = Object.fromEntries(['voice', 'style', 'model'].map((k) => [k === 'voice' ? 'name' : k, flag(k)]).filter(([, v]) => v));
+if (overrides.name && !VOICES[overrides.name]) console.warn(`note: ${overrides.name} is not one of the 30 prebuilt voices (node engine/cli.mjs voices)`);
+lesson.voice = { ...lesson.voice, ...overrides };
+const name = basename(lessonDir) + (overrides.name ? `-${overrides.name.toLowerCase()}` : '');
 const only = flag('only')?.split(',');
 const all = readdirSync(lessonDir).filter((f) => f.endsWith('.mjs') && f !== 'lesson.mjs').sort()
   .map((f) => f.replace(/\.mjs$/, ''));

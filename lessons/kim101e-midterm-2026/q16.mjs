@@ -1,0 +1,97 @@
+import { B, Box, List, M, Opts, S, Svg, T, Table, hl, pause, pick, show, strike } from '../../engine/dsl.mjs';
+
+// Colour key: blue = atoms we are sure of, orange = the unknown x, green = the total charge.
+const BLUE = 'var(--q-blue)', ORANGE = 'var(--q-orange)';
+const OPTS = ['+4, +6, +5, 0', '+4, +6, +1, +2', '+4, +6, +3, 0', '+6, +6, +3, +2', '+4, +3, +3, 0'];
+
+const transfer = `
+  <g class="f"><circle cx="110" cy="100" r="44" fill="rgba(90,184,255,.2)" stroke="${BLUE}" stroke-width="4"/><text x="110" y="112" text-anchor="middle" font-size="34" font-weight="800">Na</text>
+    <circle cx="300" cy="100" r="56" fill="rgba(255,138,76,.2)" stroke="${ORANGE}" stroke-width="4"/><text x="300" y="112" text-anchor="middle" font-size="34" font-weight="800">Cl</text>
+    <circle cx="196" cy="100" r="9" fill="var(--yellow)"/><circle cx="214" cy="100" r="9" fill="var(--yellow)"/></g>
+  <text class="f" x="205" y="196" text-anchor="middle" font-size="24">a shared pair of electrons</text>
+  <g id="give" class="later d"><path d="M205 66 Q250 20 290 54" fill="none" stroke="var(--yellow)" stroke-width="4"/><path d="M276 48 L292 56 L284 40" fill="none" stroke="var(--yellow)" stroke-width="4"/></g>
+  <text id="givel" class="later f" x="205" y="244" text-anchor="middle" font-size="25" fill="var(--yellow)">pretend: give both to the greedier atom</text>
+  <text id="charges" class="later f" x="205" y="290" text-anchor="middle" font-size="30" font-weight="800"><tspan fill="${BLUE}">Na: +1</tspan>   <tspan fill="${ORANGE}">Cl: −1</tspan></text>`;
+
+export default {
+  label: 'Question 16',
+  topic: 'Oxidation states',
+  scenes: [
+    S('Question 16', 'wide',
+      B('Question sixteen. Which of the following gives the correct oxidation states, respectively, of the bold and underlined elements in these species? Sulfur in Na2SO3, chromium in K2Cr2O7, boron in Na3BO3, and bromine in Br2.',
+        T('Which of the following gives the correct **oxidation states**, respectively, of the bold and underlined elements in the following species?'),
+        M('\\ce{Na2\\underline{\\mathbf{S}}O3},\\quad \\ce{K2\\underline{\\mathbf{Cr}}2O7},\\quad \\ce{Na3\\underline{\\mathbf{B}}O3},\\quad \\ce{\\underline{\\mathbf{Br}}2}'),
+        Opts(OPTS, { id: 'o', cols: 1 })),
+      B('So: four substances, and they want the oxidation state of one marked element in each.',
+        Box('rule', 'In one line', 'four substances · want: the **oxidation state** of S, Cr, B and Br')),
+    ),
+    S('Picture it: electron bookkeeping', 'split',
+      B('In a bond, two atoms share a pair of electrons. But usually one atom pulls harder on them; it’s more electronegative.',
+        Svg(420, 310, transfer, { to: 'R', scale: 1.25 }), T('In a bond, atoms **share** electrons, but one usually pulls harder')),
+      B('An oxidation state is a bookkeeping trick. Pretend every bond is fully ionic: hand the shared electrons completely to the greedier atom, and see what charge each atom ends up with. In sodium chloride, chlorine takes the pair: sodium is plus one, chlorine minus one.',
+        show('give', { at: 'hand the shared' }), show('givel', { at: 'hand the shared' }), show('charges', { at: 'sodium is plus' }),
+        T('**Oxidation state** = the charge an atom **would** have if every bond were fully ionic')),
+      B('A puzzle. In Br2, both atoms are bromine. Which one takes the electrons? Pause and think.',
+        Box('warn', 'Puzzle', 'in $\\ce{Br2}$ both atoms are the same. Who takes the electrons?'), pause(5)),
+    ),
+    S('The big idea', 'wide',
+      B('Neither: identical atoms pull equally, so nobody gains or loses. An element on its own always has oxidation state zero. So bromine in Br2 is zero.',
+        M('\\ce{Br2}: \\text{identical atoms} \\Rightarrow 0')),
+      B('For compounds we don’t need to draw anything. Use the atoms whose oxidation states we’re sure of. The total must equal the overall charge, so the unknown is whatever makes it add up.',
+        Box('idea', 'The big idea', '**{blue|known atoms} + {orange|unknown x} = {green|overall charge}. Solve for x.**')),
+      B('The plan: one, write down the known atoms. Two, set the sum equal to the charge. Three, solve, dividing by the number of unknown atoms.',
+        T('**Plan:** ① {blue|known values} ② sum = {green|charge} ③ solve for {orange|$x$} (÷ number of atoms)')),
+    ),
+    S('The tool: the values we’re sure of', 'wide',
+      B('These rules cover almost everything. An element on its own is zero. Group one metals, like sodium and potassium, are always plus one in compounds. Oxygen is almost always minus two. And the total equals the charge of the whole thing.',
+        Table([['Rule', 'Oxidation state'], ['an element alone ($\\ce{Br2}$, $\\ce{O2}$, $\\ce{Fe}$)', '**0**'], ['{blue|Group 1 ($\\ce{Na}$, $\\ce{K}$) in compounds}', '{blue|**+1**}'],
+          ['{blue|oxygen in most compounds}', '{blue|**−2**}'], ['{green|sum over a neutral compound}', '{green|**0**}'], ['{green|sum over an ion}', '{green|**its charge**}']])),
+    ),
+    S('Solving · sulfur and chromium', 'wide',
+      B('Sodium sulfite, Na2SO3. Two sodiums at plus one, one sulfur x, three oxygens at minus two, adding up to zero. Pause and solve for x.',
+        M('\\blue{2(+1)} + \\orange{x} + \\blue{3(-2)} = \\green{0} \\quad\\Rightarrow\\quad \\orange{x} = \\ ?'), pause(5)),
+      B('Two minus six is minus four, so x is plus four. Sulfur is plus four.',
+        M('\\orange{x_{\\ce{S}} = +4}')),
+      B('Potassium dichromate, K2Cr2O7. Two potassiums at plus one, two chromiums, seven oxygens at minus two: two plus two x minus fourteen equals zero. So two x is twelve.',
+        M('\\blue{2(+1)} + 2\\orange{x} + \\blue{7(-2)} = \\green{0} \\;\\Rightarrow\\; 2\\orange{x} = 12 \\;\\Rightarrow\\; \\orange{x_{\\ce{Cr}} = +6}', { id: 'cr' })),
+      B('Careful: twelve is shared by two chromium atoms, so each chromium is plus six, not plus twelve.',
+        Box('warn', 'Two Cr atoms', 'divide by the number of atoms: each Cr is **+6**, not +12'), hl('cr', { at: 'shared by two' })),
+    ),
+    S('Solving · boron and bromine', 'wide',
+      B('Sodium borate, Na3BO3. Three plus x minus six equals zero, so boron is plus three.',
+        M('\\blue{3(+1)} + \\orange{x} + \\blue{3(-2)} = \\green{0} \\;\\Rightarrow\\; \\orange{x_{\\ce{B}} = +3}')),
+      B('And Br2, an element on its own: zero.',
+        M('\\orange{x_{\\ce{Br}} = 0}')),
+      B('So in order: plus four, plus six, plus three, zero.',
+        Box('answer', 'Result', '$\\ce{S}: +4,\\quad \\ce{Cr}: +6,\\quad \\ce{B}: +3,\\quad \\ce{Br}: 0$', { id: 'r' }), hl('r', { at: 'in order', hold: Infinity })),
+    ),
+    S('Answer and sense check', 'split',
+      B('Option C matches all four.',
+        Opts(OPTS, { id: 'c', cols: 1 }), pick('c-C', { at: 'Option C' })),
+      B('Options B and D give bromine a non-zero value, impossible for an element on its own. A gives boron plus five, and E gives chromium plus three.',
+        strike('c-B', { at: 'Options B' }), strike('c-D', { at: 'and D' }), strike('c-A', { at: 'A gives' }), strike('c-E', { at: 'E gives' })),
+      B('Sense check: chromium plus six is chromium’s highest common oxidation state, matching dichromate being a strong oxidiser.',
+        List(['^^✓^^ every sum checks out', '^^✓^^ Cr +6: its highest common state'], { to: 'R' })),
+    ),
+    S('How to spot this type next time', 'wide',
+      B('How do you spot this type? They ask for the oxidation state, or oxidation number, of an atom in a compound or ion, or whether something is oxidised or reduced.',
+        Box('rule', 'Clues', '“oxidation state / number” · “oxidised / reduced” · an atom in a compound or ion')),
+      B('The recipe: elements alone are zero. Write the known values: group one plus one, oxygen minus two, hydrogen usually plus one. Set the sum equal to the charge, and solve, dividing by the number of unknown atoms.',
+        Table([['', 'Recipe'], ['1', 'element alone? → 0'], ['2', '{blue|known: Group 1 = +1, O = −2, H = +1 (usually)}'], ['3', 'sum = {green|overall charge}'], ['4', 'solve, **÷ number of atoms**']])),
+    ),
+    S('Your turn', 'wide',
+      B('Your turn. Find the oxidation state of manganese in potassium permanganate, KMnO4, and of nitrogen in nitric acid, HNO3. Hydrogen is plus one. Pause and solve it.',
+        T('Oxidation state of **Mn** in $\\ce{KMnO4}$ and of **N** in $\\ce{HNO3}$ (H = +1)?'), pause(9)),
+      B('Permanganate: one plus x minus eight equals zero, so manganese is plus seven. Nitric acid: one plus x minus six equals zero, so nitrogen is plus five.',
+        M('\\ce{KMnO4}: 1 + x - 8 = 0 \\Rightarrow \\mathbf{+7} \\qquad \\ce{HNO3}: 1 + x - 6 = 0 \\Rightarrow \\mathbf{+5}')),
+    ),
+    S('Recap: say it back', 'wide',
+      B('Test yourself out loud. What is an oxidation state? What is an element on its own? And how do you find an unknown one? Pause.',
+        List(['**1.** What is an oxidation state?', '**2.** An element on its own?', '**3.** How to find the unknown?']), pause(7)),
+      B('The charge an atom would have if every bond were ionic. Zero. And known values plus x equals the overall charge, then divide by the number of atoms.',
+        List(['**1.** the charge if every bond were ionic', '**2.** 0', '{orange|**3.** known + x = charge; ÷ atoms}'])),
+      B('In one line: the oxidation states always add up to the overall charge.',
+        Box('idea', 'In one line', '**Oxidation states always add up to the {green|overall charge}.**')),
+    ),
+  ],
+};

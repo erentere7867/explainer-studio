@@ -25,6 +25,9 @@ node engine/cli.mjs check   lessons/<lesson> --only q01   # narration + boards, 
 node engine/cli.mjs render  lessons/<lesson> --only q01   # out/<lesson>/q01/video.mp4
 node engine/cli.mjs render  lessons/<lesson>              # every part, then out/<lesson>/<lesson>.mp4 with chapters
 node engine/cli.mjs preview lessons/<lesson>              # watch built pages in a browser with sound
+node engine/cli.mjs voices                                 # the 30 prebuilt voices
+node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to compare, in out/voices/
+node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
 ```
 
 ## How it works
