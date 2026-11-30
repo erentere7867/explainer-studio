@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
 import { runPython, screenPython } from './python.mjs';
+import { mapTime } from '../build.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
@@ -70,6 +71,14 @@ await test('pipeline: stops when the answer disagrees with the key', async () =>
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   await assert.rejects(generate({ q: { ...q, key: 'D' }, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} }),
     /solver answered E, key says D; no lesson written/);
+});
+await test('pace: word times follow the audio after silences are removed', () => {
+  const R = 24000, cuts = [[1 * R, 2 * R], [5 * R, 5.5 * R], [8 * R, 9 * R]]; // remove 1-2 s, 5-5.5 s, 8-9 s
+  assert.equal(mapTime(cuts, 0.5), 0.5);
+  assert.equal(mapTime(cuts, 1.5), 1); // inside a removed range: its start
+  assert.equal(mapTime(cuts, 4), 3);
+  assert.equal(mapTime(cuts, 7), 5.5);
+  assert.equal(mapTime(cuts, 10), 7.5); // 2.5 s removed in all
 });
 await test('autofix: repairs cue phrases, removes unspoken ones', () => {
   const p = structuredClone(good);

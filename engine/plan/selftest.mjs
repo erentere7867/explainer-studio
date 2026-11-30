@@ -128,12 +128,12 @@ test('settings: defaults, lesson, command line, output folder, bad values', () =
   assert.equal(d.values.explanation, 'teach');
   assert.equal(d.voice.name, 'Charon');
   assert.equal(d.suffix, '');
-  assert.deepEqual(d.pace, { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 });
-  const o = resolveSettings(lesson, { voice: 'Kore', speed: '1.1', gaps: 'natural', tone: 'lively' });
-  assert.equal(o.suffix, '-kore-tone-lively-x1.1-gaps-natural');
+  assert.deepEqual(d.pace, { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1.1 });
+  const o = resolveSettings(lesson, { voice: 'Kore', speed: '1', gaps: 'natural', tone: 'lively' });
+  assert.equal(o.suffix, '-kore-tone-lively-x1-gaps-natural');
   assert.match(o.voice.style, /lively teacher/);
-  assert.deepEqual(o.pace, { sentence: 99, comma: 99, other: 99, tempo: 1.1 });
-  assert.equal(resolveSettings(lesson, { gaps: 'natural' }).pace, false);
+  assert.equal(o.pace, false); // natural silences at normal speed: the narration as generated
+  assert.equal(resolveSettings(lesson, { gaps: 'natural', speed: '1' }).pace, false);
   assert.throws(() => resolveSettings(lesson, { speed: '2' }), /outside 0.9–1.25/);
   assert.throws(() => resolveSettings(lesson, { explanation: 'lecture' }), /not one of teach, explain, quick/);
   assert.throws(() => resolveSettings(lesson, { colour: 'red' }), /unknown setting/);

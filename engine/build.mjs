@@ -106,8 +106,21 @@ function timeTokens(tokens, heardWords, total) {
 export const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
 const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
 
+/** Time t (seconds) in the original audio -> time after the sample ranges `cuts` ([from, to), sorted) are removed.
+ * Every removed range is measured in the original's coordinates (an earlier version subtracted as it went and then
+ * compared shifted times with unshifted ranges, so the boards drifted later than the voice through a lesson). */
+export function mapTime(cuts, t) {
+  const x = t * RATE;
+  let removed = 0;
+  for (const [a, b] of cuts) {
+    if (a >= x) break;
+    removed += Math.min(x, b) - a;
+  }
+  return (x - removed) / RATE;
+}
+
 function applyPace(pcmFile, pcm, words, pace) {
-  const key = createHash('sha1').update(JSON.stringify(pace)).digest('hex').slice(0, 10);
+  const key = createHash('sha1').update(JSON.stringify({ v: 3, ...pace })).digest('hex').slice(0, 10);
   const file = `${pcmFile}.pace-${key}`;
   if (existsSync(`${file}.pcm`) && existsSync(`${file}.json`)) {
     return { pcm: readFileSync(`${file}.pcm`), words: JSON.parse(readFileSync(`${file}.json`, 'utf8')) };
@@ -120,7 +133,10 @@ function applyPace(pcmFile, pcm, words, pace) {
     const cap = /[.?!]["”’)]?$/.test(w) ? pace.sentence : /[,;:]$/.test(w) ? pace.comma : pace.other;
     if (b - a <= cap) continue;
     for (let f = Math.round((a + cap / 2) * RATE); f + F <= Math.round((b - cap / 2) * RATE) && (f + F) * 2 <= pcm.length; f += F) {
-      if (loud(f)) continue;
+      // Only audio that is quiet for 60 ms on either side: a word's soft start or end is never cut.
+      let near = false;
+      for (let k = -6; k <= 6 && !near; k++) { const g = f + k * F; near = g >= 0 && (g + F) * 2 <= pcm.length && loud(g); }
+      if (near) continue;
       if (cuts.length && cuts.at(-1)[1] === f) cuts.at(-1)[1] = f + F; else cuts.push([f, f + F]);
     }
   }
@@ -129,9 +145,7 @@ function applyPace(pcmFile, pcm, words, pace) {
   for (const [a, b] of cuts) { kept.push(pcm.subarray(at * 2, a * 2)); at = b; }
   kept.push(pcm.subarray(at * 2));
   let out = Buffer.concat(kept);
-  // Time t in the original -> time in the tightened audio.
-  const map = (t) => { let x = t * RATE; for (const [a, b] of cuts) { if (x <= a) break; x -= Math.min(x, b) - a; } return x / RATE; };
-  let moved = words.map(([w, s, e, ...r]) => [w, map(s), map(e), ...r]);
+  let moved = words.map(([w, s, e, ...r]) => [w, mapTime(cuts, s), mapTime(cuts, e), ...r]);
   if (pace.tempo && pace.tempo !== 1) {
     writeFileSync(`${file}.in.pcm`, out);
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
@@ -143,6 +157,23 @@ function applyPace(pcmFile, pcm, words, pace) {
   writeFileSync(`${file}.pcm`, out);
   writeFileSync(`${file}.json`, JSON.stringify(moved));
   return { pcm: out, words: moved };
+}
+
+const SILENT = 32768 * 10 ** (-50 / 20); // -50 dBFS: silence for choosing a cut, stricter than QUIET
+
+/** Middle of the longest silent stretch between times a and b (seconds); before b's likely real start otherwise. */
+function quietCut(pcm, a, b) {
+  const F = Math.round(RATE * 0.01), n = pcm.length / 2;
+  let best = null, run = null;
+  for (let f = Math.round(a * RATE); f + F <= Math.min(Math.round(b * RATE), n); f += F) {
+    let q = 0;
+    for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; }
+    if (Math.sqrt(q / F) < SILENT) {
+      run = run ? [run[0], f + F] : [f, f + F];
+      if (!best || run[1] - run[0] > best[1] - best[0]) best = run;
+    } else run = null;
+  }
+  return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
 }
 
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
@@ -175,7 +206,10 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   }
   // The narration is cut in the natural gap after each beat. Silence is inserted there for a board change between
   // scenes and for "pause and try" holds, and everything later shifts by the inserted time (offset).
-  const cut = beats.map((b, i) => (i + 1 < beats.length ? (b.e + beats[i + 1].s) / 2 : total));
+  // Beats are cut in the quietest stretch of the gap between them, found in the audio itself: Whisper often marks a
+  // word's start late (it gave "Picture" zero length, 0.2 s after its "P"), and a cut at the midpoint of its times
+  // sent the start of that word to the end of the previous board.
+  const cut = beats.map((b, i) => (i + 1 < beats.length ? quietCut(pcm, b.e, beats[i + 1].s) : total));
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
   const sceneHtml = [];
   const audio = [];

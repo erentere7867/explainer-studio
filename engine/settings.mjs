@@ -37,7 +37,7 @@ export const SETTINGS = [
   { key: 'tone', group: 'Voice', label: 'Tone', stage: 'narration', type: 'choice', default: 'warm', allowText: true,
     choices: Object.fromEntries(Object.entries(TONES).map(([k, v]) => [k, { label: k, hint: v }])),
     hint: 'a preset, or your own description (e.g. "friendly older student, relaxed")' },
-  { key: 'speed', group: 'Voice', label: 'Speed', stage: 'build', type: 'number', default: 1, min: 0.9, max: 1.25, step: 0.05,
+  { key: 'speed', group: 'Voice', label: 'Speed', stage: 'build', type: 'number', default: 1.1, min: 0.9, max: 1.25, step: 0.05,
     hint: 'pitch is kept; above 1.25 the words themselves get hard to follow' },
   { key: 'gaps', group: 'Voice', label: 'Silence between sentences', stage: 'build', type: 'choice', default: 'tight',
     choices: { natural: { label: 'natural', hint: 'as the voice read it' }, tight: { label: 'tight', hint: 'short breaths (default)' },
