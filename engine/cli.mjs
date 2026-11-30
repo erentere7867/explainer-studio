@@ -7,6 +7,7 @@
 //   check    build, then a picture of every finished board in out/<lesson>/<part>/check/ and a list of overflows
 //   render   build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
+//   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -39,7 +40,7 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview'].includes(cmd) || !lessonArg) {
+if (!['build', 'check', 'render', 'preview', 'join'].includes(cmd) || !lessonArg) {
   console.error('usage: node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
@@ -64,7 +65,9 @@ async function pool(items, jobs, fn) {
   }));
 }
 
-if (cmd === 'preview') {
+if (cmd === 'join') {
+  await joinParts();
+} else if (cmd === 'preview') {
   const server = await serve(8123);
   console.log(`Open http://127.0.0.1:${server.address().port}/out/${name}/<part>/index.html (parts: ${all.join(', ')})`);
 } else {
@@ -85,13 +88,16 @@ if (cmd === 'preview') {
     await b.close();
     server.close();
     if (cmd === 'check') console.log(problems.length ? problems.join('\n') : 'check: every board fits');
-    if (cmd === 'render' && ids.length === all.length) joinParts(timelines);
+    if (cmd === 'render' && ids.length === all.length) await joinParts();
   }
 }
 
 // One video for the whole lesson: parts share codec settings, so they join without re-encoding; chapters let a
 // viewer jump straight to a question.
-async function joinParts(timelines) {
+async function joinParts() {
+  // Each part's timeline (duration and subtitles) is stored in its built page.
+  const timelines = Object.fromEntries(all.map((id) => [id,
+    JSON.parse(/window\.TL = (.*?);<\/script>/s.exec(readFileSync(join(outOf(id), 'index.html'), 'utf8'))[1])]));
   let offset = 0, meta = ';FFMETADATA1\n', subs = '';
   const parts = await Promise.all(all.map(async (id) => (await import(pathToFileURL(join(lessonDir, `${id}.mjs`)))).default));
   all.forEach((id, i) => {
