@@ -47,7 +47,7 @@ function butanol() {
   h(ids[0], [-0.91, 0.58, 0]);
   h(ids[4], [0.81, 0.52, 0]);
   lonePairs.push({ on: ids[4], dir: [0, -0.6, 0.9] }, { on: ids[4], dir: [0, -0.6, -0.9] });
-  return { atoms, bonds, lonePairs, height: 420, tilt: 0.25, spin: 0.35 };
+  return { atoms, bonds, lonePairs, height: 360, tilt: 0.25, spin: 0.35 };
 }
 
 export default {
@@ -64,9 +64,9 @@ export default {
       B('This molecule is butanol, a kind of alcohol: a chain of four carbons with an O H group at the end. Here it is in 3D: carbons in blue grey, hydrogens white, oxygen red.',
         Mol(butanol(), { to: 'R' }), T('Butanol: a chain of 4 {blue|C}, with {green|H} around them and an {orange|OH} at the end')),
       B('Each atom’s electrons sit in shells around the nucleus. The inner shells are full and stay out of chemistry. Only the outermost shell takes part in bonding. Those outer electrons are the valence electrons.',
-        Svg(560, 290, atoms, { scale: 1.2 }), T('**Valence electrons** = the {yellow|outer-shell} electrons: the only ones used in bonds')),
+        Svg(560, 290, atoms, { scale: 1.0 }), T('**Valence electrons** = the {yellow|outer-shell} electrons: the only ones used in bonds')),
       B('A puzzle. Carbon has six electrons in total. When we count valence electrons, does each carbon bring six? Pause and think.',
-        Box('warn', 'Puzzle', 'carbon has 6 electrons. How many does it bring to the **valence** count?'), pause(5)),
+        Box('warn', 'Puzzle', 'carbon has 6 electrons. How many does it bring to the **valence** count?', { to: 'R' }), pause(5)),
     ),
     S('The big idea', 'wide',
       B('No: only the four outer ones count. And there’s a shortcut. For main group elements, the number of valence electrons is the last digit of the group number.',
