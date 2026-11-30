@@ -1,0 +1,19 @@
+{
+  "name": "explainer-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Narrated, subtitled explainer videos from study material.",
+  "scripts": {
+    "build": "node engine/cli.mjs build",
+    "preview": "node engine/cli.mjs preview",
+    "render": "node engine/cli.mjs render"
+  },
+  "dependencies": {
+    "@fontsource/caveat": "5.1.0",
+    "@fontsource/inter": "5.1.0",
+    "@fontsource/jetbrains-mono": "5.1.0",
+    "katex": "0.16.11",
+    "three": "0.170.0"
+  }
+}

@@ -1,0 +1,237 @@
+// Lesson part -> out/<lesson>/<part>/{index.html, audio.wav, subs.srt}. Narration is generated first, and the board
+// follows it: Whisper's word timestamps decide when each line is written.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { words } from './dsl.mjs';
+import { RATE, synthAll } from './tts.mjs';
+
+const ENGINE = new URL('.', import.meta.url).pathname;
+const SCENE_IN = 0.7; // board change before the first beat of a scene
+const SCENE_OUT = 0.5; // pause at the end of a scene, so the last line can be read
+const SUB_MAX = 88; // characters per subtitle line pair
+
+const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se ' +
+  'Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf ' +
+  'Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra U Pu').split(' '));
+const SUB = '₀₁₂₃₄₅₆₇₈₉';
+
+// Chemical formulas in subtitles get real subscripts: "K2Cr2O7" -> "K₂Cr₂O₇". Only tokens made entirely of element
+// symbols, digits and brackets qualify, so ordinary words and numbers are left alone.
+function formulaSubscripts(s) {
+  return s.replace(/\b[A-Z][A-Za-z0-9()]*\d[A-Za-z0-9()]*/g, (tok) => {
+    const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g);
+    if (!parts || parts.join('') !== tok) return tok;
+    if (!parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return tok;
+    return tok.replace(/([A-Za-z)])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUB[c]).join(''));
+  });
+}
+export const spoken = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
+export const shown = (s) => formulaSubscripts(s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1'));
+
+function chunk(text) {
+  if (text.length <= SUB_MAX) return [text];
+  const mid = text.length / 2;
+  let best = -1;
+  for (const re of [/[.?!;:] /g, /, /g, / /g]) {
+    for (const m of text.matchAll(re)) {
+      const at = m.index + m[0].length - 1;
+      if (at > 15 && at < text.length - 15 && (best < 0 || Math.abs(at - mid) < Math.abs(best - mid))) best = at;
+    }
+    if (best > 0 && Math.abs(best - mid) < text.length * 0.3) break;
+  }
+  if (best < 0) return [text];
+  return [...chunk(text.slice(0, best).trim()), ...chunk(text.slice(best).trim())];
+}
+
+function countUnits(rev, html) {
+  if (rev === 'rows') return (html.match(/class="(row|opt)"/g) || []).length || 1;
+  if (rev === 'words') return (html.match(/class="w[ "]/g) || []).length || 1;
+  return 1;
+}
+
+const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Word timestamps from Whisper, cached next to the narration. */
+function heard(pcmFile) {
+  const cache = `${pcmFile}.words.json`;
+  if (!existsSync(cache)) {
+    const out = execFileSync('python3', ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
+    writeFileSync(cache, out);
+  }
+  return JSON.parse(readFileSync(cache, 'utf8'));
+}
+
+// Gives every script word a start and end time: words Whisper heard as written take its times (longest common
+// subsequence); the rest (numbers read out, formulas spelled letter by letter) share the time between their matched
+// neighbours by length.
+function timeTokens(tokens, heardWords, total) {
+  const a = tokens.map(norm), b = heardWords.map((w) => norm(w[0]));
+  const n = a.length, m = b.length, W = m + 1;
+  const dp = new Uint16Array((n + 1) * W);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i * W + j] = a[i] && a[i] === b[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+    }
+  }
+  const s = new Array(n).fill(null), e = new Array(n).fill(null);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[i] && a[i] === b[j]) { s[i] = heardWords[j][1]; e[i] = heardWords[j][2]; i++; j++; }
+    else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++;
+    else j++;
+  }
+  const matched = s.filter((x) => x !== null).length;
+  for (let i = 0; i < n;) {
+    if (s[i] !== null) { i++; continue; }
+    let k = i;
+    while (k < n && s[k] === null) k++;
+    const from = i ? e[i - 1] : 0, to = k < n ? s[k] : total;
+    const len = tokens.slice(i, k).reduce((x, t) => x + t.length + 1, 0);
+    let c = 0;
+    for (let q = i; q < k; q++) {
+      s[q] = from + ((to - from) * c) / len;
+      c += tokens[q].length + 1;
+      e[q] = from + ((to - from) * c) / len;
+    }
+    i = k;
+  }
+  return { s, e, matched: matched / Math.max(1, n) };
+}
+
+export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
+  const { scenes } = part;
+  const beats = scenes.flatMap((s) => s.beats);
+  // The whole part is read in one request: one voice performance, natural flow between sentences, and one request
+  // per part instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
+  const script = beats.map((b) => spoken(b.say));
+  const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
+  const pcm = readFileSync(pcmFile);
+  const total = pcm.length / 2 / RATE;
+  const tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
+  const timed = timeTokens(tokens.flat(), heard(pcmFile), total);
+  if (timed.matched < 0.8) log(`warning: only ${(timed.matched * 100).toFixed(0)}% of the script was heard in the narration`);
+  let k = 0;
+  for (const [bi, beat] of beats.entries()) {
+    const n = tokens[bi].length;
+    beat.ts = timed.s.slice(k, k + n);
+    beat.te = timed.e.slice(k, k + n);
+    beat.s = beat.ts[0];
+    beat.e = beat.te[n - 1];
+    beat.chars = tokens[bi].reduce((acc, t) => [...acc, acc.at(-1) + t.length + 1], [0]);
+    k += n;
+  }
+  // The narration is cut in the natural gap after each beat. Silence is inserted there for a board change between
+  // scenes and for "pause and try" holds, and everything later shifts by the inserted time (offset).
+  const cut = beats.map((b, i) => (i + 1 < beats.length ? (b.e + beats[i + 1].s) / 2 : total));
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
+  const sceneHtml = [];
+  const audio = [];
+  let offset = 0.2, sceneStart = 0, bi = 0;
+  for (const [si, scene] of scenes.entries()) {
+    const cols = { L: [], R: [] };
+    for (const beat of scene.beats) {
+      const from = bi ? cut[bi - 1] : 0, to = cut[bi];
+      audio.push({ at: from + offset, from, to });
+      const shift = offset;
+      const text = shown(beat.say);
+      // Time at a fraction of the beat's text, following the narrator's actual pace word by word.
+      const when = (f) => {
+        const c = f * beat.chars.at(-1);
+        let i = beat.chars.findIndex((x) => x > c) - 1;
+        if (i < 0) i = beat.ts.length - 1;
+        i = Math.min(i, beat.ts.length - 1);
+        const into = (c - beat.chars[i]) / (beat.chars[i + 1] - beat.chars[i]);
+        return shift + beat.ts[i] + Math.min(1, into) * (beat.te[i] - beat.ts[i]);
+      };
+      const t0 = shift + beat.s, D = beat.e - beat.s;
+      const at = (a, fallback) => {
+        if (a === undefined) return fallback;
+        if (typeof a === 'number') return when(a);
+        const i = text.toLowerCase().indexOf(a.toLowerCase());
+        if (i < 0) throw new Error(`at: "${a}" is not in the narration "${text}"`);
+        return when(i / text.length);
+      };
+      const blocks = beat.items.filter((x) => x.kind === 'block');
+      blocks.forEach((b, i) => {
+        const slot = D / blocks.length;
+        const start = at(b.at, when(i / blocks.length));
+        const n = countUnits(b.rev, b.html);
+        // Text appears at once as its sentence starts (a viewer complained that word-by-word writing made them wait
+        // to read); only drawings take a moment, so the eye can follow how they are built.
+        const auto = { words: 0.3, wipe: 0.45, rows: Math.min(1.2, n * 0.2), fade: 0.3, mol: 0.5,
+          draw: Math.min(2.2, Math.max(0.6, slot * 0.6)) }[b.rev];
+        const end = start + (b.dur ?? auto);
+        tl.blocks.push({ id: b.id, rev: b.rev, t0: +start.toFixed(3), t1: +end.toFixed(3) });
+        (cols[b.to] || cols.L).push(`<div class="blk rev-${b.rev} ${b.cls}" id="${b.id}" style="${b.style}">${b.html}</div>`);
+      });
+      for (const o of beat.items.filter((x) => x.kind === 'op')) {
+        tl.ops.push({ id: o.id, op: o.op, t: +at(o.at, t0).toFixed(3), dur: o.dur ?? (o.op === 'show' ? 0.8 : 0.3), hold: o.hold });
+      }
+      const pieces = text.split(/(?<=[.?!])\s+/).flatMap(chunk);
+      const len = pieces.reduce((x, p) => x + p.length + 1, 0);
+      let c = 0;
+      for (const p of pieces) {
+        const a = c ? when(c / len) : t0;
+        c += p.length + 1;
+        tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when(c / len)).toFixed(3), text: p });
+      }
+      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0);
+      if (hold) {
+        tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) });
+        offset += hold;
+      }
+      bi++;
+    }
+    const sceneEnd = cut[bi - 1] + offset + SCENE_OUT;
+    tl.scenes.push({ id: `s${si}`, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) });
+    offset += SCENE_OUT + SCENE_IN;
+    sceneStart = sceneEnd;
+    sceneHtml.push(`<section class="scene layout-${scene.layout}" id="s${si}"><div class="scene-title">${words(scene.title)}</div>` +
+      `<div class="cols"><div class="col L">${cols.L.join('')}</div>` +
+      (cols.R.length ? `<div class="col R">${cols.R.join('')}</div>` : '') + '</div></section>');
+  }
+  const t = sceneStart;
+  tl.dur = +t.toFixed(3);
+  tl.heard = +timed.matched.toFixed(3);
+
+  mkdirSync(outDir, { recursive: true });
+  const out = Buffer.alloc(Math.ceil(t * RATE) * 2);
+  for (const a of audio) pcm.copy(out, Math.round(a.at * RATE) * 2, Math.round(a.from * RATE) * 2, Math.round(a.to * RATE) * 2);
+  writeFileSync(join(outDir, 'audio.wav'), Buffer.concat([wavHeader(out.length), out]));
+  writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
+  writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
+  return tl;
+}
+
+function wavHeader(n) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24);
+  h.writeUInt32LE(RATE * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
+  return h;
+}
+
+const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',');
+export const srt = (subs, offset = 0) =>
+  subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
+
+function page(lesson, part, scenes, tl) {
+  // Paths are relative to the project root, which the renderer serves over HTTP (ES modules do not load from file://).
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${part.label}</title>
+<link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/inter/400.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/inter/600.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/inter/800.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
+<link rel="stylesheet" href="/engine/style.css">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head><body>
+<header><div class="hd-l">${words(lesson.short)}</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
+<div class="progress"><i id="bar"></i></div></header>
+<main>${scenes}</main>
+<div id="pause"><b>❚❚</b> Pause and try<i></i></div>
+<div id="sub"><span></span></div>
+<script>window.TL = ${JSON.stringify(tl)};</script>
+<script type="module" src="/engine/runtime.js"></script>
+</body></html>`;
+}
