@@ -165,7 +165,10 @@ export function validatePlan(plan) {
             if (type === 'math') {
               try { tex(fields.tex, true); } catch (e) { err(p, `TeX error: ${e.message.split('\n')[0]}`, 'fix the equation; \\ce{} for chemistry, \\blue{} etc. for colours'); }
               for (const m of fields.tex.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(p, m[1]);
-              if (fields.tex.replace(/\\[a-zA-Z]+|[{}\s]/g, '').length > 70) warn(p, 'long equation; it may be shrunk or overflow', 'split it across two math blocks');
+              // Visible characters: about 70 fit across a wide board, about 44 in one column of a split board.
+              const visible = fields.tex.replace(/\\[a-zA-Z]+|[{}\s^_]/g, '').length;
+              const split = board.layout === 'split' || board.layout === 'half' || board.beats.some((k) => (k.show || []).some((x) => x.side === 'right'));
+              if (visible > (split ? 44 : 70)) warn(p, `long equation (${visible} characters) for a ${split ? 'split-board column' : 'wide board'}; it will be shrunk or overflow`, 'split it across two math blocks');
             }
           }
           if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) {

@@ -136,8 +136,24 @@ const sub = document.querySelector('#sub span');
 const pauseEl = $('pause');
 const bar = $('bar');
 
+// Automatic layout, once the fonts are in: a block wider than its column (a long equation, a wide table) shrinks
+// until it fits, down to 70% (60% for display maths); a column taller than the board shrinks as a whole, down to 80%. The renderer and the
+// browser preview run the same code on the same fonts, so the result is the same. check reports what still overflows.
+function fit() {
+  const wide = (b) => Math.max(b.scrollWidth, ...[...b.querySelectorAll('.katex-display, .opts, .tbl')].map((c) => c.scrollWidth)) > b.clientWidth + 2;
+  for (const b of document.querySelectorAll('.blk')) {
+    const floor = b.classList.contains('rev-wipe') ? 0.6 : 0.7; // display maths stays readable smaller than text
+    for (let s = 0.95; s >= floor - 1e-9 && wide(b); s -= 0.05) b.style.fontSize = `${s.toFixed(2)}em`;
+  }
+  for (const c of document.querySelectorAll('.scene .col')) {
+    const base = parseFloat(getComputedStyle(c).fontSize);
+    for (let s = 0.95; s >= 0.8 - 1e-9 && c.scrollHeight > c.clientHeight + 2; s -= 0.05) c.style.fontSize = `${(base * s).toFixed(1)}px`;
+  }
+}
+
 window.ready = (async () => {
   await document.fonts.ready;
+  fit();
   for (const b of blocks) if (b.rev === 'mol') b.render = molecule(b.el.querySelector('.mol'), b.t0);
 })();
 

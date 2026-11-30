@@ -288,8 +288,9 @@ export const COMPONENTS = {
     example: { min: -5, max: 5, step: 1, points: [{ id: 'a', value: -2, label: 'start', color: 'blue' }],
       hops: [{ id: 'h', from: -2, to: 3, label: '+5', color: 'green' }] },
     render(p) {
-      const W = 900, x0 = 40, X = (v) => x0 + ((v - p.min) / (p.max - p.min)) * W, y = 160, n = Math.round((p.max - p.min) / p.step);
-      const every = p.label_every || (n > 20 ? Math.ceil(n / 10) : 1);
+      // 700 units wide: at 1.1–1.5 px per unit its labels stay 28–40 px in a split column or a wide board.
+      const W = 700, x0 = 40, X = (v) => x0 + ((v - p.min) / (p.max - p.min)) * W, y = 160, n = Math.round((p.max - p.min) / p.step);
+      const every = p.label_every || Math.max(1, Math.ceil(n / 8));
       let line = `<g class="d"><line x1="${x0 - 20}" y1="${y}" x2="${x0 + W + 20}" y2="${y}" stroke="${col('ink')}" stroke-width="4"/>`;
       let labels = '';
       for (let i = 0; i <= n; i++) {
@@ -297,11 +298,21 @@ export const COMPONENTS = {
         line += `<line x1="${r1(x)}" y1="${y - (i % every ? 8 : 14)}" x2="${r1(x)}" y2="${y + (i % every ? 8 : 14)}" stroke="${col('muted')}" stroke-width="3"/>`;
         if (i % every === 0) labels += text(x, y + 46, v, { size: 24, color: 'muted' });
       }
+      // Labels under the line go in the first row where they do not touch a label already placed (points close
+      // together, like an average next to an isotope mass, would otherwise print on top of each other).
+      const rows = [];
+      const place = (x, label, size) => { // -> [label centre kept inside the drawing, baseline]
+        const half = textWidth(label, size, true) / 2 + 10, cx = Math.min(Math.max(x, half - 10), W + 70 - half);
+        let r = 0;
+        while ((rows[r] || []).some(([a, b]) => cx + half > a && cx - half < b)) r++;
+        (rows[r] ||= []).push([cx - half, cx + half]);
+        return [cx, y + 86 + r * 36];
+      };
       const parts = [['line', line + '</g>' + labels]];
       for (const it of p.intervals || []) {
-        const c = it.color || 'blue';
+        const c = it.color || 'blue', cx = (X(it.from) + X(it.to)) / 2;
         parts.push([it.id, `<rect class="f" x="${r1(Math.min(X(it.from), X(it.to)))}" y="${y - 10}" width="${r1(Math.abs(X(it.to) - X(it.from)))}" height="20" rx="10" fill="${tint(c, 0.55)}"/>` +
-          text((X(it.from) + X(it.to)) / 2, y + 84, it.label, { size: 24, color: c, weight: 700 })]);
+          text(...place(cx, it.label, 24), it.label, { size: 24, color: c, weight: 700 })]);
       }
       for (const h of p.hops || []) {
         const c = h.color || 'green', a = X(h.from), b = X(h.to), m = (a + b) / 2, rise = Math.min(110, 30 + Math.abs(b - a) / 3);
@@ -310,11 +321,13 @@ export const COMPONENTS = {
           text(m, y - 28 - rise, h.label, { size: 26, weight: 800, color: c })]);
       }
       for (const pt of p.points || []) {
-        const c = pt.color || 'yellow';
-        parts.push([pt.id, `<circle class="f" cx="${r1(X(pt.value))}" cy="${y}" r="12" fill="${pt.open ? 'var(--bg)' : col(c)}" stroke="${col(c)}" stroke-width="4"/>` +
-          text(X(pt.value), y + 84 + ((p.intervals || []).length ? 34 : 0), pt.label, { size: 24, color: c, weight: 700 })]);
+        const c = pt.color || 'yellow', cx = X(pt.value), [lx, ly] = place(cx, pt.label, 24);
+        // A thin leader from the point to a label pushed into a lower row.
+        const leader = ly > y + 86 ? `<line class="f" x1="${r1(cx)}" y1="${y + 14}" x2="${r1(cx)}" y2="${ly - 24}" stroke="${col(c)}" stroke-width="2" stroke-dasharray="4 4"/>` : '';
+        parts.push([pt.id, `<circle class="f" cx="${r1(cx)}" cy="${y}" r="12" fill="${pt.open ? 'var(--bg)' : col(c)}" stroke="${col(c)}" stroke-width="4"/>` +
+          leader + text(lx, ly, pt.label, { size: 24, color: c, weight: 700 })]);
       }
-      return { w: W + 80, h: 290, parts };
+      return { w: W + 80, h: y + 104 + Math.max(0, rows.length - 1) * 36, parts };
     },
   },
 
