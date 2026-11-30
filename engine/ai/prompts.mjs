@@ -34,7 +34,7 @@ Python rules:
 export function solverPrompt(q, constants) {
   return `QUESTION ${q.id}
 ${q.text}
-${q.options ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
+${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options; call answer(value, unit=...))'}
 
 Constants and data given with the exam:
 ${constants || '(none)'}`;
@@ -208,9 +208,9 @@ export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
 
 QUESTION ${q.id} (label it "Question ${Number(q.id.replace(/\D/g, ''))}")
 ${q.text}
-${q.options ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
+${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
 
-VERIFIED ANSWER: option ${verified.option}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)})` : ''}. It was computed by code and matches the answer key.
+VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? '' : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}

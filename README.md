@@ -36,6 +36,18 @@ npm test                                                  # lesson-plan harness 
 A part is either a hand-written `qNN.mjs` or a **JSON lesson plan** `qNN.json`: the format a low-cost model fills
 in, validated by the harness and compiled to the same scenes. See [docs/lesson-plan.md](docs/lesson-plan.md).
 
+## Web app (prototype)
+
+Sign in with a password, upload a photo, scan, PDF or text of a question, choose the explanation (teach, explain,
+quick), voice, tone, speed and subtitles, and watch the video in the page. The model (`APP_LLM`, default
+`gemini:gemini-4-hydrogen`) reads the upload, solves the question with code and writes the lesson; every check of the
+pipeline applies.
+
+```bash
+APP_PASSWORD='...' GEMINI_API_KEY='...' node app/server.mjs        # here, on the first free port from 8787
+APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh         # on a Debian/Ubuntu server: installs everything, starts it
+```
+
 ## How it works
 
 | File | Role |

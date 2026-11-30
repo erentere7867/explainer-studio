@@ -30,8 +30,7 @@ export const SETTINGS = [
   { key: 'practice', group: 'Lesson', label: 'Your turn: a twin problem to try', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach'] },
   { key: 'recap', group: 'Lesson', label: 'Recap questions at the end', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach'] },
   { key: 'pauses', group: 'Lesson', label: 'Pause-and-try moments', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach', 'explain'] },
-  { key: 'pauseLength', group: 'Lesson', label: 'Length of pause-and-try moments', stage: 'build', type: 'number', default: 1,
-    min: 0.5, max: 2, step: 0.25, hint: '× the length the lesson asks for' },
+
   { key: 'voice', group: 'Voice', label: 'Voice', stage: 'narration', type: 'choice', default: 'Charon',
     choices: Object.fromEntries(Object.entries(VOICES).map(([k, v]) => [k, { label: k, hint: v }])) },
   { key: 'tone', group: 'Voice', label: 'Tone', stage: 'narration', type: 'choice', default: 'warm', allowText: true,
@@ -43,6 +42,8 @@ export const SETTINGS = [
     choices: { natural: { label: 'natural', hint: 'as the voice read it' }, tight: { label: 'tight', hint: 'short breaths (default)' },
       brisk: { label: 'brisk', hint: 'very short breaths' } } },
   { key: 'subtitles', group: 'Video', label: 'Subtitles on the video', stage: 'render', type: 'boolean', default: true },
+  { key: 'pauseLength', group: 'Lesson', label: 'Length of pause-and-try moments', stage: 'build', type: 'number', default: 1,
+    min: 0.5, max: 2, step: 0.25, hint: '× the length the lesson asks for', appliesTo: ['teach', 'explain'] },
   { key: 'ttsModel', group: 'Models', label: 'Narration model', stage: 'narration', type: 'text', default: 'gemini-3.8-flash-lite-tts' },
   { key: 'solver', group: 'Models', label: 'Model that solves the question', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen',
     hint: 'provider:model, e.g. gemini:gemini-4-hydrogen, opencode:deepseek-v4.1-flash, agent:<dir>' },

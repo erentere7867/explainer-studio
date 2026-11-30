@@ -10,7 +10,8 @@
     "render": "node engine/cli.mjs render",
     "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs",
     "validate": "node engine/cli.mjs validate",
-    "schema": "node engine/plan/schema.mjs"
+    "schema": "node engine/plan/schema.mjs",
+    "app": "node app/server.mjs"
   },
   "dependencies": {
     "@fontsource/caveat": "5.1.0",
@@ -19,6 +20,7 @@
     "ajv": "^8.17.1",
     "katex": "0.16.11",
     "three": "0.170.0",
-    "undici": "^6.21.3"
+    "undici": "^6.21.3",
+    "playwright": "1.63.0"
   }
 }

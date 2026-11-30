@@ -1,0 +1,298 @@
+// Explainer Studio web app (prototype): sign in with a password, upload a photo, scan, PDF or text of a question,
+// choose how it should be explained, and get a narrated video. One job runs at a time (rendering is CPU bound).
+//
+//   APP_PASSWORD=... GEMINI_API_KEY=... node app/server.mjs        (PORT: default the first free port from 8787)
+//   APP_LLM: the model for reading, solving and writing (default gemini:gemini-4-hydrogen)
+//
+// Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
+// app-data/lessons/job-<id>/; videos come out in out/job-<id>/<part>/video.mp4. Nothing here is committed.
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createServer as netServer } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { extname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
+import { STYLES } from '../engine/plan/schema.mjs';
+import { SETTINGS, partId } from '../engine/settings.mjs';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const DATA = join(ROOT, 'app-data');
+const PASSWORD = process.env.APP_PASSWORD;
+const LLM = process.env.APP_LLM || 'gemini:gemini-4-hydrogen';
+const EXTRACT_LLM = process.env.APP_EXTRACT_LLM || LLM;
+if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
+mkdirSync(join(DATA, 'jobs'), { recursive: true });
+mkdirSync(join(DATA, 'lessons'), { recursive: true });
+
+// ── sessions ───────────────────────────────────────────────────────────────────────────────────────────────────
+const sessions = new Set();
+const sha = (s) => createHash('sha256').update(String(s)).digest();
+const passwordOk = (p) => timingSafeEqual(sha(p), sha(PASSWORD));
+const cookie = (req, name) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find(([k]) => k === name)?.[1];
+const signedIn = (req) => sessions.has(cookie(req, 'sid'));
+let lastFail = 0;
+
+// ── jobs ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// job: { id, created, name, settings, status, error, questions, constants, lessons: { [part]: lesson } }
+// lesson: { qid, explanation, status: queued|running|done|failed, stage, progress, error, log[], video, seconds }
+const jobs = new Map();
+for (const id of readdirSync(join(DATA, 'jobs'))) {
+  const f = join(DATA, 'jobs', id, 'job.json');
+  if (!existsSync(f)) continue;
+  const job = JSON.parse(readFileSync(f, 'utf8'));
+  // A job interrupted by a restart is shown as failed, not left spinning.
+  if (['queued', 'reading'].includes(job.status)) Object.assign(job, { status: 'failed', error: 'interrupted by a server restart' });
+  for (const l of Object.values(job.lessons || {})) if (['queued', 'running'].includes(l.status)) Object.assign(l, { status: 'failed', error: 'interrupted by a server restart' });
+  jobs.set(id, job);
+}
+const save = (job) => writeFileSync(join(DATA, 'jobs', job.id, 'job.json'), JSON.stringify(job, null, 1));
+const publicJob = (j) => ({ ...j, lessons: Object.fromEntries(Object.entries(j.lessons || {}).map(([k, l]) => [k, { ...l, log: l.log.slice(-40) }])) });
+
+const queue = [];
+let busy = false;
+function enqueue(task) { queue.push(task); pump(); }
+async function pump() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const task = queue.shift();
+  try { await task(); } catch (e) { console.error(e); }
+  busy = false;
+  pump();
+}
+const position = (job, part) => {
+  const i = queue.findIndex((t) => t.job === job.id && t.part === part);
+  return i < 0 ? 0 : i + 1;
+};
+
+/** The settings a student may set from the page (models are chosen by the server). */
+const USER_SETTINGS = SETTINGS.filter((s) => s.group !== 'Models');
+function cleanSettings(raw = {}) {
+  const out = {};
+  for (const s of USER_SETTINGS) {
+    const v = raw[s.key];
+    if (v === undefined || v === '') continue;
+    if (s.type === 'boolean') out[s.key] = v === true || v === 'true' || v === 'on';
+    else if (s.type === 'number') { const n = Number(v); if (Number.isFinite(n)) out[s.key] = Math.min(s.max, Math.max(s.min, n)); }
+    else if (s.type === 'choice') { if (v in s.choices || (s.allowText && String(v).length <= 200)) out[s.key] = String(v); }
+  }
+  return out;
+}
+
+function readJob(job) {
+  job.status = 'reading';
+  save(job);
+  return async () => {
+    try {
+      const dir = join(DATA, 'jobs', job.id);
+      const set = await extractQuestions({ file: job.file ? join(dir, job.file) : null, text: job.file ? null : readFileSync(join(dir, 'text.txt'), 'utf8'), llm: EXTRACT_LLM });
+      Object.assign(job, { status: 'ready', subject: set.subject, constants: set.constants, questions: set.questions });
+      writeFileSync(join(dir, 'questions.json'), JSON.stringify({ name: job.name, constants: set.constants, questions: set.questions }, null, 1));
+      save(job);
+      // One question: start its lesson straight away.
+      if (set.questions.length === 1) startLesson(job, set.questions[0].id, job.settings);
+    } catch (e) {
+      Object.assign(job, { status: 'failed', error: e.message });
+      save(job);
+    }
+  };
+}
+
+const STAGES = [ // log line -> what the student sees
+  [/solver call/, 'Solving the question with code', 10], [/: answer /, 'Answer verified', 25], [/planner call 1/, 'Writing the lesson', 30],
+  [/plan attempt 1: [1-9]/, 'Fixing what the checks found', 50], [/planner call [2-9]/, 'Fixing what the checks found', 52],
+  [/plan accepted/, 'Lesson accepted', 60], [/TTS: generating/, 'Recording the narration', 65], [/^built /, 'Laying out the boards', 75],
+  [/check:/, 'Boards checked', 78], [/frame \d+\/\d+/, 'Rendering the video', 80], [/distinct frames/, 'Encoding the video', 96],
+];
+
+function startLesson(job, qid, settings) {
+  const s = cleanSettings(settings);
+  const explanation = s.explanation || 'teach';
+  const part = partId(qid, explanation);
+  const lessonName = `job-${job.id}`;
+  const lessonDir = join(DATA, 'lessons', lessonName);
+  // Each explanation type is its own part; a second request with other voice settings replaces the first.
+  job.lessons ||= {};
+  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous video', progress: 0, log: [] };
+  save(job);
+  const task = async () => {
+    const lesson = job.lessons[part];
+    Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now() });
+    save(job);
+    mkdirSync(lessonDir, { recursive: true });
+    // The lesson's own settings are the student's choices, so the output folder carries no variant suffix.
+    const { explanation: _, ...rest } = s;
+    writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
+      title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
+      settings: { ...rest, solver: LLM, planner: LLM },
+    }, null, 1)};\n`);
+    const code = await new Promise((done) => {
+      const child = spawn(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), 'generate', lessonDir, '--only', qid, '--explanation', explanation, '--render'],
+        { cwd: ROOT, env: process.env });
+      const onLine = (line) => {
+        if (!line.trim()) return;
+        lesson.log.push(line);
+        if (lesson.log.length > 400) lesson.log.splice(0, 100);
+        for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
+        const f = /frame (\d+)\/(\d+)/.exec(line);
+        if (f) lesson.progress = Math.max(lesson.progress, 80 + Math.round((15 * Number(f[1])) / Number(f[2])));
+      };
+      let buf = '';
+      const feed = (d) => { buf += d; const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(onLine); };
+      child.stdout.on('data', feed);
+      child.stderr.on('data', feed);
+      child.on('close', (c) => { if (buf) onLine(buf); done(c); });
+    });
+    const video = join(ROOT, 'out', lessonName, part, 'video.mp4');
+    if (existsSync(video) && statSync(video).mtimeMs > lesson.started) {
+      const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(ROOT, 'out', lessonName, part, 'index.html'), 'utf8'));
+      Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, video: `/files/${job.id}/${part}/video.mp4`,
+        seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
+    } else {
+      const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
+      Object.assign(lesson, { status: 'failed', stage: 'Failed', error: why });
+    }
+    save(job);
+  };
+  task.job = job.id;
+  task.part = part;
+  enqueue(task);
+}
+
+// ── http ───────────────────────────────────────────────────────────────────────────────────────────────────────
+const send = (res, code, body, type = 'application/json') => {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+};
+const STATIC = { '/app.js': 'text/javascript', '/style.css': 'text/css' };
+const FONTS = { '/fonts/inter-400.woff2': '@fontsource/inter/files/inter-latin-400-normal.woff2',
+  '/fonts/inter-600.woff2': '@fontsource/inter/files/inter-latin-600-normal.woff2', '/fonts/inter-800.woff2': '@fontsource/inter/files/inter-latin-800-normal.woff2' };
+
+async function formData(req) {
+  return new Request('http://local/', { method: 'POST', headers: req.headers, body: Readable.toWeb(req), duplex: 'half' }).formData();
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://local');
+    const p = url.pathname;
+    if (p === '/style.css' || FONTS[p]) {
+      const file = FONTS[p] ? join(ROOT, 'node_modules', FONTS[p]) : join(ROOT, 'app', 'public', 'style.css');
+      res.writeHead(200, { 'Content-Type': FONTS[p] ? 'font/woff2' : 'text/css', 'Cache-Control': 'max-age=3600' });
+      return createReadStream(file).pipe(res);
+    }
+    if (p === '/login' && req.method === 'POST') {
+      const form = await formData(req);
+      // One attempt per second at most: enough for a person, slow for guessing.
+      const wait = Math.max(0, lastFail + 1000 - Date.now());
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (!passwordOk(form.get('password') || '')) { lastFail = Date.now(); res.writeHead(303, { Location: '/?wrong=1' }); return res.end(); }
+      const sid = randomBytes(24).toString('hex');
+      sessions.add(sid);
+      res.writeHead(303, { Location: '/', 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` });
+      return res.end();
+    }
+    if (p === '/logout' && req.method === 'POST') {
+      sessions.delete(cookie(req, 'sid'));
+      res.writeHead(303, { Location: '/', 'Set-Cookie': 'sid=; Path=/; Max-Age=0' });
+      return res.end();
+    }
+    if (!signedIn(req)) {
+      if (p === '/') return send(res, 200, loginPage(url.searchParams.has('wrong')), 'text/html; charset=utf-8');
+      return send(res, 401, { error: 'sign in first' });
+    }
+    if (p === '/') return send(res, 200, readFileSync(join(ROOT, 'app', 'public', 'index.html')), 'text/html; charset=utf-8');
+    if (STATIC[p]) return send(res, 200, readFileSync(join(ROOT, 'app', 'public', p.slice(1))), STATIC[p]);
+    if (p === '/api/settings') return send(res, 200, { settings: USER_SETTINGS, styles: STYLES, model: LLM });
+    if (p === '/api/jobs' && req.method === 'GET') {
+      const list = [...jobs.values()].sort((a, b) => b.created - a.created).map((j) => {
+        const pj = publicJob(j);
+        for (const [part, l] of Object.entries(pj.lessons)) if (l.status === 'queued') l.position = position(j, part);
+        return pj;
+      });
+      return send(res, 200, { jobs: list, busy, queued: queue.length });
+    }
+    if (p === '/api/jobs' && req.method === 'POST') {
+      const form = await formData(req);
+      const file = form.get('file'), text = (form.get('text') || '').trim();
+      if ((!file || !file.size) && !text) return send(res, 400, { error: 'add a file or paste the question' });
+      const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
+      mkdirSync(dir, { recursive: true });
+      const job = { id, created: Date.now(), settings: cleanSettings(JSON.parse(form.get('settings') || '{}')), lessons: {} };
+      if (file && file.size) {
+        const ext = extname(file.name || '').toLowerCase();
+        if (!MIME[ext]) return send(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
+        if (file.size > 20 * 1024 * 1024) return send(res, 400, { error: 'the file is larger than 20 MB' });
+        writeFileSync(join(dir, `upload${ext}`), Buffer.from(await file.arrayBuffer()));
+        Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });
+      } else {
+        writeFileSync(join(dir, 'text.txt'), text.slice(0, 20000));
+        job.name = text.slice(0, 60).replace(/\s+/g, ' ');
+      }
+      jobs.set(id, job);
+      const task = readJob(job);
+      task.job = id;
+      enqueue(task);
+      return send(res, 200, { id });
+    }
+    const m = /^\/api\/jobs\/([a-f0-9]{12})\/lessons$/.exec(p);
+    if (m && req.method === 'POST') {
+      const job = jobs.get(m[1]);
+      if (!job || job.status !== 'ready') return send(res, 404, { error: 'no such job, or its questions are not read yet' });
+      const body = JSON.parse(await new Response(Readable.toWeb(req)).text() || '{}');
+      if (!job.questions.some((q) => q.id === body.qid)) return send(res, 400, { error: 'no such question' });
+      startLesson(job, body.qid, body.settings || job.settings);
+      return send(res, 200, { ok: true });
+    }
+    const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
+    if (f) {
+      const file = join(ROOT, 'out', `job-${f[1]}`, f[2], f[3]);
+      if (!existsSync(file)) return send(res, 404, { error: 'not found' });
+      return streamFile(req, res, file, f[3].endsWith('.mp4') ? 'video/mp4' : 'text/plain; charset=utf-8');
+    }
+    send(res, 404, { error: 'not found' });
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: e.message });
+  }
+});
+
+/** Videos support range requests, so the browser can seek. */
+function streamFile(req, res, file, type) {
+  const size = statSync(file).size, range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  if (range) {
+    const start = range[1] ? Number(range[1]) : size - Number(range[2]), end = range[1] && range[2] ? Number(range[2]) : size - 1;
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
+    return createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes' });
+  createReadStream(file).pipe(res);
+}
+
+function loginPage(wrong) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Explainer Studio</title><link rel="stylesheet" href="/style.css"></head><body class="login">
+<form method="post" action="/login" class="card login-card">
+  <h1>Explainer Studio</h1><p class="muted">Turn any question into a narrated lesson.</p>
+  <label>Password<input type="password" name="password" autofocus autocomplete="current-password" required></label>
+  ${wrong ? '<p class="error">Wrong password.</p>' : ''}
+  <button type="submit">Sign in</button>
+</form></body></html>`;
+}
+
+/** First free port from `from`, so the app never collides with another service on the VPS. */
+function freePort(from) {
+  return new Promise((ok) => {
+    const s = netServer().once('error', () => ok(freePort(from + 1))).once('listening', () => s.close(() => ok(from)));
+    s.listen(from, '0.0.0.0');
+  });
+}
+
+const port = Number(process.env.PORT) || await freePort(8787);
+server.listen(port, '0.0.0.0', () => {
+  const ips = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+  console.log(`Explainer Studio on port ${port}: ${ips.map((ip) => `http://${ip}:${port}`).join('  ') || `http://localhost:${port}`}`);
+  console.log(`model: ${LLM}`);
+});

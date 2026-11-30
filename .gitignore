@@ -5,3 +5,4 @@ out/
 *.wav
 .env
 test/
+app-data/

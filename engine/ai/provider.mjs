@@ -38,9 +38,11 @@ async function post(url, headers, body, { retries = 3, log }) {
   }
 }
 
+// A message may carry files (images, PDFs) as { mimeType, data: base64 }: the question the student uploaded.
 const geminiBody = ({ system, messages, json, maxTokens }) => ({
   ...(system && { systemInstruction: { parts: [{ text: system }] } }),
-  contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+  contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [...(m.files || []).map((f) => ({ inlineData: { mimeType: f.mimeType, data: f.data } })), { text: m.content }] })),
   generationConfig: { ...(json && { responseMimeType: 'application/json' }), ...(maxTokens && { maxOutputTokens: maxTokens }) },
 });
 
@@ -69,7 +71,7 @@ export async function complete(spec, req) {
       if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
       mkdirSync(m.model, { recursive: true });
       const prompt = join(m.model, `${req.stage}-${n}.prompt.md`);
-      writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${x.content}`),
+      writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${(x.files || []).map((f) => `[attached file: ${f.path || f.mimeType}]\n`).join('')}${x.content}`),
         `=== YOUR TURN ===\nReply as the assistant to the last USER message above${json ? ', with one JSON object and nothing else' : ''}.`].join('\n\n'));
       const e = new Error(`answer needed: read ${prompt}, write the reply to ${file}`);
       e.needResponse = file;
@@ -92,8 +94,10 @@ export async function complete(spec, req) {
   const url = m.provider === 'opencode' ? 'https://opencode.ai/zen/v1/chat/completions' : `${m.url.replace(/\/$/, '')}/chat/completions`;
   const key = m.provider === 'opencode' ? process.env.OPENCODE_API_KEY : process.env.OPENAI_API_KEY;
   if (!key) throw new Error(`Set ${m.provider === 'opencode' ? 'OPENCODE_API_KEY' : 'OPENAI_API_KEY'}.`);
+  const content = (x) => (x.files?.length ? [...x.files.map((f) => ({ type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } })),
+    { type: 'text', text: x.content }] : x.content);
   const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }),
-    messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages] };
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map((x) => ({ role: x.role, content: content(x) }))] };
   const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
   const c = data.choices?.[0];
   if (!c?.message?.content) throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);

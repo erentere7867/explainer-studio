@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { RATE, synthAll } from './tts.mjs';
+import { PYTHON } from './python-path.mjs';
 
 const ENGINE = new URL('.', import.meta.url).pathname;
 const SCENE_IN = 0.7; // board change before the first beat of a scene
@@ -57,7 +58,7 @@ const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
 function heard(pcmFile) {
   const cache = `${pcmFile}.words.json`;
   if (!existsSync(cache)) {
-    const out = execFileSync('python3', ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
+    const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
     writeFileSync(cache, out);
   }
   return JSON.parse(readFileSync(cache, 'utf8'));

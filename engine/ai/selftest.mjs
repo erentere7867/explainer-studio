@@ -36,7 +36,8 @@ await test('options are read as numbers', () => {
   assert.equal(optionValue('Silver'), null);
 });
 await test('answer check: closest option, disagreement and distance', () => {
-  assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E' }), { option: 'E', value: 19.738 });
+  assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E', unit: 'L' }), { option: 'E', value: 19.738, unit: 'L' });
+  assert.deepEqual(verifyAnswer({ options: [] }, { value: 2.5, unit: 'M' }), { option: null, value: 2.5, unit: 'M' }); // open question
   assert.match(verifyAnswer(q, { value: 19.738, option: 'D' }).problem, /closest option to 19.738 is E/);
   assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
   assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');

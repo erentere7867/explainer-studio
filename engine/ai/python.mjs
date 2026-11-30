@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PYTHON } from '../python-path.mjs';
 
 const ALLOWED = new Set(['math', 'cmath', 'json', 'fractions', 'decimal', 'statistics', 'itertools', 'functools',
   'collections', 're', 'sympy', 'numpy']);
@@ -27,7 +28,7 @@ export function runPython(code, { timeout = 30e3 } = {}) {
   if (reason) return { ok: false, error: reason };
   const dir = mkdtempSync(join(tmpdir(), 'solve-'));
   try {
-    const stdout = execFileSync('python3', ['-I', '-c', code], { cwd: dir, timeout, maxBuffer: 1 << 22,
+    const stdout = execFileSync(PYTHON, ['-I', '-c', code], { cwd: dir, timeout, maxBuffer: 1 << 22,
       env: { PATH: process.env.PATH, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     return { ok: true, stdout };
   } catch (e) {

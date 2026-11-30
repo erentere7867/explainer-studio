@@ -22,6 +22,8 @@ export function optionValue(s) {
 export function verifyAnswer(q, ans) {
   const L = 'ABCDEFGH';
   if (!ans || (!ans.option && ans.value == null)) return { problem: 'the program did not call answer()' };
+  // An open question (no options): the computed value is the answer.
+  if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
   const vals = (q.options || []).map(optionValue);
   let option = ans.option;
   if (ans.value != null && vals.length && vals.every((v) => v !== null)) {
@@ -32,7 +34,7 @@ export function verifyAnswer(q, ans) {
     option = L[k];
   }
   if (!option || !L.slice(0, (q.options || []).length || 8).includes(option)) return { problem: `no valid option chosen (${option})` };
-  return { option, value: ans.value };
+  return { option, value: ans.value, unit: ans.unit };
 }
 
 const ELEMENT_NAMES = Object.fromEntries(('H hydrogen,He helium,Li lithium,Be beryllium,B boron,C carbon,N nitrogen,O oxygen,' +
@@ -142,7 +144,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     save();
     throw new Error(`${q.id}: ${summary.verdict}; no lesson written`);
   }
-  log(`${q.id}: answer ${verified.option}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ''}; ${Object.keys(run.facts).length} facts`);
+  log(`${q.id}: answer ${verified.option ?? ''}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(run.facts).length} facts`);
 
   // 3–4. Plan, validate, repair.
   const system = plannerSystem(style, options);
@@ -159,7 +161,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
       plan.source = { text: q.text, options: q.options || [], constants: constants || '' };
       plan.facts = run.facts;
       report = validatePlan(plan);
-      if (plan.answer?.option && plan.answer.option !== verified.option) {
+      if (verified.option && plan.answer?.option && plan.answer.option !== verified.option) {
         report.errors.push({ path: 'answer', message: `the verified answer is ${verified.option}, not ${plan.answer.option}` });
         report.ok = false;
       }
