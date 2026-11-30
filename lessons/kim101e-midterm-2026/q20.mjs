@@ -64,7 +64,7 @@ export default {
       B('The exit fee comes from the 400 nanometre threshold. Pause and work it out.',
         M('\\orange{\\Phi} = \\frac{1.986 \\times 10^{-25}}{400 \\times 10^{-9}} = \\ ?'), pause(5)),
       B('4.97 times ten to the minus nineteen joules. The photon brings more than the fee.',
-        Svg(910, 240, bars, { scale: 1.25 }), M('\\orange{\\Phi = 4.97 \\times 10^{-19}\\ \\text{J}}')),
+        Svg(910, 240, bars, { scale: 1.0 }), M('\\orange{\\Phi = 4.97 \\times 10^{-19}\\ \\text{J}}')),
       B('Left over: 6.62 minus 4.97, which is 1.66 times ten to the minus nineteen joules, about one electronvolt. That’s the electrons’ kinetic energy: more than zero.',
         show('left', { at: 'Left over' }), show('leftl', { at: 'Left over' }),
         Box('answer', 'Result', '{green|$KE = 1.66 \\times 10^{-19}$ J $> 0$}: electrons fly out **with speed**', { id: 'r' }), hl('r', { at: 'more than zero', hold: Infinity })),

@@ -89,7 +89,7 @@ export default {
       B('Your turn, the other way round. What is the wavelength of the photon emitted when hydrogen’s electron drops from level three to level two? Pause and solve it.',
         T('Hydrogen, $n = 3 \\to 2$. **Find $\\lambda$.**'), pause(10)),
       B('The gap is R H times one quarter minus one ninth, which is 3.026 times ten to the minus nineteen joules. Lambda is h c over that: 656 nanometres. Red light, hydrogen’s famous red line.',
-        M('\\Delta E = 2.179 \\times 10^{-18}\\left(\\tfrac14 - \\tfrac19\\right) = 3.026 \\times 10^{-19}\\ \\text{J} \\;\\Rightarrow\\; \\lambda = \\frac{1.986 \\times 10^{-25}}{3.026 \\times 10^{-19}} = \\mathbf{656\\ nm}')),
+        M('\\Delta E = 2.179 \\times 10^{-18}\\left(\\tfrac14 - \\tfrac19\\right) = 3.026 \\times 10^{-19}\\ \\text{J}'), M('\\lambda = \\frac{1.986 \\times 10^{-25}}{3.026 \\times 10^{-19}} = \\mathbf{656\\ nm}')),
     ),
     S('Recap: say it back', 'wide',
       B('Test yourself out loud. What does the photon’s energy equal? How are energy and wavelength linked? And why must the level be a whole number? Pause.',

@@ -23,7 +23,7 @@ const both = lewis(110, [3, 1], [['l'], [], ['t', 'r', 'b']], [0, 1, -1], 'fc1')
   `<text class="f" x="530" y="122" font-size="26" fill="var(--muted)">①</text>` +
   lewis(330, [2, 2], [['t', 'b'], [], ['t', 'b']], [-1, 1, 0], 'fc2') + `<text class="f" x="530" y="342" font-size="26" fill="var(--muted)">②</text>`;
 
-const n2o = { atoms: [{ el: 'N', p: [-2.2, 0, 0] }, { el: 'N', p: [0, 0, 0] }, { el: 'O', p: [2.2, 0, 0] }], bonds: [[0, 1, 3], [1, 2, 1]], height: 300, tilt: 0.3, spin: 0.5 };
+const n2o = { atoms: [{ el: 'N', p: [-2.2, 0, 0] }, { el: 'N', p: [0, 0, 0] }, { el: 'O', p: [2.2, 0, 0] }], bonds: [[0, 1, 3], [1, 2, 1]], height: 340, tilt: 0.3, spin: 0.5 };
 
 export default {
   label: 'Question 17',
@@ -40,7 +40,7 @@ export default {
       B('A Lewis structure shows where the outer electrons are: each line is a bond, a shared pair of electrons, and dots are lone pairs, electrons that belong to one atom only.',
         T('{blue|**line**} = a bond (2 shared electrons) · {purple|**dots**} = lone pairs'), Mol(n2o, { to: 'R' })),
       B('Count the electrons first. Nitrogen has five valence electrons, oxygen six: five plus five plus six is sixteen. Experiments show the atoms are joined nitrogen, nitrogen, oxygen, in a straight line.',
-        M('2 \\times 5 + 6 = 16\\ e^- \\qquad \\ce{N - N - O}\\ (\\text{linear})')),
+        M('2 \\times 5 + 6 = 16\\ e^-'), M('\\ce{N - N - O}\\ (\\text{linear})')),
       B('Every atom wants eight electrons around it, an octet. A puzzle: sixteen electrons can be arranged in more than one way that gives every atom its octet. Which arrangement does nature prefer? Pause and think.',
         Box('warn', 'Puzzle', 'two different drawings both give every atom an **octet**. Which one is real?'), pause(5)),
     ),
@@ -65,11 +65,11 @@ export default {
       B('Here are the two candidates. In the first, a triple bond joins the nitrogens and a single bond joins nitrogen to oxygen. In the second, two double bonds. Check: every atom has eight electrons around it in both.',
         Svg(560, 440, both, { to: 'R', scale: 1.25 }), T('① $\\ce{N#N-O}$   ② $\\ce{N=N=O}$: both give every atom an octet')),
       B('Structure one. The end nitrogen: five, minus two, minus three, is zero. The middle nitrogen: five, minus zero, minus four, is plus one. Now the oxygen: pause and work it out.',
-        M('\\ce{N}: 5 - 2 - 3 = 0 \\qquad \\ce{N}: 5 - 0 - 4 = +1 \\qquad \\ce{O}: 6 - 6 - 1 = \\ ?'), pause(5)),
+        M('\\ce{N}: 5 - 2 - 3 = 0 \\quad \\ce{N}: 5 - 0 - 4 = +1'), M('\\ce{O}: 6 - 6 - 1 = \\ ?'), pause(5)),
       B('Six minus six minus one: minus one.',
-        show('fc1', { at: 'minus one' }), M('\\text{①}: \\ 0,\\ +1,\\ \\pink{-1}')),
+        show('fc1', { at: 'minus one' }), M('(1):\\ \\ 0,\\ +1,\\ \\pink{-1}')),
       B('Structure two. The end nitrogen has two lone pairs and a double bond: five minus four minus two, minus one. The middle nitrogen, plus one. The oxygen: six minus four minus two, zero.',
-        show('fc2', { at: 'Structure two' }), M('\\text{②}: \\ \\pink{-1},\\ +1,\\ 0')),
+        show('fc2', { at: 'Structure two' }), M('(2):\\ \\ \\pink{-1},\\ +1,\\ 0')),
     ),
     S('Step 4 · Pick the winner', 'wide',
       B('Both structures have one minus one and one plus one, so the first rule, charges near zero, is a tie.',
