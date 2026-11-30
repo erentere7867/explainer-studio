@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
+import { partId, resolveSettings } from '../settings.mjs';
 import { checkNumbers, numbersIn } from './numbers.mjs';
 import { validatePlan } from './validate.mjs';
 
@@ -89,6 +90,55 @@ test('twin problem: its own answer cue and distractor options are allowed', () =
   assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
   turn.beats[0].show.at(-1).items = ['4.93 L', '9.12 L', '14.81 L'];
   assert.match(checkNumbers(plan).errors[0].message, /none of the twin options is the computed twin answer/);
+});
+// The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
+const example = (style) => {
+  const plan = withFacts();
+  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/q01-${style}.json`, import.meta.url), 'utf8'));
+  return { ...ex, facts: plan.facts, source: plan.source };
+};
+test('explain and quick examples: valid, every number traced, within their word budgets', () => {
+  for (const style of ['explain', 'quick']) {
+    const r = validatePlan(example(style));
+    assert.equal(r.ok, true, `${style}: ${JSON.stringify(r.errors, null, 1)}`);
+    assert.equal(r.warnings.length, 0, `${style}: ${JSON.stringify(r.warnings, null, 1)}`);
+    const [lo, hi] = { explain: [450, 780], quick: [220, 450] }[style];
+    assert.ok(r.stats.words >= lo && r.stats.words <= hi, `${style}: ${r.stats.words} words`);
+  }
+});
+test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
+  const quick = example('quick');
+  quick.boards[2].beats[0].pause = 5;
+  assert.match(validatePlan(quick).errors.map((e) => e.message).join('\n'), /1 pauses; the Quick solve style uses 0–0/);
+  const long = example('quick');
+  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(25);
+  assert.match(validatePlan(long).errors.map((e) => e.message).join('\n'), /spoken words .* allows about 220–450/);
+  const steps = example('quick');
+  steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[3])));
+  assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
+  const teach = withFacts();
+  teach.options = { practice: false };
+  assert.match(validatePlan(teach).errors.map((e) => e.message).join('\n'), /role "your_turn" is not part of/);
+  teach.boards = teach.boards.filter((b) => b.role !== 'your_turn');
+  assert.equal(validatePlan(teach).ok, true);
+});
+test('settings: defaults, lesson, command line, output folder, bad values', () => {
+  const lesson = { voice: { model: 'gemini-3.8-flash-lite-tts', name: 'Charon', style: 'warm, patient teacher' } };
+  const d = resolveSettings(lesson);
+  assert.equal(d.values.explanation, 'teach');
+  assert.equal(d.voice.name, 'Charon');
+  assert.equal(d.suffix, '');
+  assert.deepEqual(d.pace, { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 });
+  const o = resolveSettings(lesson, { voice: 'Kore', speed: '1.1', gaps: 'natural', tone: 'lively' });
+  assert.equal(o.suffix, '-kore-tone-lively-x1.1-gaps-natural');
+  assert.match(o.voice.style, /lively teacher/);
+  assert.deepEqual(o.pace, { sentence: 99, comma: 99, other: 99, tempo: 1.1 });
+  assert.equal(resolveSettings(lesson, { gaps: 'natural' }).pace, false);
+  assert.throws(() => resolveSettings(lesson, { speed: '2' }), /outside 0.9–1.25/);
+  assert.throws(() => resolveSettings(lesson, { explanation: 'lecture' }), /not one of teach, explain, quick/);
+  assert.throws(() => resolveSettings(lesson, { colour: 'red' }), /unknown setting/);
+  assert.equal(partId('q01', 'teach'), 'q01');
+  assert.equal(partId('q01', 'quick'), 'q01-quick');
 });
 test('number reading: separators, spoken thousands, formulas and exponents', () => {
   assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626']);

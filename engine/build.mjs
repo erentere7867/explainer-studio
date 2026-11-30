@@ -228,7 +228,7 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
         c += p.length + 1;
         tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when(c / len)).toFixed(3), text: p });
       }
-      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0);
+      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
       if (hold) {
         tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) });
         offset += hold;
@@ -283,7 +283,7 @@ function page(lesson, part, scenes, tl) {
 <div class="progress"><i id="bar"></i></div></header>
 <main>${scenes}</main>
 <div id="pause"><b>❚❚</b> Pause and try<i></i></div>
-<div id="sub"><span></span></div>
+<div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
 <script>window.TL = ${JSON.stringify(tl)};</script>
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;

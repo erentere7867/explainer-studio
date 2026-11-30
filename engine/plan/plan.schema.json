@@ -8,12 +8,9 @@
   },
   "style": {
    "enum": [
-    "quick",
-    "explain",
     "teach",
-    "deep",
-    "cram",
-    "socratic"
+    "explain",
+    "quick"
    ]
   },
   "label": {
@@ -64,6 +61,22 @@
    "required": [
     "text"
    ],
+   "additionalProperties": false
+  },
+  "options": {
+   "type": "object",
+   "properties": {
+    "practice": {
+     "type": "boolean"
+    },
+    "recap": {
+     "type": "boolean"
+    },
+    "pauses": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
    "additionalProperties": false
   },
   "source": {
@@ -153,8 +166,6 @@
        "answer",
        "spot",
        "your_turn",
-       "drill",
-       "beyond",
        "recap"
       ]
      },

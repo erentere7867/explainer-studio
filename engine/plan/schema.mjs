@@ -11,7 +11,7 @@ export const QUANTITY_COLORS = ['blue', 'orange', 'green', 'purple', 'grey'];
 /** Emphasis colours need no entry in the colour key. */
 export const EMPHASIS_COLORS = ['yellow', 'pink', 'ink', 'muted'];
 
-/** Board roles, in the order of the lesson template (.claude/skills/explain/SKILL.md). */
+/** Board roles, in the order of the lesson template (.claude/skills/explain/SKILL.md). Styles may reword them. */
 export const ROLES = {
   question: 'The full question and options, read aloud, key data highlighted in its future colour, and a one-line summary "[situation] · [given] · want: [quantity]". No solving.',
   picture: 'The question as a drawing built part by part; the unknown is something you can point at. Ends with a prediction pause on the central puzzle.',
@@ -22,41 +22,62 @@ export const ROLES = {
   answer: 'Pick the option and strike the rest; sense checks (sign, estimate, everyday comparison) and the most likely trap.',
   spot: 'How to recognise this type next time: the clues and the recipe in 3–5 coloured steps, and one variant.',
   your_turn: 'A twin problem with different numbers, the recipe as a scaffold, a long pause, then a compact solution.',
-  drill: 'A rapid twin problem (exam cram): stated, short pause, worked in one or two lines.',
-  beyond: 'Deep dive: why the principle is true, a connection to another topic, a misconception, or the limits of the model used.',
   recap: 'Say it back: 2–3 questions, a pause, short answers, and the key sentence word for word.',
 };
 
 /**
- * Teaching styles: one shared template, different depth. `ranks` gives each allowed role its place [earliest,
- * latest]; boards must not go backwards. `required` is the minimum count of each role.
+ * The three explanation types. One shared method (principles, components, checks); the type decides which boards
+ * exist, how much room each idea gets, and the length. `ranks` gives each allowed role its place [earliest, latest]
+ * (boards never go backwards); `required` is the minimum count of each role; `words` is the spoken-word budget
+ * (2.6 words per second); `max` caps the count of a role; `roles` rewords a role for this type.
  */
 const teachRanks = { question: [0, 0], picture: [1, 1], concept: [1, 3], idea: [2, 2], step: [3, 3], formula: [3, 3],
   answer: [4, 4], spot: [5, 5], your_turn: [6, 6], recap: [7, 7] };
 export const STYLES = {
-  quick: { name: 'Quick answer', minutes: [1, 2.5], pauses: [0, 0],
-    brief: 'What is asked, the key idea, the steps, the answer, one takeaway. No pauses, no fundamentals unless essential.',
-    required: { question: 1, idea: 1, step: 1, answer: 1 },
-    ranks: { question: [0, 0], idea: [1, 1], step: [2, 2], answer: [3, 3], spot: [4, 4] } },
-  explain: { name: 'Explain', minutes: [3, 5.5], pauses: [0, 2],
-    brief: 'Question, picture, big idea, steps, answer with a sense check, short recap.',
-    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, recap: 1 },
-    ranks: { question: [0, 0], picture: [1, 1], concept: [1, 3], idea: [2, 2], step: [3, 3], formula: [3, 3], answer: [4, 4], recap: [7, 7] } },
-  teach: { name: 'Teach from zero', minutes: [5, 11], pauses: [4, 8],
-    brief: 'The full template: fundamentals just in time, prediction and try-it pauses, spot it next time, your turn, recap.',
-    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, your_turn: 1, recap: 1 }, ranks: teachRanks },
-  deep: { name: 'Deep dive', minutes: [8, 16], pauses: [2, 8],
-    brief: 'Beyond the question: why the principle is true, a derivation, connections, misconceptions, limits of the model.',
-    required: { question: 1, picture: 1, idea: 1, step: 1, formula: 1, answer: 1, beyond: 2, recap: 1 },
-    ranks: { ...teachRanks, beyond: [5, 5], your_turn: [6, 6] } },
-  cram: { name: 'Exam cram', minutes: [2, 5], pauses: [2, 6],
-    brief: 'Recognition clues first, the recipe, the traps in the options, then two or three rapid twin drills.',
-    required: { question: 1, spot: 1, step: 1, answer: 1, drill: 2 },
-    ranks: { question: [0, 0], spot: [1, 1], idea: [1, 1], step: [2, 2], answer: [3, 3], drill: [4, 4], recap: [5, 5] } },
-  socratic: { name: 'Socratic', minutes: [5, 12], pauses: [7, 14],
-    brief: 'Asks before telling at every step: a question, a pause, then the reveal. More pauses, same template.',
-    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, your_turn: 1, recap: 1 }, ranks: teachRanks },
+  teach: {
+    name: 'Teach from zero', minutes: [5, 10], words: [800, 1500], pauses: [4, 8], keyRepeats: 2,
+    brief: 'For a student starting from nothing: the full template, with fundamentals just in time, prediction and try-it pauses, how to spot the type, a twin problem and a recap.',
+    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, your_turn: 1, recap: 1 }, ranks: teachRanks, roles: {},
+  },
+  explain: {
+    name: 'Explain while solving', minutes: [3, 5], words: [450, 780], pauses: [0, 2], keyRepeats: 2, max: { step: 5 },
+    brief: 'For a student who wants to understand this question: it is solved step by step, and each concept is explained at the moment the solution uses it. No theory boards, no twin problem.',
+    required: { question: 1, idea: 1, step: 1, answer: 1, spot: 1 },
+    ranks: { question: [0, 0], idea: [1, 1], step: [2, 2], formula: [2, 2], answer: [3, 3], spot: [4, 4] },
+    roles: {
+      idea: 'What is going on: a picture of the situation (one component, built as its parts are named), the key idea in one or two sentences (the key sentence), and the plan as numbered steps.',
+      step: 'One step of the plan: say what it finds and why; when a term, symbol or formula is used for the first time, explain it right there in one or two plain sentences (what it is, its unit); calculate with units; box the result.',
+      formula: 'Optional: the textbook equation built from this problem\'s numbers in one pass (plain words → symbols), only if the question is about that equation.',
+      answer: 'Pick the option and strike the rest; one sense check against an estimate; the most likely trap in one sentence.',
+      spot: 'The takeaway: one line of clues to recognise this type, the recipe in 3–4 short steps, and the key sentence word for word.',
+    },
+  },
+  quick: {
+    name: 'Quick solve', minutes: [1.5, 3], words: [220, 450], pauses: [0, 0], keyRepeats: 1, max: { step: 3 },
+    brief: 'For a student revising: the question is solved directly and cleanly, every step justified, each concept named in one plain clause as it is used.',
+    required: { question: 1, idea: 1, step: 1, answer: 1, spot: 1 },
+    ranks: { question: [0, 0], idea: [1, 1], step: [2, 2], answer: [3, 3], spot: [4, 4] },
+    roles: {
+      question: 'The full question and options, read aloud, key data highlighted in its future colour. No summary board, no solving.',
+      idea: 'The key idea in one or two sentences (the key sentence) and the plan in one line. A picture only if it makes the idea instant.',
+      step: 'Up to three steps: what is computed and why in one sentence, a concept explained in one clause the first time it appears, the calculation with units, the result boxed.',
+      answer: 'The option picked, the rest struck, one quick sense check.',
+      spot: 'The takeaway: one line to recognise this type next time, and the key sentence.',
+    },
+  },
 };
+
+/** The type a plan is checked against, after the options the user chose (practice and recap boards, pauses). */
+export function effectiveStyle(name, options = {}) {
+  const st = structuredClone(STYLES[name]);
+  if (!st) return null;
+  const drop = (role) => { delete st.required[role]; delete st.ranks[role]; };
+  if (options.practice === false) drop('your_turn');
+  if (options.recap === false) drop('recap');
+  if (options.pauses === false) st.pauses = [0, 0];
+  st.roleText = (r) => st.roles[r] || ROLES[r];
+  return st;
+}
 
 const str = { type: 'string', minLength: 1 };
 const id = { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*$' };
@@ -117,6 +138,8 @@ export const planSchema = obj({
   colors: { type: 'object', minProperties: 1, propertyNames: { enum: QUANTITY_COLORS }, additionalProperties: str },
   key_sentence: str,
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
+  // Choices the user made (set by the harness, not the model): twin problem and recap boards, think pauses.
+  options: obj({ practice: { type: 'boolean' }, recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
   // Provenance, filled in by the harness (not the model): the question as given, and the values the solver's code
   // computed. With facts present, every number in the lesson must trace back to them (numbers.mjs).
   source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),

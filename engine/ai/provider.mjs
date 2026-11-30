@@ -3,9 +3,12 @@
 //   opencode:<model>      OpenCode Zen, OpenAI-compatible (OPENCODE_API_KEY), e.g. opencode:deepseek-v4.1-flash
 //   openai:<model>@<url>  any OpenAI-compatible chat-completions endpoint (OPENAI_API_KEY)
 //   replay:<dir>          recorded responses <dir>/<stage>-<n>.txt, for tests that must not spend credits
+//   agent:<dir>           an outside agent answers: a missing answer is requested as <dir>/<stage>-<n>.prompt.md and
+//                         the run stops (error.needResponse); run again once <dir>/<stage>-<n>.txt exists. Runs are
+//                         deterministic, so earlier answers replay and the conversation continues where it stopped.
 // complete() returns { text, usage: { input, output, thinking }, ms }. Calls wait up to 20 minutes for an answer:
 // thinking models can be silent for minutes, and Node's fetch gives up on headers after 5.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EnvHttpProxyAgent, fetch } from 'undici';
 
@@ -16,7 +19,7 @@ export function parseModel(spec) {
   const i = spec.indexOf(':');
   if (i < 0) throw new Error(`model "${spec}": write provider:model, e.g. gemini:gemini-4-hydrogen`);
   const provider = spec.slice(0, i), rest = spec.slice(i + 1);
-  if (!['gemini', 'opencode', 'openai', 'replay'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
+  if (!['gemini', 'opencode', 'openai', 'replay', 'agent'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
   const [model, url] = rest.split('@');
   return { provider, model, url, spec };
 }
@@ -58,12 +61,22 @@ const replayCount = new Map();
 export async function complete(spec, req) {
   const m = parseModel(spec);
   const { system, messages, json, maxTokens = 32768, log } = req;
-  if (m.provider === 'replay') {
+  if (m.provider === 'replay' || m.provider === 'agent') {
     const key = `${m.model}|${req.stage}`, n = (replayCount.get(key) || 0) + 1;
     replayCount.set(key, n);
     const file = join(m.model, `${req.stage}-${n}.txt`);
-    if (!existsSync(file)) throw new Error(`replay: no recorded response ${file}`);
-    return { text: readFileSync(file, 'utf8'), usage: { input: 0, output: 0, thinking: 0 }, ms: 0 };
+    if (!existsSync(file)) {
+      if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
+      mkdirSync(m.model, { recursive: true });
+      const prompt = join(m.model, `${req.stage}-${n}.prompt.md`);
+      writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${x.content}`),
+        `=== YOUR TURN ===\nReply as the assistant to the last USER message above${json ? ', with one JSON object and nothing else' : ''}.`].join('\n\n'));
+      const e = new Error(`answer needed: read ${prompt}, write the reply to ${file}`);
+      e.needResponse = file;
+      throw e;
+    }
+    const text = readFileSync(file, 'utf8');
+    return { text, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true }, ms: 0 };
   }
   if (m.provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;

@@ -1,7 +1,7 @@
 // Prompts for the two model stages. Everything the model is told about the format comes from the same schema,
 // roles, styles and catalogue the validator enforces, so instructions and checks cannot drift apart.
 import { readFileSync } from 'node:fs';
-import { MARKUP, QUANTITY_COLORS, ROLES, STYLES, catalogue } from '../plan/schema.mjs';
+import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
 
 // ───────────────────────────────────────── solver ─────────────────────────────────────────
 
@@ -56,11 +56,16 @@ export const wrapSolver = (code) => PRELUDE + code + EPILOGUE;
 
 // ───────────────────────────────────────── planner ─────────────────────────────────────────
 
-const EXAMPLE = new URL('../../lessons/kim101e-plan/q01.json', import.meta.url);
+// One worked example per explanation type, all of the same question, so the model sees what each type keeps and cuts.
+const EXAMPLES = {
+  teach: new URL('../../lessons/kim101e-plan/q01.json', import.meta.url),
+  explain: new URL('./examples/q01-explain.json', import.meta.url),
+  quick: new URL('./examples/q01-quick.json', import.meta.url),
+};
 
 const PRINCIPLES = `
-WHO WATCHES: a student who knows nothing about the topic and must (1) follow every step, (2) understand why it works,
-(3) solve the next similar question alone. A correct solution with narration is not enough.
+THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
+guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
 
 WHAT REAL STUDENTS REJECTED (never do these):
 - Text that appears word by word or long sentences on the board: the board holds keywords, equations and labels;
@@ -128,32 +133,76 @@ A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues":
 
 ${MARKUP}`;
 
-export function plannerSystem(style) {
-  const st = STYLES[style];
+// What each explanation type is for, and how it spends its words. These carry most of the difference between types.
+const GUIDES = {
+  teach: (st) => `TYPE: TEACH FROM ZERO (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, ${st.pauses[0]}–${st.pauses[1]} pauses)
+The student may know nothing about this topic and must (1) follow every step, (2) understand why it works, (3) solve the
+next similar question alone. Use the whole template: the question read in full; a picture of it with a prediction
+pause; concept boards only for fundamentals the solution truly needs, each just before it is used; the big idea and the
+plan; one board per step; a formula board when the question rests on a textbook equation; the answer with sense checks
+and the trap; spot it next time; your turn; and the recap. Spend words on understanding, not on repetition: say each
+thing once, and let the board carry what it already shows.`,
+  explain: (st) => `TYPE: EXPLAIN WHILE SOLVING (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, at most ${st.pauses[1]} pauses)
+The student wants to understand THIS question, not take a course on the topic. The lesson is the solution, explained:
+every concept appears at the moment the solution needs it, in one or two plain sentences, and is used straight away.
+- question: read the whole question and its options aloud (never skip or shorten this), then one line: what it asks.
+- idea: a picture of the situation (one component or a figure, its parts revealed as you name them), the key idea in one
+  or two sentences (the key sentence), and the plan as 2–4 numbered steps.
+- step (one per plan step, at most ${st.max.step}): what this step finds and why; each concept used for the first time
+  explained right there (what it is, its unit, in plain words, never jargon defined with jargon); the calculation with
+  units; the result boxed. Build an equation from this problem's numbers before writing it in symbols, in one pass.
+- formula: only if the question is about a textbook equation; otherwise leave it out.
+- answer: pick the option (answer cue), one sense check against an estimate or the sign, the likely trap in one sentence.
+- spot (the takeaway): one line of clues to recognise this type, the recipe in 3–4 short steps, the key sentence again.
+- No concept boards, no separate picture board, no twin problem, no recap. Pauses only for one prediction or estimate.
+Stay short by cutting words, never steps or explanations: say each thing once, let the board show what it shows, no
+filler, no repeated summaries.`,
+  quick: (st) => `TYPE: QUICK SOLVE (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, no pauses)
+The student is revising and wants to see this question solved cleanly. It still teaches: every step says why, and every
+concept the solution uses is named with one plain clause the first time ("heat capacity, the energy per degree").
+- question: read the whole question and its options aloud (never skip or shorten this). No summary.
+- idea: the key idea in one or two sentences (the key sentence) and the plan in one line. A picture only if it makes the
+  idea instant.
+- step (one to ${st.max.step} boards): one or two sentences per step: what is computed and why; the calculation with
+  units on the board; results boxed or highlighted. Two short calculations can share a board.
+- answer: the option picked (answer cue) and one quick sense check, in one or two sentences.
+- spot (the takeaway): one sentence to recognise this type next time, with the key sentence.
+- No pauses, no concept or formula boards, no picture board, no twin problem, no recap.`,
+};
+
+export function plannerSystem(style, options = {}) {
+  const st = effectiveStyle(style, options);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
   const required = Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
+  const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
+    options.pauses === false && 'pauses'].filter(Boolean);
+  const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
+  delete example.facts; delete example.source;
   return `You write lesson plans for narrated teaching videos: full-screen boards that build up while a voice explains.
 The engine draws everything from your plan; you never write coordinates or code.
 ${PRINCIPLES}
 
-STYLE: ${st.name}. ${st.brief}
-Length about ${st.minutes[0]}–${st.minutes[1]} minutes (narration is read at about 2.6 words per second); ${st.pauses[0]}–${st.pauses[1]} pauses.
-Boards, in this order (roles): ${roles.map((r) => `${r}: ${ROLES[r]}`).join('\n  ')}
-Required: ${required}.
+${GUIDES[style](st)}
+${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
+Boards, in this order (roles):
+  ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}
+Required: ${required}.${st.max ? ` At most: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 ${FORMAT}
 
 CATALOGUE
 ${catalogue()}
 
-EXAMPLE: a lesson a real student rated "wow, that was great" (another question, teach style). Match its depth, its
-pacing, its way of introducing symbols and building equations from numbers, and its picture-driven explanations.
-(The example has no "derived" because it was written before facts were checked; yours must follow the NUMBERS rule.)
-${readFileSync(EXAMPLE, 'utf8')}`;
+EXAMPLE of this explanation type (${st.name}), for another question. A real student rated the full-length version of
+this lesson "wow, that was great". Match this example's depth and length for this type, its way of introducing symbols,
+building equations from numbers, and explaining with pictures. Your lesson is for a different question: its own
+picture, numbers and wording.
+${JSON.stringify(example, null, 1)}`;
 }
 
-export function plannerPrompt(q, solved, facts, verified, style) {
+export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
   const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${+f.value.toPrecision(10)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
-  return `Write the ${STYLES[style].name} lesson plan for this question.
+  const st = effectiveStyle(style, options);
+  return `Write the ${st.name} lesson plan for this question ("style": "${style}").
 
 QUESTION ${q.id} (label it "Question ${Number(q.id.replace(/\D/g, ''))}")
 ${q.text}
@@ -165,13 +214,12 @@ THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
   steps: ${solved.steps.map((s, i) => `${i + 1}. ${s}`).join('  ')}
-  trap: ${solved.trap}
-  twin problem for "your turn": ${solved.twin}
+  trap: ${solved.trap}${st.ranks.your_turn ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
 
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
 ${table}
 
-Return only the JSON lesson plan.`;
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Return only the JSON lesson plan.`;
 }
 
 export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every error below (and the warnings where you can) and return the

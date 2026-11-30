@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
 import { checkNumbers } from './numbers.mjs';
-import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, STYLES, blockFieldSchema, planSchema } from './schema.mjs';
+import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const checkPlan = ajv.compile(planSchema);
@@ -69,7 +69,7 @@ export function validatePlan(plan) {
     for (const e of ajvMessages(checkPlan.errors, '')) err(e.path, e.message);
     return { ok: false, errors, warnings, stats: null };
   }
-  const style = STYLES[plan.style];
+  const style = effectiveStyle(plan.style, plan.options);
   const declared = new Set([...Object.keys(plan.colors), ...EMPHASIS_COLORS]);
   const checkColor = (path, c) => {
     if (!declared.has(c)) err(path, `uses colour "${c}", which the colour key does not define`,
@@ -94,7 +94,10 @@ export function validatePlan(plan) {
     rank = Math.max(rank, r[0]); last = b.role;
   });
   for (const [role, n] of Object.entries(style.required)) {
-    if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${ROLES[role]}`);
+    if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
+  }
+  for (const [role, n] of Object.entries(style.max || {})) {
+    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, 'merge steps: each board can carry two short calculations');
   }
   if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
 
@@ -229,7 +232,7 @@ export function validatePlan(plan) {
     if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
     const secs = boardWords / WORDS_PER_SECOND + boardPause;
     if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
-    if (board.role === 'your_turn' && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
+    if (board.role === 'your_turn' && style.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
     if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
     totalWords += boardWords; pauseSecs += boardPause;
   });
@@ -238,9 +241,10 @@ export function validatePlan(plan) {
     err('boards', `${pauses} pauses; the ${style.name} style uses ${style.pauses[0]}–${style.pauses[1]}`,
       pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate, the twin problem or the recap questions' : 'remove some pauses');
   }
-  const needKey = ['explain', 'teach', 'deep', 'socratic'].includes(plan.style) ? 2 : 1;
-  if (keyCount < needKey) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${needKey}`, 'say it exactly at the big idea and again in the recap (and ideally at the answer)');
-  else if (needKey > 1 && keyCount < 3) warn('key_sentence', `the key sentence is said ${keyCount} times`, 'three times (big idea, answer, recap) helps it stick');
+  const needKey = style.keyRepeats;
+  if (keyCount < needKey) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${needKey}`,
+    needKey > 1 ? 'say it exactly at the big idea and again at the end (the recap or the takeaway)' : 'say it exactly once, at the big idea or the takeaway');
+  else if (plan.style === 'teach' && keyCount < 3) warn('key_sentence', `the key sentence is said ${keyCount} times`, 'three times (big idea, answer, recap) helps it stick');
   if (plan.answer.option) {
     if (!answerCue) err('answer', `the answer is option ${plan.answer.option} but no "answer" cue picks it`, 'on the answer board, add { "do": "answer", "target": "<options id>.' + plan.answer.option + '" }');
     else if (answerCue.letter !== plan.answer.option) err('answer', `the answer cue picks ${answerCue.letter} but answer.option is ${plan.answer.option}`);
@@ -253,10 +257,16 @@ export function validatePlan(plan) {
     if (numbers.errors.length > 20) err('boards', `${numbers.errors.length - 20} more numbers are not computed values`);
   } else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
   const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60;
-  if (minutes < style.minutes[0] * 0.85 || minutes > style.minutes[1] * 1.15) {
-    warn('boards', `about ${minutes.toFixed(1)} min; the ${style.name} style aims for ${style.minutes[0]}–${style.minutes[1]} min`);
+  // Length: the spoken-word budget. Short types must stay short (an error the model has to fix by cutting); the
+  // teach type only gets a warning, since a hard question may honestly need more.
+  const [lo, hi] = style.words;
+  if (totalWords > hi * 1.1) {
+    (plan.style === 'teach' ? warn : err)('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style allows about ${lo}–${hi}`,
+      'cut words, not steps: say each thing once, let the board carry what it shows, drop filler and repeated summaries; keep the full question reading');
+  } else if (totalWords < lo * 0.8) {
+    warn('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style expects about ${lo}–${hi}`, 'explain the steps more fully');
   }
-  return { ok: errors.length === 0, errors, warnings, held, stats: { boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: numbers?.checked ?? 0 } };
+  return { ok: errors.length === 0, errors, warnings, held, stats: { style: plan.style, boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: numbers?.checked ?? 0 } };
 }
 
 /** The report a model gets back when its plan is refused. */

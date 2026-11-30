@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "style": "quick",
+  "label": "Question 1",
+  "topic": "Heat, work, ΔU and ΔH",
+  "colors": {
+    "blue": "total energy change ΔU",
+    "orange": "heat ΔH",
+    "green": "work PΔV",
+    "purple": "volume change ΔV"
+  },
+  "key_sentence": "Bomb heat is everything; cylinder heat is everything minus the pushing.",
+  "answer": { "option": "E", "text": "ΔV = 19.74 L" },
+  "boards": [
+    {
+      "role": "question", "title": "Question 1",
+      "beats": [
+        {
+          "say": "Question one. A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kilojoules per kelvin, resulting in an observed temperature increase of 18 degrees Celsius.",
+          "show": [
+            { "type": "text", "text": "A reaction occurs in a {blue#q1|**bomb calorimeter**} with a heat capacity of {blue|$4.12$ kJ K$^{-1}$}, resulting in an observed temperature increase of {blue|$18\\ ^\\circ$C}. The identical reaction is then performed in an **expandable container** under **constant pressure of 1 atm**, releasing {orange#q5|$72.16$ kJ of heat} to the surroundings. Calculate the {purple#q6|**volume expansion**} in the cylinder." },
+            { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }
+          ],
+          "cues": [{ "do": "highlight", "target": "q1", "at": "bomb calorimeter" }]
+        },
+        {
+          "say": "The identical reaction is then performed in an expandable container under constant pressure of one atmosphere, releasing 72.16 kilojoules of heat to the surroundings. Calculate the volume expansion in the cylinder.",
+          "cues": [
+            { "do": "highlight", "target": "q5", "at": "72.16" },
+            { "do": "highlight", "target": "q6", "at": "volume expansion" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "idea", "title": "Key idea",
+      "beats": [
+        {
+          "say": "The key idea: the bomb is rigid, so nothing gets pushed and all the energy comes out as heat. The cylinder must push the air back, so less comes out as heat. Bomb heat is everything; cylinder heat is everything minus the pushing.",
+          "show": [
+            { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb heat = {blue|everything}; cylinder heat = everything − {green|pushing}.**" },
+            { "type": "text", "text": "**Plan:** bomb → {blue|total} · difference → {green|work} · work ÷ pressure → {purple|volume}" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "step", "title": "Step 1 of 2 · Total energy and the pushing work",
+      "beats": [
+        {
+          "say": "The heat capacity, the energy per degree, is 4.12 kilojoules per kelvin, and 18 degrees Celsius is a rise of 18 kelvin. So the bomb’s heat is 74.16 kilojoules, and the reaction’s energy change, [[ΔU|delta U]], is minus 74.16.",
+          "show": [{ "type": "math", "tex": "\\blue{q = 4.12 \\times 18 = 74.16\\ \\text{kJ}} \\quad\\Rightarrow\\quad \\blue{\\Delta U = -74.16\\ \\text{kJ}}" }]
+        },
+        {
+          "say": "The heat at constant pressure, [[ΔH|delta H]], is minus 72.16. [[ΔH|Delta H]] equals [[ΔU|delta U]] plus the pushing work, P [[ΔV|delta V]], so the work is plus 2.00 kilojoules.",
+          "show": [
+            { "type": "math", "tex": "\\orange{\\Delta H} = \\blue{\\Delta U} + \\green{P\\Delta V}" },
+            { "type": "math", "id": "w", "tex": "\\green{P\\Delta V} = \\orange{-72.16} - (\\blue{-74.16}) = \\green{+2.00\\ \\text{kJ}}" }
+          ],
+          "cues": [{ "do": "highlight", "target": "w", "at": "plus 2.00", "hold": 3 }]
+        }
+      ]
+    },
+    {
+      "role": "step", "title": "Step 2 of 2 · Work to volume",
+      "beats": [
+        {
+          "say": "Divide the work by the pressure, in joules and pascals: 2000 joules over 101 thousand 325 pascals is 0.01974 cubic metres. Times 1000 litres per cubic metre: 19.74 litres.",
+          "show": [
+            { "type": "math", "tex": "\\purple{\\Delta V} = \\frac{2000\\ \\text{J}}{101\\,325\\ \\text{Pa}} = 0.01974\\ \\text{m}^3" },
+            { "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = 19.74$ L}" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "answer", "title": "Answer",
+      "beats": [
+        {
+          "say": "Option E. It makes sense: positive work means the volume grew, as “expansion” says, and pushing back a litre of air costs about 100 joules, so 2000 joules is about 20 litres.",
+          "show": [{ "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }],
+          "cues": [{ "do": "answer", "target": "c.E", "at": "Option E" }]
+        }
+      ]
+    },
+    {
+      "role": "spot", "title": "Takeaway",
+      "beats": [
+        {
+          "say": "Next time you see a bomb and a constant pressure setting for the same reaction, remember: bomb heat is everything; cylinder heat is everything minus the pushing.",
+          "show": [{ "type": "box", "kind": "rule", "title": "Spot it", "text": "bomb (constant V) + 1 atm (constant P), same reaction → {green|$P\\Delta V = \\Delta H - \\Delta U$}, then $\\Delta V = P\\Delta V \\div P$" }]
+        }
+      ]
+    }
+  ]
+}

@@ -61,7 +61,7 @@ export function autofix(plan) {
   return fixes;
 }
 
-export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -75,11 +75,11 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in, ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s`);
     return r.text;
   };
-  const summary = { id: q.id, style, llm, solverLlm, calls, started: new Date().toISOString() };
+  const summary = { id: q.id, style, options, llm, solverLlm, calls, started: new Date().toISOString() };
   const save = () => writeFileSync(join(ai, 'summary.json'), JSON.stringify(summary, null, 1));
 
   if (dry) {
-    const sys = plannerSystem(style);
+    const sys = plannerSystem(style, options);
     const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants) }] }),
       planner_without_facts: await countTokens(llm, { system: sys, messages: [{ role: 'user', content: q.text }] }) };
     writeFileSync(join(ai, 'planner-system.txt'), sys);
@@ -121,13 +121,15 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
   log(`${q.id}: answer ${verified.option}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ''}; ${Object.keys(run.facts).length} facts`);
 
   // 3–4. Plan, validate, repair.
-  const system = plannerSystem(style);
-  const pm = [{ role: 'user', content: plannerPrompt(q, solved, run.facts, verified, style) }];
+  const system = plannerSystem(style, options);
+  const pm = [{ role: 'user', content: plannerPrompt(q, solved, run.facts, verified, style, options) }];
   let plan, report;
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
     const text = await call('planner', llm, system, pm, { maxTokens: 65536 });
     try {
       plan = parseJsonAnswer(text);
+      plan.style = style; // the type the student chose, whatever the model wrote
+      plan.options = options;
       plan.source = { text: q.text, options: q.options || [], constants: constants || '' };
       plan.facts = run.facts;
       report = validatePlan(plan);
