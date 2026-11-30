@@ -97,9 +97,35 @@ Every error has a location, what is wrong and how to fix it, written for the mod
   warnings for boards over about 85 s, beats over 70 words, more than eight blocks on a board, and a length outside
   the style's range (estimated at 2.6 words per second, which matched q01 within 3%).
 
-Still to come (the verification harness): every number on the board or in the narration must come from a recorded
-computation; the twin problem is solved independently; disagreement with an uploaded answer key or between two solves
-goes to a stronger model.
+- **Numbers** (engine/plan/numbers.mjs, when the plan carries `facts`): every number on the board or in the narration
+  must be a value the solver's code computed (at the precision written, any power of ten), a number of the question,
+  a small integer, a one-significant-digit estimate, or a `derived` expression over facts (`"expr": "ratio + 1"`).
+  On the gold lesson all 151 numbers trace back; a swapped digit is reported with the nearest real value.
+
+## From a question to a lesson (engine/ai/)
+
+```
+question ─► solver model ─► JSON: asked, big idea, steps, trap, twin problem, Python
+                              │
+                              ▼  the harness runs the Python: fact("name", value, unit) for every number,
+                              │  answer(value, option); the twin problem is solved in the same program
+           verify ─► closest option within 1.5%, same as the program's pick, same as the answer key ─✗─► stop
+                              │
+                              ▼
+           planner model ─► lesson plan (prompt: method, style, catalogue, the reference lesson, the facts)
+                              │
+           validate ─✗─► the report goes back to the model, which returns the whole plan corrected (≤ 2 rounds)
+                              │      then the harness fixes only harmless problems (cue phrases)
+                              ▼
+           lessons/<lesson>/qNN.json (with source and facts) ─► check ─► render
+```
+
+- `engine/ai/provider.mjs`: `gemini:<model>`, `opencode:<model>`, `openai:<model>@<url>`, `replay:<dir>`. The solver
+  and the planner can use different models (`--solver-llm`).
+- Every prompt, answer, validation report, token count and timing is saved in `out/<lesson>/<id>/ai/` (summary.json).
+- `npm test` runs the whole pipeline offline on recorded answers: no credits.
+- Not yet: solving twice and sending disagreements to a stronger model; a real sandbox for the solver's Python in a
+  hosted product (here: an import list and a timeout).
 
 ## Commands
 
@@ -108,4 +134,6 @@ node engine/cli.mjs validate lessons/kim101e-plan            # check plans, no A
 node engine/cli.mjs check    lessons/kim101e-plan --only q01  # build + contact sheet (qNN.json or qNN.mjs)
 npm test                                                     # harness self-test
 node engine/plan/schema.mjs                                  # regenerate plan.schema.json, print the catalogue
+node engine/cli.mjs generate lessons/kim101e-2023-mt1 --only q01 --llm gemini:gemini-4-hydrogen --render
+node engine/cli.mjs generate lessons/kim101e-2023-mt1 --only q01 --llm gemini:gemini-4-hydrogen --dry   # free token count
 ```
