@@ -80,7 +80,8 @@ h2 { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: -.01em; }
 svg .hl, svg.hl { box-shadow: none; background: none; filter: drop-shadow(0 0 calc(var(--p) * 10px) var(--yellow)); }
 .dimmed { opacity: .28; }
 .svg { display: block; max-width: 100%; max-height: 600px; height: auto; overflow: visible; margin: 0 auto; }
-.svg text { fill: var(--ink); font-family: Inter, sans-serif; }
+.svg text { font-family: Inter, sans-serif; }
+.svg text:not([fill]) { fill: var(--ink); } /* a fill attribute (a quantity colour) must win */
 .svg .d { stroke-linecap: round; stroke-linejoin: round; }
 .mol { width: 100%; }
 .mol canvas { display: block; margin: 0 auto; }

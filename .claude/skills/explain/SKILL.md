@@ -94,6 +94,10 @@ word-by-word text (text appears at once; only drawings animate).
 
 ## Lesson file format
 
+A part can also be a JSON lesson plan (`qNN.json`, [docs/lesson-plan.md](../../../docs/lesson-plan.md)): the same
+template, with parameterised components instead of hand-written SVG; `node engine/cli.mjs validate` explains every
+problem. `lessons/kim101e-plan/q01.json` is the reference lesson in that format. The hand-written format:
+
 ```js
 import { B, Box, List, M, Mol, Opts, S, Svg, T, Table, hl, pause, pick, show, strike } from '../../engine/dsl.mjs';
 

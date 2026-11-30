@@ -7,12 +7,16 @@
   "scripts": {
     "build": "node engine/cli.mjs build",
     "preview": "node engine/cli.mjs preview",
-    "render": "node engine/cli.mjs render"
+    "render": "node engine/cli.mjs render",
+    "test": "node engine/plan/selftest.mjs",
+    "validate": "node engine/cli.mjs validate",
+    "schema": "node engine/plan/schema.mjs"
   },
   "dependencies": {
     "@fontsource/caveat": "5.1.0",
     "@fontsource/inter": "5.1.0",
     "@fontsource/jetbrains-mono": "5.1.0",
+    "ajv": "^8.17.1",
     "katex": "0.16.11",
     "three": "0.170.0"
   }
