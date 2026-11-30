@@ -8,11 +8,15 @@
 //   render   build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
 //   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
+//   validate check the JSON lesson plans (qNN.json) without generating anything
+// A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPart, srt, wavHeader } from './build.mjs';
+import { compilePlan } from './plan/compile.mjs';
+import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
 import { VOICES, synthAll } from './tts.mjs';
 
@@ -40,8 +44,8 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join'].includes(cmd) || !lessonArg) {
-  console.error('usage: node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
+if (!['build', 'check', 'render', 'preview', 'join', 'validate'].includes(cmd) || !lessonArg) {
+  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
 }
@@ -53,10 +57,17 @@ if (overrides.name && !VOICES[overrides.name]) console.warn(`note: ${overrides.n
 lesson.voice = { ...lesson.voice, ...overrides };
 const name = basename(lessonDir) + (overrides.name ? `-${overrides.name.toLowerCase()}` : '');
 const only = flag('only')?.split(',');
-const all = readdirSync(lessonDir).filter((f) => f.endsWith('.mjs') && f !== 'lesson.mjs').sort()
-  .map((f) => f.replace(/\.mjs$/, ''));
+const all = [...new Set(readdirSync(lessonDir).filter((f) => /\.(mjs|json)$/.test(f) && f !== 'lesson.mjs').sort()
+  .map((f) => f.replace(/\.(mjs|json)$/, '')))];
 const ids = only ? all.filter((p) => only.includes(p)) : all;
 const outOf = (id) => join(ROOT, 'out', name, id);
+async function loadPart(id) {
+  const json = join(lessonDir, `${id}.json`);
+  if (!existsSync(json)) return (await import(pathToFileURL(join(lessonDir, `${id}.mjs`)))).default;
+  const { part, report } = compilePlan(JSON.parse(readFileSync(json, 'utf8')));
+  if (report.warnings.length) console.log(`${id}: ${formatReport({ errors: [], warnings: report.warnings })}`);
+  return part;
+}
 
 async function pool(items, jobs, fn) {
   let next = 0;
@@ -65,7 +76,16 @@ async function pool(items, jobs, fn) {
   }));
 }
 
-if (cmd === 'join') {
+if (cmd === 'validate') {
+  let bad = 0;
+  for (const id of ids.filter((i) => existsSync(join(lessonDir, `${i}.json`)))) {
+    const r = validatePlan(JSON.parse(readFileSync(join(lessonDir, `${id}.json`), 'utf8')));
+    if (!r.ok) bad++;
+    console.log(`${id}: ${r.ok ? 'valid' : 'INVALID'}${r.stats ? ` (${r.stats.boards} boards, ${r.stats.pauses} pauses, about ${r.stats.minutes} min)` : ''}`);
+    if (r.errors.length || r.warnings.length) console.log(formatReport(r));
+  }
+  process.exit(bad ? 1 : 0);
+} else if (cmd === 'join') {
   await joinParts();
 } else if (cmd === 'preview') {
   const server = await serve(8123);
@@ -73,7 +93,7 @@ if (cmd === 'join') {
 } else {
   const timelines = {};
   for (const id of ids) {
-    const part = (await import(pathToFileURL(join(lessonDir, `${id}.mjs`)))).default;
+    const part = await loadPart(id);
     timelines[id] = await buildPart(lesson, part, outOf(id));
     console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s`);
   }
@@ -99,7 +119,7 @@ async function joinParts() {
   const timelines = Object.fromEntries(all.map((id) => [id,
     JSON.parse(/window\.TL = (.*?);<\/script>/s.exec(readFileSync(join(outOf(id), 'index.html'), 'utf8'))[1])]));
   let offset = 0, meta = ';FFMETADATA1\n', subs = '';
-  const parts = await Promise.all(all.map(async (id) => (await import(pathToFileURL(join(lessonDir, `${id}.mjs`)))).default));
+  const parts = await Promise.all(all.map(loadPart));
   all.forEach((id, i) => {
     const tl = timelines[id];
     meta += `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${Math.round(offset * 1000)}\nEND=${Math.round((offset + tl.dur) * 1000)}\n` +

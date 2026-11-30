@@ -86,6 +86,20 @@ export async function snapshotPart(b, server, dir) {
       }).map((e) => e.id);
     }, s.id);
     if (over.length) problems.push(`${relative(ROOT, dir)} ${s.id}: off the board: ${over.join(', ')}`);
+    // Anything held for a reveal must still be invisible just before its cue (a finished board cannot show this).
+    const early = await page.evaluate((id) => {
+      const out = [];
+      for (const o of window.TL.ops.filter((x) => x.op === 'show' && document.getElementById(id).contains(document.getElementById(x.id)))) {
+        window.seek(o.t - 0.05);
+        const el = document.getElementById(o.id);
+        const shown = [el, ...el.querySelectorAll('.d, .f')].filter((e) => e.matches('.d, .f') && e.getBoundingClientRect().width > 0)
+          .some((e) => parseFloat(getComputedStyle(e).opacity) > 0.05 && (!e.style.strokeDashoffset || parseFloat(e.style.strokeDashoffset) < 1));
+        if (shown) out.push(o.id);
+      }
+      return out;
+    }, s.id);
+    if (early.length) problems.push(`${relative(ROOT, dir)} ${s.id}: visible before its reveal cue: ${early.join(', ')}`);
+    await page.evaluate((t) => window.seek(t), s.t1 - 0.01);
     await page.screenshot({ path: join(dir, 'check', `${s.id}.jpg`), type: 'jpeg', quality: 80 });
   }
   await page.close();

@@ -26,8 +26,10 @@ function setUnit(u, q) {
     u.shapes.forEach((s) => { s.style.fillOpacity = clamp((q - 0.6) / 0.4); });
   } else u.el.style.opacity = ease(q);
 }
+// Drawable units under root. A unit inside a .later element belongs to that element's show(), so it is skipped,
+// unless root is that .later element itself (a held part whose children draw one after another).
 const units = (root) => [...root.querySelectorAll('.d, .f')]
-  .filter((e) => !e.closest('.later') && !e.parentElement.closest('.d, .f')).map(unit);
+  .filter((e) => { const l = e.closest('.later'); return (!l || l === root) && !e.parentElement.closest('.d, .f'); }).map(unit);
 
 const ELEMENT = { H: ['#f4f4f4', 0.3], C: ['#5b6170', 0.42], N: ['#4a6cf7', 0.42], O: ['#ff4b3a', 0.42],
   F: ['#9be36b', 0.4], Cl: ['#3fdc5a', 0.5], Br: ['#b5452a', 0.52], I: ['#9b4dca', 0.55], S: ['#f5d132', 0.5],

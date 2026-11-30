@@ -1,0 +1,111 @@
+# Lesson plans: how a low-cost model makes a lesson
+
+## The idea in one paragraph
+
+A lesson used to be a JavaScript file written by a strong model: narration, board text and hand-placed SVG
+coordinates (q01 has about 110 lines of `<path d="M540 60 V380 H820 V60"…>`). A cheap model cannot write that
+reliably, and a mistake there shows up as a broken picture, not an error. So the model no longer writes code. It
+fills in a **form**: a JSON lesson plan that says *what to teach* (boards, narration, which picture, which numbers,
+when each part appears). The **harness** checks the form against the rules of a good lesson and sends any problem
+back to the model with the fix. The **engine** decides *how it looks* (layout, sizes, coordinates, colours, timing).
+The quality comes from the template, the rules and the components, which are written once and shared by every lesson,
+and much less from the model.
+
+```
+question ─► [planner model] ─► plan.json ─► validate ──✗──► errors + fixes ─► [planner model] (repair, ≤ 3 rounds)
+                                               │
+                                               ✓
+                                               ▼
+                             compile (engine/plan/compile.mjs) ─► scenes ─► TTS + Whisper ─► page / video
+```
+
+## What a plan looks like
+
+The plan has one board per row of the lesson template, and each board has beats (one or two narrated sentences,
+plus what appears while they are spoken):
+
+```json
+{
+  "role": "picture", "title": "Picture it: same reaction, two containers",
+  "beats": [
+    {
+      "say": "On the right, a cylinder with a sliding lid, called a piston. The air presses down on it at a steady one atmosphere.",
+      "show": [{ "type": "piston", "id": "cyl",
+                 "pressure": { "label": "air presses: 1 atm, constant", "color": "grey" },
+                 "heat": { "label": "72.16 kJ", "note": "heat out", "color": "orange" } }],
+      "cues": [{ "do": "reveal", "target": "cyl.pressure", "at": "air presses" }],
+      "pause": 0
+    }
+  ]
+}
+```
+
+- `say`: what the voice reads, word for word. Symbols are written `[[ΔH|delta H]]` (shown | spoken).
+- `show`: blocks: `text`, `math` (KaTeX, `\ce{}`), `list`, `box`, `table`, `options`, `molecule`, and the
+  **components** (drawings with parameters, below). Text markup: `{blue|phrase}`, `{blue#id|phrase}`, `**bold**`, `$TeX$`.
+- `cues`: `reveal` a part of a drawing, `highlight`, `answer` (pick an option and strike the rest), `dim`, each `at` a
+  phrase of this beat's narration, so it happens when the phrase is spoken.
+- `pause`: a "pause and try" hold after the beat (seconds).
+
+At the top: `style` (quick, explain, teach, deep, cram, socratic), the `colors` key (what each quantity colour
+means), the `key_sentence`, and the `answer`. The whole of q01 as a plan:
+[lessons/kim101e-plan/q01.json](../lessons/kim101e-plan/q01.json). The JSON Schema
+([engine/plan/plan.schema.json](../engine/plan/plan.schema.json)) can be given to any API that supports structured
+output (Gemini `responseSchema`, OpenAI strict JSON schema); for DeepSeek's JSON mode it goes in the prompt.
+
+## Components (engine/plan/components.mjs)
+
+The model names a component and fills its parameters; it never writes coordinates. Each component is built from
+named parts. A part is drawn with its block unless a `reveal` cue names it, and then it waits for that phrase.
+
+| Component | Use | Parts |
+|---|---|---|
+| `calorimeter` | bomb calorimeter, constant volume | bath, bomb, thermometer, rise, title, subtitle |
+| `piston` | gas at constant pressure, work = PΔV | cylinder, pressure, heat, expansion, distance, area, title, subtitle |
+| `energy_flow` | a system losing or gaining heat, work, matter | system, one per flow |
+| `bars` | comparing amounts, budgets, "where the rest went" | row0…, segments with ids, total, guide |
+| `scales` | offset unit conversions (°C/K, °F) | scale0…, span, caption |
+| `unit_cube` | volume conversions, counting in 3D | cube, edge, row, layer, stack, caption |
+| `number_line` | signs, intervals, inequalities, hops | line, points, intervals, hops |
+| `graph` | functions (safe expression parser) and data | axes, curves, points |
+| `orbital_boxes` | electron configurations (Hund's rule automatic) | one per subshell |
+| `forces` | free-body diagrams, flat or inclined | surface, body, one per force |
+
+`figure` puts two or three components side by side (the bomb next to the cylinder). `node engine/plan/gallery.mjs` draws
+every component's example into `out/gallery.jpg` for review. Each component has a one-line description, a parameter
+schema and an example; `node engine/plan/schema.mjs` prints the catalogue that goes into the planner prompt.
+
+Components to add next, in order of how many questions they unlock: circuits, molecules from a formula or SMILES
+(3D, via VSEPR), periodic-table snippet, titration/pH curve, reaction-energy diagram, vectors on a grid, probability
+tree, right triangle with sides and angles.
+
+## What the harness refuses (engine/plan/validate.mjs)
+
+Every error has a location, what is wrong and how to fix it, written for the model to act on.
+
+- **Structure**: unknown fields, missing fields, wrong types, unknown block or component, bad component parameters.
+- **Template**: the roles the chosen style requires (teach: question, picture, idea, step, answer, spot it,
+  your turn, recap), in template order; the first board is the question.
+- **Sync**: every `at` phrase is in its beat's narration; every cue target exists on its own board; every revealed
+  part exists (the message lists the real parts).
+- **Voice**: no symbols (Δ, ×, °, ⁻, subscripts), markup or "Say cheerfully:" in the narration; `[[shown|spoken]]` is
+  well formed.
+- **Maths**: every TeX formula compiles; very long equations are flagged to split.
+- **Colour key**: every quantity colour used in text, TeX or drawings is declared in `colors`.
+- **Teaching**: pause count for the style; no pause on the last beat; the twin problem has a long pause; the key
+  sentence is said word for word at least twice (warning below three); the answer cue matches the answer key;
+  warnings for boards over about 85 s, beats over 70 words, more than eight blocks on a board, and a length outside
+  the style's range (estimated at 2.6 words per second, which matched q01 within 3%).
+
+Still to come (the verification harness): every number on the board or in the narration must come from a recorded
+computation; the twin problem is solved independently; disagreement with an uploaded answer key or between two solves
+goes to a stronger model.
+
+## Commands
+
+```bash
+node engine/cli.mjs validate lessons/kim101e-plan            # check plans, no API calls
+node engine/cli.mjs check    lessons/kim101e-plan --only q01  # build + contact sheet (qNN.json or qNN.mjs)
+npm test                                                     # harness self-test
+node engine/plan/schema.mjs                                  # regenerate plan.schema.json, print the catalogue
+```

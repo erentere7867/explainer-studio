@@ -29,7 +29,12 @@ node engine/cli.mjs join    lessons/<lesson>              # join rendered parts 
 node engine/cli.mjs voices                                 # the 30 prebuilt voices
 node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to compare, in out/voices/
 node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
+node engine/cli.mjs validate lessons/<lesson>             # check JSON lesson plans (qNN.json), no API calls
+npm test                                                  # lesson-plan harness self-test
 ```
+
+A part is either a hand-written `qNN.mjs` or a **JSON lesson plan** `qNN.json`: the format a low-cost model fills
+in, validated by the harness and compiled to the same scenes. See [docs/lesson-plan.md](docs/lesson-plan.md).
 
 ## How it works
 
@@ -41,4 +46,5 @@ node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly
 | `engine/build.mjs` | Lays out the timeline: cuts the narration between beats, inserts board changes and pauses, writes the page, audio and subtitles. |
 | `engine/runtime.js` | Runs in the page: `seek(t)` sets the board exactly as it is at time t, so frames are reproducible. |
 | `engine/render.mjs` | Headless Chromium captures only frames that change; ffmpeg holds still frames and adds the audio. |
-| `lessons/` | One folder per lesson; `lesson.mjs` sets the title and voice, `qNN.mjs` are the parts. |
+| `engine/plan/` | JSON lesson plans: schema and teaching styles, component library (parameterised drawings), validator with fix messages, compiler to scenes. |
+| `lessons/` | One folder per lesson; `lesson.mjs` sets the title and voice, `qNN.mjs` or `qNN.json` are the parts. |
