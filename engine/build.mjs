@@ -1,7 +1,8 @@
 // Lesson part -> out/<lesson>/<part>/{index.html, audio.wav, subs.srt}. Narration is generated first, and the board
 // follows it: Whisper's word timestamps decide when each line is written.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { RATE, synthAll } from './tts.mjs';
@@ -98,6 +99,52 @@ function timeTokens(tokens, heardWords, total) {
   return { s, e, matched: matched / Math.max(1, n) };
 }
 
+// Pace. The voice speaks at a normal rate (about 160 words a minute) but stops after almost every phrase: a fifth of
+// a lesson was silence between words. Each gap is cut to a cap set by the punctuation before it, removing only audio
+// that is actually quiet (so a word is never clipped, even where Whisper's times are a little off). An optional
+// tempo then speeds the voice with its pitch kept. Word times move with the audio, so no new alignment is needed.
+export const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
+const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
+
+function applyPace(pcmFile, pcm, words, pace) {
+  const key = createHash('sha1').update(JSON.stringify(pace)).digest('hex').slice(0, 10);
+  const file = `${pcmFile}.pace-${key}`;
+  if (existsSync(`${file}.pcm`) && existsSync(`${file}.json`)) {
+    return { pcm: readFileSync(`${file}.pcm`), words: JSON.parse(readFileSync(`${file}.json`, 'utf8')) };
+  }
+  const F = Math.round(RATE * 0.01); // 10 ms frames
+  const loud = (f) => { let q = 0; for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; } return Math.sqrt(q / F) >= QUIET; };
+  const cuts = []; // [from, to) in samples
+  for (let i = 0; i + 1 < words.length; i++) {
+    const a = words[i][2], b = words[i + 1][1], w = words[i][0].trim();
+    const cap = /[.?!]["”’)]?$/.test(w) ? pace.sentence : /[,;:]$/.test(w) ? pace.comma : pace.other;
+    if (b - a <= cap) continue;
+    for (let f = Math.round((a + cap / 2) * RATE); f + F <= Math.round((b - cap / 2) * RATE) && (f + F) * 2 <= pcm.length; f += F) {
+      if (loud(f)) continue;
+      if (cuts.length && cuts.at(-1)[1] === f) cuts.at(-1)[1] = f + F; else cuts.push([f, f + F]);
+    }
+  }
+  const kept = [];
+  let at = 0;
+  for (const [a, b] of cuts) { kept.push(pcm.subarray(at * 2, a * 2)); at = b; }
+  kept.push(pcm.subarray(at * 2));
+  let out = Buffer.concat(kept);
+  // Time t in the original -> time in the tightened audio.
+  const map = (t) => { let x = t * RATE; for (const [a, b] of cuts) { if (x <= a) break; x -= Math.min(x, b) - a; } return x / RATE; };
+  let moved = words.map(([w, s, e, ...r]) => [w, map(s), map(e), ...r]);
+  if (pace.tempo && pace.tempo !== 1) {
+    writeFileSync(`${file}.in.pcm`, out);
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
+      '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', `${file}.pcm`]);
+    out = readFileSync(`${file}.pcm`);
+    rmSync(`${file}.in.pcm`, { force: true });
+    moved = moved.map(([w, s, e, ...r]) => [w, s / pace.tempo, e / pace.tempo, ...r]);
+  }
+  writeFileSync(`${file}.pcm`, out);
+  writeFileSync(`${file}.json`, JSON.stringify(moved));
+  return { pcm: out, words: moved };
+}
+
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
   const { scenes } = part;
   const beats = scenes.flatMap((s) => s.beats);
@@ -105,10 +152,16 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   // per part instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
   const script = beats.map((b) => spoken(b.say));
   const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
-  const pcm = readFileSync(pcmFile);
+  let pcm = readFileSync(pcmFile), heardWords = heard(pcmFile);
+  const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
+  if (pace) {
+    const before = pcm.length / 2 / RATE;
+    ({ pcm, words: heardWords } = applyPace(pcmFile, pcm, heardWords, pace));
+    log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
+  }
   const total = pcm.length / 2 / RATE;
   const tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
-  const timed = timeTokens(tokens.flat(), heard(pcmFile), total);
+  const timed = timeTokens(tokens.flat(), heardWords, total);
   if (timed.matched < 0.8) log(`warning: only ${(timed.matched * 100).toFixed(0)}% of the script was heard in the narration`);
   let k = 0;
   for (const [bi, beat] of beats.entries()) {
