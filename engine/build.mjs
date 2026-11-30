@@ -203,7 +203,7 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   return tl;
 }
 
-function wavHeader(n) {
+export function wavHeader(n) {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12);
   h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24);

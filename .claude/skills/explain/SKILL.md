@@ -32,6 +32,9 @@ step, understand why it works, and solve the next similar question alone**. Ever
 
 Requirements: `npm install`, ffmpeg, Playwright with Chromium, `pip install faster-whisper`, and `GEMINI_API_KEY`.
 Narration uses `gemini-3.8-flash-lite-tts` (cheap): one request per question, so a narration edit costs one request.
+The voice and tone are set in `lessons/<lesson>/lesson.mjs`, or per run with `--voice <Name> --style "<tone>"` (its
+output goes to `out/<lesson>-<voice>/`). `node engine/cli.mjs voices` lists the 30 prebuilt voices, and
+`--sample "text"` records each one to `out/voices/` so the user can choose.
 The free tier has a per-minute quota; the TTS module waits and retries on 429.
 
 ## The lesson template (any calculation or reasoning question)
