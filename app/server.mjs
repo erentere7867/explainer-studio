@@ -312,9 +312,9 @@ function startLesson(job, qid, settings) {
       const ready = /board (\d+) ready .*; (\d+) published/.exec(line);
       if (ready) { lesson.built = Number(ready[2]); save(job); }
     };
-    // The browser check (Playwright screenshots of every board) is for offline builds: a live lesson starts playing
-    // without it. APP_LIVE_CHECK=1 brings it back.
-    const code = await runCli(['live', lessonDir, '--only', qid, '--explanation', explanation, ...(process.env.APP_LIVE_CHECK === '1' ? ['--check'] : [])], onLine);
+    // The board check runs after the last board is published, so playback never waits for it; its pictures are the
+    // board thumbnails, study sheets and tutor crops. APP_LIVE_CHECK=0 skips it (faster "Ready", no pictures).
+    const code = await runCli(['live', lessonDir, '--only', qid, '--explanation', explanation, ...(process.env.APP_LIVE_CHECK === '0' ? [] : ['--check'])], onLine);
     const dir = partDir(job.id, part);
     if (code !== 0 || !lesson.log.some((l) => /plan accepted/.test(l))) {
       // What was published keeps playing; the student sees that the rest could not be made.
