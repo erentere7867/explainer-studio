@@ -208,7 +208,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
-    if (kind === 'eraser') { cur.remaining = strokes(); erase(cur.pts[0]); return; }
+    if (kind === 'eraser') { cur.erased = new Set(); erase(cur.pts[0]); return; }
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
@@ -231,7 +231,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     }
     if (c.id !== e.pointerId) return;
     cur = null;
-    if (c.kind === 'eraser') { setStrokes(c.remaining); return; }
+    if (c.kind === 'eraser') { finishErase(c.erased); return; }
     if (c.kind === 'loop') {
       c.el.classList.add('fade');
       setTimeout(() => c.el.remove(), 2500);
@@ -262,9 +262,15 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   layer.addEventListener('pointercancel', cancel);
   layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
+  const withoutErased = (erased) => strokes().filter((s) => !erased.has(s));
   function erase(p) {
-    const gone = touching(cur.remaining, p);
-    if (gone.length) { cur.remaining = cur.remaining.filter((s) => !gone.includes(s)); drawInk(cur.remaining); }
+    const { erased } = cur, size = erased.size;
+    for (const s of touching(strokes(), p)) erased.add(s);
+    if (erased.size !== size) drawInk(withoutErased(erased));
+  }
+  function finishErase(erased) {
+    const remaining = withoutErased(erased);
+    if (remaining.length !== strokes().length) setStrokes(remaining);
   }
 
   // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
