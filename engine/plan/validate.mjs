@@ -139,6 +139,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (isComponent) {
           let parts = [];
           try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
+          for (const x of COMPONENTS[type].check?.(fields) || []) err(p, x.message, x.fix); // the component's own rules
           if (type === 'graph') for (const c of fields.curves || []) {
             if (!c.expr && !c.data) err(p, `curve "${c.id}" needs expr or data`);
             if (c.expr) {

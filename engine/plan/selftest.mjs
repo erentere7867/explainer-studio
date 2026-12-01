@@ -156,6 +156,24 @@ test('every component draws its example, with unique part names', () => {
   }
 });
 
+test('new components: their own checks, and drawn numbers traced', () => {
+  const plan = structuredClone(ref);
+  plan.facts = { c: { value: 0.1 }, v: { value: 25 } };
+  plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid (pKa 4.76) with 0.1 M NaOH.', options: [] };
+  const step = plan.boards.findIndex((b) => b.role === 'step');
+  plan.boards[step].beats[0].show = [{ type: 'titration_curve', id: 'tc', kind: 'weak acid', analyte_conc: 0.1, analyte_ml: 25, titrant_conc: 0.1, pka: 4.76 }];
+  let r = validatePlan(plan);
+  assert.ok(!r.errors.some((e) => /tc|titration/.test(e.path)), JSON.stringify(r.errors.filter((e) => /titration/.test(e.path))));
+  plan.boards[step].beats[0].show[0].analyte_ml = 27.3; // a typed number in a drawing
+  r = validatePlan(plan);
+  assert.ok(r.errors.some((e) => /titration_curve/.test(e.path) && /27\.3 is not a computed value/.test(e.message)));
+  plan.boards[step].beats[0].show = [{ type: 'mole_map', id: 'mm', boxes: [{ label: 'g' }, { label: 'mol' }], steps: ['÷ M', 'extra'] },
+    { type: 'energy_levels', id: 'el', top: 3, transitions: [{ id: 't', from: 5, to: 2 }] }];
+  r = validatePlan(plan);
+  assert.ok(r.errors.some((e) => /2 boxes need 1 steps/.test(e.message)));
+  assert.ok(r.errors.some((e) => /levels must be different and at most top/.test(e.message)));
+});
+
 test('expression evaluator', () => {
   assert.equal(evalExpr('x^2 - 2*x - 3', 3), 0);
   assert.equal(evalExpr('2(x+1)', 1), 4);
