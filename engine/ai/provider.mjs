@@ -210,31 +210,24 @@ export async function stream(spec, req, onText) {
         cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0 };
     }
   };
-  for await (const event of sseEvents(res.body)) onEvent(event);
+  await consumeSse(res.body, onEvent);
   if (!text) throw new Error(`no text from ${m.model} (finish ${finish})`);
   return { text, finish, usage, ms: Date.now() - t0, firstMs };
 }
 
-export async function* sseEvents(body) {
+export async function consumeSse(body, onEvent) {
   const decoder = new TextDecoder();
-  let buf = '', data = [], skipLF = false;
-  function* lines(text) {
-    if (!text) return;
-    if (skipLF && text.startsWith('\n')) text = text.slice(1);
-    if (!text) { skipLF = false; return; }
-    skipLF = text.endsWith('\r');
-    const parts = (buf + text).split(/\r\n|[\r\n]/);
-    buf = parts.pop();
-    for (const line of parts) {
-      if (line === '') {
-        if (data.length) yield data.join('\n');
-        data = [];
-      } else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+  let buf = '';
+  const data = (event) => event.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+  for await (const chunk of body) {
+    buf = (buf + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      onEvent(data(buf.slice(0, i)));
+      buf = buf.slice(i + 2);
     }
   }
-  for await (const chunk of body) yield* lines(decoder.decode(chunk, { stream: true }));
-  yield* lines(decoder.decode());
-  yield* lines('\n\n');
+  if (buf.trim()) onEvent(data(buf));
 }
 
 /**

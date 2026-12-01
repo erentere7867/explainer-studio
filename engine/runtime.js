@@ -435,7 +435,7 @@ if (!navigator.webdriver) {
       const hold = TL.pauses.find((p) => t >= p.t0 && t < p.t0 + 0.4);
       if (hold) {
         audio.pause();
-        audio.currentTime = segs[cur].aoff + hold.t0 - segs[cur].t0;
+        audio.currentTime = hold.t0 - segs[cur].t0;
         playing = false;
         waiting = hold;
         if (badge) badge.textContent = 'Pause and try · press play when ready';
