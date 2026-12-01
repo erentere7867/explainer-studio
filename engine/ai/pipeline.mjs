@@ -87,7 +87,11 @@ export function autofix(plan) {
   return fixes;
 }
 
-export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+/**
+ * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
+ * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
+ */
+export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -106,7 +110,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
 
   if (dry) {
     const sys = plannerSystem(style, options);
-    const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants) }] }),
+    const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }] }),
       planner_without_facts: await countTokens(llm, { system: sys, messages: [{ role: 'user', content: q.text }] }) };
     writeFileSync(join(ai, 'planner-system.txt'), sys);
     return { dry: true, tokens };
@@ -114,13 +118,20 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
 
   // 1–2. Solve with code and verify (one repair).
   let solved, run, verified;
-  const msgs = [{ role: 'user', content: solverPrompt(q, constants) }];
+  const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const text = await call('solver', solverLlm, SOLVER_SYSTEM, msgs);
     let problem = null;
     try {
       solved = parseJsonAnswer(text);
       for (const k of ['asked', 'big_idea', 'steps', 'twin', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
+      // The solver read the original: its version of the question wins over the quick copy.
+      const fixed = solved.question;
+      if (files.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
+        summary.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
+        q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
+        log(`${q.id}: the solver corrected the question from the original`);
+      }
       run = runPython(wrapSolver(solved.python));
       if (!run.ok) problem = `your Python failed:\n${run.error}`;
       else {
@@ -138,6 +149,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}\nReturn the complete corrected JSON.` });
   }
   writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: run.facts, answer: run.answer }, null, 1));
+  summary.question = { id: q.id, text: q.text, options: q.options || [] };
   if (q.key && verified.option !== q.key) {
     // A wrong answer in a teaching video is the worst failure: stop here (a stronger model would be asked next).
     summary.verdict = `solver answered ${verified.option}, key says ${q.key}`;

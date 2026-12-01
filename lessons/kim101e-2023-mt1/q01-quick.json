@@ -52,7 +52,7 @@
      ]
     },
     {
-     "say": "The ratio of the percent abundances of the two isotopes, [[Rb-85|rubidium 85]] over [[Rb-87|rubidium 87]], is 2.591. Calculate the mass of [[Rb-87|rubidium 87]]. The options are A, 86.6523. B, 86.7121. C, 86.8281. D, 86.9084. E, 86.9567 atomic mass units.",
+     "say": "The ratio of the percent abundances of the two isotopes, [[Rb-85|rubidium 85]] over [[Rb-87|rubidium 87]], is 2.591. Calculate the mass of [[Rb-87|rubidium 87]].",
      "cues": [
       {
        "do": "highlight",

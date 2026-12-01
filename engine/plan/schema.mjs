@@ -13,7 +13,7 @@ export const EMPHASIS_COLORS = ['yellow', 'pink', 'ink', 'muted'];
 
 /** Board roles, in the order of the lesson template (.claude/skills/explain/SKILL.md). Styles may reword them. */
 export const ROLES = {
-  question: 'The full question and options, read aloud, key data highlighted in its future colour, and a one-line summary "[situation] · [given] · want: [quantity]". No solving.',
+  question: 'The full question and its options on the board; the narration reads the question itself in full, but not the options (they are on the board). Key data highlighted in its future colour, and a one-line summary "[situation] · [given] · want: [quantity]". No solving.',
   picture: 'The question as a drawing built part by part; the unknown is something you can point at. Ends with a prediction pause on the central puzzle.',
   concept: 'One fundamental the lesson needs, introduced just in time: picture → plain words → symbol → unit → value.',
   idea: 'The answer to the prediction: the single principle in plain words (the key sentence) and a picture, then the plan as numbered steps.',
@@ -58,7 +58,7 @@ export const STYLES = {
     required: { question: 1, idea: 1, step: 1, answer: 1, spot: 1 },
     ranks: { question: [0, 0], idea: [1, 1], step: [2, 2], answer: [3, 3], spot: [4, 4] },
     roles: {
-      question: 'The full question and options, read aloud, key data highlighted in its future colour. No summary board, no solving.',
+      question: 'The full question and its options on the board; the narration reads the question itself, not the options. Key data highlighted in its future colour. No summary, no solving.',
       idea: 'The key idea in one or two sentences (the key sentence) and the plan in one line. A picture only if it makes the idea instant.',
       step: 'Up to three steps: what is computed and why in one sentence, a concept explained in one clause the first time it appears, the calculation with units, the result boxed.',
       answer: 'The option picked, the rest struck, one quick sense check.',

@@ -85,3 +85,7 @@ h2 + * { margin-top: 0; }
 .pbtn { background: var(--panel); color: var(--ink); border: 1px solid var(--line); padding: 6px 12px; min-width: 44px; }
 .pbtn.on { border-color: var(--accent); color: var(--accent); }
 .pnote { background: rgba(255,209,102,.12); color: var(--yellow); border-radius: 8px; padding: 8px 12px; font-weight: 600; }
+.pickbar { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.pickbar .check { display: flex; gap: 8px; align-items: center; }
+.q-text .pick { width: auto; margin-right: 8px; vertical-align: middle; }
+.fixed { color: var(--good); font-size: 13px; font-weight: 600; }

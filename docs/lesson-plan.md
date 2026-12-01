@@ -104,6 +104,18 @@ Every error has a location, what is wrong and how to fix it, written for the mod
 
 ## From a question to a lesson (engine/ai/)
 
+Calls per upload and per question (the web app; the command line works the same):
+
+| Call | Model (app default) | Sees | Does |
+|---|---|---|---|
+| list the questions, once per upload | `gemini-3.8-flash` (cheap; copying, not reasoning) | the photo, scan or PDF | copies each question and its options, so the student can pick |
+| solve, per question | `gemini-4-hydrogen` | the original file and the copied question | checks the copy against the original (and corrects it), writes the analysis and the Python |
+| write the lesson, per question | `gemini-4-hydrogen` | text only: the corrected question, the analysis, the computed facts | the lesson plan; one more call per repair round |
+
+Solving and writing stay separate: the lesson may only use numbers the solver's code produced, and that code runs
+between the two calls. It also stops a wrong answer before the expensive call, and lets a new explanation type reuse
+the solution.
+
 ```
 question ─► solver model ─► JSON: asked, big idea, steps, trap, twin problem, Python
                               │

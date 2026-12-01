@@ -7,8 +7,15 @@ import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../p
 
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths) for a teaching video, and you prove every number with code.
 
+When the original material (a photo, scan or PDF) is attached, it is the truth: the question text you are given was
+copied from it by a quick reader and may contain mistakes. Check every number, unit, sign, option and figure detail
+against the original, use the original's values, and return the question as it really is in "question". Use what a
+figure shows (labels, values, arrows) even when the text does not mention it.
+
 Return one JSON object:
 {
+  "question": { "text": "the question exactly as in the original (corrected if the copy was wrong; any figure described in words with all its values)",
+                "options": ["option texts, without the letters", ...] or [] },
   "asked": "what the question really asks, in one plain sentence",
   "big_idea": "the single principle that cracks it, in plain words a beginner understands",
   "steps": ["each step of the solution as a question it answers, e.g. 'How many moles of gas are there?'"],
@@ -31,8 +38,10 @@ Python rules:
 - Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy. No files, no network,
   no eval/exec, no dunder names.`;
 
-export function solverPrompt(q, constants) {
-  return `QUESTION ${q.id}
+export function solverPrompt(q, constants, { attached = false } = {}) {
+  return `${attached ? `The original material is attached; it may contain several questions. This is question ${Number(q.id.replace(/\D/g, ''))} of it.
+Its text as copied by a quick reader (check it against the original):
+` : ''}QUESTION ${q.id}
 ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options; call answer(value, unit=...))'}
 
@@ -72,6 +81,7 @@ WHAT REAL STUDENTS REJECTED (never do these):
   the full sentences are in the narration (subtitles carry them).
 - Several places to look at once: one focal area per board; each step re-shows what it uses.
 - Starting to solve too fast: first show and read the whole question, then say what it is really asking, then the givens.
+- Hearing the answer options read out: they are on the board; the narration reads the question, not the options.
 - Explaining everything but losing the student: terms and symbols used before they were explained, equations handed down.
 
 THE TWELVE PRINCIPLES
@@ -139,7 +149,8 @@ ${MARKUP}`;
 const GUIDES = {
   teach: (st) => `TYPE: TEACH FROM ZERO (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, ${st.pauses[0]}–${st.pauses[1]} pauses)
 The student may know nothing about this topic and must (1) follow every step, (2) understand why it works, (3) solve the
-next similar question alone. Use the whole template: the question read in full; a picture of it with a prediction
+next similar question alone. Use the whole template: the question read in full (the question itself; its options are
+on the board, not read out); a picture of it with a prediction
 pause; concept boards only for fundamentals the solution truly needs, each just before it is used; the big idea and the
 plan; one board per step; a formula board when the question rests on a textbook equation; the answer with sense checks
 and the trap; spot it next time; your turn; and the recap. Spend words on understanding, not on repetition: say each
@@ -147,7 +158,8 @@ thing once, and let the board carry what it already shows.`,
   explain: (st) => `TYPE: EXPLAIN WHILE SOLVING (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, at most ${st.pauses[1]} pauses)
 The student wants to understand THIS question, not take a course on the topic. The lesson is the solution, explained:
 every concept appears at the moment the solution needs it, in one or two plain sentences, and is used straight away.
-- question: read the whole question and its options aloud (never skip or shorten this), then one line: what it asks.
+- question: read the question itself aloud, in full (never skip or shorten it); the options are shown on the board,
+  never read out. Then one line: what it asks.
 - idea: a picture of the situation (one component or a figure, its parts revealed as you name them), the key idea in one
   or two sentences (the key sentence), and the plan as 2–4 numbered steps.
 - step (one per plan step, at most ${st.max.step}): what this step finds and why; each concept used for the first time
@@ -162,7 +174,8 @@ filler, no repeated summaries.`,
   quick: (st) => `TYPE: QUICK SOLVE (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, no pauses)
 The student is revising and wants to see this question solved cleanly. It still teaches: every step says why, and every
 concept the solution uses is named with one plain clause the first time ("heat capacity, the energy per degree").
-- question: read the whole question and its options aloud (never skip or shorten this). No summary.
+- question: read the question itself aloud, in full (never skip or shorten it); the options are shown on the board,
+  never read out. No summary.
 - idea: the key idea in one or two sentences (the key sentence) and the plan in one line. A picture only if it makes the
   idea instant.
 - step (one to ${st.max.step} boards): one or two sentences per step: what is computed and why; the calculation with

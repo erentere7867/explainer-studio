@@ -2,7 +2,8 @@
 // choose how it should be explained, and get a narrated video. One job runs at a time (rendering is CPU bound).
 //
 //   APP_PASSWORD=... GEMINI_API_KEY=... node app/server.mjs        (PORT: default the first free port from 8787)
-//   APP_LLM: the model for reading, solving and writing (default gemini:gemini-4-hydrogen)
+//   APP_LLM: the model that solves and writes the lesson (default gemini:gemini-4-hydrogen)
+//   APP_READ_LLM: the model that lists the questions of an upload (default gemini:gemini-3.8-flash)
 //
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
 // app-data/lessons/job-<id>/; videos come out in out/job-<id>/<part>/video.mp4. Nothing here is committed.
@@ -22,7 +23,9 @@ const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const DATA = join(ROOT, 'app-data');
 const PASSWORD = process.env.APP_PASSWORD;
 const LLM = process.env.APP_LLM || 'gemini:gemini-4-hydrogen';
-const EXTRACT_LLM = process.env.APP_EXTRACT_LLM || LLM;
+// Listing the questions of an upload is copying, not reasoning: a fast, cheap model does it (the solver checks the copy
+// against the original anyway). Solving and writing the lesson use APP_LLM.
+const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || 'gemini:gemini-3.8-flash';
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
@@ -90,9 +93,11 @@ function readJob(job) {
   return async () => {
     try {
       const dir = join(DATA, 'jobs', job.id);
-      const set = await extractQuestions({ file: job.file ? join(dir, job.file) : null, text: job.file ? null : readFileSync(join(dir, 'text.txt'), 'utf8'), llm: EXTRACT_LLM });
+      const set = await extractQuestions({ file: job.file ? join(dir, job.file) : null, text: job.file ? null : readFileSync(join(dir, 'text.txt'), 'utf8'), llm: READ_LLM });
       Object.assign(job, { status: 'ready', subject: set.subject, constants: set.constants, questions: set.questions });
-      writeFileSync(join(dir, 'questions.json'), JSON.stringify({ name: job.name, constants: set.constants, questions: set.questions }, null, 1));
+      // The original file goes with the questions: the solver reads each question from it, not only from this copy.
+      writeFileSync(join(dir, 'questions.json'), JSON.stringify({ name: job.name, file: job.file ? join(dir, job.file) : undefined,
+        constants: set.constants, questions: set.questions }, null, 1));
       save(job);
       // One question: start its lesson straight away.
       if (set.questions.length === 1) startLesson(job, set.questions[0].id, job.settings);
@@ -155,6 +160,13 @@ function startLesson(job, qid, settings) {
       const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
       Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
         seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
+      // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
+      const summary = join(ROOT, 'out', lessonName, part, 'ai', 'summary.json');
+      if (existsSync(summary)) {
+        const { corrected, question } = JSON.parse(readFileSync(summary, 'utf8'));
+        const q = job.questions.find((x) => x.id === qid);
+        if (corrected && question && q) Object.assign(q, { text: question.text, options: question.options, corrected: true });
+      }
     } else {
       const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
       Object.assign(lesson, { status: 'failed', stage: 'Failed', error: why });
@@ -347,5 +359,5 @@ const port = Number(process.env.PORT) || await freePort(8787);
 server.listen(port, '0.0.0.0', () => {
   const ips = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
   console.log(`Explainer Studio on port ${port}: ${ips.map((ip) => `http://${ip}:${port}`).join('  ') || `http://localhost:${port}`}`);
-  console.log(`model: ${LLM}`);
+  console.log(`models: ${LLM} (solve, write), ${READ_LLM} (list questions)`);
 });

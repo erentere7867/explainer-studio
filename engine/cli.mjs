@@ -17,7 +17,7 @@
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
@@ -96,13 +96,17 @@ if (cmd === 'generate') {
   const { generate } = await import('./ai/pipeline.mjs');
   const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
   const { values } = settings, explanation = values.explanation;
+  // The original upload (a photo, scan or PDF), when the questions were read from one: the solver checks against it.
+  const { MIME } = await import('./ai/extract.mjs');
+  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
+  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
   const todo = set.questions.filter((q) => !only || only.includes(q.id));
   // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
   for (const q of todo) {
     const id = partId(q.id, explanation), outDir = outOf(id);
     try {
       const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, style: explanation,
-        options: settings.options, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+        options: settings.options, files, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
       if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
       const t = r.summary.totals;
       console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +

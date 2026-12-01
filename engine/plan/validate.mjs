@@ -251,6 +251,19 @@ export function validatePlan(plan) {
     if (!answerCue) err('answer', `the answer is option ${plan.answer.option} but no "answer" cue picks it`, 'on the answer board, add { "do": "answer", "target": "<options id>.' + plan.answer.option + '" }');
     else if (answerCue.letter !== plan.answer.option) err('answer', `the answer cue picks ${answerCue.letter} but answer.option is ${plan.answer.option}`);
   }
+  // The answer options are on the board; reading them aloud only makes the student wait.
+  const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((b) => b.beats.flatMap((k) => (k.show || []).filter((x) => x.type === 'options').map((x) => x.items)))[0] || [];
+  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  plan.boards.forEach((b, bi) => {
+    if (b.role !== 'question') return;
+    const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
+    // An option counts as read when its number (or, for a text option, its words) is spoken.
+    const key = (o) => (String(o).match(/\d+(?:\.\d+)?/) || [loose(o)])[0];
+    const read = options.filter((o) => key(o) && said.includes(key(o))).length;
+    if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
+      err(`boards[${bi}]`, `the narration reads the answer options aloud (${read} of ${options.length})`, 'read the question itself; the options are on the board and are not read out');
+    }
+  });
   // Every number must trace back to the question or to the solver's computation.
   let numbers = null;
   if (plan.facts) {

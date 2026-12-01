@@ -67,6 +67,20 @@ await test('pipeline: solve, verify, plan, repair (offline replay)', async () =>
   assert.ok(r.report.stats.numbersChecked > 100);
   assert.equal(Object.keys(r.plan.facts).length, 19);
 });
+await test('pipeline: the solver reads the original and corrects a misread copy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
+  const answer = JSON.parse(solverAnswer);
+  answer.question = { text: q.text, options: q.options }; // what the original really says
+  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify(answer));
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(good));
+  const misread = { ...q, text: q.text.replace('4.12', '4.21') }; // the quick reader swapped two digits
+  const r = await generate({ q: misread, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {},
+    files: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=', path: 'photo.png' }] });
+  assert.equal(r.summary.corrected.before.text.includes('4.21'), true);
+  assert.equal(r.plan.source.text, q.text); // the lesson is checked against the corrected question
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'solver-1.prompt.txt'), 'utf8'), /The original material is attached/);
+  assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
+});
 await test('pipeline: stops when the answer disagrees with the key', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);

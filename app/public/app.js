@@ -183,10 +183,23 @@ function jobView(job) {
   const card = h('section', { class: 'card job', id: `job-${job.id}` },
     h('div', { class: 'job-head' }, h('b', {}, job.name || 'Question'), h('span', { class: `muted ${job.status === 'failed' ? 'error' : ''}` }, status)));
   if (job.status === 'reading') card.append(h('div', { class: 'bar' }, h('i', { class: 'busy' })));
+  // Several questions: tick the ones to explain (each also has its own button).
+  if ((job.questions || []).length > 1) {
+    const pick = h('button', { type: 'button', class: 'small-btn', onclick: async (e) => {
+      const ids = [...card.querySelectorAll('.pick:checked')].map((c) => c.value);
+      if (!ids.length) return alert('Tick the questions to explain first.');
+      e.target.disabled = true;
+      for (const id of ids) await makeVideo(job, job.questions.find((q) => q.id === id), e.target);
+    } }, `Make lessons for the ticked questions (${LABEL[get('explanation')]})`);
+    card.append(h('div', { class: 'pickbar' }, h('label', { class: 'check' }, h('input', { type: 'checkbox',
+      onchange: (e) => card.querySelectorAll('.pick').forEach((c) => { c.checked = e.target.checked; }) }), 'all'), pick));
+  }
   for (const q of job.questions || []) {
     const lessons = Object.entries(job.lessons || {}).filter(([, l]) => l.qid === q.id);
     card.append(h('div', { class: 'question' },
-      h('div', { class: 'q-text' }, h('span', { class: 'qn' }, q.id.replace('q0', 'Q').replace('q', 'Q')), q.text),
+      h('div', { class: 'q-text' }, (job.questions.length > 1 ? h('input', { type: 'checkbox', class: 'pick', value: q.id }) : null),
+        h('span', { class: 'qn' }, q.id.replace('q0', 'Q').replace('q', 'Q')), q.text,
+        q.corrected ? h('span', { class: 'fixed', title: 'the solver read the original and corrected the copied text' }, ' ✓ checked against the original') : null),
       q.options?.length ? h('ol', { class: 'opts', type: 'A' }, ...q.options.map((o, i) => h('li', { class: q.key === 'ABCDEFGH'[i] ? 'key' : '' }, o))) : null,
       h('button', { type: 'button', class: 'small-btn', onclick: (e) => makeVideo(job, q, e.target) },
         lessons.length ? `Make another (${LABEL[get('explanation')]})` : `Make the lesson (${LABEL[get('explanation')]})`),
