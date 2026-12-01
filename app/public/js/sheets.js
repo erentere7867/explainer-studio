@@ -26,7 +26,7 @@ export function sheet({ title, body, foot, label }) {
 
 // ── settings ──────────────────────────────────────────────────────────────────────────────────────────────────
 function control(s, onChange) {
-  const v = getSetting(s.key);
+  const v = getSetting(s.key) ?? s.default;
   if (s.type === 'boolean') {
     return h('label', { class: 'switch' }, h('span', {}, s.label),
       h('input', { type: 'checkbox', role: 'switch', checked: !!v, onchange: (e) => {
@@ -37,7 +37,7 @@ function control(s, onChange) {
   if (s.type === 'number') {
     const out = h('output', {}, `${v}×`);
     return h('label', { class: 'range-row' }, h('span', { class: 'top' }, h('span', {}, s.label), out),
-      h('input', { type: 'range', min: s.min, max: s.max, step: s.step, value: v,
+      h('input', { type: 'range', 'aria-label': s.label, min: s.min, max: s.max, step: s.step, value: v,
         oninput: (e) => { out.textContent = `${e.target.value}×`; setSetting(s.key, Number(e.target.value)); } }),
       s.hint ? h('small', { class: 'muted small' }, s.hint) : null);
   }
@@ -60,6 +60,16 @@ function control(s, onChange) {
     s.key === 'voice' && c.hint ? `${c.label} — ${c.hint}` : c.label[0].toUpperCase() + c.label.slice(1))),
   s.allowText ? h('option', { value: '__custom', selected: custom }, 'Custom…') : null);
   return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' ? null : hint);
+}
+
+export function openToolSizes() {
+  const sizes = [['penSize', 'Pen size'], ['eraserSize', 'Eraser size']];
+  const close = sheet({
+    title: 'Pen and eraser sizes',
+    body: h('div', { class: 'rows' }, sizes.map(([key, label]) =>
+      control({ key, label, type: 'number', min: 0.5, max: 3, step: 0.25, default: 1 }))),
+    foot: h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done'),
+  });
 }
 
 export function openSettings({ onPencilOnlyChange } = {}) {
