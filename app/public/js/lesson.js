@@ -1,7 +1,9 @@
 // The lesson view: the board large in the centre, the controls and the board strip under it, the tutor on the right
 // (a bottom sheet in portrait). The lesson is the page the engine built (1920×1080, scaled to fit); its
 // window.player is driven from here (same origin).
+import { createBoard, inkBar } from './board.js';
 import { fmt, h, icon, rich, toast } from './dom.js';
+import { createTutor } from './tutor.js';
 import { go } from './main.js';
 import { openLibrary, openSettings, qLabel } from './sheets.js';
 import { LABEL, LONG, job as jobOf, saveResume, store, subscribe } from './store.js';
@@ -19,7 +21,7 @@ export function lessonView(root, jobId, part) {
   let st = { t: 0, dur: 0, playing: false };
   let boards = [];
   let shown = null; // 'page' | 'building' | 'failed'
-  let failedNote = false, thumbsDone = false;
+  let failedNote = false, thumbsDone = false, historyLoaded = false;
   let lastSave = 0;
   const cleanups = [];
 
@@ -29,6 +31,7 @@ export function lessonView(root, jobId, part) {
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('menu')),
     h('div', { class: 'title' }, titleBox),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print', onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
     tutorBtn);
   const screen = h('div', { class: 'screen' });
@@ -46,13 +49,83 @@ export function lessonView(root, jobId, part) {
   let cc = pref('es-cc', true);
   const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, type: 'button', 'aria-label': 'Subtitles', 'aria-pressed': String(cc) }, icon('cc'));
   const fsBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen' }, icon('expand'));
+  const writeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Write on the board', 'aria-pressed': 'false', title: 'Write on the board (the Pencil always writes)' }, icon('pen'));
   const controls = h('div', { class: 'controls' },
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Back 10 seconds', onclick: () => P && P.seek(st.t - 10) }, icon('back10')),
     playBtn,
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Forward 10 seconds', onclick: () => P && P.seek(st.t + 10) }, icon('fwd10')),
-    time, scrub, rateBtn, ccBtn, fsBtn);
+    time, scrub, rateBtn, ccBtn, writeBtn, fsBtn);
   const thumbs = h('div', { class: 'thumbs', role: 'list', 'aria-label': 'Boards' });
   const main = h('section', { class: 'lesson-main' }, stage, controls, thumbs);
+  const screenInfo = () => ({ index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur),
+    playing: st.playing, building: st.building, said: ctxLine.textContent.replace(/^“|”$/g, '') });
+
+  // ── the layer over the board: ink, circle-to-ask, the tutor's marks ─────────────────────────────────────────
+  const board = createBoard({
+    screen,
+    getFrame: () => screen.querySelector('iframe'),
+    onTap: () => P?.toggle(),
+    onLoop: (pts, about, stroke) => loopBubble(pts, about, !stroke),
+    onChange: (b, strokes) => fetch(`/api/jobs/${jobId}/lessons/${part}/ink`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ board: b, strokes: strokes.map(({ pen, ...x }) => x) }), keepalive: true }).catch(() => {}),
+  });
+  board.setPictureUrl((id) => (jobOf(jobId)?.lessons?.[part]?.status === 'done' ? `/lesson/${jobId}/${part}/board/${id}.jpg` : null));
+  fetch(`/api/jobs/${jobId}/lessons/${part}/ink`).then((r) => (r.ok ? r.json() : {})).then((all) => board.setStrokes(all)).catch(() => {});
+  const tools = inkBar(board, { onCheck: () => checkWork(), onAsk: () => toast('Draw a loop around what you want to ask about.') });
+  main.insertBefore(tools.el, null);
+  const setWriting = (on) => {
+    main.classList.toggle('writing', on);
+    board.setDrawMode(on);
+    writeBtn.classList.toggle('on', on);
+    writeBtn.setAttribute('aria-pressed', String(on));
+    tools.redraw();
+  };
+  writeBtn.onclick = () => setWriting(!main.classList.contains('writing'));
+  // The Pencil writes at any time; its first touch brings up the tools.
+  board.layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen' && !main.classList.contains('writing')) { main.classList.add('writing'); tools.redraw(); } });
+
+  // A loop around something: ask about it.
+  let pendingAbout = null;
+  const aboutChip = h('div', { class: 'about-chip', hidden: true });
+  function loopBubble(pts, about, fromLasso) {
+    if (!about.length) { if (fromLasso) toast('Nothing on the board inside that loop. Try again around a line or a picture.'); return; }
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const region = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    let bubble = null;
+    const set = () => {
+      bubble?.remove();
+      pendingAbout = { about, region };
+      aboutChip.hidden = false;
+      aboutChip.replaceChildren(icon('lasso'), h('span', {}, `About: ${about.map((a) => a.text || a.id).join(' · ').slice(0, 90)}`),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Do not ask about this', onclick: () => { pendingAbout = null; aboutChip.hidden = true; } }, icon('close')));
+      if (!tutorOpen) setTutor(true);
+      tools.redraw();
+      box.placeholder = 'What would you like to know about it?';
+      box.focus();
+    };
+    if (fromLasso) { set(); return; }
+    const pos = { left: `${(100 * region.x) / 1920}%`, top: `${(100 * Math.min(1000, region.y + region.h + 12)) / 1080}%` };
+    bubble = h('div', { class: 'loop-bubble', style: pos },
+      h('button', { class: 'btn primary sm', type: 'button', onclick: set }, icon('tutor'), 'Ask about this'),
+      h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { bubble.remove(); tutorChat.send({ message: 'Explain this.', intent: 'circle', label: 'Explain this', about: aboutLine(about), info: turnInfo(about) }); } }, 'Explain this'));
+    screen.querySelectorAll('.loop-bubble').forEach((b) => b.remove());
+    screen.append(bubble);
+    setTimeout(() => bubble.remove(), 6000);
+  }
+  const aboutLine = (about) => `About: ${about.map((a) => a.text || a.id).join(' · ').slice(0, 120)}`;
+  function turnInfo(about = null) {
+    const info = screenInfo();
+    let text = board.screen(info);
+    if (about) text += `\nThe student circled: ${about.map((a) => `${a.id}${a.text ? ` (${a.text.slice(0, 80)})` : ''}`).join(', ')}`;
+    return { screen: text, where: `board ${info.index + 1} "${info.title}" at ${info.time}` };
+  }
+  async function checkWork() {
+    if (!board.hasInk()) { toast('Write your working on the board first (with the Pencil, or turn on writing).'); return; }
+    if (!tutorOpen) setTutor(true);
+    P?.pause();
+    const image = await board.picture(board.inkBox());
+    tutorChat.send({ intent: 'check', label: 'Check my work', image, info: turnInfo() });
+  }
 
   // The tutor panel: in this milestone a shell that already follows the board (the tutor itself comes next).
   const ctxBoard = h('b', {}), ctxLine = h('div', { class: 'muted', style: { fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } });
@@ -60,14 +133,16 @@ export function lessonView(root, jobId, part) {
   const emptyState = h('div', { class: 'tutor-empty' },
     h('div', { class: 'avatar', style: { width: '48px', height: '48px', margin: '0 auto' } }, icon('sparkle')),
     h('h3', {}, 'Ask about anything on the board'),
-    h('p', {}, 'Your tutor sees the board you are on and what was just said. It answers here and shows you on the board.'),
+    h('p', {}, 'Your tutor sees the board you are on, what was just said and what you write. It answers here and shows you on the board.'),
     h('div', { class: 'suggest' }, ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'].map((s) =>
-      h('button', { type: 'button', onclick: () => ask(s) }, s))));
+      h('button', { type: 'button', onclick: () => ask(s) }, s))),
+    h('p', { class: 'small muted' }, 'Write on the board with the Pencil, circle anything to ask about it, or ask the tutor to check your work.'));
   chat.append(emptyState);
   const box = h('textarea', { rows: 1, placeholder: 'Ask your tutor…', 'aria-label': 'Message the tutor',
     oninput: () => { box.style.height = 'auto'; box.style.height = `${Math.min(140, box.scrollHeight)}px`; sendBtn.disabled = !box.value.trim(); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (box.value.trim()) ask(box.value.trim()); } } });
   const sendBtn = h('button', { class: 'icon-btn send', type: 'button', 'aria-label': 'Send', disabled: true, onclick: () => ask(box.value.trim()) }, icon('send'));
+  const lostBtn = h('button', { class: 'btn soft lost', type: 'button', onclick: () => ask('', true) }, icon('help'), 'I didn’t understand here');
   const tutor = h('aside', { class: 'tutor', 'aria-label': 'Tutor' },
     h('div', { class: 'tutor-head', onclick: (e) => { if (!tutorOpen && !e.target.closest('button')) setTutor(true); } }, h('span', { class: 'grab', onclick: () => tutor.classList.toggle('full') }),
       h('span', { class: 'avatar' }, icon('sparkle')), h('b', {}, 'Tutor'),
@@ -75,7 +150,7 @@ export function lessonView(root, jobId, part) {
     h('div', { class: 'context', title: 'What the tutor sees' }, icon('eye'), h('div', { style: { minWidth: 0, display: 'grid' } }, ctxBoard, ctxLine)),
     chat,
     h('div', { class: 'tutor-foot' },
-      h('button', { class: 'btn soft lost', type: 'button', onclick: () => ask("I didn't understand here.", true) }, icon('help'), 'I didn’t understand here'),
+      lostBtn, aboutChip,
       h('div', { class: 'composer' }, box, sendBtn)));
   const view = h('div', { class: 'lesson-view' }, main, tutor);
   root.replaceChildren(top, view);
@@ -91,17 +166,27 @@ export function lessonView(root, jobId, part) {
   }
   setTutor(tutorOpen);
 
-  function ask(text, lost = false) {
-    if (!text) return;
-    emptyState.remove();
+  const tutorChat = createTutor({
+    board, chat, emptyState,
+    api: async (method, body) => {
+      const r = await fetch(`/api/tutor/${jobId}/${part}`, { method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+      return method === 'GET' ? (r.ok ? r.json() : { turns: [] }) : r;
+    },
+    onBusy: (b) => { sendBtn.disabled = b || !box.value.trim(); lostBtn.disabled = b; },
+    onOffer: (kind, text) => offer(kind, text),
+  });
+  let offer = (kind) => toast(kind === 'quiz' ? 'Quizzes arrive with the next update.' : 'Changing the lesson arrives with the next update.');
+  async function ask(text, lost = false) {
+    if (!text && !lost) return;
     if (!tutorOpen) setTutor(true);
-    const where = boards.length ? `Board ${current() + 1} · ${fmt(st.t)}` : '';
-    chat.append(h('div', { class: 'msg me' }, text),
-      h('div', { class: 'msg system' }, `${where ? `${where} — ` : ''}the tutor joins in the next step of this build: it will answer here and ${lost ? 'explain this point another way' : 'mark the board'} as it talks.`));
-    box.value = '';
-    box.style.height = 'auto';
-    sendBtn.disabled = true;
-    chat.scrollTop = chat.scrollHeight;
+    if (!P || !boards.length) { toast('The tutor joins as soon as the first board is ready.'); return; }
+    P.pause();
+    const about = pendingAbout;
+    pendingAbout = null; aboutChip.hidden = true; box.placeholder = 'Ask your tutor…';
+    box.value = ''; box.style.height = 'auto'; sendBtn.disabled = true;
+    const image = about ? await board.picture(about.region) : null;
+    tutorChat.send({ message: lost ? '' : text, intent: lost ? 'lost' : about ? 'circle' : null, label: lost ? 'I didn’t understand here' : text,
+      about: about ? aboutLine(about.about) : null, image, info: turnInfo(about?.about) });
   }
 
   // ── fitting the 1920×1080 board into the stage ──────────────────────────────────────────────────────────────
@@ -188,7 +273,7 @@ export function lessonView(root, jobId, part) {
 
   function loadPage(l) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
-    screen.replaceChildren(frame, coming);
+    screen.replaceChildren(frame, board.layer, coming);
     boards = l.boards || [];
     drawThumbs(boards, l);
     fit();
@@ -206,6 +291,7 @@ export function lessonView(root, jobId, part) {
       const r = l.resume;
       if (r && r.t > 3 && !r.done) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
       cleanups.push(P.on(onState));
+      if (!historyLoaded) { historyLoaded = true; tutorChat.load(); }
       const sub = w.document.querySelector('#sub span');
       if (sub) new w.MutationObserver(() => { ctxLine.textContent = sub.textContent ? `“${sub.textContent}”` : ''; }).observe(sub, { childList: true, characterData: true, subtree: true });
     });
@@ -234,6 +320,7 @@ export function lessonView(root, jobId, part) {
       lastBoard = -1;
     }
     coming.hidden = !s.stalled;
+    if (boards[i]) board.setBoard(boards[i].id);
     if (i !== lastBoard) {
       lastBoard = i;
       [...thumbs.children].forEach((t, k) => t.classList.toggle('now', k === i));

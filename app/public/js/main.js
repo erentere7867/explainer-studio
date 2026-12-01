@@ -1,6 +1,8 @@
-// Explainer Studio: boot and routes.  #/ home · #/u/<upload> its questions · #/l/<upload>/<part> a lesson
+// Explainer Studio: boot and routes.  #/ home · #/u/<upload> its questions · #/l/<upload>/<part> a lesson ·
+// #/s/<upload>/<part> its study sheet
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
+import { sheetView } from './sheet.js';
 import { loadSettings, refresh } from './store.js';
 
 const app = document.getElementById('app');
@@ -21,6 +23,7 @@ function route() {
   let m;
   if ((m = /^\/l\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = lessonView(app, m[1], m[2]);
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
+  else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
   else leave = homeView(app);
   app.dataset.view = path.split('/')[1] || 'home';
 }

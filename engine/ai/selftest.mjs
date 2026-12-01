@@ -165,4 +165,57 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
   assert.deepEqual(sp.end(), []);
 });
+await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
+  const { tagStream } = await import('./tutor.mjs');
+  const reply = 'Look at <circle target="p_heat"/>the heat: it is 74.16 kJ. <bogus x="1"/>Then <note at="1200,300">ΔV = 0.0197 m³</note> and x < 3.<arrow from="a"';
+  // Fed in awkward pieces: tags and numbers are cut in the middle.
+  const s = tagStream(), ev = [];
+  for (let i = 0; i < reply.length; i += 7) ev.push(...s.push(reply.slice(i, i + 7)));
+  ev.push(...s.end());
+  const text = ev.filter((e) => e.type === 'text').map((e) => e.text).join('');
+  assert.equal(text, 'Look at the heat: it is 74.16 kJ. Then  and x < 3.<arrow from="a"');
+  assert.ok(ev.filter((e) => e.type === 'text').every((e) => !/^\d|\d$/.test(e.text) || /74\.16|3\./.test(e.text)));
+  assert.ok(ev.some((e) => e.type === 'text' && /74\.16/.test(e.text)), 'the number arrives in one piece');
+  const tags = ev.filter((e) => e.type === 'tag');
+  assert.deepEqual(tags.map((t) => t.name), ['circle', 'note']);
+  assert.equal(tags[1].body, 'ΔV = 0.0197 m³');
+});
+await test('tutor: numbers are computed or traced; a note with a typed number is not drawn', async () => {
+  const { vetEvents, turnValues, calcScope, formatValue } = await import('./tutor.mjs');
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const values = turnValues(plan, 'on the board: 0.01974 m³', 'I got 75.5');
+  const ev = vetEvents([
+    { type: 'text', text: 'The bomb lost 74.16 kJ, you wrote 75.5 and I typed 61.3 here.' },
+    { type: 'tag', name: 'calc', attrs: { expr: 'q_bomb + dH', unit: 'kJ' } },
+    { type: 'tag', name: 'note', attrs: { at: '100,100' }, body: 'w = 1.999 kJ' },
+    { type: 'tag', name: 'note', attrs: { at: '100,100' }, body: 'q = 74.16 kJ' },
+    { type: 'tag', name: 'circle', attrs: {} },
+    { type: 'tag', name: 'offer', attrs: { kind: 'detour' }, body: 'Want a picture?' },
+  ], { scope: calcScope(plan), values });
+  assert.deepEqual(ev.filter((e) => e.flag === 'unverified').map((e) => e.text), ['61.3']);
+  const calc = ev.find((e) => e.flag === 'computed');
+  assert.equal(calc.text, '2 kJ'); // 74.16 + (-72.16), computed by the server
+  assert.equal(ev.filter((e) => e.type === 'dropped').length, 1);
+  assert.deepEqual(ev.filter((e) => e.type === 'tag').map((e) => e.name), ['note', 'offer']);
+  assert.equal(formatValue(0.019738, 3), '0.0197');
+  assert.equal(formatValue(101325 * 1000), '1.013 × 10^8');
+});
+await test('tutor: the prompt puts the fixed parts first and keeps the turn small', async () => {
+  const { questionRecord, tutorMessages, TUTOR_SYSTEM } = await import('./tutor.mjs');
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const record = questionRecord({ plan, solved: JSON.parse(solverAnswer), verified: { option: 'E' } });
+  assert.match(record, /VERIFIED ANSWER \(computed by code\): option E/);
+  assert.match(record, /q_bomb = 74\.16/);
+  assert.match(record, /Board 13 · recap/);
+  const turns = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `turn ${i}`, where: 'board 2' }));
+  const m1 = tutorMessages({ record, turns, screen: 'SCREEN A', message: 'why?' });
+  const m2 = tutorMessages({ record, turns: [...turns, { role: 'user', text: 'x' }, { role: 'assistant', text: 'y' }], screen: 'SCREEN B', message: 'and?' });
+  assert.deepEqual(m1.slice(0, 2), m2.slice(0, 2)); // the record and the ack are identical turn after turn
+  assert.equal(m1[0].content, record);
+  assert.ok(m1.length <= 2 + 12 + 1);
+  assert.equal(m1[2].role, 'user');
+  assert.match(m1.at(-1).content, /^SCREEN A\n\nSTUDENT: why\?$/);
+  assert.ok(TUTOR_SYSTEM.length < 6000);
+  assert.ok(record.length / 4 < 6000, `record ~${Math.round(record.length / 4)} tokens`);
+});
 console.log(`${n} passed`);

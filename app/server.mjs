@@ -18,6 +18,8 @@ import { extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
 import { liveFeed } from '../engine/ai/live.mjs';
+import { stream } from '../engine/ai/provider.mjs';
+import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
 
@@ -45,6 +47,8 @@ const BOARD_LLM = process.env.APP_BOARD_LLM || READ_LLM;
 const STREAM = process.env.APP_STREAM !== '0';
 // APP_TTS_MODEL=fake: silent narration with the right timing (development without credits).
 const TTS_MODEL = process.env.APP_TTS_MODEL;
+// The tutor: Hydrogen with low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers written by hand).
+const TUTOR = process.env.APP_TUTOR || 'gemini:gemini-4-hydrogen#low';
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
@@ -431,6 +435,29 @@ const server = createServer(async (req, res) => {
       if (!existsSync(small)) await run('ffmpeg', ['-v', 'error', '-y', '-i', full, '-vf', 'scale=480:-2', '-q:v', '5', small]);
       return sendFile(res, existsSync(small) ? small : full, 86400);
     }
+    // The tutor: the conversation of a lesson's question (GET), a new turn streamed back as JSON lines (POST), or a
+    // fresh start (DELETE).
+    const tu = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(p);
+    if (tu) return tutorRoute(req, res, tu[1], tu[2]);
+    // The student's ink on a lesson, per board.
+    const ink = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
+    if (ink) {
+      const job = jobs.get(ink[1]);
+      if (!job?.lessons?.[ink[2]]) return send(res, 404, { error: 'no such lesson' });
+      const file = join(DATA, 'jobs', job.id, 'ink', `${ink[2]}.json`);
+      const all = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+      if (req.method === 'GET') return send(res, 200, all);
+      if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
+      const body = JSON.parse(await readBody(req, 2e6) || '{}');
+      if (!/^s\d{1,3}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
+      all[body.board] = body.strokes.slice(0, 400).map(cleanStroke).filter(Boolean);
+      mkdirSync(join(DATA, 'jobs', job.id, 'ink'), { recursive: true });
+      writeFileSync(file, JSON.stringify(all));
+      return send(res, 200, { ok: true });
+    }
+    // A finished board as a picture (the board check's), for the tutor's crops and the study sheet.
+    const bp = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/board\/(s\d+)\.jpg$/.exec(p);
+    if (bp) return sendFile(res, join(partDir(bp[1], bp[2]), 'check', `${bp[3]}.jpg`), 3600);
     // A lesson that plays while it is written: its page, the boards that are ready, and each board's audio.
     const lv = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(live|live\.json|seg\/(\d+)\.m4a)$/.exec(p);
     if (lv) {
@@ -452,7 +479,7 @@ const server = createServer(async (req, res) => {
       return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
     }
     // What a lesson page loads: the engine's runtime and style, KaTeX, three.js and the fonts (nothing else).
-    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build)\/[\w./@-]+)$/.exec(p);
+    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
     if (asset && !p.includes('..')) {
       const file = join(ROOT, asset[1]);
       if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
@@ -498,6 +525,76 @@ function streamFile(req, res, file, type) {
   }
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes' });
   createReadStream(file).pipe(res);
+}
+
+async function readBody(req, max) {
+  let n = 0;
+  const chunks = [];
+  for await (const c of req) { n += c.length; if (n > max) throw new Error('request too large'); chunks.push(c); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+// A stroke as stored: { n, tool, color, w, pts: [[x, y, pressure], ...] } in board coordinates, integers.
+const COLORS_INK = ['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8', '#4fd6a6'];
+function cleanStroke(s) {
+  if (!s || !Array.isArray(s.pts) || !s.pts.length) return null;
+  return { n: Math.max(1, Math.round(Number(s.n) || 1)), tool: s.tool === 'hl' ? 'hl' : 'pen', color: COLORS_INK.includes(s.color) ? s.color : COLORS_INK[0],
+    w: Math.min(40, Math.max(1, Number(s.w) || 4)), t: Number(s.t) || 0,
+    pts: s.pts.slice(0, 4000).map((q) => [Math.round(Number(q[0]) || 0), Math.round(Number(q[1]) || 0), Math.round((Number(q[2]) || 0.5) * 100) / 100]) };
+}
+
+/** Where a lesson's plan is: a streamed lesson keeps it with its pages, a whole one in its lesson folder. */
+function tutorContext(job, part) {
+  const l = job.lessons?.[part];
+  if (!l) return null;
+  const ctx = lessonContextFiles({ planFiles: [join(partDir(job.id, part), 'ai', 'plan.json'), join(DATA, 'lessons', lessonFolder(job.id, part), `${part}.json`)],
+    solvedDir: join(DATA, 'jobs', job.id, 'solved'), qid: l.qid });
+  return ctx && { ...ctx, qid: l.qid };
+}
+
+const tutorBusy = new Set();
+async function tutorRoute(req, res, jobId, part) {
+  const job = jobs.get(jobId);
+  const ctx = job && tutorContext(job, part);
+  if (!ctx) return send(res, 404, { error: 'the tutor needs a finished lesson plan' });
+  const dir = join(DATA, 'jobs', job.id);
+  const session = loadSession(dir, ctx.qid);
+  if (req.method === 'GET') return send(res, 200, { turns: session.turns.map(({ usage, ...t }) => t) });
+  if (req.method === 'DELETE') { session.turns = []; saveSession(dir, session); return send(res, 200, { ok: true }); }
+  if (req.method !== 'POST') return send(res, 405, { error: 'GET, POST or DELETE' });
+  const body = JSON.parse(await readBody(req, 1.5e6) || '{}');
+  const message = String(body.message || '').slice(0, 2000), intent = ['lost', 'check', 'circle'].includes(body.intent) ? body.intent : null;
+  const screen = String(body.screen || '').slice(0, 9000), where = String(body.where || '').slice(0, 160);
+  const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
+  if (!message && !intent) return send(res, 400, { error: 'say something' });
+  const key = `${job.id}:${ctx.qid}`;
+  if (tutorBusy.has(key)) return send(res, 409, { error: 'the tutor is still answering' });
+  tutorBusy.add(key);
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
+  const shown = []; // what the student saw (checked pieces and marks), kept for the chat history
+  const write = (e) => { if (e.type !== 'dropped') shown.push(e); res.write(`${JSON.stringify(e)}\n`); };
+  const record = questionRecord(ctx);
+  const messages = tutorMessages({ record, turns: session.turns, screen, message, intent, image });
+  const scope = calcScope(ctx.plan), values = turnValues(ctx.plan, screen, message);
+  const tags = tagStream();
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) abort.abort(); });
+  try {
+    const r = await stream(TUTOR, { stage: 'tutor', system: TUTOR_SYSTEM, messages, maxTokens: 2048, signal: abort.signal, wait: 10 * 60e3 },
+      (d) => vetEvents(tags.push(d), { scope, values }).forEach(write));
+    vetEvents(tags.end(), { scope, values }).forEach(write);
+    const turn = { role: 'assistant', text: r.text, shown, at: Date.now(), usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image };
+    session.turns.push({ role: 'user', text: [intent === 'lost' ? "I didn't understand here." : intent === 'check' ? 'Check my work.' : '', message].filter(Boolean).join(' '),
+      intent, where, at: Date.now() }, turn);
+    saveSession(dir, session);
+    console.log(`tutor ${job.id}/${ctx.qid}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, first text ${r.firstMs} ms, ${r.ms} ms${image ? ', with a picture' : ''}`);
+    write({ type: 'done', usage: r.usage, ms: r.ms, firstMs: r.firstMs });
+  } catch (e) {
+    console.error(`tutor: ${e.message}`);
+    write({ type: 'error', error: e.needResponse ? 'The tutor did not answer in time.' : 'The tutor could not answer just now. Try again.' });
+  } finally {
+    tutorBusy.delete(key);
+    res.end();
+  }
 }
 
 function loginPage(wrong) {
