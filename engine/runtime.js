@@ -239,16 +239,58 @@ window.keyFrames = (fps) => {
   return [...F].filter((f) => f >= 0 && f <= last).sort((a, b) => a - b);
 };
 
-// Opened in an ordinary browser (not by the renderer): play the narration and let the board follow it.
-// Click to play or pause, arrow keys jump 5 seconds.
+// Played in a browser (the web app, or preview): the narration drives the board. window.player is the control
+// surface the app's player uses (same origin); clicks and arrow keys work when the page is opened on its own.
+// Pause-and-try moments are real pauses here: the narration stops at the hold and waits until the student presses
+// play (a video can only hold for a fixed number of seconds).
 if (!navigator.webdriver) {
   await window.ready;
-  const audio = new Audio('audio.wav');
-  document.body.addEventListener('click', () => (audio.paused ? audio.play() : audio.pause()));
+  const audio = new Audio(TL.audio || 'audio.wav');
+  audio.preload = 'auto';
+  const badge = pauseEl.querySelector('span');
+  let waiting = null; // the hold the student has not finished yet
+  const listeners = new Set();
+  const state = () => ({ t: Math.min(audio.currentTime, TL.dur), dur: TL.dur, playing: !audio.paused, rate: audio.playbackRate,
+    waiting: !!waiting, ended: audio.ended });
+  const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };
+  const stopWaiting = () => { waiting = null; if (badge) badge.textContent = 'Pause and try'; document.body.classList.remove('waiting'); };
+  const player = window.player = {
+    autoPause: true,
+    play() {
+      if (waiting) { audio.currentTime = waiting.t1; stopWaiting(); } // done thinking: skip the rest of the hold
+      return audio.play();
+    },
+    pause() { audio.pause(); },
+    toggle() { return audio.paused ? player.play() : player.pause(); },
+    seek(t) { stopWaiting(); audio.currentTime = Math.max(0, Math.min(TL.dur - 0.05, t)); window.seek(audio.currentTime); emit(); },
+    setRate(r) { audio.playbackRate = r; emit(); },
+    setSubtitles(on) { document.getElementById('sub').style.display = on ? '' : 'none'; },
+    boards: () => TL.scenes.map((s) => ({ t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
+    on(f) { listeners.add(f); f(state()); return () => listeners.delete(f); },
+    state,
+  };
+  ['play', 'pause', 'ratechange', 'seeked', 'ended', 'timeupdate'].forEach((ev) => audio.addEventListener(ev, emit));
+  document.body.addEventListener('click', () => player.toggle());
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowRight') audio.currentTime += 5;
-    if (e.key === 'ArrowLeft') audio.currentTime = Math.max(0, audio.currentTime - 5);
+    if (e.key === ' ') { e.preventDefault(); player.toggle(); }
+    if (e.key === 'ArrowRight') player.seek(audio.currentTime + 5);
+    if (e.key === 'ArrowLeft') player.seek(audio.currentTime - 5);
   });
-  const loop = () => { window.seek(audio.currentTime); requestAnimationFrame(loop); };
+  const loop = () => {
+    const t = audio.currentTime;
+    if (player.autoPause && !audio.paused && !waiting) {
+      const hold = TL.pauses.find((p) => t >= p.t0 && t < p.t0 + 0.4);
+      if (hold) {
+        audio.pause();
+        audio.currentTime = hold.t0;
+        waiting = hold;
+        if (badge) badge.textContent = 'Pause and try · press play when ready';
+        document.body.classList.add('waiting');
+        emit();
+      }
+    }
+    window.seek(waiting ? waiting.t0 + 0.01 : t);
+    requestAnimationFrame(loop);
+  };
   loop();
 }

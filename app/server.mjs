@@ -45,7 +45,10 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
   const job = JSON.parse(readFileSync(f, 'utf8'));
   // A job interrupted by a restart is shown as failed, not left spinning.
   if (['queued', 'reading'].includes(job.status)) Object.assign(job, { status: 'failed', error: 'interrupted by a server restart' });
-  for (const l of Object.values(job.lessons || {})) if (['queued', 'running'].includes(l.status)) Object.assign(l, { status: 'failed', error: 'interrupted by a server restart' });
+  for (const l of Object.values(job.lessons || {})) {
+    if (['queued', 'running'].includes(l.status)) Object.assign(l, { status: 'failed', error: 'interrupted by a server restart' });
+    if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) l.mp4 = { status: 'failed' };
+  }
   jobs.set(id, job);
 }
 const save = (job) => writeFileSync(join(DATA, 'jobs', job.id, 'job.json'), JSON.stringify(job, null, 1));
@@ -102,10 +105,23 @@ function readJob(job) {
 
 const STAGES = [ // log line -> what the student sees
   [/solver call/, 'Solving the question with code', 10], [/: answer /, 'Answer verified', 25], [/planner call 1/, 'Writing the lesson', 30],
-  [/plan attempt 1: [1-9]/, 'Fixing what the checks found', 50], [/planner call [2-9]/, 'Fixing what the checks found', 52],
-  [/plan accepted/, 'Lesson accepted', 60], [/TTS: generating/, 'Recording the narration', 65], [/^built /, 'Laying out the boards', 75],
-  [/check:/, 'Boards checked', 78], [/frame \d+\/\d+/, 'Rendering the video', 80], [/distinct frames/, 'Encoding the video', 96],
+  [/plan attempt 1: [1-9]/, 'Fixing what the checks found', 55], [/planner call [2-9]/, 'Fixing what the checks found', 58],
+  [/plan accepted/, 'Lesson accepted', 70], [/TTS: generating/, 'Recording the narration', 75], [/^built /, 'Laying out the boards', 92],
+  [/check:/, 'Boards checked', 98],
 ];
+
+/** Runs the engine's command line, line by line into onLine; resolves with the exit code. */
+function runCli(args, onLine) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), ...args], { cwd: ROOT, env: process.env });
+    let buf = '';
+    const feed = (d) => { buf += d; const lines = buf.split('\n'); buf = lines.pop(); lines.forEach((l) => l.trim() && onLine(l)); };
+    child.stdout.on('data', feed);
+    child.stderr.on('data', feed);
+    child.on('close', (c) => { if (buf.trim()) onLine(buf); done(c); });
+  });
+}
+const logTo = (lesson) => (line) => { lesson.log.push(line); if (lesson.log.length > 400) lesson.log.splice(0, 100); };
 
 function startLesson(job, qid, settings) {
   const s = cleanSettings(settings);
@@ -115,7 +131,7 @@ function startLesson(job, qid, settings) {
   const lessonDir = join(DATA, 'lessons', lessonName);
   // Each explanation type is its own part; a second request with other voice settings replaces the first.
   job.lessons ||= {};
-  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous video', progress: 0, log: [] };
+  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous lesson', progress: 0, log: [] };
   save(job);
   const task = async () => {
     const lesson = job.lessons[part];
@@ -128,27 +144,16 @@ function startLesson(job, qid, settings) {
       title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
       settings: { ...rest, solver: LLM, planner: LLM },
     }, null, 1)};\n`);
-    const code = await new Promise((done) => {
-      const child = spawn(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), 'generate', lessonDir, '--only', qid, '--explanation', explanation, '--render'],
-        { cwd: ROOT, env: process.env });
-      const onLine = (line) => {
-        if (!line.trim()) return;
-        lesson.log.push(line);
-        if (lesson.log.length > 400) lesson.log.splice(0, 100);
-        for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
-        const f = /frame (\d+)\/(\d+)/.exec(line);
-        if (f) lesson.progress = Math.max(lesson.progress, 80 + Math.round((15 * Number(f[1])) / Number(f[2])));
-      };
-      let buf = '';
-      const feed = (d) => { buf += d; const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(onLine); };
-      child.stdout.on('data', feed);
-      child.stderr.on('data', feed);
-      child.on('close', (c) => { if (buf) onLine(buf); done(c); });
+    // The lesson is played as the web page it already is: no video render (an MP4 is made only when asked for).
+    const log = logTo(lesson);
+    const code = await runCli(['generate', lessonDir, '--only', qid, '--explanation', explanation, '--check'], (line) => {
+      log(line);
+      for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
     });
-    const video = join(ROOT, 'out', lessonName, part, 'video.mp4');
-    if (existsSync(video) && statSync(video).mtimeMs > lesson.started) {
-      const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(ROOT, 'out', lessonName, part, 'index.html'), 'utf8'));
-      Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, video: `/files/${job.id}/${part}/video.mp4`,
+    const page = join(ROOT, 'out', lessonName, part, 'index.html');
+    if (existsSync(page) && statSync(page).mtimeMs > lesson.started && lesson.log.some((l) => /plan accepted/.test(l))) {
+      const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
+      Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
         seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
     } else {
       const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
@@ -158,6 +163,30 @@ function startLesson(job, qid, settings) {
   };
   task.job = job.id;
   task.part = part;
+  enqueue(task);
+}
+
+/** An MP4 of a finished lesson, on request (CPU heavy: a few minutes for a 10-minute lesson). */
+function startVideo(job, part) {
+  const lesson = job.lessons[part];
+  lesson.mp4 = { status: 'queued', progress: 0 };
+  save(job);
+  const task = async () => {
+    Object.assign(lesson.mp4, { status: 'running', started: Date.now() });
+    save(job);
+    const lessonDir = join(DATA, 'lessons', `job-${job.id}`);
+    await runCli(['render', lessonDir, '--only', part], (line) => {
+      logTo(lesson)(line);
+      const f = /frame (\d+)\/(\d+)/.exec(line);
+      if (f) lesson.mp4.progress = Math.round((95 * Number(f[1])) / Number(f[2]));
+    });
+    const file = join(ROOT, 'out', `job-${job.id}`, part, 'video.mp4');
+    lesson.mp4 = existsSync(file) && statSync(file).mtimeMs > lesson.mp4.started
+      ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };
+    save(job);
+  };
+  task.job = job.id;
+  task.part = `${part}:mp4`;
   enqueue(task);
 }
 
@@ -245,6 +274,30 @@ const server = createServer(async (req, res) => {
       if (!job.questions.some((q) => q.id === body.qid)) return send(res, 400, { error: 'no such question' });
       startLesson(job, body.qid, body.settings || job.settings);
       return send(res, 200, { ok: true });
+    }
+    const v = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/video$/.exec(p);
+    if (v && req.method === 'POST') {
+      const job = jobs.get(v[1]), lesson = job?.lessons?.[v[2]];
+      if (!lesson || lesson.status !== 'done') return send(res, 404, { error: 'no finished lesson there' });
+      if (!lesson.mp4 || lesson.mp4.status === 'failed') startVideo(job, v[2]);
+      return send(res, 200, { ok: true });
+    }
+    // The lesson page itself and its narration (out/job-<id>/<part>/).
+    const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a|audio\.wav)?$/.exec(p);
+    if (l) {
+      const file = join(ROOT, 'out', `job-${l[1]}`, l[2], l[3] || 'index.html');
+      if (!existsSync(file)) return send(res, 404, { error: 'not found' });
+      if (!l[3] || l[3] === 'index.html') return send(res, 200, readFileSync(file), 'text/html; charset=utf-8');
+      return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
+    }
+    // What a lesson page loads: the engine's runtime and style, KaTeX, three.js and the fonts (nothing else).
+    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build)\/[\w./@-]+)$/.exec(p);
+    if (asset && !p.includes('..')) {
+      const file = join(ROOT, asset[1]);
+      if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
+      const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
+      res.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': 'max-age=3600' });
+      return createReadStream(file).pipe(res);
     }
     const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
     if (f) {

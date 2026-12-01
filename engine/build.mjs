@@ -286,6 +286,10 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   const out = Buffer.alloc(Math.ceil(t * RATE) * 2);
   for (const a of audio) pcm.copy(out, Math.round(a.at * RATE) * 2, Math.round(a.from * RATE) * 2, Math.round(a.to * RATE) * 2);
   writeFileSync(join(outDir, 'audio.wav'), Buffer.concat([wavHeader(out.length), out]));
+  // The web player streams compressed audio (a 10-minute WAV is about 29 MB; this is about 5); the renderer muxes the WAV.
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', join(outDir, 'audio.wav'), '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
+    '-movflags', '+faststart', join(outDir, 'audio.m4a')]);
+  tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
   return tl;
@@ -317,7 +321,7 @@ function page(lesson, part, scenes, tl) {
 <header><div class="hd-l">${words(lesson.short)}</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
 <div class="progress"><i id="bar"></i></div></header>
 <main>${scenes}</main>
-<div id="pause"><b>❚❚</b> Pause and try<i></i></div>
+<div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
 <div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
 <script>window.TL = ${JSON.stringify(tl)};</script>
 <script type="module" src="/engine/runtime.js"></script>

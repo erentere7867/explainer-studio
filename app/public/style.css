@@ -72,3 +72,16 @@ h2 + * { margin-top: 0; }
 .login-card { width: min(380px, 100%); display: grid; gap: 14px; }
 .login-card label { display: grid; gap: 6px; }
 @media (max-width: 600px) { .card { padding: 16px; } .wrap { padding: 16px 12px 60px; } }
+
+/* the lesson player: the 1920×1080 lesson page, scaled to fit */
+.player { display: grid; gap: 8px; }
+.screen { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: #0d1322; }
+.screen:fullscreen { border-radius: 0; aspect-ratio: auto; }
+.screen iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.controls .seek { flex: 1 1 160px; }
+.controls select { width: auto; max-width: 170px; padding: 6px 8px; font-size: 14px; }
+.controls .time { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); min-width: 92px; }
+.pbtn { background: var(--panel); color: var(--ink); border: 1px solid var(--line); padding: 6px 12px; min-width: 44px; }
+.pbtn.on { border-color: var(--accent); color: var(--accent); }
+.pnote { background: rgba(255,209,102,.12); color: var(--yellow); border-radius: 8px; padding: 8px 12px; font-weight: 600; }

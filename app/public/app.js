@@ -97,15 +97,79 @@ $('#go').addEventListener('click', async () => {
 const LABEL = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
+// The lesson is the web page the engine built: it plays its own narration and draws the boards in step. The page is
+// 1920×1080, scaled to fit; its window.player is driven from these controls (same origin).
+function playerView(l) {
+  const frame = h('iframe', { src: l.page, title: 'lesson', allow: 'autoplay; fullscreen' });
+  const screen = h('div', { class: 'screen' }, frame);
+  const play = h('button', { type: 'button', class: 'pbtn', title: 'play / pause (space)' }, '▶');
+  const time = h('span', { class: 'time' }, `0:00 / ${fmt(l.seconds || 0)}`);
+  const seek = h('input', { type: 'range', class: 'seek', min: 0, max: 1000, value: 0 });
+  const rate = h('select', { title: 'speed' }, ...[0.9, 1, 1.1, 1.25, 1.5].map((r) => h('option', { value: r, selected: r === 1 }, `${r}×`)));
+  const boards = h('select', { title: 'jump to a board' }, h('option', { value: '' }, 'Boards'));
+  const cc = h('button', { type: 'button', class: 'pbtn on', title: 'subtitles' }, 'CC');
+  const full = h('button', { type: 'button', class: 'pbtn', title: 'full screen' }, '⛶');
+  const note = h('div', { class: 'pnote', hidden: true }, 'Paused for you to think. Press play when you are ready.');
+  const box = h('div', { class: 'player' }, screen, h('div', { class: 'controls' }, play, time, seek, rate, boards, cc, full), note);
+  const fit = () => {
+    const full = document.fullscreenElement === screen;
+    const s = full ? Math.min(screen.clientWidth / 1920, screen.clientHeight / 1080) : screen.clientWidth / 1920;
+    frame.style.transform = `scale(${s})`;
+    frame.style.left = full ? `${(screen.clientWidth - 1920 * s) / 2}px` : '0';
+    frame.style.top = full ? `${(screen.clientHeight - 1080 * s) / 2}px` : '0';
+  };
+  new ResizeObserver(fit).observe(screen);
+  document.addEventListener('fullscreenchange', fit);
+  full.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen());
+  frame.addEventListener('load', async () => {
+    const w = frame.contentWindow;
+    for (let i = 0; i < 200 && !w.player; i++) await new Promise((r) => setTimeout(r, 100));
+    const P = w.player;
+    if (!P) return;
+    let dragging = false;
+    P.on((st) => {
+      play.textContent = st.playing ? '❚❚' : '▶';
+      time.textContent = `${fmt(st.t)} / ${fmt(st.dur)}`;
+      if (!dragging) seek.value = Math.round((1000 * st.t) / st.dur);
+      note.hidden = !st.waiting;
+    });
+    play.onclick = () => P.toggle();
+    seek.oninput = () => { dragging = true; time.textContent = `${fmt((seek.value / 1000) * P.state().dur)} / ${fmt(P.state().dur)}`; };
+    seek.onchange = () => { P.seek((seek.value / 1000) * P.state().dur); dragging = false; };
+    rate.onchange = () => P.setRate(Number(rate.value));
+    boards.append(...P.boards().map((b, i) => h('option', { value: b.t }, `${i + 1}. ${b.title}`)));
+    boards.onchange = () => { if (boards.value !== '') P.seek(Number(boards.value) + 0.01); boards.value = ''; };
+    let subs = true;
+    cc.onclick = () => { subs = !subs; P.setSubtitles(subs); cc.classList.toggle('on', subs); };
+  });
+  return box;
+}
+
+function mp4View(job, part, l) {
+  const m = l.mp4;
+  const ask = (label) => h('button', { type: 'button', class: 'ghost small-btn', onclick: async (e) => {
+    e.target.disabled = true;
+    await fetch(`/api/jobs/${job.id}/lessons/${part}/video`, { method: 'POST' });
+    refresh();
+  } }, label);
+  let body;
+  if (!m) body = ask('Make an MP4 to download');
+  else if (m.status === 'done') body = h('a', { href: m.url, download: `${part}.mp4` }, 'Download the MP4');
+  else if (m.status === 'failed') body = ask('The MP4 failed: try again');
+  else body = h('span', { class: 'muted' }, m.status === 'queued' ? 'MP4 waiting in line…' : `Making the MP4… ${m.progress || 0}%`);
+  return h('div', { class: 'mp4 small' }, body);
+}
+
 function lessonView(job, part, l) {
   const el = h('div', { class: `lesson ${l.status}`, id: `l-${job.id}-${part}` });
   el.append(h('div', { class: 'lesson-head' }, h('b', {}, LABEL[l.explanation] || l.explanation),
-    h('span', { class: 'muted' }, l.settings?.voice ? ` · ${l.settings.voice}` : '', l.settings?.speed ? ` · ${l.settings.speed}×` : '')));
-  if (l.status === 'done') {
-    el.append(h('video', { controls: true, preload: 'metadata', src: l.video }),
-      h('div', { class: 'muted small' }, `${fmt(l.seconds || 0)} long · made in ${fmt(l.took || 0)} · `, h('a', { href: l.video, download: `${part}.mp4` }, 'download')));
+    h('span', { class: 'muted' }, l.settings?.voice ? ` · ${l.settings.voice}` : '', l.settings?.speed ? ` · voice ${l.settings.speed}×` : '')));
+  if (l.status === 'done' && l.page) {
+    el.append(playerView(l), h('div', { class: 'muted small' }, `${fmt(l.seconds || 0)} long · ready in ${fmt(l.took || 0)}`), mp4View(job, part, l));
+  } else if (l.status === 'done' && l.video) {
+    el.append(h('video', { controls: true, preload: 'metadata', src: l.video })); // made before the web player
   } else if (l.status === 'failed') {
-    el.append(h('p', { class: 'error' }, `Could not make this video: ${l.error}`));
+    el.append(h('p', { class: 'error' }, `Could not make this lesson: ${l.error}`));
   } else {
     const stage = l.status === 'queued' && l.position ? `Waiting (${l.position} ahead in line)` : l.stage;
     el.append(h('div', { class: 'stage' }, stage), h('div', { class: 'bar' }, h('i', { style: `width:${l.progress || 2}%` })));
@@ -125,7 +189,7 @@ function jobView(job) {
       h('div', { class: 'q-text' }, h('span', { class: 'qn' }, q.id.replace('q0', 'Q').replace('q', 'Q')), q.text),
       q.options?.length ? h('ol', { class: 'opts', type: 'A' }, ...q.options.map((o, i) => h('li', { class: q.key === 'ABCDEFGH'[i] ? 'key' : '' }, o))) : null,
       h('button', { type: 'button', class: 'small-btn', onclick: (e) => makeVideo(job, q, e.target) },
-        lessons.length ? `Make another (${LABEL[get('explanation')]})` : `Make the video (${LABEL[get('explanation')]})`),
+        lessons.length ? `Make another (${LABEL[get('explanation')]})` : `Make the lesson (${LABEL[get('explanation')]})`),
       ...lessons.map(([part, l]) => lessonView(job, part, l))));
   }
   return card;
@@ -152,15 +216,19 @@ async function refresh() {
     last.set(job.id, key);
     const old = document.getElementById(`job-${job.id}`), fresh = jobView(job);
     if (old) {
-      // Keep video elements (and their playback position) that are already on the page.
+      // Keep finished lessons that are already on the page (their player keeps playing); only their MP4 line changes.
       for (const v of old.querySelectorAll('.lesson.done')) {
         const twin = fresh.querySelector(`#${CSS.escape(v.id)}`);
-        if (twin) twin.replaceWith(v);
+        if (!twin) continue;
+        const m = twin.querySelector('.mp4');
+        if (m) v.querySelector('.mp4')?.replaceWith(m);
+        twin.replaceWith(v);
       }
       old.replaceWith(fresh);
     } else box.prepend(fresh);
   }
-  const running = jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) => ['queued', 'running'].includes(l.status)));
+  const running = jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) =>
+    ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status)));
   clearTimeout(refresh.t);
   refresh.t = setTimeout(refresh, running ? 2000 : 10000);
 }

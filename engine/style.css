@@ -99,3 +99,4 @@ svg .hl, svg.hl { box-shadow: none; background: none; filter: drop-shadow(0 0 ca
   font-weight: 800; color: #0d1322; background: var(--yellow); box-shadow: 0 10px 40px rgba(0,0,0,.45); visibility: hidden; }
 #pause b { margin-right: 10px; }
 #pause i { position: absolute; left: 0; bottom: 0; height: 6px; border-radius: 0 0 16px 16px; background: rgba(13,19,34,.55); }
+body.waiting #pause { box-shadow: 0 0 0 6px rgba(255,209,102,.35), 0 10px 40px rgba(0,0,0,.45); } /* waiting for the student */

@@ -12,7 +12,7 @@
 //   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
 //   validate check the JSON lesson plans (qNN.json) without generating anything
 //   generate write lesson plans with a model, one question at a time (engine/ai/pipeline.mjs):
-//            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--teaching teach] [--render] [--dry]
+//            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--explanation teach] [--check | --render] [--dry]
 //            questions come from the file named by lesson.mjs `questions` (or --questions)
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
@@ -109,10 +109,12 @@ if (cmd === 'generate') {
         `${t.input} in / ${t.output} out / ${t.thinking} thinking tokens, ${(t.ms / 1000).toFixed(0)} s`);
       console.log(formatReport(r.report));
       writeFileSync(join(lessonDir, `${id}${r.report.ok ? '' : '.rejected'}.json`), JSON.stringify(r.plan, null, 1) + '\n');
-      if (r.report.ok && argv.includes('--render')) {
-        const pass = argv.slice(2).filter((a, i, l) => !['--only', '--llm', '--solver-llm', '--render', '--dry', '--repairs'].includes(a) &&
+      // --check: narration, page and board check (enough for the web player); --render: also the MP4.
+      const steps = argv.includes('--render') ? ['check', 'render'] : argv.includes('--check') ? ['check'] : [];
+      if (r.report.ok && steps.length) {
+        const pass = argv.slice(2).filter((a, i, l) => !['--only', '--llm', '--solver-llm', '--render', '--check', '--dry', '--repairs'].includes(a) &&
           !['--only', '--llm', '--solver-llm', '--repairs'].includes(l[i - 1]));
-        for (const step of ['check', 'render']) execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), step, lessonDir, '--only', id, ...pass], { stdio: 'inherit' });
+        for (const step of steps) execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), step, lessonDir, '--only', id, ...pass], { stdio: 'inherit' });
       }
     } catch (e) {
       if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
