@@ -540,3 +540,31 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
   .sheet-card { page-break-inside: avoid; }
   .num.computed, .num.unverified { border-bottom: 0; }
 }
+
+/* ── quick actions, quizzes, lesson versions ──────────────────────────────────────────────────────────────── */
+.actions { display: flex; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.actions::-webkit-scrollbar { display: none; }
+.actions button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--s3); border-radius: var(--r-full);
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
+.actions button:hover { border-color: var(--tutor); color: var(--tutor); }
+.actions button:disabled { opacity: .5; }
+.actions svg { width: 16px; height: 16px; }
+.quiz-card { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-lg); border: 1px solid var(--line-2); background: var(--surface); }
+.quiz-card.right { border-color: var(--good); }
+.quiz-n { font-size: var(--fs-xs); font-weight: 700; color: var(--tutor); text-transform: uppercase; letter-spacing: .04em; }
+.quiz-opts { display: grid; gap: 6px; }
+.quiz-opts .opt { display: flex; gap: var(--s2); align-items: center; min-height: var(--touch); padding: 6px var(--s3); border-radius: var(--r-md); border: 1px solid var(--line-2);
+  background: var(--surface-2); color: var(--ink); text-align: left; font-size: var(--fs-md); cursor: pointer; }
+.quiz-opts .opt b { color: var(--muted); }
+.quiz-opts .opt:hover:not(:disabled) { border-color: var(--accent); }
+.quiz-input { display: flex; gap: var(--s2); }
+.quiz-input .input { flex: 1; min-width: 0; }
+.quiz-feedback .good { color: var(--good); } .quiz-feedback .bad { color: var(--bad); }
+.quiz-answer { margin: var(--s2) 0 4px; }
+.quiz-end { display: flex; align-items: center; gap: var(--s3); justify-content: space-between; padding: var(--s2) 0; }
+.msg.system svg { width: 16px; height: 16px; vertical-align: -3px; }
+.change-note { display: grid; gap: var(--s2); justify-items: center; }
+.versions { display: grid; gap: var(--s2); }
+.versions label { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; padding: var(--s3); border-radius: var(--r-md); background: var(--surface-2); }
+.quiz-opts .opt.correct { border-color: var(--good); background: var(--good-soft); }
+.quiz-opts .opt:disabled { cursor: default; }

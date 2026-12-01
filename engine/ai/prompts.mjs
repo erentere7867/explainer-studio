@@ -78,7 +78,7 @@ const EXAMPLES = {
   quick: new URL('./examples/q01-quick.json', import.meta.url),
 };
 
-const PRINCIPLES = `
+export const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
 guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
 
@@ -121,7 +121,7 @@ Mistakes to avoid: background before a question exists for it; jargon defined wi
 line (each unit conversion gets its own visible step the first time); referring to wiped content; colour drift; a pause
 without an immediate reveal; a recap that is only a list; skipping the estimate; ending without transfer.`;
 
-const FORMAT = `
+export const FORMAT = `
 OUTPUT: one JSON object, the lesson plan:
 { "version": 1, "style": "<style>", "label": "Question N", "topic": "<short topic>",
   "colors": { "<colour>": "<what it stands for>", ... },

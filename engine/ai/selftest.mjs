@@ -218,4 +218,27 @@ await test('tutor: the prompt puts the fixed parts first and keeps the turn smal
   assert.ok(TUTOR_SYSTEM.length < 6000);
   assert.ok(record.length / 4 < 6000, `record ~${Math.round(record.length / 4)} tokens`);
 });
+await test('quiz: answers come from code; a question whose program fails or disagrees is dropped', async () => {
+  const { verifyQuestions, checkReply, parseReply } = await import('./quiz.mjs');
+  const prog = (v, opt) => `C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(${v}${opt ? `, option="${opt}"` : ''}, unit="kJ")`;
+  const { kept, dropped } = verifyQuestions([
+    { text: 'C = 3.00 kJ/K, ΔT = 15 K. Heat?', options: ['30 kJ', '45 kJ', '60 kJ', '4.5 kJ'], python: prog('q', 'B'), unit: 'kJ', explain: 'q = C × ΔT = 45 kJ' },
+    { text: 'Open: heat?', options: [], python: prog('q'), unit: 'kJ' },
+    { text: 'Wrong option picked', options: ['30 kJ', '45 kJ'], python: prog('q', 'A') },
+    { text: 'Broken', options: [], python: 'answer(1/0)' },
+    { text: 'No option near', options: ['1 kJ', '2 kJ'], python: prog('q') },
+  ]);
+  assert.equal(kept.length, 2);
+  assert.equal(dropped.length, 3);
+  assert.equal(kept[0].answer.option, 'B');
+  assert.equal(kept[1].answer.value, 45);
+  assert.deepEqual(parseReply('1.97e1 L'), { value: 19.7, unit: 'L' });
+  assert.deepEqual(parseReply('b)'), { option: 'B' });
+  assert.equal(checkReply(kept[0], 'B').correct, true);
+  assert.equal(checkReply(kept[0], '45').correct, true); // the number of the right option
+  assert.equal(checkReply(kept[1], '45.4 kJ').correct, true); // within 2%
+  assert.equal(checkReply(kept[1], '45 J').why, 'unit');
+  assert.equal(checkReply(kept[1], '4.5').why, 'power of ten');
+  assert.equal(checkReply(kept[1], '50').correct, false);
+});
 console.log(`${n} passed`);

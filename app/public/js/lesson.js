@@ -3,9 +3,10 @@
 // window.player is driven from here (same origin).
 import { createBoard, inkBar } from './board.js';
 import { fmt, h, icon, rich, toast } from './dom.js';
+import { createQuiz } from './quiz.js';
 import { createTutor } from './tutor.js';
 import { go } from './main.js';
-import { openLibrary, openSettings, qLabel } from './sheets.js';
+import { openLibrary, openSettings, qLabel, sheet } from './sheets.js';
 import { LABEL, LONG, job as jobOf, saveResume, store, subscribe } from './store.js';
 
 const RATES = [1, 1.1, 1.25, 1.5, 0.9];
@@ -27,10 +28,12 @@ export function lessonView(root, jobId, part) {
 
   // ── layout ──────────────────────────────────────────────────────────────────────────────────────────────────
   const titleBox = h('div', { class: 'stack' });
+  const versionsBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openVersions() }, icon('layers'), h('span', {}, 'Versions'));
   const tutorBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Tutor', 'aria-pressed': 'true', onclick: () => setTutor(!tutorOpen) }, icon('sidebar'));
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('menu')),
     h('div', { class: 'title' }, titleBox),
+    versionsBtn,
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print', onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
     tutorBtn);
@@ -148,6 +151,10 @@ export function lessonView(root, jobId, part) {
       h('span', { class: 'avatar' }, icon('sparkle')), h('b', {}, 'Tutor'),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Hide the tutor', onclick: (e) => { e.stopPropagation(); setTutor(false); } }, icon('close'))),
     h('div', { class: 'context', title: 'What the tutor sees' }, icon('eye'), h('div', { style: { minWidth: 0, display: 'grid' } }, ctxBoard, ctxLine)),
+    h('div', { class: 'actions', role: 'toolbar', 'aria-label': 'Ask the tutor to' },
+      h('button', { type: 'button', onclick: () => quiz.start() }, icon('quiz'), 'Quiz me'),
+      h('button', { type: 'button', onclick: () => change('detour', 'Show this another way.') }, icon('sparkle'), 'Another way'),
+      h('button', { type: 'button', onclick: () => change('slower', 'This board, more slowly.') }, icon('clock'), 'Slower')),
     chat,
     h('div', { class: 'tutor-foot' },
       lostBtn, aboutChip,
@@ -175,7 +182,66 @@ export function lessonView(root, jobId, part) {
     onBusy: (b) => { sendBtn.disabled = b || !box.value.trim(); lostBtn.disabled = b; },
     onOffer: (kind, text) => offer(kind, text),
   });
-  let offer = (kind) => toast(kind === 'quiz' ? 'Quizzes arrive with the next update.' : 'Changing the lesson arrives with the next update.');
+  const offer = (kind, text) => (kind === 'quiz' ? quiz.start() : change(kind, text));
+  const scrollChat = () => { chat.scrollTop = chat.scrollHeight; };
+  const quiz = createQuiz({ chat, jobId, part, scroll: scrollChat, onDetour: (text) => change('detour', `I got this practice question wrong: ${text}`) });
+
+  // ── changes the student asked for: detours and slower boards, kept as versions they can switch off ───────────
+  let changes = [];
+  const offKey = `es-off-${jobId}-${part}`;
+  const isOff = (id) => pref(offKey, []).includes(id);
+  // The lesson board a change hangs on (a detour's own boards count as the board they follow).
+  const lessonBoard = (id) => { const k = Number(id.slice(1)); if (k < 1000) return id; const c = changes.find((x) => x.segs.includes(k)); return c ? c.after : id; };
+  async function applyChange(c) {
+    let after = c.after, first = true;
+    for (const k of c.segs) {
+      const seg = await fetch(`/lesson/${jobId}/${part}/seg/${k}.json`).then((r) => r.json());
+      seg.audio = `seg/${k}.m4a`;
+      await P.change(seg, after, { replace: c.replace && first });
+      after = seg.id; first = false;
+    }
+  }
+  async function loadChanges() {
+    const l = jobOf(jobId)?.lessons?.[part];
+    if (!P || l?.status !== 'done') return;
+    try { ({ changes } = await fetch(`/api/jobs/${jobId}/lessons/${part}/changes`).then((r) => r.json())); } catch { changes = []; }
+    versionsBtn.hidden = !changes.length;
+    for (const c of changes) if (!isOff(c.id)) await applyChange(c);
+  }
+  async function change(kind, request) {
+    const l = jobOf(jobId)?.lessons?.[part];
+    if (!P || l?.status !== 'done') { toast('Changes can be made once the whole lesson is ready.'); return; }
+    if (!tutorOpen) setTutor(true);
+    const i = current(), id = lessonBoard(boards[i].id), n = Number(id.slice(1)) + 1;
+    emptyState.remove();
+    const note = h('div', { class: 'msg system change-note' }, h('span', {}, h('span', { class: 'typing' }, h('i'), h('i'), h('i')),
+      kind === 'slower' ? ` Writing board ${n} again, more slowly…` : ` Writing a new board to show this another way, after board ${n}…`),
+      h('span', { class: 'small' }, 'Its numbers are checked against the computed facts before it is narrated.'));
+    chat.append(note); scrollChat();
+    try {
+      const r = await fetch(`/api/jobs/${jobId}/lessons/${part}/changes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, board: id, request }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      changes.push(j.change);
+      versionsBtn.hidden = false;
+      await applyChange(j.change);
+      const first = `s${j.change.segs[0]}`;
+      note.replaceChildren(h('span', {}, icon('check'), kind === 'slower' ? ` Board ${n} has a slower version: “${j.change.title}”.` : ` Added “${j.change.title}” after board ${n}.`),
+        h('button', { class: 'btn soft sm offer', type: 'button', onclick: () => { const b = P.boards().find((x) => x.id === first); if (b) { P.seek(b.t + 0.01); P.play(); } } }, icon('play'), 'Watch it now'));
+    } catch (e) { note.replaceChildren(e.message || 'The new board could not be made just now.'); }
+    scrollChat();
+  }
+  function openVersions() {
+    const off = new Set(pref(offKey, []));
+    const rows = changes.map((c) => h('label', {}, h('span', {}, h('b', {}, c.kind === 'slower' ? 'Slower: ' : 'Added: '), c.title,
+      h('div', { class: 'muted small' }, `after board ${Number(c.after.slice(1)) + 1}`)),
+    h('input', { type: 'checkbox', class: 'toggle', checked: !off.has(c.id), onchange: (e) => { if (e.target.checked) off.delete(c.id); else off.add(c.id); } })));
+    const close = sheet({ title: 'Versions of this lesson', body: h('div', { class: 'versions' },
+      h('p', { class: 'muted', style: { margin: 0 } }, 'The original lesson is always kept. Choose which of your changes to play.'), ...rows),
+    foot: [h('button', { class: 'btn secondary', type: 'button', onclick: () => { setPref(offKey, changes.map((c) => c.id)); close(); reload(); } }, 'Original lesson'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { setPref(offKey, [...off]); close(); reload(); } }, 'Play this version')] });
+  }
+  const reload = () => { const l = jobOf(jobId)?.lessons?.[part]; if (l) { thumbsDone = false; loadPage(l); } };
   async function ask(text, lost = false) {
     if (!text && !lost) return;
     if (!tutorOpen) setTutor(true);
@@ -292,6 +358,7 @@ export function lessonView(root, jobId, part) {
       if (r && r.t > 3 && !r.done) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
       cleanups.push(P.on(onState));
       if (!historyLoaded) { historyLoaded = true; tutorChat.load(); }
+      await loadChanges();
       const sub = w.document.querySelector('#sub span');
       if (sub) new w.MutationObserver(() => { ctxLine.textContent = sub.textContent ? `“${sub.textContent}”` : ''; }).observe(sub, { childList: true, characterData: true, subtree: true });
     });
@@ -379,7 +446,7 @@ export function lessonView(root, jobId, part) {
     thumbs.replaceChildren(...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, type: 'button', role: 'listitem',
       'aria-label': `Board ${i + 1}: ${b.title}`, onclick: () => P && (P.seek(b.t + 0.01), P.play()) },
     // Board pictures are taken by the board check when the lesson is finished.
-    h('div', { class: 'pic' }, l?.status === 'done' ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
+    h('div', { class: 'pic' }, l?.status === 'done' && Number(b.id.slice(1)) < 1000 ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
       h('span', { class: 'n' }, i + 1), h('i', { class: 'seen', style: { width: '0' } })),
     h('span', {}, b.title))),
     // Boards still being written.

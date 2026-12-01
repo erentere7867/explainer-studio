@@ -19,6 +19,10 @@ import { Readable } from 'node:stream';
 import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
 import { liveFeed } from '../engine/ai/live.mjs';
 import { stream } from '../engine/ai/provider.mjs';
+import { makeChange } from '../engine/ai/change.mjs';
+import { checkReply, makeRound, publicQuestion, questionValues } from '../engine/ai/quiz.mjs';
+import { aligner } from '../engine/build.mjs';
+import { resolveSettings } from '../engine/settings.mjs';
 import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
@@ -439,6 +443,11 @@ const server = createServer(async (req, res) => {
     // fresh start (DELETE).
     const tu = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(p);
     if (tu) return tutorRoute(req, res, tu[1], tu[2]);
+    const qz = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)\/quiz(\/answer)?$/.exec(p);
+    if (qz && req.method === 'POST') return quizRoute(req, res, qz[1], qz[2], !!qz[3]);
+    // Changes to a lesson the student asked for: detours and slower boards (GET lists them, POST makes one).
+    const ch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/changes$/.exec(p);
+    if (ch) return changeRoute(req, res, ch[1], ch[2]);
     // The student's ink on a lesson, per board.
     const ink = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
     if (ink) {
@@ -459,7 +468,7 @@ const server = createServer(async (req, res) => {
     const bp = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/board\/(s\d+)\.jpg$/.exec(p);
     if (bp) return sendFile(res, join(partDir(bp[1], bp[2]), 'check', `${bp[3]}.jpg`), 3600);
     // A lesson that plays while it is written: its page, the boards that are ready, and each board's audio.
-    const lv = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(live|live\.json|seg\/(\d+)\.m4a)$/.exec(p);
+    const lv = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(live|live\.json|seg\/(\d+)\.(m4a|json))$/.exec(p);
     if (lv) {
       const dir = partDir(lv[1], lv[2]);
       if (lv[3] === 'live') return existsSync(join(dir, 'live.html')) ? send(res, 200, readFileSync(join(dir, 'live.html')), 'text/html; charset=utf-8') : send(res, 404, { error: 'not found' });
@@ -467,8 +476,9 @@ const server = createServer(async (req, res) => {
         const feed = liveFeed(dir, Number(url.searchParams.get('from')) || 0);
         return feed ? send(res, 200, feed) : send(res, 404, { error: 'not found' });
       }
-      const file = join(dir, 'seg', `${lv[4]}.m4a`);
-      return existsSync(file) ? streamFile(req, res, file, 'audio/mp4') : send(res, 404, { error: 'not found' });
+      const file = join(dir, 'seg', `${lv[4]}.${lv[5]}`);
+      if (!existsSync(file)) return send(res, 404, { error: 'not found' });
+      return lv[5] === 'json' ? sendFile(res, file, 3600) : streamFile(req, res, file, 'audio/mp4');
     }
     // The lesson page itself and its narration (out/job-<id>-<part>/<part>/).
     const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a|audio\.wav)?$/.exec(p);
@@ -596,6 +606,86 @@ async function tutorRoute(req, res, jobId, part) {
     res.end();
   }
 }
+
+// ── changes to a lesson: detours and slower boards ─────────────────────────────────────────────────────────────
+const changing = new Set();
+async function changeRoute(req, res, jobId, part) {
+  const job = jobs.get(jobId), l = job?.lessons?.[part];
+  const ctx = job && tutorContext(job, part);
+  if (!ctx || l.status !== 'done') return send(res, 404, { error: 'changes need a finished lesson' });
+  const dir = partDir(job.id, part), file = join(dir, 'changes.json');
+  const changes = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  if (req.method === 'GET') return send(res, 200, { changes });
+  if (req.method !== 'POST') return send(res, 405, { error: 'GET or POST' });
+  const body = JSON.parse(await readBody(req, 1e5) || '{}');
+  const kind = body.kind === 'slower' ? 'slower' : 'detour';
+  const bi = Number(/^s(\d+)$/.exec(body.board || '')?.[1]);
+  if (!Number.isInteger(bi) || bi >= ctx.plan.boards.length) return send(res, 400, { error: 'which board?' });
+  if (changing.has(dir)) return send(res, 409, { error: 'a change is being made already' });
+  changing.add(dir);
+  const settings = resolveSettings({ settings: { ...(l.settings || {}), ...(TTS_MODEL && { ttsModel: TTS_MODEL }) } });
+  const lesson = { voice: settings.voice, pace: settings.pace, pauseScale: settings.pauseScale };
+  const align = aligner();
+  const t0 = Date.now();
+  try {
+    const n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
+    const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: TUTOR, lesson, outDir: dir, n,
+      log: (m) => console.log(`${job.id}/${part}: ${m}`), align: (f) => align.align(f) });
+    const change = { id: n, kind, after: `s${bi}`, replace: kind === 'slower', title: r.boards[0].title, request: body.request || '', at: Date.now(),
+      segs: r.segs.map((x) => x.k), boards: r.boards, ms: Date.now() - t0, usage: r.calls };
+    changes.push(change);
+    writeFileSync(file, JSON.stringify(changes, null, 1));
+    const tokens = r.calls.reduce((a, c) => ({ input: a.input + (c.input || 0), cached: a.cached + (c.cached || 0), output: a.output + (c.output || 0), thinking: a.thinking + (c.thinking || 0) }), { input: 0, cached: 0, output: 0, thinking: 0 });
+    console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s) in ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tokens.input} in (${tokens.cached} cached), ${tokens.output} out, ${tokens.thinking} thinking`);
+    send(res, 200, { change });
+  } catch (e) {
+    console.error(`change: ${e.message}`);
+    send(res, 500, { error: 'The new board could not be made just now.' });
+  } finally { align.close(); changing.delete(dir); }
+}
+
+// ── quizzes: questions whose answers were computed by code ─────────────────────────────────────────────────────
+async function quizRoute(req, res, jobId, part, answering) {
+  const job = jobs.get(jobId);
+  const ctx = job && tutorContext(job, part);
+  if (!ctx) return send(res, 404, { error: 'the quiz needs a finished lesson plan' });
+  const dir = join(DATA, 'jobs', job.id);
+  const session = loadSession(dir, ctx.qid);
+  session.quizzes ||= [];
+  const body = JSON.parse(await readBody(req, 1e5) || '{}');
+  if (!answering) {
+    // Harder after correct answers: the last round's score sets the level.
+    const last = session.quizzes.at(-1);
+    const score = last ? last.questions.filter((q) => q.result?.correct).length : 0;
+    const level = Math.min(3, Math.max(1, last ? last.level + (score >= 2 ? 1 : score === 0 ? -1 : 0) : 1));
+    const asked = session.quizzes.flatMap((r) => r.questions.map((q) => q.text)).slice(-12);
+    try {
+      const r = await makeRound({ plan: ctx.plan, solved: ctx.solved, llm: TUTOR, level, asked, log: (m) => console.log(m) });
+      if (!r.questions.length) return send(res, 500, { error: 'No question passed the check this time. Try again.' });
+      const round = { id: session.quizzes.length + 1, level, at: Date.now(), questions: r.questions, usage: r.usage };
+      session.quizzes.push(round);
+      saveSession(dir, session);
+      console.log(`quiz ${job.id}/${ctx.qid} round ${round.id} (level ${level}): ${r.questions.length} questions, ${r.dropped} dropped; ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
+      return send(res, 200, { round: round.id, level, questions: round.questions.map(publicQuestion) });
+    } catch (e) {
+      console.error(`quiz: ${e.message}`);
+      return send(res, 500, { error: 'The quiz could not be made just now.' });
+    }
+  }
+  const round = session.quizzes.find((r) => r.id === Number(body.round));
+  const q = round?.questions.find((x) => x.id === body.id);
+  if (!q) return send(res, 404, { error: 'no such question' });
+  q.tries = (q.tries || 0) + (body.reveal ? 0 : 1);
+  const result = body.reveal ? { correct: false, why: 'revealed' } : checkReply(q, String(body.reply || '').slice(0, 60));
+  if (!q.result?.correct) q.result = result;
+  saveSession(dir, session);
+  const done = result.correct || q.tries >= 2 || body.reveal;
+  const scope = {}, values = questionValues(q);
+  const answer = q.answer.option ? `${q.answer.option}) ${q.options[L.indexOf(q.answer.option)]}` : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`;
+  send(res, 200, { correct: result.correct, why: result.why || null, tries: q.tries, done,
+    ...(done && { answer, explain: vetEvents([{ type: 'text', text: q.explain }], { scope, values }) }) });
+}
+const L = 'ABCDEFGH';
 
 function loginPage(wrong) {
   const head = readFileSync(join(ROOT, 'app', 'public', 'index.html'), 'utf8').split('<link rel="stylesheet"')[0].replace(/<html[^>]*>|<!doctype html>/gi, '');
