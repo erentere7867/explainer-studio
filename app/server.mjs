@@ -539,7 +539,7 @@ async function readBody(req, max) {
   return Buffer.concat(chunks).toString('utf8');
 }
 // Ink is stored per lesson: app-data/jobs/<id>/ink/<part>.json = { [board]: strokes }. A stroke is kept only in the
-// shape the app draws: integers for coordinates, a known colour, at most 400 strokes of 4000 points on a board.
+// shape the app draws: integers for coordinates, a known colour, and up to 4000 points per stroke.
 const INK_COLORS = new Set(['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8']);
 function cleanStroke(s) {
   if (!Array.isArray(s?.pts) || !s.pts.length) return null;

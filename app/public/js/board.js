@@ -184,7 +184,9 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   };
   const changed = () => listeners.forEach((f) => f());
   function drawInk(list = strokes()) {
-    inkG.replaceChildren(...list.map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })));
+    const paths = document.createDocumentFragment();
+    for (const s of list) paths.append(svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) }));
+    inkG.replaceChildren(paths);
   }
   const remember = () => { undo.push([boardId, strokes()]); if (undo.length > 50) undo.shift(); };
   function setStrokes(list) {
