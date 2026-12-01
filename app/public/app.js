@@ -183,35 +183,41 @@ function jobView(job) {
   const card = h('section', { class: 'card job', id: `job-${job.id}` },
     h('div', { class: 'job-head' }, h('b', {}, job.name || 'Question'), h('span', { class: `muted ${job.status === 'failed' ? 'error' : ''}` }, status)));
   if (job.status === 'reading') card.append(h('div', { class: 'bar' }, h('i', { class: 'busy' })));
-  // Several questions: tick the ones to explain (each also has its own button).
+  // Several questions: tick some and make them all with one type (each row also has its own type buttons).
   if ((job.questions || []).length > 1) {
+    const type = h('select', { class: 'mini' }, ...Object.entries(LABEL).map(([k, v]) => h('option', { value: k, selected: k === get('explanation') }, v)));
     const pick = h('button', { type: 'button', class: 'small-btn', onclick: async (e) => {
       const ids = [...card.querySelectorAll('.pick:checked')].map((c) => c.value);
       if (!ids.length) return alert('Tick the questions to explain first.');
       e.target.disabled = true;
-      for (const id of ids) await makeVideo(job, job.questions.find((q) => q.id === id), e.target);
-    } }, `Make lessons for the ticked questions (${LABEL[get('explanation')]})`);
+      for (const id of ids) await makeLesson(job, job.questions.find((q) => q.id === id), type.value);
+    } }, 'Make the ticked ones');
     card.append(h('div', { class: 'pickbar' }, h('label', { class: 'check' }, h('input', { type: 'checkbox',
-      onchange: (e) => card.querySelectorAll('.pick').forEach((c) => { c.checked = e.target.checked; }) }), 'all'), pick));
+      onchange: (e) => card.querySelectorAll('.pick').forEach((c) => { c.checked = e.target.checked; }) }), 'all'), type, pick));
   }
   for (const q of job.questions || []) {
     const lessons = Object.entries(job.lessons || {}).filter(([, l]) => l.qid === q.id);
+    const made = new Set(lessons.map(([, l]) => l.explanation));
+    // A compact row: number, the start of the question (click to read it all), and one button per explanation type.
+    const text = h('div', { class: 'q-text clamp', title: 'click to show the whole question',
+      onclick: (e) => e.currentTarget.classList.toggle('clamp') }, q.text,
+      q.options?.length ? h('span', { class: 'q-opts' }, ...q.options.map((o, i) => h('span', { class: q.key === 'ABCDEFGH'[i] ? 'key' : '' }, `${'ABCDEFGH'[i]}) ${o}`))) : null,
+      q.corrected ? h('span', { class: 'fixed', title: 'the solver read the original and corrected the copied text' }, ' ✓ checked against the original') : null);
+    const types = h('div', { class: 'types' }, ...Object.entries(LABEL).map(([k, v]) => h('button', {
+      type: 'button', class: `type-btn ${made.has(k) ? 'made' : ''}`, title: made.has(k) ? 'made already: make it again with the current voice settings' : `make a ${v} lesson`,
+      onclick: (e) => { e.target.disabled = true; makeLesson(job, q, k); },
+    }, v.replace(' from zero', '').replace(' while solving', ''))));
     card.append(h('div', { class: 'question' },
-      h('div', { class: 'q-text' }, (job.questions.length > 1 ? h('input', { type: 'checkbox', class: 'pick', value: q.id }) : null),
-        h('span', { class: 'qn' }, q.id.replace('q0', 'Q').replace('q', 'Q')), q.text,
-        q.corrected ? h('span', { class: 'fixed', title: 'the solver read the original and corrected the copied text' }, ' ✓ checked against the original') : null),
-      q.options?.length ? h('ol', { class: 'opts', type: 'A' }, ...q.options.map((o, i) => h('li', { class: q.key === 'ABCDEFGH'[i] ? 'key' : '' }, o))) : null,
-      h('button', { type: 'button', class: 'small-btn', onclick: (e) => makeVideo(job, q, e.target) },
-        lessons.length ? `Make another (${LABEL[get('explanation')]})` : `Make the lesson (${LABEL[get('explanation')]})`),
+      h('div', { class: 'q-row' }, (job.questions.length > 1 ? h('input', { type: 'checkbox', class: 'pick', value: q.id }) : null),
+        h('span', { class: 'qn' }, q.id.replace('q0', 'Q').replace('q', 'Q')), text, types),
       ...lessons.map(([part, l]) => lessonView(job, part, l))));
   }
   return card;
 }
 
-async function makeVideo(job, q, btn) {
-  btn.disabled = true;
+async function makeLesson(job, q, explanation) {
   const r = await fetch(`/api/jobs/${job.id}/lessons`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ qid: q.id, settings: currentSettings() }) });
+    body: JSON.stringify({ qid: q.id, settings: { ...currentSettings(), explanation } }) });
   if (!r.ok) alert((await r.json()).error);
   await refresh();
 }
@@ -240,6 +246,7 @@ async function refresh() {
       old.replaceWith(fresh);
     } else box.prepend(fresh);
   }
+  if (jobs.length && !refresh.folded) { refresh.folded = true; $('#new').classList.add('folded'); }
   const running = jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) =>
     ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status)));
   clearTimeout(refresh.t);

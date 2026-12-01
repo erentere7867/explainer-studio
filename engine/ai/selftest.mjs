@@ -81,6 +81,18 @@ await test('pipeline: the solver reads the original and corrects a misread copy'
   assert.match(readFileSync(join(dir, 'out', 'ai', 'solver-1.prompt.txt'), 'utf8'), /The original material is attached/);
   assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
 });
+await test('pipeline: another lesson for the same question reuses the solution (no solver call)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-')), cacheDir = join(dir, 'solved');
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer); // there is no solver-2: a second solve would fail
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(good));
+  writeFileSync(join(dir, 'planner-2.txt'), JSON.stringify(good));
+  const first = await generate({ q, constants, llm: `replay:${dir}`, cacheDir, outDir: join(dir, 'a'), log: () => {} });
+  const second = await generate({ q, constants, llm: `replay:${dir}`, cacheDir, outDir: join(dir, 'b'), log: () => {} });
+  assert.deepEqual(first.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.deepEqual(second.summary.calls.map((c) => c.stage), ['planner']);
+  assert.equal(second.summary.solver.cached, true);
+  assert.equal(second.report.ok, true);
+});
 await test('pipeline: stops when the answer disagrees with the key', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);

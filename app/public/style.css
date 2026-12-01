@@ -89,3 +89,25 @@ h2 + * { margin-top: 0; }
 .pickbar .check { display: flex; gap: 8px; align-items: center; }
 .q-text .pick { width: auto; margin-right: 8px; vertical-align: middle; }
 .fixed { color: var(--good); font-size: 13px; font-weight: 600; }
+
+/* compact questions: one row each, the type buttons on the right; click the text to read it all */
+.q-row { display: grid; grid-template-columns: auto auto 1fr auto; gap: 10px; align-items: start; }
+.q-row .pick { margin-top: 4px; }
+.q-text { cursor: pointer; white-space: normal; }
+.q-text.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.q-opts { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; }
+.q-opts span { margin-right: 14px; white-space: nowrap; }
+.q-opts .key { color: var(--good); }
+.types { display: flex; gap: 6px; }
+.type-btn { padding: 5px 10px; font-size: 13px; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); }
+.type-btn:hover { border-color: var(--accent); }
+.type-btn.made { border-color: rgba(126,224,138,.5); color: var(--good); }
+select.mini { width: auto; padding: 5px 8px; font-size: 14px; }
+.question { padding-top: 10px; margin-top: 10px; gap: 8px; }
+/* the upload form folds to one line once there are lessons */
+.unfold { display: none; width: 100%; }
+#new.folded > :not(.unfold) { display: none; }
+#new.folded .unfold { display: block; }
+#new.folded { padding: 10px; }
+@media (max-width: 700px) { .q-row { grid-template-columns: auto 1fr; } .q-row .types { grid-column: 1 / -1; } .q-row .pick { display: none; } }
+.q-row .qn { min-width: 2.4em; }

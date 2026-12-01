@@ -6,3 +6,4 @@ out/
 .env
 test/
 app-data/
+lessons/*/solved/

@@ -57,20 +57,24 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
 const save = (job) => writeFileSync(join(DATA, 'jobs', job.id, 'job.json'), JSON.stringify(job, null, 1));
 const publicJob = (j) => ({ ...j, lessons: Object.fromEntries(Object.entries(j.lessons || {}).map(([k, l]) => [k, { ...l, log: l.log.slice(-40) }])) });
 
-const queue = [];
-let busy = false;
-function enqueue(task) { queue.push(task); pump(); }
-async function pump() {
-  if (busy || !queue.length) return;
-  busy = true;
-  const task = queue.shift();
-  try { await task(); } catch (e) { console.error(e); }
-  busy = false;
-  pump();
+// Two lines of work. Model calls (reading an upload, solving, writing a lesson) mostly wait on the network: up to
+// three run at once. CPU work (narration timing, layout and the board check, MP4s) runs one at a time.
+const lines = { model: { items: [], running: 0, limit: Number(process.env.APP_PARALLEL || 3) }, cpu: { items: [], running: 0, limit: 1 } };
+function enqueue(task, line = 'model') { lines[line].items.push(task); pump(line); }
+function pump(line) {
+  const q = lines[line];
+  while (q.running < q.limit && q.items.length) {
+    const task = q.items.shift();
+    q.running++;
+    Promise.resolve().then(task).catch((e) => console.error(e)).finally(() => { q.running--; pump(line); });
+  }
 }
 const position = (job, part) => {
-  const i = queue.findIndex((t) => t.job === job.id && t.part === part);
-  return i < 0 ? 0 : i + 1;
+  for (const q of Object.values(lines)) {
+    const i = q.items.findIndex((t) => t.job === job.id && t.part === part);
+    if (i >= 0) return i + 1;
+  }
+  return 0;
 };
 
 /** The settings a student may set from the page (models are chosen by the server). */
@@ -126,19 +130,32 @@ function runCli(args, onLine) {
     child.on('close', (c) => { if (buf.trim()) onLine(buf); done(c); });
   });
 }
+const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
 const logTo = (lesson) => (line) => { lesson.log.push(line); if (lesson.log.length > 400) lesson.log.splice(0, 100); };
 
 function startLesson(job, qid, settings) {
   const s = cleanSettings(settings);
   const explanation = s.explanation || 'teach';
   const part = partId(qid, explanation);
-  const lessonName = `job-${job.id}`;
+  // One folder per lesson (lessons of an upload run at the same time, each with its own settings); the solutions are
+  // kept per upload, so every explanation type of a question reuses the same one.
+  const lessonName = lessonFolder(job.id, part);
   const lessonDir = join(DATA, 'lessons', lessonName);
   // Each explanation type is its own part; a second request with other voice settings replaces the first.
   job.lessons ||= {};
   job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous lesson', progress: 0, log: [] };
   save(job);
-  const task = async () => {
+  const lessonLog = (lesson) => (line) => {
+    logTo(lesson)(line);
+    for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
+  };
+  const fail = (lesson, code) => {
+    const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
+    Object.assign(lesson, { status: 'failed', stage: 'Failed', error: why });
+    save(job);
+  };
+  // Model stage: solve (or reuse the solution) and write the lesson plan.
+  const write = async () => {
     const lesson = job.lessons[part];
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now() });
     save(job);
@@ -147,35 +164,35 @@ function startLesson(job, qid, settings) {
     const { explanation: _, ...rest } = s;
     writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
       title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
-      settings: { ...rest, solver: LLM, planner: LLM },
+      settings: { ...rest, solver: LLM, planner: LLM }, solved: join(DATA, 'jobs', job.id, 'solved'),
     }, null, 1)};\n`);
-    // The lesson is played as the web page it already is: no video render (an MP4 is made only when asked for).
-    const log = logTo(lesson);
-    const code = await runCli(['generate', lessonDir, '--only', qid, '--explanation', explanation, '--check'], (line) => {
-      log(line);
-      for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
-    });
+    const code = await runCli(['generate', lessonDir, '--only', qid, '--explanation', explanation], lessonLog(lesson));
+    if (!lesson.log.some((l) => /plan accepted/.test(l))) return fail(lesson, code);
+    Object.assign(lesson, { stage: 'Waiting to record the narration', progress: Math.max(lesson.progress, 70) });
+    save(job);
+    enqueue(build, 'cpu');
+  };
+  // CPU stage: narration, timing, page and board check. The lesson is played as the web page it is: no video render
+  // (an MP4 is made only when asked for).
+  const build = async () => {
+    const lesson = job.lessons[part];
+    const code = await runCli(['check', lessonDir, '--only', part], lessonLog(lesson));
     const page = join(ROOT, 'out', lessonName, part, 'index.html');
-    if (existsSync(page) && statSync(page).mtimeMs > lesson.started && lesson.log.some((l) => /plan accepted/.test(l))) {
-      const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
-      Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
-        seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
-      // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
-      const summary = join(ROOT, 'out', lessonName, part, 'ai', 'summary.json');
-      if (existsSync(summary)) {
-        const { corrected, question } = JSON.parse(readFileSync(summary, 'utf8'));
-        const q = job.questions.find((x) => x.id === qid);
-        if (corrected && question && q) Object.assign(q, { text: question.text, options: question.options, corrected: true });
-      }
-    } else {
-      const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
-      Object.assign(lesson, { status: 'failed', stage: 'Failed', error: why });
+    if (!existsSync(page) || statSync(page).mtimeMs < lesson.started) return fail(lesson, code);
+    const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
+    Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
+      seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
+    // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
+    const summary = join(ROOT, 'out', lessonName, part, 'ai', 'summary.json');
+    if (existsSync(summary)) {
+      const { corrected, question } = JSON.parse(readFileSync(summary, 'utf8'));
+      const q = job.questions.find((x) => x.id === qid);
+      if (corrected && question && q) Object.assign(q, { text: question.text, options: question.options, corrected: true });
     }
     save(job);
   };
-  task.job = job.id;
-  task.part = part;
-  enqueue(task);
+  for (const t of [write, build]) Object.assign(t, { job: job.id, part });
+  enqueue(write, 'model');
 }
 
 /** An MP4 of a finished lesson, on request (CPU heavy: a few minutes for a 10-minute lesson). */
@@ -186,20 +203,20 @@ function startVideo(job, part) {
   const task = async () => {
     Object.assign(lesson.mp4, { status: 'running', started: Date.now() });
     save(job);
-    const lessonDir = join(DATA, 'lessons', `job-${job.id}`);
+    const lessonDir = join(DATA, 'lessons', lessonFolder(job.id, part));
     await runCli(['render', lessonDir, '--only', part], (line) => {
       logTo(lesson)(line);
       const f = /frame (\d+)\/(\d+)/.exec(line);
       if (f) lesson.mp4.progress = Math.round((95 * Number(f[1])) / Number(f[2]));
     });
-    const file = join(ROOT, 'out', `job-${job.id}`, part, 'video.mp4');
+    const file = join(ROOT, 'out', lessonFolder(job.id, part), part, 'video.mp4');
     lesson.mp4 = existsSync(file) && statSync(file).mtimeMs > lesson.mp4.started
       ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };
     save(job);
   };
   task.job = job.id;
   task.part = `${part}:mp4`;
-  enqueue(task);
+  enqueue(task, 'cpu');
 }
 
 // ── http ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -253,7 +270,7 @@ const server = createServer(async (req, res) => {
         for (const [part, l] of Object.entries(pj.lessons)) if (l.status === 'queued') l.position = position(j, part);
         return pj;
       });
-      return send(res, 200, { jobs: list, busy, queued: queue.length });
+      return send(res, 200, { jobs: list, running: lines.model.running + lines.cpu.running, queued: lines.model.items.length + lines.cpu.items.length });
     }
     if (p === '/api/jobs' && req.method === 'POST') {
       const form = await formData(req);
@@ -297,7 +314,7 @@ const server = createServer(async (req, res) => {
     // The lesson page itself and its narration (out/job-<id>/<part>/).
     const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a|audio\.wav)?$/.exec(p);
     if (l) {
-      const file = join(ROOT, 'out', `job-${l[1]}`, l[2], l[3] || 'index.html');
+      const file = join(ROOT, 'out', lessonFolder(l[1], l[2]), l[2], l[3] || 'index.html');
       if (!existsSync(file)) return send(res, 404, { error: 'not found' });
       if (!l[3] || l[3] === 'index.html') return send(res, 200, readFileSync(file), 'text/html; charset=utf-8');
       return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
@@ -313,7 +330,7 @@ const server = createServer(async (req, res) => {
     }
     const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
     if (f) {
-      const file = join(ROOT, 'out', `job-${f[1]}`, f[2], f[3]);
+      const file = join(ROOT, 'out', lessonFolder(f[1], f[2]), f[2], f[3]);
       if (!existsSync(file)) return send(res, 404, { error: 'not found' });
       return streamFile(req, res, file, f[3].endsWith('.mp4') ? 'video/mp4' : 'text/plain; charset=utf-8');
     }

@@ -5,7 +5,8 @@
 //   4. validate: template, sync, voice, TeX, colours, numbers traced to facts; errors go back to the model (repair)
 //   5. last resort: harmless problems (a cue phrase that is not in the narration) are fixed by the harness
 // Every prompt, response, token count and timing is written to out/<lesson>/<id>/ai/ so changes can be measured.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatReport, shownText, validatePlan } from '../plan/validate.mjs';
 import { complete, countTokens, parseJsonAnswer } from './provider.mjs';
@@ -91,7 +92,7 @@ export function autofix(plan) {
  * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
  * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
  */
-export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], cacheDir, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -116,10 +117,21 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     return { dry: true, tokens };
   }
 
-  // 1–2. Solve with code and verify (one repair).
+  // 1–2. Solve with code and verify (one repair). A solution is kept per question (cacheDir), so another explanation
+  // type for the same question, or a retry, only writes a new lesson.
   let solved, run, verified;
+  const key = createHash('sha1').update(JSON.stringify([q.text, q.options, constants, solverLlm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
+  const cacheFile = cacheDir && join(cacheDir, `${q.id}-${key}.json`);
+  if (cacheFile && existsSync(cacheFile)) {
+    const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
+    ({ solved, run, verified } = c);
+    if (c.corrected) summary.corrected = c.corrected;
+    q = c.q;
+    summary.solver = { cached: true, answer: run.answer, facts: Object.keys(run.facts).length };
+    log(`${q.id}: reusing the solution from before (no solver call)`);
+  }
   const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }];
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 2 && !solved; attempt++) {
     const text = await call('solver', solverLlm, SOLVER_SYSTEM, msgs);
     let problem = null;
     try {
@@ -144,6 +156,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     summary.solver = { attempt, problem, answer: run?.answer, facts: run?.facts && Object.keys(run.facts).length };
     save();
     if (!problem) break;
+    solved = null; // the attempt failed: ask again
     log(`${q.id}: solver problem: ${problem}`);
     if (attempt === 2) throw new Error(`${q.id}: the solver failed twice: ${problem}`);
     msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}\nReturn the complete corrected JSON.` });
@@ -155,6 +168,10 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     summary.verdict = `solver answered ${verified.option}, key says ${q.key}`;
     save();
     throw new Error(`${q.id}: ${summary.verdict}; no lesson written`);
+  }
+  if (cacheFile && !summary.solver.cached) {
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(cacheFile, JSON.stringify({ q, solved, run: { facts: run.facts, answer: run.answer }, verified, corrected: summary.corrected }));
   }
   log(`${q.id}: answer ${verified.option ?? ''}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(run.facts).length} facts`);
 

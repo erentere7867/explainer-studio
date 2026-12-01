@@ -106,7 +106,7 @@ if (cmd === 'generate') {
     const id = partId(q.id, explanation), outDir = outOf(id);
     try {
       const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, style: explanation,
-        options: settings.options, files, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+        options: settings.options, files, cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
       if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
       const t = r.summary.totals;
       console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +
