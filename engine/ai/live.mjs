@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { aligner, buildSegment, joinSegments, livePage } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
-import { autofix, generate, speakSymbols } from './pipeline.mjs';
+import { EFFORT, MAX_TOKENS, autofix, generate, speakSymbols } from './pipeline.mjs';
 import { BOARD_REPAIR, STREAM_FORMAT, plannerPrompt, plannerSystem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 
@@ -171,7 +171,9 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       place(bi, acceptBoard(bi));
     };
     const split = lineSplitter();
-    const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }], maxTokens: 65536, log },
+    // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
+    const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
+      maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
       (d) => split.push(d).forEach(onLine));
     split.end().forEach(onLine);
     writeFileSync(join(ai, 'planner-1.txt'), r.text);

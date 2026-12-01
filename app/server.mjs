@@ -423,7 +423,7 @@ const server = createServer(async (req, res) => {
     if (p === '/') return send(res, 200, readFileSync(join(ROOT, 'app', 'public', 'index.html')), 'text/html; charset=utf-8');
     const app = APP_FILE.exec(p);
     if (app) return sendFile(res, join(ROOT, 'app', 'public', app[1]), 0);
-    if (p === '/api/settings') return send(res, 200, { settings: USER_SETTINGS, styles: STYLES, model: LLM });
+    if (p === '/api/settings') return send(res, 200, { settings: FREE_TEXT ? USER_SETTINGS : USER_SETTINGS.map(({ allowText, ...s }) => s), styles: STYLES, model: LLM });
     if (p === '/api/jobs' && req.method === 'GET') {
       for (const j of jobs.values()) {
         for (const [part, l] of Object.entries(j.lessons || {})) {
