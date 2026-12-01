@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
 import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
-import { parseJsonAnswer, parseModel } from './provider.mjs';
+import { parseJsonAnswer, parseModel, sseEvents } from './provider.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
@@ -128,6 +128,50 @@ await test('autofix: repairs cue phrases, removes unspoken ones', () => {
   assert.equal(p.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
   assert.equal(p.boards[1].beats[1].cues[4].at, undefined);
 });
+await test('provider: SSE events survive chunk boundaries inside CRLF and UTF-8', async () => {
+  const bytes = Buffer.from('data: {"text":"°"}\r\n\r\n: heartbeat\ndata: {"text":\ndata: "next"}\n\ndata: [DONE]\r\r');
+  const payloads = [];
+  for await (const event of sseEvents(Array.from(bytes, (b) => Uint8Array.of(b)))) payloads.push(event);
+  assert.deepEqual(payloads, ['{"text":"°"}', '{"text":\n"next"}', '[DONE]']);
+});
+
+await test('player: streams use the same gesture-authorized audio element across boards', async () => {
+  const instances = [];
+  let gesture = false;
+  class Audio extends EventTarget {
+    constructor(src) { super(); this.src = src; instances.push(this); }
+    set src(value) { this.source = value; this.currentTime = 0; this.ended = false; }
+    get src() { return this.source; }
+    async play() {
+      this.authorized ||= gesture;
+      if (!this.authorized) throw new Error('A gesture is required for this element');
+    }
+    pause() {}
+  }
+  const node = { style: {}, append() {}, querySelector: () => null, querySelectorAll: () => [] };
+  const document = { ...node, fonts: { ready: Promise.resolve() }, querySelector: () => ({ ...node, parentElement: node }),
+    getElementById: () => node, createElement: () => ({ firstElementChild: node }), addEventListener() {},
+    body: { addEventListener() {}, classList: { remove() {} } } };
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
+  const window = { TL: { ...structuredClone(tl), dur: 2, audio: 'first.wav' } };
+  const AsyncFunction = (async () => {}).constructor;
+  await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame',
+    read('../runtime.js').replace(/^import [^\n]+\n/m, ''))(window, document, { webdriver: false }, Audio, () => {});
+  await window.addSegment({ k: 1, dur: 2, audio: 'second.wav', html: '<section></section>', tl });
+  gesture = true;
+  window.player.play();
+  gesture = false;
+  const audio = instances[0];
+  audio.currentTime = 2;
+  audio.ended = true;
+  audio.dispatchEvent(new Event('ended'));
+  await Promise.resolve();
+  assert.equal(instances.length, 1);
+  assert.equal(audio.src, 'second.wav');
+  assert.equal(window.player.state().playing, true);
+  assert.equal(window.player.state().t, 2);
+});
+
 await test('live: the question board plays first, boards stream in, a bad board is repaired on its own', async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
   const { lineSplitter } = await import('./provider.mjs');
@@ -156,7 +200,7 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.match(readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /Board 5 \(.*\) was not accepted[\s\S]*74\.61 is not a computed value/);
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
-  assert.deepEqual(checked, tl);
+  assert.deepEqual(JSON.parse(JSON.stringify(checked)), tl);
   assert.equal(tl.scenes.length, boards.length);
   for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
   assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);

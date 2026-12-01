@@ -190,8 +190,7 @@ export async function stream(spec, req, onText) {
     log?.(`HTTP ${res.status}, retrying in ${5 * attempt} s`);
     await new Promise((r) => setTimeout(r, 5e3 * attempt));
   }
-  let text = '', usage = {}, finish = null, buf = '';
-  const decoder = new TextDecoder();
+  let text = '', usage = {}, finish = null;
   const onEvent = (data) => {
     if (!data || data === '[DONE]') return;
     const j = JSON.parse(data);
@@ -211,17 +210,31 @@ export async function stream(spec, req, onText) {
         cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0 };
     }
   };
-  for await (const chunk of res.body) {
-    buf += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
-    let i;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-      onEvent(ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join(''));
-    }
-  }
-  if (buf.trim()) onEvent(buf.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join(''));
+  for await (const event of sseEvents(res.body)) onEvent(event);
   if (!text) throw new Error(`no text from ${m.model} (finish ${finish})`);
   return { text, finish, usage, ms: Date.now() - t0, firstMs };
+}
+
+export async function* sseEvents(body) {
+  const decoder = new TextDecoder();
+  let buf = '', data = [], skipLF = false;
+  function* lines(text) {
+    if (!text) return;
+    if (skipLF && text.startsWith('\n')) text = text.slice(1);
+    if (!text) { skipLF = false; return; }
+    skipLF = text.endsWith('\r');
+    const parts = (buf + text).split(/\r\n|[\r\n]/);
+    buf = parts.pop();
+    for (const line of parts) {
+      if (line === '') {
+        if (data.length) yield data.join('\n');
+        data = [];
+      } else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+  }
+  for await (const chunk of body) yield* lines(decoder.decode(chunk, { stream: true }));
+  yield* lines(decoder.decode());
+  yield* lines('\n\n');
 }
 
 /**

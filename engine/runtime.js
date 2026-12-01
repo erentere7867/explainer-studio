@@ -321,24 +321,18 @@ window.keyFrames = (fps) => {
 // play (a video can only hold for a fixed number of seconds).
 if (!navigator.webdriver) {
   await window.ready;
-  const audios = new Map(); // audio file -> Audio (segments split from one file share it), made when first needed
-  const audioOf = (i) => {
-    const src = segs[i].audio;
-    if (!audios.has(src)) {
-      const a = new Audio(src);
-      a.preload = 'auto';
-      const mine = () => segs[cur]?.audio === src;
-      ['play', 'pause', 'ratechange', 'seeked', 'timeupdate'].forEach((ev) => a.addEventListener(ev, () => { if (mine()) emit(); }));
-      a.addEventListener('ended', () => { if (mine()) next(); });
-      audios.set(src, a);
-    }
-    return audios.get(src);
+  const audio = new Audio(); // Safari grants playback permission to the element, not each new source.
+  audio.preload = 'auto';
+  let src, playRequest = 0;
+  const loadAudio = () => {
+    const nextSrc = segs[cur]?.audio;
+    if (nextSrc && src !== nextSrc) audio.src = src = nextSrc;
   };
   let cur = 0, rate = 1, playing = false;
   let stalled = false; // at the end of the boards that are ready, waiting for the next one
   let waiting = null; // the pause-and-try hold the student has not finished yet
   let done = !window.LIVE, failed = false;
-  const now = () => (segs.length ? segs[cur].t0 + Math.max(0, Math.min(audioOf(cur).currentTime - segs[cur].aoff, segs[cur].dur)) : 0);
+  const now = () => (segs.length ? segs[cur].t0 + Math.max(0, Math.min(audio.currentTime - segs[cur].aoff, segs[cur].dur)) : 0);
   const segAt = (t) => Math.max(0, segs.findLastIndex((x) => t >= x.t0 - 1e-6));
   const badge = pauseEl.querySelector('span');
   const listeners = new Set();
@@ -348,16 +342,17 @@ if (!navigator.webdriver) {
       ended: done && !playing && t >= TL.dur - 0.1, said: TL.subs.find((x) => t >= x.t0 && t < x.t1)?.text || '' };
   };
   const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };
+  ['play', 'pause', 'ratechange', 'seeked', 'timeupdate'].forEach((ev) => audio.addEventListener(ev, emit));
+  audio.addEventListener('ended', () => { if (audio.ended && playing && !stalled) next(); });
   const stopWaiting = () => { waiting = null; if (badge) badge.textContent = 'Pause and try'; document.body.classList.remove('waiting'); };
   /** Moves playback to lesson time t in segment i. */
   function go(i, t, play) {
-    if (segs[cur] && audioOf(i) !== audioOf(cur)) audioOf(cur).pause();
+    const request = ++playRequest;
     cur = i;
-    const a = audioOf(i);
-    a.playbackRate = rate;
-    a.currentTime = segs[i].aoff + Math.max(0, t - segs[i].t0);
-    if (play) a.play().catch(() => { playing = false; emit(); });
-    if (segs[i + 1]) audioOf(i + 1); // start loading the next board's audio
+    loadAudio();
+    audio.playbackRate = rate;
+    audio.currentTime = segs[i].aoff + Math.max(0, t - segs[i].t0);
+    if (play) audio.play().catch(() => { if (request === playRequest) { playing = false; emit(); } });
   }
   // The end of a segment: the next board if it is ready, otherwise wait for it.
   function next() {
@@ -376,7 +371,7 @@ if (!navigator.webdriver) {
       else if (!stalled) go(cur, now(), true); // through go(): a shared audio file may be at another stretch
       emit();
     },
-    pause() { playing = false; if (segs.length) audioOf(cur).pause(); emit(); },
+    pause() { playing = false; playRequest++; audio.pause(); emit(); },
     toggle() { return playing ? player.pause() : player.play(); },
     seek(t) {
       if (!segs.length) return;
@@ -387,7 +382,7 @@ if (!navigator.webdriver) {
       window.seek(t);
       emit();
     },
-    setRate(r) { rate = r; if (segs.length) audioOf(cur).playbackRate = r; emit(); },
+    setRate(r) { rate = r; audio.playbackRate = r; emit(); },
     setSubtitles(on) { document.getElementById('sub').style.display = on ? '' : 'none'; },
     boards: () => TL.scenes.map((s) => ({ id: s.id, t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
     /** Puts a board in after the board `afterId` (replace: in its place); playback keeps its place in the lesson. */
@@ -423,6 +418,7 @@ if (!navigator.webdriver) {
         if (r.ok) {
           const feed = await r.json();
           for (const seg of feed.segments) if (seg.k === segs.length) await window.addSegment(seg);
+          loadAudio();
           if (feed.status === 'failed') { done = true; failed = true; }
           if (feed.status === 'done' && segs.length >= feed.total) done = true;
           if (stalled && (segs[cur + 1] || done)) { stalled = false; next(); }
@@ -438,8 +434,8 @@ if (!navigator.webdriver) {
     if (player.autoPause && playing && !waiting && !stalled) {
       const hold = TL.pauses.find((p) => t >= p.t0 && t < p.t0 + 0.4);
       if (hold) {
-        audioOf(cur).pause();
-        audioOf(cur).currentTime = hold.t0 - segs[cur].t0;
+        audio.pause();
+        audio.currentTime = segs[cur].aoff + hold.t0 - segs[cur].t0;
         playing = false;
         waiting = hold;
         if (badge) badge.textContent = 'Pause and try · press play when ready';
@@ -452,5 +448,6 @@ if (!navigator.webdriver) {
     if (segs.length) window.seek(waiting ? waiting.t0 + 0.01 : t);
     requestAnimationFrame(loop);
   };
+  loadAudio();
   loop();
 }
