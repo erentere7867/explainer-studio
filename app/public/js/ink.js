@@ -1,7 +1,7 @@
 // The student's ink: strokes in board coordinates (1920×1080), drawn as smooth, pressure-sensitive outlines with
 // perfect-freehand. A stroke is { n, tool: 'pen' | 'hl', color, w, pen, pts: [[x, y, pressure], …] }; n numbers it
 // on its board, so the tutor can point at it (ink:3).
-import { getStroke } from '/node_modules/perfect-freehand/dist/esm/index.mjs';
+import { getStroke, getStrokePoints } from '/node_modules/perfect-freehand/dist/esm/index.mjs';
 
 export const INK = ['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8'];
 export const HIGHLIGHTER = '#ffd166';
@@ -43,11 +43,21 @@ export function shapeOf(s) {
 }
 
 const strokeSize = (s) => s.w * (s.tool === 'hl' ? 1 : 2.2);
+const thinning = (s) => s.tool === 'hl' ? 0 : 0.62;
+const strokeOptions = (s) => ({ size: strokeSize(s), thinning: thinning(s), smoothing: 0.5, streamline: 0.45,
+  simulatePressure: !s.pen && s.tool !== 'hl', last: true });
+export const strokeRadius = (s, pressure = 0.5) => strokeSize(s) * (0.5 + thinning(s) * (pressure - 0.5));
+
+function strokeSamples(s) {
+  if (!s.pen || s.tool === 'hl' || s.pts.length !== 2) return s.pts;
+  // Perfect Freehand's two-point interpolation only preserves x and y.
+  const [start, end] = s.pts;
+  return [start, ...[0.25, 0.5, 0.75].map((t) => start.map((v, i) => v + (end[i] - v) * t)), end];
+}
 
 /** The stroke's outline as an SVG path: pressure from the Pencil, simulated for a finger or the mouse. */
 export function strokePath(s) {
-  const hl = s.tool === 'hl';
-  const outline = getStroke(s.pts, { size: strokeSize(s), thinning: hl ? 0 : 0.62, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
+  const outline = getStroke(strokeSamples(s), strokeOptions(s));
   if (!outline.length) return '';
   const f = (v) => v.toFixed(1);
   let d = `M${f(outline[0][0])} ${f(outline[0][1])} Q`;
@@ -57,11 +67,17 @@ export function strokePath(s) {
   }
   return `${d} Z`;
 }
+export function smoothPoints(s) {
+  const samples = strokeSamples(s);
+  // getStrokePoints skips samples; carry their indices through its pressure field.
+  return getStrokePoints(samples.map(([x, y], i) => [x, y, i]), strokeOptions(s))
+    .map(({ point, pressure: i }) => [...point, samples[i][2], s.pts.length === 2 ? i / 4 : i]);
+}
 export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
 
 /** The strokes that touch a point (within r board units): what the eraser removes. */
 export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => {
-  const radius = r + strokeSize(s) / 2;
+  const radius = r + strokeRadius(s);
   return s.pts.some(([bx, by], i) => {
     const [ax, ay] = s.pts[i ? i - 1 : i];
     const dx = bx - ax, dy = by - ay;

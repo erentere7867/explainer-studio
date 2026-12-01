@@ -539,7 +539,7 @@ async function readBody(req, max) {
   return Buffer.concat(chunks).toString('utf8');
 }
 // Ink is stored per lesson: app-data/jobs/<id>/ink/<part>.json = { [board]: strokes }. A stroke is kept only in the
-// shape the app draws: integers for coordinates, a known colour, at most 400 strokes of 4000 points on a board.
+// shape the app draws: integers for coordinates, a known colour, and up to 4000 points per stroke.
 const INK_COLORS = new Set(['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8']);
 function cleanStroke(s) {
   if (!Array.isArray(s?.pts) || !s.pts.length) return null;
@@ -556,7 +556,7 @@ async function inkRoute(req, res, jobId, part) {
   if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
   const body = JSON.parse(await readBody(req, 4e6) || '{}');
   if (!/^s\d{1,4}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
-  const strokes = body.strokes.slice(0, 400).map(cleanStroke).filter(Boolean);
+  const strokes = body.strokes.map(cleanStroke).filter(Boolean);
   const all = load();
   if (strokes.length) all[body.board] = strokes; else delete all[body.board];
   mkdirSync(dir, { recursive: true });

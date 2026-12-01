@@ -7,6 +7,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
+
+const line = [[0, 0, 0.25], [80, 0, 0.75]];
+const split = [[[0, 0, 0.25], [30, 0, 0.4375]], [[50, 0, 0.5625], [80, 0, 0.75]]];
+assert.deepEqual(splitStroke(line, [40, 0], [40, 0], 10), split);
+assert.deepEqual(splitStroke(line, [40, -20], [40, 20], 10), split);
+assert.equal(splitStroke(line, [40, 20], [50, 20], 10), null);
+assert.deepEqual(splitStroke([[40, 0, 0.5]], [40, -20], [40, 20], 10), []);
+console.log('ok app: precise eraser splits swept strokes and preserves pressure');
+const taper = [[0, 0, 0], [80, 0, 1]];
+for (const [from, to] of [[[40, 0], [40, 0]], [[40, -20], [40, 20]]]) {
+  const [left, right] = splitStroke(taper, from, to, 5, (p) => 10 * p);
+  assert.ok(Math.abs(left[1][0] - 80 * 35 / 90) < 1e-9);
+  assert.ok(Math.abs(right[0][0] - 80 * 45 / 70) < 1e-9);
+}
+console.log('ok app: precise eraser clips at the radius interpolated along the stroke');
+const raw = [[0, 0, 0.5], [5, 6, 0.5], [20, 10, 0.5], [40, 10, 0.5], [60, 10, 0.5]];
+const centers = [[0, 0, 0.5, 0], [20, 0, 0.5, 2], [40, 0, 0.5, 3], [60, 10, 0.5, 4]];
+assert.deepEqual(splitStroke(raw, [30, 0], [30, 0], 5, undefined, centers), [
+  [...raw.slice(0, 3), [25, 0, 0.5]], [[35, 0, 0.5], ...raw.slice(3)],
+]);
+console.log('ok app: precise eraser keeps original samples outside a cut in smoothed geometry');
+const edge = { isPointInFill: () => false, getTotalLength: () => 20, getPointAtLength: (x) => ({ x, y: 0 }) };
+assert.equal(sweepTouchesPath(edge, [25, -24], [25, 24], 6), true);
+assert.equal(sweepTouchesPath(edge, [27, -24], [27, 24], 6), false);
+console.log('ok app: precise eraser checks the complete sweep against the painted edge');
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
 const job = 'abcdef123456', qid = 'q01';
@@ -76,6 +102,12 @@ try {
   assert.equal(await older.completed, 200);
   assert.deepEqual(Object.keys(await (await api(lesson + '/ink')).json()).sort(), ['s0', 's1']);
   console.log('ok app: overlapping board saves retain both boards');
+
+  const pieces = Array.from({ length: 401 }, (_, i) => ({ n: i + 1, pts: split[i % 2] }));
+  assert.equal((await json(lesson + '/ink', 'PUT', { board: 's2', strokes: pieces })).status, 200);
+  const savedPieces = (await (await api(lesson + '/ink')).json()).s2;
+  assert.deepEqual(savedPieces.map((s) => s.n), pieces.map((s) => s.n));
+  console.log('ok app: splitting ink past 400 pieces keeps all pieces on reload');
 
   const turn = json(tutor, 'POST', { message: 'Please explain this.' });
   const prompt = join(data, 'tutor-1.prompt.md');

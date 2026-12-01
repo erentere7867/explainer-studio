@@ -9,8 +9,9 @@
 // The lesson page is same-origin, so its elements are read directly; their positions are already in board
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
 import { h, icon } from './dom.js';
-import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, strokeOpacity, strokePath, touching } from './ink.js';
-import { getSetting } from './store.js';
+import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
+import { splitStroke, sweepTouchesPath } from './ink-erase.js';
+import { getSetting, setSetting } from './store.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
@@ -168,6 +169,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   let boardId = null;
   let ink = {}; // board id -> strokes
   let tool = 'pen', color = INK[0], writing = false, armed = false;
+  let precise = getSetting('eraserMode') === 'precise';
   let pencilOnly = false;
   const undo = []; // [board id, its strokes before the change]
   const listeners = new Set(); // tool state, for the tool bar
@@ -182,7 +184,9 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   };
   const changed = () => listeners.forEach((f) => f());
   function drawInk(list = strokes()) {
-    inkG.replaceChildren(...list.map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })));
+    const paths = document.createDocumentFragment();
+    for (const s of list) paths.append(svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) }));
+    inkG.replaceChildren(paths);
   }
   const remember = () => { undo.push([boardId, strokes()]); if (undo.length > 50) undo.shift(); };
   function setStrokes(list) {
@@ -234,9 +238,11 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
     if (kind === 'eraser') {
-      cur.erased = new Set();
+      cur.erased = new Map();
+      cur.precise = precise;
+      if (precise) cur.geometry = new WeakMap();
       cur.radius = 22 * (getSetting('eraserSize') ?? 1);
-      erase(cur.pts[0]);
+      erase(0);
       return;
     }
     cur.width = kind === 'hl' ? 26 : 3.2 * (getSetting('penSize') ?? 1);
@@ -250,8 +256,9 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (cur?.id !== e.pointerId) return;
     // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    const start = cur.pts.length;
     for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoard(x), cur.pen ? x.pressure || 0.5 : 0.5]);
-    if (cur.kind === 'eraser') erase(cur.pts.at(-1));
+    if (cur.kind === 'eraser') erase(start);
     else if (cur.kind === 'loop') { cur.el.setAttribute('class', 'lasso'); cur.el.setAttribute('d', path(cur.pts)); }
     else { const s = asStroke(cur); for (const [k, v] of Object.entries({ d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })) cur.el.setAttribute(k, v); }
   });
@@ -266,6 +273,10 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       return;
     }
     if (c.id !== e.pointerId) return;
+    if (c.precise) {
+      const p = toBoard(e), last = c.pts.at(-1);
+      if (p[0] !== last[0] || p[1] !== last[1]) erase(c.pts.push(p) - 1);
+    }
     cur = null;
     if (c.kind === 'eraser') { finishErase(c.erased); return; }
     if (c.kind === 'loop') {
@@ -299,15 +310,50 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   layer.addEventListener('pointercancel', cancel);
   layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.width, pen: c.pen, pts: c.pts });
-  const withoutErased = (erased) => strokes().filter((s) => !erased.has(s));
-  function erase(p) {
-    const { erased } = cur, size = erased.size;
-    for (const s of touching(strokes(), p, cur.radius)) erased.add(s);
-    if (erased.size !== size) drawInk(withoutErased(erased));
+  function afterErase(erased, commit) {
+    const list = strokes();
+    let n = commit ? list.reduce((a, s) => Math.max(a, s.n), 0) : 0;
+    return list.flatMap((s) => erased.get(s)?.map((pts, i) => ({ ...s, pts, n: commit && i ? ++n : s.n })) ?? [s]);
+  }
+  function erase(start) {
+    const { erased, geometry, pts, radius, precise } = cur;
+    let changed = false;
+    if (precise) {
+      for (const s of strokes()) {
+        const pressure = s.pen && s.tool === 'pen';
+        const r = radius + (pressure ? 0 : strokeRadius(s));
+        const widthAt = pressure ? (p) => strokeRadius(s, p) : undefined;
+        for (let i = start; i < pts.length; i++) {
+          const parts = erased.get(s) ?? [s.pts];
+          const to = pts[i], from = pts[i - 1] ?? to;
+          const remaining = parts.flatMap((part) => {
+            if (!pressure) return splitStroke(part, from, to, r) ?? [part];
+            let shape = geometry.get(part);
+            if (!shape) {
+              const stroke = { ...s, pts: part };
+              shape = { stroke, centerline: part.length > 1 ? smoothPoints(stroke) : part };
+              geometry.set(part, shape);
+            }
+            const pieces = splitStroke(part, from, to, r, widthAt, shape.centerline);
+            if (!pieces) return [part];
+            shape.path ??= svg('path', { d: strokePath(shape.stroke) });
+            return sweepTouchesPath(shape.path, from, to, radius) ? pieces : [part];
+          });
+          if (remaining.length !== parts.length || remaining.some((part, i) => part !== parts[i])) {
+            erased.set(s, remaining);
+            changed = true;
+          }
+        }
+      }
+    } else {
+      for (const s of touching(strokes(), pts.at(-1), radius)) {
+        if (!erased.has(s)) { erased.set(s, []); changed = true; }
+      }
+    }
+    if (changed) drawInk(afterErase(erased, false));
   }
   function finishErase(erased) {
-    const remaining = withoutErased(erased);
-    if (remaining.length !== strokes().length) setStrokes(remaining);
+    if (strokes().some((s) => erased.has(s))) setStrokes(afterErase(erased, true));
   }
 
   // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -435,10 +481,18 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     },
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
-    /** Tool state, for the tool bar: { tool, color, writing, armed }. */
-    get state() { return { tool, color, writing, armed }; },
+    /** Tool state, for the tool bar. */
+    get state() { return { tool, color, writing, armed, precise }; },
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
     setTool(t) { tool = t; changed(); },
+    selectEraser() {
+      if (tool === 'eraser') {
+        precise = !precise;
+        setSetting('eraserMode', precise ? 'precise' : 'stroke');
+      }
+      tool = 'eraser';
+      changed();
+    },
     setColor(c) { color = c; tool = 'pen'; changed(); },
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
     setPencilOnly(on) { pencilOnly = on; },
@@ -464,12 +518,15 @@ export function createInkBar(board, { onCheck, onDone, onSizes }) {
   const el = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' });
   const btn = (label, ic, on, onclick, cls = 'icon-btn') => h('button', { class: `${cls} ${on ? 'on' : ''}`, type: 'button', 'aria-label': label, title: label, 'aria-pressed': String(!!on), onclick }, icon(ic));
   const draw = () => {
-    const { tool, color } = board.state;
+    const { tool, color, precise } = board.state;
     el.replaceChildren(
       ...INK.map((c) => h('button', { class: `swatch ${tool === 'pen' && color === c ? 'on' : ''}`, type: 'button', 'aria-label': `Pen, colour ${c}`, style: { '--c': c },
         onclick: () => board.setColor(c) })),
       btn('Highlighter', 'marker', tool === 'hl', () => board.setTool(tool === 'hl' ? 'pen' : 'hl')),
-      btn('Eraser', 'eraser', tool === 'eraser', () => board.setTool(tool === 'eraser' ? 'pen' : 'eraser')),
+      btn(precise ? 'Eraser: precise' : 'Eraser: whole stroke', precise ? 'eraserPrecise' : 'eraser', tool === 'eraser', (e) => {
+        board.selectEraser();
+        if (!e.detail) el.querySelector('.eraser-btn').focus();
+      }, 'icon-btn eraser-btn'),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pen and eraser sizes', title: 'Pen and eraser sizes', onclick: onSizes }, icon('sliders')),
       btn('Undo', 'undo', false, () => board.undo()),
       h('span', { class: 'sep' }),
