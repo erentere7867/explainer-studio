@@ -1,7 +1,7 @@
 // The student's ink: strokes in board coordinates (1920×1080), drawn as smooth, pressure-sensitive outlines with
 // perfect-freehand. A stroke is { n, tool: 'pen' | 'hl', color, w, pen, pts: [[x, y, pressure], …] }; n numbers it
 // on its board, so the tutor can point at it (ink:3).
-import { getStroke } from '/node_modules/perfect-freehand/dist/esm/index.mjs';
+import { getStroke, getStrokePoints } from '/node_modules/perfect-freehand/dist/esm/index.mjs';
 
 export const INK = ['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8'];
 export const HIGHLIGHTER = '#ffd166';
@@ -44,18 +44,20 @@ export function shapeOf(s) {
 
 const strokeSize = (s) => s.w * (s.tool === 'hl' ? 1 : 2.2);
 const thinning = (s) => s.tool === 'hl' ? 0 : 0.62;
+const strokeOptions = (s) => ({ size: strokeSize(s), thinning: thinning(s), smoothing: 0.5, streamline: 0.45,
+  simulatePressure: !s.pen && s.tool !== 'hl', last: true });
 export const strokeRadius = (s, pressure = 0.5) => strokeSize(s) * (0.5 + thinning(s) * (pressure - 0.5));
+
+function strokeSamples(s) {
+  if (!s.pen || s.tool === 'hl' || s.pts.length !== 2) return s.pts;
+  // Perfect Freehand's two-point interpolation only preserves x and y.
+  const [start, end] = s.pts;
+  return [start, ...[0.25, 0.5, 0.75].map((t) => start.map((v, i) => v + (end[i] - v) * t)), end];
+}
 
 /** The stroke's outline as an SVG path: pressure from the Pencil, simulated for a finger or the mouse. */
 export function strokePath(s) {
-  const hl = s.tool === 'hl';
-  let pts = s.pts;
-  if (s.pen && !hl && pts.length === 2) {
-    const [start, end] = pts;
-    // Perfect Freehand's two-point interpolation only preserves x and y.
-    pts = [start, ...[0.25, 0.5, 0.75].map((t) => start.map((v, i) => v + (end[i] - v) * t)), end];
-  }
-  const outline = getStroke(pts, { size: strokeSize(s), thinning: thinning(s), smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
+  const outline = getStroke(strokeSamples(s), strokeOptions(s));
   if (!outline.length) return '';
   const f = (v) => v.toFixed(1);
   let d = `M${f(outline[0][0])} ${f(outline[0][1])} Q`;
@@ -65,21 +67,8 @@ export function strokePath(s) {
   }
   return `${d} Z`;
 }
+export const smoothPoints = (s) => getStrokePoints(strokeSamples(s), strokeOptions(s)).map(({ point, pressure }) => [...point, pressure]);
 export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
-
-let hitContext;
-export function touchesOutline(s, [x, y], [ex, ey], radius) {
-  const ctx = hitContext ??= document.createElement('canvas').getContext('2d');
-  ctx.lineWidth = 2 * radius;
-  ctx.lineJoin = 'round';
-  const outline = new Path2D(strokePath(s));
-  const dx = ex - x, dy = ey - y, steps = Math.ceil(2 * Math.hypot(dx, dy) / radius);
-  for (let i = 0; i <= steps; i++) {
-    const t = steps ? i / steps : 0, px = x + dx * t, py = y + dy * t;
-    if (ctx.isPointInPath(outline, px, py) || ctx.isPointInStroke(outline, px, py)) return true;
-  }
-  return false;
-}
 
 /** The strokes that touch a point (within r board units): what the eraser removes. */
 export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => {

@@ -9,7 +9,7 @@
 // The lesson page is same-origin, so its elements are read directly; their positions are already in board
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
 import { h, icon } from './dom.js';
-import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, strokeOpacity, strokePath, strokeRadius, touchesOutline, touching } from './ink.js';
+import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
 import { splitStroke } from './ink-erase.js';
 import { getSetting, setSetting } from './store.js';
 
@@ -319,16 +319,13 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     let changed = false;
     if (precise) {
       for (const s of strokes()) {
-        const pressure = s.pen && s.tool === 'pen';
+        const pressure = s.pen && s.tool === 'pen', source = pressure ? smoothPoints(s) : s.pts;
         const r = radius + (pressure ? 0 : strokeRadius(s));
         const widthAt = pressure ? (p) => strokeRadius(s, p) : undefined;
         for (let i = start; i < pts.length; i++) {
-          const parts = erased.get(s) ?? [s.pts];
+          const parts = erased.get(s) ?? [source];
           const to = pts[i], from = pts[i - 1] ?? to;
-          const remaining = parts.flatMap((part) => {
-            const split = splitStroke(part, from, to, r, widthAt);
-            return split && (!pressure || touchesOutline({ ...s, pts: part }, from, to, radius)) ? split : [part];
-          });
+          const remaining = parts.flatMap((part) => splitStroke(part, from, to, r, widthAt) ?? [part]);
           if (remaining.length !== parts.length || remaining.some((part, i) => part !== parts[i])) {
             erased.set(s, remaining);
             changed = true;
