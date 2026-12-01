@@ -204,6 +204,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     log(`${q.id}: reusing the solution from before (no solver call)`);
   }
   const attach = filesFor(solverLlm, files);
+  let sent = attach; // the files the current attempt's model got
   const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: attach.length > 0 }), files: attach }];
   // Two tries with the solver; a stronger model (fallbackLlm, $SOLVER_FALLBACK) gets one fresh try after that.
   const tries = fallbackLlm && fallbackLlm !== solverLlm ? 3 : 2;
@@ -213,6 +214,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
       // A fresh conversation, with the files prepared for the fallback model (a PDF may need to be page images).
       const files3 = filesFor(fallbackLlm, files);
       msgs.splice(0, msgs.length, { role: 'user', content: solverPrompt(q, constants, { attached: files3.length > 0 }), files: files3 });
+      sent = files3;
       log(`${q.id}: escalating the solver to ${fallbackLlm}`);
     }
     const text = await call('solver', model, SOLVER_SYSTEM, msgs, { maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
@@ -222,7 +224,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
       for (const k of ['asked', 'big_idea', 'steps', 'twin', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
       // The solver read the original: its version of the question wins over the quick copy.
       const fixed = solved.question;
-      if (attach.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
+      if (sent.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
         summary.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
         q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
         log(`${q.id}: the solver corrected the question from the original`);
