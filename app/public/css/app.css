@@ -456,7 +456,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
   .tutor-empty h3 { font-size: var(--fs-md); }
 }
 @keyframes up { from { transform: translateY(100%); } }
-@media (max-width: 400px) { .controls .board-zoom { display: none; } }
+@media (max-width: 400px) and (pointer: coarse) { .controls .board-zoom { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; } }
 
 /* A streamed lesson waiting for its next board */
