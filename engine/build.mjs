@@ -409,6 +409,23 @@ export function livePage(lesson, part, src) {
   return page(lesson, part, '', null, src);
 }
 
+/**
+ * Every board opens on its own first words: the narration starts soon after the board appears, and nothing from the
+ * board before is still being said when it does (a drift between voice and boards once broke this; streamed
+ * lessons and detours join segments, so this is checked on every joined timeline). Returns the problems found.
+ */
+export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
+  const bad = [];
+  for (const s of tl.scenes) {
+    const subs = tl.subs.filter((x) => x.t0 >= s.t0 - 1e-6 && x.t0 < s.t1);
+    if (!subs.length) { bad.push(`${s.id}: no narration on this board`); continue; }
+    if (subs[0].t0 - s.t0 > late) bad.push(`${s.id}: the first word comes ${(subs[0].t0 - s.t0).toFixed(2)} s after the board opens`);
+    const over = tl.subs.find((x) => x.t0 < s.t0 - 1e-6 && x.t1 > s.t0 + spill);
+    if (over) bad.push(`${s.id}: "${over.text.slice(0, 40)}" is still being said when this board opens`);
+  }
+  return bad;
+}
+
 export function wavHeader(n) {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12);

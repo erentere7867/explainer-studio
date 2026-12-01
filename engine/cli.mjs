@@ -22,7 +22,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPart, srt, wavHeader } from './build.mjs';
+import { boardStarts, buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
@@ -217,7 +217,7 @@ if (cmd === 'generate') {
     // --boards 3 or --boards 2-4: render only those boards (a preview clip, no joined lesson video).
     const range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
     await pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
-      if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)));
+      if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)), ...boardStarts(timelines[id]).map((x) => `${id} ${x}`));
       else await renderPart(b, server, outOf(id), { boards });
     });
     await b.close();

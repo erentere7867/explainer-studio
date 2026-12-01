@@ -426,6 +426,277 @@ export const COMPONENTS = {
       return { w: 760, h: 560, parts };
     },
   },
+  energy_levels: {
+    doc: 'Energy-level diagram of a one-electron atom or ion (H, He⁺, Li²⁺): levels n = 1… as lines spaced like −1/n² (or evenly), and transitions as arrows (down = emission, up = absorption) with a label each. Parts: levels, then each transition by its id, caption.',
+    params: obj({ top: { type: 'integer', minimum: 2, maximum: 7 }, spacing: { enum: ['bohr', 'even'] }, species: str,
+      energies: { type: 'array', items: str, maxItems: 7 },
+      transitions: { type: 'array', minItems: 1, maxItems: 4, items: obj({ id, from: { type: 'integer', minimum: 1, maximum: 7 }, to: { type: 'integer', minimum: 1, maximum: 7 }, label: str, color }, ['id', 'from', 'to']) },
+      caption: str }, ['top', 'transitions']),
+    example: { top: 6, species: 'He⁺', transitions: [{ id: 'emit', from: 5, to: 2, label: 'photon: λ = ?', color: 'purple' }], caption: 'down a level = a photon out' },
+    check: (p) => p.transitions.filter((t) => t.from > p.top || t.to > p.top || t.from === t.to).map((t) => ({ message: `transition ${t.id}: levels must be different and at most top (${p.top})` })),
+    render(p) {
+      const H = 460, y0 = 60, xL = 150, xR = 560;
+      // Levels crowd together towards the top as in a real atom (spaced like 1/n, gentler than 1/n² so they stay apart).
+      const y = (n) => (p.spacing === 'even' ? y0 + H - ((n - 1) / (p.top - 1)) * H : y0 + H * (1 / n - 1 / p.top) / (1 - 1 / p.top));
+      let lv = '', lastLabel = Infinity;
+      for (let n = 1; n <= p.top; n++) {
+        lv += `<line class="d" x1="${xL}" y1="${r1(y(n))}" x2="${xR}" y2="${r1(y(n))}" stroke="${col('ink')}" stroke-width="${n === 1 ? 5 : 3}"/>`;
+        if (lastLabel - y(n) >= 26) { lv += text(xL - 16, y(n) + 8, `n = ${n}`, { size: 24, anchor: 'end', color: 'muted' }); lastLabel = y(n); }
+        if (p.energies?.[n - 1]) lv += text(xR + 14, y(n) + 8, p.energies[n - 1], { size: 22, anchor: 'start', color: 'muted' });
+      }
+      lv += text(xL - 16, y0 - 22, 'energy ↑', { size: 22, anchor: 'end', color: 'muted' });
+      if (p.species) lv += text((xL + xR) / 2, y0 - 22, p.species, { size: 28, weight: 700 });
+      const parts = [['levels', lv]];
+      p.transitions.forEach((t, i) => {
+        const x = xL + 90 + i * 100, c = t.color || 'purple', a = y(t.from), b = y(t.to), down = t.from > t.to;
+        let svg = arrow(x, a + (down ? 4 : -4), x, b + (down ? -6 : 6), c, 6, 18);
+        if (down) svg += wavy(x + 12, b - 16, x + 120, b - 60, c, 4);
+        if (t.label) svg += down ? text(x + 128, b - 66, t.label, { size: 24, weight: 700, color: c, anchor: 'start' }) : text(x + 22, (a + b) / 2 + 8, t.label, { size: 24, weight: 700, color: c, anchor: 'start' });
+        parts.push([t.id, svg]);
+      });
+      if (p.caption) parts.push(['caption', text((xL + xR) / 2, y0 + H + 52, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: xR + 180 + Math.max(0, ...p.transitions.map((t) => textWidth(t.label, 24, true) - 60)), h: y0 + H + (p.caption ? 70 : 24), parts };
+    },
+  },
+
+  periodic_snippet: {
+    doc: 'A window of the periodic table: the cells of some elements at their group and period, with trend arrows along its edges (atomic radius, ionisation energy...). Parts: cells, then el_<Symbol> for each element (to highlight one), then each trend by its id.',
+    params: obj({ elements: { type: 'array', minItems: 1, maxItems: 24, items: obj({ symbol: { type: 'string', pattern: '^[A-Z][a-z]?$' }, group: { type: 'integer', minimum: 1, maximum: 18 },
+      period: { type: 'integer', minimum: 1, maximum: 7 }, note: str, color }, ['symbol', 'group', 'period']) },
+      trends: { type: 'array', maxItems: 3, items: obj({ id, direction: { enum: ['right', 'left', 'up', 'down'] }, label: str, color }, ['id', 'direction', 'label']) } }, ['elements']),
+    example: { elements: [{ symbol: 'Be', group: 2, period: 2 }, { symbol: 'Mg', group: 2, period: 3 }, { symbol: 'Ca', group: 2, period: 4, color: 'orange', note: 'lowest IE' },
+      { symbol: 'Si', group: 14, period: 3 }, { symbol: 'S', group: 16, period: 3 }],
+    trends: [{ id: 'across', direction: 'right', label: 'ionisation energy rises', color: 'blue' }, { id: 'down', direction: 'down', label: 'ionisation energy falls', color: 'orange' }] },
+    render(p) {
+      // Only the groups used, in order (a gap mark where groups are skipped), so the window stays compact.
+      const groups = [...new Set(p.elements.map((e) => e.group))].sort((a, b) => a - b);
+      const periods = [...new Set(p.elements.map((e) => e.period))].sort((a, b) => a - b);
+      const pmin = periods[0], pmax = periods.at(-1), C = 104, x0 = 70, y0 = 70;
+      const gx = new Map(); let x = x0;
+      groups.forEach((g, i) => { if (i && g > groups[i - 1] + 1) x += 34; gx.set(g, x); x += C; });
+      const yOf = (per) => y0 + (per - pmin) * C;
+      let cells = '';
+      for (const [g, gxv] of gx) cells += text(gxv + C / 2, y0 - 16, `${g}`, { size: 20, color: 'muted' });
+      for (let per = pmin; per <= pmax; per++) cells += text(x0 - 16, yOf(per) + C / 2 + 7, `${per}`, { size: 20, color: 'muted', anchor: 'end' });
+      for (const [g, gxv] of gx) for (let per = pmin; per <= pmax; per++) cells += `<rect class="d" x="${gxv + 3}" y="${yOf(per) + 3}" width="${C - 6}" height="${C - 6}" rx="8" fill="none" stroke="${tint('muted', 0.35)}" stroke-width="2"/>`;
+      const parts = [['cells', cells]];
+      for (const e of p.elements) {
+        const ex = gx.get(e.group), ey = yOf(e.period), c = e.color || 'blue';
+        parts.push([`el_${e.symbol}`, `<rect class="f" x="${ex + 3}" y="${ey + 3}" width="${C - 6}" height="${C - 6}" rx="8" fill="${tint(c, 0.22)}" stroke="${col(c)}" stroke-width="3"/>` +
+          text(ex + C / 2, ey + C / 2 + 13, e.symbol, { size: 38, weight: 800, color: c }) + (e.note ? text(ex + C / 2, ey + C + 26, e.note, { size: 20, color: c }) : '')]);
+      }
+      const W = x, Hh = yOf(pmax) + C;
+      const noteRoom = p.elements.some((e) => e.note && e.period === pmax) ? 34 : 0;
+      for (const t of p.trends || []) {
+        const c = t.color || 'yellow';
+        const svg = t.direction === 'right' || t.direction === 'left'
+          ? (t.direction === 'right' ? arrow(x0, Hh + noteRoom + 34, W, Hh + noteRoom + 34, c, 5) : arrow(W, Hh + noteRoom + 34, x0, Hh + noteRoom + 34, c, 5)) + text((x0 + W) / 2, Hh + noteRoom + 74, t.label, { size: 24, weight: 700, color: c })
+          : (t.direction === 'down' ? arrow(W + 34, y0, W + 34, Hh, c, 5) : arrow(W + 34, Hh, W + 34, y0, c, 5)) + text(W + 52, (y0 + Hh) / 2 + 8, t.label, { size: 24, weight: 700, color: c, anchor: 'start' });
+        parts.push([t.id, svg]);
+      }
+      const vLabel = Math.max(0, ...(p.trends || []).filter((t) => t.direction === 'up' || t.direction === 'down').map((t) => textWidth(t.label, 24, true) + 60));
+      const hRoom = (p.trends || []).some((t) => t.direction === 'right' || t.direction === 'left') ? 90 : 10;
+      return { w: Math.max(W + vLabel + 20, x0 + Math.max(0, ...(p.trends || []).map((t) => textWidth(t.label, 24, true))) + 20), h: Hh + noteRoom + hRoom, parts };
+    },
+  },
+
+  two_bulbs: {
+    doc: 'Two gas bulbs joined by a valve (closed, or open with the gases mixing): each bulb with its gas, volume and pressure, and dots for its amount. Parts: bulb0, bulb1, valve, then mix (the open, mixed state) if mixed is given, caption.',
+    params: obj({ bulbs: { type: 'array', minItems: 2, maxItems: 2, items: obj({ gas: str, volume: str, pressure: str, dots: { type: 'integer', minimum: 0, maximum: 40 }, color }, ['gas']) },
+      valve: { enum: ['closed', 'open'] }, mixed: obj({ label: str, dots: { type: 'integer', minimum: 0, maximum: 60 }, color }), caption: str }, ['bulbs']),
+    example: { bulbs: [{ gas: 'NO', volume: '4.00 L', pressure: '0.500 atm', dots: 8, color: 'blue' }, { gas: 'O₂', volume: '2.00 L', pressure: '1.00 atm', dots: 8, color: 'orange' }],
+      valve: 'closed', mixed: { label: 'after: NO₂ + leftover O₂ in 6.00 L', dots: 12, color: 'green' }, caption: 'open the valve: one big container' },
+    render(p) {
+      const R = [130, 100], cx = [180, 560], cy = 210;
+      const dotsIn = (x, y, r, n, c, seed) => { let s = seed * 9301 + 49297, out = ''; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+        for (let i = 0; i < n; i++) { const a = rnd() * 2 * Math.PI, d = Math.sqrt(rnd()) * (r - 20); out += `<circle cx="${r1(x + d * Math.cos(a))}" cy="${r1(y + d * Math.sin(a))}" r="7" fill="${col(c)}"/>`; } return out; };
+      const parts = p.bulbs.map((b, k) => {
+        const c = b.color || (k ? 'orange' : 'blue');
+        return [`bulb${k}`, `<circle class="d" cx="${cx[k]}" cy="${cy}" r="${R[k]}" fill="${tint(c, 0.08)}" stroke="${col('ink')}" stroke-width="4"/>` +
+          `<g class="f">${dotsIn(cx[k], cy, R[k], b.dots ?? 8, c, k + 1)}</g>` +
+          text(cx[k], cy + R[k] + 40, b.gas, { size: 30, weight: 800, color: c }) +
+          text(cx[k], cy + R[k] + 72, [b.volume, b.pressure].filter(Boolean).join(' · '), { size: 24, color: c })];
+      });
+      const open = p.valve === 'open', vx = (cx[0] + R[0] + cx[1] - R[1]) / 2;
+      parts.push(['valve', `<g class="d"><line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="${col('ink')}" stroke-width="12"/>` +
+        `<line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="#0d1322" stroke-width="5"/></g>` +
+        `<rect class="f" x="${vx - 16}" y="${cy - 30}" width="32" height="60" rx="6" fill="${open ? tint('green', 0.5) : tint('pink', 0.5)}" stroke="${col('ink')}" stroke-width="3"/>` +
+        text(vx, cy - 44, open ? 'valve open' : 'valve closed', { size: 22, color: 'muted' })]);
+      let h = cy + 130 + 100;
+      if (p.mixed) {
+        const c = p.mixed.color || 'green';
+        parts.push(['mix', `<g class="f" opacity=".95">${dotsIn(cx[0], cy, R[0], Math.round((p.mixed.dots ?? 12) * 0.6), c, 7)}${dotsIn(cx[1], cy, R[1], Math.round((p.mixed.dots ?? 12) * 0.4), c, 8)}</g>` +
+          (p.mixed.label ? text((cx[0] + cx[1]) / 2, h + 10, p.mixed.label, { size: 25, weight: 700, color: c }) : '')]);
+        h += 30;
+      }
+      if (p.caption) { parts.push(['caption', text((cx[0] + cx[1]) / 2, h + 36, p.caption, { size: 24, color: 'yellow' })]); h += 50; }
+      return { w: 720, h: h + 10, parts };
+    },
+  },
+
+  gas_over_water: {
+    doc: 'Gas collected over water: a flask producing gas, a tube into an upside-down cylinder in a water trough, and a stacked bar showing that the pressure inside is the gas plus water vapour (it equals the barometric pressure when the levels match). Parts: flask, trough, cylinder, bubbles, bar_gas, bar_water, total, caption.',
+    params: obj({ gas: str, gas_label: str, water_label: str, total_label: str, volume: str, color, caption: str }, ['gas']),
+    example: { gas: 'O₂', gas_label: 'O₂: 725.4 mmHg', water_label: 'water vapour: 23.8 mmHg', total_label: 'barometer: 749.2 mmHg', volume: '395 mL', color: 'blue',
+      caption: 'the cylinder holds gas AND water vapour' },
+    render(p) {
+      const c = p.color || 'blue', parts = [];
+      parts.push(['flask', `<path class="d" d="M60 300 L60 250 L40 330 Q30 380 90 380 L150 380 Q210 380 200 330 L180 250 L180 300" fill="none" stroke="${col('ink')}" stroke-width="4"/>` +
+        `<path class="d" d="M90 250 L90 210 L150 210 L150 250 M120 210 L120 150 L320 150 L320 335 L380 335" fill="none" stroke="${col('ink')}" stroke-width="5"/>`]);
+      parts.push(['trough', `<path class="d" d="M240 260 L240 400 L520 400 L520 260" fill="none" stroke="${col('ink')}" stroke-width="5"/>` +
+        `<rect class="f" x="243" y="300" width="274" height="97" fill="${tint('blue', 0.18)}"/>`]);
+      parts.push(['cylinder', `<path class="d" d="M350 360 L350 80 Q350 66 364 66 L436 66 Q450 66 450 80 L450 360" fill="none" stroke="${col('ink')}" stroke-width="5"/>` +
+        `<rect class="f" x="353" y="300" width="94" height="60" fill="${tint('blue', 0.3)}"/>` + (p.volume ? text(470, 120, p.volume, { size: 24, color: c, anchor: 'start' }) : '')]);
+      let bub = '';
+      for (let i = 0; i < 9; i++) bub += `<circle cx="${r1(380 + (i % 3) * 20)}" cy="${r1(100 + Math.floor(i / 3) * 60 + (i % 2) * 18)}" r="${7 + (i % 3) * 2}" fill="${tint(c, 0.75)}"/>`;
+      bub += `<circle cx="335" cy="285" r="7" fill="${tint(c, 0.75)}"/><circle cx="342" cy="262" r="6" fill="${tint(c, 0.75)}"/>`;
+      parts.push(['bubbles', `<g class="f">${bub}</g>` + text(400, 40, p.gas, { size: 30, weight: 800, color: c })]);
+      // The pressure bar: gas + water vapour = total.
+      const bx = 620, bw = 70, top = 80, bot = 380, split = top + (bot - top) * 0.15;
+      parts.push(['bar_gas', `<rect class="f" x="${bx}" y="${r1(split)}" width="${bw}" height="${r1(bot - split)}" fill="${tint(c, 0.55)}" stroke="${col(c)}" stroke-width="3"/>` +
+        text(bx + bw + 16, (split + bot) / 2 + 8, p.gas_label || p.gas, { size: 24, weight: 700, color: c, anchor: 'start' })]);
+      parts.push(['bar_water', `<rect class="f" x="${bx}" y="${top}" width="${bw}" height="${r1(split - top)}" fill="${tint('grey', 0.55)}" stroke="${col('grey')}" stroke-width="3"/>` +
+        text(bx + bw + 16, (top + split) / 2 + 8, p.water_label || 'water vapour', { size: 24, color: 'grey', anchor: 'start' })]);
+      const lw = Math.max(textWidth(p.gas_label || p.gas, 24, true), textWidth(p.water_label || 'water vapour', 24), textWidth(p.total_label, 24, true));
+      if (p.total_label) parts.push(['total', `<path class="d" d="M${bx - 14} ${top} H${bx - 26} V${bot} H${bx - 14}" fill="none" stroke="${col('yellow')}" stroke-width="4"/>` +
+        text(bx + bw / 2, top - 22, p.total_label, { size: 24, weight: 700, color: 'yellow' })]);
+      if (p.caption) parts.push(['caption', text(360, 450, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: Math.max(bx + bw + 30 + lw, bx + bw / 2 + textWidth(p.total_label, 24, true) / 2 + 10), h: p.caption ? 470 : 420, parts };
+    },
+  },
+
+  manometer: {
+    doc: 'A manometer: a gas bulb joined to a U-tube of mercury (open to the air, or closed), the two mercury levels and the height difference between them. Parts: bulb, tube, mercury, levels (the difference h), labels, caption.',
+    params: obj({ end: { enum: ['open', 'closed'] }, higher: { enum: ['gas side', 'open side'] }, gas: str, h_label: str, gas_label: str, air_label: str, color, caption: str }, ['end', 'higher']),
+    example: { end: 'open', higher: 'open side', gas: 'H₂', h_label: 'h = 95 mm', gas_label: 'P(gas) = P(air) + h', air_label: 'P(air)', color: 'blue', caption: 'mercury is pushed toward the lower pressure' },
+    render(p) {
+      const c = p.color || 'blue', parts = [], lx = 300, rx = 420, base = 420, d = 70;
+      const yGas = p.higher === 'gas side' ? 220 - d / 2 : 220 + d / 2, yOpen = p.higher === 'gas side' ? 220 + d / 2 : 220 - d / 2;
+      parts.push(['bulb', `<circle class="d" cx="140" cy="150" r="90" fill="${tint(c, 0.1)}" stroke="${col('ink')}" stroke-width="4"/>` +
+        `<path class="d" d="M228 150 H${lx}" stroke="${col('ink')}" stroke-width="10" fill="none"/>` + (p.gas ? text(140, 160, p.gas, { size: 32, weight: 800, color: c }) : '')]);
+      parts.push(['tube', `<path class="d" d="M${lx - 16} 140 V${base} Q${lx - 16} ${base + 40} ${(lx + rx) / 2} ${base + 40} Q${rx + 16} ${base + 40} ${rx + 16} ${base} V${p.end === 'closed' ? 60 : 40}` +
+        `${p.end === 'closed' ? ` H${rx - 16} V${base} ` : ''} M${lx + 16} 160 V${base} Q${lx + 16} ${base + 8} ${(lx + rx) / 2} ${base + 8} Q${rx - 16} ${base + 8} ${rx - 16} ${base} V40" fill="none" stroke="${col('ink')}" stroke-width="4"/>`]);
+      parts.push(['mercury', `<path class="f" d="M${lx - 14} ${yGas} V${base} Q${lx - 14} ${base + 38} ${(lx + rx) / 2} ${base + 38} Q${rx + 14} ${base + 38} ${rx + 14} ${base} V${yOpen} H${rx - 14} V${base} Q${rx - 14} ${base + 10} ${(lx + rx) / 2} ${base + 10} Q${lx + 14} ${base + 10} ${lx + 14} ${base} V${yGas} Z" fill="${tint('grey', 0.85)}"/>` +
+        text((lx + rx) / 2, base + 76, 'mercury', { size: 22, color: 'grey' })]);
+      const top = Math.min(yGas, yOpen), bot = Math.max(yGas, yOpen), ax = rx + 70;
+      parts.push(['levels', `<path class="d" d="M${lx - 30} ${yGas} H${ax + 10} M${rx + 24} ${yOpen} H${ax + 10}" stroke="${col('yellow')}" stroke-width="2" stroke-dasharray="6 6" fill="none"/>` +
+        arrow(ax, bot, ax, top + 2, 'yellow', 4, 12) + arrow(ax, top, ax, bot - 2, 'yellow', 4, 12) +
+        (p.h_label ? text(ax + 16, (top + bot) / 2 + 8, p.h_label, { size: 25, weight: 700, color: 'yellow', anchor: 'start' }) : '')]);
+      const labels = (p.gas_label ? text(140, 280, p.gas_label, { size: 24, weight: 700, color: c }) : '') +
+        (p.end === 'open' && p.air_label ? text(rx, 26, p.air_label, { size: 24, color: 'muted' }) + arrow(rx, 34, rx, 70, 'muted', 3, 10) : '') +
+        (p.end === 'closed' ? text(rx, 40, 'vacuum', { size: 22, color: 'muted' }) : '');
+      if (labels) parts.push(['labels', labels]);
+      if (p.caption) parts.push(['caption', text(300, base + 120, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: Math.max(ax + 30 + textWidth(p.h_label, 25, true), textWidth(p.caption, 24) + 20), h: base + (p.caption ? 140 : 90), parts };
+    },
+  },
+
+  mole_map: {
+    doc: 'A road map for a stoichiometry chain: boxes for the quantities (mass of A, moles of A, moles of B, volume...) joined by arrows labelled with the conversion (÷ molar mass, × mole ratio, ÷ concentration). Parts: box0, box1... and step1, step2... (the arrow into each box), caption.',
+    params: obj({ boxes: { type: 'array', minItems: 2, maxItems: 5, items: obj({ label: str, value: str, color }, ['label']) },
+      steps: { type: 'array', minItems: 1, maxItems: 4, items: str }, caption: str }, ['boxes', 'steps']),
+    example: { boxes: [{ label: 'mass CaCO₃', value: '2.5 g', color: 'blue' }, { label: 'mol CaCO₃', value: '0.025 mol', color: 'blue' }, { label: 'mol K₂CO₃', value: '0.025 mol', color: 'orange' }, { label: 'M of K₂CO₃', value: '0.25 M', color: 'green' }],
+      steps: ['÷ 100.09 g/mol', '× 1 (1 : 1)', '÷ 0.100 L'], caption: 'every arrow is one unit conversion' },
+    check: (p) => (p.steps.length !== p.boxes.length - 1 ? [{ message: `${p.boxes.length} boxes need ${p.boxes.length - 1} steps (one per arrow)` }] : []),
+    render(p) {
+      const bw = Math.max(200, ...p.boxes.map((b) => Math.max(textWidth(b.label, 24, true), textWidth(b.value, 30, true)) + 40));
+      const gap = Math.max(150, ...p.steps.map((s) => textWidth(s, 24, true) + 30)), bh = 120, y = 60;
+      const parts = [];
+      p.boxes.forEach((b, i) => {
+        const x = 10 + i * (bw + gap), c = b.color || 'blue';
+        if (i) {
+          const ax = x - gap + 10;
+          parts.push([`step${i}`, arrow(ax, y + bh / 2, x - 10, y + bh / 2, 'yellow', 5) + text(ax + (gap - 20) / 2, y + bh / 2 - 18, p.steps[i - 1] || '', { size: 24, weight: 700, color: 'yellow' })]);
+        }
+        parts.push([`box${i}`, `<rect class="d" x="${x}" y="${y}" width="${r1(bw)}" height="${bh}" rx="14" fill="${tint(c, 0.12)}" stroke="${col(c)}" stroke-width="4"/>` +
+          text(x + bw / 2, y + 44, b.label, { size: 24, color: c }) + (b.value ? text(x + bw / 2, y + 90, b.value, { size: 30, weight: 800 }) : '')]);
+      });
+      const W = 20 + p.boxes.length * bw + (p.boxes.length - 1) * gap;
+      if (p.caption) parts.push(['caption', text(W / 2, y + bh + 56, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: W, h: y + bh + (p.caption ? 74 : 20), parts };
+    },
+  },
+
+  reaction_profile: {
+    doc: 'Reaction energy profile: energy against reaction progress, from the reactants over the activation hump to the products, with the activation energy and ΔH marked (and an optional lower hump for a catalyst). Heights are relative numbers (reactants 0). Parts: axes, curve, reactants, products, ea, dh, catalyst, caption.',
+    params: obj({ reactants: str, products: str, dh: num, ea: { type: 'number', exclusiveMinimum: 0 }, ea_label: str, dh_label: str,
+      catalyst_ea: { type: 'number', exclusiveMinimum: 0 }, color, caption: str }, ['dh', 'ea']),
+    example: { reactants: 'A + B', products: 'C', dh: -40, ea: 60, ea_label: 'Eₐ', dh_label: 'ΔH < 0 (exothermic)', catalyst_ea: 30, color: 'orange', caption: 'a catalyst lowers the hump, not ΔH' },
+    render(p) {
+      const c = p.color || 'orange', X0 = 90, X1 = 700, Ytop = 60, Ybot = 420;
+      const hi = Math.max(p.ea, p.dh, 0), lo = Math.min(0, p.dh), span = Math.max(1e-9, hi - lo);
+      const Y = (e) => Ybot - 40 - ((e - lo) / span) * (Ybot - Ytop - 80);
+      // A smooth step from the reactants' level to the products', plus a hump whose top is Ea above the reactants.
+      const step = (t) => { const u = Math.max(0, Math.min(1, (t - 0.3) / 0.4)); return u * u * (3 - 2 * u); };
+      const curve = (ea) => { let d = ''; for (let i = 0; i <= 60; i++) { const t = i / 60, base = p.dh * step(t);
+        const hump = Math.exp(-(((t - 0.5) / 0.12) ** 2)) * (ea - p.dh / 2); d += `${i ? 'L' : 'M'}${r1(X0 + 20 + t * (X1 - X0 - 40))} ${r1(Y(base + hump))} `; } return d; };
+      const parts = [['axes', `<path class="d" d="M${X0} ${Ytop} V${Ybot} H${X1}" fill="none" stroke="${col('ink')}" stroke-width="4"/>` +
+        text(X0 - 14, Ytop + 10, 'energy', { size: 22, color: 'muted', anchor: 'end' }) + text(X1, Ybot + 34, 'reaction progress →', { size: 22, color: 'muted', anchor: 'end' })]];
+      parts.push(['curve', `<path class="d" d="${curve(p.ea)}" fill="none" stroke="${col(c)}" stroke-width="5"/>`]);
+      parts.push(['reactants', `<line class="d" x1="${X0 + 20}" y1="${r1(Y(0))}" x2="${X0 + 150}" y2="${r1(Y(0))}" stroke="${col('ink')}" stroke-width="3"/>` + (p.reactants ? text(X0 + 85, Y(0) - 14, p.reactants, { size: 24, weight: 700 }) : '')]);
+      parts.push(['products', `<line class="d" x1="${X1 - 150}" y1="${r1(Y(p.dh))}" x2="${X1 - 20}" y2="${r1(Y(p.dh))}" stroke="${col('ink')}" stroke-width="3"/>` + (p.products ? text(X1 - 85, Y(p.dh) + (p.dh < 0 ? 34 : -14), p.products, { size: 24, weight: 700 }) : '')]);
+      const xm = (X0 + X1) / 2, peakY = Y(p.ea);
+      parts.push(['ea', arrow(xm - 70, Y(0), xm - 70, peakY + 4, 'yellow', 4, 12) + `<line x1="${xm - 110}" y1="${r1(Y(0))}" x2="${xm - 30}" y2="${r1(Y(0))}" stroke="${col('yellow')}" stroke-width="2" stroke-dasharray="6 6"/>` +
+        text(xm - 86, (Y(0) + peakY) / 2 + 8, p.ea_label || 'Eₐ', { size: 26, weight: 700, color: 'yellow', anchor: 'end' })]);
+      parts.push(['dh', `<line x1="${X0 + 150}" y1="${r1(Y(0))}" x2="${X1 - 60}" y2="${r1(Y(0))}" stroke="${col('muted')}" stroke-width="2" stroke-dasharray="6 6"/>` +
+        arrow(X1 - 60, Y(0), X1 - 60, Y(p.dh) + (p.dh < 0 ? -4 : 4), 'pink', 4, 12) + text(X1 - 44, (Y(0) + Y(p.dh)) / 2 + 8, p.dh_label || 'ΔH', { size: 24, weight: 700, color: 'pink', anchor: 'start' })]);
+      if (p.catalyst_ea) parts.push(['catalyst', `<path class="d" d="${curve(p.catalyst_ea)}" fill="none" stroke="${col('green')}" stroke-width="4" stroke-dasharray="12 8"/>` +
+        text(xm + 70, Y(p.catalyst_ea) + 10, 'with catalyst', { size: 22, color: 'green', anchor: 'start' })]);
+      if (p.caption) parts.push(['caption', text((X0 + X1) / 2, Ybot + 76, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: X1 + Math.max(40, textWidth(p.dh_label || 'ΔH', 24, true) - 20), h: Ybot + (p.caption ? 96 : 50), parts };
+    },
+  },
+
+  titration_curve: {
+    doc: 'Titration curve: pH against volume of titrant for a strong or weak acid titrated with a strong base (or a base with a strong acid), computed from the concentrations, with the equivalence point and (weak) the half-equivalence point (pH = pKa) marked. Parts: axes, curve, equivalence, half, buffer, caption.',
+    params: obj({ kind: { enum: ['strong acid', 'weak acid', 'strong base', 'weak base'] }, analyte_conc: { type: 'number', exclusiveMinimum: 0 }, analyte_ml: { type: 'number', exclusiveMinimum: 0 },
+      titrant_conc: { type: 'number', exclusiveMinimum: 0 }, pka: num, eq_label: str, half_label: str, color, caption: str },
+    ['kind', 'analyte_conc', 'analyte_ml', 'titrant_conc']),
+    example: { kind: 'weak acid', analyte_conc: 0.1, analyte_ml: 25, titrant_conc: 0.1, pka: 4.76, eq_label: 'equivalence', half_label: 'pH = pKa', color: 'purple', caption: 'the buffer region is flat' },
+    check: (p) => (/weak/.test(p.kind) && p.pka === undefined ? [{ message: 'a weak acid or base needs pka' }] : []),
+    // The numbers it is drawn from are shown (as the curve and its axis), so they must trace like any label.
+    shownNumbers: (p) => [p.analyte_conc, p.analyte_ml, p.titrant_conc, p.pka].filter((x) => x !== undefined),
+    render(p) {
+      const c = p.color || 'purple', X0 = 90, X1 = 680, Ytop = 40, Ybot = 400, Kw = 1e-14;
+      const acid = /acid/.test(p.kind), weak = /weak/.test(p.kind), Ka = weak ? 10 ** -p.pka : null;
+      const n0 = p.analyte_conc * p.analyte_ml / 1000, veq = (n0 / p.titrant_conc) * 1000, vmax = veq * 2;
+      // pH from a charge balance, solved by bisection on [H+] (exact for both strong and weak cases).
+      const pH = (v) => {
+        const V = (p.analyte_ml + v) / 1000, A = n0 / V, T = p.titrant_conc * (v / 1000) / V;
+        let lo = -1, hi = 15;
+        for (let i = 0; i < 80; i++) {
+          const m = (lo + hi) / 2, H = 10 ** -m, OH = Kw / H;
+          // acid: H + T(base cation) = OH + A-(dissociated)   base: H + BH+(protonated) = OH + T(acid anion)
+          const f = acid ? H + T - OH - (weak ? A * Ka / (Ka + H) : A) : H + (weak ? A * (H / (H + Kw / Ka)) : A) - OH - T;
+          if ((acid ? f > 0 : f > 0)) lo = m; else hi = m;
+        }
+        return (lo + hi) / 2;
+      };
+      const X = (v) => X0 + (v / vmax) * (X1 - X0), Y = (ph) => Ybot - (ph / 14) * (Ybot - Ytop);
+      let d = '';
+      for (let i = 0; i <= 120; i++) { const v = (i / 120) * vmax; d += `${i ? 'L' : 'M'}${r1(X(v))} ${r1(Y(Math.max(0, Math.min(14, pH(v)))))} `; }
+      let ticks = '';
+      for (let ph = 0; ph <= 14; ph += 2) ticks += `<line x1="${X0 - 8}" y1="${r1(Y(ph))}" x2="${X0}" y2="${r1(Y(ph))}" stroke="${col('muted')}" stroke-width="2"/>` + text(X0 - 14, Y(ph) + 7, `${ph}`, { size: 20, color: 'muted', anchor: 'end' });
+      for (const v of [0, veq / 2, veq, veq * 1.5, vmax]) ticks += text(X(v), Ybot + 28, `${+v.toPrecision(3)}`, { size: 20, color: 'muted' });
+      const parts = [['axes', `<path class="d" d="M${X0} ${Ytop} V${Ybot} H${X1}" fill="none" stroke="${col('ink')}" stroke-width="4"/>${ticks}` +
+        text(X0 - 14, Ytop - 14, 'pH', { size: 22, color: 'muted', anchor: 'end' }) + text(X1, Ybot + 60, `volume of titrant (mL)`, { size: 22, color: 'muted', anchor: 'end' })]];
+      parts.push(['curve', `<path class="d" d="${d}" fill="none" stroke="${col(c)}" stroke-width="5"/>`]);
+      const pe = pH(veq);
+      parts.push(['equivalence', `<circle class="f" cx="${r1(X(veq))}" cy="${r1(Y(pe))}" r="10" fill="${col('yellow')}"/>` +
+        `<line class="d" x1="${r1(X(veq))}" y1="${r1(Y(pe))}" x2="${r1(X(veq))}" y2="${Ybot}" stroke="${col('yellow')}" stroke-width="2" stroke-dasharray="6 6"/>` +
+        text(X(veq) + 16, Y(pe) + 8, p.eq_label || 'equivalence', { size: 24, weight: 700, color: 'yellow', anchor: 'start' })]);
+      if (weak) {
+        const ph = pH(veq / 2);
+        parts.push(['half', `<circle class="f" cx="${r1(X(veq / 2))}" cy="${r1(Y(ph))}" r="9" fill="${col('green')}"/>` +
+          text(X(veq / 2), Y(ph) + (acid ? -22 : 36), p.half_label || 'pH = pKa', { size: 24, weight: 700, color: 'green' })]);
+        parts.push(['buffer', `<rect class="f" x="${r1(X(veq * 0.1))}" y="${Ytop}" width="${r1(X(veq * 0.9) - X(veq * 0.1))}" height="${Ybot - Ytop}" fill="${tint('green', 0.07)}"/>` +
+          text(X(veq / 2), Ytop + 28, 'buffer region', { size: 20, color: 'green' })]);
+      }
+      if (p.caption) parts.push(['caption', text((X0 + X1) / 2, Ybot + 100, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: X1 + 40, h: Ybot + (p.caption ? 120 : 76), parts };
+    },
+  },
+
 };
 
 // A small, safe expression evaluator (no eval): numbers, variables, + - * / ^, parentheses, pi, e and common

@@ -157,6 +157,10 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.equal(tl.scenes.length, boards.length);
   for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
   assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);
+  const { boardStarts } = await import('../build.mjs');
+  assert.deepEqual(boardStarts(tl), []); // every board opens on its own first words, after joining
+  const shifted = structuredClone(tl); shifted.subs.forEach((x) => { x.t0 += 1.5; x.t1 += 1.5; }); // a drift
+  assert.ok(boardStarts(shifted).some((x) => /still being said/.test(x)));
   assert.ok(r.summary.timeline['first board playable'] <= r.summary.timeline['lesson written']);
   assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
   // Lines arrive in pieces: only complete lines come out.
