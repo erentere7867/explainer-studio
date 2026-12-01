@@ -72,7 +72,6 @@ export function lessonView(root, jobId, part) {
     host: screen,
     getFrame: () => screen.querySelector('iframe'),
     onTap: () => P?.toggle(),
-    onPenStart: () => { if (!main.classList.contains('writing')) setWriting(true, false); },
     // A loop the student wrote stays as ink and offers to ask; a loop from "Circle to ask" asks at once.
     onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
     onInk: (id, strokes) => {
@@ -96,6 +95,7 @@ export function lessonView(root, jobId, part) {
     writeBtn.classList.toggle('on', on);
     writeBtn.setAttribute('aria-pressed', String(on));
   }
+  board.layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen' && !main.classList.contains('writing')) setWriting(true, false); });
   const tutor = createTutorPanel({
     jobId, part, board,
     info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur),

@@ -160,7 +160,7 @@ function arrowMark(a, b) {
  * tap that is not writing; onLoop(items, poly, kept): a loop around something (kept: it is ink the student wrote);
  * onInk(board, strokes): a board's ink changed (save it); pictureUrl(board): the finished board's picture, if any.
  */
-export function createBoard({ host, getFrame, onTap, onPenStart, onLoop, onInk, pictureUrl }) {
+export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
   const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
   layer.append(inkG, marksG, liveG);
@@ -207,7 +207,6 @@ export function createBoard({ host, getFrame, onTap, onPenStart, onLoop, onInk, 
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
-    if (pen) onPenStart?.();
     if (kind === 'eraser') { remember(); erase(cur.pts[0]); return; } // one undo step for the whole drag
     liveG.replaceChildren(cur.el);
   });
@@ -257,7 +256,6 @@ export function createBoard({ host, getFrame, onTap, onPenStart, onLoop, onInk, 
     liveG.replaceChildren();
   }
   layer.addEventListener('pointercancel', cancel);
-  layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
   function erase(p) {
     const gone = touching(strokes(), p);
@@ -365,7 +363,7 @@ export function createBoard({ host, getFrame, onTap, onPenStart, onLoop, onInk, 
   return {
     layer,
     /** The board on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id !== boardId) { boardId = id; cur = down = null; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
+    setBoard(id) { if (id !== boardId) { boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
     /** Tool state, for the tool bar: { tool, color, writing, armed }. */

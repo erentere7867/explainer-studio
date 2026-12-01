@@ -238,15 +238,14 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .lesson-view { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--tutor-w);
   transition: grid-template-columns var(--slow) var(--ease); }
 .lesson-view.no-tutor { grid-template-columns: minmax(0, 1fr) 0; }
-.lesson-main { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto;
+.lesson-main { min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
   padding: var(--s4) var(--s4) calc(var(--s3) + var(--safe-b)) calc(var(--s4) + var(--safe-l)); gap: var(--s3); }
 .no-tutor .lesson-main { padding-right: calc(var(--s4) + var(--safe-r)); }
 
 .stage { position: relative; min-height: 0; display: grid; place-items: center; }
-.screen { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--r-lg); background: var(--board); box-shadow: var(--shadow-2);
-  touch-action: manipulation; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
-  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-.screen iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; pointer-events: none; }
+.screen { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--board); box-shadow: var(--shadow-2);
+  touch-action: manipulation; overscroll-behavior: none; }
+.screen iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; }
 .screen:fullscreen { border-radius: 0; }
 .screen .veil { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .building { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s6); color: #e9edf5;
@@ -465,7 +464,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .coming[hidden] { display: none; }
 
 /* ── the layer over the board: circle to ask, the tutor's marks (board coordinates, 1920×1080) ─────────────── */
-.board-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; touch-action: none; }
+.board-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; touch-action: none; -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; }
 .board-layer.writing { cursor: crosshair; }
 .board-layer.armed { cursor: crosshair; box-shadow: inset 0 0 0 3px var(--tutor); }
 .board-layer .lasso { fill: rgba(224, 140, 255, .08); stroke: #e08cff; stroke-width: 4; stroke-dasharray: 14 10; transition: opacity 2s; }
