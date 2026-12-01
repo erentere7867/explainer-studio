@@ -30,6 +30,8 @@ node engine/cli.mjs voices                                 # the 30 prebuilt voi
 node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to compare, in out/voices/
 node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
 node engine/cli.mjs validate lessons/<lesson>             # check JSON lesson plans (qNN.json), no API calls
+node engine/cli.mjs live lessons/<lesson> --only q01 --check   # a lesson that plays while it is written (live.html)
+node engine/plan/gallery.mjs                              # every component's example in out/gallery.jpg
 npm test                                                  # lesson-plan harness self-test
 ```
 
@@ -41,13 +43,44 @@ in, validated by the harness and compiled to the same scenes. See [docs/lesson-p
 An iPad-first study app (works on a phone and a desktop too). Sign in with a password; the home screen keeps your
 uploads and lessons and lets you continue where you left off. Add a photo, scan, PDF or text of a question, pick a
 question and an explanation (teach, explain, quick), and the lesson plays large in the centre, with its boards as
-chapters underneath and the tutor panel on the right (a bottom sheet in portrait). Voice, tone, speed, silences,
-subtitles and the light/dark theme are in Settings. On an iPad, Safari → Share → Add to Home Screen installs it as a
-full-screen app (manifest, icons and safe areas are set). Client: `app/public/` (plain ES modules, no framework):
-`js/main.js` routes, `js/home.js` library and questions, `js/lesson.js` the lesson view, `js/sheets.js` sheets and the
-library drawer, `css/app.css` the design tokens and layout. The model (`APP_LLM`, default
-`gemini:gemini-4-hydrogen`) reads the upload, solves the question with code and writes the lesson; every check of the
-pipeline applies.
+chapters underneath and the tutor on the right (a bottom sheet in portrait). On an iPad, Safari → Share → Add to Home
+Screen installs it as a full-screen app.
+
+- **Lessons play while they are written** (`engine/ai/live.mjs`). The question board is written by a fast call while
+  the question is solved with code; then the lesson writer streams JSON Lines (a header, one board per line); each
+  board is checked on its own (`validateBoard`), repaired on its own if needed, narrated with one TTS request, aligned
+  by a Whisper process that stays loaded, and appended to the playing page (`window.addSegment`). At the end the
+  lesson-wide checks run (`validateLesson`) and the boards are joined into the usual page for the board check,
+  thumbnails and MP4.
+- **The tutor** (`engine/ai/tutor.mjs`, `js/tutor.js`) keeps one conversation per question. Each turn is laid out for
+  the API's cache: fixed instructions, the question record (question, verified answer, analysis, facts, the lesson's
+  narration), the recent turns, then the screen as text (the visible ids, kinds, positions and contents, the sentence
+  being said, the student's ink as shapes) and a small picture only for "check my work" and "circle to ask". Replies
+  stream with mark tags (`<circle target=…/>`, `<arrow>`, `<tick>`, `<cross>`, `<note>`…) that the app draws on the
+  board as the words arrive (`js/board.js`). A number in a reply must be a fact, on the screen or in the question, or
+  a `<calc expr=…/>` the server computes; others are marked as not verified, and a note with one is not drawn.
+  Replies are rendered as safe Markdown + KaTeX built element by element (no model HTML).
+- **Writing on the board** (`js/board.js`): the Pencil always writes (Pointer Events, perfect-freehand, pressure);
+  a finger or the mouse when writing is on; highlighter, eraser, undo; strokes are saved per board. A loop around
+  something asks about it; "Check my work" sends the strokes and a crop of the board. The study sheet (`js/sheet.js`)
+  prints each board with your ink and the tutor's explanations.
+- **Changes and quizzes**: "Another way" and "Slower" add boards to the lesson (`engine/ai/change.mjs`, same checks,
+  narrated, inserted by `player.change`; the original is kept, see Versions). "Quiz me" (`engine/ai/quiz.mjs`) writes
+  questions with programs whose computed answers mark the student's replies.
+
+Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js/home.js` library and questions,
+`js/lesson.js` the lesson view, `js/board.js` ink and marks, `js/tutor.js` the tutor, `js/quiz.js`, `js/sheet.js`,
+`js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens and layout.
+
+Models (environment): `APP_SOLVER` (default `gemini:gemini-4-hydrogen`), `APP_PLANNER` (`gemini:gemini-4-hydrogen#low`),
+`APP_TUTOR` (`gemini:gemini-4-hydrogen#low`, also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`
+(`gemini:gemini-3.8-flash#low`). For development without credits: `replay:<dir>` / `agent:<dir>` for any of them
+(`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
+`APP_DATA=<dir>` (another data folder), `APP_STREAM=0` (the whole lesson first, as before).
+
+Measured on Gemini 4 Hydrogen: a quick lesson was written in 7.3 s at low thinking (7.6k input, 1.1k output, 0.4k
+thinking tokens); the question board takes 4.6 s with Flash at low thinking; a tutor turn is about 4.2k input tokens
+(2.2k cached from the second turn), 160 output and 400–530 thinking tokens, first text after about 3.8 s.
 
 ```bash
 APP_PASSWORD='...' GEMINI_API_KEY='...' node app/server.mjs        # here, on the first free port from 8787
@@ -64,5 +97,6 @@ APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh         # on a Debian
 | `engine/build.mjs` | Lays out the timeline: cuts the narration between beats, inserts board changes and pauses, writes the page, audio and subtitles. |
 | `engine/runtime.js` | Runs in the page: `seek(t)` sets the board exactly as it is at time t, so frames are reproducible. |
 | `engine/render.mjs` | Headless Chromium captures only frames that change; ffmpeg holds still frames and adds the audio. |
-| `engine/plan/` | JSON lesson plans: schema and teaching styles, component library (parameterised drawings), validator with fix messages, compiler to scenes. |
+| `engine/plan/` | JSON lesson plans: schema and teaching styles, component library (parameterised drawings), validator with fix messages (per board and per lesson), compiler to scenes. |
+| `engine/ai/` | The model stages: reading uploads, solving with code, writing lessons (whole or streamed), the tutor, changes and quizzes; one provider layer for every model. |
 | `lessons/` | One folder per lesson; `lesson.mjs` sets the title and voice, `qNN.mjs` or `qNN.json` are the parts. |
