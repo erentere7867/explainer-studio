@@ -41,7 +41,10 @@ mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
 
 // ── sessions ───────────────────────────────────────────────────────────────────────────────────────────────────
-const sessions = new Set();
+// Sign-ins are kept on disk, so an installed app stays signed in across server restarts.
+const SESSIONS = join(DATA, 'sessions.json');
+const sessions = new Set(existsSync(SESSIONS) ? JSON.parse(readFileSync(SESSIONS, 'utf8')) : []);
+const saveSessions = () => writeFileSync(SESSIONS, JSON.stringify([...sessions].slice(-200)), { mode: 0o600 });
 const sha = (s) => createHash('sha256').update(String(s)).digest();
 const passwordOk = (p) => timingSafeEqual(sha(p), sha(PASSWORD));
 const cookie = (req, name) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find(([k]) => k === name)?.[1];
@@ -63,6 +66,16 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
     if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) l.mp4 = { status: 'failed' };
   }
   jobs.set(id, job);
+}
+/** The boards of a built lesson page: id, start time and title (for thumbnails and chapters). */
+function boardsOf(page) {
+  if (!existsSync(page)) return null;
+  const html = readFileSync(page, 'utf8');
+  const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(html);
+  if (!tl) return null;
+  const titles = Object.fromEntries([...html.matchAll(/<section class="scene[^"]*" id="(s\d+)"><div class="scene-title">(.*?)<\/div>/g)]
+    .map(([, id, t]) => [id, t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")]));
+  return JSON.parse(tl[1]).scenes.map((s) => ({ id: s.id, t: s.t0, title: titles[s.id] || '' }));
 }
 const save = (job) => writeFileSync(join(DATA, 'jobs', job.id, 'job.json'), JSON.stringify(job, null, 1));
 const publicJob = (j) => ({ ...j, lessons: Object.fromEntries(Object.entries(j.lessons || {}).map(([k, l]) => [k, { ...l, log: l.log.slice(-40) }])) });
@@ -191,7 +204,7 @@ function startLesson(job, qid, settings) {
     if (!existsSync(page) || statSync(page).mtimeMs < lesson.started) return fail(lesson, code);
     const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
-      seconds: tl ? JSON.parse(tl[1]).dur : null, took: Math.round((Date.now() - lesson.started) / 1000) });
+      seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [], took: Math.round((Date.now() - lesson.started) / 1000) });
     // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
     const summary = join(ROOT, 'out', lessonName, part, 'ai', 'summary.json');
     if (existsSync(summary)) {
@@ -234,9 +247,18 @@ const send = (res, code, body, type = 'application/json') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
-const STATIC = { '/app.js': 'text/javascript', '/style.css': 'text/css' };
-const FONTS = { '/fonts/inter-400.woff2': '@fontsource/inter/files/inter-latin-400-normal.woff2',
-  '/fonts/inter-600.woff2': '@fontsource/inter/files/inter-latin-600-normal.woff2', '/fonts/inter-800.woff2': '@fontsource/inter/files/inter-latin-800-normal.woff2' };
+// The app's own files (app/public). Styles, icons, fonts and the manifest are public (a Home Screen install fetches
+// them before signing in); the scripts and the page need a sign-in.
+const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2', '.jpg': 'image/jpeg' };
+const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
+const APP_FILE = /^\/(js\/[\w.-]+\.js|vendor\/[\w.-]+\.(?:js|css))$/;
+const FONT = /^\/fonts\/inter-([1-9]00)\.woff2$/;
+function sendFile(res, file, maxAge = 300) {
+  if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
+  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': `max-age=${maxAge}`, 'X-Content-Type-Options': 'nosniff' });
+  createReadStream(file).pipe(res);
+}
 
 async function formData(req) {
   return new Request('http://local/', { method: 'POST', headers: req.headers, body: Readable.toWeb(req), duplex: 'half' }).formData();
@@ -246,11 +268,9 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
     const p = url.pathname;
-    if (p === '/style.css' || FONTS[p]) {
-      const file = FONTS[p] ? join(ROOT, 'node_modules', FONTS[p]) : join(ROOT, 'app', 'public', 'style.css');
-      res.writeHead(200, { 'Content-Type': FONTS[p] ? 'font/woff2' : 'text/css', 'Cache-Control': 'max-age=3600' });
-      return createReadStream(file).pipe(res);
-    }
+    const pub = PUBLIC_FILE.exec(p), font = FONT.exec(p);
+    if (pub) return sendFile(res, join(ROOT, 'app', 'public', pub[1]));
+    if (font) return sendFile(res, join(ROOT, 'node_modules', '@fontsource/inter/files', `inter-latin-${font[1]}-normal.woff2`), 86400);
     if (p === '/login' && req.method === 'POST') {
       const form = await formData(req);
       // One attempt per second at most: enough for a person, slow for guessing.
@@ -259,11 +279,13 @@ const server = createServer(async (req, res) => {
       if (!passwordOk(form.get('password') || '')) { lastFail = Date.now(); res.writeHead(303, { Location: '/?wrong=1' }); return res.end(); }
       const sid = randomBytes(24).toString('hex');
       sessions.add(sid);
-      res.writeHead(303, { Location: '/', 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` });
+      saveSessions();
+      res.writeHead(303, { Location: '/', 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=15552000` });
       return res.end();
     }
     if (p === '/logout' && req.method === 'POST') {
       sessions.delete(cookie(req, 'sid'));
+      saveSessions();
       res.writeHead(303, { Location: '/', 'Set-Cookie': 'sid=; Path=/; Max-Age=0' });
       return res.end();
     }
@@ -272,9 +294,15 @@ const server = createServer(async (req, res) => {
       return send(res, 401, { error: 'sign in first' });
     }
     if (p === '/') return send(res, 200, readFileSync(join(ROOT, 'app', 'public', 'index.html')), 'text/html; charset=utf-8');
-    if (STATIC[p]) return send(res, 200, readFileSync(join(ROOT, 'app', 'public', p.slice(1))), STATIC[p]);
+    const app = APP_FILE.exec(p);
+    if (app) return sendFile(res, join(ROOT, 'app', 'public', app[1]), 0);
     if (p === '/api/settings') return send(res, 200, { settings: USER_SETTINGS, styles: STYLES, model: LLM });
     if (p === '/api/jobs' && req.method === 'GET') {
+      for (const j of jobs.values()) {
+        for (const [part, l] of Object.entries(j.lessons || {})) {
+          if (l.status === 'done' && l.page && !l.boards) { l.boards = boardsOf(join(partDir(j.id, part), 'index.html')) || []; save(j); }
+        }
+      }
       const list = [...jobs.values()].sort((a, b) => b.created - a.created).map((j) => {
         const pj = publicJob(j);
         for (const [part, l] of Object.entries(pj.lessons)) if (l.status === 'queued') l.position = position(j, part);
@@ -321,10 +349,41 @@ const server = createServer(async (req, res) => {
       if (!lesson.mp4 || lesson.mp4.status === 'failed') startVideo(job, v[2]);
       return send(res, 200, { ok: true });
     }
-    // The lesson page itself and its narration (out/job-<id>/<part>/).
+    // Where the student is in a lesson, so it resumes there (sent every few seconds while playing, and on leaving).
+    const rs = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/resume$/.exec(p);
+    if (rs && req.method === 'POST') {
+      const job = jobs.get(rs[1]), lesson = job?.lessons?.[rs[2]];
+      if (!lesson) return send(res, 404, { error: 'no such lesson' });
+      const body = JSON.parse(await new Response(Readable.toWeb(req)).text() || '{}');
+      const t = Number(body.t);
+      if (!Number.isFinite(t) || t < 0) return send(res, 400, { error: 'bad time' });
+      lesson.resume = { t: Math.round(t * 10) / 10, at: Date.now(), done: !!body.done };
+      job.opened = Date.now();
+      save(job);
+      return send(res, 200, { ok: true });
+    }
+    // A small picture of the upload for the library: the photo itself, or the first page of a PDF.
+    const cv = /^\/api\/jobs\/([a-f0-9]{12})\/cover\.jpg$/.exec(p);
+    if (cv) {
+      const job = jobs.get(cv[1]);
+      if (!job?.file) return send(res, 404, { error: 'no file' });
+      const dir = join(DATA, 'jobs', job.id), cover = join(dir, 'cover.jpg');
+      if (!existsSync(cover)) await makeCover(join(dir, job.file), cover);
+      return existsSync(cover) ? sendFile(res, cover, 86400) : send(res, 404, { error: 'no cover' });
+    }
+    // A board thumbnail (from the board check's pictures, scaled down once).
+    const th = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/thumb\/(s\d+)\.jpg$/.exec(p);
+    if (th) {
+      const dir = partDir(th[1], th[2]);
+      const full = join(dir, 'check', `${th[3]}.jpg`), small = join(dir, 'check', `thumb-${th[3]}.jpg`);
+      if (!existsSync(full)) return send(res, 404, { error: 'not found' });
+      if (!existsSync(small)) await run('ffmpeg', ['-v', 'error', '-y', '-i', full, '-vf', 'scale=480:-2', '-q:v', '5', small]);
+      return sendFile(res, existsSync(small) ? small : full, 86400);
+    }
+    // The lesson page itself and its narration (out/job-<id>-<part>/<part>/).
     const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a|audio\.wav)?$/.exec(p);
     if (l) {
-      const file = join(ROOT, 'out', lessonFolder(l[1], l[2]), l[2], l[3] || 'index.html');
+      const file = join(partDir(l[1], l[2]), l[3] || 'index.html');
       if (!existsSync(file)) return send(res, 404, { error: 'not found' });
       if (!l[3] || l[3] === 'index.html') return send(res, 200, readFileSync(file), 'text/html; charset=utf-8');
       return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
@@ -340,7 +399,7 @@ const server = createServer(async (req, res) => {
     }
     const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
     if (f) {
-      const file = join(ROOT, 'out', lessonFolder(f[1], f[2]), f[2], f[3]);
+      const file = join(partDir(f[1], f[2]), f[3]);
       if (!existsSync(file)) return send(res, 404, { error: 'not found' });
       return streamFile(req, res, file, f[3].endsWith('.mp4') ? 'video/mp4' : 'text/plain; charset=utf-8');
     }
@@ -350,6 +409,21 @@ const server = createServer(async (req, res) => {
     send(res, 500, { error: e.message });
   }
 });
+
+/** A lesson's output folder: out/job-<id>-<part>/<part>/ (lessons made before that layout: out/job-<id>/<part>/). */
+function partDir(jobId, part) {
+  const dir = join(ROOT, 'out', lessonFolder(jobId, part), part);
+  const old = join(ROOT, 'out', `job-${jobId}`, part);
+  return existsSync(dir) || !existsSync(old) ? dir : old;
+}
+const run = (cmd, args) => new Promise((done) => spawn(cmd, args, { stdio: 'ignore' }).on('close', done).on('error', () => done(-1)));
+async function makeCover(src, out) {
+  if (src.endsWith('.pdf')) {
+    await run('pdftoppm', ['-f', '1', '-l', '1', '-jpeg', '-scale-to', '480', '-singlefile', src, out.replace(/\.jpg$/, '')]);
+  } else if (/\.(jpe?g|png|webp|gif|heic)$/i.test(src)) {
+    await run('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '5', out]);
+  }
+}
 
 /** Videos support range requests, so the browser can seek. */
 function streamFile(req, res, file, type) {
@@ -364,14 +438,15 @@ function streamFile(req, res, file, type) {
 }
 
 function loginPage(wrong) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Explainer Studio</title><link rel="stylesheet" href="/style.css"></head><body class="login">
-<form method="post" action="/login" class="card login-card">
-  <h1>Explainer Studio</h1><p class="muted">Turn any question into a narrated lesson.</p>
-  <label>Password<input type="password" name="password" autofocus autocomplete="current-password" required></label>
-  ${wrong ? '<p class="error">Wrong password.</p>' : ''}
-  <button type="submit">Sign in</button>
-</form></body></html>`;
+  const head = readFileSync(join(ROOT, 'app', 'public', 'index.html'), 'utf8').split('<link rel="stylesheet"')[0].replace(/<html[^>]*>|<!doctype html>/gi, '');
+  return `<!doctype html><html lang="en">${head}<link rel="stylesheet" href="/css/app.css"></head><body>
+<main class="login"><form method="post" action="/login" class="card">
+  <img src="/icons/apple-touch-icon.png" alt="">
+  <div><h1>Explainer Studio</h1><p class="muted">Any question, explained step by step, with a tutor beside you.</p></div>
+  <label class="field"><span>Password</span><input class="input" type="password" name="password" autofocus autocomplete="current-password" required></label>
+  ${wrong ? '<p class="error small">That password is not right. Try again.</p>' : ''}
+  <button class="btn primary block" type="submit">Sign in</button>
+</form></main></body></html>`;
 }
 
 /** First free port from `from`, so the app never collides with another service on the VPS. */

@@ -38,8 +38,14 @@ in, validated by the harness and compiled to the same scenes. See [docs/lesson-p
 
 ## Web app (prototype)
 
-Sign in with a password, upload a photo, scan, PDF or text of a question, choose the explanation (teach, explain,
-quick), voice, tone, speed and subtitles, and watch the video in the page. The model (`APP_LLM`, default
+An iPad-first study app (works on a phone and a desktop too). Sign in with a password; the home screen keeps your
+uploads and lessons and lets you continue where you left off. Add a photo, scan, PDF or text of a question, pick a
+question and an explanation (teach, explain, quick), and the lesson plays large in the centre, with its boards as
+chapters underneath and the tutor panel on the right (a bottom sheet in portrait). Voice, tone, speed, silences,
+subtitles and the light/dark theme are in Settings. On an iPad, Safari → Share → Add to Home Screen installs it as a
+full-screen app (manifest, icons and safe areas are set). Client: `app/public/` (plain ES modules, no framework):
+`js/main.js` routes, `js/home.js` library and questions, `js/lesson.js` the lesson view, `js/sheets.js` sheets and the
+library drawer, `css/app.css` the design tokens and layout. The model (`APP_LLM`, default
 `gemini:gemini-4-hydrogen`) reads the upload, solves the question with code and writes the lesson; every check of the
 pipeline applies.
 

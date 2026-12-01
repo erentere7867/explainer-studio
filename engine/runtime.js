@@ -265,7 +265,7 @@ if (!navigator.webdriver) {
     seek(t) { stopWaiting(); audio.currentTime = Math.max(0, Math.min(TL.dur - 0.05, t)); window.seek(audio.currentTime); emit(); },
     setRate(r) { audio.playbackRate = r; emit(); },
     setSubtitles(on) { document.getElementById('sub').style.display = on ? '' : 'none'; },
-    boards: () => TL.scenes.map((s) => ({ t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
+    boards: () => TL.scenes.map((s) => ({ id: s.id, t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
     on(f) { listeners.add(f); f(state()); return () => listeners.delete(f); },
     state,
   };
