@@ -110,7 +110,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     // 1. The question board and 2. the solution, at the same time.
     const solving = generate({ q, constants, llm, solverLlm, files, cacheDir, solveOnly: true, outDir, log });
     solving.catch(() => {}); // awaited below
-    const qb = await writeQuestionBoard().catch((e) => { log(`${q.id}: ${e.message}; the lesson writer writes it`); return null; });
+    const qb = files.length ? null : await writeQuestionBoard().catch((e) => { log(`${q.id}: ${e.message}; the lesson writer writes it`); return null; });
     if (qb) place(0, qb);
     const sol = await solving;
     mark('solved');
@@ -187,12 +187,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const fctx = lessonContext(final);
     const report = validateLesson(final, final.boards.map((_, i) => validateBoard(final, i, fctx)), fctx);
     summary.lesson = { errors: report.errors, warnings: report.warnings.length, stats: report.stats };
-    if (report.errors.length) log(`${q.id}: lesson-wide checks (the boards were already shown):\n${formatReport({ errors: report.errors, warnings: [] })}`);
-    joinSegments(lesson, { label, topic: plan.topic }, segs, outDir);
+    if (report.errors.length) throw new Error(formatReport({ errors: report.errors, warnings: [] }));
+    const tl = joinSegments(lesson, { label, topic: plan.topic }, segs, outDir);
     Object.assign(status, { status: 'done', total: segs.length });
     publish();
     mark('done');
-    if (check) summary.check = await check(outDir);
+    if (check) summary.check = await check(outDir, tl);
     summary.finished = new Date().toISOString();
     summary.totals = summary.calls.reduce((t, c) => ({ input: t.input + (c.input || 0), cached: t.cached + (c.cached || 0), output: t.output + (c.output || 0),
       thinking: t.thinking + (c.thinking || 0) }), { input: 0, cached: 0, output: 0, thinking: 0 });

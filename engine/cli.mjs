@@ -95,6 +95,10 @@ async function pool(items, jobs, fn) {
   }));
 }
 
+async function checkPart(b, server, dir, timeline, id) {
+  return [...await snapshotPart(b, server, dir), ...boardStarts(timeline).map((x) => `${id} ${x}`)];
+}
+
 if (cmd === 'live') {
   const { liveLesson } = await import('./ai/live.mjs');
   const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
@@ -105,9 +109,9 @@ if (cmd === 'live') {
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const id = partId(q.id, explanation), outDir = outOf(id);
-  const check = argv.includes('--check') ? async (dir) => {
+  const check = argv.includes('--check') ? async (dir, timeline) => {
     const server = await serve(), b = await browser();
-    try { const problems = await snapshotPart(b, server, dir); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
+    try { const problems = await checkPart(b, server, dir, timeline, id); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
     finally { await b.close(); server.close(); }
   } : null;
   try {
@@ -217,7 +221,7 @@ if (cmd === 'generate') {
     // --boards 3 or --boards 2-4: render only those boards (a preview clip, no joined lesson video).
     const range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
     await pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
-      if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)), ...boardStarts(timelines[id]).map((x) => `${id} ${x}`));
+      if (cmd === 'check') problems.push(...await checkPart(b, server, outOf(id), timelines[id], id));
       else await renderPart(b, server, outOf(id), { boards });
     });
     await b.close();

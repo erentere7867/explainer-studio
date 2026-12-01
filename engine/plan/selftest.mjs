@@ -7,7 +7,7 @@ import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
 import { partId, resolveSettings } from '../settings.mjs';
 import { checkNumbers, numbersIn } from './numbers.mjs';
-import { validatePlan } from './validate.mjs';
+import { validateBoard, validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
 let n = 0;
@@ -23,6 +23,15 @@ test('reference plan is valid and compiles', () => {
 test('exported schema is current', () => {
   const file = JSON.parse(readFileSync(new URL('./plan.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(file, JSON.parse(JSON.stringify(fullSchema())), 'run: node engine/plan/schema.mjs');
+});
+
+test('numbers inside question givens do not count as read-aloud answer options', () => {
+  const plan = structuredClone(ref);
+  plan.source = { options: ['4 L', '12 L', '1 L'] };
+  plan.boards[0].beats[0].say = 'Use 4.12 kilojoules and 101 pascals.';
+  assert.ok(!validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
+  plan.boards[0].beats[0].say = 'Pick four liters: 4 liters, 12 liters, or 1 liter.';
+  assert.ok(validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
 });
 
 /** Breaks a copy of the reference plan and expects an error whose text matches `expect`. */

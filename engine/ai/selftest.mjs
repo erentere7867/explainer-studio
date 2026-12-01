@@ -142,7 +142,9 @@ await test('live: the question board plays first, boards stream in, a bad board 
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-  const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {} });
+  let checked;
+  const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {},
+    check: (_dir, timeline) => { checked = timeline; return []; } });
   const stages = r.summary.calls.map((c) => c.stage);
   assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board', 'board-repair', 'planner']);
   assert.equal(r.plan.boards.length, boards.length);
@@ -154,6 +156,7 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.match(readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /Board 5 \(.*\) was not accepted[\s\S]*74\.61 is not a computed value/);
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
+  assert.deepEqual(checked, tl);
   assert.equal(tl.scenes.length, boards.length);
   for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
   assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);
@@ -172,6 +175,40 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
   assert.deepEqual(sp.end(), []);
 });
+await test('live: missing answer fails the lesson but preserves its playable boards', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-missing-answer-'));
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: boards[0] }));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => b.role !== 'answer')].map((b) => JSON.stringify(b)).join('\n'));
+  const outDir = join(dir, 'out');
+  const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
+  await assert.rejects(liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }), /"answer" board/);
+  const feed = liveFeed(outDir);
+  assert.equal(feed.status, 'failed');
+  assert.ok(feed.segments.length > 0);
+});
+
+await test('live: attached questions use the verified transcription on the opening board', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-corrected-'));
+  const wrong = { ...q, text: q.text.replace('4.12', '4.21') };
+  const wrongBoard = JSON.parse(JSON.stringify(good.boards[0]).replaceAll('4.12', '4.21'));
+  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: wrongBoard }));
+  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify({ ...JSON.parse(solverAnswer), question: q }));
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards].map((b) => JSON.stringify(b)).join('\n'));
+  const outDir = join(dir, 'out');
+  const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
+  const r = await liveLesson({ q: wrong, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], lesson, label: 'Question 1',
+    llm: `replay:${dir}`, outDir, log: () => {} });
+  assert.equal(r.plan.source.text, q.text);
+  assert.deepEqual(r.plan.boards[0], boards[0]);
+  assert.match(JSON.stringify(liveFeed(outDir).segments[0]), /4\.12/);
+  assert.doesNotMatch(JSON.stringify(liveFeed(outDir).segments[0]), /4\.21/);
+});
+
 await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
   const { tagStream } = await import('./tutor.mjs');
   const reply = 'Look at <circle target="p_heat"/>the heat: it is 74.16 kJ. <bogus x="1"/>Then <note at="1200,300">ΔV = 0.0197 m³</note> and x < 3.<arrow from="a"';

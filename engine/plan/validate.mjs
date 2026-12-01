@@ -256,10 +256,15 @@ function optionsReadAloud(plan, bi) {
   const b = plan.boards[bi];
   const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
   const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
-  const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
+  const spoken = b.beats.map((k) => spokenText(k.say)).join(' ');
+  const said = ` ${loose(spoken).replace(/\.(?!\d)/g, ' ').replace(/ +/g, ' ')} `;
   // An option counts as read when its number (or, for a text option, its words) is spoken.
-  const key = (o) => (String(o).match(/\d+(?:\.\d+)?/) || [loose(o)])[0];
-  const read = options.filter((o) => key(o) && said.includes(key(o))).length;
+  const numbers = new Set(spoken.match(/(?<![\d.])\d+(?:\.\d+)?(?!\d|\.\d)/g));
+  const read = options.filter((o) => {
+    const number = String(o).match(/\d+(?:\.\d+)?/)?.[0];
+    const text = loose(o).replace(/\.(?!\d)/g, ' ').trim();
+    return number ? numbers.has(number) : text && said.includes(` ${text} `);
+  }).length;
   if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
     return [{ path: `boards[${bi}]`, message: `the narration reads the answer options aloud (${read} of ${options.length})`, fix: 'read the question itself; the options are on the board and are not read out' }];
   }
