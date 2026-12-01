@@ -73,10 +73,11 @@ export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enfo
   };
 }
 
-/** The cache key of a lesson: the question as written (case, spacing and punctuation runs ignored), its options, and
- * every setting that changes the lesson or its narration. */
-export function lessonKey(q, settings, models) {
-  const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
+/** The cache key of a lesson: the question as written (spacing and punctuation runs ignored; case kept, since mL and
+ * ML differ), its options, answer key and given constants, and every setting that changes the lesson or its narration. */
+export function lessonKey(q, settings, models, constants = '') {
+  const norm = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
   const s = Object.fromEntries(Object.entries(settings || {}).sort(([a], [b]) => a.localeCompare(b)));
-  return createHash('sha256').update(JSON.stringify([norm(q.text), (q.options || []).map(norm), s, models])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([norm(q.text), (q.options || []).map(norm), q.key || null, norm(constants), s, models]))
+    .digest('hex');
 }

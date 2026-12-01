@@ -372,7 +372,10 @@ await test('ledger: atomic debits, one refund, limits and the question cache key
   assert.ok(l.start('u', 'y'));
   for (let i = 0; i < 5; i++) assert.ok(l.upload('u'));
   assert.ok(!l.upload('u'));
-  assert.equal(lessonKey({ text: 'Find  ΔH..' }, { b: 1, a: 2 }, 'm'), lessonKey({ text: 'find ΔH.' }, { a: 2, b: 1 }, 'm'));
+  assert.equal(lessonKey({ text: 'Find  ΔH..' }, { b: 1, a: 2 }, 'm'), lessonKey({ text: 'Find ΔH.' }, { a: 2, b: 1 }, 'm'));
+  assert.notEqual(lessonKey({ text: '5 mL' }, {}, 'm'), lessonKey({ text: '5 ML' }, {}, 'm'));
+  assert.notEqual(lessonKey({ text: 'x', key: 'A' }, {}, 'm'), lessonKey({ text: 'x', key: 'B' }, {}, 'm'));
+  assert.notEqual(lessonKey({ text: 'x' }, {}, 'm', 'R = 8.314'), lessonKey({ text: 'x' }, {}, 'm', 'R = 0.0821'));
   assert.notEqual(lessonKey({ text: 'x' }, { explanation: 'quick' }, 'm'), lessonKey({ text: 'x' }, { explanation: 'teach' }, 'm'));
 });
 console.log(`${n} passed`);
