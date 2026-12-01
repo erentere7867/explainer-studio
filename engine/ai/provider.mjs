@@ -3,7 +3,8 @@
 //   deepseek:<model>      DeepSeek's own API (DEEPSEEK_API_KEY), e.g. deepseek:deepseek-flash (V4.1 Flash, reads images)
 //   opencode:<model>      OpenCode Zen, OpenAI-compatible (OPENCODE_API_KEY), e.g. opencode:deepseek-v4.1-flash
 //   openai:<model>@<url>  any OpenAI-compatible chat-completions endpoint (OPENAI_API_KEY)
-//   A "#low" / "#high" / "#max" suffix sets the reasoning effort where the API has one (deepseek:deepseek-flash#low).
+//   A "#low" / "#high" / "#max" suffix sets the reasoning effort where the API has one (deepseek:deepseek-flash#low);
+//   "#none" turns thinking off (DeepSeek).
 //   replay:<dir>          recorded responses <dir>/<stage>-<n>.txt, for tests that must not spend credits
 //   agent:<dir>           an outside agent answers: a missing answer is requested as <dir>/<stage>-<n>.prompt.md and
 //                         the run stops (error.needResponse); run again once <dir>/<stage>-<n>.txt exists. Runs are
@@ -11,11 +12,12 @@
 // complete() returns { text, usage: { input, output, thinking }, ms }. Calls wait up to 20 minutes for an answer:
 // thinking models can be silent for minutes, and Node's fetch gives up on headers after 5.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { jsonrepair } from 'jsonrepair';
-import { EnvHttpProxyAgent, fetch } from 'undici';
+import { EnvHttpProxyAgent, FormData, fetch } from 'undici';
 
 process.removeAllListeners('warning'); // undici marks EnvHttpProxyAgent experimental on every start
 const dispatcher = new EnvHttpProxyAgent({ headersTimeout: 20 * 60e3, bodyTimeout: 20 * 60e3 });
@@ -102,10 +104,17 @@ export async function complete(spec, req) {
   const url = ENDPOINT ? ENDPOINT[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
   const keyName = ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY', key = process.env[keyName];
   if (!key) throw new Error(`Set ${keyName}.`);
-  const content = (x) => (x.files?.length ? [...x.files.map((f) => ({ type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } })),
-    { type: 'text', text: x.content }] : x.content);
-  const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }), ...(m.effort && { reasoning_effort: m.effort }),
-    messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map((x) => ({ role: x.role, content: content(x) }))] };
+  // Files go before the text, so requests about the same upload share a prefix (cache hits). DeepSeek reads documents
+  // it parsed itself (uploaded once, referenced by file_id); images go inline everywhere.
+  const part = async (f) => (m.provider === 'deepseek' && !f.mimeType.startsWith('image/')
+    ? { type: 'file', file_id: await deepseekFile(f, key, log) }
+    : { type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } });
+  const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
+  // Reasoning: "#none" turns thinking off (DeepSeek), "#low" / "#high" / "#max" set its effort.
+  const effort = m.effort === 'none' ? { thinking: { type: 'disabled' } }
+    : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
+  const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }), ...effort,
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(async (x) => ({ role: x.role, content: await content(x) })))] };
   const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
   const c = data.choices?.[0];
   if (!c?.message?.content) throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);
@@ -157,11 +166,39 @@ export function parseJsonAnswer(text) {
   }
 }
 
+/**
+ * Uploads a document (PDF, Word, PowerPoint) to DeepSeek's Files API once and returns its file_id. DeepSeek parses it
+ * on upload, with "rich_layout_recognition" so the figures reach the model too ($0.225 per 1,000 pages, billed once);
+ * the file_id is kept by content hash, so every question of an upload reuses the same parsed file. Files expire after
+ * 30 days on DeepSeek's side, and the local record with them.
+ */
+const DS_FILES = new URL('../../cache/deepseek-files.json', import.meta.url).pathname;
+async function deepseekFile(f, key, log) {
+  const hash = createHash('sha1').update(f.data).digest('hex');
+  const known = existsSync(DS_FILES) ? JSON.parse(readFileSync(DS_FILES, 'utf8')) : {};
+  if (known[hash] && known[hash].expires > Date.now() / 1000 + 3600) return known[hash].id;
+  const form = new FormData();
+  form.append('purpose', 'rich_layout_recognition'); // purpose must come before the file
+  form.append('expires_after[anchor]', 'created_at');
+  form.append('expires_after[seconds]', String(30 * 24 * 3600));
+  form.append('file', new Blob([Buffer.from(f.data, 'base64')], { type: f.mimeType }), (f.path || 'upload.pdf').split(/[\\/]/).pop());
+  log?.('uploading the document to DeepSeek (parsed once, with its figures)');
+  const res = await fetch('https://api.deepseek.com/files', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, dispatcher });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`DeepSeek file upload failed: HTTP ${res.status} ${text.slice(0, 300)}`);
+  const file = JSON.parse(text);
+  known[hash] = { id: file.id, expires: file.expires_at || Date.now() / 1000 + 30 * 24 * 3600 };
+  mkdirSync(join(DS_FILES, '..'), { recursive: true });
+  writeFileSync(DS_FILES, JSON.stringify(known, null, 1));
+  return file.id;
+}
+
 /** The attachments a model can read: Gemini takes PDFs and images; other models get images, and a PDF's pages as
  * images (pdftoppm, up to 12 pages); what cannot be converted is left out (the copied text still goes with the call). */
 export function filesFor(spec, files = []) {
   const m = parseModel(spec);
   if (m.provider === 'gemini' || m.provider === 'replay' || m.provider === 'agent') return files;
+  if (m.provider === 'deepseek') return files.filter((f) => f.mimeType.startsWith('image/') || f.mimeType === 'application/pdf');
   return files.flatMap((f) => {
     if (f.mimeType.startsWith('image/')) return [f];
     if (f.mimeType !== 'application/pdf') return [];

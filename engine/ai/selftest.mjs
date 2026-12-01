@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
 import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
-import { parseJsonAnswer } from './provider.mjs';
+import { parseJsonAnswer, parseModel } from './provider.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
@@ -113,6 +113,11 @@ await test('JSON slips are repaired: a stray or swapped closing bracket, fences,
   assert.deepEqual(parseJsonAnswer('{"b":[{"items":["x"}]}'), { b: [{ items: ['x'] }] }); // swapped
   assert.deepEqual(parseJsonAnswer('```json\n{"a": 1}\n```'), { a: 1 });
   assert.deepEqual(parseJsonAnswer('Here is the plan: {"a": [1, 2]} hope it helps'), { a: [1, 2] });
+});
+await test('model names: provider, model, reasoning effort', () => {
+  assert.deepEqual(parseModel('deepseek:deepseek-flash#low'), { provider: 'deepseek', model: 'deepseek-flash', url: undefined, effort: 'low', spec: 'deepseek:deepseek-flash#low' });
+  assert.equal(parseModel('gemini:gemini-4-hydrogen').effort, undefined);
+  assert.equal(parseModel('openai:m@https://x.example/v1').url, 'https://x.example/v1');
 });
 await test('autofix: repairs cue phrases, removes unspoken ones', () => {
   const p = structuredClone(good);

@@ -2,7 +2,8 @@
 // choose how it should be explained, and get a narrated video. One job runs at a time (rendering is CPU bound).
 //
 //   APP_PASSWORD=... GEMINI_API_KEY=... node app/server.mjs        (PORT: default the first free port from 8787)
-//   APP_LLM: the model that solves and writes the lesson (default gemini:gemini-4-hydrogen)
+//   APP_SOLVER / APP_PLANNER (or APP_LLM for both): the models that solve and write the lesson (default: DeepSeek V4.1
+//   Flash when DEEPSEEK_API_KEY is set, else Gemini 4 Hydrogen)
 //   APP_READ_LLM: the model that lists the questions of an upload (default gemini:gemini-3.8-flash)
 //
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
@@ -22,7 +23,14 @@ import { SETTINGS, partId } from '../engine/settings.mjs';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const DATA = join(ROOT, 'app-data');
 const PASSWORD = process.env.APP_PASSWORD;
-const LLM = process.env.APP_LLM || 'gemini:gemini-4-hydrogen';
+// Models. With a DeepSeek key: DeepSeek V4.1 Flash solves at its default (high) effort, which got 20/20 on the
+// midterm (low effort got 19/20; the 20th was caught by the answer check), and writes lessons at low effort (faster:
+// teach 145 s instead of 204 s, accepted at once). Otherwise Gemini 4 Hydrogen does both. APP_SOLVER / APP_PLANNER
+// (or APP_LLM for both) override.
+const DEFAULTS = process.env.DEEPSEEK_API_KEY ? ['deepseek:deepseek-flash', 'deepseek:deepseek-flash#low'] : ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen'];
+const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULTS[0];
+const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULTS[1];
+const LLM = PLANNER;
 // Listing the questions of an upload is copying, not reasoning: a fast, cheap model does it (the solver checks the copy
 // against the original anyway). Solving and writing the lesson use APP_LLM.
 const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || 'gemini:gemini-3.8-flash';
@@ -164,7 +172,7 @@ function startLesson(job, qid, settings) {
     const { explanation: _, ...rest } = s;
     writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
       title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
-      settings: { ...rest, solver: LLM, planner: LLM }, solved: join(DATA, 'jobs', job.id, 'solved'),
+      settings: { ...rest, solver: SOLVER, planner: PLANNER }, solved: join(DATA, 'jobs', job.id, 'solved'),
     }, null, 1)};\n`);
     const code = await runCli(['generate', lessonDir, '--only', qid, '--explanation', explanation], lessonLog(lesson));
     if (!lesson.log.some((l) => /plan accepted/.test(l))) return fail(lesson, code);
@@ -376,5 +384,5 @@ const port = Number(process.env.PORT) || await freePort(8787);
 server.listen(port, '0.0.0.0', () => {
   const ips = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
   console.log(`Explainer Studio on port ${port}: ${ips.map((ip) => `http://${ip}:${port}`).join('  ') || `http://localhost:${port}`}`);
-  console.log(`models: ${LLM} (solve, write), ${READ_LLM} (list questions)`);
+  console.log(`models: ${SOLVER} (solve), ${PLANNER} (write), ${READ_LLM} (list questions)`);
 });
