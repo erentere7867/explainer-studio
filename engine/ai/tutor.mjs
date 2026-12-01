@@ -3,9 +3,9 @@
 //   2. the question record: the question, the verified answer, the solver's analysis, the computed facts and the
 //      lesson's narration board by board; the same on every turn of this lesson (cached after the first turn),
 //   3. the conversation so far (short: each student turn keeps one line about where they were, not the screen),
-//   4. the turn itself: what is on the screen now (as text: ids and contents of what is visible, the sentence being
-//      said, the student's ink as shapes and boxes), a picture only when the turn needs one (check my work, circle
-//      to ask: a small crop of the board with the ink), and the student's message.
+//   4. the turn itself: what is on the screen now (as text: ids, places and contents of what is visible, and the
+//      sentence being said), a picture only when the student circled something (a small crop of the board with the
+//      loop), and the student's message.
 // The reply streams back as text with inline action tags (<circle target="..."/>, <note at="...">...</note>, ...)
 // that the app draws on the board as the words arrive. Numbers keep the lessons' guarantee: a number in the reply
 // must be a computed fact, a number from the question or on the screen, or a <calc expr="..."/> the server computes
@@ -17,16 +17,16 @@ import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
 
+/** The tags a reply may contain, with the attributes each needs. */
 export const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
-  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'],
+  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'],
 };
-export const OFFERS = ['detour', 'slower', 'quiz'];
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated lesson that builds itself on a board (1920×1080). The student is
 watching it on an iPad and can ask you anything at any moment. You see the whole lesson (THE LESSON) and, with every
-message, exactly what is on the board now (SCREEN): the ids and contents of what is visible, the sentence being said,
-and what the student has written on the board with the pencil (ink:1, ink:2, ...).
+message, exactly what is on the board now (SCREEN): the ids, places and contents of what is visible, and the sentence
+being said. When the student circled something, you are told what and get a picture of it.
 
 How to answer
 - Be brief: 2–5 short sentences unless the student asks for more. One idea at a time, in plain words. Use the
@@ -37,21 +37,15 @@ How to answer
   answer. Marks (self-closing, target = an id from SCREEN; anything else is ignored):
     <circle target="id"/>  <underline target="id"/>  <box target="id"/>  <highlight target="id"/>
     <arrow from="id" to="id"/>   (from/to may also be "x,y" board coordinates)
-    <tick at="id or ink:N"/>  <cross at="id or ink:N"/>
+    <tick at="id"/>  <cross at="id"/>   (e.g. on an answer option)
     <note at="id or x,y">ΔV = 0.0197 m³</note>   (a short label written on the board: at most 5 words or one short
       equation, plain text with ² ³ ⁻ Δ, no $)
     <clear/>   (removes your earlier marks)
-  Write on empty parts of the board (SCREEN lists where things are) and never cover the student's ink.
+  Write notes on empty parts of the board (SCREEN lists where things are).
 - NUMBERS: every number you write (in words or in a note) must be a FACT, a number from the question, or a number on
   the board. For anything else write <calc expr="..." unit="..."/> with an expression over fact names
   (+ - * / ^ ( ), numbers allowed), e.g. <calc expr="q_bomb - q_cyl" unit="kJ"/>; the app computes and shows the
   value. Never work a number out in your head.
-- CHECK MY WORK: look at the student's ink (and the picture when there is one); for each line or step put
-  <tick at="ink:N"/> or <cross at="ink:N"/>, say what is wrong in one sentence per mistake and give a hint, not the
-  full solution, unless the student asks for it.
-- When something bigger would help (a new board showing it another way, this board again more slowly, or practice
-  questions), offer it at the end: <offer kind="detour">Want me to add a board that shows this with a picture?</offer>
-  (kind: detour, slower or quiz). It becomes a button; do it only when the student taps it.
 - Format: plain text with **bold** and short lists; maths in $...$ (TeX). No HTML, no headings, no code blocks.`;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
@@ -138,7 +132,7 @@ export function tagStream() {
       }
       const [all, name, attrStr, selfClose] = open;
       if (!TAGS[name]) { buf = buf.slice(all.length); continue; } // unknown tag: dropped
-      if (selfClose || !['note', 'offer'].includes(name)) {
+      if (selfClose || name !== 'note') {
         out.push({ type: 'tag', name, attrs: parseAttrs(attrStr), body: '' });
         buf = buf.slice(all.length);
         continue;
@@ -194,12 +188,11 @@ export function vetEvents(events, { scope, values }) {
       continue;
     }
     const need = TAGS[name];
-    if (need.some((k) => !attrs[k])) continue; // a mark without its target is dropped
+    if (!need || need.some((k) => !attrs[k])) continue; // an unknown tag, or a mark without its target, is dropped
     if (name === 'note') {
       const nums = numbersIn(body);
       if (!body || body.length > 60 || nums.some((t) => !matchNumber(t, values).ok)) { out.push({ type: 'dropped', name, body, why: body.length > 60 ? 'too long' : 'a number that is not computed' }); continue; }
     }
-    if (name === 'offer' && !OFFERS.includes(attrs.kind)) continue;
     out.push({ type: 'tag', name, attrs: Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, v.slice(0, 80)])), body: body.slice(0, 200) });
   }
   return out;
@@ -224,13 +217,14 @@ export function saveSession(dir, session) {
 
 /** The messages of one turn, static parts first (see the top of this file). */
 export function tutorMessages({ record, turns, screen, message, intent, image, keep = 12 }) {
+  // An earlier student turn keeps one line about where they were and what they circled, not the whole screen.
+  const context = (t) => [t.where, t.about].filter(Boolean).join(' · ');
   const history = turns.slice(-keep).map((t) => (t.role === 'user'
-    ? { role: 'user', content: `${t.where ? `[${t.where}] ` : ''}${t.text}` }
+    ? { role: 'user', content: context(t) ? `[${context(t)}] ${t.text}` : t.text }
     : { role: 'assistant', content: t.text }));
   // A conversation that was cut keeps its first message a user one.
   while (history.length && history[0].role !== 'user') history.shift();
-  const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.",
-    check: 'Check my work: look at what I wrote on the board and mark it.', circle: 'About what I circled:' }[intent];
+  const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:' }[intent];
   const content = `${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
     { role: 'user', content: record },

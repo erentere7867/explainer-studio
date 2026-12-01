@@ -1,38 +1,31 @@
-// The layer over the lesson board (1920×1080 board coordinates, scaled with it): the student's ink (Apple Pencil
-// first, with perfect-freehand), circle-to-ask, and the tutor's marks (circles, underlines, arrows, ticks, notes),
-// drawn by hand-made SVG paths that animate in as the tutor's words arrive. It also reads what is on the board for
-// the tutor (screen()), and makes a small picture of the board with the ink when a turn needs one (picture()).
-import { getStroke } from '/node_modules/perfect-freehand/dist/esm/index.mjs';
-import { h, icon } from './dom.js';
+// The layer over the lesson board, in board coordinates (1920×1080, scaled with the board):
+//   - circle to ask: a loop drawn around something on the board (with the Pencil at any time, with a finger or the
+//     mouse after "Circle to ask") selects what is inside it;
+//   - the tutor's marks: circles, underlines, boxes, highlights, arrows, ticks, crosses and notes, drawn as hand-made
+//     SVG paths that animate in as the tutor's words arrive;
+//   - what is on the board, as text for the tutor (describe), and a small picture of a region (picture).
+// The lesson page is same-origin, so its elements are read directly; their positions are already in board
+// coordinates, because the page itself is 1920×1080 and only scaled from outside.
+import { h } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
-export const INK = ['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8', '#4fd6a6'];
-const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8';
+const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8', HIGHLIGHT = '#ffd166';
 
-/** perfect-freehand's outline as an SVG path. */
-export function strokePath(s) {
-  const hl = s.tool === 'hl';
-  const outline = getStroke(s.pts, { size: s.w * (hl ? 1 : 2.2), thinning: hl ? 0 : 0.62, smoothing: 0.5, streamline: 0.45,
-    simulatePressure: !s.pen && !hl, last: true });
-  if (!outline.length) return '';
-  const d = outline.reduce((acc, [x0, y0], i, a) => { const [x1, y1] = a[(i + 1) % a.length]; acc.push(x0.toFixed(1), y0.toFixed(1), ((x0 + x1) / 2).toFixed(1), ((y0 + y1) / 2).toFixed(1)); return acc; },
-    ['M', ...outline[0].map((v) => v.toFixed(1)), 'Q']);
-  return `${d.join(' ')} Z`;
+// ── geometry ───────────────────────────────────────────────────────────────────────────────────────────────────
+export function bboxOf(pts) {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 }
-export const bboxOf = (pts) => {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-};
-const pathLength = (pts) => pts.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
-/** A stroke that ends near where it started and encloses something: a loop around a thing on the board. */
+/** A stroke that ends near where it started and encloses an area: a loop around something. */
 export function isLoop(pts) {
   if (pts.length < 8) return false;
-  const b = bboxOf(pts), len = pathLength(pts), diag = Math.hypot(b.w, b.h);
+  const b = bboxOf(pts);
   const gap = Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]);
-  return len > 180 && b.w > 50 && b.h > 30 && gap < Math.max(60, diag * 0.28);
+  return b.w > 50 && b.h > 30 && gap < Math.max(60, Math.hypot(b.w, b.h) * 0.28);
 }
+/** Point in polygon (even-odd rule). */
 export function inside([x, y], poly) {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -41,341 +34,273 @@ export function inside([x, y], poly) {
   }
   return c;
 }
-/** How a stroke looks, in a few words, for the tutor. */
-export function shapeOf(s) {
-  const b = bboxOf(s.pts);
-  if (s.tool === 'hl') return 'highlight';
-  if (isLoop(s.pts)) return 'loop';
-  if (b.w < 18 && b.h < 18) return 'dot';
-  const len = pathLength(s.pts), straight = Math.hypot(s.pts[0][0] - s.pts.at(-1)[0], s.pts[0][1] - s.pts.at(-1)[1]);
-  if (straight > len * 0.85) return b.h < b.w * 0.25 ? 'line (underline?)' : b.w < b.h * 0.25 ? 'vertical line' : 'straight line';
-  return 'writing';
+
+// ── what is on the board ───────────────────────────────────────────────────────────────────────────────────────
+/** Board ids are prefixed per board (p4_signed, p4_cyl-heat); the tutor sees them short (signed, cyl.heat). */
+const shortId = (id) => id.replace(/^p\d+_/, '').replace('-', '.');
+const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
+function visible(el) {
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return false;
+  const view = el.ownerDocument.defaultView;
+  for (let e = el; e; e = e.parentElement) {
+    const cs = view.getComputedStyle(e);
+    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) return false;
+    if (e.classList.contains('scene')) return true;
+  }
+  return true;
 }
-const rnd = (seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const texOf = (el) => el.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
+/** An element's text, with its formulas as $TeX$ (what the tutor can read and quote). */
+function textOf(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll('.box-t, p, li, td, th, .opt-l, h2, text').forEach((e) => e.append(' '));
+  c.querySelectorAll('.katex').forEach((k) => k.replaceWith(`$${texOf(k)}$`));
+  return c.textContent.replace(/\s+/g, ' ').trim();
+}
+const kindOf = (el) => (el.matches('.rev-wipe') ? 'equation' : el.matches('.rev-draw') ? 'drawing' : el.matches('.rev-mol') ? '3D model'
+  : el.querySelector('.opts') ? 'options' : el.querySelector('table') ? 'table' : el.querySelector('h2') ? 'heading'
+    : el.querySelector('.box') ? 'box' : el.querySelector('ul') ? 'list' : el.querySelector('.note') ? 'note' : 'text');
 
-export function createBoard({ screen: host, getFrame, onTap, onLoop, onChange }) {
+/** The visible things on a board: short id -> { el, kind, text, box, parent }. Blocks first, then their parts. */
+export function boardTargets(scene) {
+  const out = new Map();
+  if (!scene) return out;
+  for (const el of scene.querySelectorAll('.blk[id]')) {
+    if (!visible(el)) continue;
+    const kind = kindOf(el), id = shortId(el.id);
+    out.set(id, { el, kind, box: rect(el), text: kind === 'equation' ? `$${texOf(el)}$` : kind === 'drawing' ? '' : textOf(el).slice(0, 220) });
+    for (const sub of el.querySelectorAll('.seg[id], .opt[id], svg [id]')) {
+      if (!visible(sub)) continue;
+      const k = sub.matches('.seg') ? 'phrase' : sub.matches('.opt') ? 'option' : 'part';
+      out.set(shortId(sub.id), { el: sub, kind: k, box: rect(sub), text: textOf(sub).slice(0, 120), parent: id });
+    }
+  }
+  return out;
+}
+
+/** The screen as text for the tutor: where the student is, what is being said, and what is visible, with places. */
+export function describe(targets, info) {
+  const lines = [`SCREEN: board ${info.index + 1} of ${info.count}${info.building ? '+ (more being written)' : ''} "${info.title}", at ${info.time} of ${info.total}, ${info.playing ? 'playing' : 'paused'}`];
+  if (info.said) lines.push(`Being said: "${info.said}"`);
+  lines.push('On the board (id [kind] x,y w×h: content):');
+  for (const [id, t] of targets) {
+    if (t.kind === 'part' && !t.text) continue; // an unlabelled piece of a drawing tells the tutor nothing
+    lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${t.box.x},${t.box.y} ${t.box.w}×${t.box.h}${t.text ? `: ${t.text}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+/** What a loop encloses: the things whose middle, or three of whose corners, are inside it (a part only when its
+ * block is not wholly inside too). */
+export function enclosed(targets, poly) {
+  const out = [];
+  for (const [id, t] of targets) {
+    const { x, y, w, h: hh } = t.box;
+    const mid = [x + w / 2, y + hh / 2];
+    const corners = [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + hh - 4], [x + w - 4, y + hh - 4]];
+    if (inside(mid, poly) || corners.filter((p) => inside(p, poly)).length >= 3) out.push({ id, text: t.text, parent: t.parent });
+  }
+  const ids = new Set(out.map((x) => x.id));
+  return out.filter((x) => !x.parent || !ids.has(x.parent));
+}
+
+// ── the tutor's marks ──────────────────────────────────────────────────────────────────────────────────────────
+// Each shape returns SVG elements for a box { x, y, w, h } (point: true for bare coordinates); r() is a seeded jitter
+// that gives the strokes a hand-drawn wobble. Strokes draw themselves in (pathLength 1, a dash animation).
+const path = (pts) => `M${pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L')}`;
+const stroke = (d, color, width, dur = 0.5, delay = 0) => {
+  const el = svg('path', { d, stroke: color, 'stroke-width': width, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', pathLength: 1, class: 'draw' });
+  el.style.animation = `mark-draw ${dur}s ${delay}s cubic-bezier(.3,.6,.3,1) forwards`;
+  return el;
+};
+const SHAPES = {
+  circle(b, r) {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rx = b.w / 2 + 18, ry = b.h / 2 + 16, start = -2.2 + r() * 0.3, pts = [];
+    for (let a = 0; a <= Math.PI * 2.15; a += 0.08) { const k = 1 + (r() - 0.5) * 0.04; pts.push([cx + Math.cos(start + a) * rx * k, cy + Math.sin(start + a) * ry * k]); }
+    return [stroke(path(pts), TUTOR, 5, 0.7)];
+  },
+  underline(b, r) {
+    const pts = [];
+    for (let x = b.x - 6; x <= b.x + b.w + 6; x += 14) pts.push([x, b.y + b.h + 8 + (r() - 0.5) * 3]);
+    return [stroke(path(pts), TUTOR, 6, 0.45)];
+  },
+  box(b, r) {
+    const p = 12, j = () => (r() - 0.5) * 5;
+    return [stroke(path([[b.x - p + j(), b.y - p + j()], [b.x + b.w + p + j(), b.y - p + j()], [b.x + b.w + p + j(), b.y + b.h + p + j()],
+      [b.x - p + j(), b.y + b.h + p + j()], [b.x - p + j(), b.y - p + 4]]), TUTOR, 5, 0.6)];
+  },
+  highlight(b) {
+    const el = svg('rect', { x: b.x - 6, y: b.y - 4, width: b.w + 12, height: b.h + 8, rx: 6, fill: HIGHLIGHT, 'fill-opacity': 0.26, class: 'sweep' });
+    el.style.transformOrigin = `${b.x}px ${b.y}px`;
+    return [el];
+  },
+  tick(b) {
+    const x = b.point ? b.x : b.x + b.w + 22, y = b.point ? b.y : b.y + b.h / 2;
+    return [stroke(`M${x - 18},${y} L${x - 4},${y + 16} L${x + 24},${y - 22}`, GOOD, 8, 0.35)];
+  },
+  cross(b) {
+    const x = b.point ? b.x : b.x + b.w + 24, y = b.point ? b.y : b.y + b.h / 2;
+    return [stroke(`M${x - 18},${y - 18} L${x + 18},${y + 18}`, BAD, 8, 0.2), stroke(`M${x + 18},${y - 18} L${x - 18},${y + 18}`, BAD, 8, 0.2, 0.18)];
+  },
+};
+/** An arrow between two boxes, from edge to edge, slightly curved, its head drawn after the shaft. */
+function arrowMark(a, b) {
+  const ca = [a.x + a.w / 2, a.y + a.h / 2], cb = [b.x + b.w / 2, b.y + b.h / 2];
+  const edge = (c, o, bx) => {
+    if (bx.point) return c;
+    const dx = o[0] - c[0], dy = o[1] - c[1];
+    const t = Math.min(bx.w / 2 / Math.max(1, Math.abs(dx)), bx.h / 2 / Math.max(1, Math.abs(dy))) + 0.04;
+    return [c[0] + dx * t, c[1] + dy * t];
+  };
+  const p0 = edge(ca, cb, a), p1 = edge(cb, ca, b);
+  const mx = (p0[0] + p1[0]) / 2 - (p1[1] - p0[1]) * 0.18, my = (p0[1] + p1[1]) / 2 + (p1[0] - p0[0]) * 0.18;
+  const ang = Math.atan2(p1[1] - my, p1[0] - mx), hl = 26;
+  const head = [ang - 0.45, ang + 0.45].map((t) => [p1[0] - hl * Math.cos(t), p1[1] - hl * Math.sin(t)]);
+  return [stroke(`M${p0[0]},${p0[1]} Q${mx},${my} ${p1[0]},${p1[1]}`, TUTOR, 5, 0.55),
+    stroke(`M${head[0][0]},${head[0][1]} L${p1[0]},${p1[1]} L${head[1][0]},${head[1][1]}`, TUTOR, 5, 0.2, 0.5)];
+}
+
+export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
-  const inkG = svg('g', { class: 'ink' }), marksG = svg('g', { class: 'marks' }), liveG = svg('g');
-  layer.append(inkG, marksG, liveG);
+  const marksG = svg('g'), loopG = svg('g');
+  layer.append(marksG, loopG);
   host.append(layer);
+  let boardId = null, armed = false;
 
-  let boardId = null; // the scene on screen (s0, s1, ...)
-  let strokes = {}; // board id -> strokes
-  let tool = 'pen', color = INK[0], drawMode = false, fingerDraw = false;
-  const history = []; // undo: [board, strokes before]
-
-  // ── coordinates ──────────────────────────────────────────────────────────────────────────────────────────
+  const sceneEl = () => (boardId && getFrame()?.contentDocument?.getElementById(boardId)) || null;
+  const targets = () => boardTargets(sceneEl());
   const toBoard = (e) => {
     const m = layer.getScreenCTM();
-    if (!m) return [0, 0];
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const p = m ? new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()) : { x: 0, y: 0 };
     return [Math.round(p.x), Math.round(p.y)];
   };
-  const doc = () => getFrame()?.contentDocument;
-  const sceneEl = () => (boardId && doc()?.getElementById(boardId)) || null;
 
-  // ── ink ──────────────────────────────────────────────────────────────────────────────────────────────────
-  const list = () => (strokes[boardId] ||= []);
-  const nextN = () => list().reduce((a, s) => Math.max(a, s.n), 0) + 1;
-  function drawInk() {
-    inkG.replaceChildren(...list().map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': s.tool === 'hl' ? 0.32 : 0.95, 'data-n': s.n })));
-  }
-  let save = null;
-  const changed = () => { clearTimeout(save); const b = boardId; save = setTimeout(() => onChange?.(b, strokes[b] || []), 700); };
-
-  let cur = null, down = null;
+  // ── circle to ask ───────────────────────────────────────────────────────────────────────────────────────────
+  let loop = null, down = null;
   layer.addEventListener('pointerdown', (e) => {
-    const pen = e.pointerType === 'pen';
-    const draw = pen || drawMode || (fingerDraw && e.pointerType === 'touch');
-    down = { x: e.clientX, y: e.clientY, t: Date.now(), draw };
+    const draw = e.pointerType === 'pen' || armed;
+    down = { x: e.clientX, y: e.clientY, t: Date.now() };
     if (!draw || !boardId) return;
     e.preventDefault();
     layer.setPointerCapture(e.pointerId);
-    const t = tool === 'lasso' ? 'lasso' : tool;
-    cur = { tool: t, pen, color: t === 'hl' ? '#ffd166' : color, w: t === 'hl' ? 26 : 3.2, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path', {}) };
-    if (t === 'eraser') { erase(cur.pts[0]); return; }
-    liveG.replaceChildren(cur.el);
+    loop = { pts: [toBoard(e)], el: svg('path', { class: 'lasso' }) };
+    loopG.replaceChildren(loop.el);
   });
   layer.addEventListener('pointermove', (e) => {
-    if (!cur) return;
-    // Safari may not coalesce Pencil events; where it does, take every sample.
+    if (!loop) return;
+    // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoard(x), cur.pen ? x.pressure || 0.5 : 0.5]);
-    if (cur.tool === 'eraser') { erase(cur.pts.at(-1)); return; }
-    if (cur.tool === 'lasso') cur.el.setAttribute('d', `M${cur.pts.map((p) => `${p[0]},${p[1]}`).join('L')}`), cur.el.setAttribute('class', 'lasso');
-    else { cur.el.setAttribute('d', strokePath(cur)); cur.el.setAttribute('fill', cur.color); cur.el.setAttribute('fill-opacity', cur.tool === 'hl' ? 0.32 : 0.95); }
+    for (const x of evs.length ? evs : [e]) loop.pts.push(toBoard(x));
+    loop.el.setAttribute('d', path(loop.pts));
   });
-  const finish = (e) => {
-    const was = down;
-    down = null;
-    if (!cur) {
-      // A tap with a finger or the mouse (not drawing): play or pause, as on the lesson page itself.
-      if (was && !was.draw && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 12 && Date.now() - was.t < 500) onTap?.();
+  layer.addEventListener('pointerup', (e) => {
+    const was = down, l = loop;
+    down = null; loop = null;
+    if (!l) {
+      // A tap with a finger or the mouse: play or pause, as on the lesson page itself.
+      if (was && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 12 && Date.now() - was.t < 500) onTap?.();
       return;
     }
-    const s = cur;
-    cur = null;
-    liveG.replaceChildren();
-    if (s.tool === 'eraser') { changed(); return; }
-    if (s.pts.length < 2 && s.tool !== 'pen') return;
-    if (s.tool === 'lasso') { onLoop?.(s.pts, about(s.pts), null); setTool('pen'); return; }
-    const stroke = { n: nextN(), tool: s.tool, color: s.color, w: s.w, pen: s.pen, t: Date.now(), pts: s.pts };
-    history.push([boardId, list().slice()]);
-    list().push(stroke);
-    drawInk();
-    changed();
-    // A loop drawn around something: offer to ask about it.
-    if (s.tool === 'pen' && isLoop(s.pts)) onLoop?.(s.pts, about(s.pts), stroke);
-  };
-  layer.addEventListener('pointerup', finish);
-  layer.addEventListener('pointercancel', () => { cur = null; down = null; liveG.replaceChildren(); });
-  function erase([x, y]) {
-    const before = list().length;
-    const keep = list().filter((s) => !s.pts.some((p) => Math.hypot(p[0] - x, p[1] - y) < 22));
-    if (keep.length !== before) { history.push([boardId, list().slice()]); strokes[boardId] = keep; drawInk(); }
-  }
-  function setTool(t) { tool = t; layer.dataset.tool = t; }
+    l.el.classList.add('fade');
+    setTimeout(() => l.el.remove(), 2500);
+    armed = false;
+    layer.classList.remove('armed');
+    onCircle?.(isLoop(l.pts) ? enclosed(targets(), l.pts) : [], l.pts);
+  });
+  layer.addEventListener('pointercancel', () => { loop = null; down = null; loopG.replaceChildren(); });
 
-  // ── what is on the board (for the tutor) ─────────────────────────────────────────────────────────────────
-  const short = (id) => id.replace(/^p\d+_/, '').replace('-', '.');
-  const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
-  const visible = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
-    for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const cs = e.ownerDocument.defaultView.getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) return false; if (e.classList.contains('scene')) break; }
-    return true; };
-  const texOf = (el) => el.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
-  const textOf = (el) => {
-    const c = el.cloneNode(true);
-    c.querySelectorAll('.box-t, p, li, td, th, .opt-l, h2').forEach((e) => e.append(' '));
-    c.querySelectorAll('.katex').forEach((k) => k.replaceWith(`$${texOf(k)}$`));
-    return c.textContent.replace(/\s+/g, ' ').trim();
-  };
-  const kindOf = (el) => (el.matches('.rev-wipe') ? 'equation' : el.matches('.rev-draw') ? 'drawing' : el.matches('.rev-mol') ? '3D molecule'
-    : el.querySelector('.opts') ? 'options' : el.querySelector('table') ? 'table' : el.querySelector('h2') ? 'heading' : el.querySelector('.box') ? `box` : el.querySelector('ul') ? 'list' : el.querySelector('.note') ? 'note' : 'text');
-  /** The visible things on the current board: id -> { el, kind, text, box }. */
-  function targets() {
-    const out = new Map(), scene = sceneEl();
-    if (!scene) return out;
-    for (const el of scene.querySelectorAll('.blk[id]')) {
-      if (!visible(el)) continue;
-      const kind = kindOf(el);
-      out.set(short(el.id), { el, kind, text: kind === 'equation' ? `$${texOf(el)}$` : kind === 'drawing' ? '' : textOf(el).slice(0, 220), box: box(el) });
-      for (const sub of el.querySelectorAll('.seg[id], .opt[id], svg [id]')) {
-        if (!visible(sub)) continue;
-        const k = sub.matches('.seg') ? 'phrase' : sub.matches('.opt') ? 'option' : 'part';
-        out.set(short(sub.id), { el: sub, kind: k, text: textOf(sub).slice(0, 120), box: box(sub), parent: short(el.id) });
-      }
-    }
-    return out;
-  }
-  /** The screen as text for the tutor: where, what is said, what is visible, the student's ink. */
-  function describe(info) {
-    const T = targets();
-    const lines = [`SCREEN: board ${info.index + 1} of ${info.count}${info.building ? '+ (still being written)' : ''} "${info.title}", at ${info.time} of ${info.total}, ${info.playing ? 'playing' : 'paused'}`];
-    if (info.said) lines.push(`Being said: "${info.said}"`);
-    lines.push('On the board (id [kind] x,y w×h: content):');
-    for (const [id, t] of T) {
-      if (t.kind === 'part' && !t.text) continue;
-      lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${t.box.x},${t.box.y} ${t.box.w}×${t.box.h}${t.text ? `: ${t.text}` : ''}`);
-    }
-    const ink = list();
-    if (ink.length) {
-      lines.push('Student ink on this board:');
-      for (const s of ink) {
-        const b = bboxOf(s.pts);
-        const over = [...T].filter(([, t]) => !t.parent && overlap(b, t.box) > 0.15).map(([id]) => id);
-        lines.push(`- ink:${s.n} ${shapeOf(s)} ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}×${Math.round(b.h)}${over.length ? ` over ${over.join(', ')}` : ''}`);
-      }
-    }
-    return lines.join('\n');
-  }
-  const overlap = (a, b) => {
-    const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), hh = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-    return (w * hh) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
-  };
-  /** What a loop encloses: the visible things whose middle (or most of whose corners) are inside it. */
-  function about(poly) {
-    const out = [];
-    for (const [id, t] of targets()) {
-      const { x, y, w, h: hh } = t.box;
-      const pts = [[x + w / 2, y + hh / 2], [x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + hh - 4], [x + w - 4, y + hh - 4]];
-      const n = pts.filter((p) => inside(p, poly)).length;
-      if (inside(pts[0], poly) || n >= 3) out.push({ id, kind: t.kind, text: t.text, parent: t.parent });
-    }
-    // A thing inside a block that is wholly inside: keep only the block.
-    const ids = new Set(out.map((x) => x.id));
-    return out.filter((x) => !x.parent || !ids.has(x.parent));
-  }
-
-  /** A small picture (JPEG, base64) of a region of the board with the ink on it: the board check's picture of the
-   * finished board, or the dark board where there is none yet. */
-  async function picture(region, max = 768) {
-    const pad = 60;
-    let { x, y, w, h: hh } = region || { x: 0, y: 0, w: 1920, h: 1080 };
-    x = Math.max(0, x - pad); y = Math.max(0, y - pad); w = Math.min(1920 - x, w + 2 * pad); hh = Math.min(1080 - y, hh + 2 * pad);
-    if (w < 480) { x = Math.max(0, Math.min(1920 - 480, x - (480 - w) / 2)); w = 480; }
-    if (hh < 270) { y = Math.max(0, Math.min(1080 - 270, y - (270 - hh) / 2)); hh = 270; }
-    const s = Math.min(1, max / Math.max(w, hh));
-    const c = document.createElement('canvas');
-    c.width = Math.round(w * s); c.height = Math.round(hh * s);
-    const g = c.getContext('2d');
-    g.fillStyle = '#0d1322'; g.fillRect(0, 0, c.width, c.height);
-    const src = pictureUrl?.(boardId);
-    if (src) {
-      try {
-        const img = await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
-        g.drawImage(img, x, y, w, hh, 0, 0, c.width, c.height);
-      } catch {}
-    }
-    g.setTransform(s, 0, 0, s, -x * s, -y * s);
-    for (const st of list()) { g.globalAlpha = st.tool === 'hl' ? 0.32 : 0.95; g.fillStyle = st.color; g.fill(new Path2D(strokePath(st))); }
-    return c.toDataURL('image/jpeg', 0.8).split(',')[1];
-  }
-  let pictureUrl = null;
-
-  // ── the tutor's marks ────────────────────────────────────────────────────────────────────────────────────
-  /** Where a mark points: an id on the board, a stroke of ink (ink:N) or board coordinates (x,y). */
-  function resolve(ref) {
-    if (!ref) return null;
-    const xy = /^\s*(\d{1,4})\s*,\s*(\d{1,4})\s*$/.exec(ref);
+  // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
+  /** Where a mark points: an id on the board, or board coordinates "x,y". */
+  function resolve(ref, T) {
+    const xy = /^\s*(\d{1,4})\s*,\s*(\d{1,4})\s*$/.exec(ref || '');
     if (xy) return { x: +xy[1], y: +xy[2], w: 0, h: 0, point: true };
-    const ink = /^ink:(\d+)$/.exec(ref.trim());
-    if (ink) { const s = list().find((x) => x.n === +ink[1]); return s ? bboxOf(s.pts) : null; }
-    const t = targets().get(ref.trim()) || targets().get(ref.trim().replace(/^p\d+_/, ''));
-    return t ? box(t.el) : null;
+    const t = T.get(String(ref).trim());
+    return t ? rect(t.el) : null;
   }
-  const animate = (el, dur = 0.6, delay = 0) => {
-    el.classList.add('draw');
-    const len = el.getTotalLength?.() || 600;
-    el.style.strokeDasharray = `${len} ${len}`;
-    el.style.strokeDashoffset = len;
-    el.style.animation = `mark-draw ${dur}s ${delay}s cubic-bezier(.3,.6,.3,1) forwards`;
-    return el;
-  };
-  const roughPath = (pts) => `M${pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L')}`;
-  const SHAPES = {
-    circle(b, r) {
-      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rx = b.w / 2 + 18, ry = b.h / 2 + 16;
-      const pts = [], start = -2.2 + r() * 0.3;
-      for (let a = 0; a <= Math.PI * 2.15; a += 0.08) { const k = 1 + (r() - 0.5) * 0.04; pts.push([cx + Math.cos(start + a) * rx * k, cy + Math.sin(start + a) * ry * k]); }
-      return [animate(svg('path', { d: roughPath(pts), stroke: TUTOR, 'stroke-width': 5, fill: 'none' }), 0.7)];
-    },
-    underline(b, r) {
-      const y = b.y + b.h + 8, pts = [];
-      for (let x = b.x - 6; x <= b.x + b.w + 6; x += 14) pts.push([x, y + (r() - 0.5) * 3 + (x - b.x) * 0.01]);
-      return [animate(svg('path', { d: roughPath(pts), stroke: TUTOR, 'stroke-width': 6, fill: 'none' }), 0.45)];
-    },
-    box(b, r) {
-      const p = 12, j = () => (r() - 0.5) * 5;
-      const pts = [[b.x - p + j(), b.y - p + j()], [b.x + b.w + p + j(), b.y - p + j()], [b.x + b.w + p + j(), b.y + b.h + p + j()], [b.x - p + j(), b.y + b.h + p + j()], [b.x - p + j(), b.y - p + 4]];
-      return [animate(svg('path', { d: roughPath(pts), stroke: TUTOR, 'stroke-width': 5, fill: 'none', 'stroke-linejoin': 'round' }), 0.6)];
-    },
-    highlight(b) {
-      const el = svg('rect', { x: b.x - 6, y: b.y - 4, width: b.w + 12, height: b.h + 8, rx: 6, fill: '#ffd166', 'fill-opacity': 0.26, class: 'hl-sweep' });
-      el.style.transformOrigin = `${b.x}px ${b.y}px`;
-      return [el];
-    },
-    tick(b) {
-      const x = b.point ? b.x : b.x + b.w + 22, y = b.point ? b.y : b.y + b.h / 2;
-      return [animate(svg('path', { d: `M${x - 18},${y} L${x - 4},${y + 16} L${x + 24},${y - 22}`, stroke: GOOD, 'stroke-width': 8, fill: 'none', 'stroke-linejoin': 'round' }), 0.35)];
-    },
-    cross(b) {
-      const x = b.point ? b.x : b.x + b.w + 24, y = b.point ? b.y : b.y + b.h / 2;
-      return [animate(svg('path', { d: `M${x - 18},${y - 18} L${x + 18},${y + 18}`, stroke: BAD, 'stroke-width': 8, fill: 'none' }), 0.2),
-        animate(svg('path', { d: `M${x + 18},${y - 18} L${x - 18},${y + 18}`, stroke: BAD, 'stroke-width': 8, fill: 'none' }), 0.2, 0.18)];
-    },
-  };
-  // Where a note goes next to a box: to the right if there is room, else below, else above.
-  function noteSpot(b, w, hh) {
-    if (b.point) return [b.x, b.y];
-    if (b.x + b.w + 30 + w < 1900) return [b.x + b.w + 30, b.y + Math.max(0, b.h / 2 - hh / 2)];
-    if (b.y + b.h + 20 + hh < 1060) return [b.x, b.y + b.h + 20];
-    return [b.x, Math.max(80, b.y - hh - 16)];
+  /** A short handwritten note, measured in place and put beside its target: right, else below, else above. */
+  function note(at, body) {
+    const size = 46, pad = 12, hh = size * 1.3;
+    const t = svg('text', { class: 'note', fill: TUTOR, 'font-size': size });
+    t.textContent = body;
+    const bg = svg('rect', { rx: 12, fill: '#0d1322', 'fill-opacity': 0.72 });
+    const g = svg('g');
+    g.append(bg, t);
+    marksG.append(g);
+    const w = t.getComputedTextLength() + 2 * pad;
+    const [x, y] = at.point ? [at.x, at.y] : at.x + at.w + 30 + w < 1900 ? [at.x + at.w + 30, at.y + Math.max(0, at.h / 2 - hh / 2)]
+      : at.y + at.h + 20 + hh < 1060 ? [at.x, at.y + at.h + 20] : [at.x, Math.max(80, at.y - hh - 16)];
+    const left = Math.min(x, 1910 - w);
+    for (const [k, v] of Object.entries({ x: left, y: y + 2, width: w, height: hh })) bg.setAttribute(k, v);
+    t.setAttribute('x', left + pad);
+    t.setAttribute('y', y + size);
+    return g;
   }
-  /** Draws one validated tag from the tutor. Returns false when its target is not on the board (nothing drawn). */
+  /** Draws one checked tag from the tutor; returns false (drawing nothing) when its target is not on this board. */
   function mark(tag) {
     if (!boardId) return false;
     if (tag.name === 'clear') { clearMarks(); return true; }
-    const r = rnd(Math.floor(Math.random() * 1e6) + 1);
-    let els = [];
-    if (tag.name === 'arrow') {
-      const a = resolve(tag.attrs.from), b = resolve(tag.attrs.to);
-      if (!a || !b) return false;
-      const ac = [a.x + a.w / 2, a.y + a.h / 2], bc = [b.x + b.w / 2, b.y + b.h / 2];
-      // Start and end at the edges of the boxes, not their middles.
-      const edge = (c, o, bx) => { if (bx.point) return c; const dx = o[0] - c[0], dy = o[1] - c[1]; const t = Math.min(bx.w / 2 / Math.max(1, Math.abs(dx)), bx.h / 2 / Math.max(1, Math.abs(dy))) + 0.04; return [c[0] + dx * t, c[1] + dy * t]; };
-      const p0 = edge(ac, bc, a), p1 = edge(bc, ac, b);
-      const mx = (p0[0] + p1[0]) / 2 - (p1[1] - p0[1]) * 0.18, my = (p0[1] + p1[1]) / 2 + (p1[0] - p0[0]) * 0.18;
-      const ang = Math.atan2(p1[1] - my, p1[0] - mx), hl = 26;
-      els = [animate(svg('path', { d: `M${p0[0]},${p0[1]} Q${mx},${my} ${p1[0]},${p1[1]}`, stroke: TUTOR, 'stroke-width': 5, fill: 'none' }), 0.55),
-        animate(svg('path', { d: `M${p1[0] - hl * Math.cos(ang - 0.45)},${p1[1] - hl * Math.sin(ang - 0.45)} L${p1[0]},${p1[1]} L${p1[0] - hl * Math.cos(ang + 0.45)},${p1[1] - hl * Math.sin(ang + 0.45)}`,
-          stroke: TUTOR, 'stroke-width': 5, fill: 'none', 'stroke-linejoin': 'round' }), 0.2, 0.5)];
-    } else if (tag.name === 'note') {
-      const b = resolve(tag.attrs.at);
-      if (!b || !tag.body) return false;
-      const size = 46, w = Math.min(900, tag.body.length * size * 0.5 + 24), hh = size * 1.3;
-      const [x, y] = noteSpot(b, w, hh);
-      const t = svg('text', { x: x + 12, y: y + size, class: 'note', fill: TUTOR, 'font-size': size });
-      t.textContent = tag.body;
-      els = [svg('rect', { x, y: y + 2, width: w, height: hh, rx: 12, fill: '#0d1322', 'fill-opacity': 0.72, class: 'note-bg' }), t];
+    const T = targets();
+    let g;
+    if (tag.name === 'note') {
+      const at = resolve(tag.attrs.at, T);
+      if (!at || !tag.body) return false;
+      g = note(at, tag.body);
+      g.classList.add('note-in');
     } else {
-      const b = resolve(tag.attrs.target ?? tag.attrs.at);
-      if (!b || !SHAPES[tag.name]) return false;
-      els = SHAPES[tag.name](b, r);
+      let els;
+      if (tag.name === 'arrow') {
+        const a = resolve(tag.attrs.from, T), b = resolve(tag.attrs.to, T);
+        if (!a || !b) return false;
+        els = arrowMark(a, b);
+      } else {
+        const b = resolve(tag.attrs.target ?? tag.attrs.at, T);
+        if (!b || !SHAPES[tag.name]) return false;
+        let seed = Math.floor(Math.random() * 2 ** 31) + 1;
+        els = SHAPES[tag.name](b, () => ((seed = (seed * 16807) % 2147483647) / 2147483647));
+      }
+      g = svg('g');
+      g.append(...els);
+      marksG.append(g);
     }
-    const g = svg('g', { class: `mark mark-${tag.name}` });
-    g.append(...els);
-    marksG.append(g);
+    g.classList.add('mark');
     return true;
   }
   function clearMarks() {
     for (const g of marksG.children) g.classList.add('fade');
-    setTimeout(() => [...marksG.querySelectorAll('.fade')].forEach((g) => g.remove()), 400);
+    setTimeout(() => marksG.querySelectorAll('.fade').forEach((g) => g.remove()), 400);
+  }
+
+  /** A small picture (JPEG, base64) of a region of the finished board with the loop drawn on it, at most `max` px. */
+  async function picture(poly, max = 768) {
+    const b = bboxOf(poly), pad = 60;
+    let x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad);
+    let w = Math.min(1920 - x, b.w + 2 * pad), hh = Math.min(1080 - y, b.h + 2 * pad);
+    if (w < 480) { x = Math.max(0, Math.min(1440, x - (480 - w) / 2)); w = 480; }
+    if (hh < 270) { y = Math.max(0, Math.min(810, y - (270 - hh) / 2)); hh = 270; }
+    const s = Math.min(1, max / Math.max(w, hh));
+    const c = h('canvas', { width: Math.round(w * s), height: Math.round(hh * s) });
+    const g = c.getContext('2d');
+    g.fillStyle = '#0d1322';
+    g.fillRect(0, 0, c.width, c.height);
+    const src = pictureUrl?.(boardId);
+    if (src) {
+      const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+      if (img) g.drawImage(img, x, y, w, hh, 0, 0, c.width, c.height);
+    }
+    g.setTransform(s, 0, 0, s, -x * s, -y * s);
+    g.strokeStyle = TUTOR; g.lineWidth = 5; g.setLineDash([14, 10]);
+    g.stroke(new Path2D(path(poly)));
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1];
   }
 
   return {
     layer,
-    /** The scene on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id === boardId) return; boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); },
-    get board() { return boardId; },
-    setStrokes(all) { strokes = all || {}; drawInk(); },
-    setTool, get tool() { return tool; },
-    setColor(c) { color = c; if (tool === 'eraser' || tool === 'lasso') setTool('pen'); },
-    get color() { return color; },
-    setDrawMode(on) { drawMode = on; layer.classList.toggle('drawing', on); },
-    get drawMode() { return drawMode; },
-    setFingerDraw(on) { fingerDraw = on; },
-    undo() { const last = history.pop(); if (!last) return; strokes[last[0]] = last[1]; if (last[0] === boardId) drawInk(); changed(); },
-    clearInk() { if (!list().length) return; history.push([boardId, list().slice()]); strokes[boardId] = []; drawInk(); changed(); },
-    hasInk: () => list().length > 0,
-    inkBox: () => (list().length ? bboxOf(list().flatMap((s) => s.pts)) : null),
-    strokes: () => strokes,
-    mark, clearMarks, screen: describe, about, targets, picture,
-    setPictureUrl(f) { pictureUrl = f; },
-    /** Paths for the study sheet. */
-    inkPaths: (id) => (strokes[id] || []).map((s) => ({ d: strokePath(s), color: s.color, opacity: s.tool === 'hl' ? 0.32 : 0.95 })),
+    /** The board on screen changed: the tutor's marks belong to the board they were made on. */
+    setBoard(id) { if (id !== boardId) { boardId = id; marksG.replaceChildren(); } },
+    /** The next stroke with a finger or the mouse is a loop (the Pencil always draws one). */
+    arm(on = true) { armed = on; layer.classList.toggle('armed', on); },
+    describe: (info) => describe(targets(), info),
+    mark, clearMarks, picture,
   };
-}
-
-/** The ink tools, under the board: draw on/off (the Pencil always draws), colours, highlighter, eraser, ask, undo. */
-export function inkBar(board, { onCheck, onAsk }) {
-  const bar = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' });
-  const draw = () => {
-    const tool = board.tool, mode = board.drawMode;
-    bar.replaceChildren(
-      h('button', { class: `icon-btn ${mode ? 'on' : ''}`, type: 'button', 'aria-pressed': String(mode), title: 'Write with a finger or the mouse (the Pencil always writes)',
-        'aria-label': 'Write on the board', onclick: () => { board.setDrawMode(!mode); draw(); } }, icon('pen')),
-      h('span', { class: 'sep' }),
-      ...INK.slice(0, 4).map((c) => h('button', { class: `swatch ${board.color === c && tool === 'pen' ? 'on' : ''}`, type: 'button', 'aria-label': `Ink colour ${c}`, style: { '--c': c },
-        onclick: () => { board.setColor(c); board.setTool('pen'); draw(); } })),
-      h('button', { class: `icon-btn ${tool === 'hl' ? 'on' : ''}`, type: 'button', 'aria-label': 'Highlighter', title: 'Highlighter', onclick: () => { board.setTool(tool === 'hl' ? 'pen' : 'hl'); draw(); } }, icon('marker')),
-      h('button', { class: `icon-btn ${tool === 'eraser' ? 'on' : ''}`, type: 'button', 'aria-label': 'Eraser', title: 'Eraser', onclick: () => { board.setTool(tool === 'eraser' ? 'pen' : 'eraser'); draw(); } }, icon('eraser')),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Undo', title: 'Undo', onclick: () => board.undo() }, icon('undo')),
-      h('span', { class: 'sep' }),
-      h('button', { class: `icon-btn ${tool === 'lasso' ? 'on' : ''}`, type: 'button', 'aria-label': 'Circle something to ask about it', title: 'Circle to ask',
-        onclick: () => { board.setTool(tool === 'lasso' ? 'pen' : 'lasso'); if (board.tool === 'lasso') { board.setDrawMode(true); onAsk?.(); } draw(); } }, icon('lasso')),
-      h('button', { class: 'btn soft sm check', type: 'button', onclick: onCheck }, icon('check'), 'Check my work'),
-    );
-  };
-  draw();
-  return { el: bar, redraw: draw };
 }

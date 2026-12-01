@@ -70,25 +70,14 @@ named parts. A part is drawn with its block unless a `reveal` cue names it, and 
 | `graph` | functions (safe expression parser) and data | axes, curves, points |
 | `orbital_boxes` | electron configurations (Hund's rule automatic) | one per subshell |
 | `forces` | free-body diagrams, flat or inclined | surface, body, one per force |
-| `energy_levels` | one-electron atoms and ions, emission and absorption lines | levels, one per transition, caption |
-| `periodic_snippet` | a window of the table with trend arrows (radius, ionisation energy) | cells, el_<Symbol>…, one per trend |
-| `two_bulbs` | gases joined by a valve, before and after mixing | bulb0, bulb1, valve, mix, caption |
-| `gas_over_water` | gas collected over water: P = gas + water vapour | flask, trough, cylinder, bubbles, bar_gas, bar_water, total, caption |
-| `manometer` | open or closed U-tube, height difference | bulb, tube, mercury, levels, labels, caption |
-| `mole_map` | stoichiometry chains (mass → mol → mol → volume…) | box0…, step1…, caption |
-| `reaction_profile` | activation energy, ΔH, a catalyst | axes, curve, reactants, products, ea, dh, catalyst, caption |
-| `titration_curve` | pH curves computed from the concentrations | axes, curve, equivalence, half, buffer, caption |
 
 `figure` puts two or three components side by side (the bomb next to the cylinder). `node engine/plan/gallery.mjs` draws
 every component's example into `out/gallery.jpg` for review. Each component has a one-line description, a parameter
 schema and an example; `node engine/plan/schema.mjs` prints the catalogue that goes into the planner prompt.
 
-A component may carry its own checks (`check(params)`, e.g. a mole map needs one step per arrow) and name the numbers
-it draws from its parameters (`shownNumbers(params)`), which are then traced like any label.
-
 Components to add next, in order of how many questions they unlock: circuits, molecules from a formula or SMILES
-(3D, via VSEPR), vectors on a grid, probability tree, right triangle with sides and angles (add physics and maths
-questions with keys to the evaluation set first).
+(3D, via VSEPR), periodic-table snippet, titration/pH curve, reaction-energy diagram, vectors on a grid, probability
+tree, right triangle with sides and angles.
 
 ## What the harness refuses (engine/plan/validate.mjs)
 

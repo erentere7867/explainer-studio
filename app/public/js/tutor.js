@@ -1,190 +1,244 @@
-// The tutor panel: the conversation about this question, streamed. The server sends JSON lines: text pieces (some
-// marked "computed" by code or "unverified"), the tutor's marks as checked tags (drawn on the board as they arrive),
-// and the end of the turn. Text is shown as a small, safe Markdown (bold, italics, lists) with $TeX$ through KaTeX,
-// built element by element: nothing the model writes is ever parsed as HTML.
+// The tutor panel: one conversation about this question, beside the lesson. A turn sends the student's message with
+// what is on the board (as text) and, when they circled something, a small picture of it; the reply streams back as
+// JSON lines: text pieces (some marked "computed" by code or "unverified"), the tutor's marks as checked tags (drawn
+// on the board as they arrive), and the end of the turn. Text is shown as a small, safe Markdown (bold, italics,
+// lists) with $TeX$ through KaTeX, built element by element: nothing the model writes is parsed as HTML.
 import katex from '/node_modules/katex/dist/katex.mjs';
-import { h, icon } from './dom.js';
+import '/node_modules/katex/dist/contrib/mhchem.mjs';
+import { h, icon, toast } from './dom.js';
 
-let mhchem = null;
-const loadChem = () => (mhchem ||= import('/node_modules/katex/dist/contrib/mhchem.mjs').catch(() => null));
-
+// ── rendering a reply ──────────────────────────────────────────────────────────────────────────────────────────
 function tex(src, display = false) {
   const span = h('span', { class: display ? 'tex display' : 'tex' });
-  try { katex.render(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 }); }
-  catch { span.textContent = src; }
+  katex.render(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
   return span;
 }
 
-// Numbers the server marked (computed / unverified) inside the text being rendered: \u0000<i>\u0000 placeholders.
-let marked = [];
-/** TeX with marked numbers in it: the numbers go back into the TeX; an unverified one marks the whole formula. */
-function texMarked(src, display) {
-  let bad = false, calc = null;
-  const plain = src.replace(/\u0000(\d+)\u0000/g, (_, i) => { const p = marked[+i]; if (p.flag === 'unverified') bad = true; else calc = p; return p.text; });
-  const t = tex(plain, display);
-  if (bad) return h('span', { class: 'num unverified', title: 'Contains a value not computed for this lesson: check it' }, t);
-  if (calc) return h('span', { class: 'num computed', title: `Computed by code: ${calc.expr}` }, t);
-  return t;
-}
-/** Inline Markdown: **bold**, *italic*, `code`, $tex$. Returns DOM nodes. */
-function inline(s) {
-  const out = [];
-  const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|\*\*([^*]+)\*\*|\*([^*\n]+)\*|`([^`]+)`/g;
-  let at = 0;
-  for (const m of s.matchAll(re)) {
-    if (m.index > at) out.push(s.slice(at, m.index));
-    if (m[1] !== undefined) out.push(texMarked(m[1], true));
-    else if (m[2] !== undefined) out.push(texMarked(m[2]));
-    else if (m[3] !== undefined) out.push(h('b', {}, ...inline(m[3])));
-    else if (m[4] !== undefined) out.push(h('i', {}, m[4]));
-    else out.push(h('code', {}, m[5]));
-    at = m.index + m[0].length;
-  }
-  if (at < s.length) out.push(s.slice(at));
-  return out;
-}
-
 /**
- * A reply's pieces -> paragraphs and lists. Pieces carry flags (computed, unverified); a flagged piece is wrapped so
- * the student can see which numbers were computed by code and which were not checked.
+ * A reply's pieces -> paragraphs and lists. Pieces the server marked (a number computed by code, or one it could not
+ * trace) stand in the text as \u0000<i>\u0000 while the Markdown is read, so a mark survives inside bold text or a
+ * formula; a formula with an unverified number in it is marked as a whole.
  */
 export function renderReply(pieces) {
-  // Join the plain text, keeping flagged pieces as placeholders that survive the Markdown pass.
-  const flagged = [];
-  let text = '';
-  for (const p of pieces) {
-    if (p.flag) { flagged.push(p); text += `\u0000${flagged.length - 1}\u0000`; } else text += p.text;
-  }
-  marked = flagged;
-  const withFlags = (s) => inline(s).flatMap((n) => {
-    if (typeof n !== 'string') return [n];
-    return n.split(/\u0000(\d+)\u0000/).map((x, i) => {
-      if (i % 2 === 0) return x;
-      const p = flagged[+x];
-      return p.flag === 'computed'
-        ? h('span', { class: 'num computed', title: `Computed by code: ${p.expr}` }, p.text)
-        : h('span', { class: 'num unverified', title: 'Not a value computed for this lesson: check it' }, p.text);
-    }).filter((x) => x !== '');
-  });
+  const marked = [];
+  const text = pieces.map((p) => (p.flag ? `\u0000${marked.push(p) - 1}\u0000` : p.text)).join('');
+  const numberEl = (p, child = p.text) => (p.flag === 'computed'
+    ? h('span', { class: 'num computed', title: `Computed by code: ${p.expr}` }, child)
+    : h('span', { class: 'num unverified', title: 'Not a value computed for this lesson: check it' }, child));
+  const formula = (src, display) => {
+    let flag = null;
+    const plain = src.replace(/\u0000(\d+)\u0000/g, (_, i) => { const p = marked[+i]; if (!flag || p.flag === 'unverified') flag = p; return p.text; });
+    return flag ? numberEl(flag, tex(plain, display)) : tex(plain, display);
+  };
+  const inline = (s) => {
+    const out = [];
+    const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|\*\*([^*]+)\*\*|\*([^*\n]+)\*|`([^`]+)`/g;
+    let at = 0;
+    for (const m of s.matchAll(re)) {
+      if (m.index > at) out.push(s.slice(at, m.index));
+      if (m[1] !== undefined) out.push(formula(m[1], true));
+      else if (m[2] !== undefined) out.push(formula(m[2], false));
+      else if (m[3] !== undefined) out.push(h('b', {}, ...inline(m[3])));
+      else if (m[4] !== undefined) out.push(h('i', {}, ...inline(m[4])));
+      else out.push(h('code', {}, m[5]));
+      at = m.index + m[0].length;
+    }
+    if (at < s.length) out.push(s.slice(at));
+    // Marked numbers left in plain text.
+    return out.flatMap((n) => (typeof n !== 'string' ? [n]
+      : n.split(/\u0000(\d+)\u0000/).map((x, i) => (i % 2 ? numberEl(marked[+x]) : x)).filter((x) => x !== '')));
+  };
   const blocks = [];
   let list = null;
-  for (const line of text.replace(/\r/g, '').split('\n')) {
+  for (const line of text.split('\n')) {
     const li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
     if (li) {
-      if (!list) { list = h(/^\s*\d/.test(line) ? 'ol' : 'ul', {}); blocks.push(list); }
-      list.append(h('li', {}, ...withFlags(li[1])));
+      if (!list) blocks.push(list = h(/^\s*\d/.test(line) ? 'ol' : 'ul', {}));
+      list.append(h('li', {}, ...inline(li[1])));
       continue;
     }
     list = null;
-    if (!line.trim()) { blocks.push(null); continue; }
     const last = blocks.at(-1);
-    if (last && last.tagName === 'P') last.append(' ', ...withFlags(line));
-    else blocks.push(h('p', {}, ...withFlags(line)));
+    if (!line.trim()) blocks.push(null);
+    else if (last?.tagName === 'P') last.append(' ', ...inline(line));
+    else blocks.push(h('p', {}, ...inline(line)));
   }
   return blocks.filter(Boolean);
 }
 
-const MARK_NAMES = { circle: 'circled', underline: 'underlined', box: 'boxed', highlight: 'highlighted', arrow: 'drew an arrow', tick: 'ticked', cross: 'crossed', note: 'wrote' };
+/** One line of text with its $TeX$ rendered (what was circled is quoted with its formulas). */
+const inlineNodes = (text) => { const [p] = renderReply([{ text }]); return p ? [...p.childNodes] : []; };
+/** "About: …" for what was circled: whole items only (cutting one could split a formula), then "…". */
+const aboutLine = (items) => {
+  const parts = [];
+  for (const a of items) {
+    const t = a.text || a.id;
+    if (parts.length && [...parts, t].join(' · ').length > 160) { parts.push('…'); break; }
+    parts.push(t);
+  }
+  return `About: ${parts.join(' · ')}`;
+};
 
-export function createTutor({ api, board, chat, emptyState, onOffer, onBusy }) {
-  let busy = false;
+// ── the panel ──────────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * board: the layer over the lesson (marks, circle to ask, the screen as text); info(): where the student is now
+ * ({ index, count, title, time, total, playing, building, said }, or null before the lesson plays); pause(): stops the
+ * lesson while the student reads; onOpen / onClose: show and hide the panel.
+ */
+export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose }) {
+  const url = `/api/tutor/${jobId}/${part}`;
+  let busy = false, circled = null, loaded = false;
 
-  function bubble(role) {
+  const ctxBoard = h('b'), ctxLine = h('span', { class: 'said' });
+  const chat = h('div', { class: 'tutor-body', 'aria-live': 'polite' });
+  const empty = h('div', { class: 'tutor-empty' },
+    h('div', { class: 'avatar big' }, icon('sparkle')),
+    h('h3', {}, 'Ask about anything on the board'),
+    h('p', {}, 'Your tutor sees the board you are on and what was just said. It answers here and shows you on the board. Circle something with the Pencil to ask about it.'),
+    h('div', { class: 'suggest' }, ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'].map((s) =>
+      h('button', { type: 'button', onclick: () => ask({ message: s }) }, s))));
+  chat.append(empty);
+  const box = h('textarea', { rows: 1, placeholder: 'Ask your tutor…', 'aria-label': 'Message the tutor',
+    oninput: () => { box.style.height = 'auto'; box.style.height = `${Math.min(140, box.scrollHeight)}px`; update(); },
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } } });
+  const sendBtn = h('button', { class: 'icon-btn send', type: 'button', 'aria-label': 'Send', onclick: () => send() }, icon('send'));
+  const lostBtn = h('button', { class: 'btn soft lost', type: 'button', onclick: () => ask({ intent: 'lost' }) }, icon('help'), 'I didn’t understand here');
+  const circleBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Circle something on the board to ask about it', title: 'Circle to ask',
+    onclick: () => { board.arm(); toast('Draw a loop around what you want to ask about.'); } }, icon('lasso'));
+  const chip = h('div', { class: 'about-chip', hidden: true });
+  const el = h('aside', { class: 'tutor', 'aria-label': 'Tutor' },
+    h('div', { class: 'tutor-head', onclick: (e) => { if (!e.target.closest('button')) onOpen(); } },
+      h('span', { class: 'grab', onclick: () => el.classList.toggle('full') }),
+      h('span', { class: 'avatar' }, icon('sparkle')), h('b', {}, 'Tutor'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
+    h('div', { class: 'context', title: 'What the tutor sees' }, icon('eye'), h('div', {}, ctxBoard, ctxLine)),
+    chat,
+    h('div', { class: 'tutor-foot' }, lostBtn, chip, h('div', { class: 'composer' }, circleBtn, box, sendBtn)));
+  const update = () => { sendBtn.disabled = busy || !(box.value.trim() || circled); lostBtn.disabled = busy; };
+  update();
+
+  const scroll = () => requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+  const bubble = (role) => {
+    empty.remove();
     const body = h('div', { class: 'msg-body' });
-    const el = h('div', { class: `msg ${role}` }, body);
-    emptyState?.remove();
-    chat.append(el);
-    return { el, body };
+    const m = h('div', { class: `msg ${role}` }, body);
+    chat.append(m);
+    return { m, body };
+  };
+  function userMessage(text, where, about) {
+    const { m, body } = bubble('me');
+    body.append(text);
+    // "board 5 "…" at 4:12" -> "Board 5 · 4:12"
+    const w = /^board (\d+) ".*" at ([\d:]+)$/.exec(where || '');
+    if (about || w) m.append(h('div', { class: 'msg-ctx' }, ...(about ? inlineNodes(about) : [`Board ${w[1]} · ${w[2]}`])));
   }
-  const scroll = () => { chat.scrollTop = chat.scrollHeight; requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; }); };
-
-  /** A finished or streaming tutor message: its pieces, its marks (to show again), its offers. */
-  function tutorMessage(events, { live = false } = {}) {
-    const m = bubble('tutor');
-    const pieces = [], tags = [], offers = [];
-    const foot = h('div', { class: 'msg-foot' });
-    const redraw = () => {
-      m.body.replaceChildren(...renderReply(pieces));
-      if (live && !done) m.body.append(h('span', { class: 'caret' }));
-      foot.replaceChildren(
-        ...offers.map((o) => h('button', { class: 'btn soft sm offer', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; onOffer?.(o.attrs.kind, o.body); } }, icon('sparkle'), o.body || 'Yes, show me')),
-        tags.length ? h('button', { class: 'linkish', type: 'button', title: 'Draw these marks on the board again', onclick: () => { board.clearMarks(); setTimeout(() => tags.forEach((t) => board.mark(t)), 420); } },
-          icon('eye'), 'Show the marks again') : null);
-      if (!foot.parentNode && (offers.length || tags.length)) m.el.append(foot);
-    };
+  /** A tutor message: its pieces, and its marks (which can be drawn again). */
+  function tutorMessage({ live = false } = {}) {
+    const { m, body } = bubble('tutor');
+    const pieces = [], marks = [];
+    const again = h('button', { class: 'linkish', type: 'button', hidden: true, title: 'Draw these marks on the board again',
+      onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show the marks again');
+    m.append(again);
     let done = !live;
-    const add = (e) => {
-      if (e.type === 'text') pieces.push(e);
-      else if (e.type === 'tag' && e.name === 'offer') offers.push(e);
-      else if (e.type === 'tag' && e.name !== 'calc') {
-        tags.push(e);
-        if (live) board.mark(e); // drawn the moment it arrives, in step with the words around it
-      }
+    const draw = () => {
+      body.replaceChildren(...renderReply(pieces));
+      if (!done) body.append(pieces.length ? h('span', { class: 'caret' }) : h('span', { class: 'typing' }, h('i'), h('i'), h('i')));
+      again.hidden = !marks.length || !done;
     };
-    events.forEach(add);
-    redraw();
-    return { add(e) { add(e); redraw(); scroll(); }, end() { done = true; redraw(); }, el: m.el, body: m.body };
+    draw();
+    return {
+      add(e) {
+        if (e.type === 'text') pieces.push(e);
+        else if (e.name === 'clear') { if (live) board.clearMarks(); }
+        else { marks.push(e); if (live) board.mark(e); } // drawn as it arrives, beside its words
+        draw();
+      },
+      end(error) { done = true; draw(); if (error) body.append(h('p', { class: 'error' }, error)); scroll(); },
+    };
   }
 
-  function userMessage(text, extra) {
-    const m = bubble('me');
-    m.body.append(text);
-    // Where the student was ("board 5 \"...\" at 4:12" -> "Board 5 · 4:12"), or what they circled.
-    const where = /^board (\d+) ".*" at ([\d:]+)$/.exec(extra || '');
-    if (where) m.el.append(h('div', { class: 'msg-ctx' }, `Board ${where[1]} · ${where[2]}`));
-    else if (extra) m.el.append(h('div', { class: 'msg-ctx' }, ...inline(extra)));
-    scroll();
-  }
-
+  /** The conversation so far. Called when the lesson plays; until the first boards are written the tutor has no
+   * plan to work from, and a later call tries again. */
   async function load() {
+    if (loaded) return;
     try {
-      const { turns } = await api('GET');
-      for (const t of turns) {
-        if (t.role === 'user') userMessage(t.text, t.where);
-        else tutorMessage(t.shown || [{ type: 'text', text: t.text.replace(/<[^>]*>/g, '') }]);
+      const r = await fetch(url);
+      if (!r.ok) return;
+      loaded = true;
+      for (const t of (await r.json()).turns) {
+        if (t.role === 'user') userMessage(t.text, t.where, t.about);
+        else { const msg = tutorMessage(); (t.shown || []).forEach((e) => msg.add(e)); msg.end(); }
       }
       scroll();
-    } catch {}
+    } catch { /* offline: the next call tries again */ }
   }
 
-  /** One turn: what the student asked, with the screen, streamed back. */
-  async function send({ message = '', intent = null, label, about = null, image = null, info }) {
+  /** A loop was drawn on the board around `items` (possibly nothing). */
+  function circle(items, poly) {
+    if (!items.length) { toast('Nothing on the board inside that loop. Draw it around a line, a number or a picture.'); return; }
+    circled = { items, poly };
+    onOpen();
+    chip.hidden = false;
+    chip.replaceChildren(icon('lasso'), h('span', {}, ...inlineNodes(aboutLine(items))),
+      h('button', { class: 'btn quiet sm', type: 'button', onclick: () => ask({ message: 'Explain this.' }) }, 'Explain this'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Do not ask about this', onclick: () => { circled = null; chip.hidden = true; update(); } }, icon('close')));
+    box.placeholder = 'What would you like to know about it?';
+    update();
+    box.focus();
+  }
+
+  function send() { if (box.value.trim() || circled) ask({ message: box.value.trim() || 'Explain this.' }); }
+
+  /** One turn: what the student asked, with the screen (and what they circled), streamed back. */
+  async function ask({ message = '', intent = null }) {
     if (busy) return;
-    busy = true; onBusy?.(true);
-    userMessage(label || message, about);
-    const reply = tutorMessage([], { live: true });
-    reply.body.append(h('span', { class: 'typing' }, h('i'), h('i'), h('i')));
+    const now = info();
+    if (!now) { toast('The tutor joins as soon as the first board plays.'); return; }
+    busy = true;
+    update();
+    onOpen();
+    pause();
+    board.clearMarks(); // the new answer draws its own
+    const c = circled;
+    circled = null; chip.hidden = true; box.value = ''; box.style.height = 'auto'; box.placeholder = 'Ask your tutor…';
+    if (c) intent = 'circle';
+    let screen = board.describe(now);
+    if (c) screen += `\nThe student circled: ${c.items.map((a) => a.id).join(', ')}`; // their contents are listed above
+    const where = `board ${now.index + 1} "${now.title}" at ${now.time}`, about = c ? aboutLine(c.items) : '';
+    userMessage(intent === 'lost' ? 'I didn’t understand here' : message, where, about);
+    const reply = tutorMessage({ live: true });
+    scroll();
+    let error = null;
     try {
-      const res = await api('POST', { message, intent, screen: info.screen, where: info.where, image });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || `the tutor could not answer (${res.status})`);
-      }
-      const reader = res.body.getReader(), dec = new TextDecoder();
+      const image = c ? await board.picture(c.poly) : null;
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: intent === 'lost' ? '' : message, intent, screen, where, about, image }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
+      // JSON lines, as they arrive.
+      const reader = r.body.getReader(), dec = new TextDecoder();
       let buf = '';
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i); buf = buf.slice(i + 1);
-          if (!line.trim()) continue;
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const line of lines.filter(Boolean)) {
           const e = JSON.parse(line);
           if (e.type === 'error') throw new Error(e.error);
-          if (e.type !== 'done' && e.type !== 'dropped') reply.add(e);
+          if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
         }
       }
-      reply.end();
-    } catch (e) {
-      reply.end();
-      reply.body.append(h('p', { class: 'error' }, e.message));
-    } finally {
-      busy = false; onBusy?.(false);
-      scroll();
-    }
+      loaded = true;
+    } catch (e) { error = e.message; }
+    reply.end(error);
+    busy = false;
+    update();
   }
 
-  loadChem();
-  return { load, send, get busy() { return busy; }, userMessage };
+  return {
+    el, load, circle, ask,
+    /** What the tutor sees, kept up to date with the lesson. */
+    setContext(title, said) { ctxBoard.textContent = title; ctxLine.textContent = said ? `“${said}”` : ''; },
+  };
 }

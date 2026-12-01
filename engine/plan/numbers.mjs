@@ -80,7 +80,6 @@ function boardStrings(b) {
   };
   walk(b);
   // Numeric component parameters that are drawn as text (number line and graph ticks are generated, not typed).
-  if (COMPONENTS[b.type]?.shownNumbers) out.push(...COMPONENTS[b.type].shownNumbers(b).map(String));
   if (COMPONENTS[b.type] && b.type === 'bars') for (const r of b.rows || []) for (const s of r.segments || []) if (!s.label) out.push(String(s.value));
   return out;
 }

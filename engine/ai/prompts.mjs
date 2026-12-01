@@ -78,7 +78,7 @@ const EXAMPLES = {
   quick: new URL('./examples/q01-quick.json', import.meta.url),
 };
 
-export const PRINCIPLES = `
+const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
 guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
 
@@ -121,7 +121,7 @@ Mistakes to avoid: background before a question exists for it; jargon defined wi
 line (each unit conversion gets its own visible step the first time); referring to wiped content; colour drift; a pause
 without an immediate reveal; a recap that is only a list; skipping the estimate; ending without transfer.`;
 
-export const FORMAT = `
+const FORMAT = `
 OUTPUT: one JSON object, the lesson plan:
 { "version": 1, "style": "<style>", "label": "Question N", "topic": "<short topic>",
   "colors": { "<colour>": "<what it stands for>", ... },
@@ -288,19 +288,22 @@ ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}`;
 }
 
-/** Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the second board on. */
+/**
+ * Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the board after the
+ * question board when that is already playing (qboard), from the question board otherwise.
+ */
 export const STREAM_FORMAT = (qboard, colors) => `
-STREAMED OUTPUT (this replaces "one JSON object" above). The student is already watching the question board below, so
-write the rest of the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no
-blank lines, no text around them). Every line is shown to the student as soon as it is complete.
+STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
+write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
+text around them). Every line is shown to the student as soon as it is complete.
 Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...},"derived":[...]}
-  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
-Then one line per board, in order, starting with the board AFTER the question board:
+${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
+` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
   {"role":"...","title":"...","layout":"...","beats":[...]}
 Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
-from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).
+from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
-${JSON.stringify(qboard)}`;
+${JSON.stringify(qboard)}` : ''}`;
 
 export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
 return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).

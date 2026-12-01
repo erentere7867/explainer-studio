@@ -161,8 +161,11 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(boardStarts(tl), []); // every board opens on its own first words, after joining
   const shifted = structuredClone(tl); shifted.subs.forEach((x) => { x.t0 += 1.5; x.t1 += 1.5; }); // a drift
   assert.ok(boardStarts(shifted).some((x) => /still being said/.test(x)));
-  assert.ok(r.summary.timeline['first board playable'] <= r.summary.timeline['lesson written']);
   assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
+  // The lesson so far, for the tutor: the boards that were shown, with the facts.
+  const sofar = JSON.parse(readFileSync(join(out, 'ai', 'plan.json'), 'utf8'));
+  assert.equal(sofar.boards.length, boards.length);
+  assert.equal(Object.keys(sofar.facts).length, 19);
   // Lines arrive in pieces: only complete lines come out.
   const sp = lineSplitter();
   assert.deepEqual(sp.push('{"a":1}\n{"b"'), ['{"a":1}']);
@@ -194,13 +197,13 @@ await test('tutor: numbers are computed or traced; a note with a typed number is
     { type: 'tag', name: 'note', attrs: { at: '100,100' }, body: 'w = 1.999 kJ' },
     { type: 'tag', name: 'note', attrs: { at: '100,100' }, body: 'q = 74.16 kJ' },
     { type: 'tag', name: 'circle', attrs: {} },
-    { type: 'tag', name: 'offer', attrs: { kind: 'detour' }, body: 'Want a picture?' },
+    { type: 'tag', name: 'script', attrs: { src: 'x' }, body: '' },
   ], { scope: calcScope(plan), values });
   assert.deepEqual(ev.filter((e) => e.flag === 'unverified').map((e) => e.text), ['61.3']);
   const calc = ev.find((e) => e.flag === 'computed');
   assert.equal(calc.text, '2 kJ'); // 74.16 + (-72.16), computed by the server
   assert.equal(ev.filter((e) => e.type === 'dropped').length, 1);
-  assert.deepEqual(ev.filter((e) => e.type === 'tag').map((e) => e.name), ['note', 'offer']);
+  assert.deepEqual(ev.filter((e) => e.type === 'tag').map((e) => e.name), ['note']);
   assert.equal(formatValue(0.019738, 3), '0.0197');
   assert.equal(formatValue(101325 * 1000), '1.013 × 10^8');
 });
@@ -221,28 +224,5 @@ await test('tutor: the prompt puts the fixed parts first and keeps the turn smal
   assert.match(m1.at(-1).content, /^SCREEN A\n\nSTUDENT: why\?$/);
   assert.ok(TUTOR_SYSTEM.length < 6000);
   assert.ok(record.length / 4 < 6000, `record ~${Math.round(record.length / 4)} tokens`);
-});
-await test('quiz: answers come from code; a question whose program fails or disagrees is dropped', async () => {
-  const { verifyQuestions, checkReply, parseReply } = await import('./quiz.mjs');
-  const prog = (v, opt) => `C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(${v}${opt ? `, option="${opt}"` : ''}, unit="kJ")`;
-  const { kept, dropped } = verifyQuestions([
-    { text: 'C = 3.00 kJ/K, ΔT = 15 K. Heat?', options: ['30 kJ', '45 kJ', '60 kJ', '4.5 kJ'], python: prog('q', 'B'), unit: 'kJ', explain: 'q = C × ΔT = 45 kJ' },
-    { text: 'Open: heat?', options: [], python: prog('q'), unit: 'kJ' },
-    { text: 'Wrong option picked', options: ['30 kJ', '45 kJ'], python: prog('q', 'A') },
-    { text: 'Broken', options: [], python: 'answer(1/0)' },
-    { text: 'No option near', options: ['1 kJ', '2 kJ'], python: prog('q') },
-  ]);
-  assert.equal(kept.length, 2);
-  assert.equal(dropped.length, 3);
-  assert.equal(kept[0].answer.option, 'B');
-  assert.equal(kept[1].answer.value, 45);
-  assert.deepEqual(parseReply('1.97e1 L'), { value: 19.7, unit: 'L' });
-  assert.deepEqual(parseReply('b)'), { option: 'B' });
-  assert.equal(checkReply(kept[0], 'B').correct, true);
-  assert.equal(checkReply(kept[0], '45').correct, true); // the number of the right option
-  assert.equal(checkReply(kept[1], '45.4 kJ').correct, true); // within 2%
-  assert.equal(checkReply(kept[1], '45 J').why, 'unit');
-  assert.equal(checkReply(kept[1], '4.5').why, 'power of ten');
-  assert.equal(checkReply(kept[1], '50').correct, false);
 });
 console.log(`${n} passed`);

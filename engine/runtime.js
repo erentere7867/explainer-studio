@@ -114,17 +114,17 @@ function molecule(el, t0) {
   };
 }
 
-// The timeline. A built page has it all at once (window.TL); a lesson that is still being written (window.LIVE)
-// starts empty and gets one board at a time (addSegment), each with its own audio, its times shifted to follow the
-// boards before it.
+// The timeline. A built page has it all at once (window.TL) and one audio file; a lesson that is still being written
+// (window.LIVE) starts empty and gets one board at a time (addSegment), each with its own audio and its times shifted
+// to follow the boards before it. segs: the stretches of lesson time and the audio file that plays each.
 const TL = window.TL || { scenes: [], blocks: [], ops: [], subs: [], pauses: [], dur: 0 };
 window.TL = TL;
-TL.segs = TL.audio ? [{ t0: 0, dur: TL.dur, audio: TL.audio }] : [];
+const segs = TL.audio ? [{ t0: 0, dur: TL.dur, audio: TL.audio }] : [];
 const blocks = [];
 const later = new Map(); // id -> units revealed by show()
 const opTargets = new Map();
 const scenes = [];
-function register(tl, root) {
+function register(tl) {
   for (const b of tl.blocks) {
     const el = $(b.id);
     const x = { ...b, el };
@@ -184,76 +184,31 @@ window.ready = (async () => {
 })();
 
 /** Appends a board of a lesson that is still being written: its HTML, its timeline (from 0) and its audio. */
-// A segment: { t0, dur, audio, aoff } — this stretch of lesson time plays `audio` from `aoff` seconds in. A built page
-// is one segment; a streamed lesson one per board; a detour or a rewritten board is placed between them (a segment
-// that spans the place is split in two, both playing the same audio file).
-const EPS = 1e-6;
-async function place(seg, at) {
+window.addSegment = async (seg) => {
   await window.ready;
+  const at = TL.dur;
+  const shifted = (list, keys) => list.map((x) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, x[k] + at])) }));
+  const tl = { scenes: shifted(seg.tl.scenes, ['t0', 't1']), blocks: shifted(seg.tl.blocks, ['t0', 't1']), ops: shifted(seg.tl.ops, ['t']) };
+  TL.scenes.push(...tl.scenes); TL.blocks.push(...tl.blocks); TL.ops.push(...tl.ops);
+  TL.subs.push(...shifted(seg.tl.subs, ['t0', 't1']));
+  TL.pauses.push(...shifted(seg.tl.pauses, ['t0', 't1']));
+  // Lay the board out while it is in the page but transparent, then hand it to seek().
   const tmp = document.createElement('div');
   tmp.innerHTML = seg.html;
   const section = tmp.firstElementChild;
-  section.style.visibility = 'hidden';
-  document.querySelector('main').append(section);
-  const sh = (x, keys) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, x[k] + at])) });
-  const tl = { scenes: seg.tl.scenes.map((x) => sh(x, ['t0', 't1'])), blocks: seg.tl.blocks.map((x) => sh(x, ['t0', 't1'])),
-    ops: seg.tl.ops.map((x) => sh(x, ['t'])) };
-  TL.subs.push(...seg.tl.subs.map((x) => sh(x, ['t0', 't1'])));
-  TL.pauses.push(...seg.tl.pauses.map((x) => sh(x, ['t0', 't1'])));
-  TL.scenes.push(...tl.scenes); TL.blocks.push(...tl.blocks); TL.ops.push(...tl.ops);
-  // Measure the layout while the board is in the page but invisible.
   section.style.opacity = 0;
-  section.style.visibility = 'visible';
+  document.querySelector('main').append(section);
   fit(section);
-  section.style.visibility = 'hidden';
-  register(tl, section);
+  register(tl);
   for (const b of blocks) if (b.rev === 'mol' && !b.render) b.render = molecule(b.el.querySelector('.mol'), b.t0);
-  TL.segs.push({ t0: at, dur: seg.dur, audio: seg.audio, aoff: 0, k: seg.k });
-  sortAll();
-}
-const byT0 = (a, b) => a.t0 - b.t0;
-function sortAll() { TL.segs.sort(byT0); TL.scenes.sort(byT0); scenes.sort(byT0); TL.subs.sort(byT0); TL.pauses.sort(byT0); }
-/** Makes T a segment boundary (splitting the segment that spans it). */
-function splitAt(T) {
-  const i = TL.segs.findIndex((s) => T > s.t0 + EPS && T < s.t0 + s.dur - EPS);
-  if (i < 0) return;
-  const s = TL.segs[i], a = T - s.t0;
-  TL.segs.splice(i, 1, { ...s, dur: a }, { ...s, t0: T, dur: s.dur - a, aoff: (s.aoff || 0) + a });
-}
-/** Moves everything from time T on by d seconds. */
-function shift(T, d) {
-  const two = (x) => { if (x.t0 >= T - EPS) { x.t0 += d; x.t1 += d; } };
-  [TL.scenes, scenes, TL.blocks, blocks, TL.subs, TL.pauses].forEach((list) => list.forEach(two));
-  TL.ops.forEach((o) => { if (o.t >= T - EPS) o.t += d; });
-  TL.segs.forEach((s) => { if (s.t0 >= T - EPS) s.t0 += d; });
-  TL.dur += d;
-}
-/** Appends a board of a lesson that is still being written: its HTML, its timeline (from 0) and its audio. */
-window.addSegment = async (seg) => {
-  const at = TL.dur;
+  segs.push({ t0: at, dur: seg.dur, audio: seg.audio });
   TL.dur = at + seg.dur;
-  await place(seg, at);
-  window.seek(Math.min(window.lastT || 0, TL.dur));
-};
-/** Puts a board (a detour, a rewritten board) in at time T; everything after it moves on. */
-window.insertSegment = async (seg, T) => {
-  splitAt(T);
-  shift(T, seg.dur);
-  await place(seg, T);
-};
-/** Takes the stretch [t0, t1) out of the lesson (a board replaced by a rewritten one); everything after moves up. */
-window.cutRange = (t0, t1) => {
-  splitAt(t0); splitAt(t1);
-  const within = (a) => a >= t0 - EPS && a < t1 - EPS;
-  for (const sc of scenes.filter((x) => within(x.t0))) sc.el.style.display = 'none';
-  const keep = (list, key = 't0') => list.splice(0, list.length, ...list.filter((x) => !within(x[key])));
-  [TL.scenes, scenes, TL.blocks, blocks, TL.subs, TL.pauses, TL.segs].forEach((l) => keep(l));
-  keep(TL.ops, 't');
-  shift(t1, -(t1 - t0));
+  window.seek(Math.min(lastT, TL.dur));
 };
 
+let lastT = 0;
 window.seek = (t) => {
-  window.lastT = t;
+  lastT = t;
   scenes.forEach((s, i) => {
     const next = scenes[i + 1];
     const o = (i ? ease(clamp((t - s.t0 - 0.05) / 0.3)) : 1) * (next ? 1 - ease(clamp((t - next.t0) / 0.25)) : 1);
@@ -325,90 +280,75 @@ window.keyFrames = (fps) => {
 // play (a video can only hold for a fixed number of seconds).
 if (!navigator.webdriver) {
   await window.ready;
-  // One audio element per segment (a built page has one); the player keeps a single lesson time across them.
-  const audios = new Map(); // audio file -> Audio (segments split from one file share it)
+  const audios = []; // one per segment, made when first needed
   const audioOf = (i) => {
-    const src = TL.segs[i]?.audio || 'audio.wav';
-    if (!audios.has(src)) {
-      const a = new Audio(src);
+    if (!audios[i]) {
+      const a = new Audio(segs[i].audio);
       a.preload = 'auto';
-      ['play', 'pause', 'ratechange', 'seeked', 'timeupdate'].forEach((ev) => a.addEventListener(ev, () => { if (TL.segs[cur]?.audio === src) emit(); }));
-      a.addEventListener('ended', () => { if (TL.segs[cur]?.audio === src) next(); });
-      audios.set(src, a);
+      ['play', 'pause', 'ratechange', 'seeked', 'timeupdate'].forEach((ev) => a.addEventListener(ev, () => { if (i === cur) emit(); }));
+      a.addEventListener('ended', () => { if (i === cur) next(); });
+      audios[i] = a;
     }
-    return audios.get(src);
+    return audios[i];
   };
-  let cur = 0, rate = 1, playing = false, stalled = false;
-  let live = !!window.LIVE, done = !window.LIVE, failed = false;
-  const segAt = (t) => { let i = 0; TL.segs.forEach((s, k) => { if (t >= s.t0 - 1e-6) i = k; }); return i; };
-  const now = () => (TL.segs.length ? TL.segs[cur].t0 + Math.max(0, Math.min(audioOf(cur).currentTime - (TL.segs[cur].aoff || 0), TL.segs[cur].dur)) : 0);
+  let cur = 0, rate = 1, playing = false;
+  let stalled = false; // at the end of the boards that are ready, waiting for the next one
+  let waiting = null; // the pause-and-try hold the student has not finished yet
+  let done = !window.LIVE, failed = false;
+  const now = () => (segs.length ? segs[cur].t0 + Math.min(audioOf(cur).currentTime, segs[cur].dur) : 0);
+  const segAt = (t) => Math.max(0, segs.findLastIndex((x) => t >= x.t0 - 1e-6));
   const badge = pauseEl.querySelector('span');
-  let waiting = null; // the hold the student has not finished yet
   const listeners = new Set();
-  const state = () => ({ t: Math.min(now(), TL.dur), dur: TL.dur, playing, rate, waiting: !!waiting, ended: done && !playing && now() >= TL.dur - 0.1,
-    building: !done, stalled, failed, boards: TL.scenes.length });
+  const state = () => {
+    const t = Math.min(now(), TL.dur);
+    return { t, dur: TL.dur, playing, rate, waiting: !!waiting, building: !done, stalled, failed, boards: TL.scenes.length,
+      ended: done && !playing && t >= TL.dur - 0.1, said: TL.subs.find((x) => t >= x.t0 && t < x.t1)?.text || '' };
+  };
   const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };
   const stopWaiting = () => { waiting = null; if (badge) badge.textContent = 'Pause and try'; document.body.classList.remove('waiting'); };
+  /** Moves playback to lesson time t in segment i. */
   function go(i, t, play) {
-    if (audioOf(i) !== audioOf(cur)) audioOf(cur).pause();
+    if (i !== cur) audioOf(cur).pause();
     cur = i;
     const a = audioOf(i);
     a.playbackRate = rate;
-    a.currentTime = Math.max(0, t - TL.segs[i].t0) + (TL.segs[i].aoff || 0);
+    a.currentTime = Math.max(0, t - segs[i].t0);
     if (play) a.play().catch(() => { playing = false; emit(); });
-    if (TL.segs[i + 1]) audioOf(i + 1); // start loading the next board's audio
+    if (segs[i + 1]) audioOf(i + 1); // start loading the next board's audio
   }
-  // The end of a segment: the next board if it is ready, otherwise wait for it ("next board is coming").
+  // The end of a segment: the next board if it is ready, otherwise wait for it.
   function next() {
-    if (TL.segs[cur + 1]) { go(cur + 1, TL.segs[cur + 1].t0, playing); return; }
-    if (!done) { stalled = true; document.body.classList.add('stalled'); }
+    if (segs[cur + 1]) go(cur + 1, segs[cur + 1].t0, playing);
+    else if (!done) stalled = true;
     else playing = false;
     emit();
   }
   const player = window.player = {
     autoPause: true,
     play() {
-      if (!TL.segs.length) return;
-      if (waiting) { const t1 = waiting.t1; stopWaiting(); go(segAt(t1), t1, true); playing = true; emit(); return; } // done thinking
-      if (TL.segs[cur]) go(cur, now(), false); // the audio may belong to another stretch of the same file
-      if (done && now() >= TL.dur - 0.1) go(0, 0, false); // from the start again
+      if (!segs.length) return;
       playing = true;
-      if (!stalled) audioOf(cur).play().catch(() => { playing = false; emit(); });
+      if (waiting) { const t1 = waiting.t1; stopWaiting(); go(segAt(t1), t1, true); } // done thinking: skip the rest of the hold
+      else if (done && now() >= TL.dur - 0.1) go(0, 0, true); // from the start again
+      else if (!stalled) audioOf(cur).play().catch(() => { playing = false; emit(); });
       emit();
     },
-    pause() { playing = false; audioOf(cur).pause(); emit(); },
+    pause() { playing = false; if (segs.length) audioOf(cur).pause(); emit(); },
     toggle() { return playing ? player.pause() : player.play(); },
     seek(t) {
-      if (!TL.segs.length) return;
+      if (!segs.length) return;
       stopWaiting();
-      stalled = false; document.body.classList.remove('stalled');
+      stalled = false;
       t = Math.max(0, Math.min(TL.dur - 0.05, t));
       go(segAt(t), t, playing);
-      window.seek(t); emit();
+      window.seek(t);
+      emit();
     },
-    setRate(r) { rate = r; audioOf(cur).playbackRate = r; emit(); },
+    setRate(r) { rate = r; if (segs.length) audioOf(cur).playbackRate = r; emit(); },
     setSubtitles(on) { document.getElementById('sub').style.display = on ? '' : 'none'; },
     boards: () => TL.scenes.map((s) => ({ id: s.id, t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
-    /** Adds a board after the board `afterId` (a detour); `replace` takes that board out first (a rewritten board). */
-    async change(seg, afterId, { replace = false } = {}) {
-      const was = playing, t = now();
-      player.pause();
-      const sc = TL.scenes.find((x) => x.id === afterId);
-      if (!sc) return false;
-      let at = sc.t1;
-      if (replace) { window.cutRange(sc.t0, sc.t1); at = sc.t0; }
-      await window.insertSegment(seg, at);
-      cur = segAt(Math.min(t, TL.dur - 0.05));
-      go(cur, Math.min(t, TL.dur - 0.05), false);
-      window.seek(now());
-      if (was) player.play();
-      emit();
-      return true;
-    },
     on(f) { listeners.add(f); f(state()); return () => listeners.delete(f); },
     state,
-    /** What is on the board now: for the tutor (see app/public/js/screen.js). */
-    get time() { return now(); },
   };
   document.body.addEventListener('click', () => player.toggle());
   document.addEventListener('keydown', (e) => {
@@ -416,22 +356,20 @@ if (!navigator.webdriver) {
     if (e.key === 'ArrowRight') player.seek(now() + 5);
     if (e.key === 'ArrowLeft') player.seek(now() - 5);
   });
-  // A lesson being written: fetch the boards that are ready, every couple of seconds, until it is finished.
-  if (live) {
-    const have = () => TL.segs.filter((x) => x.k !== undefined && x.k < 1000).length;
+  // A lesson being written: fetch the boards that are ready, every 1.5 s, until it is finished.
+  if (window.LIVE) {
     const poll = async () => {
       try {
-        const r = await fetch(`${window.LIVE.src}?from=${have()}`, { cache: 'no-store' });
+        const r = await fetch(`${window.LIVE.src}?from=${segs.length}`, { cache: 'no-store' });
         if (r.ok) {
-          const m = await r.json();
-          for (const seg of m.segments) if (seg.k === have()) await window.addSegment(seg);
-          if (m.status === 'done' && have() >= m.total) done = true;
-          if (m.status === 'failed') { done = true; failed = true; }
-          if (stalled && TL.segs[cur + 1]) { stalled = false; document.body.classList.remove('stalled'); go(cur + 1, TL.segs[cur + 1].t0, playing); }
-          if (stalled && done) { stalled = false; document.body.classList.remove('stalled'); playing = false; }
+          const feed = await r.json();
+          for (const seg of feed.segments) if (seg.k === segs.length) await window.addSegment(seg);
+          if (feed.status === 'failed') { done = true; failed = true; }
+          if (feed.status === 'done' && segs.length >= feed.total) done = true;
+          if (stalled && (segs[cur + 1] || done)) { stalled = false; next(); }
           emit();
         }
-      } catch {}
+      } catch { /* the next poll tries again */ }
       if (!done) setTimeout(poll, 1500);
     };
     poll();
@@ -442,7 +380,7 @@ if (!navigator.webdriver) {
       const hold = TL.pauses.find((p) => t >= p.t0 && t < p.t0 + 0.4);
       if (hold) {
         audioOf(cur).pause();
-        audioOf(cur).currentTime = hold.t0 - TL.segs[cur].t0;
+        audioOf(cur).currentTime = hold.t0 - segs[cur].t0;
         playing = false;
         waiting = hold;
         if (badge) badge.textContent = 'Pause and try · press play when ready';
@@ -450,9 +388,7 @@ if (!navigator.webdriver) {
         emit();
       }
     }
-    // A segment's audio can end a little before its timeline does: move on at the timeline's end.
-    if (playing && !stalled && TL.segs[cur] && t >= TL.segs[cur].t0 + TL.segs[cur].dur - 0.02 && TL.segs[cur + 1]) next();
-    if (TL.segs.length) window.seek(waiting ? waiting.t0 + 0.01 : stalled ? TL.dur - 0.01 : t);
+    if (segs.length) window.seek(waiting ? waiting.t0 + 0.01 : t);
     requestAnimationFrame(loop);
   };
   loop();
