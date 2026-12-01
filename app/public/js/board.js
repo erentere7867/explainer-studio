@@ -374,7 +374,17 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   return {
     layer,
     /** The board on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id !== boardId) { if (cur?.kind === 'eraser') cur = null; boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
+    setBoard(id) {
+      if (id === boardId) return;
+      if (cur?.kind === 'eraser') {
+        finishErase(cur.erased);
+        cur = null;
+      }
+      boardId = id;
+      drawInk();
+      marksG.replaceChildren();
+      liveG.replaceChildren();
+    },
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
     /** Tool state, for the tool bar: { tool, color, writing, armed }. */
