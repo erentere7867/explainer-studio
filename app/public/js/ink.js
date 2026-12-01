@@ -67,6 +67,20 @@ export function strokePath(s) {
 }
 export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
 
+let hitContext;
+export function touchesOutline(s, [x, y], [ex, ey], radius) {
+  const ctx = hitContext ??= document.createElement('canvas').getContext('2d');
+  ctx.lineWidth = 2 * radius;
+  ctx.lineJoin = 'round';
+  const outline = new Path2D(strokePath(s));
+  const dx = ex - x, dy = ey - y, steps = Math.ceil(2 * Math.hypot(dx, dy) / radius);
+  for (let i = 0; i <= steps; i++) {
+    const t = steps ? i / steps : 0, px = x + dx * t, py = y + dy * t;
+    if (ctx.isPointInPath(outline, px, py) || ctx.isPointInStroke(outline, px, py)) return true;
+  }
+  return false;
+}
+
 /** The strokes that touch a point (within r board units): what the eraser removes. */
 export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => {
   const radius = r + strokeRadius(s);
