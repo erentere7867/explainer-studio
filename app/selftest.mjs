@@ -26,7 +26,7 @@ console.log('ok app: precise eraser clips at the radius interpolated along the s
 const raw = [[0, 0, 0.5], [5, 6, 0.5], [20, 10, 0.5], [40, 10, 0.5], [60, 10, 0.5]];
 const centers = [[0, 0, 0.5, 0], [20, 0, 0.5, 2], [40, 0, 0.5, 3], [60, 10, 0.5, 4]];
 assert.deepEqual(splitStroke(raw, [30, 0], [30, 0], 5, undefined, centers), [
-  [...raw.slice(0, 3), [25, 10, 0.5]], [[35, 10, 0.5], ...raw.slice(3)],
+  [...raw.slice(0, 3), [25, 0, 0.5]], [[35, 0, 0.5], ...raw.slice(3)],
 ]);
 console.log('ok app: precise eraser keeps original samples outside a cut in smoothed geometry');
 

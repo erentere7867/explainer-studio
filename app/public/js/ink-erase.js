@@ -48,24 +48,22 @@ function cutter([x, y], [ex, ey], radius, widthAt) {
 export function splitStroke(pts, from, to, radius, widthAt, centerline = pts) {
   const cut = cutter(from, to, radius, widthAt);
   const parts = [];
-  let start = 0;
+  let start = 0, head = pts[0];
   const last = pts.length - 1;
-  const at = (index) => {
-    const i = Math.floor(index), t = index - i, a = pts[i];
-    return t ? a.map((v, j) => v + (pts[i + 1][j] - v) * t) : a;
-  };
-  function keep(end) {
-    if (start < end) parts.push([at(start), ...pts.slice(Math.floor(start) + 1, Math.ceil(end)), at(end)]);
+  function keep(end, tail) {
+    if (start < end) parts.push([head, ...pts.slice(Math.floor(start) + 1, Math.ceil(end)), tail]);
   }
   if (centerline.length === 1) return cut(centerline[0], centerline[0]) ? [] : null;
   for (let i = 1; i < centerline.length; i++) {
     const a = centerline[i - 1], b = centerline[i], hit = cut(a, b);
     if (!hit) continue;
     const first = a[3] ?? i - 1, end = i === centerline.length - 1 ? last : b[3] ?? i;
-    keep(first + (end - first) * hit[0]);
-    start = first + (end - first) * hit[1];
+    const [lo, hi] = hit, at = (t) => a.slice(0, 3).map((v, j) => v + (b[j] - v) * t);
+    keep(first + (end - first) * lo, at(lo));
+    start = first + (end - first) * hi;
+    head = at(hi);
   }
   if (!start) return null;
-  keep(last);
+  keep(last, pts[last]);
   return parts;
 }
