@@ -25,11 +25,14 @@ export function sheet({ title, body, foot, label }) {
 }
 
 // ── settings ──────────────────────────────────────────────────────────────────────────────────────────────────
-function control(s) {
+function control(s, onChange) {
   const v = getSetting(s.key);
   if (s.type === 'boolean') {
     return h('label', { class: 'switch' }, h('span', {}, s.label),
-      h('input', { type: 'checkbox', role: 'switch', checked: !!v, onchange: (e) => setSetting(s.key, e.target.checked) }));
+      h('input', { type: 'checkbox', role: 'switch', checked: !!v, onchange: (e) => {
+        setSetting(s.key, e.target.checked);
+        onChange?.(e.target.checked);
+      } }));
   }
   if (s.type === 'number') {
     const out = h('output', {}, `${v}×`);
@@ -59,8 +62,8 @@ function control(s) {
   return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' ? null : hint);
 }
 
-export function openSettings() {
-  const by = (keys) => keys.map((k) => store.settings.find((s) => s.key === k)).filter(Boolean).map(control);
+export function openSettings({ onPencilOnlyChange } = {}) {
+  const by = (keys) => keys.map((k) => store.settings.find((s) => s.key === k)).filter(Boolean).map((s) => control(s));
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Appearance' });
   const drawTheme = () => themeSeg.replaceChildren(...[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, label]) =>
     h('button', { type: 'button', 'aria-pressed': String(theme() === k), onclick: () => { setTheme(k); drawTheme(); } }, label)));
@@ -70,6 +73,8 @@ export function openSettings() {
     body: [
       h('div', { class: 'group' }, h('h3', {}, 'Voice'), h('div', { class: 'rows' }, by(['voice', 'tone', 'speed', 'gaps']))),
       h('div', { class: 'group' }, h('h3', {}, 'Lesson'), h('div', { class: 'rows' }, by(['subtitles', 'pauses', 'pauseLength', 'practice', 'recap']))),
+      h('div', { class: 'group' }, h('h3', {}, 'Board'), h('div', { class: 'rows' },
+        control({ key: 'pencilOnly', type: 'boolean', label: 'Write with Apple Pencil only' }, onPencilOnlyChange))),
       h('div', { class: 'group' }, h('h3', {}, 'Appearance'), h('div', { class: 'rows' }, h('div', { class: 'field' }, themeSeg))),
       h('p', { class: 'muted small', style: { margin: 0 } }, 'Voice and lesson settings apply to the next lesson you make. Playback speed and subtitles of the lesson you are watching are in its controls.'),
     ],

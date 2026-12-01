@@ -6,7 +6,7 @@ import { createBoard, createInkBar } from './board.js';
 import { fmt, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { openLibrary, openSettings, qLabel, sheet } from './sheets.js';
-import { LONG, job as jobOf, saveResume, store, subscribe } from './store.js';
+import { LONG, getSetting, job as jobOf, saveResume, store, subscribe } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [1, 1.1, 1.25, 1.5, 0.9];
@@ -38,7 +38,8 @@ export function lessonView(root, jobId, part) {
     versionsBtn,
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print',
       onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
-    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings',
+      onclick: () => openSettings({ onPencilOnlyChange: board.setPencilOnly }) }, icon('settings')),
     tutorBtn);
   const screen = h('div', { class: 'screen' });
   const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
@@ -86,6 +87,7 @@ export function lessonView(root, jobId, part) {
     // The finished board's picture (taken by the board check), for the crops the tutor gets.
     pictureUrl: (id) => (lesson()?.status === 'done' ? `/lesson/${jobId}/${part}/board/${id}.jpg` : null),
   });
+  board.setPencilOnly(Boolean(getSetting('pencilOnly')));
   fetch(inkUrl).then((r) => (r.ok ? r.json() : {})).then((all) => board.setInk(all)).catch(() => {});
   // Writing: the tools take the place of the board strip. The Pencil writes at any time and brings them up.
   const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false) });

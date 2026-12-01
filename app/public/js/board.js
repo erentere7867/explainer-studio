@@ -168,6 +168,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   let boardId = null;
   let ink = {}; // board id -> strokes
   let tool = 'pen', color = INK[0], writing = false, armed = false;
+  let pencilOnly = false;
   const undo = []; // [board id, its strokes before the change]
   const listeners = new Set(); // tool state, for the tool bar
 
@@ -198,7 +199,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   layer.addEventListener('pointerdown', (e) => {
     if (cur) return;
     const pen = e.pointerType === 'pen';
-    if (!boardId || !(pen || writing || armed)) {
+    if (!boardId || !(pen || (!pencilOnly && (writing || armed)))) {
       if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       return;
     }
@@ -372,6 +373,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     setTool(t) { tool = t; changed(); },
     setColor(c) { color = c; tool = 'pen'; changed(); },
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
+    setPencilOnly(on) { pencilOnly = on; layer.classList.toggle('pencil-only', on); },
     /** The next stroke is a loop to ask about, not ink. */
     arm(on = true) { armed = on; layer.classList.toggle('armed', on); changed(); },
     undo() {
