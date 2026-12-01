@@ -180,7 +180,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     summary.finished = new Date().toISOString();
     summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, output: 0, thinking: 0, ms: 0 });
     save();
-    return { summary, verified };
+    return { summary, verified, q, solved, facts: run.facts, answer: run.answer, calls };
   }
 
   // 3–4. Plan, validate, repair.

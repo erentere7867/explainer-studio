@@ -247,3 +247,62 @@ export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every 
 complete corrected plan as one JSON object, not a list of changes.
 
 ${report}`;
+
+// ───────────────────────────────────────── streamed lessons ─────────────────────────────────────────
+
+/**
+ * The question board, written while the question is still being solved (it needs no solution), so the lesson starts
+ * within seconds. A small, fast call: the board shows and reads the question and colours its data.
+ */
+export function questionBoardSystem(style, options = {}) {
+  const st = effectiveStyle(style, options);
+  const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
+  return `You write the first board of a narrated lesson: the question board. A voice reads the question while the
+board shows it; the rest of the lesson is written later by someone else, who keeps your colours.
+
+The question board: ${st.roleText('question')}
+
+Rules:
+- "say" is read aloud word for word by a text-to-speech voice: plain English only. Read the question itself in full,
+  in 2–4 beats, starting "Question N." Never read the answer options (they are on the board).
+- No symbols or markup in "say": write "18 degrees Celsius", "kilojoules per kelvin", "10 to the minus 3". Show one
+  thing and say another with [[shown|spoken]]: [[CaCO3|calcium carbonate]], [[ΔH|delta H]].
+- Numbers in "say" as digits exactly as in the question ("4.12 kilojoules"); never round or change a number.
+- On the board: the question as a "text" block in the board markup, with each given value and the unknown as a
+  coloured phrase {colour#id|...} in the colour it will keep for the whole lesson, highlighted by a "highlight" cue
+  when the voice says it ("at": words copied exactly from that beat's "say"). Then an "options" block (id "o") with
+  the options exactly as given (none for an open question).${st.name === 'Teach from zero' ? '\n- Last beat: a one-line summary box "[situation] · [given] · want: [quantity]" (no solving).' : ''}
+- Colours: ${QUANTITY_COLORS.join(', ')} (one per quantity); declare each in "colors" with what it stands for.
+
+${MARKUP}
+
+Return one JSON object: { "colors": { "<colour>": "<what it stands for>" }, "board": { "role": "question", "title": "Question N", "beats": [ { "say": "...", "show": [...], "cues": [...] } ] } }
+
+Example (another question):
+${JSON.stringify({ colors: example.colors, board: example.boards[0] }, null, 1)}`;
+}
+
+export function questionBoardPrompt(q) {
+  return `QUESTION ${q.id} (title it "Question ${Number(q.id.replace(/\D/g, ''))}")
+${q.text}
+${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}`;
+}
+
+/** Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the second board on. */
+export const STREAM_FORMAT = (qboard, colors) => `
+STREAMED OUTPUT (this replaces "one JSON object" above). The student is already watching the question board below, so
+write the rest of the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no
+blank lines, no text around them). Every line is shown to the student as soon as it is complete.
+Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...},"derived":[...]}
+  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
+Then one line per board, in order, starting with the board AFTER the question board:
+  {"role":"...","title":"...","layout":"...","beats":[...]}
+Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
+from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).
+THE QUESTION BOARD (already written and playing; do not write it again):
+${JSON.stringify(qboard)}`;
+
+export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
+return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).
+
+${report}`;

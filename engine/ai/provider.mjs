@@ -47,11 +47,15 @@ async function post(url, headers, body, { retries = 3, log }) {
 }
 
 // A message may carry files (images, PDFs) as { mimeType, data: base64 }: the question the student uploaded.
-const geminiBody = ({ system, messages, json, maxTokens }) => ({
+// "#low" (or minimal / medium / high) sets Gemini's thinking level: low for lesson writing and the tutor, the default
+// (high) for solving, where correctness comes first.
+const geminiBody = ({ system, messages, json, maxTokens, effort }) => ({
   ...(system && { systemInstruction: { parts: [{ text: system }] } }),
   contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user',
     parts: [...(m.files || []).map((f) => ({ inlineData: { mimeType: f.mimeType, data: f.data } })), { text: m.content }] })),
-  generationConfig: { ...(json && { responseMimeType: 'application/json' }), ...(maxTokens && { maxOutputTokens: maxTokens }) },
+  generationConfig: { ...(json && { responseMimeType: 'application/json' }), ...(maxTokens && { maxOutputTokens: maxTokens }),
+    ...(effort && effort !== 'none' && { thinkingConfig: { thinkingLevel: effort } }),
+    ...(effort === 'none' && { thinkingConfig: { thinkingBudget: 0 } }) },
 });
 
 /** Gemini's free token count for a request: checks the request shape and estimates cost without generating. */
@@ -66,6 +70,13 @@ export async function countTokens(spec, req) {
 }
 
 const replayCount = new Map();
+function writePrompt(dir, stage, n, system, messages, json) {
+  mkdirSync(dir, { recursive: true });
+  const prompt = join(dir, `${stage}-${n}.prompt.md`);
+  writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${(x.files || []).map((f) => `[attached file: ${f.path || f.mimeType}]\n`).join('')}${x.content}`),
+    `=== YOUR TURN ===\nReply as the assistant to the last USER message above${json ? ', with one JSON object and nothing else' : ''}.`].join('\n\n'));
+  return prompt;
+}
 
 /** req: { stage, system, messages: [{ role: 'user' | 'assistant', content }], json, maxTokens, log } */
 export async function complete(spec, req) {
@@ -75,12 +86,15 @@ export async function complete(spec, req) {
     const key = `${m.model}|${req.stage}`, n = (replayCount.get(key) || 0) + 1;
     replayCount.set(key, n);
     const file = join(m.model, `${req.stage}-${n}.txt`);
+    if (!existsSync(file) && m.provider === 'agent' && req.wait) {
+      // An interactive run (the app's tutor during development): write the prompt and wait for the answer file.
+      writePrompt(m.model, req.stage, n, system, messages, json);
+      for (const end = Date.now() + req.wait; !existsSync(file) && Date.now() < end;) await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 300)); // let the writer finish
+    }
     if (!existsSync(file)) {
       if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
-      mkdirSync(m.model, { recursive: true });
-      const prompt = join(m.model, `${req.stage}-${n}.prompt.md`);
-      writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${(x.files || []).map((f) => `[attached file: ${f.path || f.mimeType}]\n`).join('')}${x.content}`),
-        `=== YOUR TURN ===\nReply as the assistant to the last USER message above${json ? ', with one JSON object and nothing else' : ''}.`].join('\n\n'));
+      const prompt = writePrompt(m.model, req.stage, n, system, messages, json);
       const e = new Error(`answer needed: read ${prompt}, write the reply to ${file}`);
       e.needResponse = file;
       throw e;
@@ -92,7 +106,7 @@ export async function complete(spec, req) {
     const key = process.env.GEMINI_API_KEY;
     if (!key) throw new Error('Set GEMINI_API_KEY.');
     const { json: data, ms } = await post(`https://generativelanguage.googleapis.com/v1beta/models/${m.model}:generateContent`,
-      { 'x-goog-api-key': key }, geminiBody({ system, messages, json, maxTokens }), { log });
+      { 'x-goog-api-key': key }, geminiBody({ system, messages, json, maxTokens, effort: m.effort }), { log });
     const cand = data.candidates?.[0];
     const text = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
     if (!text) throw new Error(`no text from ${m.model} (finishReason ${cand?.finishReason}, block ${data.promptFeedback?.blockReason})`);
@@ -123,6 +137,103 @@ export async function complete(spec, req) {
   const u = data.usage || {};
   return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens,
     thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0 }, ms };
+}
+
+/**
+ * Like complete(), but the answer arrives in pieces: onText(delta) is called as text comes in (Gemini and
+ * OpenAI-compatible APIs stream server-sent events; replay and agent answers are replayed in small pieces, with
+ * REPLAY_DELAY ms between them). Returns what complete() returns, plus firstMs (time to the first text).
+ */
+export async function stream(spec, req, onText) {
+  const m = parseModel(spec);
+  const t0 = Date.now();
+  let firstMs = null;
+  const emit = (d) => { if (!d) return; if (firstMs === null) firstMs = Date.now() - t0; onText(d); };
+  if (m.provider === 'replay' || m.provider === 'agent') {
+    const r = await complete(spec, req);
+    const delay = Number(process.env.REPLAY_DELAY || 0);
+    for (let i = 0; i < r.text.length; i += 24) {
+      emit(r.text.slice(i, i + 24));
+      if (delay) await new Promise((ok) => setTimeout(ok, delay));
+    }
+    return { ...r, firstMs: firstMs ?? 0, ms: Date.now() - t0 };
+  }
+  const { system, messages, json, maxTokens = 32768, log, signal } = req;
+  let url, headers, body;
+  if (m.provider === 'gemini') {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) throw new Error('Set GEMINI_API_KEY.');
+    url = `https://generativelanguage.googleapis.com/v1beta/models/${m.model}:streamGenerateContent?alt=sse`;
+    headers = { 'x-goog-api-key': key };
+    body = geminiBody({ system, messages, json, maxTokens, effort: m.effort });
+  } else {
+    const ENDPOINT = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
+      deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'] }[m.provider];
+    url = ENDPOINT ? ENDPOINT[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
+    const key = process.env[ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY'];
+    if (!key) throw new Error(`Set ${ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY'}.`);
+    headers = { Authorization: `Bearer ${key}` };
+    const effort = m.effort === 'none' ? { thinking: { type: 'disabled' } }
+      : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
+    body = { model: m.model, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true }, ...effort,
+      ...(json && { response_format: { type: 'json_object' } }),
+      messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map((x) => ({ role: x.role,
+        content: x.files?.length ? [...x.files.filter((f) => f.mimeType.startsWith('image/')).map((f) => ({ type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } })), { type: 'text', text: x.content }] : x.content }))] };
+  }
+  let res;
+  for (let attempt = 1; ; attempt++) {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), dispatcher, signal });
+    if (res.ok) break;
+    const text = await res.text();
+    const transient = [429, 500, 502, 503, 504].includes(res.status) && !/FreeUsageLimit|insufficient|billing|credit/i.test(text);
+    if (!transient || attempt > 2) throw new Error(`HTTP ${res.status} from ${new URL(url).host}: ${text.slice(0, 600)}`);
+    log?.(`HTTP ${res.status}, retrying in ${5 * attempt} s`);
+    await new Promise((r) => setTimeout(r, 5e3 * attempt));
+  }
+  let text = '', usage = {}, finish = null, buf = '';
+  const decoder = new TextDecoder();
+  const onEvent = (data) => {
+    if (!data || data === '[DONE]') return;
+    const j = JSON.parse(data);
+    if (m.provider === 'gemini') {
+      const cand = j.candidates?.[0];
+      const d = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
+      text += d; emit(d);
+      if (cand?.finishReason) finish = cand.finishReason;
+      const u = j.usageMetadata;
+      if (u) usage = { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0, cached: u.cachedContentTokenCount || 0 };
+    } else {
+      const c = j.choices?.[0];
+      const d = c?.delta?.content || '';
+      text += d; emit(d);
+      if (c?.finish_reason) finish = c.finish_reason;
+      if (j.usage) usage = { input: j.usage.prompt_tokens, output: j.usage.completion_tokens, thinking: j.usage.completion_tokens_details?.reasoning_tokens || 0,
+        cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0 };
+    }
+  };
+  for await (const chunk of res.body) {
+    buf += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const ev = buf.slice(0, i); buf = buf.slice(i + 2);
+      onEvent(ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join(''));
+    }
+  }
+  if (buf.trim()) onEvent(buf.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join(''));
+  if (!text) throw new Error(`no text from ${m.model} (finish ${finish})`);
+  return { text, finish, usage, ms: Date.now() - t0, firstMs };
+}
+
+/**
+ * Splits streamed text into complete lines as they arrive: push(delta) returns the lines finished so far; end()
+ * returns the last one. Used for answers written as one JSON object per line.
+ */
+export function lineSplitter() {
+  let buf = '';
+  return {
+    push(d) { buf += d; const lines = buf.split('\n'); buf = lines.pop(); return lines.filter((l) => l.trim()); },
+    end() { const l = buf; buf = ''; return l.trim() ? [l] : []; },
+  };
 }
 
 /**

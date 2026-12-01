@@ -128,4 +128,41 @@ await test('autofix: repairs cue phrases, removes unspoken ones', () => {
   assert.equal(p.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
   assert.equal(p.boards[1].beats[1].cues[4].at, undefined);
 });
+await test('live: the question board plays first, boards stream in, a bad board is repaired on its own', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
+  const { lineSplitter } = await import('./provider.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-'));
+  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: good.boards[0] }));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  const bad = structuredClone(boards[4]);
+  bad.beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: this board alone goes back to the model
+  const lines = [header, ...boards.slice(1, 4), bad, ...boards.slice(5)].map((x) => JSON.stringify(x));
+  writeFileSync(join(dir, 'planner-1.txt'), lines.join('\n'));
+  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
+  const out = join(dir, 'out');
+  const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
+  const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {} });
+  const stages = r.summary.calls.map((c) => c.stage);
+  assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board', 'board-repair', 'planner']);
+  assert.equal(r.plan.boards.length, boards.length);
+  const feed = liveFeed(out);
+  assert.equal(feed.status, 'done');
+  assert.equal(feed.segments.length, boards.length);
+  assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
+  assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
+  assert.match(readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /Board 5 \(.*\) was not accepted[\s\S]*74\.61 is not a computed value/);
+  // The joined page has every board, one after another.
+  const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
+  assert.equal(tl.scenes.length, boards.length);
+  for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
+  assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);
+  assert.ok(r.summary.timeline['first board playable'] <= r.summary.timeline['lesson written']);
+  assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
+  // Lines arrive in pieces: only complete lines come out.
+  const sp = lineSplitter();
+  assert.deepEqual(sp.push('{"a":1}\n{"b"'), ['{"a":1}']);
+  assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
+  assert.deepEqual(sp.end(), []);
+});
 console.log(`${n} passed`);

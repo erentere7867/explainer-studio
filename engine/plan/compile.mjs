@@ -13,17 +13,27 @@ const MAX_HEIGHT = { wide: 560, R: 600 };
 export function compilePlan(plan) {
   const report = validatePlan(plan);
   if (!report.ok) throw new Error(`invalid lesson plan:\n${formatReport(report)}`);
-  const scenes = plan.boards.map((board, bi) => {
-    const p = `p${bi}_`;
+  const scenes = plan.boards.map((board, bi) => compileBoard(board, bi, report.held));
+  return { part: { label: plan.label, topic: plan.topic, scenes }, report };
+}
+
+/**
+ * One validated board -> one scene. Ids get the board's prefix (p<bi>_); blocks without an id get one from their
+ * place (p<bi>_b<beat>_<n>), so a board compiled on its own (a streamed lesson, a detour) never collides with another.
+ * `held` holds "<bi>:<id>.<part>" entries for parts that wait for a reveal cue.
+ */
+export function compileBoard(board, bi, held = new Set(), prefix = `p${bi}_`) {
+  {
+    const p = prefix;
     const layout = board.layout || (board.beats.some((k) => (k.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
-    const held = new Set([...report.held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
+    held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
     const options = new Map();
     const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`); // highlightable phrases get the board prefix
     const target = (t) => p + t.replace('.', '-');
-    const beats = board.beats.map((beat) => {
+    const beats = board.beats.map((beat, ki) => {
       const items = [];
-      for (const b of beat.show || []) {
-        const o = { at: b.at, to: b.side === 'right' ? 'R' : 'L', ...(b.id && { id: p + b.id }) };
+      for (const [si, b] of (beat.show || []).entries()) {
+        const o = { at: b.at, to: b.side === 'right' ? 'R' : 'L', id: p + (b.id || `b${ki}_${si}`) };
         const col = o.to === 'R' && COLUMN[layout].R ? COLUMN[layout].R : COLUMN[layout].L;
         switch (b.type) {
           case 'text': items.push(T(ns(b.text), o)); break;
@@ -42,7 +52,7 @@ export function compilePlan(plan) {
             const fig = composeFigure(parts, held, p);
             const maxH = o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide;
             const scale = Math.min(MAX_SCALE, col / fig.w, maxH / fig.h);
-            items.push(Svg(fig.w, fig.h, fig.inner, { ...o, id: o.id || `${p}fig${items.length}`, scale }));
+            items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale }));
           }
         }
       }
@@ -66,8 +76,7 @@ export function compilePlan(plan) {
       return B(beat.say, ...items);
     });
     return S(board.title, layout, ...beats);
-  });
-  return { part: { label: plan.label, topic: plan.topic, scenes }, report };
+  }
 }
 
 export { COMPONENTS };

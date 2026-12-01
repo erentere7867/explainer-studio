@@ -17,11 +17,12 @@ import { networkInterfaces } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
+import { liveFeed } from '../engine/ai/live.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const DATA = join(ROOT, 'app-data');
+const DATA = process.env.APP_DATA ? resolve(process.env.APP_DATA) : join(ROOT, 'app-data');
 const PASSWORD = process.env.APP_PASSWORD;
 // Models. Measured with DeepSeek V4.1 Flash: it solves at its default (high) effort, which got 20/20 on the
 // midterm (low effort got 19/20; the 20th was caught by the answer check), and writes lessons at low effort (faster:
@@ -29,13 +30,21 @@ const PASSWORD = process.env.APP_PASSWORD;
 // (or APP_LLM for both) override.
 // For now the app uses Gemini 4 Hydrogen for both (APP_SOLVER=deepseek:deepseek-flash and
 // APP_PLANNER=deepseek:deepseek-flash#low switch to the DeepSeek setup measured above).
-const DEFAULTS = ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen'];
+// Lessons are written with low thinking (measured: accepted as often, much faster); solving keeps the default.
+const DEFAULTS = ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen#low'];
 const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULTS[0];
 const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULTS[1];
 const LLM = PLANNER;
 // Listing the questions of an upload is copying, not reasoning: a fast, cheap model does it (the solver checks the copy
 // against the original anyway). Solving and writing the lesson use APP_LLM.
-const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || 'gemini:gemini-3.8-flash';
+// Low thinking: measured 4.6 s for a question board instead of 16.5 s (2,105 thinking tokens) at the default.
+const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || 'gemini:gemini-3.8-flash#low';
+// A streamed lesson's question board is written by a fast model while the question is being solved.
+const BOARD_LLM = process.env.APP_BOARD_LLM || READ_LLM;
+// Lessons play while they are written (APP_STREAM=0: the whole lesson is written, then built, as before).
+const STREAM = process.env.APP_STREAM !== '0';
+// APP_TTS_MODEL=fake: silent narration with the right timing (development without credits).
+const TTS_MODEL = process.env.APP_TTS_MODEL;
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
@@ -140,6 +149,10 @@ const STAGES = [ // log line -> what the student sees
   [/plan attempt 1: [1-9]/, 'Fixing what the checks found', 55], [/planner call [2-9]/, 'Fixing what the checks found', 58],
   [/plan accepted/, 'Lesson accepted', 70], [/TTS: generating/, 'Recording the narration', 75], [/^built /, 'Laying out the boards', 92],
   [/check:/, 'Boards checked', 98],
+  // streamed lessons
+  [/board call 1/, 'Reading the question aloud', 5], [/question board written/, 'Recording the question', 10],
+  [/first board playable/, 'Solving it with code', 15], [/solved at/, 'Writing the lesson', 30], [/first lesson board written/, 'Writing the lesson', 40],
+  [/lesson written at/, 'Recording the last boards', 85], [/all boards built/, 'Checking the boards', 95],
 ];
 
 /** Runs the engine's command line, line by line into onLine; resolves with the exit code. */
@@ -214,9 +227,47 @@ function startLesson(job, qid, settings) {
     }
     save(job);
   };
-  for (const t of [write, build]) Object.assign(t, { job: job.id, part });
-  enqueue(write, 'model');
+  // A streamed lesson: one task does it all (question board, solving, the lesson board by board, the board check).
+  // The page plays from the first board; lesson.built counts the boards that are ready.
+  const live = async () => {
+    const lesson = job.lessons[part];
+    Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
+    save(job);
+    mkdirSync(lessonDir, { recursive: true });
+    const { explanation: _, ...rest } = s;
+    writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
+      title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
+      settings: { ...rest, solver: SOLVER, planner: PLANNER, boardModel: BOARD_LLM, ...(TTS_MODEL && { ttsModel: TTS_MODEL }) }, solved: join(DATA, 'jobs', job.id, 'solved'),
+    }, null, 1)};\n`);
+    const onLine = (line) => {
+      lessonLog(lesson)(line);
+      const ready = /board (\d+) ready .*; (\d+) published/.exec(line);
+      if (ready) { lesson.built = Number(ready[2]); save(job); }
+    };
+    const code = await runCli(['live', lessonDir, '--only', qid, '--explanation', explanation, '--check'], onLine);
+    const dir = partDir(job.id, part);
+    if (code !== 0 || !lesson.log.some((l) => /plan accepted/.test(l))) {
+      // What was published keeps playing; the student sees that the rest could not be made.
+      Object.assign(lesson, { built: liveCount(dir) });
+      return fail(lesson, code);
+    }
+    const page = join(dir, 'index.html');
+    const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
+    Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [],
+      built: liveCount(dir), took: Math.round((Date.now() - lesson.started) / 1000) });
+    const summary = join(dir, 'ai', 'live-summary.json');
+    if (existsSync(summary)) {
+      const { corrected, timeline, totals } = JSON.parse(readFileSync(summary, 'utf8'));
+      Object.assign(lesson, { timeline, tokens: totals });
+      const q = job.questions.find((x) => x.id === qid);
+      if (corrected?.after && q) Object.assign(q, { text: corrected.after.text, options: corrected.after.options, corrected: true });
+    }
+    save(job);
+  };
+  for (const t of [write, build, live]) Object.assign(t, { job: job.id, part });
+  enqueue(STREAM ? live : write, 'model');
 }
+const liveCount = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'live.json'), 'utf8')).built; } catch { return 0; } };
 
 /** An MP4 of a finished lesson, on request (CPU heavy: a few minutes for a 10-minute lesson). */
 function startVideo(job, part) {
@@ -379,6 +430,18 @@ const server = createServer(async (req, res) => {
       if (!existsSync(full)) return send(res, 404, { error: 'not found' });
       if (!existsSync(small)) await run('ffmpeg', ['-v', 'error', '-y', '-i', full, '-vf', 'scale=480:-2', '-q:v', '5', small]);
       return sendFile(res, existsSync(small) ? small : full, 86400);
+    }
+    // A lesson that plays while it is written: its page, the boards that are ready, and each board's audio.
+    const lv = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(live|live\.json|seg\/(\d+)\.m4a)$/.exec(p);
+    if (lv) {
+      const dir = partDir(lv[1], lv[2]);
+      if (lv[3] === 'live') return existsSync(join(dir, 'live.html')) ? send(res, 200, readFileSync(join(dir, 'live.html')), 'text/html; charset=utf-8') : send(res, 404, { error: 'not found' });
+      if (lv[3] === 'live.json') {
+        const feed = liveFeed(dir, Number(url.searchParams.get('from')) || 0);
+        return feed ? send(res, 200, feed) : send(res, 404, { error: 'not found' });
+      }
+      const file = join(dir, 'seg', `${lv[4]}.m4a`);
+      return existsSync(file) ? streamFile(req, res, file, 'audio/mp4') : send(res, 404, { error: 'not found' });
     }
     // The lesson page itself and its narration (out/job-<id>-<part>/<part>/).
     const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a|audio\.wav)?$/.exec(p);

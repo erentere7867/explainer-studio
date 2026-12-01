@@ -19,6 +19,7 @@ export function lessonView(root, jobId, part) {
   let st = { t: 0, dur: 0, playing: false };
   let boards = [];
   let shown = null; // 'page' | 'building' | 'failed'
+  let failedNote = false, thumbsDone = false;
   let lastSave = 0;
   const cleanups = [];
 
@@ -31,6 +32,7 @@ export function lessonView(root, jobId, part) {
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
     tutorBtn);
   const screen = h('div', { class: 'screen' });
+  const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
   const stage = h('div', { class: 'stage' }, screen);
 
   const playBtn = h('button', { class: 'icon-btn play', type: 'button', 'aria-label': 'Play' }, icon('play'));
@@ -151,9 +153,14 @@ export function lessonView(root, jobId, part) {
     const q = j.questions?.find((x) => x.id === l.qid);
     titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid)} · `, rich(q?.text?.split('\n')[0] || j.name)),
       h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, j.name].filter(Boolean).join(' · ')));
-    controls.classList.toggle('off', !(l.status === 'done' && l.page));
-    if (l.status === 'done' && l.page) {
+    // A streamed lesson plays from its first board, while the rest is written.
+    const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));
+    controls.classList.toggle('off', !playable);
+    if (playable) {
       if (shown !== 'page') { shown = 'page'; loadPage(l); }
+      // The lesson just finished: its board pictures exist now.
+      if (l.status === 'done' && P && !thumbsDone) { thumbsDone = true; boards = P.boards(); drawThumbs(boards, l, false); lastBoard = -1; }
+      if (l.status === 'failed' && !failedNote) { failedNote = true; toast('The rest of this lesson could not be made. You can watch what is ready.', 5000); }
       return;
     }
     shown = l.status === 'failed' ? 'failed' : 'building';
@@ -181,7 +188,7 @@ export function lessonView(root, jobId, part) {
 
   function loadPage(l) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
-    screen.replaceChildren(frame);
+    screen.replaceChildren(frame, coming);
     boards = l.boards || [];
     drawThumbs(boards, l);
     fit();
@@ -191,7 +198,9 @@ export function lessonView(root, jobId, part) {
       P = w.player;
       if (!P) return;
       boards = P.boards();
-      drawThumbs(boards, l);
+      drawThumbs(boards, l, P.state().building);
+      // A lesson that just started: play it (the student asked for it a moment ago).
+      if (l.status !== 'done' && !l.resume && Date.now() - (l.started || 0) < 5 * 60e3) P.play();
       P.setSubtitles(cc);
       // Resume where the student left off (unless they had finished it).
       const r = l.resume;
@@ -203,7 +212,7 @@ export function lessonView(root, jobId, part) {
   }
 
   // ── controls ────────────────────────────────────────────────────────────────────────────────────────────────
-  let dragging = false, lastBoard = -1;
+  let dragging = false, lastBoard = -1, wasBuilding = false;
   const current = () => { let i = 0; boards.forEach((b, k) => { if (st.t >= b.t - 0.05) i = k; }); return i; };
   function onState(s) {
     const was = st.playing;
@@ -216,6 +225,15 @@ export function lessonView(root, jobId, part) {
     scrub.setAttribute('aria-valuenow', Math.round(s.t));
     if (ticks.childElementCount !== Math.max(0, boards.length - 1)) ticks.replaceChildren(...boards.slice(1).map((b) => h('i', { class: 'tick', style: { left: `${(100 * b.t) / s.dur}%` } })));
     const i = current();
+    // A streamed lesson grows: new boards join the strip and the timeline as they are ready.
+    if (s.boards !== boards.length || s.building !== wasBuilding) {
+      wasBuilding = s.building;
+      boards = P.boards();
+      drawThumbs(boards, jobOf(jobId)?.lessons?.[part], s.building);
+      ticks.replaceChildren();
+      lastBoard = -1;
+    }
+    coming.hidden = !s.stalled;
     if (i !== lastBoard) {
       lastBoard = i;
       [...thumbs.children].forEach((t, k) => t.classList.toggle('now', k === i));
@@ -264,7 +282,7 @@ export function lessonView(root, jobId, part) {
   document.addEventListener('keydown', keys);
   cleanups.push(() => document.removeEventListener('keydown', keys));
 
-  function drawThumbs(list, l) {
+  function drawThumbs(list, l, more = false) {
     if (!list) { // still building: placeholders where the boards will be
       const n = { teach: 9, explain: 6, quick: 4 }[l.explanation] || 6;
       thumbs.replaceChildren(...Array.from({ length: n }, (_, i) => h('div', { class: 'thumb pending', role: 'listitem' },
@@ -273,9 +291,13 @@ export function lessonView(root, jobId, part) {
     }
     thumbs.replaceChildren(...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, type: 'button', role: 'listitem',
       'aria-label': `Board ${i + 1}: ${b.title}`, onclick: () => P && (P.seek(b.t + 0.01), P.play()) },
-    h('div', { class: 'pic' }, h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
+    // Board pictures are taken by the board check when the lesson is finished.
+    h('div', { class: 'pic' }, l?.status === 'done' ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
       h('span', { class: 'n' }, i + 1), h('i', { class: 'seen', style: { width: '0' } })),
-    h('span', {}, b.title))));
+    h('span', {}, b.title))),
+    // Boards still being written.
+    ...(more ? [0, 1].map((k) => h('div', { class: 'thumb pending', role: 'listitem' },
+      h('div', { class: `pic ${k ? 'skeleton' : ''}` }, k ? '' : 'writing…'), h('span', {}, k ? '' : 'Next board'))) : []));
   }
 
   // Leaving: keep the place.

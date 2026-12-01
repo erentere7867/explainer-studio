@@ -3,7 +3,7 @@
 import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
-import { checkNumbers } from './numbers.mjs';
+import { checkBoardNumbers, knownValues } from './numbers.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -60,27 +60,222 @@ function componentColors(params, out = []) {
 
 const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫πθλ₀₁₂₃₄₅₆₇₈₉]/;
 
-export function validatePlan(plan) {
+const boardSchema = planSchema.properties.boards.items;
+const checkBoardShape = ajv.compile(boardSchema);
+const headerSchema = { ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
+  properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')) };
+const checkHeaderShape = ajv.compile(headerSchema);
+
+/**
+ * What every board check needs to know about the lesson: the style, the colour key, the key sentence and the values
+ * numbers may trace to. A streamed lesson builds it from the header line (and the question board's colours).
+ */
+export function lessonContext(plan) {
+  const style = effectiveStyle(plan.style, plan.options);
+  const declared = new Set([...Object.keys(plan.colors || {}), ...EMPHASIS_COLORS]);
+  const known = plan.facts ? knownValues(plan) : null;
+  return { style, declared, key: norm(plan.key_sentence || ''), known, colors: Object.keys(plan.colors || {}) };
+}
+
+/** The header of a streamed lesson (everything but the boards). */
+export function validateHeader(header) {
+  const errors = [];
+  if (!checkHeaderShape(header)) for (const e of ajvMessages(checkHeaderShape.errors, 'header')) errors.push(e);
+  return { ok: !errors.length, errors, warnings: [] };
+}
+
+/**
+ * The checks local to one board: structure, blocks and components, ids and cue targets, narration hazards, TeX,
+ * colours and numbers. Returns its errors and warnings and what the lesson-wide checks need (words, pauses, key
+ * sentence count, the answer cue).
+ */
+export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const errors = [], warnings = [];
   const err = (path, message, fix) => errors.push({ path, message, fix });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
-
-  if (!checkPlan(plan)) {
-    for (const e of ajvMessages(checkPlan.errors, '')) err(e.path, e.message);
-    return { ok: false, errors, warnings, stats: null };
+  const board = plan.boards[bi];
+  const bpath = `boards[${bi}]`;
+  const res = { errors, warnings, held: new Set(), words: 0, pauses: 0, pauseSecs: 0, keyCount: 0, answerCue: null };
+  if (!checkBoardShape(board)) {
+    for (const e of ajvMessages(checkBoardShape.errors, bpath)) err(e.path, e.message);
+    return res;
   }
-  const style = effectiveStyle(plan.style, plan.options);
-  const declared = new Set([...Object.keys(plan.colors), ...EMPHASIS_COLORS]);
+  const { style, declared } = ctx;
   const checkColor = (path, c) => {
     if (!declared.has(c)) err(path, `uses colour "${c}", which the colour key does not define`,
-      `add "${c}": "<what it stands for>" to "colors", or use a colour that is already in the key (${Object.keys(plan.colors).join(', ')})`);
+      `add "${c}": "<what it stands for>" to "colors", or use a colour that is already in the key (${ctx.colors.join(', ')})`);
   };
   const checkMarkup = (path, s) => {
     for (const m of s.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|/g)) checkColor(path, m[1]);
     for (const m of s.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(path, m[1]);
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }
   };
+  const ids = new Map(); // id -> { kind, parts?, letters? }
+  const addId = (path, id, info) => {
+    if (ids.has(id)) err(path, `id "${id}" is used twice on this board`, 'give every block, component and highlightable phrase on a board its own id');
+    ids.set(id, info);
+  };
+  let blocks = 0, boardWords = 0, boardPause = 0;
+  board.beats.forEach((beat, ki) => {
+    const kpath = `${bpath}.beats[${ki}]`;
+    (beat.show || []).forEach((blk, si) => {
+      const path = `${kpath}.show[${si}] (${blk.type})`;
+      blocks++;
+      const checkBlock = (b, p, inFigure) => {
+        const { type, id, side, at, ...fields } = b;
+        const isComponent = !!COMPONENTS[type];
+        if (!BLOCKS[type] && !isComponent) { err(p, `unknown block type "${type}"`); return; }
+        if (inFigure && !isComponent) { err(p, `a figure can only hold components, not "${type}"`); return; }
+        if (inFigure && (side || at)) err(p, 'items inside a figure cannot have side or at', 'put side/at on the figure block itself');
+        const check = fieldsOf(type);
+        if (!check(fields)) {
+          for (const e of ajvMessages(check.errors, p)) err(e.path, e.message, isComponent ? `see the ${type} example in the catalogue` : undefined);
+          // Register the id anyway, so cues pointing at it do not produce follow-on errors.
+          if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
+          return;
+        }
+        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id');
+        if (id !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(id)) err(p, `id "${id}" must be letters, digits and _ starting with a letter`);
+        if (isComponent) {
+          let parts = [];
+          try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
+          const extra = COMPONENTS[type].check?.(fields) || [];
+          for (const x of extra) err(p, x.message || x, x.fix);
+          if (type === 'graph') for (const c of fields.curves || []) {
+            if (!c.expr && !c.data) err(p, `curve "${c.id}" needs expr or data`);
+            if (c.expr) {
+              try { parseExpr(c.expr); } catch (e) { err(p, e.message); }
+              const other = exprNames(c.expr).filter((n) => n !== 'x');
+              if (other.length) err(p, `curve "${c.id}" uses ${other.join(', ')}; a curve is a function of x only`, 'write the numbers into the expression');
+            }
+          }
+          if (type === 'number_line') {
+            const ticks = (fields.max - fields.min) / fields.step;
+            if (!(fields.max > fields.min)) err(p, 'max must be greater than min');
+            else if (ticks > 40) err(p, `${Math.round(ticks)} ticks are too many to read`, `use a step of at least ${+((fields.max - fields.min) / 40).toPrecision(2)} (or narrow min–max)`);
+            const outside = [...(fields.points || []).map((x) => x.value), ...(fields.intervals || []).flatMap((x) => [x.from, x.to]), ...(fields.hops || []).flatMap((x) => [x.from, x.to])]
+              .filter((v) => v < fields.min || v > fields.max);
+            if (outside.length) err(p, `values outside min–max: ${outside.join(', ')}`, 'widen min–max so every marked value is on the line');
+          }
+          if (type === 'graph' && (!(fields.x[1] > fields.x[0]) || !(fields.y[1] > fields.y[0]))) err(p, 'x and y ranges must be [low, high]');
+          if (type === 'energy_flow' && new Set(fields.flows.map((f) => f.side)).size < fields.flows.length) err(p, 'two flows on the same side', 'one flow per side (left, right)');
+          if (id) addId(p, id, { kind: 'component', type, parts });
+          for (const c of componentColors(fields)) checkColor(p, c);
+          for (const s of JSON.stringify(fields).match(/"(label|note|title|subtitle|caption|body|edge|row|layer|stack)":"([^"]*)"/g) || []) {
+            if (/\$|\\/.test(s)) err(p, `drawing labels are plain text: ${s}`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
+          }
+        } else {
+          if (id) addId(p, id, type === 'options' ? { kind: 'options', letters: (fields.items || []).map((_, k) => 'ABCDEFGH'[k]) } : { kind: 'block' });
+          for (const t of blockTexts(b)) {
+            checkMarkup(p, t);
+            for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
+          }
+          if (type === 'math') {
+            try { tex(fields.tex, true); } catch (e) { err(p, `TeX error: ${e.message.split('\n')[0]}`, 'fix the equation; \\ce{} for chemistry, \\blue{} etc. for colours'); }
+            for (const m of fields.tex.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(p, m[1]);
+            // Visible characters: about 70 fit across a wide board, about 44 in one column of a split board.
+            const visible = fields.tex.replace(/\\[a-zA-Z]+|[{}\s^_]/g, '').length;
+            const split = board.layout === 'split' || board.layout === 'half' || board.beats.some((k) => (k.show || []).some((x) => x.side === 'right'));
+            if (visible > (split ? 44 : 70)) warn(p, `long equation (${visible} characters) for a ${split ? 'split-board column' : 'wide board'}; it will be shrunk or overflow`, 'split it across two math blocks');
+          }
+        }
+        if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) {
+          err(p, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+        }
+      };
+      if (blk.type === 'figure') {
+        const { type, side, at, id, ...fields } = blk;
+        const check = fieldsOf('figure');
+        if (!check(fields)) { for (const e of ajvMessages(check.errors, path)) err(e.path, e.message); return; }
+        if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) err(path, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+        fields.items.forEach((it, k) => checkBlock(it, `${path}.items[${k}] (${it.type})`, true));
+      } else checkBlock(blk, path, false);
+    });
+  });
+  // Cues are checked after all blocks of the board are known (a cue may point at a block shown in an earlier beat).
+  board.beats.forEach((beat, ki) => {
+    const kpath = `${bpath}.beats[${ki}]`, shown = shownText(beat.say);
+    (beat.cues || []).forEach((cue, ci) => {
+      const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
+      if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+      const [head, part] = cue.target.split('.');
+      const t = ids.get(head);
+      if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`); return; }
+      if (t.kind === 'broken') return;
+      if (['answer', 'pick', 'strike'].includes(cue.do)) {
+        if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
+        // Only the answer board decides the question's answer; a twin problem has options of its own.
+        if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
+      } else if (cue.do === 'reveal') {
+        if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
+        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`); return; }
+        res.held.add(`${bi}:${cue.target}`);
+      } else if (part) {
+        if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`);
+        if (t.kind === 'options' && !t.letters.includes(part)) err(path, `${head} has no option ${part}`);
+        if (t.kind === 'block' || t.kind === 'phrase') err(path, `"${head}" has no parts`, `target "${head}" itself`);
+      }
+    });
+    // Narration: the voice reads "say" literally.
+    const spoken = beat.say.replace(/\[\[[^\]]*\]\]/g, ' ');
+    const sym = spoken.match(SYMBOLS);
+    if (sym) err(kpath, `narration contains "${sym[0]}" outside [[shown|spoken]]; the voice reads text literally`, `write it as [[shown|how it is said]], e.g. [[ΔH|delta H]], or spell it out ("18 degrees Celsius")`);
+    const mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
+    if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
+    const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
+    if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
+    if (/^\s*(say|read|speak)\b[^:]{0,40}:/i.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
+    if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
+    const n = countWords(spokenText(beat.say));
+    if (n > 70) warn(kpath, `${n} words in one beat`, 'split it into two beats so the board can change in between');
+    boardWords += n;
+    if (ctx.key && norm(spokenText(beat.say)).includes(ctx.key)) res.keyCount++;
+    if (beat.pause) {
+      res.pauses++; boardPause += beat.pause;
+      if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 8–10 s for the twin problem');
+    }
+  });
+  if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
+  const secs = boardWords / WORDS_PER_SECOND + boardPause;
+  if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
+  if (board.role === 'your_turn' && style?.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
+  if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
+  if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix);
+  // Every number must trace back to the question or to the solver's computation.
+  if (ctx.known) {
+    const nums = checkBoardNumbers(board, bi, ctx.known.values);
+    for (const e of nums.errors.slice(0, 12)) err(e.path, e.message, e.fix);
+    if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`);
+    res.numbersChecked = nums.checked;
+  }
+  res.words = boardWords; res.pauseSecs = boardPause;
+  return res;
+}
 
+// The answer options are on the board; reading them aloud only makes the student wait.
+function optionsReadAloud(plan, bi) {
+  const b = plan.boards[bi];
+  const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
+  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
+  // An option counts as read when its number (or, for a text option, its words) is spoken.
+  const key = (o) => (String(o).match(/\d+(?:\.\d+)?/) || [loose(o)])[0];
+  const read = options.filter((o) => key(o) && said.includes(key(o))).length;
+  if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
+    return [{ path: `boards[${bi}]`, message: `the narration reads the answer options aloud (${read} of ${options.length})`, fix: 'read the question itself; the options are on the board and are not read out' }];
+  }
+  return [];
+}
+
+/**
+ * The checks that need the whole lesson: the template (roles, order, counts), pauses, the key sentence repeated,
+ * the answer cue, the derived values, and the length. `boards` are validateBoard's results, in order.
+ */
+export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
+  const errors = [], warnings = [];
+  const err = (path, message, fix) => errors.push({ path, message, fix });
+  const warn = (path, message, fix) => warnings.push({ path, message, fix });
+  const { style } = ctx;
   // Template: roles allowed by the style, in order, with the required count of each.
   let rank = 0, last = null;
   const counts = {};
@@ -100,145 +295,12 @@ export function validatePlan(plan) {
     if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, 'merge steps: each board can carry two short calculations');
   }
   if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
+  const lastBoard = plan.boards.at(-1);
+  if (lastBoard?.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 
-  // Per board: blocks, ids, cue targets, narration.
-  const held = new Set();
-  let pauses = 0, totalWords = 0, keyCount = 0, answerCue = null, pauseSecs = 0;
-  const key = norm(plan.key_sentence);
-  plan.boards.forEach((board, bi) => {
-    const bpath = `boards[${bi}]`;
-    const ids = new Map(); // id -> { kind, parts?, letters? }
-    const addId = (path, id, info) => {
-      if (ids.has(id)) err(path, `id "${id}" is used twice on this board`, 'give every block, component and highlightable phrase on a board its own id');
-      ids.set(id, info);
-    };
-    let blocks = 0, boardWords = 0, boardPause = 0;
-    board.beats.forEach((beat, ki) => {
-      const kpath = `${bpath}.beats[${ki}]`;
-      (beat.show || []).forEach((blk, si) => {
-        const path = `${kpath}.show[${si}] (${blk.type})`;
-        blocks++;
-        const checkBlock = (b, p, inFigure) => {
-          const { type, id, side, at, ...fields } = b;
-          const isComponent = !!COMPONENTS[type];
-          if (!BLOCKS[type] && !isComponent) { err(p, `unknown block type "${type}"`); return; }
-          if (inFigure && !isComponent) { err(p, `a figure can only hold components, not "${type}"`); return; }
-          if (inFigure && (side || at)) err(p, 'items inside a figure cannot have side or at', 'put side/at on the figure block itself');
-          const check = fieldsOf(type);
-          if (!check(fields)) {
-            for (const e of ajvMessages(check.errors, p)) err(e.path, e.message, isComponent ? `see the ${type} example in the catalogue` : undefined);
-            // Register the id anyway, so cues pointing at it do not produce follow-on errors.
-            if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
-            return;
-          }
-          if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id');
-          if (id !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(id)) err(p, `id "${id}" must be letters, digits and _ starting with a letter`);
-          if (isComponent) {
-            let parts = [];
-            try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
-            if (type === 'graph') for (const c of fields.curves || []) {
-              if (!c.expr && !c.data) err(p, `curve "${c.id}" needs expr or data`);
-              if (c.expr) {
-                try { parseExpr(c.expr); } catch (e) { err(p, e.message); }
-                const other = exprNames(c.expr).filter((n) => n !== 'x');
-                if (other.length) err(p, `curve "${c.id}" uses ${other.join(', ')}; a curve is a function of x only`, 'write the numbers into the expression');
-              }
-            }
-            if (type === 'number_line') {
-              const ticks = (fields.max - fields.min) / fields.step;
-              if (!(fields.max > fields.min)) err(p, 'max must be greater than min');
-              else if (ticks > 40) err(p, `${Math.round(ticks)} ticks are too many to read`, `use a step of at least ${+((fields.max - fields.min) / 40).toPrecision(2)} (or narrow min–max)`);
-              const outside = [...(fields.points || []).map((x) => x.value), ...(fields.intervals || []).flatMap((x) => [x.from, x.to]), ...(fields.hops || []).flatMap((x) => [x.from, x.to])]
-                .filter((v) => v < fields.min || v > fields.max);
-              if (outside.length) err(p, `values outside min–max: ${outside.join(', ')}`, 'widen min–max so every marked value is on the line');
-            }
-            if (type === 'graph' && (!(fields.x[1] > fields.x[0]) || !(fields.y[1] > fields.y[0]))) err(p, 'x and y ranges must be [low, high]');
-            if (type === 'energy_flow' && new Set(fields.flows.map((f) => f.side)).size < fields.flows.length) err(p, 'two flows on the same side', 'one flow per side (left, right)');
-            if (id) addId(p, id, { kind: 'component', type, parts });
-            for (const c of componentColors(fields)) checkColor(p, c);
-            for (const s of JSON.stringify(fields).match(/"(label|note|title|subtitle|caption|body|edge|row|layer|stack)":"([^"]*)"/g) || []) {
-              if (/\$|\\/.test(s)) err(p, `drawing labels are plain text: ${s}`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
-            }
-          } else {
-            if (id) addId(p, id, type === 'options' ? { kind: 'options', letters: (fields.items || []).map((_, k) => 'ABCDEFGH'[k]) } : { kind: 'block' });
-            for (const t of blockTexts(b)) {
-              checkMarkup(p, t);
-              for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
-            }
-            if (type === 'math') {
-              try { tex(fields.tex, true); } catch (e) { err(p, `TeX error: ${e.message.split('\n')[0]}`, 'fix the equation; \\ce{} for chemistry, \\blue{} etc. for colours'); }
-              for (const m of fields.tex.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(p, m[1]);
-              // Visible characters: about 70 fit across a wide board, about 44 in one column of a split board.
-              const visible = fields.tex.replace(/\\[a-zA-Z]+|[{}\s^_]/g, '').length;
-              const split = board.layout === 'split' || board.layout === 'half' || board.beats.some((k) => (k.show || []).some((x) => x.side === 'right'));
-              if (visible > (split ? 44 : 70)) warn(p, `long equation (${visible} characters) for a ${split ? 'split-board column' : 'wide board'}; it will be shrunk or overflow`, 'split it across two math blocks');
-            }
-          }
-          if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) {
-            err(p, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
-          }
-        };
-        if (blk.type === 'figure') {
-          const { type, side, at, id, ...fields } = blk;
-          const check = fieldsOf('figure');
-          if (!check(fields)) { for (const e of ajvMessages(check.errors, path)) err(e.path, e.message); return; }
-          if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) err(path, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
-          fields.items.forEach((it, k) => checkBlock(it, `${path}.items[${k}] (${it.type})`, true));
-        } else checkBlock(blk, path, false);
-      });
-    });
-    // Cues are checked after all blocks of the board are known (a cue may point at a block shown in an earlier beat).
-    board.beats.forEach((beat, ki) => {
-      const kpath = `${bpath}.beats[${ki}]`, shown = shownText(beat.say);
-      (beat.cues || []).forEach((cue, ci) => {
-        const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
-        if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"');
-        const [head, part] = cue.target.split('.');
-        const t = ids.get(head);
-        if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`); return; }
-        if (t.kind === 'broken') return;
-        if (['answer', 'pick', 'strike'].includes(cue.do)) {
-          if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
-          // Only the answer board decides the question's answer; a twin problem has options of its own.
-          if (cue.do === 'answer' && board.role === 'answer') answerCue = { board: board.role, letter: part };
-        } else if (cue.do === 'reveal') {
-          if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
-          if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`); return; }
-          held.add(`${bi}:${cue.target}`);
-        } else if (part) {
-          if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`);
-          if (t.kind === 'options' && !t.letters.includes(part)) err(path, `${head} has no option ${part}`);
-          if (t.kind === 'block' || t.kind === 'phrase') err(path, `"${head}" has no parts`, `target "${head}" itself`);
-        }
-      });
-      // Narration: the voice reads "say" literally.
-      const spoken = beat.say.replace(/\[\[[^\]]*\]\]/g, ' ');
-      const sym = spoken.match(SYMBOLS);
-      if (sym) err(kpath, `narration contains "${sym[0]}" outside [[shown|spoken]]; the voice reads text literally`, `write it as [[shown|how it is said]], e.g. [[ΔH|delta H]], or spell it out ("18 degrees Celsius")`);
-      const mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
-      if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
-      const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
-      if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
-      if (/^\s*(say|read|speak)\b[^:]{0,40}:/i.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
-      if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
-      const n = countWords(spokenText(beat.say));
-      if (n > 70) warn(kpath, `${n} words in one beat`, 'split it into two beats so the board can change in between');
-      boardWords += n;
-      if (norm(spokenText(beat.say)).includes(key)) keyCount++;
-      if (beat.pause) {
-        pauses++; boardPause += beat.pause;
-        if (bi === plan.boards.length - 1 && ki === board.beats.length - 1) err(kpath, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
-        if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 8–10 s for the twin problem');
-      }
-    });
-    if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
-    const secs = boardWords / WORDS_PER_SECOND + boardPause;
-    if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
-    if (board.role === 'your_turn' && style.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
-    if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
-    totalWords += boardWords; pauseSecs += boardPause;
-  });
-
+  const pauses = boards.reduce((a, b) => a + b.pauses, 0), keyCount = boards.reduce((a, b) => a + b.keyCount, 0);
+  const totalWords = boards.reduce((a, b) => a + b.words, 0), pauseSecs = boards.reduce((a, b) => a + b.pauseSecs, 0);
+  const answerCue = boards.map((b) => b.answerCue).filter(Boolean).at(-1) || null;
   if (pauses < style.pauses[0] || pauses > style.pauses[1]) {
     err('boards', `${pauses} pauses; the ${style.name} style uses ${style.pauses[0]}–${style.pauses[1]}`,
       pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate, the twin problem or the recap questions' : 'remove some pauses');
@@ -251,26 +313,8 @@ export function validatePlan(plan) {
     if (!answerCue) err('answer', `the answer is option ${plan.answer.option} but no "answer" cue picks it`, 'on the answer board, add { "do": "answer", "target": "<options id>.' + plan.answer.option + '" }');
     else if (answerCue.letter !== plan.answer.option) err('answer', `the answer cue picks ${answerCue.letter} but answer.option is ${plan.answer.option}`);
   }
-  // The answer options are on the board; reading them aloud only makes the student wait.
-  const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((b) => b.beats.flatMap((k) => (k.show || []).filter((x) => x.type === 'options').map((x) => x.items)))[0] || [];
-  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
-  plan.boards.forEach((b, bi) => {
-    if (b.role !== 'question') return;
-    const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
-    // An option counts as read when its number (or, for a text option, its words) is spoken.
-    const key = (o) => (String(o).match(/\d+(?:\.\d+)?/) || [loose(o)])[0];
-    const read = options.filter((o) => key(o) && said.includes(key(o))).length;
-    if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
-      err(`boards[${bi}]`, `the narration reads the answer options aloud (${read} of ${options.length})`, 'read the question itself; the options are on the board and are not read out');
-    }
-  });
-  // Every number must trace back to the question or to the solver's computation.
-  let numbers = null;
-  if (plan.facts) {
-    numbers = checkNumbers(plan);
-    for (const e of numbers.errors.slice(0, 20)) err(e.path, e.message, e.fix);
-    if (numbers.errors.length > 20) err('boards', `${numbers.errors.length - 20} more numbers are not computed values`);
-  } else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
+  if (ctx.known) for (const e of ctx.known.errors) err(e.path, e.message, e.fix);
+  else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
   const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60;
   // Length: the spoken-word budget. Short types must stay short (an error the model has to fix by cutting); the
   // teach type only gets a warning, since a hard question may honestly need more.
@@ -281,7 +325,23 @@ export function validatePlan(plan) {
   } else if (totalWords < lo * 0.8) {
     warn('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style expects about ${lo}–${hi}`, 'explain the steps more fully');
   }
-  return { ok: errors.length === 0, errors, warnings, held, stats: { style: plan.style, boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: numbers?.checked ?? 0 } };
+  return { errors, warnings, stats: { style: plan.style, boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount,
+    numbersChecked: ctx.known ? boards.reduce((a, b) => a + (b.numbersChecked || 0), 0) : 0 } };
+}
+
+/** The whole plan at once (non-streaming use, tests, evaluation): the header, every board, then the lesson. */
+export function validatePlan(plan) {
+  if (!checkPlan(plan)) {
+    return { ok: false, errors: ajvMessages(checkPlan.errors, '').map((e) => ({ path: e.path, message: e.message })), warnings: [], stats: null };
+  }
+  const ctx = lessonContext(plan);
+  const boards = plan.boards.map((_, bi) => validateBoard(plan, bi, ctx));
+  const lesson = validateLesson(plan, boards, ctx);
+  // Board errors first, in board order, then the lesson's (the order a model reads them in).
+  const errors = [...boards.flatMap((b) => b.errors), ...lesson.errors];
+  const warnings = [...boards.flatMap((b) => b.warnings), ...lesson.warnings];
+  const held = new Set(boards.flatMap((b) => [...b.held]));
+  return { ok: errors.length === 0, errors, warnings, held, stats: lesson.stats };
 }
 
 /** The report a model gets back when its plan is refused. */

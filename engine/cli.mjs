@@ -14,6 +14,9 @@
 //   generate write lesson plans with a model, one question at a time (engine/ai/pipeline.mjs):
 //            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--explanation teach] [--check | --render] [--dry]
 //            questions come from the file named by lesson.mjs `questions` (or --questions)
+//   live     a lesson that plays while it is written (engine/ai/live.mjs): the question board first, then the
+//            lesson streamed board by board into out/<lesson>/<part>/live.html; --check takes the board pictures
+//            at the end. One question (--only q01); settings as for generate.
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -55,7 +58,7 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate'].includes(cmd) || !lessonArg) {
+if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate', 'live'].includes(cmd) || !lessonArg) {
   console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
@@ -90,6 +93,38 @@ async function pool(items, jobs, fn) {
   await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
     while (next < items.length) await fn(items[next++]);
   }));
+}
+
+if (cmd === 'live') {
+  const { liveLesson } = await import('./ai/live.mjs');
+  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
+  const { values } = settings, explanation = values.explanation;
+  const { MIME } = await import('./ai/extract.mjs');
+  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
+  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  const q = set.questions.find((x) => !only || only.includes(x.id));
+  if (!q) { console.error('no such question'); process.exit(2); }
+  const id = partId(q.id, explanation), outDir = outOf(id);
+  const check = argv.includes('--check') ? async (dir) => {
+    const server = await serve(), b = await browser();
+    try { const problems = await snapshotPart(b, server, dir); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
+    finally { await b.close(); server.close(); }
+  } : null;
+  try {
+    const r = await liveLesson({ q, constants: set.constants, files, style: explanation, options: settings.options, lesson: { ...lesson, short: lesson.short || lesson.title },
+      label: `Question ${Number(q.id.replace(/\D/g, ''))}`, llm: values.planner, solverLlm: values.solver, boardLlm: values.boardModel,
+      cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), outDir, check });
+    writeFileSync(join(lessonDir, `${id}.json`), JSON.stringify(r.plan, null, 1) + '\n');
+    const t = r.summary.totals;
+    console.log(`${q.id}: live lesson done: ${r.plan.boards.length} boards, ${r.summary.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens; ` +
+      `first board playable at ${r.summary.timeline['first board playable']} s, done at ${r.summary.timeline.done} s`);
+    console.log('plan accepted');
+  } catch (e) {
+    if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
+    console.error(`${id}: error: ${e.message}`);
+    process.exit(1);
+  }
+  process.exit(0);
 }
 
 if (cmd === 'generate') {
@@ -163,6 +198,14 @@ if (cmd === 'generate') {
 } else {
   const timelines = {};
   for (const id of ids) {
+    // A streamed lesson is already built (board by board, joined at the end): its pictures and video use that page,
+    // so nothing is narrated again. --rebuild narrates it again as one piece.
+    const page = join(outOf(id), 'index.html'), live = join(outOf(id), 'live.json');
+    if (existsSync(live) && existsSync(page) && JSON.parse(readFileSync(live, 'utf8')).status === 'done' && !argv.includes('--rebuild')) {
+      timelines[id] = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'))[1]);
+      console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s (streamed lesson, reused)`);
+      continue;
+    }
     const part = await loadPart(id);
     timelines[id] = await buildPart(lesson, part, outOf(id));
     console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s`);

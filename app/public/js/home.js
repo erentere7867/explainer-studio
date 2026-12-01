@@ -99,7 +99,9 @@ export function uploadView(root, id, params) {
     const j = jobOf(id);
     if (!j) { body.replaceChildren(store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This upload is not in your library.') : null); return; }
     title.replaceChildren(h('b', {}, j.name || 'Question'), h('span', { class: 'sub' }, j.subject ? `${j.subject} · ${j.questions?.length || 0} questions` : ''));
-    seen ||= new Set(Object.keys(j.lessons || {}));
+    // A new upload has no lessons of its own yet: any lesson there is the one started for it (it may have started
+    // before this page first saw the upload).
+    seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
     // A single question starts its lesson straight after reading: go there (only when this upload was just made).
     if (params.get('new') && j.questions?.length === 1) {
       const part = Object.keys(j.lessons || {}).find((p) => !seen.has(p));
