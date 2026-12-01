@@ -42,10 +42,12 @@ export function shapeOf(s) {
   return 'writing';
 }
 
+const strokeSize = (s) => s.w * (s.tool === 'hl' ? 1 : 2.2);
+
 /** The stroke's outline as an SVG path: pressure from the Pencil, simulated for a finger or the mouse. */
 export function strokePath(s) {
   const hl = s.tool === 'hl';
-  const outline = getStroke(s.pts, { size: s.w * (hl ? 1 : 2.2), thinning: hl ? 0 : 0.62, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
+  const outline = getStroke(s.pts, { size: strokeSize(s), thinning: hl ? 0 : 0.62, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
   if (!outline.length) return '';
   const f = (v) => v.toFixed(1);
   let d = `M${f(outline[0][0])} ${f(outline[0][1])} Q`;
@@ -58,4 +60,12 @@ export function strokePath(s) {
 export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
 
 /** The strokes that touch a point (within r board units): what the eraser removes. */
-export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => s.pts.some((p) => Math.hypot(p[0] - x, p[1] - y) < r));
+export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => {
+  const radius = r + strokeSize(s) / 2;
+  return s.pts.some(([bx, by], i) => {
+    const [ax, ay] = s.pts[i ? i - 1 : i];
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy) < radius;
+  });
+});
