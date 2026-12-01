@@ -197,14 +197,15 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   // finger can still play, pause and scrub.
   let cur = null, down = null;
   layer.addEventListener('pointerdown', (e) => {
-    if (cur) return;
     const pen = e.pointerType === 'pen';
+    if (cur && (cur.pen || !pen)) return;
     if (!boardId || !(pen || (!pencilOnly && (writing || armed)))) {
       if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       return;
     }
     e.preventDefault();
     layer.setPointerCapture(e.pointerId);
+    if (cur) liveG.replaceChildren();
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
@@ -257,6 +258,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     liveG.replaceChildren();
   }
   layer.addEventListener('pointercancel', cancel);
+  layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
   function erase(p) {
     const gone = touching(strokes(), p);
