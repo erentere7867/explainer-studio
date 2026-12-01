@@ -2,7 +2,7 @@
 // (a bottom sheet in portrait). The lesson is the page the engine built (1920×1080, scaled to fit), or for a lesson
 // still being written its live page, which takes boards as they are ready; its window.player is driven from here
 // (same origin).
-import { createBoard } from './board.js';
+import { createBoard, createInkBar } from './board.js';
 import { fmt, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { openLibrary, openSettings, qLabel } from './sheets.js';
@@ -33,6 +33,8 @@ export function lessonView(root, jobId, part) {
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('menu')),
     h('div', { class: 'title' }, titleBox),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print',
+      onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
     tutorBtn);
   const screen = h('div', { class: 'screen' });
@@ -49,24 +51,47 @@ export function lessonView(root, jobId, part) {
   let cc = pref('es-cc', true);
   const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, type: 'button', 'aria-label': 'Subtitles', 'aria-pressed': String(cc) }, icon('cc'));
   const fsBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen' }, icon('expand'));
+  const writeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Write on the board', title: 'Write on the board (the Pencil always writes)',
+    onclick: () => setWriting(!board.state.writing) }, icon('pen'));
   const controls = h('div', { class: 'controls' },
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Back 10 seconds', onclick: () => P?.seek(st.t - 10) }, icon('back10')),
     playBtn,
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Forward 10 seconds', onclick: () => P?.seek(st.t + 10) }, icon('fwd10')),
-    time, scrub, rateBtn, ccBtn, fsBtn);
+    time, scrub, rateBtn, ccBtn, writeBtn, fsBtn);
   const thumbs = h('div', { class: 'thumbs', role: 'list', 'aria-label': 'Boards' });
   const main = h('section', { class: 'lesson-main' }, stage, controls, thumbs);
 
-  // The layer over the board (circle to ask, the tutor's marks) and the tutor beside it.
+  // The layer over the board (ink, circle to ask, the tutor's marks) and the tutor beside it.
   const current = () => Math.max(0, boards.findLastIndex((b) => st.t >= b.t - 0.05));
+  const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`;
+  const saving = new Map(); // board id -> timer: a board's ink is saved once the student pauses writing
   const board = createBoard({
     host: screen,
     getFrame: () => screen.querySelector('iframe'),
     onTap: () => P?.toggle(),
-    onCircle: (items, poly) => tutor.circle(items, poly),
-    // The finished board's picture (taken by the board check), for the crop of what was circled.
+    // A loop the student wrote stays as ink and offers to ask; a loop from "Circle to ask" asks at once.
+    onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
+    onInk: (id, strokes) => {
+      clearTimeout(saving.get(id));
+      saving.set(id, setTimeout(() => {
+        saving.delete(id);
+        fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes }), keepalive: true })
+          .catch(() => toast('Your writing could not be saved. Check the connection.'));
+      }, 600));
+    },
+    // The finished board's picture (taken by the board check), for the crops the tutor gets.
     pictureUrl: (id) => (lesson()?.status === 'done' ? `/lesson/${jobId}/${part}/board/${id}.jpg` : null),
   });
+  fetch(inkUrl).then((r) => (r.ok ? r.json() : {})).then((all) => board.setInk(all)).catch(() => {});
+  // Writing: the tools take the place of the board strip. The Pencil writes at any time and brings them up.
+  const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false) });
+  function setWriting(on, finger = on) {
+    main.classList.toggle('writing', on);
+    board.setWriting(finger);
+    writeBtn.classList.toggle('on', on);
+    writeBtn.setAttribute('aria-pressed', String(on));
+  }
+  board.layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen' && !main.classList.contains('writing')) setWriting(true, false); });
   const tutor = createTutorPanel({
     jobId, part, board,
     info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur),
@@ -75,6 +100,7 @@ export function lessonView(root, jobId, part) {
     onOpen: () => setTutor(true),
     onClose: () => setTutor(false),
   });
+  main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
   root.replaceChildren(top, view);
 

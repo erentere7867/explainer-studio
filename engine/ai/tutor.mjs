@@ -3,9 +3,9 @@
 //   2. the question record: the question, the verified answer, the solver's analysis, the computed facts and the
 //      lesson's narration board by board; the same on every turn of this lesson (cached after the first turn),
 //   3. the conversation so far (short: each student turn keeps one line about where they were, not the screen),
-//   4. the turn itself: what is on the screen now (as text: ids, places and contents of what is visible, and the
-//      sentence being said), a picture only when the student circled something (a small crop of the board with the
-//      loop), and the student's message.
+//   4. the turn itself: what is on the screen now (as text: ids, places and contents of what is visible, the
+//      sentence being said, the student's ink as shapes and boxes), a picture only when the turn needs one (a small
+//      crop of the board with the ink: check my work, or what the student circled), and the student's message.
 // The reply streams back as text with inline action tags (<circle target="..."/>, <note at="...">...</note>, ...)
 // that the app draws on the board as the words arrive. Numbers keep the lessons' guarantee: a number in the reply
 // must be a computed fact, a number from the question or on the screen, or a <calc expr="..."/> the server computes
@@ -25,8 +25,9 @@ export const TAGS = {
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated lesson that builds itself on a board (1920×1080). The student is
 watching it on an iPad and can ask you anything at any moment. You see the whole lesson (THE LESSON) and, with every
-message, exactly what is on the board now (SCREEN): the ids, places and contents of what is visible, and the sentence
-being said. When the student circled something, you are told what and get a picture of it.
+message, exactly what is on the board now (SCREEN): the ids, places and contents of what is visible, the sentence
+being said, and what the student wrote on the board with the Pencil (ink:1, ink:2, ... as shapes and boxes). When
+the student circles something or asks you to check their work, you also get a picture of that part of the board.
 
 How to answer
 - Be brief: 2–5 short sentences unless the student asks for more. One idea at a time, in plain words. Use the
@@ -37,15 +38,18 @@ How to answer
   answer. Marks (self-closing, target = an id from SCREEN; anything else is ignored):
     <circle target="id"/>  <underline target="id"/>  <box target="id"/>  <highlight target="id"/>
     <arrow from="id" to="id"/>   (from/to may also be "x,y" board coordinates)
-    <tick at="id"/>  <cross at="id"/>   (e.g. on an answer option)
+    <tick at="id or ink:N"/>  <cross at="id or ink:N"/>
     <note at="id or x,y">ΔV = 0.0197 m³</note>   (a short label written on the board: at most 5 words or one short
       equation, plain text with ² ³ ⁻ Δ, no $)
     <clear/>   (removes your earlier marks)
-  Write notes on empty parts of the board (SCREEN lists where things are).
+  Write notes on empty parts of the board (SCREEN lists where things are), never over the student's ink.
 - NUMBERS: every number you write (in words or in a note) must be a FACT, a number from the question, or a number on
   the board. For anything else write <calc expr="..." unit="..."/> with an expression over fact names
   (+ - * / ^ ( ), numbers allowed), e.g. <calc expr="q_bomb - q_cyl" unit="kJ"/>; the app computes and shows the
   value. Never work a number out in your head.
+- CHECK MY WORK: read the student's ink in the picture; mark each line or step with <tick at="ink:N"/> or
+  <cross at="ink:N"/>; for each mistake say in one sentence what is wrong and give a hint, not the full solution,
+  unless the student asks for it. If you cannot read something, say so.
 - Format: plain text with **bold** and short lists; maths in $...$ (TeX). No HTML, no headings, no code blocks.`;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
@@ -224,7 +228,8 @@ export function tutorMessages({ record, turns, screen, message, intent, image, k
     : { role: 'assistant', content: t.text }));
   // A conversation that was cut keeps its first message a user one.
   while (history.length && history[0].role !== 'user') history.shift();
-  const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:' }[intent];
+  const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',
+    check: 'Check my work: look at what I wrote on the board and mark it.' }[intent];
   const content = `${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
     { role: 'user', content: record },

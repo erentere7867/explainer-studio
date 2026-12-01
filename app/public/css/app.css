@@ -466,6 +466,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 /* ── the layer over the board: circle to ask, the tutor's marks (board coordinates, 1920×1080) ─────────────── */
 .board-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; touch-action: none; -webkit-user-select: none; user-select: none;
   -webkit-touch-callout: none; }
+.board-layer.writing { cursor: crosshair; }
 .board-layer.armed { cursor: crosshair; box-shadow: inset 0 0 0 3px var(--tutor); }
 .board-layer .lasso { fill: rgba(224, 140, 255, .08); stroke: #e08cff; stroke-width: 4; stroke-dasharray: 14 10; transition: opacity 2s; }
 .board-layer .lasso.fade { opacity: 0; }
@@ -509,3 +510,34 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .context .said { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context > div { min-width: 0; display: grid; }
 .avatar.big { width: 48px; height: 48px; margin: 0 auto; }
+
+/* ── writing: the tools take the place of the board strip ─────────────────────────────────────────────────── */
+.inkbar { display: none; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--thumbs-h); flex-wrap: wrap; }
+.writing > .inkbar { display: flex; }
+.writing > .thumbs { display: none; }
+.inkbar .sep { width: 1px; height: 28px; background: var(--line-2); margin: 0 var(--s2); }
+.swatch { width: var(--touch); height: var(--touch); border: 0; background: none; padding: 0; display: grid; place-items: center; cursor: pointer; border-radius: 50%; }
+.swatch::after { content: ''; width: 24px; height: 24px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); }
+.swatch.on { background: var(--accent-soft); }
+.swatch.on::after { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.loop-offer { position: absolute; z-index: 4; box-shadow: var(--shadow-2); animation: pop var(--fast) var(--ease); }
+@media (max-width: 640px) { .inkbar .sep { display: none; } }
+
+/* ── the study sheet ──────────────────────────────────────────────────────────────────────────────────────── */
+.study { max-width: 980px; }
+.study-head h1 { margin: var(--s1) 0 var(--s2); font-size: var(--fs-2xl); }
+.study-head .q-text { margin: 0 0 var(--s3); line-height: 1.55; }
+.study-card { margin-top: var(--s6); break-inside: avoid; }
+.study-card h2 { display: flex; gap: var(--s3); align-items: center; font-size: var(--fs-lg); margin: 0 0 var(--s3); }
+.study-board { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: var(--board); }
+.study-board img, .study-board svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.study-talk { margin-top: var(--s3); padding: var(--s3) var(--s4); border-left: 3px solid var(--tutor); background: var(--surface); border-radius: 0 var(--r-md) var(--r-md) 0; }
+.study-talk .ask { display: flex; gap: var(--s2); align-items: center; font-weight: 600; color: var(--tutor); margin-bottom: var(--s2); font-size: var(--fs-sm); }
+.study-talk .ask svg { width: 16px; height: 16px; }
+@media print {
+  :root { --bg: #fff; --surface: #fff; --ink: #111; color-scheme: light; }
+  .topbar { display: none !important; }
+  body, #app, .scroll { position: static !important; overflow: visible !important; height: auto !important; background: #fff; }
+  .study { max-width: none; padding: 0; }
+  .num.computed, .num.unverified { border-bottom: 0; }
+}

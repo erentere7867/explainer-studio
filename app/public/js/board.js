@@ -1,39 +1,19 @@
 // The layer over the lesson board, in board coordinates (1920×1080, scaled with the board):
-//   - circle to ask: a loop drawn around something on the board (with the Pencil at any time, with a finger or the
-//     mouse after "Circle to ask") selects what is inside it;
+//   - the student's ink: the Pencil always writes; a finger or the mouse writes when writing is on, and otherwise a
+//     tap plays or pauses; pen, highlighter, eraser and undo; strokes are kept per board (onInk saves them);
+//   - circle to ask: a loop written around something offers to ask about it; "Circle to ask" arms one loop that is
+//     not kept as ink;
 //   - the tutor's marks: circles, underlines, boxes, highlights, arrows, ticks, crosses and notes, drawn as hand-made
 //     SVG paths that animate in as the tutor's words arrive;
 //   - what is on the board, as text for the tutor (describe), and a small picture of a region (picture).
 // The lesson page is same-origin, so its elements are read directly; their positions are already in board
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
-import { h } from './dom.js';
+import { h, icon } from './dom.js';
+import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, strokeOpacity, strokePath, touching } from './ink.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
-const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8', HIGHLIGHT = '#ffd166';
-
-// ── geometry ───────────────────────────────────────────────────────────────────────────────────────────────────
-export function bboxOf(pts) {
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-}
-/** A stroke that ends near where it started and encloses an area: a loop around something. */
-export function isLoop(pts) {
-  if (pts.length < 8) return false;
-  const b = bboxOf(pts);
-  const gap = Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]);
-  return b.w > 50 && b.h > 30 && gap < Math.max(60, Math.hypot(b.w, b.h) * 0.28);
-}
-/** Point in polygon (even-odd rule). */
-export function inside([x, y], poly) {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-}
+const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8';
 
 // ── what is on the board ───────────────────────────────────────────────────────────────────────────────────────
 /** Board ids are prefixed per board (p4_signed, p4_cyl-heat); the tutor sees them short (signed, cyl.heat). */
@@ -79,14 +59,28 @@ export function boardTargets(scene) {
   return out;
 }
 
-/** The screen as text for the tutor: where the student is, what is being said, and what is visible, with places. */
-export function describe(targets, info) {
+const overlap = (a, b) => {
+  const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), hh = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return (w * hh) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
+};
+const fmtBox = (b) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}×${Math.round(b.h)}`;
+
+/** The screen as text for the tutor: where the student is, what is said, what is visible, and their ink. */
+export function describe(targets, strokes, info) {
   const lines = [`SCREEN: board ${info.index + 1} of ${info.count}${info.building ? '+ (more being written)' : ''} "${info.title}", at ${info.time} of ${info.total}, ${info.playing ? 'playing' : 'paused'}`];
   if (info.said) lines.push(`Being said: "${info.said}"`);
   lines.push('On the board (id [kind] x,y w×h: content):');
   for (const [id, t] of targets) {
     if (t.kind === 'part' && !t.text) continue; // an unlabelled piece of a drawing tells the tutor nothing
-    lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${t.box.x},${t.box.y} ${t.box.w}×${t.box.h}${t.text ? `: ${t.text}` : ''}`);
+    lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${fmtBox(t.box)}${t.text ? `: ${t.text}` : ''}`);
+  }
+  if (strokes.length) {
+    lines.push("The student's ink (id shape x,y w×h, over what):");
+    for (const s of strokes) {
+      const b = bboxOf(s.pts);
+      const over = [...targets].filter(([, t]) => !t.parent && overlap(b, t.box) > 0.15).map(([id]) => id);
+      lines.push(`- ink:${s.n} ${shapeOf(s)} ${fmtBox(b)}${over.length ? ` over ${over.join(', ')}` : ''}`);
+    }
   }
   return lines.join('\n');
 }
@@ -97,9 +91,8 @@ export function enclosed(targets, poly) {
   const out = [];
   for (const [id, t] of targets) {
     const { x, y, w, h: hh } = t.box;
-    const mid = [x + w / 2, y + hh / 2];
     const corners = [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + hh - 4], [x + w - 4, y + hh - 4]];
-    if (inside(mid, poly) || corners.filter((p) => inside(p, poly)).length >= 3) out.push({ id, text: t.text, parent: t.parent });
+    if (inside([x + w / 2, y + hh / 2], poly) || corners.filter((p) => inside(p, poly)).length >= 3) out.push({ id, text: t.text, parent: t.parent });
   }
   const ids = new Set(out.map((x) => x.id));
   return out.filter((x) => !x.parent || !ids.has(x.parent));
@@ -131,7 +124,7 @@ const SHAPES = {
       [b.x - p + j(), b.y + b.h + p + j()], [b.x - p + j(), b.y - p + 4]]), TUTOR, 5, 0.6)];
   },
   highlight(b) {
-    const el = svg('rect', { x: b.x - 6, y: b.y - 4, width: b.w + 12, height: b.h + 8, rx: 6, fill: HIGHLIGHT, 'fill-opacity': 0.26, class: 'sweep' });
+    const el = svg('rect', { x: b.x - 6, y: b.y - 4, width: b.w + 12, height: b.h + 8, rx: 6, fill: HIGHLIGHTER, 'fill-opacity': 0.26, class: 'sweep' });
     el.style.transformOrigin = `${b.x}px ${b.y}px`;
     return [el];
   },
@@ -161,61 +154,107 @@ function arrowMark(a, b) {
     stroke(`M${head[0][0]},${head[0][1]} L${p1[0]},${p1[1]} L${head[1][0]},${head[1][1]}`, TUTOR, 5, 0.2, 0.5)];
 }
 
-export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
+/**
+ * host: the element the layer covers (the board's frame); getFrame(): the lesson iframe; onTap(): a finger or mouse
+ * tap that is not writing; onLoop(items, poly, kept): a loop around something (kept: it is ink the student wrote);
+ * onInk(board, strokes): a board's ink changed (save it); pictureUrl(board): the finished board's picture, if any.
+ */
+export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
-  const marksG = svg('g'), loopG = svg('g');
-  layer.append(marksG, loopG);
+  const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
+  layer.append(inkG, marksG, liveG);
   host.append(layer);
-  let boardId = null, armed = false;
+  let boardId = null;
+  let ink = {}; // board id -> strokes
+  let tool = 'pen', color = INK[0], writing = false, armed = false;
+  const undo = []; // [board id, its strokes before the change]
+  const listeners = new Set(); // tool state, for the tool bar
 
   const sceneEl = () => (boardId && getFrame()?.contentDocument?.getElementById(boardId)) || null;
   const targets = () => boardTargets(sceneEl());
+  const strokes = () => ink[boardId] || [];
   const toBoard = (e) => {
     const m = layer.getScreenCTM();
     const p = m ? new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()) : { x: 0, y: 0 };
     return [Math.round(p.x), Math.round(p.y)];
   };
+  const changed = () => listeners.forEach((f) => f());
+  function drawInk() {
+    inkG.replaceChildren(...strokes().map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })));
+  }
+  const remember = () => { undo.push([boardId, strokes()]); if (undo.length > 50) undo.shift(); };
+  function setStrokes(list) {
+    remember();
+    ink[boardId] = list;
+    drawInk();
+    onInk?.(boardId, list);
+  }
 
-  // ── circle to ask ───────────────────────────────────────────────────────────────────────────────────────────
-  let loop = null, down = null;
+  // ── pointer input ───────────────────────────────────────────────────────────────────────────────────────────
+  // The Pencil always writes; a finger or the mouse writes only when writing is on (or a loop is armed), so a
+  // finger can still play, pause and scrub. Safari handles one input at a time: a Pencil stroke ends before a touch.
+  let cur = null, down = null;
   layer.addEventListener('pointerdown', (e) => {
-    const draw = e.pointerType === 'pen' || armed;
     down = { x: e.clientX, y: e.clientY, t: Date.now() };
-    if (!draw || !boardId) return;
+    if (!boardId || !(e.pointerType === 'pen' || writing || armed)) return;
     e.preventDefault();
     layer.setPointerCapture(e.pointerId);
-    loop = { pts: [toBoard(e)], el: svg('path', { class: 'lasso' }) };
-    loopG.replaceChildren(loop.el);
+    const kind = armed ? 'loop' : tool;
+    cur = { kind, pen: e.pointerType === 'pen', pts: [[...toBoard(e), e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5]], el: svg('path') };
+    if (kind === 'eraser') { remember(); erase(cur.pts[0]); return; } // one undo step for the whole drag
+    liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
-    if (!loop) return;
+    if (!cur) return;
     // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    for (const x of evs.length ? evs : [e]) loop.pts.push(toBoard(x));
-    loop.el.setAttribute('d', path(loop.pts));
+    for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoard(x), cur.pen ? x.pressure || 0.5 : 0.5]);
+    if (cur.kind === 'eraser') erase(cur.pts.at(-1));
+    else if (cur.kind === 'loop') { cur.el.setAttribute('class', 'lasso'); cur.el.setAttribute('d', path(cur.pts)); }
+    else { const s = asStroke(cur); for (const [k, v] of Object.entries({ d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })) cur.el.setAttribute(k, v); }
   });
   layer.addEventListener('pointerup', (e) => {
-    const was = down, l = loop;
-    down = null; loop = null;
-    if (!l) {
-      // A tap with a finger or the mouse: play or pause, as on the lesson page itself.
+    const was = down, c = cur;
+    down = null; cur = null;
+    if (!c) {
       if (was && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 12 && Date.now() - was.t < 500) onTap?.();
       return;
     }
-    l.el.classList.add('fade');
-    setTimeout(() => l.el.remove(), 2500);
-    armed = false;
-    layer.classList.remove('armed');
-    onCircle?.(isLoop(l.pts) ? enclosed(targets(), l.pts) : [], l.pts);
+    if (c.kind === 'eraser') { onInk?.(boardId, strokes()); return; }
+    if (c.kind === 'loop') {
+      c.el.classList.add('fade');
+      setTimeout(() => c.el.remove(), 2500);
+      armed = false;
+      layer.classList.remove('armed');
+      changed();
+      onLoop?.(isLoop(c.pts) ? enclosed(targets(), c.pts) : [], c.pts, false);
+      return;
+    }
+    liveG.replaceChildren();
+    if (c.pts.length < 2) c.pts.push([c.pts[0][0] + 1, c.pts[0][1], c.pts[0][2]]); // a dot
+    const s = { ...asStroke(c), n: strokes().reduce((a, x) => Math.max(a, x.n), 0) + 1 };
+    setStrokes([...strokes(), s]);
+    if (c.kind === 'pen' && isLoop(c.pts)) {
+      const items = enclosed(targets(), c.pts);
+      if (items.length) onLoop?.(items, c.pts, true);
+    }
   });
-  layer.addEventListener('pointercancel', () => { loop = null; down = null; loopG.replaceChildren(); });
+  layer.addEventListener('pointercancel', () => { cur = null; down = null; liveG.replaceChildren(); });
+  const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
+  function erase(p) {
+    const gone = touching(strokes(), p);
+    if (gone.length) { ink[boardId] = strokes().filter((s) => !gone.includes(s)); drawInk(); }
+  }
 
   // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
-  /** Where a mark points: an id on the board, or board coordinates "x,y". */
+  /** Where a mark points: an id on the board, a stroke of ink (ink:N), or board coordinates "x,y". */
   function resolve(ref, T) {
-    const xy = /^\s*(\d{1,4})\s*,\s*(\d{1,4})\s*$/.exec(ref || '');
+    const r = String(ref || '').trim();
+    const xy = /^(\d{1,4})\s*,\s*(\d{1,4})$/.exec(r);
     if (xy) return { x: +xy[1], y: +xy[2], w: 0, h: 0, point: true };
-    const t = T.get(String(ref).trim());
+    const n = /^ink:(\d+)$/.exec(r);
+    if (n) { const s = strokes().find((x) => x.n === +n[1]); return s ? bboxOf(s.pts) : null; }
+    const t = T.get(r);
     return t ? rect(t.el) : null;
   }
   /** A short handwritten note, measured in place and put beside its target: right, else below, else above. */
@@ -224,7 +263,7 @@ export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
     const t = svg('text', { class: 'note', fill: TUTOR, 'font-size': size });
     t.textContent = body;
     const bg = svg('rect', { rx: 12, fill: '#0d1322', 'fill-opacity': 0.72 });
-    const g = svg('g');
+    const g = svg('g', { class: 'note-in' });
     g.append(bg, t);
     marksG.append(g);
     const w = t.getComputedTextLength() + 2 * pad;
@@ -246,7 +285,6 @@ export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
       const at = resolve(tag.attrs.at, T);
       if (!at || !tag.body) return false;
       g = note(at, tag.body);
-      g.classList.add('note-in');
     } else {
       let els;
       if (tag.name === 'arrow') {
@@ -271,11 +309,12 @@ export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
     setTimeout(() => marksG.querySelectorAll('.fade').forEach((g) => g.remove()), 400);
   }
 
-  /** A small picture (JPEG, base64) of a region of the finished board with the loop drawn on it, at most `max` px. */
-  async function picture(poly, max = 768) {
-    const b = bboxOf(poly), pad = 60;
-    let x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad);
-    let w = Math.min(1920 - x, b.w + 2 * pad), hh = Math.min(1080 - y, b.h + 2 * pad);
+  /** A small picture (JPEG, base64, at most `max` px) of a region of the finished board, with the ink on it and an
+   * optional loop. Without the board's picture (a lesson still being written) the ink is drawn on the dark board. */
+  async function picture(region, loop = null, max = 768) {
+    const pad = 60;
+    let x = Math.max(0, region.x - pad), y = Math.max(0, region.y - pad);
+    let w = Math.min(1920 - x, region.w + 2 * pad), hh = Math.min(1080 - y, region.h + 2 * pad);
     if (w < 480) { x = Math.max(0, Math.min(1440, x - (480 - w) / 2)); w = 480; }
     if (hh < 270) { y = Math.max(0, Math.min(810, y - (270 - hh) / 2)); hh = 270; }
     const s = Math.min(1, max / Math.max(w, hh));
@@ -289,18 +328,68 @@ export function createBoard({ host, getFrame, onTap, onCircle, pictureUrl }) {
       if (img) g.drawImage(img, x, y, w, hh, 0, 0, c.width, c.height);
     }
     g.setTransform(s, 0, 0, s, -x * s, -y * s);
-    g.strokeStyle = TUTOR; g.lineWidth = 5; g.setLineDash([14, 10]);
-    g.stroke(new Path2D(path(poly)));
+    for (const st of strokes()) { g.globalAlpha = strokeOpacity(st); g.fillStyle = st.color; g.fill(new Path2D(strokePath(st))); }
+    if (loop) { g.globalAlpha = 1; g.strokeStyle = TUTOR; g.lineWidth = 5; g.setLineDash([14, 10]); g.stroke(new Path2D(path(loop))); }
     return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+  }
+
+  /** "Ask about this" beside a loop the student wrote. */
+  function offer(poly, onAsk) {
+    host.querySelector('.loop-offer')?.remove();
+    const b = bboxOf(poly);
+    const el = h('button', { class: 'loop-offer btn primary sm', type: 'button',
+      style: { left: `${(100 * b.x) / 1920}%`, top: `${(100 * Math.min(1000, b.y + b.h + 14)) / 1080}%` },
+      onclick: () => { el.remove(); onAsk(); } }, icon('tutor'), 'Ask about this');
+    host.append(el);
+    setTimeout(() => el.remove(), 6000);
   }
 
   return {
     layer,
-    /** The board on screen changed: the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id !== boardId) { boardId = id; marksG.replaceChildren(); } },
-    /** The next stroke with a finger or the mouse is a loop (the Pencil always draws one). */
-    arm(on = true) { armed = on; layer.classList.toggle('armed', on); },
-    describe: (info) => describe(targets(), info),
-    mark, clearMarks, picture,
+    /** The board on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
+    setBoard(id) { if (id !== boardId) { boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
+    setInk(all) { ink = all || {}; drawInk(); },
+    ink: () => ink,
+    /** Tool state, for the tool bar: { tool, color, writing, armed }. */
+    get state() { return { tool, color, writing, armed }; },
+    onChange(f) { listeners.add(f); return () => listeners.delete(f); },
+    setTool(t) { tool = t; changed(); },
+    setColor(c) { color = c; tool = 'pen'; changed(); },
+    setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
+    /** The next stroke is a loop to ask about, not ink. */
+    arm(on = true) { armed = on; layer.classList.toggle('armed', on); changed(); },
+    undo() {
+      const i = undo.findLastIndex(([b]) => b === boardId);
+      if (i < 0) return;
+      const [[, before]] = undo.splice(i, 1);
+      ink[boardId] = before;
+      drawInk();
+      onInk?.(boardId, before);
+    },
+    /** The box around this board's ink (for "check my work"), or null. */
+    inkBox: () => (strokes().length ? bboxOf(strokes().flatMap((s) => s.pts)) : null),
+    describe: (info) => describe(targets(), strokes(), info),
+    mark, clearMarks, picture, offer,
   };
+}
+
+/** The writing tools, in place of the board strip while writing: colours, highlighter, eraser, undo, check, done. */
+export function createInkBar(board, { onCheck, onDone }) {
+  const el = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' });
+  const btn = (label, ic, on, onclick, cls = 'icon-btn') => h('button', { class: `${cls} ${on ? 'on' : ''}`, type: 'button', 'aria-label': label, title: label, 'aria-pressed': String(!!on), onclick }, icon(ic));
+  const draw = () => {
+    const { tool, color } = board.state;
+    el.replaceChildren(
+      ...INK.map((c) => h('button', { class: `swatch ${tool === 'pen' && color === c ? 'on' : ''}`, type: 'button', 'aria-label': `Pen, colour ${c}`, style: { '--c': c },
+        onclick: () => board.setColor(c) })),
+      btn('Highlighter', 'marker', tool === 'hl', () => board.setTool(tool === 'hl' ? 'pen' : 'hl')),
+      btn('Eraser', 'eraser', tool === 'eraser', () => board.setTool(tool === 'eraser' ? 'pen' : 'eraser')),
+      btn('Undo', 'undo', false, () => board.undo()),
+      h('span', { class: 'sep' }),
+      h('button', { class: 'btn soft sm', type: 'button', onclick: onCheck }, icon('check'), 'Check my work'),
+      h('button', { class: 'btn quiet sm', type: 'button', onclick: onDone }, 'Done'));
+  };
+  board.onChange(draw);
+  draw();
+  return el;
 }

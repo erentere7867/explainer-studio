@@ -6,6 +6,7 @@
 import katex from '/node_modules/katex/dist/katex.mjs';
 import '/node_modules/katex/dist/contrib/mhchem.mjs';
 import { h, icon, toast } from './dom.js';
+import { bboxOf } from './ink.js';
 
 // ── rendering a reply ──────────────────────────────────────────────────────────────────────────────────────────
 function tex(src, display = false) {
@@ -94,7 +95,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   const empty = h('div', { class: 'tutor-empty' },
     h('div', { class: 'avatar big' }, icon('sparkle')),
     h('h3', {}, 'Ask about anything on the board'),
-    h('p', {}, 'Your tutor sees the board you are on and what was just said. It answers here and shows you on the board. Circle something with the Pencil to ask about it.'),
+    h('p', {}, 'Your tutor sees the board you are on, what was just said and what you write. It answers here and shows you on the board. Write with the Pencil, circle something to ask about it, or ask it to check your work.'),
     h('div', { class: 'suggest' }, ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'].map((s) =>
       h('button', { type: 'button', onclick: () => ask({ message: s }) }, s))));
   chat.append(empty);
@@ -173,6 +174,12 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     } catch { /* offline: the next call tries again */ }
   }
 
+  /** "Check my work": the tutor reads the student's ink on this board and marks it. */
+  function check() {
+    if (!board.inkBox()) { toast('Write your working on the board first, with the Pencil (or turn on writing).'); return; }
+    ask({ intent: 'check' });
+  }
+
   /** A loop was drawn on the board around `items` (possibly nothing). */
   function circle(items, poly) {
     if (!items.length) { toast('Nothing on the board inside that loop. Draw it around a line, a number or a picture.'); return; }
@@ -205,14 +212,15 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     let screen = board.describe(now);
     if (c) screen += `\nThe student circled: ${c.items.map((a) => a.id).join(', ')}`; // their contents are listed above
     const where = `board ${now.index + 1} "${now.title}" at ${now.time}`, about = c ? aboutLine(c.items) : '';
-    userMessage(intent === 'lost' ? 'I didn’t understand here' : message, where, about);
+    userMessage({ lost: 'I didn’t understand here', check: 'Check my work' }[intent] || message, where, about);
     const reply = tutorMessage({ live: true });
     scroll();
     let error = null;
     try {
-      const image = c ? await board.picture(c.poly) : null;
+      // A picture only when the turn needs one: what was circled, or the student's work.
+      const image = c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: intent === 'lost' ? '' : message, intent, screen, where, about, image }) });
+        body: JSON.stringify({ message: intent === 'lost' || intent === 'check' ? '' : message, intent, screen, where, about, image }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
       // JSON lines, as they arrive.
       const reader = r.body.getReader(), dec = new TextDecoder();
@@ -237,7 +245,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   }
 
   return {
-    el, load, circle, ask,
+    el, load, circle, check, ask,
     /** What the tutor sees, kept up to date with the lesson. */
     setContext(title, said) { ctxBoard.textContent = title; ctxLine.textContent = said ? `“${said}”` : ''; },
   };

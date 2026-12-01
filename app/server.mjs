@@ -439,7 +439,10 @@ const server = createServer(async (req, res) => {
     // fresh start (DELETE).
     const tu = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(p);
     if (tu) return tutorRoute(req, res, tu[1], tu[2]);
-    // A finished board as a picture (the board check's), for the crop of what the student circled.
+    // The student's ink on a lesson: every board's strokes (GET), or one board's (PUT { board, strokes }).
+    const ink = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
+    if (ink) return inkRoute(req, res, ink[1], ink[2]);
+    // A finished board as a picture (the board check's), for the crops the tutor gets and the study sheet.
     const bp = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/board\/(s\d+)\.jpg$/.exec(p);
     if (bp) return sendFile(res, join(partDir(bp[1], bp[2]), 'check', `${bp[3]}.jpg`), 3600);
     // A lesson that plays while it is written: its page, the boards that are ready, and each board's audio.
@@ -463,7 +466,7 @@ const server = createServer(async (req, res) => {
       return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
     }
     // What a lesson page loads: the engine's runtime and style, KaTeX, three.js and the fonts (nothing else).
-    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build)\/[\w./@-]+)$/.exec(p);
+    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
     if (asset && !p.includes('..')) {
       const file = join(ROOT, asset[1]);
       if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
@@ -517,6 +520,31 @@ async function readBody(req, max) {
   for await (const c of req) { n += c.length; if (n > max) throw new Error('request too large'); chunks.push(c); }
   return Buffer.concat(chunks).toString('utf8');
 }
+// Ink is stored per lesson: app-data/jobs/<id>/ink/<part>.json = { [board]: strokes }. A stroke is kept only in the
+// shape the app draws: integers for coordinates, a known colour, at most 400 strokes of 4000 points on a board.
+const INK_COLORS = new Set(['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8']);
+function cleanStroke(s) {
+  if (!Array.isArray(s?.pts) || !s.pts.length) return null;
+  return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: INK_COLORS.has(s.color) ? s.color : '#ffffff',
+    w: Math.min(40, Math.max(1, Number(s.w) || 3)), pen: !!s.pen,
+    pts: s.pts.slice(0, 4000).map((q) => [Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100]) };
+}
+async function inkRoute(req, res, jobId, part) {
+  const job = jobs.get(jobId);
+  if (!job?.lessons?.[part]) return send(res, 404, { error: 'no such lesson' });
+  const dir = join(DATA, 'jobs', job.id, 'ink'), file = join(dir, `${part}.json`);
+  const all = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  if (req.method === 'GET') return send(res, 200, all);
+  if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
+  const body = JSON.parse(await readBody(req, 4e6) || '{}');
+  if (!/^s\d{1,4}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
+  const strokes = body.strokes.slice(0, 400).map(cleanStroke).filter(Boolean);
+  if (strokes.length) all[body.board] = strokes; else delete all[body.board];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, JSON.stringify(all));
+  send(res, 200, { ok: true });
+}
+
 /** Where a lesson's plan is: a streamed lesson keeps it with its pages, a whole one in its lesson folder. */
 function tutorContext(job, part) {
   const l = job.lessons?.[part];
@@ -538,7 +566,7 @@ async function tutorRoute(req, res, jobId, part) {
   if (req.method === 'DELETE') { session.turns = []; saveSession(dir, session); return send(res, 200, { ok: true }); }
   if (req.method !== 'POST') return send(res, 405, { error: 'GET, POST or DELETE' });
   const body = JSON.parse(await readBody(req, 1.5e6) || '{}');
-  const intent = ['lost', 'circle'].includes(body.intent) ? body.intent : null;
+  const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null;
   const message = String(body.message || '').slice(0, 2000), screen = String(body.screen || '').slice(0, 9000);
   const where = String(body.where || '').slice(0, 160), about = String(body.about || '').slice(0, 300);
   const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
@@ -564,7 +592,8 @@ async function tutorRoute(req, res, jobId, part) {
       (d) => vetEvents(tags.push(d), vet).forEach(send1));
     vetEvents(tags.end(), vet).forEach(send1);
     const at = Date.now();
-    session.turns.push({ role: 'user', text: message || (intent === 'lost' ? "I didn't understand here." : 'Explain this.'), intent, where, about, at },
+    const said = { lost: "I didn't understand here.", check: 'Check my work.' }[intent] ?? 'Explain this.';
+    session.turns.push({ role: 'user', text: message || said, intent, where, about, at },
       { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image });
     saveSession(dir, session);
     console.log(`tutor ${job.id}/${ctx.qid}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, first text ${r.firstMs} ms, ${r.ms} ms${image ? ', with a picture' : ''}`);

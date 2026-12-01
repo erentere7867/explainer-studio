@@ -61,10 +61,16 @@ Screen installs it as a full-screen app.
   on the screen or in the question, or a `<calc expr=…/>` the server computes; others are marked as not verified,
   and a note with one is not drawn. Replies are rendered as safe Markdown + KaTeX built element by element (no model
   HTML). While a lesson is still being written, the tutor works from the boards written so far.
+- **Writing on the board** (`js/board.js`, `js/ink.js`): the Pencil always writes (Pointer Events, pressure,
+  perfect-freehand); a finger or the mouse when writing is on, and otherwise a tap plays or pauses. Pen colours,
+  highlighter, eraser and undo take the place of the board strip; strokes are saved per board and come back on replay.
+  The tutor sees the ink as shapes in the screen text (`ink:3 writing over res`) and can tick or cross a stroke; a loop
+  written around something offers to ask about it; "Check my work" adds a small crop of the board with the ink. The
+  study sheet (`js/sheet.js`) prints each board with the ink and the tutor's explanations.
 
 Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js/home.js` library and questions,
-`js/lesson.js` the lesson view, `js/board.js` the layer over the board (circle to ask, the tutor's marks, the screen as
-text), `js/tutor.js` the tutor panel, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
+`js/lesson.js` the lesson view, `js/board.js` the layer over the board (ink, circle to ask, the tutor's marks, the
+screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/sheet.js` the study sheet, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
 
 Models (environment): `APP_SOLVER` (default `gemini:gemini-4-hydrogen`), `APP_PLANNER` (`gemini:gemini-4-hydrogen#low`),
 `APP_TUTOR` (`gemini:gemini-4-hydrogen#low`), `APP_READ_LLM` and `APP_BOARD_LLM`
