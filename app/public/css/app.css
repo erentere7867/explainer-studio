@@ -512,7 +512,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .avatar.big { width: 48px; height: 48px; margin: 0 auto; }
 
 /* ── writing: the tools take the place of the board strip ─────────────────────────────────────────────────── */
-.inkbar { display: none; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--thumbs-h); flex-wrap: wrap; }
+.inkbar { display: none; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--touch); flex-wrap: wrap; }
 .writing > .inkbar { display: flex; }
 .writing > .thumbs { display: none; }
 .inkbar .sep { width: 1px; height: 28px; background: var(--line-2); margin: 0 var(--s2); }
