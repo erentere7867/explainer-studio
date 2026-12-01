@@ -67,13 +67,21 @@ Screen installs it as a full-screen app.
   The tutor sees the ink as shapes in the screen text (`ink:3 writing over res`) and can tick or cross a stroke; a loop
   written around something offers to ask about it; "Check my work" adds a small crop of the board with the ink. The
   study sheet (`js/sheet.js`) prints each board with the ink and the tutor's explanations.
+- **Changing the lesson, and quizzes.** "Another way" adds boards after the current one and "Slower" writes it again
+  (`engine/ai/change.mjs`): one call with a fixed, cached system prompt; the new boards pass the same per-board checks
+  (numbers traced, new `derived` values allowed), are repaired on their own, narrated with the lesson's voice and
+  put into the player (`player.change`, which splits a single-audio lesson where needed). The original is kept;
+  Versions switches the changes on or off. "Quiz me" (`engine/ai/quiz.mjs`) writes a round of questions, each with a
+  program; the harness runs them and drops any whose answer is not computed or not an option, and marks the student's
+  replies against the computed answers (2% tolerance, units, a power-of-ten slip named). The tutor can offer any of
+  these at the end of a reply (`<offer kind="detour|slower|quiz">`); it happens only if the student taps it.
 
 Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js/home.js` library and questions,
 `js/lesson.js` the lesson view, `js/board.js` the layer over the board (ink, circle to ask, the tutor's marks, the
-screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/sheet.js` the study sheet, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
+screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/quiz.js` quiz cards, `js/sheet.js` the study sheet, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
 
 Models (environment): `APP_SOLVER` (default `gemini:gemini-4-hydrogen`), `APP_PLANNER` (`gemini:gemini-4-hydrogen#low`),
-`APP_TUTOR` (`gemini:gemini-4-hydrogen#low`), `APP_READ_LLM` and `APP_BOARD_LLM`
+`APP_TUTOR` (`gemini:gemini-4-hydrogen#low`, also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`
 (`gemini:gemini-3.8-flash#low`). For development without credits: `replay:<dir>` / `agent:<dir>` for any of them
 (`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
 `APP_DATA=<dir>` (another data folder), `APP_STREAM=0` (the whole lesson first, as before).
@@ -98,5 +106,5 @@ APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh         # on a Debian
 | `engine/runtime.js` | Runs in the page: `seek(t)` sets the board exactly as it is at time t, so frames are reproducible. |
 | `engine/render.mjs` | Headless Chromium captures only frames that change; ffmpeg holds still frames and adds the audio. |
 | `engine/plan/` | JSON lesson plans: schema and teaching styles, component library (parameterised drawings), validator with fix messages (per board and per lesson), compiler to scenes. |
-| `engine/ai/` | The model stages: reading uploads, solving with code, writing lessons (whole or streamed), the tutor; one provider layer for every model. |
+| `engine/ai/` | The model stages: reading uploads, solving with code, writing lessons (whole or streamed), the tutor, changes and quizzes; one provider layer for every model. |
 | `lessons/` | One folder per lesson; `lesson.mjs` sets the title and voice, `qNN.mjs` or `qNN.json` are the parts. |

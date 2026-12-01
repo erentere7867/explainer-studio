@@ -198,12 +198,14 @@ await test('tutor: numbers are computed or traced; a note with a typed number is
     { type: 'tag', name: 'note', attrs: { at: '100,100' }, body: 'q = 74.16 kJ' },
     { type: 'tag', name: 'circle', attrs: {} },
     { type: 'tag', name: 'script', attrs: { src: 'x' }, body: '' },
+    { type: 'tag', name: 'offer', attrs: { kind: 'detour' }, body: 'Want a picture?' },
+    { type: 'tag', name: 'offer', attrs: { kind: 'delete-lesson' }, body: 'Shall I?' },
   ], { scope: calcScope(plan), values });
   assert.deepEqual(ev.filter((e) => e.flag === 'unverified').map((e) => e.text), ['61.3']);
   const calc = ev.find((e) => e.flag === 'computed');
   assert.equal(calc.text, '2 kJ'); // 74.16 + (-72.16), computed by the server
   assert.equal(ev.filter((e) => e.type === 'dropped').length, 1);
-  assert.deepEqual(ev.filter((e) => e.type === 'tag').map((e) => e.name), ['note']);
+  assert.deepEqual(ev.filter((e) => e.type === 'tag').map((e) => `${e.name}${e.attrs.kind ? `:${e.attrs.kind}` : ''}`), ['note', 'offer:detour']);
   assert.equal(formatValue(0.019738, 3), '0.0197');
   assert.equal(formatValue(101325 * 1000), '1.013 × 10^8');
 });
@@ -224,5 +226,45 @@ await test('tutor: the prompt puts the fixed parts first and keeps the turn smal
   assert.match(m1.at(-1).content, /^SCREEN A\n\nSTUDENT: why\?$/);
   assert.ok(TUTOR_SYSTEM.length < 6000);
   assert.ok(record.length / 4 < 6000, `record ~${Math.round(record.length / 4)} tokens`);
+});
+await test('quiz: answers come from code; a question whose program fails or disagrees is dropped', async () => {
+  const { verifyQuestions, checkReply, parseReply } = await import('./quiz.mjs');
+  const prog = (v, opt) => `C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(${v}${opt ? `, option="${opt}"` : ''}, unit="kJ")`;
+  const { kept, dropped } = verifyQuestions([
+    { text: 'C = 3.00 kJ/K, ΔT = 15 K. Heat?', options: ['30 kJ', '45 kJ', '60 kJ', '4.5 kJ'], python: prog('q', 'B'), unit: 'kJ', explain: 'q = C × ΔT = 45 kJ' },
+    { text: 'Open: heat?', options: [], python: prog('q'), unit: 'kJ' },
+    { text: 'Wrong option picked', options: ['30 kJ', '45 kJ'], python: prog('q', 'A') },
+    { text: 'Broken', options: [], python: 'answer(1/0)' },
+    { text: 'No option near', options: ['1 kJ', '2 kJ'], python: prog('q') },
+  ]);
+  assert.equal(kept.length, 2);
+  assert.equal(dropped.length, 3);
+  assert.equal(kept[0].answer.option, 'B');
+  assert.equal(kept[1].answer.value, 45);
+  assert.deepEqual(parseReply('1.97e1 L'), { value: 19.7, unit: 'L' });
+  assert.deepEqual(parseReply('b)'), { option: 'B' });
+  assert.equal(checkReply(kept[0], 'B').correct, true);
+  assert.equal(checkReply(kept[0], '45').correct, true); // the number of the right option
+  assert.equal(checkReply(kept[1], '45.4 kJ').correct, true); // within 2%
+  assert.equal(checkReply(kept[1], '45 J').why, 'unit');
+  assert.equal(checkReply(kept[1], '4.5').why, 'power of ten');
+  assert.equal(checkReply(kept[1], '50').correct, false);
+});
+await test('change: new boards pass the lesson checks, are repaired, narrated and get their own ids', async () => {
+  const { makeChange } = await import('./change.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'change-'));
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const board = (n) => ({ role: 'concept', title: 'Another way: paying for each degree', beats: [
+    { say: `Each degree costs 4.12 kilojoules. Two degrees cost ${n} kilojoules.`, show: [{ type: 'math', tex: `2 \\times 4.12 = ${n}` }] }] });
+  writeFileSync(join(dir, 'change-1.txt'), JSON.stringify({ boards: [board('8.24')] })); // 8.24 is typed, not computed
+  writeFileSync(join(dir, 'change-2.txt'), JSON.stringify({ derived: [{ name: 'q_2K', expr: 'C * 2', unit: 'kJ' }], boards: [board('8.24')] }));
+  const r = await makeChange({ plan, bi: 4, kind: 'detour', request: 'Show this another way.', llm: `replay:${dir}`, n: 1, outDir: join(dir, 'out'),
+    lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
+  assert.equal(r.calls.length, 2);
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'change-1-2.prompt.txt'), 'utf8'), /8\.24 is not a computed value/);
+  assert.equal(r.segs.length, 1);
+  assert.equal(r.segs[0].k, 1010);
+  assert.match(r.segs[0].html, /id="s1010"/);
+  assert.match(r.segs[0].html, /id="x1_0_b0_0"/); // its own prefix: two changes never share an id
 });
 console.log(`${n} passed`);

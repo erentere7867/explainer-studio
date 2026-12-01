@@ -19,6 +19,10 @@ import { Readable } from 'node:stream';
 import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
 import { liveFeed } from '../engine/ai/live.mjs';
 import { stream } from '../engine/ai/provider.mjs';
+import { makeChange } from '../engine/ai/change.mjs';
+import { checkReply, makeRound, publicQuestion, questionValues } from '../engine/ai/quiz.mjs';
+import { aligner } from '../engine/build.mjs';
+import { resolveSettings } from '../engine/settings.mjs';
 import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
@@ -439,6 +443,12 @@ const server = createServer(async (req, res) => {
     // fresh start (DELETE).
     const tu = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(p);
     if (tu) return tutorRoute(req, res, tu[1], tu[2]);
+    // Quizzes: a new round (POST .../quiz), or a reply to one question (POST .../quiz/answer).
+    const qz = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)\/quiz(\/answer)?$/.exec(p);
+    if (qz && req.method === 'POST') return quizRoute(req, res, qz[1], qz[2], !!qz[3]);
+    // Boards the student asked for: the changes made so far with their boards (GET), or a new one (POST).
+    const ch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/changes$/.exec(p);
+    if (ch) return changeRoute(req, res, ch[1], ch[2]);
     // The student's ink on a lesson: every board's strokes (GET), or one board's (PUT { board, strokes }).
     const ink = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
     if (ink) return inkRoute(req, res, ink[1], ink[2]);
@@ -605,6 +615,89 @@ async function tutorRoute(req, res, jobId, part) {
     tutorBusy.delete(key);
     res.end();
   }
+}
+
+// ── changes to a lesson: another way (new boards after one) and slower (a board written again) ─────────────────
+// Stored in the lesson's folder as changes.json; each change's boards are segments (seg/<k>.*, k from 1000 up).
+const changing = new Set();
+async function changeRoute(req, res, jobId, part) {
+  const job = jobs.get(jobId), l = job?.lessons?.[part];
+  const ctx = job && tutorContext(job, part);
+  if (!ctx) return send(res, 404, { error: 'no such lesson' });
+  const dir = partDir(job.id, part), file = join(dir, 'changes.json');
+  const changes = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  if (req.method === 'GET') {
+    const seg = (k) => JSON.parse(readFileSync(join(dir, 'seg', `${k}.json`), 'utf8'));
+    return send(res, 200, { changes: changes.map(({ usage, boards, ...c }) => ({ ...c, segs: c.segs.map(seg) })) });
+  }
+  if (req.method !== 'POST') return send(res, 405, { error: 'GET or POST' });
+  if (l.status !== 'done') return send(res, 409, { error: 'The lesson can be changed once it is finished.' });
+  const body = JSON.parse(await readBody(req, 1e5) || '{}');
+  const kind = body.kind === 'slower' ? 'slower' : 'detour';
+  const bi = Number(/^s(\d{1,3})$/.exec(body.board || '')?.[1]);
+  if (!(bi >= 0 && bi < ctx.plan.boards.length)) return send(res, 400, { error: 'which board?' });
+  if (changing.has(dir)) return send(res, 409, { error: 'A change is being made already.' });
+  changing.add(dir);
+  // The new boards are narrated with the lesson's own voice settings.
+  const st = resolveSettings({ settings: { ...(l.settings || {}), ...(TTS_MODEL && { ttsModel: TTS_MODEL }) } });
+  const align = aligner();
+  const t0 = Date.now(), n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
+  try {
+    const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: TUTOR, n, outDir: dir,
+      lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`), align: (f) => align.align(f) });
+    const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
+    changes.push(change);
+    writeFileSync(file, JSON.stringify(changes, null, 1));
+    const tk = r.calls.reduce((a, c) => ({ input: a.input + (c.input || 0), cached: a.cached + (c.cached || 0), output: a.output + (c.output || 0), thinking: a.thinking + (c.thinking || 0) }), { input: 0, cached: 0, output: 0, thinking: 0 });
+    console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s), ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tk.input} in (${tk.cached} cached), ${tk.output} out, ${tk.thinking} thinking`);
+    const { usage, ...pub } = change;
+    send(res, 200, { change: { ...pub, segs: r.segs } });
+  } catch (e) {
+    console.error(`change: ${e.message}`);
+    send(res, 500, { error: 'The new board could not be made just now.' });
+  } finally { align.close(); changing.delete(dir); }
+}
+
+// ── quizzes: questions whose answers were computed by code ─────────────────────────────────────────────────────
+// Rounds are kept with the tutor's conversation; a round gets harder after two correct answers, easier after none.
+async function quizRoute(req, res, jobId, part, answering) {
+  const job = jobs.get(jobId);
+  const ctx = job && tutorContext(job, part);
+  if (!ctx) return send(res, 404, { error: 'the quiz needs the lesson' });
+  const dir = join(DATA, 'jobs', job.id);
+  const session = loadSession(dir, ctx.qid);
+  session.quizzes ||= [];
+  const body = JSON.parse(await readBody(req, 1e5) || '{}');
+  if (!answering) {
+    const last = session.quizzes.at(-1);
+    const right = last ? last.questions.filter((q) => q.result?.correct).length : 0;
+    const level = last ? Math.min(3, Math.max(1, last.level + (right >= 2 ? 1 : right === 0 ? -1 : 0))) : 1;
+    const asked = session.quizzes.flatMap((r) => r.questions.map((q) => q.text)).slice(-12);
+    try {
+      const r = await makeRound({ plan: ctx.plan, solved: ctx.solved, llm: TUTOR, level, asked, log: (m) => console.log(m) });
+      if (!r.questions.length) return send(res, 502, { error: 'No question passed the check this time. Try again.' });
+      const round = { id: session.quizzes.length + 1, level, at: Date.now(), questions: r.questions, usage: r.usage };
+      session.quizzes.push(round);
+      saveSession(dir, session);
+      console.log(`quiz ${job.id}/${ctx.qid} round ${round.id} (level ${level}): ${r.questions.length} kept, ${r.dropped} dropped; ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
+      return send(res, 200, { round: round.id, level, questions: round.questions.map(publicQuestion) });
+    } catch (e) {
+      console.error(`quiz: ${e.message}`);
+      return send(res, 502, { error: 'The quiz could not be made just now.' });
+    }
+  }
+  const q = session.quizzes.find((r) => r.id === Number(body.round))?.questions.find((x) => x.id === body.id);
+  if (!q) return send(res, 404, { error: 'no such question' });
+  const reveal = !!body.reveal;
+  if (!reveal) q.tries = (q.tries || 0) + 1;
+  const result = reveal ? { correct: false } : checkReply(q, String(body.reply || '').slice(0, 60));
+  if (!q.result?.correct) q.result = result;
+  saveSession(dir, session);
+  // Two tries, then the answer and how to get it (its numbers traced to that question's own computed facts).
+  const done = result.correct || reveal || q.tries >= 2;
+  const answer = q.answer.option ? `${q.answer.option}) ${q.options['ABCDEFGH'.indexOf(q.answer.option)]}` : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`;
+  send(res, 200, { correct: result.correct, why: result.why || null, done,
+    ...(done && { answer, explain: vetEvents([{ type: 'text', text: q.explain }], { scope: {}, values: questionValues(q) }) }) });
 }
 
 function loginPage(wrong) {

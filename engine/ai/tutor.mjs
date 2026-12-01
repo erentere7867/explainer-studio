@@ -20,8 +20,11 @@ import { spokenText } from '../plan/validate.mjs';
 /** The tags a reply may contain, with the attributes each needs. */
 export const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
-  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'],
+  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'],
 };
+/** What an offer can lead to: new boards after this one, this board more slowly, or practice questions. */
+export const OFFERS = ['detour', 'slower', 'quiz'];
+const WITH_BODY = new Set(['note', 'offer']);
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated lesson that builds itself on a board (1920×1080). The student is
 watching it on an iPad and can ask you anything at any moment. You see the whole lesson (THE LESSON) and, with every
@@ -50,6 +53,10 @@ How to answer
 - CHECK MY WORK: read the student's ink in the picture; mark each line or step with <tick at="ink:N"/> or
   <cross at="ink:N"/>; for each mistake say in one sentence what is wrong and give a hint, not the full solution,
   unless the student asks for it. If you cannot read something, say so.
+- When something bigger would help, offer it at the end, once: a board that shows this another way, this board
+  again more slowly, or practice questions:
+    <offer kind="detour">Want me to add a board that shows this with a picture?</offer>   (kind: detour, slower or quiz)
+  It becomes a button; it happens only if the student taps it.
 - Format: plain text with **bold** and short lists; maths in $...$ (TeX). No HTML, no headings, no code blocks.`;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
@@ -136,7 +143,7 @@ export function tagStream() {
       }
       const [all, name, attrStr, selfClose] = open;
       if (!TAGS[name]) { buf = buf.slice(all.length); continue; } // unknown tag: dropped
-      if (selfClose || name !== 'note') {
+      if (selfClose || !WITH_BODY.has(name)) {
         out.push({ type: 'tag', name, attrs: parseAttrs(attrStr), body: '' });
         buf = buf.slice(all.length);
         continue;
@@ -193,6 +200,7 @@ export function vetEvents(events, { scope, values }) {
     }
     const need = TAGS[name];
     if (!need || need.some((k) => !attrs[k])) continue; // an unknown tag, or a mark without its target, is dropped
+    if (name === 'offer' && !OFFERS.includes(attrs.kind)) continue;
     if (name === 'note') {
       const nums = numbersIn(body);
       if (!body || body.length > 60 || nums.some((t) => !matchNumber(t, values).ok)) { out.push({ type: 'dropped', name, body, why: body.length > 60 ? 'too long' : 'a number that is not computed' }); continue; }

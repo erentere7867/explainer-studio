@@ -1,0 +1,79 @@
+// Quiz cards in the tutor panel. Questions arrive without their answers; each reply is checked by the server against
+// the answer its program computed (a number within 2% and its unit, or an option). Two tries, then the answer.
+import { h, icon } from './dom.js';
+import { renderReply } from './tutor.js';
+
+const L = 'ABCDEFGH';
+const inline = (text) => { const [p] = renderReply([{ text }]); return p ? [...p.childNodes] : [text]; };
+const HINTS = { unit: 'The number is right: check the unit.', 'power of ten': 'Right digits, wrong power of ten: check a unit conversion.',
+  'not an option': 'That is not one of the options.', unreadable: 'Write a number (with its unit) or a letter.' };
+
+/** chat: where cards go; url: the tutor's endpoint; scroll(): keep the newest in view; onDetour(text): show it on the board. */
+export function createQuiz({ chat, url, scroll, onDetour }) {
+  let busy = false;
+  const post = async (path, body) => {
+    const r = await fetch(`${url}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'The quiz could not be made just now.');
+    return j;
+  };
+
+  async function start() {
+    if (busy) return;
+    busy = true;
+    chat.querySelector('.tutor-empty')?.remove();
+    const note = h('div', { class: 'msg system' }, h('span', { class: 'typing' }, h('i'), h('i'), h('i')), ' Writing questions and computing their answers…');
+    chat.append(note);
+    scroll();
+    try {
+      const r = await post('quiz', {});
+      note.replaceChildren(icon('quiz'), ` Quiz · level ${r.level} of 3 · answers computed by code`);
+      let left = r.questions.length, right = 0;
+      const finished = (ok) => {
+        right += ok ? 1 : 0;
+        if (--left) return;
+        chat.append(h('div', { class: 'quiz-end' }, h('b', {}, `${right} of ${r.questions.length} right.`),
+          h('button', { class: 'btn soft sm', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; start(); } }, icon('quiz'), right >= 2 ? 'Harder questions' : 'More questions')));
+        scroll();
+      };
+      r.questions.forEach((q, i) => chat.append(card(r.round, q, `Question ${i + 1} of ${r.questions.length}`, finished)));
+    } catch (e) { note.replaceChildren(e.message); }
+    busy = false;
+    scroll();
+  }
+
+  function card(round, q, label, finished) {
+    const feedback = h('div', { class: 'quiz-feedback', 'aria-live': 'polite' });
+    const reveal = h('button', { class: 'linkish', type: 'button', onclick: () => answer('', true) }, 'Show the answer');
+    const input = h('input', { class: 'input', inputmode: 'decimal', autocomplete: 'off', placeholder: q.unit ? `Your answer in ${q.unit}` : 'Your answer', 'aria-label': 'Your answer',
+      onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) answer(input.value.trim()); } });
+    const options = q.options.map((o, k) => h('button', { class: 'opt', type: 'button', onclick: () => answer(L[k]) }, h('b', {}, L[k]), h('span', {}, ...inline(o))));
+    const el = h('div', { class: 'quiz-card' },
+      h('div', { class: 'quiz-n' }, label),
+      h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
+      options.length ? h('div', { class: 'quiz-opts' }, options)
+        : h('div', { class: 'quiz-input' }, input, h('button', { class: 'btn primary sm', type: 'button', onclick: () => input.value.trim() && answer(input.value.trim()) }, 'Check')),
+      feedback, reveal);
+    let done = false;
+    async function answer(reply, show = false) {
+      if (done) return;
+      try {
+        const r = await post('quiz/answer', { round, id: q.id, reply, reveal: show });
+        el.classList.toggle('right', r.correct);
+        feedback.replaceChildren(h('b', { class: r.correct ? 'good' : 'bad' }, r.correct ? 'Correct.' : r.done ? 'Not this time.' : 'Not quite.'),
+          ` ${HINTS[r.why] || (r.done ? '' : 'Try once more.')}`);
+        if (!r.done) return;
+        done = true;
+        el.querySelectorAll('button.opt, .quiz-input input, .quiz-input button').forEach((b) => { b.disabled = true; });
+        options[L.indexOf(/^([A-H])\)/.exec(r.answer)?.[1])]?.classList.add('correct');
+        reveal.remove();
+        feedback.append(h('div', { class: 'quiz-answer' }, 'Answer: ', h('b', {}, ...inline(r.answer))), h('div', { class: 'msg-body' }, ...renderReply(r.explain)));
+        if (!r.correct) feedback.append(h('button', { class: 'btn soft sm offer', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; onDetour(q.text); } }, icon('sparkle'), 'Show me this step on the board'));
+        finished(r.correct);
+      } catch (e) { feedback.replaceChildren(e.message); }
+      scroll();
+    }
+    return el;
+  }
+  return { start };
+}

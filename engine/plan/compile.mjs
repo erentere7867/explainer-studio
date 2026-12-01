@@ -18,12 +18,12 @@ export function compilePlan(plan) {
 }
 
 /**
- * One validated board -> one scene. Ids get the board's prefix (p<bi>_); blocks without an id get one from their
- * place (p<bi>_b<beat>_<n>), so a board compiled on its own (a streamed lesson) never collides with another.
- * `held` holds "<bi>:<id>.<part>" entries for parts that wait for a reveal cue.
+ * One validated board -> one scene. Ids get a prefix (p<bi>_ by default; a board added to a lesson later uses its
+ * own); blocks without an id get one from their place (b<beat>_<n>), so a board compiled on its own (a streamed
+ * lesson, a change) never collides with another. `held` holds "<bi>:<id>.<part>" entries for parts that wait for a
+ * reveal cue.
  */
-export function compileBoard(board, bi, held = new Set()) {
-  const p = `p${bi}_`;
+export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
   const layout = board.layout || (board.beats.some((k) => (k.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
   held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
   const options = new Map();

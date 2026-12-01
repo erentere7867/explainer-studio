@@ -7,6 +7,7 @@ import katex from '/node_modules/katex/dist/katex.mjs';
 import '/node_modules/katex/dist/contrib/mhchem.mjs';
 import { h, icon, toast } from './dom.js';
 import { bboxOf } from './ink.js';
+import { createQuiz } from './quiz.js';
 
 // ── rendering a reply ──────────────────────────────────────────────────────────────────────────────────────────
 function tex(src, display = false) {
@@ -82,11 +83,12 @@ const aboutLine = (items) => {
 
 // ── the panel ──────────────────────────────────────────────────────────────────────────────────────────────────
 /**
- * board: the layer over the lesson (marks, circle to ask, the screen as text); info(): where the student is now
+ * board: the layer over the lesson (ink, marks, circle to ask, the screen as text); info(): where the student is now
  * ({ index, count, title, time, total, playing, building, said }, or null before the lesson plays); pause(): stops the
- * lesson while the student reads; onOpen / onClose: show and hide the panel.
+ * lesson while the student reads; onOpen / onClose: show and hide the panel; onChange(kind, request): add boards to
+ * the lesson ('detour': after this board, 'slower': this board again).
  */
-export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose }) {
+export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange }) {
   const url = `/api/tutor/${jobId}/${part}`;
   let busy = false, circled = null, loaded = false;
 
@@ -113,12 +115,17 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
       h('span', { class: 'avatar' }, icon('sparkle')), h('b', {}, 'Tutor'),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
     h('div', { class: 'context', title: 'What the tutor sees' }, icon('eye'), h('div', {}, ctxBoard, ctxLine)),
+    h('div', { class: 'actions', role: 'toolbar', 'aria-label': 'Ask the tutor to' },
+      h('button', { type: 'button', onclick: () => quiz.start() }, icon('quiz'), 'Quiz me'),
+      h('button', { type: 'button', onclick: () => onChange('detour', 'Show this another way.') }, icon('sparkle'), 'Another way'),
+      h('button', { type: 'button', onclick: () => onChange('slower', 'This board, more slowly.') }, icon('clock'), 'Slower')),
     chat,
     h('div', { class: 'tutor-foot' }, lostBtn, chip, h('div', { class: 'composer' }, circleBtn, box, sendBtn)));
   const update = () => { sendBtn.disabled = busy || !(box.value.trim() || circled); lostBtn.disabled = busy; };
   update();
 
   const scroll = () => requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+  const quiz = createQuiz({ chat, url, scroll, onDetour: (text) => onChange('detour', `I got this practice question wrong: ${text}`) });
   const bubble = (role) => {
     empty.remove();
     const body = h('div', { class: 'msg-body' });
@@ -133,13 +140,13 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     const w = /^board (\d+) ".*" at ([\d:]+)$/.exec(where || '');
     if (about || w) m.append(h('div', { class: 'msg-ctx' }, ...(about ? inlineNodes(about) : [`Board ${w[1]} · ${w[2]}`])));
   }
-  /** A tutor message: its pieces, and its marks (which can be drawn again). */
+  /** A tutor message: its pieces, its marks (which can be drawn again) and its offers (buttons). */
   function tutorMessage({ live = false } = {}) {
     const { m, body } = bubble('tutor');
-    const pieces = [], marks = [];
+    const pieces = [], marks = [], offers = h('div', { class: 'offers' });
     const again = h('button', { class: 'linkish', type: 'button', hidden: true, title: 'Draw these marks on the board again',
       onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show the marks again');
-    m.append(again);
+    m.append(offers, again);
     let done = !live;
     const draw = () => {
       body.replaceChildren(...renderReply(pieces));
@@ -150,7 +157,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     return {
       add(e) {
         if (e.type === 'text') pieces.push(e);
-        else if (e.name === 'clear') { if (live) board.clearMarks(); }
+        else if (e.name === 'offer') {
+          offers.append(h('button', { class: 'btn soft sm offer', type: 'button', onclick: (ev) => { ev.currentTarget.disabled = true;
+            if (e.attrs.kind === 'quiz') quiz.start(); else onChange(e.attrs.kind, e.body); } }, icon('sparkle'), e.body || 'Yes, show me'));
+        } else if (e.name === 'clear') { if (live) board.clearMarks(); }
         else { marks.push(e); if (live) board.mark(e); } // drawn as it arrives, beside its words
         draw();
       },
@@ -244,8 +254,17 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     update();
   }
 
+  /** A line from the app in the conversation (a change being made); returns it, to be updated. */
+  function note(...nodes) {
+    empty.remove();
+    const el = h('div', { class: 'msg system' }, ...nodes);
+    chat.append(el);
+    scroll();
+    return el;
+  }
+
   return {
-    el, load, circle, check, ask,
+    el, load, circle, check, ask, note, scroll,
     /** What the tutor sees, kept up to date with the lesson. */
     setContext(title, said) { ctxBoard.textContent = title; ctxLine.textContent = said ? `“${said}”` : ''; },
   };

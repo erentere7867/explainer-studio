@@ -16,8 +16,9 @@ const svg = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag);
 const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8';
 
 // ── what is on the board ───────────────────────────────────────────────────────────────────────────────────────
-/** Board ids are prefixed per board (p4_signed, p4_cyl-heat); the tutor sees them short (signed, cyl.heat). */
-const shortId = (id) => id.replace(/^p\d+_/, '').replace('-', '.');
+/** Board ids are prefixed per board (p4_signed, p4_cyl-heat; x2_0_ on an added board); the tutor sees them short
+ * (signed, cyl.heat). */
+const shortId = (id) => id.replace(/^(?:p\d+|x\d+_\d+)_/, '').replace('-', '.');
 const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
 function visible(el) {
   const r = el.getBoundingClientRect();

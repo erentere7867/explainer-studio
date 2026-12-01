@@ -5,7 +5,7 @@
 import { createBoard, createInkBar } from './board.js';
 import { fmt, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
-import { openLibrary, openSettings, qLabel } from './sheets.js';
+import { openLibrary, openSettings, qLabel, sheet } from './sheets.js';
 import { LONG, job as jobOf, saveResume, store, subscribe } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
@@ -30,9 +30,12 @@ export function lessonView(root, jobId, part) {
   // ── layout ──────────────────────────────────────────────────────────────────────────────────────────────────
   const titleBox = h('div', { class: 'stack' });
   const tutorBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Tutor', onclick: () => setTutor(!tutorOpen) }, icon('sidebar'));
+  const versionsBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, title: 'Boards you added to this lesson', onclick: () => openVersions() },
+    icon('layers'), h('span', {}, 'Versions'));
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('menu')),
     h('div', { class: 'title' }, titleBox),
+    versionsBtn,
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print',
       onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
@@ -99,6 +102,7 @@ export function lessonView(root, jobId, part) {
     pause: () => P?.pause(),
     onOpen: () => setTutor(true),
     onClose: () => setTutor(false),
+    onChange: (kind, request) => change(kind, request),
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
@@ -114,6 +118,61 @@ export function lessonView(root, jobId, part) {
     if (!open) tutor.el.classList.remove('full');
   }
   setTutor(tutorOpen);
+
+  // ── boards the student asked for: another way (after a board) or slower (in its place), kept as versions ──────
+  // The original lesson is never changed: a change is a set of boards the player puts in when the lesson loads,
+  // unless the student switched it off (kept on this device).
+  const changesUrl = `/api/jobs/${jobId}/lessons/${part}/changes`, offKey = `es-off-${jobId}-${part}`;
+  let changes = [];
+  const isOff = (c) => pref(offKey, []).includes(c.id);
+  /** Puts a change's boards into the player: the first after (or in place of) its board, the rest after each other. */
+  async function apply(c) {
+    let after = c.after;
+    for (const [i, seg] of c.segs.entries()) {
+      await P.change(seg, after, { replace: c.kind === 'slower' && i === 0 });
+      after = seg.id;
+    }
+  }
+  async function loadChanges() {
+    if (lesson()?.status !== 'done') return;
+    try { ({ changes } = await (await fetch(changesUrl)).json()); } catch { changes = []; }
+    versionsBtn.hidden = !changes.length;
+    for (const c of changes) if (!isOff(c)) await apply(c);
+  }
+  // The lesson board a change hangs on: an added board counts as the board it was added to.
+  const lessonBoard = (id) => changes.find((c) => c.segs.some((x) => x.id === id))?.after ?? id;
+  async function change(kind, request) {
+    if (lesson()?.status !== 'done' || !P) { toast('Boards can be added once the whole lesson is ready.'); return; }
+    const id = lessonBoard(boards[current()].id), n = Number(id.slice(1)) + 1;
+    P.pause();
+    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')),
+      kind === 'slower' ? ` Writing board ${n} again, more slowly…` : ` Writing a new board after board ${n}…`,
+      h('div', { class: 'small' }, 'Its numbers are checked against the computed facts before it is read aloud.'));
+    try {
+      const r = await fetch(changesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, board: id, request }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      changes.push(j.change);
+      versionsBtn.hidden = false;
+      await apply(j.change);
+      const first = j.change.segs[0].id;
+      note.replaceChildren(icon('check'), kind === 'slower' ? ` Board ${n} has a slower version: “${j.change.title}”.` : ` Added “${j.change.title}” after board ${n}.`,
+        h('div', {}, h('button', { class: 'btn soft sm offer', type: 'button', onclick: () => { const b = boards.find((x) => x.id === first); if (b) { P.seek(b.t + 0.01); P.play(); } } },
+          icon('play'), 'Watch it now')));
+    } catch (e) { note.replaceChildren(e.message || 'The new board could not be made just now.'); }
+    tutor.scroll();
+  }
+  function openVersions() {
+    const off = new Set(pref(offKey, []));
+    const rows = changes.map((c) => h('label', { class: 'version' },
+      h('span', {}, h('b', {}, c.kind === 'slower' ? 'Slower: ' : 'Added: '), c.title, h('span', { class: 'muted small' }, ` · board ${Number(c.after.slice(1)) + 1}`)),
+      h('input', { type: 'checkbox', checked: !off.has(c.id), onchange: (e) => (e.target.checked ? off.delete(c.id) : off.add(c.id)) })));
+    const close = sheet({ title: 'Versions of this lesson',
+      body: h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'The original lesson is always kept. Choose which of your added boards play.'), ...rows),
+      foot: [h('button', { class: 'btn secondary', type: 'button', onclick: () => { setPref(offKey, changes.map((c) => c.id)); close(); reload(); } }, 'Original lesson'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { setPref(offKey, [...off]); close(); reload(); } }, 'Play this version')] });
+  }
+  const reload = () => { picturesShown = false; loadPage(lesson()); };
 
   // ── fitting the 1920×1080 board into the stage ──────────────────────────────────────────────────────────────
   const isFull = () => [document.fullscreenElement, document.webkitFullscreenElement].includes(screen);
@@ -215,16 +274,18 @@ export function lessonView(root, jobId, part) {
       else if (l.status !== 'done' && Date.now() - (l.started || 0) < 5 * 60e3) P.play();
       cleanups.push(P.on(onState));
       tutor.load();
+      await loadChanges();
     }, { once: true });
   }
 
   // ── controls ────────────────────────────────────────────────────────────────────────────────────────────────
-  let dragging = false, lastBoard = -1;
+  let dragging = false, lastBoard = -1, rev = -1;
   function onState(s) {
     const was = st.playing;
     st = s;
-    // A streamed lesson grows: new boards join the strip and the timeline as they are ready.
-    if (s.boards !== boards.length) {
+    // The boards changed (a streamed lesson grew, or boards were added): reread them.
+    if (s.rev !== rev) {
+      rev = s.rev;
       boards = P.boards();
       drawThumbs(boards, s.building ? lesson()?.explanation : null);
       lastBoard = -1;
@@ -236,7 +297,7 @@ export function lessonView(root, jobId, part) {
     time.textContent = `${fmt(s.t)} / ${fmt(s.dur)}`;
     scrub.setAttribute('aria-valuemax', Math.round(s.dur));
     scrub.setAttribute('aria-valuenow', Math.round(s.t));
-    if (ticks.childElementCount !== Math.max(0, boards.length - 1) || s.building) {
+    if (ticks.childElementCount !== Math.max(0, boards.length - 1) || s.building || lastBoard === -1) {
       ticks.replaceChildren(...boards.slice(1).map((b) => h('i', { class: 'tick', style: { left: `${(100 * b.t) / s.dur}%` } })));
     }
     coming.hidden = !s.stalled;
@@ -293,7 +354,7 @@ export function lessonView(root, jobId, part) {
     thumbs.replaceChildren(
       ...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, type: 'button', role: 'listitem',
         'aria-label': `Board ${i + 1}: ${b.title}`, onclick: () => { P?.seek(b.t + 0.01); P?.play(); } },
-      h('div', { class: 'pic' }, pictures ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
+      h('div', { class: 'pic' }, pictures && Number(b.id.slice(1)) < 1000 ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
         h('span', { class: 'n' }, i + 1), h('i', { class: 'seen' })),
       h('span', {}, b.title))),
       ...Array.from({ length: pending }, (_, k) => h('div', { class: 'thumb pending', role: 'listitem' },
