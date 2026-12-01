@@ -10,6 +10,7 @@
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
 import { h, icon } from './dom.js';
 import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, strokeOpacity, strokePath, touching } from './ink.js';
+import { getSetting } from './store.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
@@ -209,7 +210,13 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
-    if (kind === 'eraser') { cur.erased = new Set(); erase(cur.pts[0]); return; }
+    if (kind === 'eraser') {
+      cur.erased = new Set();
+      cur.radius = 22 * (getSetting('eraserSize') ?? 1);
+      erase(cur.pts[0]);
+      return;
+    }
+    cur.width = kind === 'hl' ? 26 : 3.2 * (getSetting('penSize') ?? 1);
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
@@ -262,11 +269,11 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   }
   layer.addEventListener('pointercancel', cancel);
   layer.addEventListener('lostpointercapture', cancel);
-  const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
+  const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.width, pen: c.pen, pts: c.pts });
   const withoutErased = (erased) => strokes().filter((s) => !erased.has(s));
   function erase(p) {
     const { erased } = cur, size = erased.size;
-    for (const s of touching(strokes(), p)) erased.add(s);
+    for (const s of touching(strokes(), p, cur.radius)) erased.add(s);
     if (erased.size !== size) drawInk(withoutErased(erased));
   }
   function finishErase(erased) {
@@ -413,7 +420,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
 }
 
 /** The writing tools, in place of the board strip while writing: colours, highlighter, eraser, undo, check, done. */
-export function createInkBar(board, { onCheck, onDone }) {
+export function createInkBar(board, { onCheck, onDone, onSizes }) {
   const el = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' });
   const btn = (label, ic, on, onclick, cls = 'icon-btn') => h('button', { class: `${cls} ${on ? 'on' : ''}`, type: 'button', 'aria-label': label, title: label, 'aria-pressed': String(!!on), onclick }, icon(ic));
   const draw = () => {
@@ -423,6 +430,7 @@ export function createInkBar(board, { onCheck, onDone }) {
         onclick: () => board.setColor(c) })),
       btn('Highlighter', 'marker', tool === 'hl', () => board.setTool(tool === 'hl' ? 'pen' : 'hl')),
       btn('Eraser', 'eraser', tool === 'eraser', () => board.setTool(tool === 'eraser' ? 'pen' : 'eraser')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pen and eraser sizes', title: 'Pen and eraser sizes', onclick: onSizes }, icon('sliders')),
       btn('Undo', 'undo', false, () => board.undo()),
       h('span', { class: 'sep' }),
       h('button', { class: 'btn soft sm', type: 'button', onclick: onCheck }, icon('check'), 'Check my work'),
