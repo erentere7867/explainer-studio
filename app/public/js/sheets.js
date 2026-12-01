@@ -1,5 +1,5 @@
 // Sheets (a centred card on iPad, a bottom sheet on a phone) and the library drawer.
-import { $, h, icon, toast } from './dom.js';
+import { h, icon, toast } from './dom.js';
 import { LABEL, LONG, api, currentSettings, getSetting, job as jobOf, refresh, setSetting, setTheme, store, theme } from './store.js';
 import { go } from './main.js';
 

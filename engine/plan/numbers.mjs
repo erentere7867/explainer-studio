@@ -122,7 +122,7 @@ export function checkBoardNumbers(board, bi, values) {
   return { errors, checked };
 }
 
-export const untracedFix = (m) => {
+const untracedFix = (m) => {
   const near = m.nearest && m.nearest.rel < 0.2
     ? `the nearest known value is ${m.nearest.v.name} = ${+m.nearest.v.value.toPrecision(7)}${m.nearest.v.unit ? ` ${m.nearest.v.unit}` : ''}; `
     : '';

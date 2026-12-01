@@ -264,7 +264,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   }
 
   return {
-    el, load, circle, check, ask, note, scroll,
+    el, load, circle, check, note, scroll,
     /** What the tutor sees, kept up to date with the lesson. */
     setContext(title, said) { ctxBoard.textContent = title; ctxLine.textContent = said ? `“${said}”` : ''; },
   };

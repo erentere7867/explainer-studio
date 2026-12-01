@@ -17,7 +17,7 @@ import { autofix, speakSymbols } from './pipeline.mjs';
 import { FORMAT, PRINCIPLES } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 
-export const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
+const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
 explains. The student asked for something the lesson does not give them yet; you write it in the lesson's own format,
 colours and voice, so it fits in seamlessly.
 ${PRINCIPLES}
@@ -38,7 +38,7 @@ Return one JSON object: { "derived": [ ...new derived values, if any ], "boards"
 
 const factTable = (facts) => Object.entries(facts || {}).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
 
-export function changePrompt({ plan, bi, kind, request }) {
+function changePrompt({ plan, bi, kind, request }) {
   const b = plan.boards[bi];
   return `QUESTION: ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}

@@ -18,12 +18,12 @@ import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
 
 /** The tags a reply may contain, with the attributes each needs. */
-export const TAGS = {
+const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
   tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'],
 };
 /** What an offer can lead to: new boards after this one, this board more slowly, or practice questions. */
-export const OFFERS = ['detour', 'slower', 'quiz'];
+const OFFERS = ['detour', 'slower', 'quiz'];
 const WITH_BODY = new Set(['note', 'offer']);
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated lesson that builds itself on a board (1920×1080). The student is

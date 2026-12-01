@@ -44,7 +44,7 @@ const kindOf = (el) => (el.matches('.rev-wipe') ? 'equation' : el.matches('.rev-
     : el.querySelector('.box') ? 'box' : el.querySelector('ul') ? 'list' : el.querySelector('.note') ? 'note' : 'text');
 
 /** The visible things on a board: short id -> { el, kind, text, box, parent }. Blocks first, then their parts. */
-export function boardTargets(scene) {
+function boardTargets(scene) {
   const out = new Map();
   if (!scene) return out;
   for (const el of scene.querySelectorAll('.blk[id]')) {
@@ -67,7 +67,7 @@ const overlap = (a, b) => {
 const fmtBox = (b) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}×${Math.round(b.h)}`;
 
 /** The screen as text for the tutor: where the student is, what is said, what is visible, and their ink. */
-export function describe(targets, strokes, info) {
+function describe(targets, strokes, info) {
   const lines = [`SCREEN: board ${info.index + 1} of ${info.count}${info.building ? '+ (more being written)' : ''} "${info.title}", at ${info.time} of ${info.total}, ${info.playing ? 'playing' : 'paused'}`];
   if (info.said) lines.push(`Being said: "${info.said}"`);
   lines.push('On the board (id [kind] x,y w×h: content):');
@@ -88,7 +88,7 @@ export function describe(targets, strokes, info) {
 
 /** What a loop encloses: the things whose middle, or three of whose corners, are inside it (a part only when its
  * block is not wholly inside too). */
-export function enclosed(targets, poly) {
+function enclosed(targets, poly) {
   const out = [];
   for (const [id, t] of targets) {
     const { x, y, w, h: hh } = t.box;

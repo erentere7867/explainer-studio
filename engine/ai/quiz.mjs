@@ -10,7 +10,7 @@ import { wrapSolver } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 import { runPython } from './python.mjs';
 
-export const QUIZ_SYSTEM = `You write practice questions for a student who has just studied one exam question with a tutor. The
+const QUIZ_SYSTEM = `You write practice questions for a student who has just studied one exam question with a tutor. The
 questions test the same idea and recipe with new numbers or a new situation, from the student's level up.
 
 Return one JSON object: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "unit of a numeric answer, or empty",
@@ -28,7 +28,7 @@ Rules
 - Distractors in options should be the results of the typical mistakes (wrong sign, missed conversion, wrong formula).
 - Write formulas plainly in text (H2O, kJ/mol, 10^-3); maths may use $...$ TeX.`;
 
-export function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [] }) {
+function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [] }) {
   return `THE QUESTION THE STUDENT STUDIED:
 ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
