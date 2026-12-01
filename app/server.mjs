@@ -75,6 +75,12 @@ const cookie = (req, name) => (req.headers.cookie || '').split(/;\s*/).map((c) =
 const signedIn = (req) => sessions.has(cookie(req, 'sid'));
 let lastFail = 0;
 
+// One account (the password): credits and limits are kept for it as user "owner". APP_CREDITS=1 enforces the
+// balance (APP_START_CREDITS to begin with); APP_DAILY_CREDITS caps what the whole server makes in a day.
+const USER = 'owner';
+const ledger = openLedger(join(DATA, 'ledger.sqlite'), { startCredits: Number(process.env.APP_START_CREDITS || 100),
+  dailyCap: Number(process.env.APP_DAILY_CREDITS || Infinity), enforce: process.env.APP_CREDITS === '1' });
+
 // ── jobs ───────────────────────────────────────────────────────────────────────────────────────────────────────
 // job: { id, created, name, settings, status, error, questions, constants, lessons: { [part]: lesson } }
 // lesson: { qid, explanation, status: queued|running|done|failed, stage, progress, error, log[], video, seconds }
@@ -86,8 +92,14 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
   // A job interrupted by a restart is shown as failed, not left spinning.
   if (['queued', 'reading'].includes(job.status)) Object.assign(job, { status: 'failed', error: 'interrupted by a server restart' });
   for (const l of Object.values(job.lessons || {})) {
-    if (['queued', 'running'].includes(l.status)) Object.assign(l, { status: 'failed', error: 'interrupted by a server restart' });
-    if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) l.mp4 = { status: 'failed' };
+    if (['queued', 'running'].includes(l.status)) {
+      Object.assign(l, { status: 'failed', error: 'interrupted by a server restart' });
+      if (l.ref) ledger.refund(l.ref);
+    }
+    if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) {
+      if (l.mp4.ref) ledger.refund(l.mp4.ref);
+      l.mp4 = { status: 'failed' };
+    }
   }
   jobs.set(id, job);
 }
@@ -128,11 +140,6 @@ const position = (job, part) => {
 /** The settings a student may set from the page (models are chosen by the server). */
 const USER_SETTINGS = SETTINGS.filter((s) => s.group !== 'Models');
 const FREE_TEXT = process.env.APP_FREE_TEXT_SETTINGS === '1';
-// One account (the password): credits and limits are kept for it as user "owner". APP_CREDITS=1 enforces the
-// balance (APP_START_CREDITS to begin with); APP_DAILY_CREDITS caps what the whole server makes in a day.
-const USER = 'owner';
-const ledger = openLedger(join(DATA, 'ledger.sqlite'), { startCredits: Number(process.env.APP_START_CREDITS || 100),
-  dailyCap: Number(process.env.APP_DAILY_CREDITS || Infinity), enforce: process.env.APP_CREDITS === '1' });
 function cleanSettings(raw = {}) {
   const out = {};
   for (const s of USER_SETTINGS) {
@@ -340,7 +347,7 @@ function startVideo(job, part) {
   const ref = `mp4:${job.id}:${part}:${Date.now()}`;
   const debit = ledger.debit(USER, COSTS.mp4, ref);
   if (!debit.ok) return debit;
-  lesson.mp4 = { status: 'queued', progress: 0 };
+  lesson.mp4 = { status: 'queued', progress: 0, ref };
   save(job);
   const task = async () => {
     Object.assign(lesson.mp4, { status: 'running', started: Date.now() });
