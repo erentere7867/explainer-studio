@@ -319,10 +319,12 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     let changed = false;
     if (precise) {
       for (const s of strokes()) {
-        const r = radius + strokeRadius(s);
+        const pressure = s.pen && s.tool === 'pen';
+        const r = radius + (pressure ? 0 : strokeRadius(s));
+        const widthAt = pressure ? (p) => strokeRadius(s, p) : undefined;
         for (let i = start; i < pts.length; i++) {
           const parts = erased.get(s) ?? [s.pts];
-          const remaining = parts.flatMap((part) => splitStroke(part, pts[i - 1] ?? pts[i], pts[i], r) ?? [part]);
+          const remaining = parts.flatMap((part) => splitStroke(part, pts[i - 1] ?? pts[i], pts[i], r, widthAt) ?? [part]);
           if (remaining.length !== parts.length || remaining.some((part, i) => part !== parts[i])) {
             erased.set(s, remaining);
             changed = true;

@@ -43,7 +43,8 @@ export function shapeOf(s) {
 }
 
 const strokeSize = (s) => s.w * (s.tool === 'hl' ? 1 : 2.2);
-export const strokeRadius = (s) => strokeSize(s) / 2;
+const thinning = (s) => s.tool === 'hl' ? 0 : 0.62;
+export const strokeRadius = (s, pressure = 0.5) => strokeSize(s) * (0.5 + thinning(s) * (pressure - 0.5));
 
 /** The stroke's outline as an SVG path: pressure from the Pencil, simulated for a finger or the mouse. */
 export function strokePath(s) {
@@ -54,7 +55,7 @@ export function strokePath(s) {
     // Perfect Freehand's two-point interpolation only preserves x and y.
     pts = [start, ...[0.25, 0.5, 0.75].map((t) => start.map((v, i) => v + (end[i] - v) * t)), end];
   }
-  const outline = getStroke(pts, { size: strokeSize(s), thinning: hl ? 0 : 0.62, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
+  const outline = getStroke(pts, { size: strokeSize(s), thinning: thinning(s), smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen && !hl, last: true });
   if (!outline.length) return '';
   const f = (v) => v.toFixed(1);
   let d = `M${f(outline[0][0])} ${f(outline[0][1])} Q`;

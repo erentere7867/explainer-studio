@@ -16,6 +16,13 @@ assert.deepEqual(splitStroke(line, [40, -20], [40, 20], 10), split);
 assert.equal(splitStroke(line, [40, 20], [50, 20], 10), null);
 assert.deepEqual(splitStroke([[40, 0, 0.5]], [40, -20], [40, 20], 10), []);
 console.log('ok app: precise eraser splits swept strokes and preserves pressure');
+const taper = [[0, 0, 0], [80, 0, 1]];
+for (const [from, to] of [[[40, 0], [40, 0]], [[40, -20], [40, 20]]]) {
+  const [left, right] = splitStroke(taper, from, to, 5, (p) => 10 * p);
+  assert.ok(Math.abs(left[1][0] - 80 * 35 / 90) < 1e-9);
+  assert.ok(Math.abs(right[0][0] - 80 * 45 / 70) < 1e-9);
+}
+console.log('ok app: precise eraser clips at the radius interpolated along the stroke');
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
 const job = 'abcdef123456', qid = 'q01';
