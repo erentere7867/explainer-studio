@@ -199,7 +199,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   layer.addEventListener('pointerdown', (e) => {
     const pen = e.pointerType === 'pen';
     if (cur && (cur.pen || !pen)) return;
-    if (!boardId || !(pen || (!pencilOnly && (writing || armed)))) {
+    if (!boardId || !(pen || armed || (!pencilOnly && writing))) {
       if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       return;
     }
