@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
 import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
+import { parseJsonAnswer } from './provider.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
@@ -106,6 +107,12 @@ await test('pace: word times follow the audio after silences are removed', () =>
   assert.equal(mapTime(cuts, 4), 3);
   assert.equal(mapTime(cuts, 7), 5.5);
   assert.equal(mapTime(cuts, 10), 7.5); // 2.5 s removed in all
+});
+await test('JSON slips are repaired: a stray or swapped closing bracket, fences, text around', () => {
+  assert.deepEqual(parseJsonAnswer('{"b":[{"items":["{blue|x}"}],"side":"right"}]}'), { b: [{ items: ['{blue|x}'], side: 'right' }] }); // stray }
+  assert.deepEqual(parseJsonAnswer('{"b":[{"items":["x"}]}'), { b: [{ items: ['x'] }] }); // swapped
+  assert.deepEqual(parseJsonAnswer('```json\n{"a": 1}\n```'), { a: 1 });
+  assert.deepEqual(parseJsonAnswer('Here is the plan: {"a": [1, 2]} hope it helps'), { a: [1, 2] });
 });
 await test('autofix: repairs cue phrases, removes unspoken ones', () => {
   const p = structuredClone(good);

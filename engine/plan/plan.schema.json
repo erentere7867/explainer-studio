@@ -107,7 +107,10 @@
     "type": "object",
     "properties": {
      "value": {
-      "type": "number"
+      "type": [
+       "number",
+       "string"
+      ]
      },
      "unit": {
       "type": "string"

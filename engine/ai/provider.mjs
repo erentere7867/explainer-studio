@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { jsonrepair } from 'jsonrepair';
 import { EnvHttpProxyAgent, fetch } from 'undici';
 
 process.removeAllListeners('warning'); // undici marks EnvHttpProxyAgent experimental on every start
@@ -113,13 +114,47 @@ export async function complete(spec, req) {
     thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0 }, ms };
 }
 
-/** The first JSON object in a model's answer (tolerates ```json fences and text around it). */
+/**
+ * Closing-bracket slips some models make after text with braces in it (our {colour|...} markup). DeepSeek V4.1 Flash
+ * wrote a stray "}" before the "]" that closes a list ("...total}\"}]" for "...total}\"]"), three times in a row.
+ * Outside strings, a closer that does not match the open bracket and is followed by the one that does is either a
+ * stray (removed) or swapped with it; mode picks which. Nothing else is changed.
+ */
+export function repairBrackets(s, mode = 'stray') {
+  const out = [...s], stack = [];
+  let inStr = false, esc = false;
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') stack.push(c);
+    else if (c === '}' || c === ']') {
+      const want = stack.at(-1) === '{' ? '}' : ']';
+      if (c !== want && out[i + 1] === want) {
+        if (mode === 'stray') { out.splice(i, 1); i--; continue; }
+        out[i] = want; out[i + 1] = c;
+      }
+      stack.pop();
+    }
+  }
+  return out.join('');
+}
+
+/** The first JSON object in a model's answer (tolerates ```json fences, text around it and swapped closing brackets). */
 export function parseJsonAnswer(text) {
-  const s = text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
-  try { return JSON.parse(s); } catch {}
+  let s = text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a >= 0 && b > a) return JSON.parse(s.slice(a, b + 1));
-  throw new Error('the answer is not JSON');
+  if (a > 0 || (b >= 0 && b < s.length - 1)) s = s.slice(Math.max(0, a), b + 1);
+  try { return JSON.parse(s); } catch {}
+  try { return JSON.parse(repairBrackets(s, 'swap')); } catch {}
+  try { return JSON.parse(repairBrackets(s, 'stray')); } catch {}
+  // Last, a general repair (mixed slips); the validator still checks that what comes out is a complete plan.
+  try { return JSON.parse(jsonrepair(s)); } catch {}
+  try { return JSON.parse(s); } catch (e) {
+    // Show the model where its JSON breaks, not only a character position.
+    const at = Number(/position (\d+)/.exec(e.message)?.[1]);
+    throw new Error(Number.isFinite(at) ? `${e.message.split(' in JSON')[0]}, near: ${JSON.stringify(s.slice(Math.max(0, at - 80), at + 40))}` : e.message);
+  }
 }
 
 /** The attachments a model can read: Gemini takes PDFs and images; other models get images, and a PDF's pages as

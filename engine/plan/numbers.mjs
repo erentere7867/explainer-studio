@@ -32,7 +32,10 @@ export function numbersIn(text, { spoken = false } = {}) {
 /** Values the plan may show: facts, derived values, and every number in the question. */
 export function knownValues(plan) {
   const errors = [], scope = {}, values = [];
-  for (const [name, f] of Object.entries(plan.facts || {})) { scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit }); }
+  for (const [name, f] of Object.entries(plan.facts || {})) {
+    if (typeof f.value !== 'number') continue; // a text result (a formula) has no number to trace
+    scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit });
+  }
   for (const [i, d] of (plan.derived || []).entries()) {
     const unknown = exprNames(d.expr).filter((n) => !(n in scope));
     if (unknown.length) { errors.push({ path: `derived[${i}] (${d.name})`, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }

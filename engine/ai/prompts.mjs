@@ -25,7 +25,8 @@ Return one JSON object:
 }
 
 Python rules:
-- Two helpers already exist: fact(name, value, unit="", means="") records a number the lesson may show and returns it;
+- Two helpers already exist: fact(name, value, unit="", means="") records a number (or a text result, such as a
+  formula) the lesson may show and returns it;
   answer(value=None, option=None, unit="") records the final answer. Do not print anything yourself.
 - Call fact() for EVERY number the lesson will show or say: each given value, each intermediate result, each unit
   conversion, each rounded value you will display, the estimate or rule of thumb, and the final answer. Names are
@@ -52,7 +53,12 @@ ${constants || '(none)'}`;
 const PRELUDE = `_facts = {}
 _answer = {}
 def fact(name, value, unit="", means=""):
-    _facts[str(name)] = {"value": float(value), "unit": str(unit), "means": str(means)}
+    # Numbers are what the lesson's numbers are checked against; a text result (a formula, an element) is kept as text.
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = str(value)
+    _facts[str(name)] = {"value": v, "unit": str(unit), "means": str(means)}
     return value
 def answer(value=None, option=None, unit=""):
     _answer.update({"value": None if value is None else float(value), "option": option, "unit": unit})
@@ -215,7 +221,7 @@ ${JSON.stringify(example, null, 1)}`;
 }
 
 export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
-  const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${+f.value.toPrecision(10)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
+  const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
   const st = effectiveStyle(style, options);
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
 
