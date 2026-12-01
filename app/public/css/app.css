@@ -245,6 +245,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .stage { position: relative; min-height: 0; display: grid; place-items: center; }
 .screen { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--board); box-shadow: var(--shadow-2);
   touch-action: manipulation; overscroll-behavior: none; }
+.board-content { position: absolute; inset: 0; transform-origin: 0 0; }
 .screen iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; }
 .screen:fullscreen { border-radius: 0; }
 .screen .veil { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }

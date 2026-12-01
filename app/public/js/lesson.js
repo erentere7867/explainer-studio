@@ -42,6 +42,7 @@ export function lessonView(root, jobId, part) {
       onclick: () => openSettings({ onPencilOnlyChange: board.setPencilOnly }) }, icon('settings')),
     tutorBtn);
   const screen = h('div', { class: 'screen' });
+  const boardContent = h('div', { class: 'board-content' });
   const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
   const stage = h('div', { class: 'stage' }, screen);
 
@@ -55,13 +56,18 @@ export function lessonView(root, jobId, part) {
   let cc = pref('es-cc', true);
   const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, type: 'button', 'aria-label': 'Subtitles', 'aria-pressed': String(cc) }, icon('cc'));
   const fsBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen' }, icon('expand'));
+  const zoomBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Board zoom', 'aria-pressed': 'false',
+    title: 'Zoom in or reset board zoom', onclick: () => {
+      const center = { x: screen.clientWidth / 2, y: screen.clientHeight / 2 };
+      zoomAt(zoom, center, center, zoom.scale === 1 ? 2 : 1);
+    } }, icon('zoom'));
   const writeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Write on the board', title: 'Write on the board (the Pencil always writes)',
     onclick: () => setWriting(!board.state.writing) }, icon('pen'));
   const controls = h('div', { class: 'controls' },
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Back 10 seconds', onclick: () => P?.seek(st.t - 10) }, icon('back10')),
     playBtn,
     h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Forward 10 seconds', onclick: () => P?.seek(st.t + 10) }, icon('fwd10')),
-    time, scrub, rateBtn, ccBtn, writeBtn, fsBtn);
+    time, scrub, rateBtn, ccBtn, writeBtn, zoomBtn, fsBtn);
   const thumbs = h('div', { class: 'thumbs', role: 'list', 'aria-label': 'Boards' });
   const main = h('section', { class: 'lesson-main' }, stage, controls, thumbs);
 
@@ -70,9 +76,10 @@ export function lessonView(root, jobId, part) {
   const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`;
   const saving = new Map(); // board id -> timer: a board's ink is saved once the student pauses writing
   const board = createBoard({
-    host: screen,
-    getFrame: () => screen.querySelector('iframe'),
+    host: boardContent,
+    getFrame: () => boardContent.querySelector('iframe'),
     onTap: () => P?.toggle(),
+    onPinch,
     // A loop the student wrote stays as ink and offers to ask; a loop from "Circle to ask" asks at once.
     onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
     onInk: (id, strokes) => {
@@ -178,6 +185,25 @@ export function lessonView(root, jobId, part) {
   const reload = () => { picturesShown = false; loadPage(lesson()); };
 
   // ── fitting the 1920×1080 board into the stage ──────────────────────────────────────────────────────────────
+  let zoom = { scale: 1, x: 0, y: 0 }, pinchStart;
+  function applyZoom() {
+    const { scale } = zoom;
+    zoom.x = Math.max(screen.clientWidth * (1 - scale), Math.min(0, zoom.x));
+    zoom.y = Math.max(screen.clientHeight * (1 - scale), Math.min(0, zoom.y));
+    boardContent.style.transform = scale === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
+    zoomBtn.classList.toggle('on', scale > 1);
+    zoomBtn.setAttribute('aria-pressed', String(scale > 1));
+  }
+  function zoomAt(from, anchor, point, requestedScale) {
+    const scale = Math.max(1, Math.min(4, requestedScale)), ratio = scale / from.scale;
+    zoom = { scale, x: point.x - (anchor.x - from.x) * ratio, y: point.y - (anchor.y - from.y) * ratio };
+    applyZoom();
+  }
+  function onPinch(x, y, distance, start) {
+    const r = screen.getBoundingClientRect(), point = { x: x - r.left, y: y - r.top };
+    if (start) pinchStart = { point, distance: Math.max(1, distance), zoom: { ...zoom } };
+    else if (pinchStart) zoomAt(pinchStart.zoom, pinchStart.point, point, pinchStart.zoom.scale * distance / pinchStart.distance);
+  }
   const isFull = () => [document.fullscreenElement, document.webkitFullscreenElement].includes(screen);
   const fit = () => {
     const fs = isFull();
@@ -185,12 +211,13 @@ export function lessonView(root, jobId, part) {
     const s = fs ? Math.min(innerWidth / 1920, innerHeight / 1080) : portrait ? stage.clientWidth / 1920 : Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
     screen.style.width = fs ? '' : `${Math.floor(1920 * s)}px`;
     screen.style.height = fs ? '' : `${Math.floor(1080 * s)}px`;
-    const frame = screen.querySelector('iframe');
+    const frame = boardContent.querySelector('iframe');
     if (frame) {
       frame.style.transform = `scale(${s})`;
       frame.style.left = fs ? `${(innerWidth - 1920 * s) / 2}px` : '0';
       frame.style.top = fs ? `${(innerHeight - 1080 * s) / 2}px` : '0';
     }
+    applyZoom();
   };
   const ro = new ResizeObserver(fit);
   ro.observe(stage);
@@ -261,7 +288,8 @@ export function lessonView(root, jobId, part) {
 
   function loadPage(l) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
-    screen.replaceChildren(frame, board.layer, coming);
+    boardContent.replaceChildren(frame, board.layer);
+    screen.replaceChildren(boardContent, coming);
     boards = l.boards || [];
     drawThumbs(boards);
     fit();

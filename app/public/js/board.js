@@ -161,7 +161,7 @@ function arrowMark(a, b) {
  * tap that is not writing; onLoop(items, poly, kept): a loop around something (kept: it is ink the student wrote);
  * onInk(board, strokes): a board's ink changed (save it); pictureUrl(board): the finished board's picture, if any.
  */
-export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }) {
+export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pictureUrl }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
   const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
   layer.append(inkG, marksG, liveG);
@@ -197,7 +197,31 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   // The Pencil always writes; a finger or the mouse writes only when writing is on (or a loop is armed), so a
   // finger can still play, pause and scrub.
   let cur = null, down = null;
+  const fingers = new Map();
+  let pinching = false;
+  function pinch(start) {
+    if (fingers.size !== 2) return;
+    const [a, b] = fingers.values();
+    onPinch((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2,
+      Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), start || cur?.pen);
+  }
+  function endFinger(id) {
+    if (!fingers.delete(id) || !pinching) return false;
+    if (fingers.size === 0) pinching = false;
+    else pinch(true);
+    return true;
+  }
   layer.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') {
+      fingers.set(e.pointerId, e);
+      if (fingers.size > 1) {
+        pinching = true;
+        down = null;
+        if (cur && !cur.pen) discardStroke();
+        pinch(true);
+      }
+      if (pinching) return;
+    }
     const pen = e.pointerType === 'pen';
     if (cur && (cur.pen || !pen)) return;
     if (!boardId || !(pen || armed || (!pencilOnly && writing))) {
@@ -220,6 +244,10 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
+    if (fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, e);
+      if (pinching) { pinch(false); return; }
+    }
     if (cur?.id !== e.pointerId) return;
     // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -229,6 +257,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     else { const s = asStroke(cur); for (const [k, v] of Object.entries({ d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })) cur.el.setAttribute(k, v); }
   });
   layer.addEventListener('pointerup', (e) => {
+    if (endFinger(e.pointerId)) return;
     const c = cur;
     if (!c) {
       if (down?.id !== e.pointerId) return;
@@ -264,6 +293,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     liveG.replaceChildren();
   }
   function cancel(e) {
+    if (endFinger(e.pointerId)) return;
     if (down?.id === e.pointerId) down = null;
     if (cur?.id === e.pointerId) discardStroke();
   }
