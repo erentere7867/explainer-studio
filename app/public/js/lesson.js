@@ -189,11 +189,17 @@ export function lessonView(root, jobId, part) {
   const reload = () => { picturesShown = false; loadPage(lesson()); };
 
   // ── fitting the 1920×1080 board into the stage ──────────────────────────────────────────────────────────────
-  let zoom = { scale: 1, x: 0, y: 0 }, pinchStart;
+  let zoom = { scale: 1, x: 0, y: 0 }, pinchStart, fullscreenFit;
   function applyZoom() {
     const { scale } = zoom;
-    zoom.x = Math.max(screen.clientWidth * (1 - scale), Math.min(0, zoom.x));
-    zoom.y = Math.max(screen.clientHeight * (1 - scale), Math.min(0, zoom.y));
+    const clampPan = (offset, viewport, slide) => {
+      const margin = (viewport - slide) * scale / 2;
+      const limit = viewport - slide * scale;
+      return (limit >= 0 ? limit / 2 : Math.max(limit, Math.min(0, offset + margin))) - margin;
+    };
+    const w = screen.clientWidth, h = screen.clientHeight;
+    zoom.x = clampPan(zoom.x, w, fullscreenFit ? 1920 * fullscreenFit : w);
+    zoom.y = clampPan(zoom.y, h, fullscreenFit ? 1080 * fullscreenFit : h);
     boardContent.style.transform = scale === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
     zoomBtn.classList.toggle('on', scale > 1);
     zoomBtn.setAttribute('aria-pressed', String(scale > 1));
@@ -213,6 +219,7 @@ export function lessonView(root, jobId, part) {
     const fs = isFull();
     const portrait = getComputedStyle(stage).display === 'block'; // the stage is width-led in portrait (CSS)
     const s = fs ? Math.min(innerWidth / 1920, innerHeight / 1080) : portrait ? stage.clientWidth / 1920 : Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
+    fullscreenFit = fs ? s : null;
     screen.style.width = fs ? '' : `${Math.floor(1920 * s)}px`;
     screen.style.height = fs ? '' : `${Math.floor(1080 * s)}px`;
     const frame = boardContent.querySelector('iframe');
