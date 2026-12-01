@@ -45,8 +45,9 @@ question and an explanation (teach, explain, quick), and the lesson plays large 
 chapters underneath and the tutor on the right (a bottom sheet in portrait). On an iPad, Safari → Share → Add to Home
 Screen installs it as a full-screen app.
 
-- **Lessons play while they are written** (`engine/ai/live.mjs`). The question board is written by a fast call while
-  the question is solved with code; then the lesson writer streams JSON Lines (a header, one board per line); each
+- **Lessons play while they are written** (`engine/ai/live.mjs`). For text-only questions, a fast call can write the
+  question board while the solver works. For an attached image or PDF, the writer uses the solver's transcription
+  for the opening board. The lesson writer streams JSON Lines (a header, one board per line); each
   board is checked on its own (`validateBoard`), repaired on its own if needed, narrated with one TTS request, aligned
   by a Whisper process that stays loaded, and appended to the playing page (`window.addSegment`). At the end the
   lesson-wide checks run (`validateLesson`) and the boards are joined into the usual page for the board check,
@@ -94,6 +95,10 @@ thinking tokens); the question board takes 4.6 s with Flash at low thinking; a t
 APP_PASSWORD='...' GEMINI_API_KEY='...' node app/server.mjs        # here, on the first free port from 8787
 APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh         # on a Debian/Ubuntu server: installs everything, starts it
 ```
+
+The web app runs generated Python in Bubblewrap. On Linux, install `bubblewrap` and `util-linux` and allow
+Bubblewrap to create user and network namespaces. The VPS installer tests this before starting the app.
+The server will not run generated Python outside the sandbox. Standalone CLI generation is for trusted inputs only.
 
 ## How it works
 

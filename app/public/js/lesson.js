@@ -78,7 +78,8 @@ export function lessonView(root, jobId, part) {
       clearTimeout(saving.get(id));
       saving.set(id, setTimeout(() => {
         saving.delete(id);
-        fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes }), keepalive: true })
+        fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes }) })
+          .then((r) => { if (!r.ok) throw new Error(`ink save: ${r.status}`); })
           .catch(() => toast('Your writing could not be saved. Check the connection.'));
       }, 600));
     },

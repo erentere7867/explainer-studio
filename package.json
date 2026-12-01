@@ -8,7 +8,7 @@
     "build": "node engine/cli.mjs build",
     "preview": "node engine/cli.mjs preview",
     "render": "node engine/cli.mjs render",
-    "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs",
+    "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs && node app/selftest.mjs",
     "validate": "node engine/cli.mjs validate",
     "schema": "node engine/plan/schema.mjs",
     "app": "node app/server.mjs"

@@ -9,7 +9,7 @@
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
 // app-data/lessons/job-<id>/; videos come out in out/job-<id>/<part>/video.mp4. Nothing here is committed.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -54,14 +54,20 @@ const TTS_MODEL = process.env.APP_TTS_MODEL;
 // The tutor: Hydrogen with low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers written by hand).
 const TUTOR = process.env.APP_TUTOR || 'gemini:gemini-4-hydrogen#low';
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
+process.env.EXPLAINER_PYTHON_SANDBOX = '1';
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
 
 // ── sessions ───────────────────────────────────────────────────────────────────────────────────────────────────
 // Sign-ins are kept on disk, so an installed app stays signed in across server restarts.
 const SESSIONS = join(DATA, 'sessions.json');
-const sessions = new Set(existsSync(SESSIONS) ? JSON.parse(readFileSync(SESSIONS, 'utf8')) : []);
-const saveSessions = () => writeFileSync(SESSIONS, JSON.stringify([...sessions].slice(-200)), { mode: 0o600 });
+const savedSessions = existsSync(SESSIONS) ? JSON.parse(readFileSync(SESSIONS, 'utf8')) : null;
+const salt = savedSessions?.salt || randomBytes(16).toString('hex');
+const passwordVersion = scryptSync(PASSWORD, salt, 32).toString('hex');
+const samePassword = savedSessions?.passwordVersion === passwordVersion;
+const sessions = new Set(samePassword ? savedSessions.ids : []);
+const saveSessions = () => writeFileSync(SESSIONS, JSON.stringify({ salt, passwordVersion, ids: [...sessions].slice(-200) }), { mode: 0o600 });
+if (savedSessions && !samePassword) saveSessions();
 const sha = (s) => createHash('sha256').update(String(s)).digest();
 const passwordOk = (p) => timingSafeEqual(sha(p), sha(PASSWORD));
 const cookie = (req, name) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find(([k]) => k === name)?.[1];
@@ -442,16 +448,16 @@ const server = createServer(async (req, res) => {
     // The tutor: the conversation of a lesson's question (GET), a new turn streamed back as JSON lines (POST), or a
     // fresh start (DELETE).
     const tu = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(p);
-    if (tu) return tutorRoute(req, res, tu[1], tu[2]);
+    if (tu) return await tutorRoute(req, res, tu[1], tu[2]);
     // Quizzes: a new round (POST .../quiz), or a reply to one question (POST .../quiz/answer).
     const qz = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)\/quiz(\/answer)?$/.exec(p);
-    if (qz && req.method === 'POST') return quizRoute(req, res, qz[1], qz[2], !!qz[3]);
+    if (qz && req.method === 'POST') return await quizRoute(req, res, qz[1], qz[2], !!qz[3]);
     // Boards the student asked for: the changes made so far with their boards (GET), or a new one (POST).
     const ch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/changes$/.exec(p);
-    if (ch) return changeRoute(req, res, ch[1], ch[2]);
+    if (ch) return await changeRoute(req, res, ch[1], ch[2]);
     // The student's ink on a lesson: every board's strokes (GET), or one board's (PUT { board, strokes }).
     const ink = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
-    if (ink) return inkRoute(req, res, ink[1], ink[2]);
+    if (ink) return await inkRoute(req, res, ink[1], ink[2]);
     // A finished board as a picture (the board check's), for the crops the tutor gets and the study sheet.
     const bp = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/board\/(s\d+)\.jpg$/.exec(p);
     if (bp) return sendFile(res, join(partDir(bp[1], bp[2]), 'check', `${bp[3]}.jpg`), 3600);
@@ -492,8 +498,10 @@ const server = createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
+    if (req.aborted || res.destroyed || res.writableEnded) return;
     console.error(e);
-    send(res, 500, { error: e.message });
+    if (res.headersSent) res.destroy();
+    else send(res, 500, { error: e.message });
   }
 });
 
@@ -543,12 +551,13 @@ async function inkRoute(req, res, jobId, part) {
   const job = jobs.get(jobId);
   if (!job?.lessons?.[part]) return send(res, 404, { error: 'no such lesson' });
   const dir = join(DATA, 'jobs', job.id, 'ink'), file = join(dir, `${part}.json`);
-  const all = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  if (req.method === 'GET') return send(res, 200, all);
+  const load = () => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  if (req.method === 'GET') return send(res, 200, load());
   if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
   const body = JSON.parse(await readBody(req, 4e6) || '{}');
   if (!/^s\d{1,4}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
   const strokes = body.strokes.slice(0, 400).map(cleanStroke).filter(Boolean);
+  const all = load();
   if (strokes.length) all[body.board] = strokes; else delete all[body.board];
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, JSON.stringify(all));
@@ -559,7 +568,8 @@ async function inkRoute(req, res, jobId, part) {
 function tutorContext(job, part) {
   const l = job.lessons?.[part];
   if (!l) return null;
-  const ctx = lessonContextFiles({ planFiles: [join(partDir(job.id, part), 'ai', 'plan.json'), join(DATA, 'lessons', lessonFolder(job.id, part), `${part}.json`)],
+  const ctx = lessonContextFiles({ planFiles: [join(partDir(job.id, part), 'ai', 'plan.json'),
+    join(DATA, 'lessons', lessonFolder(job.id, part), `${part}.json`), join(DATA, 'lessons', `job-${job.id}`, `${part}.json`)],
     solvedDir: join(DATA, 'jobs', job.id, 'solved'), qid: l.qid });
   return ctx && { ...ctx, qid: l.qid };
 }
@@ -571,9 +581,13 @@ async function tutorRoute(req, res, jobId, part) {
   const ctx = job && tutorContext(job, part);
   if (!ctx) return send(res, 404, { error: 'the tutor joins once the first boards are written' });
   const dir = join(DATA, 'jobs', job.id);
-  const session = loadSession(dir, ctx.qid);
-  if (req.method === 'GET') return send(res, 200, { turns: session.turns.map(({ usage, text, ...t }) => (t.role === 'user' ? { ...t, text } : t)) });
-  if (req.method === 'DELETE') { session.turns = []; saveSession(dir, session); return send(res, 200, { ok: true }); }
+  if (req.method === 'GET') return send(res, 200, { turns: loadSession(dir, ctx.qid).turns.map(({ usage, text, ...t }) => (t.role === 'user' ? { ...t, text } : t)) });
+  if (req.method === 'DELETE') {
+    const session = loadSession(dir, ctx.qid);
+    session.turns = [];
+    saveSession(dir, session);
+    return send(res, 200, { ok: true });
+  }
   if (req.method !== 'POST') return send(res, 405, { error: 'GET, POST or DELETE' });
   const body = JSON.parse(await readBody(req, 1.5e6) || '{}');
   const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null;
@@ -592,7 +606,7 @@ async function tutorRoute(req, res, jobId, part) {
     shown.push(e);
     res.write(`${JSON.stringify(e)}\n`);
   };
-  const messages = tutorMessages({ record: questionRecord(ctx), turns: session.turns, screen, message, intent, image });
+  const messages = tutorMessages({ record: questionRecord(ctx), turns: loadSession(dir, ctx.qid).turns, screen, message, intent, image });
   const vet = { scope: calcScope(ctx.plan), values: turnValues(ctx.plan, screen, message) };
   const tags = tagStream();
   const abort = new AbortController();
@@ -603,6 +617,7 @@ async function tutorRoute(req, res, jobId, part) {
     vetEvents(tags.end(), vet).forEach(send1);
     const at = Date.now();
     const said = { lost: "I didn't understand here.", check: 'Check my work.' }[intent] ?? 'Explain this.';
+    const session = loadSession(dir, ctx.qid);
     session.turns.push({ role: 'user', text: message || said, intent, where, about, at },
       { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image });
     saveSession(dir, session);
@@ -665,9 +680,9 @@ async function quizRoute(req, res, jobId, part, answering) {
   const ctx = job && tutorContext(job, part);
   if (!ctx) return send(res, 404, { error: 'the quiz needs the lesson' });
   const dir = join(DATA, 'jobs', job.id);
+  const body = JSON.parse(await readBody(req, 1e5) || '{}');
   const session = loadSession(dir, ctx.qid);
   session.quizzes ||= [];
-  const body = JSON.parse(await readBody(req, 1e5) || '{}');
   if (!answering) {
     const last = session.quizzes.at(-1);
     const right = last ? last.questions.filter((q) => q.result?.correct).length : 0;
@@ -676,9 +691,11 @@ async function quizRoute(req, res, jobId, part, answering) {
     try {
       const r = await makeRound({ plan: ctx.plan, solved: ctx.solved, llm: TUTOR, level, asked, log: (m) => console.log(m) });
       if (!r.questions.length) return send(res, 502, { error: 'No question passed the check this time. Try again.' });
-      const round = { id: session.quizzes.length + 1, level, at: Date.now(), questions: r.questions, usage: r.usage };
-      session.quizzes.push(round);
-      saveSession(dir, session);
+      const current = loadSession(dir, ctx.qid);
+      current.quizzes ||= [];
+      const round = { id: current.quizzes.length + 1, level, at: Date.now(), questions: r.questions, usage: r.usage };
+      current.quizzes.push(round);
+      saveSession(dir, current);
       console.log(`quiz ${job.id}/${ctx.qid} round ${round.id} (level ${level}): ${r.questions.length} kept, ${r.dropped} dropped; ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
       return send(res, 200, { round: round.id, level, questions: round.questions.map(publicQuestion) });
     } catch (e) {
