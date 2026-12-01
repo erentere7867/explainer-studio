@@ -196,14 +196,15 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   // finger can still play, pause and scrub.
   let cur = null, down = null;
   layer.addEventListener('pointerdown', (e) => {
-    if (cur) return;
     const pen = e.pointerType === 'pen';
+    if (cur && (cur.pen || !pen)) return;
     if (!boardId || !(pen || writing || armed)) {
       if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
       return;
     }
     e.preventDefault();
     layer.setPointerCapture(e.pointerId);
+    if (cur) liveG.replaceChildren();
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
