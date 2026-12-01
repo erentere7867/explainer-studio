@@ -238,7 +238,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .lesson-view { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--tutor-w);
   transition: grid-template-columns var(--slow) var(--ease); }
 .lesson-view.no-tutor { grid-template-columns: minmax(0, 1fr) 0; }
-.lesson-main { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto;
+.lesson-main { min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
   padding: var(--s4) var(--s4) calc(var(--s3) + var(--safe-b)) calc(var(--s4) + var(--safe-l)); gap: var(--s3); }
 .no-tutor .lesson-main { padding-right: calc(var(--s4) + var(--safe-r)); }
 

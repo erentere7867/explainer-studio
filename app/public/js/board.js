@@ -180,8 +180,8 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     return [Math.round(p.x), Math.round(p.y)];
   };
   const changed = () => listeners.forEach((f) => f());
-  function drawInk() {
-    inkG.replaceChildren(...strokes().map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })));
+  function drawInk(list = strokes()) {
+    inkG.replaceChildren(...list.map((s) => svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })));
   }
   const remember = () => { undo.push([boardId, strokes()]); if (undo.length > 50) undo.shift(); };
   function setStrokes(list) {
@@ -193,20 +193,26 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
 
   // ── pointer input ───────────────────────────────────────────────────────────────────────────────────────────
   // The Pencil always writes; a finger or the mouse writes only when writing is on (or a loop is armed), so a
-  // finger can still play, pause and scrub. Safari handles one input at a time: a Pencil stroke ends before a touch.
+  // finger can still play, pause and scrub.
   let cur = null, down = null;
   layer.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, t: Date.now() };
-    if (!boardId || !(e.pointerType === 'pen' || writing || armed)) return;
+    const pen = e.pointerType === 'pen';
+    if (cur && (cur.pen || !pen)) return;
+    if (!boardId || !(pen || writing || armed)) {
+      if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
+      return;
+    }
     e.preventDefault();
     layer.setPointerCapture(e.pointerId);
+    if (cur) discardStroke();
+    down = null;
     const kind = armed ? 'loop' : tool;
-    cur = { kind, pen: e.pointerType === 'pen', pts: [[...toBoard(e), e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5]], el: svg('path') };
-    if (kind === 'eraser') { remember(); erase(cur.pts[0]); return; } // one undo step for the whole drag
+    cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
+    if (kind === 'eraser') { cur.erased = new Set(); erase(cur.pts[0]); return; }
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
-    if (!cur) return;
+    if (cur?.id !== e.pointerId) return;
     // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
     for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoard(x), cur.pen ? x.pressure || 0.5 : 0.5]);
@@ -215,13 +221,17 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     else { const s = asStroke(cur); for (const [k, v] of Object.entries({ d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })) cur.el.setAttribute(k, v); }
   });
   layer.addEventListener('pointerup', (e) => {
-    const was = down, c = cur;
-    down = null; cur = null;
+    const c = cur;
     if (!c) {
-      if (was && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 12 && Date.now() - was.t < 500) onTap?.();
+      if (down?.id !== e.pointerId) return;
+      const { x, y, t } = down;
+      down = null;
+      if (Math.hypot(e.clientX - x, e.clientY - y) < 12 && Date.now() - t < 500) onTap?.();
       return;
     }
-    if (c.kind === 'eraser') { onInk?.(boardId, strokes()); return; }
+    if (c.id !== e.pointerId) return;
+    cur = null;
+    if (c.kind === 'eraser') { finishErase(c.erased); return; }
     if (c.kind === 'loop') {
       c.el.classList.add('fade');
       setTimeout(() => c.el.remove(), 2500);
@@ -240,11 +250,27 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
       if (items.length) onLoop?.(items, c.pts, true);
     }
   });
-  layer.addEventListener('pointercancel', () => { cur = null; down = null; liveG.replaceChildren(); });
+  function discardStroke() {
+    if (cur.kind === 'eraser') drawInk();
+    cur = null;
+    liveG.replaceChildren();
+  }
+  function cancel(e) {
+    if (down?.id === e.pointerId) down = null;
+    if (cur?.id === e.pointerId) discardStroke();
+  }
+  layer.addEventListener('pointercancel', cancel);
+  layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
+  const withoutErased = (erased) => strokes().filter((s) => !erased.has(s));
   function erase(p) {
-    const gone = touching(strokes(), p);
-    if (gone.length) { ink[boardId] = strokes().filter((s) => !gone.includes(s)); drawInk(); }
+    const { erased } = cur, size = erased.size;
+    for (const s of touching(strokes(), p)) erased.add(s);
+    if (erased.size !== size) drawInk(withoutErased(erased));
+  }
+  function finishErase(erased) {
+    const remaining = withoutErased(erased);
+    if (remaining.length !== strokes().length) setStrokes(remaining);
   }
 
   // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -348,7 +374,17 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   return {
     layer,
     /** The board on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id !== boardId) { boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
+    setBoard(id) {
+      if (id === boardId) return;
+      if (cur?.kind === 'eraser') {
+        finishErase(cur.erased);
+        cur = null;
+      }
+      boardId = id;
+      drawInk();
+      marksG.replaceChildren();
+      liveG.replaceChildren();
+    },
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
     /** Tool state, for the tool bar: { tool, color, writing, armed }. */
