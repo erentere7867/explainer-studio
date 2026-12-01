@@ -556,7 +556,7 @@ async function inkRoute(req, res, jobId, part) {
   if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
   const body = JSON.parse(await readBody(req, 4e6) || '{}');
   if (!/^s\d{1,4}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
-  const strokes = body.strokes.slice(0, 400).map(cleanStroke).filter(Boolean);
+  const strokes = body.strokes.map(cleanStroke).filter(Boolean);
   const all = load();
   if (strokes.length) all[body.board] = strokes; else delete all[body.board];
   mkdirSync(dir, { recursive: true });

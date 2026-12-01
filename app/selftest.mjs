@@ -7,6 +7,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { splitStroke } from './public/js/ink-erase.js';
+
+const line = [[0, 0, 0.25], [80, 0, 0.75]];
+const split = [[[0, 0, 0.25], [30, 0, 0.4375]], [[50, 0, 0.5625], [80, 0, 0.75]]];
+assert.deepEqual(splitStroke(line, [40, 0], [40, 0], 10), split);
+assert.deepEqual(splitStroke(line, [40, -20], [40, 20], 10), split);
+assert.equal(splitStroke(line, [40, 20], [50, 20], 10), null);
+assert.deepEqual(splitStroke([[40, 0, 0.5]], [40, -20], [40, 20], 10), []);
+console.log('ok app: precise eraser splits swept strokes and preserves pressure');
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
 const job = 'abcdef123456', qid = 'q01';
@@ -76,6 +85,12 @@ try {
   assert.equal(await older.completed, 200);
   assert.deepEqual(Object.keys(await (await api(lesson + '/ink')).json()).sort(), ['s0', 's1']);
   console.log('ok app: overlapping board saves retain both boards');
+
+  const pieces = Array.from({ length: 401 }, (_, i) => ({ n: i + 1, pts: split[i % 2] }));
+  assert.equal((await json(lesson + '/ink', 'PUT', { board: 's2', strokes: pieces })).status, 200);
+  const savedPieces = (await (await api(lesson + '/ink')).json()).s2;
+  assert.deepEqual(savedPieces.map((s) => s.n), pieces.map((s) => s.n));
+  console.log('ok app: splitting ink past 400 pieces keeps all pieces on reload');
 
   const turn = json(tutor, 'POST', { message: 'Please explain this.' });
   const prompt = join(data, 'tutor-1.prompt.md');

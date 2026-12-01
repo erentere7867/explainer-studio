@@ -43,6 +43,7 @@ export function shapeOf(s) {
 }
 
 const strokeSize = (s) => s.w * (s.tool === 'hl' ? 1 : 2.2);
+export const strokeRadius = (s) => strokeSize(s) / 2;
 
 /** The stroke's outline as an SVG path: pressure from the Pencil, simulated for a finger or the mouse. */
 export function strokePath(s) {
@@ -61,7 +62,7 @@ export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
 
 /** The strokes that touch a point (within r board units): what the eraser removes. */
 export const touching = (strokes, [x, y], r = 22) => strokes.filter((s) => {
-  const radius = r + strokeSize(s) / 2;
+  const radius = r + strokeRadius(s);
   return s.pts.some(([bx, by], i) => {
     const [ax, ay] = s.pts[i ? i - 1 : i];
     const dx = bx - ax, dy = by - ay;
