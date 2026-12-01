@@ -257,6 +257,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     liveG.replaceChildren();
   }
   layer.addEventListener('pointercancel', cancel);
+  layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
   function erase(p) {
     const gone = touching(strokes(), p);
