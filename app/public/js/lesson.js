@@ -56,7 +56,7 @@ export function lessonView(root, jobId, part) {
   let cc = pref('es-cc', true);
   const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, type: 'button', 'aria-label': 'Subtitles', 'aria-pressed': String(cc) }, icon('cc'));
   const fsBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen' }, icon('expand'));
-  const zoomBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Board zoom', 'aria-pressed': 'false',
+  const zoomBtn = h('button', { class: 'icon-btn board-zoom', type: 'button', 'aria-label': 'Board zoom', 'aria-pressed': 'false',
     title: 'Zoom in or reset board zoom', onclick: () => {
       const center = { x: screen.clientWidth / 2, y: screen.clientHeight / 2 };
       zoomAt(zoom, center, center, zoom.scale === 1 ? 2 : 1);
