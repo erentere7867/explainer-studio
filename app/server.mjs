@@ -429,6 +429,10 @@ const server = createServer(async (req, res) => {
         credits: ledger.balance(USER) });
     }
     if (p === '/api/jobs' && req.method === 'POST') {
+      // The body is read into memory, so its size is checked before reading it.
+      const length = Number(req.headers['content-length']);
+      if (!Number.isFinite(length)) return send(res, 411, { error: 'the upload needs a Content-Length' });
+      if (length > MAX_UPLOAD + 64 * 1024) return send(res, 413, { error: `the file is larger than ${MAX_UPLOAD >> 20} MB` });
       const form = await formData(req);
       const file = form.get('file'), text = (form.get('text') || '').trim();
       if ((!file || !file.size) && !text) return send(res, 400, { error: 'add a file or paste the question' });
