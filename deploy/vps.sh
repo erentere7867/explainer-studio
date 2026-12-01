@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Installs and (re)starts the Explainer Studio web app on a Linux server (Debian/Ubuntu), on the first free port from
+# 8787. Run it from a checkout of the repository; run it again to update and restart.
+#
+#   APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh
+#
+# The key and password may instead be in a file .env next to this repository's package.json (never committed):
+#   APP_PASSWORD=...
+#   GEMINI_API_KEY=...
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+[ -f .env ] && set -a && . ./.env && set +a
+: "${APP_PASSWORD:?set APP_PASSWORD (8+ characters)}"
+: "${GEMINI_API_KEY:?set GEMINI_API_KEY}"
+SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+need() { command -v "$1" >/dev/null 2>&1; }
+
+echo "== system packages"
+if ! need ffmpeg || ! need python3 || ! python3 -m venv --help >/dev/null 2>&1; then
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq ffmpeg python3 python3-venv python3-pip curl
+fi
+if ! need node || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - && $SUDO apt-get install -y -qq nodejs
+fi
+
+echo "== node packages and the browser that draws the boards"
+npm install --no-audit --no-fund --loglevel=error
+npx playwright install --with-deps chromium >/dev/null
+
+echo "== python packages (Whisper for timing, SymPy for the solver), in .venv"
+[ -x .venv/bin/python ] || python3 -m venv .venv
+.venv/bin/pip install -q --upgrade pip
+.venv/bin/pip install -q faster-whisper==1.2.1 sympy==1.13.3
+
+echo "== self-test"
+npm test --silent | tail -2
+
+echo "== starting the app"
+mkdir -p app-data
+pkill -f "node app/server.mjs" 2>/dev/null || true
+sleep 1
+APP_PASSWORD="$APP_PASSWORD" GEMINI_API_KEY="$GEMINI_API_KEY" nohup node app/server.mjs >> app-data/server.log 2>&1 &
+for _ in $(seq 1 30); do grep -q "Explainer Studio on port" app-data/server.log 2>/dev/null && break; sleep 1; done
+PORT=$(grep -o "on port [0-9]*" app-data/server.log | tail -1 | grep -o "[0-9]*$")
+[ -n "$PORT" ] || { echo "the app did not start; see $ROOT/app-data/server.log"; tail -20 app-data/server.log; exit 1; }
+if need ufw && $SUDO ufw status 2>/dev/null | grep -q "Status: active"; then $SUDO ufw allow "$PORT/tcp" >/dev/null && echo "opened port $PORT in ufw"; fi
+IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+echo
+echo "Explainer Studio is running: http://$IP:$PORT"
+echo "log: $ROOT/app-data/server.log   stop: pkill -f 'node app/server.mjs'   update: git pull && bash deploy/vps.sh"

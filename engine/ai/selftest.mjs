@@ -1,0 +1,107 @@
+// npm test (part 2): the whole question -> plan pipeline, offline, with recorded model answers (no credits spent).
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
+import { runPython, screenPython } from './python.mjs';
+import { mapTime } from '../build.mjs';
+
+let n = 0;
+const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+
+const q = { id: 'q01', key: 'E', options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'],
+  text: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kJ K^-1, resulting in an observed temperature increase of 18 °C. The identical reaction is then performed in an expandable container under constant pressure of 1 atm, releasing 72.16 kJ of heat to the surroundings. Calculate the volume expansion in the cylinder.' };
+const constants = '1 atm = 101325 Pa';
+
+// The reference solver program, rewritten for the harness helpers fact() and answer().
+const python = read('./fixtures/q01-2026-solver.py')
+  .replace(/facts = \{\}\ndef fact[\s\S]*?return value\n/, '')
+  .replace(/print\(json\.dumps.*\n/, 'answer(dV_L, option="E", unit="L")\n')
+  .replace('import json\n', '');
+const solverAnswer = JSON.stringify({ asked: 'the volume the gas pushes out at 1 atm', big_idea: 'bomb heat is everything; cylinder heat is everything minus the pushing',
+  steps: ['How much energy is lost in total?', 'How much leaves as heat in the cylinder?', 'What is the work?', 'What volume does that work push?'],
+  trap: 'subtracting the wrong way round gives a shrinking volume', twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV', python });
+
+const good = JSON.parse(read('../../lessons/kim101e-plan/q01.json'));
+const flawed = structuredClone(good);
+flawed.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number
+flawed.boards[4].beats[1].say = 'Here C is 4.12 kJ K⁻¹.'; // symbols the voice would read
+flawed.boards[1].beats[1].cues[3].at = 'air presses down hard'; // a cue phrase that is never spoken
+
+await test('options are read as numbers', () => {
+  assert.equal(optionValue('86.9084 amu'), 86.9084);
+  assert.equal(optionValue('3.1 × 10^3 L'), 3100);
+  assert.equal(optionValue('Silver'), null);
+});
+await test('answer check: closest option, disagreement and distance', () => {
+  assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E', unit: 'L' }), { option: 'E', value: 19.738, unit: 'L' });
+  assert.deepEqual(verifyAnswer({ options: [] }, { value: 2.5, unit: 'M' }), { option: null, value: 2.5, unit: 'M' }); // open question
+  assert.match(verifyAnswer(q, { value: 19.738, option: 'D' }).problem, /closest option to 19.738 is E/);
+  assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
+  assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');
+});
+await test('python: runs allowed code, refuses dangerous code', () => {
+  assert.equal(runPython('import math\nprint(math.sqrt(16))').stdout.trim(), '4.0');
+  assert.match(screenPython('import os\nos.system("ls")'), /import of os/);
+  assert.match(screenPython('open("x")'), /open/);
+  assert.match(runPython('while True: pass', { timeout: 1000 }).error, /timed out/);
+});
+await test('pipeline: solve, verify, plan, repair (offline replay)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
+  writeFileSync(join(dir, 'planner-2.txt'), JSON.stringify(good));
+  const r = await generate({ q, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
+  assert.equal(r.summary.solver.problem, null);
+  assert.equal(r.summary.calls.length, 3); // one solve, one plan, one repair
+  const first = readFileSync(join(dir, 'out', 'ai', 'planner-1.report.txt'), 'utf8');
+  assert.match(first, /74\.61 is not a computed value/);
+  assert.match(first, /nearest known value is q_bomb = 74\.16/);
+  assert.match(first, /"⁻" outside/);
+  assert.match(first, /"air presses down hard" is not in this beat's narration/);
+  const repair = readFileSync(join(dir, 'out', 'ai', 'planner-2.prompt.txt'), 'utf8');
+  assert.match(repair, /Your lesson plan was not accepted/);
+  assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
+  assert.ok(r.report.stats.numbersChecked > 100);
+  assert.equal(Object.keys(r.plan.facts).length, 19);
+});
+await test('pipeline: the solver reads the original and corrects a misread copy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
+  const answer = JSON.parse(solverAnswer);
+  answer.question = { text: q.text, options: q.options }; // what the original really says
+  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify(answer));
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(good));
+  const misread = { ...q, text: q.text.replace('4.12', '4.21') }; // the quick reader swapped two digits
+  const r = await generate({ q: misread, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {},
+    files: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=', path: 'photo.png' }] });
+  assert.equal(r.summary.corrected.before.text.includes('4.21'), true);
+  assert.equal(r.plan.source.text, q.text); // the lesson is checked against the corrected question
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'solver-1.prompt.txt'), 'utf8'), /The original material is attached/);
+  assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
+});
+await test('pipeline: stops when the answer disagrees with the key', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  await assert.rejects(generate({ q: { ...q, key: 'D' }, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} }),
+    /solver answered E, key says D; no lesson written/);
+});
+await test('pace: word times follow the audio after silences are removed', () => {
+  const R = 24000, cuts = [[1 * R, 2 * R], [5 * R, 5.5 * R], [8 * R, 9 * R]]; // remove 1-2 s, 5-5.5 s, 8-9 s
+  assert.equal(mapTime(cuts, 0.5), 0.5);
+  assert.equal(mapTime(cuts, 1.5), 1); // inside a removed range: its start
+  assert.equal(mapTime(cuts, 4), 3);
+  assert.equal(mapTime(cuts, 7), 5.5);
+  assert.equal(mapTime(cuts, 10), 7.5); // 2.5 s removed in all
+});
+await test('autofix: repairs cue phrases, removes unspoken ones', () => {
+  const p = structuredClone(good);
+  p.boards[1].beats[1].cues[3].at = 'AIR PRESSES,';
+  p.boards[1].beats[1].cues[4].at = 'never said';
+  const fixes = autofix(p);
+  assert.equal(fixes.length, 2);
+  assert.equal(p.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
+  assert.equal(p.boards[1].beats[1].cues[4].at, undefined);
+});
+console.log(`${n} passed`);

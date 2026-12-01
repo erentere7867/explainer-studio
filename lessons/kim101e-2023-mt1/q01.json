@@ -1,0 +1,969 @@
+{
+ "version": 1,
+ "style": "teach",
+ "label": "Question 1",
+ "topic": "Average atomic mass and isotope abundance ratios",
+ "colors": {
+  "blue": "Rb-85 (known isotope mass, share, and fraction)",
+  "orange": "Rb-87 (unknown isotope mass, share, and fraction)",
+  "green": "average atomic mass of the natural element",
+  "purple": "abundance ratio and total parts"
+ },
+ "key_sentence": "The average mass is the sum of each isotope's fraction times its mass, and the ratio locks in both fractions.",
+ "answer": {
+  "option": "D",
+  "text": "mass of Rb-87 = 86.9084 amu (computed 86.9087 amu)"
+ },
+ "boards": [
+  {
+   "role": "question",
+   "title": "Question 1",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "Question 1. Natural rubidium has an average mass of 85.4678 atomic mass units and is composed of two isotopes: rubidium 85, with mass 84.9117 atomic mass units, and rubidium 87.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Natural rubidium has an {green#q1|average mass of $85.4678$ amu} and is composed of isotopes {blue#q2|Rb-85 (mass $= 84.9117$ amu)} and {orange#q3|Rb-87}. The {purple#q4|ratio of the percent abundances of two isotopes in natural rubidium (Rb-85/Rb-87) is $2.591$}. {orange#q5|**Calculate the mass of Rb-87.**}"
+      },
+      {
+       "type": "options",
+       "id": "o",
+       "items": [
+        "86.6523 amu",
+        "86.7121 amu",
+        "86.8281 amu",
+        "86.9084 amu",
+        "86.9567 amu"
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q1",
+       "at": "85.4678"
+      },
+      {
+       "do": "highlight",
+       "target": "q2",
+       "at": "84.9117"
+      },
+      {
+       "do": "highlight",
+       "target": "q3",
+       "at": "rubidium 87"
+      }
+     ]
+    },
+    {
+     "say": "The ratio of the percent abundances of the two isotopes in natural rubidium, rubidium 85 over rubidium 87, is 2.591.",
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q4",
+       "at": "2.591"
+      }
+     ]
+    },
+    {
+     "say": "Calculate the mass of rubidium 87.",
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q5",
+       "at": "Calculate"
+      }
+     ]
+    },
+    {
+     "say": "So: natural rubidium is a two-isotope mix. We have the average mass, one isotope's mass, and the ratio between the two, and they want the mass of the second isotope.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "In one line",
+       "text": "2 isotopes · {green|average mass} + {blue|Rb-85 mass} + {purple|abundance ratio} · want: {orange|mass of Rb-87}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "picture",
+   "title": "Picture it: a two-isotope mix",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "Picture natural rubidium as a giant bag of atoms, with only two kinds inside: lighter rubidium 85 atoms, and heavier rubidium 87 atoms.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Natural rubidium = a mixture of just **2 kinds of atoms**:"
+      },
+      {
+       "type": "list",
+       "items": [
+        "{blue|**Rb-85**}: mass $84.9117$ amu",
+        "{orange|**Rb-87**}: mass $?$"
+       ]
+      },
+      {
+       "type": "number_line",
+       "id": "nl",
+       "side": "right",
+       "min": 84.5,
+       "max": 87.5,
+       "step": 0.5,
+       "points": [
+        {
+         "id": "p85",
+         "value": 84.9117,
+         "label": "Rb-85: 84.9117",
+         "color": "blue"
+        },
+        {
+         "id": "pavg",
+         "value": 85.4678,
+         "label": "average: 85.4678",
+         "color": "green"
+        }
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "nl.p85",
+       "at": "lighter rubidium 85"
+      }
+     ]
+    },
+    {
+     "say": "When we weigh a scoop of natural rubidium, the average mass per atom comes out to 85.4678 atomic mass units. Look at where that average sits on the number line: close to rubidium 85.",
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "nl.pavg",
+       "at": "85.4678"
+      }
+     ]
+    },
+    {
+     "say": "And the ratio tells us there are 2.591 rubidium 85 atoms for every 1 rubidium 87 atom, nearly 3 times as many.",
+     "show": [
+      {
+       "type": "text",
+       "text": "{purple|Ratio}: {blue|$2.591$ Rb-85 atoms} for every {orange|$1$ Rb-87 atom}"
+      }
+     ]
+    },
+    {
+     "say": "Here is a puzzle before any algebra. Around what whole number should rubidium 87's mass be? And why is the average so much closer to 84.9117 than to that number? Pause and predict.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Puzzle",
+       "text": "1. Around what whole number is {orange|Rb-87}’s mass?\n2. Why does the {green|average} sit so close to {blue|Rb-85}?"
+      }
+     ],
+     "pause": 5
+    }
+   ]
+  },
+  {
+   "role": "concept",
+   "title": "Isotopes, atomic mass units, and fractions",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "First, what do the numbers 85 and 87 mean? Isotopes are atoms of the same element with different numbers of neutrons. The number 85 or 87 counts protons plus neutrons, and one atomic mass unit, written a m u, is roughly the mass of one proton or neutron.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "**Isotopes**: same element, different neutron counts",
+        "**amu** (atomic mass unit) ≈ mass of 1 proton or neutron",
+        "{blue|Rb-85}: $85$ protons + neutrons → mass $84.9117$ amu"
+       ]
+      },
+      {
+       "type": "bars",
+       "id": "mix",
+       "side": "right",
+       "rows": [
+        {
+         "label": "Atom mix",
+         "segments": [
+          {
+           "id": "b85",
+           "value": 2.591,
+           "label": "Rb-85",
+           "color": "blue"
+          },
+          {
+           "id": "b87",
+           "value": 1,
+           "label": "Rb-87",
+           "color": "orange"
+          }
+         ]
+        }
+       ],
+       "total": {
+        "label": "whole sample = 100% (fraction = 1)",
+        "color": "purple"
+       }
+      }
+     ]
+    },
+    {
+     "say": "We write an isotope's mass as m, measured in atomic mass units. For rubidium 85, m 85 is 84.9117 atomic mass units.",
+     "show": [
+      {
+       "type": "text",
+       "text": "{blue|$m_{85}$ = mass of one Rb-85 atom = $84.9117$ amu}"
+      }
+     ]
+    },
+    {
+     "say": "Next, how do we describe how much of each isotope is in the mix? Using fractional abundance, written f: the fraction of all atoms that belong to one isotope, from 0 to 1, with no units.",
+     "show": [
+      {
+       "type": "text",
+       "text": "$f$ = **fractional abundance** (part ÷ whole, from $0$ to $1$, no units)"
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "mix.b85",
+       "at": "fraction of all atoms"
+      },
+      {
+       "do": "reveal",
+       "target": "mix.b87",
+       "at": "one isotope"
+      },
+      {
+       "do": "reveal",
+       "target": "mix.total",
+       "at": "0 to 1"
+      }
+     ]
+    },
+    {
+     "say": "Because natural rubidium contains only these two isotopes, their two fractions must add up to 1, meaning 100 percent of the sample.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Two-isotope rule",
+       "text": "{blue|$f_{85}$} + {orange|$f_{87}$} = {purple|$1$} (100% of the sample)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "idea",
+   "title": "The big idea",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "Now let's answer our puzzle. Rubidium 87 has 87 protons and neutrons, so its mass must be right around 87 atomic mass units. Because there are nearly 3 times as many rubidium 85 atoms as rubidium 87 atoms, rubidium 85 dominates the mix and pulls the average close to 84.9117.",
+     "show": [
+      {
+       "type": "text",
+       "text": "{orange|Rb-87} ≈ $87$ amu (87 protons + neutrons). Nearly $3\\times$ more {blue|Rb-85} pulls the {green|average} toward {blue|84.9117}."
+      },
+      {
+       "type": "number_line",
+       "id": "nl2",
+       "side": "right",
+       "min": 84.5,
+       "max": 87.5,
+       "step": 0.5,
+       "points": [
+        {
+         "id": "p85",
+         "value": 84.9117,
+         "label": "Rb-85: 84.9117",
+         "color": "blue"
+        },
+        {
+         "id": "pavg",
+         "value": 85.4678,
+         "label": "avg: 85.4678",
+         "color": "green"
+        },
+        {
+         "id": "p87",
+         "value": 87,
+         "label": "Rb-87 ≈ 87",
+         "color": "orange"
+        }
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "nl2.p87",
+       "at": "87 atomic mass units"
+      }
+     ]
+    },
+    {
+     "say": "Here is the big idea. The average mass is the sum of each isotope's fraction times its mass, and the ratio locks in both fractions.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "The big idea",
+       "text": "**The average mass is the sum of each isotope's fraction times its mass, and the ratio locks in both fractions.**"
+      }
+     ]
+    },
+    {
+     "say": "Our plan has four steps: turn the ratio into fractions, find rubidium 85's share of the average, subtract to find rubidium 87's share, then divide by rubidium 87's fraction to get its mass.",
+     "show": [
+      {
+       "type": "text",
+       "text": "**Plan:** ① {purple|ratio} → fractions ② {blue|Rb-85 share} ③ {orange|subtract → Rb-87 share} ④ {orange|÷ $f_{87}$ → mass of Rb-87}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 1 of 4 · How do we turn the ratio into fractions?",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "Step one: turn the ratio 2.591 into exact fractions. A ratio of rubidium 85 to rubidium 87 equal to 2.591 means that for every 1 part of rubidium 87, there are 2.591 parts of rubidium 85.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Given: {blue|Rb-85} ÷ {orange|Rb-87} = {purple|$2.591$}"
+      },
+      {
+       "type": "bars",
+       "id": "parts",
+       "side": "right",
+       "rows": [
+        {
+         "label": "Parts",
+         "segments": [
+          {
+           "id": "p85",
+           "value": 2.591,
+           "label": "Rb-85: 2.591",
+           "color": "blue"
+          },
+          {
+           "id": "p87",
+           "value": 1,
+           "label": "Rb-87: 1",
+           "color": "orange"
+          }
+         ]
+        }
+       ],
+       "total": {
+        "label": "total = 3.591 parts",
+        "color": "purple"
+       }
+      }
+     ]
+    },
+    {
+     "say": "Think of it like mixing paint: 2.591 scoops of blue plus 1 scoop of orange makes 3.591 scoops in total. Watch out: never divide by 100 here, divide by the total parts, 3.591.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\purple{\\text{total parts}} = \\blue{2.591} + \\orange{1} = \\purple{3.591}"
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "parts.total",
+       "at": "3.591 scoops"
+      }
+     ]
+    },
+    {
+     "say": "So rubidium 87's fraction is 1 part out of 3.591 total parts. Pause and divide 1 by 3.591.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{f_{87}} = \\frac{\\orange{1}}{\\purple{3.591}} = \\ ?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "0.278474, or 27.85 percent. And rubidium 85's fraction is 2.591 divided by 3.591, which is 0.721526, or 72.15 percent. Notice they add up to 1. Keep all digits in your calculator.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{f_{87}} = \\frac{\\orange{1}}{\\purple{3.591}} = \\orange{0.278474} \\quad (27.85\\%)"
+      },
+      {
+       "type": "math",
+       "tex": "\\blue{f_{85}} = \\frac{\\blue{2.591}}{\\purple{3.591}} = \\blue{0.721526} \\quad (72.15\\%)"
+      },
+      {
+       "type": "box",
+       "id": "r1",
+       "kind": "idea",
+       "title": "Result 1",
+       "text": "{blue|$f_{85} = 0.721526$} · {orange|$f_{87} = 0.278474$} (sum $= 1$)"
+      }
+     ],
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "r1",
+       "at": "add up to 1",
+       "hold": 4
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "formula",
+   "title": "Building the weighted-average equation",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "Now let's connect those fractions to the average mass. Suppose you have a mix that is 0.721526 rubidium 85, each weighing 84.9117 atomic mass units, and 0.278474 rubidium 87, each with unknown mass m 87.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Each isotope contributes **(its fraction) × (its mass)** to the average."
+      },
+      {
+       "type": "math",
+       "tex": "\\blue{0.721526} \\times \\blue{84.9117} \\ +\\ \\orange{0.278474} \\times \\orange{m_{87}} = \\green{85.4678}"
+      }
+     ]
+    },
+    {
+     "say": "Now write the same sentence in symbols: f 85 times m 85, plus f 87 times m 87, equals m average. Every weighted average works this exact way.",
+     "show": [
+      {
+       "type": "math",
+       "id": "eq",
+       "tex": "\\underbrace{\\blue{f_{85}\\,m_{85}}}_{\\text{Rb-85’s share}} + \\underbrace{\\orange{f_{87}\\,m_{87}}}_{\\text{Rb-87’s share}} = \\underbrace{\\green{m_{\\text{avg}}}}_{\\text{average mass}}"
+      }
+     ],
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "eq",
+       "at": "exact way",
+       "hold": 4
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Steps 2 & 3 · Rb-85’s share, and what’s left for Rb-87",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "Steps two and three: find rubidium 85's share, then subtract to see what's left for rubidium 87. First estimate: 0.7 times 85 is roughly 60 atomic mass units.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Re-using: {blue|$f_{85} = 0.721526$}, {blue|$m_{85} = 84.9117$ amu}, {green|$m_{\\text{avg}} = 85.4678$ amu}"
+      },
+      {
+       "type": "bars",
+       "id": "budget",
+       "side": "right",
+       "rows": [
+        {
+         "label": "Average",
+         "segments": [
+          {
+           "value": 85.4678,
+           "label": "85.4678 amu",
+           "color": "green"
+          }
+         ]
+        },
+        {
+         "label": "Shares",
+         "segments": [
+          {
+           "id": "sh85",
+           "value": 61.266,
+           "label": "Rb-85: 61.2660",
+           "color": "blue"
+          },
+          {
+           "id": "sh87",
+           "value": 24.2018,
+           "label": "Rb-87: 24.2018",
+           "color": "orange"
+          }
+         ]
+        }
+       ],
+       "total": {
+        "label": "whole average: 85.4678 amu",
+        "color": "green"
+       },
+       "guide": true
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "budget.sh85",
+       "at": "rubidium 85's share"
+      }
+     ]
+    },
+    {
+     "say": "Exact value: 0.721526 times 84.9117 gives 61.2660 atomic mass units, right next to our estimate of 60.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{\\text{Rb-85 share}} = \\blue{0.721526} \\times \\blue{84.9117\\ \\text{amu}} = \\blue{61.2660\\ \\text{amu}} \\quad (\\approx 60)"
+      }
+     ]
+    },
+    {
+     "say": "The whole average is 85.4678, and rubidium 85 supplies 61.2660. Subtract to find what's left for rubidium 87. Pause and calculate.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{\\text{Rb-87 share}} = \\green{85.4678} - \\blue{61.2660} = \\ ?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "24.2018 atomic mass units. Look at the bars: rubidium 85 supplies the bigger chunk, and rubidium 87 fills in the remaining 24.2018.",
+     "show": [
+      {
+       "type": "box",
+       "id": "r2",
+       "kind": "idea",
+       "title": "Results 2 & 3",
+       "text": "{blue|Rb-85 share $= 61.2660$ amu} · {orange|Rb-87 share $= 24.2018$ amu}"
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "budget.sh87",
+       "at": "remaining"
+      },
+      {
+       "do": "reveal",
+       "target": "budget.guide",
+       "at": "Look at the bars"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 4 of 4 · Mass of a single Rb-87 atom",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "Step four: turn rubidium 87's share into the mass of one whole rubidium 87 atom. Remember, 24.2018 atomic mass units is only 0.278474 of an atom, about 28 percent of its full mass.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Re-using: {orange|$f_{87} \\times m_{87} = 24.2018$ amu}, {orange|$f_{87} = 0.278474$}"
+      }
+     ]
+    },
+    {
+     "say": "To scale a part up to 1 whole atom, divide by its fraction. Estimate first: 24 divided by 0.3 is 80. Since 0.278474 is a bit smaller than 0.3, the answer should be a bit larger than 80, right near our 87 atomic mass units prediction.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Estimate",
+       "text": "$24 \\div 0.3 = 80$. Since $0.278474 < 0.3$, expect $> 80$ (near $87$ amu)."
+      }
+     ]
+    },
+    {
+     "say": "Now divide 24.2018 by 0.278474. Pause and compute it.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{m_{87}} = \\frac{\\orange{24.2018\\ \\text{amu}}}{\\orange{0.278474}} = \\ ?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "86.9087 atomic mass units, right on target with our 87 atomic mass units estimate.",
+     "show": [
+      {
+       "type": "box",
+       "id": "res",
+       "kind": "answer",
+       "title": "Result 4",
+       "text": "{orange|$m_{87} = 86.9087$ amu} ✓ matches $\\approx 87$ amu"
+      }
+     ],
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "res",
+       "at": "86.9087",
+       "hold": "forever"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "answer",
+   "title": "Answer and sense check",
+   "layout": "split",
+   "beats": [
+    {
+     "say": "Our calculated value is 86.9087 atomic mass units. Looking at the choices, option D is 86.9084, matching to four significant figures, with the tiny difference in the last decimal place simply from rounding the given ratio 2.591. Every other option is far away. So option D is the answer.",
+     "show": [
+      {
+       "type": "options",
+       "id": "c",
+       "cols": 1,
+       "items": [
+        "86.6523 amu",
+        "86.7121 amu",
+        "86.8281 amu",
+        "86.9084 amu",
+        "86.9567 amu"
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "answer",
+       "target": "c.D",
+       "at": "option D"
+      }
+     ]
+    },
+    {
+     "say": "Sense check. First, 86.9087 is just below 87, matching rubidium 87's mass number, just like rubidium 85 is 84.9117, slightly below 85. Second, the natural average, 85.47, sits much closer to rubidium 85, at 84.91, than to rubidium 87, at 86.91, confirming rubidium 85 is the more abundant isotope. The average mass is the sum of each isotope's fraction times its mass, and the ratio locks in both fractions.",
+     "show": [
+      {
+       "type": "list",
+       "side": "right",
+       "items": [
+        "^^✓^^ $86.9087$ amu is just below mass number $87$",
+        "^^✓^^ avg ($85.47$) is closer to {blue|Rb-85 ($84.91$)} than to {orange|Rb-87 ($86.91$)}"
+       ]
+      }
+     ]
+    },
+    {
+     "say": "Watch out for the classic trap: flipping the ratio and giving 2.591 parts to rubidium 87, or dividing by 100 instead of 3.591. Checking which isotope the average sits closer to catches an inverted ratio right away.",
+     "show": [
+      {
+       "type": "box",
+       "side": "right",
+       "kind": "warn",
+       "title": "Trap",
+       "text": "Inverting ratio (giving $2.591$ to Rb-87) or ÷ $100$ instead of $3.591$. Check: avg sits closer to the more abundant isotope!"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "spot",
+   "title": "How to spot this type next time",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "How do you spot this question type? They give you one element with two isotopes, its average atomic mass, the mass of one isotope, and the abundance ratio between the two.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Clues",
+       "text": "**2 isotopes** · given: {green|average mass} + {blue|1 isotope mass} + {purple|abundance ratio} · want: {orange|other isotope’s mass}"
+      }
+     ]
+    },
+    {
+     "say": "The four-step recipe never changes. Turn ratio r into parts: r plus 1 total parts. Divide each part by the total to get both fractions. Multiply the known isotope's fraction by its mass and subtract from the average. Divide what's left by the unknown isotope's fraction, and check against its mass number.",
+     "show": [
+      {
+       "type": "table",
+       "rows": [
+        [
+         "",
+         "Recipe"
+        ],
+        [
+         "1",
+         "{purple|Ratio $r$ → total parts $= r + 1$}"
+        ],
+        [
+         "2",
+         "{blue|Fractions: $f_1 = r \\div (r+1)$, $f_2 = 1 \\div (r+1)$}"
+        ],
+        [
+         "3",
+         "{green|Subtract known share: $m_{\\text{avg}} - f_1 m_1 = f_2 m_2$}"
+        ],
+        [
+         "4",
+         "{orange|Divide by $f_2$: $m_2 = (f_2 m_2) \\div f_2$}, check vs mass number"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "say": "Variant to watch for: sometimes the ratio is written smaller over larger, less than 1. The exact same r plus 1 total-parts rule still works, just make sure you match each part to the right isotope.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Variant: ratio $< 1$ (e.g. Rb-87 / Rb-85) → still use $r + 1$ total parts, just match numerator to its isotope!"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "your_turn",
+   "title": "Your turn",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "Your turn. Natural gallium has an average mass of 69.723 atomic mass units and is composed of isotopes gallium 69, with mass 68.9256 atomic mass units, and gallium 71. The ratio of their percent abundances, gallium 69 over gallium 71, is 1.507. Calculate the mass of gallium 71. Pause and solve it.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Natural Ga: {green|avg $= 69.723$ amu}. Isotopes: {blue|Ga-69 ($68.9256$ amu)} and {orange|Ga-71}. Ratio {blue|Ga-69} / {orange|Ga-71} $= \\purple{1.507}$. **Calculate the mass of Ga-71.**"
+      },
+      {
+       "type": "text",
+       "text": "Recipe: ① total parts $= r + 1$ ② fractions ③ $m_{\\text{avg}} - f_{69} m_{69}$ ④ $\\div f_{71}$"
+      }
+     ],
+     "pause": 9
+    },
+    {
+     "say": "Total parts: 1.507 plus 1 equals 2.507. That gives gallium 69 a fraction of 0.601117, and gallium 71 a fraction of 0.398883. Gallium 69 supplies 41.4323 atomic mass units, leaving 28.2907 for gallium 71. Divide 28.2907 by 0.398883: 70.9247 atomic mass units, or 70.925 atomic mass units, right near 71.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\purple{\\text{total} = 1.507 + 1 = 2.507} \\quad\\Rightarrow\\quad \\blue{f_{69} = 0.601117}, \\quad \\orange{f_{71} = 0.398883}"
+      },
+      {
+       "type": "math",
+       "tex": "\\blue{0.601117 \\times 68.9256 = 41.4323} \\quad\\Rightarrow\\quad \\orange{69.723 - 41.4323 = 28.2907}"
+      },
+      {
+       "type": "math",
+       "tex": "\\orange{m_{71} = 28.2907 \\div 0.398883 = 70.9247\\ \\text{amu} \\approx 70.925\\ \\text{amu}} \\ ✓\\ \\text{near } 71"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "recap",
+   "title": "Recap: say it back",
+   "layout": "wide",
+   "beats": [
+    {
+     "say": "Test yourself, out loud. First, how do you turn an abundance ratio r into fractions? Second, why does the average mass sit closer to the more abundant isotope? Third, after subtracting the known isotope's share, what is the final step? Pause.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "**1.** How do you turn an abundance ratio $r$ into fractions?",
+        "**2.** Why does the average sit closer to the more abundant isotope?",
+        "**3.** After subtracting the known share, what is the final step?"
+       ]
+      }
+     ],
+     "pause": 7
+    },
+    {
+     "say": "One: add 1 to get total parts, r plus 1, then divide each part by that total. Two: the more abundant isotope has a bigger fraction, so it pulls the weighted average toward its mass. Three: divide the remaining share by the unknown isotope's fraction.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "{purple|**1.** total parts $= r + 1$, then divide each part by $r + 1$}",
+        "{blue|**2.** larger fraction pulls the average closer to its mass}",
+        "{orange|**3.** divide remaining share by the unknown’s fraction}"
+       ]
+      }
+     ]
+    },
+    {
+     "say": "In one line: The average mass is the sum of each isotope's fraction times its mass, and the ratio locks in both fractions.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "In one line",
+       "text": "**The {green|average mass} is the sum of each isotope's fraction times its mass, and the {purple|ratio} locks in both fractions.**"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "source": {
+  "text": "Natural rubidium has an average mass of 85.4678 amu and is composed of isotopes Rb-85 (mass = 84.9117 amu) and Rb-87. The ratio of the percent abundances of two isotopes in natural rubidium (Rb-85/Rb-87) is 2.591. Calculate the mass of Rb-87.",
+  "options": [
+   "86.6523 amu",
+   "86.7121 amu",
+   "86.8281 amu",
+   "86.9084 amu",
+   "86.9567 amu"
+  ],
+  "constants": "c = 2.998×10^8 m s^-1; g = 9.8 m s^-2; h = 6.626×10^-34 J s; R_H = 2.179×10^-18 J; N_A = 6.02×10^23; 1 cal = 4.184 J; 1 m = 10^9 nm = 10^10 Å = 10^12 pm; 1 atm = 760 mmHg = 760 torr = 101325 Pa = 101.325 kPa = 1.01325 bar; R = 0.08206 L atm mol^-1 K^-1 = 0.08314 L bar mol^-1 K^-1 = 8.314 J mol^-1 K^-1 = 8.314 L kPa mol^-1 K^-1; water: c = 4.184 J g^-1 K^-1, Kf = 1.86 K kg mol^-1, Kb = 0.512 K kg mol^-1; 1 N = 1 kg m s^-2; 1 J = 1 N m = 1 kg m^2 s^-2; 1 W = 1 J s^-1. Atomic masses from the periodic table on the paper (H 1.008, C 12.01, N 14.01, O 16.00, F 19.00, Na 22.99, Mg 24.31, Al 26.98, S 32.06, Cl 35.45, K 39.10, Ca 40.08, Mn 54.94, Br 79.90, Rb 85.47, Ag 107.9, Ce 140.1)."
+ },
+ "facts": {
+  "avg_mass_rb": {
+   "value": 85.4678,
+   "unit": "amu",
+   "means": "Average atomic mass of natural rubidium"
+  },
+  "mass_rb85": {
+   "value": 84.9117,
+   "unit": "amu",
+   "means": "Atomic mass of Rb-85 isotope"
+  },
+  "abundance_ratio": {
+   "value": 2.591,
+   "unit": "",
+   "means": "Ratio of percent abundance Rb-85 to Rb-87"
+  },
+  "total_parts": {
+   "value": 3.591,
+   "unit": "",
+   "means": "Total ratio parts for Rb-85 and Rb-87"
+  },
+  "rb87_fraction": {
+   "value": 0.278473962684489,
+   "unit": "",
+   "means": "Fractional abundance of Rb-87"
+  },
+  "rb85_fraction": {
+   "value": 0.721526037315511,
+   "unit": "",
+   "means": "Fractional abundance of Rb-85"
+  },
+  "rb87_pct": {
+   "value": 27.847396268448897,
+   "unit": "%",
+   "means": "Percent abundance of Rb-87"
+  },
+  "rb85_pct": {
+   "value": 72.1526037315511,
+   "unit": "%",
+   "means": "Percent abundance of Rb-85"
+  },
+  "rb85_contribution": {
+   "value": 61.266002422723474,
+   "unit": "amu",
+   "means": "Mass contribution of Rb-85 to the average"
+  },
+  "rb87_contribution": {
+   "value": 24.201797577276523,
+   "unit": "amu",
+   "means": "Remaining mass contribution from Rb-87"
+  },
+  "est_mass_rb87": {
+   "value": 87,
+   "unit": "amu",
+   "means": "Quick estimate from Rb-87 mass number"
+  },
+  "mass_rb87": {
+   "value": 86.9086551,
+   "unit": "amu",
+   "means": "Calculated atomic mass of Rb-87"
+  },
+  "mass_rb87_rounded": {
+   "value": 86.9087,
+   "unit": "amu",
+   "means": "Calculated Rb-87 mass rounded to 4 decimal places"
+  },
+  "twin_avg_mass_ga": {
+   "value": 69.723,
+   "unit": "amu",
+   "means": "Average atomic mass of natural gallium"
+  },
+  "twin_mass_ga69": {
+   "value": 68.9256,
+   "unit": "amu",
+   "means": "Atomic mass of Ga-69 isotope"
+  },
+  "twin_abundance_ratio": {
+   "value": 1.507,
+   "unit": "",
+   "means": "Ratio of percent abundance Ga-69 to Ga-71"
+  },
+  "twin_total_parts": {
+   "value": 2.5069999999999997,
+   "unit": "",
+   "means": "Total ratio parts for Ga-69 and Ga-71"
+  },
+  "twin_ga71_fraction": {
+   "value": 0.39888312724371766,
+   "unit": "",
+   "means": "Fractional abundance of Ga-71"
+  },
+  "twin_ga69_fraction": {
+   "value": 0.6011168727562824,
+   "unit": "",
+   "means": "Fractional abundance of Ga-69"
+  },
+  "twin_ga69_contribution": {
+   "value": 41.432341124850424,
+   "unit": "amu",
+   "means": "Mass contribution of Ga-69 to the average"
+  },
+  "twin_ga71_contribution": {
+   "value": 28.290658875149575,
+   "unit": "amu",
+   "means": "Remaining mass contribution from Ga-71"
+  },
+  "twin_est_mass_ga71": {
+   "value": 71,
+   "unit": "amu",
+   "means": "Quick estimate from Ga-71 mass number"
+  },
+  "twin_mass_ga71": {
+   "value": 70.92468179999997,
+   "unit": "amu",
+   "means": "Calculated atomic mass of Ga-71"
+  },
+  "twin_answer": {
+   "value": 70.925,
+   "unit": "amu",
+   "means": "Twin problem final answer (Option C)"
+  }
+ }
+}

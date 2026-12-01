@@ -2,28 +2,39 @@
 // node engine/cli.mjs <build|check|render|preview> lessons/<name> [--only q03,q07] [--jobs 3]
 //                     [--voice Kore] [--style "calm, friendly teacher"] [--model gemini-3.8-flash-tts]
 // node engine/cli.mjs voices [--sample "text to read"] [--only Kore,Puck] [--style "..."]
+// node engine/cli.mjs settings   every choice a student can make, as JSON (engine/settings.mjs)
+// settings on the command line: --set key=value, --explanation teach|explain|quick, --voice, --tone, --speed, --gaps
 //   voices   list the prebuilt voices; with --sample, record each one to out/voices/<Voice>.wav to compare them
 //   build    narration + pages (cheap to repeat: narration is cached)
 //   check    build, then a picture of every finished board in out/<lesson>/<part>/check/ and a list of overflows
-//   render   build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
+//   render   [--boards 3 | 2-4] only those boards (a preview clip); otherwise build, then one MP4 per part and, when every part is rendered, <lesson>.mp4 with chapters and subtitles
 //   preview  serve the built pages with sound at http://127.0.0.1:8123 for watching without rendering
 //   join     join the already rendered parts into <lesson>.mp4 with chapters and subtitles (no rebuilding)
 //   validate check the JSON lesson plans (qNN.json) without generating anything
+//   generate write lesson plans with a model, one question at a time (engine/ai/pipeline.mjs):
+//            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--explanation teach] [--check | --render] [--dry]
+//            questions come from the file named by lesson.mjs `questions` (or --questions)
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
 import { VOICES, synthAll } from './tts.mjs';
+import { SETTINGS, partId, resolveSettings } from './settings.mjs';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 ? dflt : argv[i + 1]; };
 
+if (cmd === 'settings') {
+  // Everything a student can choose, for an app's settings screen (and the stage each choice re-runs).
+  console.log(JSON.stringify(SETTINGS, null, 1));
+  process.exit(0);
+}
 if (cmd === 'voices') {
   const names = flag('only')?.split(',') ?? Object.keys(VOICES);
   const text = flag('sample');
@@ -44,20 +55,25 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join', 'validate'].includes(cmd) || !lessonArg) {
-  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
+if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate'].includes(cmd) || !lessonArg) {
+  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
 }
 const lessonDir = resolve(lessonArg);
 const lesson = (await import(pathToFileURL(join(lessonDir, 'lesson.mjs')))).default;
-// A different voice, tone or model is a different narration: it gets its own output folder so renders don't mix.
-const overrides = Object.fromEntries(['voice', 'style', 'model'].map((k) => [k === 'voice' ? 'name' : k, flag(k)]).filter(([, v]) => v));
-if (overrides.name && !VOICES[overrides.name]) console.warn(`note: ${overrides.name} is not one of the 30 prebuilt voices (node engine/cli.mjs voices)`);
-lesson.voice = { ...lesson.voice, ...overrides };
-const name = basename(lessonDir) + (overrides.name ? `-${overrides.name.toLowerCase()}` : '');
+// Settings (engine/settings.mjs): defaults < lesson.mjs < command line. Narration and build choices that differ from
+// the lesson's own get their own output folder, so variants never overwrite each other.
+const sets = Object.fromEntries(argv.flatMap((a, i) => (a === '--set' ? [argv[i + 1].split('=')] : [])).map(([k, ...v]) => [k, v.join('=')]));
+const shortcuts = { explanation: flag('explanation') ?? flag('teaching'), voice: flag('voice'), tone: flag('tone') ?? flag('style'),
+  speed: flag('speed'), gaps: flag('gaps'), ttsModel: flag('model'), planner: flag('llm'), solver: flag('solver-llm') ?? flag('llm') };
+let settings;
+try { settings = resolveSettings(lesson, { ...Object.fromEntries(Object.entries(shortcuts).filter(([, v]) => v !== undefined)), ...sets }); }
+catch (e) { console.error(e.message); process.exit(2); }
+Object.assign(lesson, { voice: settings.voice, pace: settings.pace, pauseScale: settings.pauseScale, subtitles: settings.subtitles });
+const name = basename(lessonDir) + settings.suffix;
 const only = flag('only')?.split(',');
-const all = [...new Set(readdirSync(lessonDir).filter((f) => /\.(mjs|json)$/.test(f) && f !== 'lesson.mjs').sort()
+const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'questions.json'].includes(f)).sort()
   .map((f) => f.replace(/\.(mjs|json)$/, '')))];
 const ids = only ? all.filter((p) => only.includes(p)) : all;
 const outOf = (id) => join(ROOT, 'out', name, id);
@@ -76,7 +92,41 @@ async function pool(items, jobs, fn) {
   }));
 }
 
-if (cmd === 'validate') {
+if (cmd === 'generate') {
+  const { generate } = await import('./ai/pipeline.mjs');
+  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
+  const { values } = settings, explanation = values.explanation;
+  // The original upload (a photo, scan or PDF), when the questions were read from one: the solver checks against it.
+  const { MIME } = await import('./ai/extract.mjs');
+  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
+  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  const todo = set.questions.filter((q) => !only || only.includes(q.id));
+  // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
+  for (const q of todo) {
+    const id = partId(q.id, explanation), outDir = outOf(id);
+    try {
+      const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, style: explanation,
+        options: settings.options, files, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+      if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
+      const t = r.summary.totals;
+      console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +
+        `${t.input} in / ${t.output} out / ${t.thinking} thinking tokens, ${(t.ms / 1000).toFixed(0)} s`);
+      console.log(formatReport(r.report));
+      writeFileSync(join(lessonDir, `${id}${r.report.ok ? '' : '.rejected'}.json`), JSON.stringify(r.plan, null, 1) + '\n');
+      // --check: narration, page and board check (enough for the web player); --render: also the MP4.
+      const steps = argv.includes('--render') ? ['check', 'render'] : argv.includes('--check') ? ['check'] : [];
+      if (r.report.ok && steps.length) {
+        const pass = argv.slice(2).filter((a, i, l) => !['--only', '--llm', '--solver-llm', '--render', '--check', '--dry', '--repairs'].includes(a) &&
+          !['--only', '--llm', '--solver-llm', '--repairs'].includes(l[i - 1]));
+        for (const step of steps) execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), step, lessonDir, '--only', id, ...pass], { stdio: 'inherit' });
+      }
+    } catch (e) {
+      if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
+      console.error(`${id}: ${e.message}`);
+    }
+  }
+  process.exit(0);
+} else if (cmd === 'validate') {
   let bad = 0;
   for (const id of ids.filter((i) => existsSync(join(lessonDir, `${i}.json`)))) {
     const r = validatePlan(JSON.parse(readFileSync(join(lessonDir, `${id}.json`), 'utf8')));
@@ -101,14 +151,16 @@ if (cmd === 'validate') {
     const server = await serve();
     const b = await browser();
     const problems = [];
+    // --boards 3 or --boards 2-4: render only those boards (a preview clip, no joined lesson video).
+    const range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
     await pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
       if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)));
-      else await renderPart(b, server, outOf(id));
+      else await renderPart(b, server, outOf(id), { boards });
     });
     await b.close();
     server.close();
     if (cmd === 'check') console.log(problems.length ? problems.join('\n') : 'check: every board fits');
-    if (cmd === 'render' && ids.length === all.length) await joinParts();
+    if (cmd === 'render' && ids.length === all.length && !boards) await joinParts();
   }
 }
 

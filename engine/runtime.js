@@ -136,8 +136,40 @@ const sub = document.querySelector('#sub span');
 const pauseEl = $('pause');
 const bar = $('bar');
 
+// Automatic layout, once the fonts are in: a block wider than its column (a long equation, a wide table) shrinks
+// until it fits, down to 70% (60% for display maths); a column taller than the board shrinks as a whole, down to 80%. The renderer and the
+// browser preview run the same code on the same fonts, so the result is the same. check reports what still overflows.
+// Sparse boards grow instead (see below).
+function fit() {
+  const wide = (b) => Math.max(b.scrollWidth, ...[...b.querySelectorAll('.katex-display, .opts, .tbl')].map((c) => c.scrollWidth)) > b.clientWidth + 2;
+  for (const b of document.querySelectorAll('.blk')) {
+    const floor = b.classList.contains('rev-wipe') ? 0.6 : 0.7; // display maths stays readable smaller than text
+    for (let s = 0.95; s >= floor - 1e-9 && wide(b); s -= 0.05) b.style.fontSize = `${s.toFixed(2)}em`;
+  }
+  for (const c of document.querySelectorAll('.scene .col')) {
+    const base = parseFloat(getComputedStyle(c).fontSize);
+    for (let s = 0.95; s >= 0.8 - 1e-9 && c.scrollHeight > c.clientHeight + 2; s -= 0.05) c.style.fontSize = `${(base * s).toFixed(1)}px`;
+    // A sparse board (two or three short items, common in the shorter explanation types) grows, up to 30%, while
+    // its column stays within 70% of the board's height and nothing gets too wide.
+    if (c.style.fontSize) continue;
+    // scrollHeight never drops below the column's own height, so measure where its content actually ends.
+    const used = () => (c.lastElementChild ? c.lastElementChild.getBoundingClientRect().bottom - c.getBoundingClientRect().top : 0);
+    // ...and an answer option that breaks onto two lines ("86.6523 / amu") is not allowed either.
+    const wraps = () => [...c.querySelectorAll('.opt > span:last-child')].some((e) => e.offsetHeight > parseFloat(getComputedStyle(e).lineHeight) * 1.5);
+    const fits = () => used() <= c.clientHeight * 0.7 && ![...c.querySelectorAll('.blk')].some(wide) && !wraps();
+    let s = 1;
+    while (s < 1.3 - 1e-9) {
+      c.style.fontSize = `${(base * (s + 0.05)).toFixed(1)}px`;
+      if (!fits()) break;
+      s += 0.05;
+    }
+    c.style.fontSize = s > 1 ? `${(base * s).toFixed(1)}px` : '';
+  }
+}
+
 window.ready = (async () => {
   await document.fonts.ready;
+  fit();
   for (const b of blocks) if (b.rev === 'mol') b.render = molecule(b.el.querySelector('.mol'), b.t0);
 })();
 
@@ -207,16 +239,58 @@ window.keyFrames = (fps) => {
   return [...F].filter((f) => f >= 0 && f <= last).sort((a, b) => a - b);
 };
 
-// Opened in an ordinary browser (not by the renderer): play the narration and let the board follow it.
-// Click to play or pause, arrow keys jump 5 seconds.
+// Played in a browser (the web app, or preview): the narration drives the board. window.player is the control
+// surface the app's player uses (same origin); clicks and arrow keys work when the page is opened on its own.
+// Pause-and-try moments are real pauses here: the narration stops at the hold and waits until the student presses
+// play (a video can only hold for a fixed number of seconds).
 if (!navigator.webdriver) {
   await window.ready;
-  const audio = new Audio('audio.wav');
-  document.body.addEventListener('click', () => (audio.paused ? audio.play() : audio.pause()));
+  const audio = new Audio(TL.audio || 'audio.wav');
+  audio.preload = 'auto';
+  const badge = pauseEl.querySelector('span');
+  let waiting = null; // the hold the student has not finished yet
+  const listeners = new Set();
+  const state = () => ({ t: Math.min(audio.currentTime, TL.dur), dur: TL.dur, playing: !audio.paused, rate: audio.playbackRate,
+    waiting: !!waiting, ended: audio.ended });
+  const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };
+  const stopWaiting = () => { waiting = null; if (badge) badge.textContent = 'Pause and try'; document.body.classList.remove('waiting'); };
+  const player = window.player = {
+    autoPause: true,
+    play() {
+      if (waiting) { audio.currentTime = waiting.t1; stopWaiting(); } // done thinking: skip the rest of the hold
+      return audio.play();
+    },
+    pause() { audio.pause(); },
+    toggle() { return audio.paused ? player.play() : player.pause(); },
+    seek(t) { stopWaiting(); audio.currentTime = Math.max(0, Math.min(TL.dur - 0.05, t)); window.seek(audio.currentTime); emit(); },
+    setRate(r) { audio.playbackRate = r; emit(); },
+    setSubtitles(on) { document.getElementById('sub').style.display = on ? '' : 'none'; },
+    boards: () => TL.scenes.map((s) => ({ t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
+    on(f) { listeners.add(f); f(state()); return () => listeners.delete(f); },
+    state,
+  };
+  ['play', 'pause', 'ratechange', 'seeked', 'ended', 'timeupdate'].forEach((ev) => audio.addEventListener(ev, emit));
+  document.body.addEventListener('click', () => player.toggle());
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowRight') audio.currentTime += 5;
-    if (e.key === 'ArrowLeft') audio.currentTime = Math.max(0, audio.currentTime - 5);
+    if (e.key === ' ') { e.preventDefault(); player.toggle(); }
+    if (e.key === 'ArrowRight') player.seek(audio.currentTime + 5);
+    if (e.key === 'ArrowLeft') player.seek(audio.currentTime - 5);
   });
-  const loop = () => { window.seek(audio.currentTime); requestAnimationFrame(loop); };
+  const loop = () => {
+    const t = audio.currentTime;
+    if (player.autoPause && !audio.paused && !waiting) {
+      const hold = TL.pauses.find((p) => t >= p.t0 && t < p.t0 + 0.4);
+      if (hold) {
+        audio.pause();
+        audio.currentTime = hold.t0;
+        waiting = hold;
+        if (badge) badge.textContent = 'Pause and try · press play when ready';
+        document.body.classList.add('waiting');
+        emit();
+      }
+    }
+    window.seek(waiting ? waiting.t0 + 0.01 : t);
+    requestAnimationFrame(loop);
+  };
   loop();
 }

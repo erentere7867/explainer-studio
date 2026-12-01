@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
+import { partId, resolveSettings } from '../settings.mjs';
+import { checkNumbers, numbersIn } from './numbers.mjs';
 import { validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
@@ -49,6 +51,101 @@ refuses('unknown field', (p) => { p.boards[0].beats[0].show[1].letters = 'ABCDE'
 refuses('component without its required parameter', (p) => { delete p.boards[8].beats[0].show[1].n; }, /missing the required field "n"/);
 refuses('cue at another board', (p) => { p.boards[3].beats[0].cues[0].target = 'cyl.heat'; }, /no block, component .* "cyl" on this board/);
 
+// The gold lesson with the facts its solver computes (engine/ai/fixtures/q01-2026-solver.py).
+const withFacts = () => {
+  const plan = structuredClone(ref);
+  plan.facts = JSON.parse(readFileSync(new URL('../ai/fixtures/q01-2026-facts.json', import.meta.url), 'utf8')).facts;
+  plan.source = { text: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kJ K^-1, resulting in an observed temperature increase of 18 °C. The identical reaction is then performed in an expandable container under constant pressure of 1 atm, releasing 72.16 kJ of heat to the surroundings. Calculate the volume expansion in the cylinder.',
+    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
+  return plan;
+};
+test('number check: every number of the gold lesson traces to a fact or the question', () => {
+  const r = checkNumbers(withFacts());
+  assert.equal(r.errors.length, 0, JSON.stringify(r.errors, null, 1));
+  assert.ok(r.checked > 100);
+  assert.equal(validatePlan(withFacts()).ok, true);
+});
+test('number check: catches typed numbers, accepts derived ones', () => {
+  const plan = withFacts();
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // digits swapped on the board
+  plan.boards[8].beats[2].say = plan.boards[8].beats[2].say.replace('19.74', '19.47'); // and in the narration
+  const r = checkNumbers(plan);
+  assert.deepEqual(r.errors.map((e) => e.message), ['74.61 is not a computed value', '19.47 is not a computed value']);
+  assert.match(r.errors[0].fix, /nearest known value is q_bomb = 74.16/);
+  plan.boards[4].beats[4].show[0].tex = 'q = 3.591';
+  plan.boards[8].beats[2].say = plan.boards[8].beats[2].say.replace('19.47', '19.74');
+  assert.equal(checkNumbers(plan).errors.length, 1);
+  plan.derived = [{ name: 'parts', expr: '1 + 2.591' }];
+  assert.equal(checkNumbers(plan).errors.length, 0);
+  plan.derived = [{ name: 'parts', expr: '1 + nonsense' }];
+  assert.match(checkNumbers(plan).errors[0].message, /unknown name/);
+});
+test('twin problem: its own answer cue and distractor options are allowed', () => {
+  const plan = withFacts();
+  plan.facts.twin_answer = { value: 9.87, unit: 'L' };
+  const turn = plan.boards.find((b) => b.role === 'your_turn');
+  turn.beats[0].show.push({ type: 'options', id: 'tw', items: ['4.93 L', '9.87 L', '14.81 L'] });
+  turn.beats[1].cues = [{ do: 'answer', target: 'tw.B' }];
+  const r = validatePlan(plan);
+  assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
+  turn.beats[0].show.at(-1).items = ['4.93 L', '9.12 L', '14.81 L'];
+  assert.match(checkNumbers(plan).errors[0].message, /none of the twin options is the computed twin answer/);
+});
+// The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
+const example = (style) => {
+  const plan = withFacts();
+  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/q01-${style}.json`, import.meta.url), 'utf8'));
+  return { ...ex, facts: plan.facts, source: plan.source };
+};
+test('explain and quick examples: valid, every number traced, within their word budgets', () => {
+  for (const style of ['explain', 'quick']) {
+    const r = validatePlan(example(style));
+    assert.equal(r.ok, true, `${style}: ${JSON.stringify(r.errors, null, 1)}`);
+    assert.equal(r.warnings.length, 0, `${style}: ${JSON.stringify(r.warnings, null, 1)}`);
+    const [lo, hi] = { explain: [450, 780], quick: [220, 450] }[style];
+    assert.ok(r.stats.words >= lo && r.stats.words <= hi, `${style}: ${r.stats.words} words`);
+  }
+});
+test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
+  const quick = example('quick');
+  quick.boards[2].beats[0].pause = 5;
+  assert.match(validatePlan(quick).errors.map((e) => e.message).join('\n'), /1 pauses; the Quick solve style uses 0–0/);
+  const long = example('quick');
+  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(25);
+  assert.match(validatePlan(long).errors.map((e) => e.message).join('\n'), /spoken words .* allows about 220–450/);
+  const steps = example('quick');
+  steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[3])));
+  assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
+  const teach = withFacts();
+  teach.options = { practice: false };
+  assert.match(validatePlan(teach).errors.map((e) => e.message).join('\n'), /role "your_turn" is not part of/);
+  teach.boards = teach.boards.filter((b) => b.role !== 'your_turn');
+  assert.equal(validatePlan(teach).ok, true);
+});
+test('settings: defaults, lesson, command line, output folder, bad values', () => {
+  const lesson = { voice: { model: 'gemini-3.8-flash-lite-tts', name: 'Charon', style: 'warm, patient teacher' } };
+  const d = resolveSettings(lesson);
+  assert.equal(d.values.explanation, 'teach');
+  assert.equal(d.voice.name, 'Charon');
+  assert.equal(d.suffix, '');
+  assert.deepEqual(d.pace, { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1.1 });
+  const o = resolveSettings(lesson, { voice: 'Kore', speed: '1', gaps: 'natural', tone: 'lively' });
+  assert.equal(o.suffix, '-kore-tone-lively-x1-gaps-natural');
+  assert.match(o.voice.style, /lively teacher/);
+  assert.equal(o.pace, false); // natural silences at normal speed: the narration as generated
+  assert.equal(resolveSettings(lesson, { gaps: 'natural', speed: '1' }).pace, false);
+  assert.throws(() => resolveSettings(lesson, { speed: '2' }), /outside 0.9–1.25/);
+  assert.throws(() => resolveSettings(lesson, { explanation: 'lecture' }), /not one of teach, explain, quick/);
+  assert.throws(() => resolveSettings(lesson, { colour: 'red' }), /unknown setting/);
+  assert.equal(partId('q01', 'teach'), 'q01');
+  assert.equal(partId('q01', 'quick'), 'q01-quick');
+});
+test('number reading: separators, spoken thousands, formulas and exponents', () => {
+  assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626']);
+  assert.deepEqual(numbersIn('101 thousand 325 pascals', { spoken: true }), ['101325']);
+  assert.deepEqual(numbersIn('$\\ce{C4H10}$ and CO2 from 2.5 g'), ['2.5']);
+});
+
 test('every component draws its example, with unique part names', () => {
   for (const [name, c] of Object.entries(COMPONENTS)) {
     const r = c.render(c.example);
@@ -64,5 +161,7 @@ test('expression evaluator', () => {
   assert.equal(evalExpr('2(x+1)', 1), 4);
   assert.ok(Math.abs(evalExpr('sin(pi/2) + exp(0)', 0) - 2) < 1e-12);
   assert.throws(() => evalExpr('process.exit()', 0));
+  assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
+  assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
 });
 console.log(`${n} passed`);

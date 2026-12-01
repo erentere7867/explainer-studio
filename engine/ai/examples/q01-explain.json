@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "style": "explain",
+  "label": "Question 1",
+  "topic": "Heat, work, ΔU and ΔH",
+  "colors": {
+    "blue": "total energy change ΔU and the bomb's data",
+    "orange": "heat ΔH",
+    "green": "work PΔV",
+    "purple": "volume change ΔV",
+    "grey": "air pressure"
+  },
+  "key_sentence": "Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+  "answer": { "option": "E", "text": "ΔV = 19.74 L" },
+  "boards": [
+    {
+      "role": "question", "title": "Question 1",
+      "beats": [
+        {
+          "say": "Question one. A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kilojoules per kelvin, resulting in an observed temperature increase of 18 degrees Celsius.",
+          "show": [
+            { "type": "text", "text": "A reaction occurs in a {blue#q1|**bomb calorimeter**} with a heat capacity of {blue#q2|$4.12$ kJ K$^{-1}$}, resulting in an observed temperature increase of {blue#q3|$18\\ ^\\circ$C}. The identical reaction is then performed in an {grey#q4|**expandable container** under **constant pressure of 1 atm**}, releasing {orange#q5|$72.16$ kJ of heat} to the surroundings. Calculate the {purple#q6|**volume expansion**} in the cylinder." },
+            { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }
+          ],
+          "cues": [
+            { "do": "highlight", "target": "q1", "at": "bomb calorimeter" },
+            { "do": "highlight", "target": "q2", "at": "4.12" },
+            { "do": "highlight", "target": "q3", "at": "18 degrees" }
+          ]
+        },
+        {
+          "say": "The identical reaction is then performed in an expandable container under constant pressure of one atmosphere, releasing 72.16 kilojoules of heat to the surroundings. Calculate the volume expansion in the cylinder.",
+          "cues": [
+            { "do": "highlight", "target": "q4", "at": "expandable" },
+            { "do": "highlight", "target": "q5", "at": "72.16" },
+            { "do": "highlight", "target": "q6", "at": "volume expansion" }
+          ]
+        },
+        {
+          "say": "So: one reaction, two containers, a heat clue from each, and they want a volume.",
+          "show": [{ "type": "box", "kind": "rule", "title": "In one line", "text": "1 reaction · 2 containers · a heat clue from each · want: a **volume**" }]
+        }
+      ]
+    },
+    {
+      "role": "idea", "title": "What is going on", "layout": "split",
+      "beats": [
+        {
+          "say": "On the left, the bomb: a sealed steel container in water. Its walls can’t move, so the reaction can’t push anything, and all its energy comes out as heat that warms the water.",
+          "show": [{ "type": "figure", "side": "right", "items": [
+            { "type": "calorimeter", "id": "bomb", "rise": { "label": "+18 °C", "color": "blue" }, "title": "Bomb", "subtitle": "rigid: no pushing" },
+            { "type": "piston", "id": "cyl", "pressure": { "label": "air: 1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "note": "heat out", "color": "orange" },
+              "expansion": { "label": "ΔV = ?", "color": "purple" }, "title": "Cylinder", "subtitle": "lid slides up" }
+          ] }],
+          "cues": [{ "do": "reveal", "target": "bomb.rise", "at": "warms the water" }]
+        },
+        {
+          "say": "On the right, a cylinder with a sliding lid, a piston. Here the gas must push the piston and the air above it out of the way, and that pushing costs energy. So less comes out as heat.",
+          "cues": [
+            { "do": "reveal", "target": "cyl.cylinder", "at": "On the right" },
+            { "do": "reveal", "target": "cyl.title", "at": "On the right" },
+            { "do": "reveal", "target": "cyl.subtitle", "at": "a piston" },
+            { "do": "reveal", "target": "cyl.pressure", "at": "the air above it" },
+            { "do": "reveal", "target": "cyl.expansion", "at": "out of the way" },
+            { "do": "reveal", "target": "cyl.heat", "at": "less comes out as heat" }
+          ]
+        },
+        {
+          "say": "That’s the key idea. Bomb heat is everything. Cylinder heat is everything minus the pushing. So: the bomb gives the total, the difference gives the pushing work, and the work gives the volume.",
+          "show": [
+            { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb heat = everything. Cylinder heat = everything − pushing.**" },
+            { "type": "text", "text": "**Plan:** ① bomb → {blue|total} ② difference → {green|work} ③ work → {purple|volume}" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "step", "title": "Step 1 of 3 · The total energy, from the bomb", "layout": "split",
+      "beats": [
+        {
+          "say": "The bomb’s heat capacity, C, is the energy needed to warm the whole calorimeter by one degree: think of it as the price of one degree. Here each degree costs 4.12 kilojoules.",
+          "show": [{ "type": "text", "text": "{blue|$C$ = **heat capacity**} = energy per degree: {blue|$4.12$ kJ K$^{-1}$}" }]
+        },
+        {
+          "say": "The rise is 18 degrees Celsius, which is also 18 kelvin, because the two scales have the same step size and only start at different zeros.",
+          "show": [
+            { "type": "math", "tex": "\\Delta T = 18\\ ^\\circ\\text{C} = \\blue{18\\ \\text{K}}" },
+            { "type": "scales", "id": "temp", "side": "right", "scales": [{ "unit": "°C", "start": 0 }, { "unit": "K", "start": 273 }], "steps": 20, "label_every": 10,
+              "span": { "from": 0, "to": 18, "label": "18 steps", "color": "blue" }, "caption": "same step size, different zero" }
+          ],
+          "cues": [{ "do": "reveal", "target": "temp.span", "at": "same step size" }]
+        },
+        {
+          "say": "So the heat is 4.12 times 18: 74.16 kilojoules. The water gained it, so the reaction lost it. Counted from the reaction’s side, energy out is negative: [[ΔU|delta U]], the reaction’s total energy change, is minus 74.16 kilojoules.",
+          "show": [
+            { "type": "math", "tex": "q = 4.12\\ \\tfrac{\\text{kJ}}{\\cancel{\\text{K}}} \\times 18\\ \\cancel{\\text{K}} = 74.16\\ \\text{kJ}" },
+            { "type": "box", "id": "r1", "kind": "idea", "title": "Result 1", "text": "{blue|$\\Delta U = -74.16$ kJ} (energy out → minus)" }
+          ],
+          "cues": [{ "do": "highlight", "target": "r1", "at": "minus 74.16", "hold": 4 }]
+        }
+      ]
+    },
+    {
+      "role": "step", "title": "Step 2 of 3 · The pushing work",
+      "beats": [
+        {
+          "say": "The cylinder gives out only 72.16 kilojoules of heat. Heat at constant pressure has its own name: the enthalpy change, [[ΔH|delta H]], here minus 72.16 kilojoules.",
+          "show": [
+            { "type": "bars", "id": "bars", "rows": [
+              { "label": "Bomb", "segments": [{ "value": 74.16, "label": "heat 74.16 kJ", "color": "orange" }] },
+              { "label": "Cylinder", "segments": [{ "value": 72.16, "label": "heat 72.16 kJ", "color": "orange" }, { "id": "work", "value": 2, "label": "work 2.00 kJ", "color": "green" }] }
+            ], "total": { "label": "total energy lost: 74.16 kJ", "color": "blue" }, "guide": true },
+            { "type": "text", "text": "{orange|$\\Delta H$ = **enthalpy change** = heat at constant pressure = $-72.16$ kJ}" }
+          ],
+          "cues": [{ "do": "reveal", "target": "bars.total", "at": "only 72.16" }]
+        },
+        {
+          "say": "Same reaction, same total, so the missing 2.00 kilojoules went into pushing. With signs: minus 72.16 equals minus 74.16 plus 2.00. In symbols, [[ΔH|delta H]] equals [[ΔU|delta U]] plus the work, which textbooks write as P [[ΔV|delta V]]: pressure times the change in volume.",
+          "show": [
+            { "type": "math", "tex": "\\orange{-72.16} = \\blue{-74.16} + \\green{2.00}" },
+            { "type": "math", "id": "key", "tex": "\\orange{\\Delta H} = \\blue{\\Delta U} + \\green{P\\Delta V} \\qquad \\green{P\\Delta V = +2.00\\ \\text{kJ}}" }
+          ],
+          "cues": [
+            { "do": "reveal", "target": "bars.work", "at": "missing" },
+            { "do": "reveal", "target": "bars.guide", "at": "Same reaction" },
+            { "do": "highlight", "target": "key", "at": "In symbols", "hold": 4 }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "step", "title": "Step 3 of 3 · From work to litres",
+      "beats": [
+        {
+          "say": "So [[ΔV|delta V]] is the work divided by the pressure. Use joules and pascals together: 2000 joules, and one atmosphere is 101 thousand 325 pascals, a pascal being one newton on each square metre.",
+          "show": [{ "type": "math", "tex": "\\purple{\\Delta V} = \\frac{\\green{P\\Delta V}}{\\grey{P}} = \\frac{2000\\ \\text{J}}{101\\,325\\ \\text{Pa}}" }]
+        },
+        {
+          "say": "Estimate first: pushing back one litre of air costs about 100 joules, so 2000 joules is about 20 litres. Exactly, it is 0.01974 cubic metres, and a cubic metre holds 1000 litres: 19.74 litres.",
+          "show": [
+            { "type": "box", "kind": "rule", "title": "Estimate", "text": "1 L of air at 1 atm ≈ **100 J** → 2000 J ≈ **20 L**" },
+            { "type": "box", "id": "res", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = 0.01974$ m³ $\\times 1000 = 19.74$ L} ✓ close to 20" }
+          ],
+          "cues": [{ "do": "highlight", "target": "res", "at": "19.74", "hold": "forever" }]
+        }
+      ]
+    },
+    {
+      "role": "answer", "title": "Answer and check", "layout": "split",
+      "beats": [
+        {
+          "say": "19.74 litres: option E. The work is positive, so the volume grew, as “expansion” says, and 20 litres is about one water-cooler bottle of gas.",
+          "show": [
+            { "type": "options", "id": "c", "cols": 1, "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "type": "list", "side": "right", "items": ["^^✓^^ work $> 0$ → volume grew", "^^✓^^ ≈ 20 L ≈ a water-cooler bottle"] }
+          ],
+          "cues": [{ "do": "answer", "target": "c.E", "at": "option E" }]
+        },
+        {
+          "say": "The trap: subtract the wrong way round and you get minus 2 kilojoules, a shrinking volume. The word “expansion” catches it.",
+          "show": [{ "type": "box", "side": "right", "kind": "warn", "title": "Trap", "text": "$\\Delta U - \\Delta H = -2.00$ kJ → shrinking ≠ “expansion”" }]
+        }
+      ]
+    },
+    {
+      "role": "spot", "title": "Takeaway",
+      "beats": [
+        {
+          "say": "Spot it next time: the same reaction in a rigid bomb and at constant pressure, and they ask for work or volume. The recipe: the bomb’s heat gives [[ΔU|delta U]], the constant pressure heat is [[ΔH|delta H]], their difference is the work, and work over pressure is the volume.",
+          "show": [
+            { "type": "box", "kind": "rule", "title": "Spot it", "text": "same reaction · **bomb** (constant V) and **1 atm** (constant P) · asks for work or ΔV" },
+            { "type": "text", "text": "① {blue|$C\\,\\Delta T$ → $\\Delta U$} ② {orange|heat at 1 atm → $\\Delta H$} ③ {green|$\\Delta H - \\Delta U = P\\Delta V$} ④ {purple|÷ Pa, × 1000 → L}" }
+          ]
+        },
+        {
+          "say": "Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+          "show": [{ "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb heat = {blue|everything}. Cylinder heat = everything − {green|pushing}.**" }]
+        }
+      ]
+    }
+  ]
+}

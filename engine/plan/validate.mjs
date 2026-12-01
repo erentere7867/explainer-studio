@@ -2,8 +2,9 @@
 // how to fix it. Errors block the build; warnings are reported (and sent back to the model) but do not block.
 import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
-import { COMPONENTS, parseExpr, partNames } from './components.mjs';
-import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, STYLES, blockFieldSchema, planSchema } from './schema.mjs';
+import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
+import { checkNumbers } from './numbers.mjs';
+import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const checkPlan = ajv.compile(planSchema);
@@ -68,7 +69,7 @@ export function validatePlan(plan) {
     for (const e of ajvMessages(checkPlan.errors, '')) err(e.path, e.message);
     return { ok: false, errors, warnings, stats: null };
   }
-  const style = STYLES[plan.style];
+  const style = effectiveStyle(plan.style, plan.options);
   const declared = new Set([...Object.keys(plan.colors), ...EMPHASIS_COLORS]);
   const checkColor = (path, c) => {
     if (!declared.has(c)) err(path, `uses colour "${c}", which the colour key does not define`,
@@ -93,7 +94,10 @@ export function validatePlan(plan) {
     rank = Math.max(rank, r[0]); last = b.role;
   });
   for (const [role, n] of Object.entries(style.required)) {
-    if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${ROLES[role]}`);
+    if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
+  }
+  for (const [role, n] of Object.entries(style.max || {})) {
+    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, 'merge steps: each board can carry two short calculations');
   }
   if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
 
@@ -134,8 +138,21 @@ export function validatePlan(plan) {
             try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
             if (type === 'graph') for (const c of fields.curves || []) {
               if (!c.expr && !c.data) err(p, `curve "${c.id}" needs expr or data`);
-              if (c.expr) { try { parseExpr(c.expr); } catch (e) { err(p, e.message); } }
+              if (c.expr) {
+                try { parseExpr(c.expr); } catch (e) { err(p, e.message); }
+                const other = exprNames(c.expr).filter((n) => n !== 'x');
+                if (other.length) err(p, `curve "${c.id}" uses ${other.join(', ')}; a curve is a function of x only`, 'write the numbers into the expression');
+              }
             }
+            if (type === 'number_line') {
+              const ticks = (fields.max - fields.min) / fields.step;
+              if (!(fields.max > fields.min)) err(p, 'max must be greater than min');
+              else if (ticks > 40) err(p, `${Math.round(ticks)} ticks are too many to read`, `use a step of at least ${+((fields.max - fields.min) / 40).toPrecision(2)} (or narrow min–max)`);
+              const outside = [...(fields.points || []).map((x) => x.value), ...(fields.intervals || []).flatMap((x) => [x.from, x.to]), ...(fields.hops || []).flatMap((x) => [x.from, x.to])]
+                .filter((v) => v < fields.min || v > fields.max);
+              if (outside.length) err(p, `values outside min–max: ${outside.join(', ')}`, 'widen min–max so every marked value is on the line');
+            }
+            if (type === 'graph' && (!(fields.x[1] > fields.x[0]) || !(fields.y[1] > fields.y[0]))) err(p, 'x and y ranges must be [low, high]');
             if (type === 'energy_flow' && new Set(fields.flows.map((f) => f.side)).size < fields.flows.length) err(p, 'two flows on the same side', 'one flow per side (left, right)');
             if (id) addId(p, id, { kind: 'component', type, parts });
             for (const c of componentColors(fields)) checkColor(p, c);
@@ -151,7 +168,10 @@ export function validatePlan(plan) {
             if (type === 'math') {
               try { tex(fields.tex, true); } catch (e) { err(p, `TeX error: ${e.message.split('\n')[0]}`, 'fix the equation; \\ce{} for chemistry, \\blue{} etc. for colours'); }
               for (const m of fields.tex.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(p, m[1]);
-              if (fields.tex.replace(/\\[a-zA-Z]+|[{}\s]/g, '').length > 70) warn(p, 'long equation; it may be shrunk or overflow', 'split it across two math blocks');
+              // Visible characters: about 70 fit across a wide board, about 44 in one column of a split board.
+              const visible = fields.tex.replace(/\\[a-zA-Z]+|[{}\s^_]/g, '').length;
+              const split = board.layout === 'split' || board.layout === 'half' || board.beats.some((k) => (k.show || []).some((x) => x.side === 'right'));
+              if (visible > (split ? 44 : 70)) warn(p, `long equation (${visible} characters) for a ${split ? 'split-board column' : 'wide board'}; it will be shrunk or overflow`, 'split it across two math blocks');
             }
           }
           if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) {
@@ -179,7 +199,8 @@ export function validatePlan(plan) {
         if (t.kind === 'broken') return;
         if (['answer', 'pick', 'strike'].includes(cue.do)) {
           if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
-          if (cue.do === 'answer') answerCue = { board: board.role, letter: part };
+          // Only the answer board decides the question's answer; a twin problem has options of its own.
+          if (cue.do === 'answer' && board.role === 'answer') answerCue = { board: board.role, letter: part };
         } else if (cue.do === 'reveal') {
           if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
           if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`); return; }
@@ -196,6 +217,8 @@ export function validatePlan(plan) {
       if (sym) err(kpath, `narration contains "${sym[0]}" outside [[shown|spoken]]; the voice reads text literally`, `write it as [[shown|how it is said]], e.g. [[ΔH|delta H]], or spell it out ("18 degrees Celsius")`);
       const mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
       if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
+      const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
+      if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
       if (/^\s*(say|read|speak)\b[^:]{0,40}:/i.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
       if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
       const n = countWords(spokenText(beat.say));
@@ -211,7 +234,7 @@ export function validatePlan(plan) {
     if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
     const secs = boardWords / WORDS_PER_SECOND + boardPause;
     if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
-    if (board.role === 'your_turn' && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
+    if (board.role === 'your_turn' && style.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
     if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
     totalWords += boardWords; pauseSecs += boardPause;
   });
@@ -220,18 +243,45 @@ export function validatePlan(plan) {
     err('boards', `${pauses} pauses; the ${style.name} style uses ${style.pauses[0]}–${style.pauses[1]}`,
       pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate, the twin problem or the recap questions' : 'remove some pauses');
   }
-  const needKey = ['explain', 'teach', 'deep', 'socratic'].includes(plan.style) ? 2 : 1;
-  if (keyCount < needKey) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${needKey}`, 'say it exactly at the big idea and again in the recap (and ideally at the answer)');
-  else if (needKey > 1 && keyCount < 3) warn('key_sentence', `the key sentence is said ${keyCount} times`, 'three times (big idea, answer, recap) helps it stick');
+  const needKey = style.keyRepeats;
+  if (keyCount < needKey) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${needKey}`,
+    needKey > 1 ? 'say it exactly at the big idea and again at the end (the recap or the takeaway)' : 'say it exactly once, at the big idea or the takeaway');
+  else if (plan.style === 'teach' && keyCount < 3) warn('key_sentence', `the key sentence is said ${keyCount} times`, 'three times (big idea, answer, recap) helps it stick');
   if (plan.answer.option) {
     if (!answerCue) err('answer', `the answer is option ${plan.answer.option} but no "answer" cue picks it`, 'on the answer board, add { "do": "answer", "target": "<options id>.' + plan.answer.option + '" }');
     else if (answerCue.letter !== plan.answer.option) err('answer', `the answer cue picks ${answerCue.letter} but answer.option is ${plan.answer.option}`);
   }
+  // The answer options are on the board; reading them aloud only makes the student wait.
+  const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((b) => b.beats.flatMap((k) => (k.show || []).filter((x) => x.type === 'options').map((x) => x.items)))[0] || [];
+  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  plan.boards.forEach((b, bi) => {
+    if (b.role !== 'question') return;
+    const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
+    // An option counts as read when its number (or, for a text option, its words) is spoken.
+    const key = (o) => (String(o).match(/\d+(?:\.\d+)?/) || [loose(o)])[0];
+    const read = options.filter((o) => key(o) && said.includes(key(o))).length;
+    if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
+      err(`boards[${bi}]`, `the narration reads the answer options aloud (${read} of ${options.length})`, 'read the question itself; the options are on the board and are not read out');
+    }
+  });
+  // Every number must trace back to the question or to the solver's computation.
+  let numbers = null;
+  if (plan.facts) {
+    numbers = checkNumbers(plan);
+    for (const e of numbers.errors.slice(0, 20)) err(e.path, e.message, e.fix);
+    if (numbers.errors.length > 20) err('boards', `${numbers.errors.length - 20} more numbers are not computed values`);
+  } else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
   const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60;
-  if (minutes < style.minutes[0] * 0.85 || minutes > style.minutes[1] * 1.15) {
-    warn('boards', `about ${minutes.toFixed(1)} min; the ${style.name} style aims for ${style.minutes[0]}–${style.minutes[1]} min`);
+  // Length: the spoken-word budget. Short types must stay short (an error the model has to fix by cutting); the
+  // teach type only gets a warning, since a hard question may honestly need more.
+  const [lo, hi] = style.words;
+  if (totalWords > hi * 1.1) {
+    (plan.style === 'teach' ? warn : err)('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style allows about ${lo}–${hi}`,
+      'cut words, not steps: say each thing once, let the board carry what it shows, drop filler and repeated summaries; keep the full question reading');
+  } else if (totalWords < lo * 0.8) {
+    warn('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style expects about ${lo}–${hi}`, 'explain the steps more fully');
   }
-  return { ok: errors.length === 0, errors, warnings, held, stats: { boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount } };
+  return { ok: errors.length === 0, errors, warnings, held, stats: { style: plan.style, boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: numbers?.checked ?? 0 } };
 }
 
 /** The report a model gets back when its plan is refused. */

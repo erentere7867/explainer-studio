@@ -1,10 +1,12 @@
 // Lesson part -> out/<lesson>/<part>/{index.html, audio.wav, subs.srt}. Narration is generated first, and the board
 // follows it: Whisper's word timestamps decide when each line is written.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { RATE, synthAll } from './tts.mjs';
+import { PYTHON } from './python-path.mjs';
 
 const ENGINE = new URL('.', import.meta.url).pathname;
 const SCENE_IN = 0.7; // board change before the first beat of a scene
@@ -56,7 +58,7 @@ const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
 function heard(pcmFile) {
   const cache = `${pcmFile}.words.json`;
   if (!existsSync(cache)) {
-    const out = execFileSync('python3', ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
+    const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
     writeFileSync(cache, out);
   }
   return JSON.parse(readFileSync(cache, 'utf8'));
@@ -98,6 +100,83 @@ function timeTokens(tokens, heardWords, total) {
   return { s, e, matched: matched / Math.max(1, n) };
 }
 
+// Pace. The voice speaks at a normal rate (about 160 words a minute) but stops after almost every phrase: a fifth of
+// a lesson was silence between words. Each gap is cut to a cap set by the punctuation before it, removing only audio
+// that is actually quiet (so a word is never clipped, even where Whisper's times are a little off). An optional
+// tempo then speeds the voice with its pitch kept. Word times move with the audio, so no new alignment is needed.
+export const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
+const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
+
+/** Time t (seconds) in the original audio -> time after the sample ranges `cuts` ([from, to), sorted) are removed.
+ * Every removed range is measured in the original's coordinates (an earlier version subtracted as it went and then
+ * compared shifted times with unshifted ranges, so the boards drifted later than the voice through a lesson). */
+export function mapTime(cuts, t) {
+  const x = t * RATE;
+  let removed = 0;
+  for (const [a, b] of cuts) {
+    if (a >= x) break;
+    removed += Math.min(x, b) - a;
+  }
+  return (x - removed) / RATE;
+}
+
+function applyPace(pcmFile, pcm, words, pace) {
+  const key = createHash('sha1').update(JSON.stringify({ v: 3, ...pace })).digest('hex').slice(0, 10);
+  const file = `${pcmFile}.pace-${key}`;
+  if (existsSync(`${file}.pcm`) && existsSync(`${file}.json`)) {
+    return { pcm: readFileSync(`${file}.pcm`), words: JSON.parse(readFileSync(`${file}.json`, 'utf8')) };
+  }
+  const F = Math.round(RATE * 0.01); // 10 ms frames
+  const loud = (f) => { let q = 0; for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; } return Math.sqrt(q / F) >= QUIET; };
+  const cuts = []; // [from, to) in samples
+  for (let i = 0; i + 1 < words.length; i++) {
+    const a = words[i][2], b = words[i + 1][1], w = words[i][0].trim();
+    const cap = /[.?!]["”’)]?$/.test(w) ? pace.sentence : /[,;:]$/.test(w) ? pace.comma : pace.other;
+    if (b - a <= cap) continue;
+    for (let f = Math.round((a + cap / 2) * RATE); f + F <= Math.round((b - cap / 2) * RATE) && (f + F) * 2 <= pcm.length; f += F) {
+      // Only audio that is quiet for 60 ms on either side: a word's soft start or end is never cut.
+      let near = false;
+      for (let k = -6; k <= 6 && !near; k++) { const g = f + k * F; near = g >= 0 && (g + F) * 2 <= pcm.length && loud(g); }
+      if (near) continue;
+      if (cuts.length && cuts.at(-1)[1] === f) cuts.at(-1)[1] = f + F; else cuts.push([f, f + F]);
+    }
+  }
+  const kept = [];
+  let at = 0;
+  for (const [a, b] of cuts) { kept.push(pcm.subarray(at * 2, a * 2)); at = b; }
+  kept.push(pcm.subarray(at * 2));
+  let out = Buffer.concat(kept);
+  let moved = words.map(([w, s, e, ...r]) => [w, mapTime(cuts, s), mapTime(cuts, e), ...r]);
+  if (pace.tempo && pace.tempo !== 1) {
+    writeFileSync(`${file}.in.pcm`, out);
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
+      '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', `${file}.pcm`]);
+    out = readFileSync(`${file}.pcm`);
+    rmSync(`${file}.in.pcm`, { force: true });
+    moved = moved.map(([w, s, e, ...r]) => [w, s / pace.tempo, e / pace.tempo, ...r]);
+  }
+  writeFileSync(`${file}.pcm`, out);
+  writeFileSync(`${file}.json`, JSON.stringify(moved));
+  return { pcm: out, words: moved };
+}
+
+const SILENT = 32768 * 10 ** (-50 / 20); // -50 dBFS: silence for choosing a cut, stricter than QUIET
+
+/** Middle of the longest silent stretch between times a and b (seconds); before b's likely real start otherwise. */
+function quietCut(pcm, a, b) {
+  const F = Math.round(RATE * 0.01), n = pcm.length / 2;
+  let best = null, run = null;
+  for (let f = Math.round(a * RATE); f + F <= Math.min(Math.round(b * RATE), n); f += F) {
+    let q = 0;
+    for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; }
+    if (Math.sqrt(q / F) < SILENT) {
+      run = run ? [run[0], f + F] : [f, f + F];
+      if (!best || run[1] - run[0] > best[1] - best[0]) best = run;
+    } else run = null;
+  }
+  return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
+}
+
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
   const { scenes } = part;
   const beats = scenes.flatMap((s) => s.beats);
@@ -105,10 +184,16 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   // per part instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
   const script = beats.map((b) => spoken(b.say));
   const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
-  const pcm = readFileSync(pcmFile);
+  let pcm = readFileSync(pcmFile), heardWords = heard(pcmFile);
+  const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
+  if (pace) {
+    const before = pcm.length / 2 / RATE;
+    ({ pcm, words: heardWords } = applyPace(pcmFile, pcm, heardWords, pace));
+    log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
+  }
   const total = pcm.length / 2 / RATE;
   const tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
-  const timed = timeTokens(tokens.flat(), heard(pcmFile), total);
+  const timed = timeTokens(tokens.flat(), heardWords, total);
   if (timed.matched < 0.8) log(`warning: only ${(timed.matched * 100).toFixed(0)}% of the script was heard in the narration`);
   let k = 0;
   for (const [bi, beat] of beats.entries()) {
@@ -122,7 +207,10 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   }
   // The narration is cut in the natural gap after each beat. Silence is inserted there for a board change between
   // scenes and for "pause and try" holds, and everything later shifts by the inserted time (offset).
-  const cut = beats.map((b, i) => (i + 1 < beats.length ? (b.e + beats[i + 1].s) / 2 : total));
+  // Beats are cut in the quietest stretch of the gap between them, found in the audio itself: Whisper often marks a
+  // word's start late (it gave "Picture" zero length, 0.2 s after its "P"), and a cut at the midpoint of its times
+  // sent the start of that word to the end of the previous board.
+  const cut = beats.map((b, i) => (i + 1 < beats.length ? quietCut(pcm, b.e, beats[i + 1].s) : total));
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
   const sceneHtml = [];
   const audio = [];
@@ -175,7 +263,7 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
         c += p.length + 1;
         tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when(c / len)).toFixed(3), text: p });
       }
-      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0);
+      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
       if (hold) {
         tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) });
         offset += hold;
@@ -198,6 +286,10 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   const out = Buffer.alloc(Math.ceil(t * RATE) * 2);
   for (const a of audio) pcm.copy(out, Math.round(a.at * RATE) * 2, Math.round(a.from * RATE) * 2, Math.round(a.to * RATE) * 2);
   writeFileSync(join(outDir, 'audio.wav'), Buffer.concat([wavHeader(out.length), out]));
+  // The web player streams compressed audio (a 10-minute WAV is about 29 MB; this is about 5); the renderer muxes the WAV.
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', join(outDir, 'audio.wav'), '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
+    '-movflags', '+faststart', join(outDir, 'audio.m4a')]);
+  tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
   return tl;
@@ -229,8 +321,8 @@ function page(lesson, part, scenes, tl) {
 <header><div class="hd-l">${words(lesson.short)}</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
 <div class="progress"><i id="bar"></i></div></header>
 <main>${scenes}</main>
-<div id="pause"><b>❚❚</b> Pause and try<i></i></div>
-<div id="sub"><span></span></div>
+<div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
+<div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
 <script>window.TL = ${JSON.stringify(tl)};</script>
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;

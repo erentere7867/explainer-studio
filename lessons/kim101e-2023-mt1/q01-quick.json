@@ -1,0 +1,291 @@
+{
+ "version": 1,
+ "style": "quick",
+ "label": "Question 1",
+ "topic": "Isotopes and average atomic mass",
+ "colors": {
+  "blue": "average mass of natural rubidium",
+  "orange": "Rb-85: mass and parts",
+  "green": "Rb-87: the unknown mass",
+  "purple": "total parts"
+ },
+ "key_sentence": "The average mass is a weighted average: heavier weight, bigger pull.",
+ "answer": {
+  "option": "D",
+  "text": "86.9084 amu"
+ },
+ "boards": [
+  {
+   "role": "question",
+   "title": "Question 1",
+   "beats": [
+    {
+     "say": "Question one. Natural rubidium has an average mass of 85.4678 atomic mass units and is composed of isotopes [[Rb-85|rubidium 85]], with a mass of 84.9117 atomic mass units, and [[Rb-87|rubidium 87]].",
+     "show": [
+      {
+       "type": "text",
+       "text": "Natural rubidium has an average mass of {blue#q1|$85.4678$ amu} and is composed of isotopes {orange#q2|**Rb-85** (mass = $84.9117$ amu)} and **Rb-87**. The ratio of the percent abundances of two isotopes in natural rubidium (Rb-85/Rb-87) is {purple#q3|$2.591$}. Calculate the {green#q4|**mass of Rb-87**}."
+      },
+      {
+       "type": "options",
+       "id": "o",
+       "items": [
+        "86.6523 amu",
+        "86.7121 amu",
+        "86.8281 amu",
+        "86.9084 amu",
+        "86.9567 amu"
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q1",
+       "at": "85.4678"
+      },
+      {
+       "do": "highlight",
+       "target": "q2",
+       "at": "84.9117"
+      }
+     ]
+    },
+    {
+     "say": "The ratio of the percent abundances of the two isotopes, [[Rb-85|rubidium 85]] over [[Rb-87|rubidium 87]], is 2.591. Calculate the mass of [[Rb-87|rubidium 87]].",
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q3",
+       "at": "2.591"
+      },
+      {
+       "do": "highlight",
+       "target": "q4",
+       "at": "mass of Rb-87"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "idea",
+   "title": "Key idea",
+   "beats": [
+    {
+     "say": "The key idea: The average mass is a weighted average: heavier weight, bigger pull. The ratio gives the weights. The plan: count the parts, build the total, take away [[Rb-85|rubidium 85]].",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Key idea",
+       "text": "**Average mass = weighted average: {orange|more of an isotope} pulls the average toward its mass.**"
+      },
+      {
+       "type": "text",
+       "text": "**Plan:** {purple|parts} → {blue|total mass} → minus {orange|Rb-85} → {green|Rb-87}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 1 of 2 · Parts and total mass",
+   "beats": [
+    {
+     "say": "Take [[Rb-87|rubidium 87]] as 1 part. Then [[Rb-85|rubidium 85]] is 2.591 parts, so there are 3.591 parts in all.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\purple{\\text{parts} = 2.591 + 1 = 3.591}"
+      }
+     ]
+    },
+    {
+     "say": "The average mass is what each part weighs on average. So 3.591 parts at 85.4678 atomic mass units weigh 306.9149 in total.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{85.4678} \\times \\purple{3.591} = \\blue{306.9149\\ \\text{amu}}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 2 of 2 · Subtract Rb-85",
+   "beats": [
+    {
+     "say": "[[Rb-85|rubidium 85]] supplies 2.591 parts of 84.9117 atomic mass units each. That is 220.0062 atomic mass units.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{2.591 \\times 84.9117 = 220.0062\\ \\text{amu}}"
+      }
+     ]
+    },
+    {
+     "say": "Whatever is left belongs to the one part of [[Rb-87|rubidium 87]]. So its mass is 306.9149 minus 220.0062, which is 86.9087 atomic mass units.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{m_{87}} = \\blue{306.9149} - \\orange{220.0062}"
+      },
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Result",
+       "text": "{green|$m_{87} = 86.9087$ amu}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "answer",
+   "title": "Answer",
+   "beats": [
+    {
+     "say": "The closest is option D, 86.9084. It makes sense: [[Rb-87|rubidium 87]] is the minor isotope, so it must be heavier than the average, and a mass near 87 fits its name.",
+     "show": [
+      {
+       "type": "options",
+       "id": "c",
+       "items": [
+        "86.6523 amu",
+        "86.7121 amu",
+        "86.8281 amu",
+        "86.9084 amu",
+        "86.9567 amu"
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "answer",
+       "target": "c.D",
+       "at": "option D"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "spot",
+   "title": "Takeaway",
+   "beats": [
+    {
+     "say": "Next time you get an average mass and an abundance ratio, count the parts, build the total, and subtract the known share to find the missing mass.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Spot it",
+       "text": "average + one mass + abundance ratio → {purple|parts}, {blue|average × parts}, minus the known share → {green|missing mass}"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "options": {
+  "practice": true,
+  "recap": true,
+  "pauses": true
+ },
+ "source": {
+  "text": "Natural rubidium has an average mass of 85.4678 amu and is composed of isotopes Rb-85 (mass = 84.9117 amu) and Rb-87. The ratio of the percent abundances of two isotopes in natural rubidium (Rb-85/Rb-87) is 2.591. Calculate the mass of Rb-87.",
+  "options": [
+   "86.6523 amu",
+   "86.7121 amu",
+   "86.8281 amu",
+   "86.9084 amu",
+   "86.9567 amu"
+  ],
+  "constants": "c = 2.998×10^8 m s^-1; g = 9.8 m s^-2; h = 6.626×10^-34 J s; R_H = 2.179×10^-18 J; N_A = 6.02×10^23; 1 cal = 4.184 J; 1 m = 10^9 nm = 10^10 Å = 10^12 pm; 1 atm = 760 mmHg = 760 torr = 101325 Pa = 101.325 kPa = 1.01325 bar; R = 0.08206 L atm mol^-1 K^-1 = 0.08314 L bar mol^-1 K^-1 = 8.314 J mol^-1 K^-1 = 8.314 L kPa mol^-1 K^-1; water: c = 4.184 J g^-1 K^-1, Kf = 1.86 K kg mol^-1, Kb = 0.512 K kg mol^-1; 1 N = 1 kg m s^-2; 1 J = 1 N m = 1 kg m^2 s^-2; 1 W = 1 J s^-1. Atomic masses from the periodic table on the paper (H 1.008, C 12.01, N 14.01, O 16.00, F 19.00, Na 22.99, Mg 24.31, Al 26.98, S 32.06, Cl 35.45, K 39.10, Ca 40.08, Mn 54.94, Br 79.90, Rb 85.47, Ag 107.9, Ce 140.1)."
+ },
+ "facts": {
+  "avg_mass_rb": {
+   "value": 85.4678,
+   "unit": "amu",
+   "means": "average atomic mass of natural Rb"
+  },
+  "m_rb85": {
+   "value": 84.9117,
+   "unit": "amu",
+   "means": "mass of Rb-85"
+  },
+  "ratio_85_to_87": {
+   "value": 2.591,
+   "unit": "",
+   "means": "abundance ratio Rb-85/Rb-87"
+  },
+  "total_parts": {
+   "value": 3.591,
+   "unit": "",
+   "means": "parts in total when Rb-87 is 1 part"
+  },
+  "total_weighted_mass": {
+   "value": 306.9148698,
+   "unit": "amu",
+   "means": "average mass times total parts"
+  },
+  "rb85_contribution": {
+   "value": 220.00621470000002,
+   "unit": "amu",
+   "means": "Rb-85 share of the weighted sum"
+  },
+  "m_rb87": {
+   "value": 86.9086551,
+   "unit": "amu",
+   "means": "mass of Rb-87"
+  },
+  "closest_option_value": {
+   "value": 86.9084,
+   "unit": "amu",
+   "means": "value of the closest option"
+  },
+  "twin_avg_mass": {
+   "value": 69.723,
+   "unit": "amu",
+   "means": "average mass of Ga"
+  },
+  "twin_m_ga69": {
+   "value": 68.9256,
+   "unit": "amu",
+   "means": "mass of Ga-69"
+  },
+  "twin_ratio": {
+   "value": 1.5,
+   "unit": "",
+   "means": "abundance ratio Ga-69/Ga-71"
+  },
+  "twin_total_parts": {
+   "value": 2.5,
+   "unit": "",
+   "means": "total parts"
+  },
+  "twin_total_weighted_mass": {
+   "value": 174.3075,
+   "unit": "amu",
+   "means": "average times total parts"
+  },
+  "twin_ga69_contribution": {
+   "value": 103.3884,
+   "unit": "amu",
+   "means": "Ga-69 share"
+  },
+  "twin_m_ga71": {
+   "value": 70.9191,
+   "unit": "amu",
+   "means": "mass of Ga-71"
+  },
+  "twin_answer": {
+   "value": 70.9191,
+   "unit": "amu",
+   "means": "closest option value for the twin (option C)"
+  }
+ }
+}

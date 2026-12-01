@@ -1,0 +1,122 @@
+// Every number a student sees or hears must be traceable: to the question itself, to a value the solver's code
+// computed (plan.facts), or to a derived expression over those values (plan.derived). A number that is none of these
+// was typed by the model, and a typed number is how wrong answers get into lessons.
+import { COMPONENTS, evalExpr, exprNames } from './components.mjs';
+
+const ROUND_OK = (t) => { // one significant digit (20, 100, 0.5, 3000): estimates and everyday comparisons
+  const digits = t.replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
+  return digits.length <= 1;
+};
+const decimals = (t) => (t.includes('.') ? t.split('.')[1].length : 0);
+
+/** Numbers written in a piece of text, as strings (so their shown precision is known). */
+export function numbersIn(text, { spoken = false } = {}) {
+  let s = String(text);
+  s = s.replace(/\{[a-z]*#[\w-]+\|/g, '{|'); // highlight ids
+  s = s.replace(/\\ce\{(?:[^{}]|\{[^{}]*\})*\}/g, ' '); // chemical equations: subscripts and coefficients
+  s = s.replace(/\\(?:frac|tfrac|dfrac)/g, ' ');
+  s = s.replace(/(?:10|e)\s*\^\s*\{?\s*[-−+]?\d+\s*\}?/g, ' '); // powers of ten: the exponent is notation
+  s = s.replace(/[\^_]\{?[-−]?\d+\}?/g, ' '); // other superscripts and subscripts (units like m^3, K^{-1})
+  s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
+  s = s.replace(/(\d{1,3}) (\d{3})(?![\d.])/g, '$1$2');
+  if (spoken) {
+    s = s.replace(/(\d+) (?:million) (\d+) thousand (\d+)/gi, (_, a, b, c) => String(a * 1e6 + b * 1e3 + +c));
+    s = s.replace(/(\d+) thousand (\d+)/gi, (_, a, b) => String(a * 1000 + +b));
+    s = s.replace(/(\d+(?:\.\d+)?) thousand/gi, (_, a) => String(a * 1000));
+    s = s.replace(/(\d+(?:\.\d+)?) million/gi, (_, a) => String(a * 1e6));
+  }
+  s = s.replace(/([A-Za-z)\]])\d+/g, '$1 '); // digits glued to letters: formulas (CO2, C4H10), ids, 1st
+  return [...s.matchAll(/\d+(?:\.\d+)?/g)].map((m) => m[0]);
+}
+
+/** Values the plan may show: facts, derived values, and every number in the question. */
+export function knownValues(plan) {
+  const errors = [], scope = {}, values = [];
+  for (const [name, f] of Object.entries(plan.facts || {})) { scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit }); }
+  for (const [i, d] of (plan.derived || []).entries()) {
+    const unknown = exprNames(d.expr).filter((n) => !(n in scope));
+    if (unknown.length) { errors.push({ path: `derived[${i}] (${d.name})`, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }
+    try {
+      const v = evalExpr(d.expr, scope);
+      if (!Number.isFinite(v)) throw new Error('not a finite number');
+      scope[d.name] = v; values.push({ name: d.name, value: v, unit: d.unit });
+    } catch (e) { errors.push({ path: `derived[${i}] (${d.name})`, message: e.message }); }
+  }
+  const src = plan.source ? [plan.source.text, ...(plan.source.options || []), plan.source.constants || ''].join(' ') : '';
+  for (const t of numbersIn(src)) values.push({ name: 'question', value: Number(t), source: true });
+  return { values, errors };
+}
+
+/** Is the written number t one of the known values, at the precision it is written with (any power of ten)? */
+export function matchNumber(t, values) {
+  const n = Number(t);
+  if (n === 0 || (Number.isInteger(n) && n <= 12) || ROUND_OK(t)) return { ok: true };
+  const tol = 0.5 * 10 ** -decimals(t) * 1.0001;
+  let best = null;
+  for (const v of values) {
+    const a = Math.abs(v.value);
+    if (!a) continue;
+    for (let k = -12; k <= 12; k++) {
+      const w = a * 10 ** k;
+      if (Math.abs(n - w) <= tol + 1e-12 * w) return { ok: true, by: v };
+    }
+    // Nearest candidate at the same order of magnitude, for the error message.
+    const k = Math.round(Math.log10(n / a)), w = a * 10 ** k, rel = Math.abs(n - w) / n;
+    if (!best || rel < best.rel) best = { rel, v, w };
+  }
+  return { ok: false, nearest: best };
+}
+
+/** Texts of a block that are drawn on the board (labels of components included). */
+function boardStrings(b) {
+  const out = [];
+  const walk = (x, key) => {
+    if (typeof x === 'string') { if (!['type', 'id', 'side', 'at', 'color', 'kind', 'surface', 'direction', 'expr'].includes(key)) out.push(x); }
+    else if (Array.isArray(x)) x.forEach((y) => walk(y, key));
+    else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, k);
+  };
+  walk(b);
+  // Numeric component parameters that are drawn as text (number line and graph ticks are generated, not typed).
+  if (COMPONENTS[b.type] && b.type === 'bars') for (const r of b.rows || []) for (const s of r.segments || []) if (!s.label) out.push(String(s.value));
+  return out;
+}
+
+export function checkNumbers(plan) {
+  const { values, errors } = knownValues(plan);
+  let checked = 0;
+  const say = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
+  plan.boards.forEach((board, bi) => board.beats.forEach((beat, ki) => {
+    const where = [['narration', numbersIn(say(beat.say), { spoken: true })]];
+    (beat.show || []).forEach((b, si) => {
+      const blocks = b.type === 'figure' ? b.items : [b];
+      for (const x of blocks) {
+        // The options of a twin problem are wrong on purpose (distractors): they need no trace, provided the
+        // computed twin answer is one of them.
+        if (x.type === 'options' && ['your_turn', 'drill'].includes(board.role)) {
+          const nums = x.items.flatMap((s) => numbersIn(s));
+          const twin = values.filter((v) => /^twin_?answer/i.test(v.name));
+          if (twin.length && !nums.some((t) => twin.some((v) => matchNumber(t, [v]).ok && !matchNumber(t, []).ok))) {
+            errors.push({ path: `boards[${bi}].beats[${ki}] show[${si}] (options)`, message: 'none of the twin options is the computed twin answer',
+              fix: `include the twin answer (${twin.map((v) => `${v.name} = ${+v.value.toPrecision(7)}`).join(', ')}) at the precision of the options` });
+          }
+          checked += nums.length;
+          continue;
+        }
+        where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s))]);
+      }
+    });
+    for (const [what, nums] of where) {
+      for (const t of new Set(nums)) {
+        checked++;
+        const m = matchNumber(t, values);
+        if (m.ok) continue;
+        const near = m.nearest && m.nearest.rel < 0.2
+          ? `the nearest known value is ${m.nearest.v.name} = ${+m.nearest.v.value.toPrecision(7)}${m.nearest.v.unit ? ` ${m.nearest.v.unit}` : ''}; `
+          : '';
+        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`,
+          fix: `${near}write a value from facts at its precision, or add {"name", "expr"} to "derived" computing it from facts` });
+      }
+    }
+  }));
+  return { errors, checked, values: values.length };
+}
