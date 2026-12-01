@@ -102,6 +102,26 @@ if (cmd === 'generate') {
   const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
   const todo = set.questions.filter((q) => !only || only.includes(q.id));
   // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
+  // --solve-only: solve and check each answer against the key, no lesson (an accuracy run over a question set).
+  if (argv.includes('--solve-only')) {
+    const rows = [];
+    for (const q of todo) {
+      const t0 = Date.now();
+      try {
+        const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, files, solveOnly: true,
+          cacheDir: join(ROOT, 'out', name, 'solved'), outDir: join(outOf(q.id), 'solve'), log: () => {} });
+        const t = r.summary.totals;
+        rows.push([q.id, r.verified.option ?? +r.verified.value.toPrecision(5), q.key ?? '-', q.key ? 'yes' : '?', r.summary.calls.length, t.input, t.output, t.thinking, ((Date.now() - t0) / 1000).toFixed(0)]);
+      } catch (e) {
+        const m = /solver answered (\w+), key says (\w)/.exec(e.message);
+        rows.push([q.id, m ? m[1] : 'error', q.key ?? '-', 'NO', '', '', '', '', ((Date.now() - t0) / 1000).toFixed(0), m ? '' : e.message.slice(0, 80)]);
+      }
+      console.log(rows.at(-1).join('\t'));
+    }
+    const right = rows.filter((r) => r[3] === 'yes').length;
+    console.log(`\n${right}/${rows.length} answers match the key with ${values.solver}`);
+    process.exit(0);
+  }
   for (const q of todo) {
     const id = partId(q.id, explanation), outDir = outOf(id);
     try {

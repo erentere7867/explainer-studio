@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatReport, shownText, validatePlan } from '../plan/validate.mjs';
-import { complete, countTokens, parseJsonAnswer } from './provider.mjs';
+import { complete, countTokens, filesFor, parseJsonAnswer } from './provider.mjs';
 import { REPAIR, SOLVER_SYSTEM, plannerPrompt, plannerSystem, solverPrompt, wrapSolver } from './prompts.mjs';
 import { runPython } from './python.mjs';
 
@@ -92,7 +92,7 @@ export function autofix(plan) {
  * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
  * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
  */
-export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], cacheDir, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], cacheDir, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -130,7 +130,8 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     summary.solver = { cached: true, answer: run.answer, facts: Object.keys(run.facts).length };
     log(`${q.id}: reusing the solution from before (no solver call)`);
   }
-  const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }];
+  const attach = filesFor(solverLlm, files);
+  const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: attach.length > 0 }), files: attach }];
   for (let attempt = 1; attempt <= 2 && !solved; attempt++) {
     const text = await call('solver', solverLlm, SOLVER_SYSTEM, msgs);
     let problem = null;
@@ -139,7 +140,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
       for (const k of ['asked', 'big_idea', 'steps', 'twin', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
       // The solver read the original: its version of the question wins over the quick copy.
       const fixed = solved.question;
-      if (files.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
+      if (attach.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
         summary.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
         q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
         log(`${q.id}: the solver corrected the question from the original`);
@@ -174,6 +175,13 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     writeFileSync(cacheFile, JSON.stringify({ q, solved, run: { facts: run.facts, answer: run.answer }, verified, corrected: summary.corrected }));
   }
   log(`${q.id}: answer ${verified.option ?? ''}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(run.facts).length} facts`);
+
+  if (solveOnly) {
+    summary.finished = new Date().toISOString();
+    summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, output: 0, thinking: 0, ms: 0 });
+    save();
+    return { summary, verified };
+  }
 
   // 3–4. Plan, validate, repair.
   const system = plannerSystem(style, options);

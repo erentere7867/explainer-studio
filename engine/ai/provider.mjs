@@ -1,15 +1,19 @@
 // One interface for every model, so each stage (solver, planner) can use a different one:
 //   gemini:<model>        Google Generative Language API (GEMINI_API_KEY)
+//   deepseek:<model>      DeepSeek's own API (DEEPSEEK_API_KEY), e.g. deepseek:deepseek-flash (V4.1 Flash, reads images)
 //   opencode:<model>      OpenCode Zen, OpenAI-compatible (OPENCODE_API_KEY), e.g. opencode:deepseek-v4.1-flash
 //   openai:<model>@<url>  any OpenAI-compatible chat-completions endpoint (OPENAI_API_KEY)
+//   A "#low" / "#high" / "#max" suffix sets the reasoning effort where the API has one (deepseek:deepseek-flash#low).
 //   replay:<dir>          recorded responses <dir>/<stage>-<n>.txt, for tests that must not spend credits
 //   agent:<dir>           an outside agent answers: a missing answer is requested as <dir>/<stage>-<n>.prompt.md and
 //                         the run stops (error.needResponse); run again once <dir>/<stage>-<n>.txt exists. Runs are
 //                         deterministic, so earlier answers replay and the conversation continues where it stopped.
 // complete() returns { text, usage: { input, output, thinking }, ms }. Calls wait up to 20 minutes for an answer:
 // thinking models can be silent for minutes, and Node's fetch gives up on headers after 5.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { EnvHttpProxyAgent, fetch } from 'undici';
 
 process.removeAllListeners('warning'); // undici marks EnvHttpProxyAgent experimental on every start
@@ -19,9 +23,10 @@ export function parseModel(spec) {
   const i = spec.indexOf(':');
   if (i < 0) throw new Error(`model "${spec}": write provider:model, e.g. gemini:gemini-4-hydrogen`);
   const provider = spec.slice(0, i), rest = spec.slice(i + 1);
-  if (!['gemini', 'opencode', 'openai', 'replay', 'agent'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
-  const [model, url] = rest.split('@');
-  return { provider, model, url, spec };
+  if (!['gemini', 'deepseek', 'opencode', 'openai', 'replay', 'agent'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
+  const [main, effort] = rest.split('#');
+  const [model, url] = main.split('@');
+  return { provider, model, url, effort, spec };
 }
 
 async function post(url, headers, body, { retries = 3, log }) {
@@ -91,18 +96,21 @@ export async function complete(spec, req) {
     const u = data.usageMetadata || {};
     return { text, finish: cand.finishReason, usage: { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0 }, ms };
   }
-  const url = m.provider === 'opencode' ? 'https://opencode.ai/zen/v1/chat/completions' : `${m.url.replace(/\/$/, '')}/chat/completions`;
-  const key = m.provider === 'opencode' ? process.env.OPENCODE_API_KEY : process.env.OPENAI_API_KEY;
-  if (!key) throw new Error(`Set ${m.provider === 'opencode' ? 'OPENCODE_API_KEY' : 'OPENAI_API_KEY'}.`);
+  const ENDPOINT = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
+    deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'] }[m.provider];
+  const url = ENDPOINT ? ENDPOINT[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
+  const keyName = ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY', key = process.env[keyName];
+  if (!key) throw new Error(`Set ${keyName}.`);
   const content = (x) => (x.files?.length ? [...x.files.map((f) => ({ type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } })),
     { type: 'text', text: x.content }] : x.content);
-  const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }),
+  const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }), ...(m.effort && { reasoning_effort: m.effort }),
     messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map((x) => ({ role: x.role, content: content(x) }))] };
   const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
   const c = data.choices?.[0];
   if (!c?.message?.content) throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);
   const u = data.usage || {};
-  return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens, thinking: u.completion_tokens_details?.reasoning_tokens || 0 }, ms };
+  return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens,
+    thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0 }, ms };
 }
 
 /** The first JSON object in a model's answer (tolerates ```json fences and text around it). */
@@ -112,4 +120,22 @@ export function parseJsonAnswer(text) {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   if (a >= 0 && b > a) return JSON.parse(s.slice(a, b + 1));
   throw new Error('the answer is not JSON');
+}
+
+/** The attachments a model can read: Gemini takes PDFs and images; other models get images, and a PDF's pages as
+ * images (pdftoppm, up to 12 pages); what cannot be converted is left out (the copied text still goes with the call). */
+export function filesFor(spec, files = []) {
+  const m = parseModel(spec);
+  if (m.provider === 'gemini' || m.provider === 'replay' || m.provider === 'agent') return files;
+  return files.flatMap((f) => {
+    if (f.mimeType.startsWith('image/')) return [f];
+    if (f.mimeType !== 'application/pdf') return [];
+    const dir = mkdtempSync(join(tmpdir(), 'pages-'));
+    try {
+      writeFileSync(join(dir, 'in.pdf'), Buffer.from(f.data, 'base64'));
+      execFileSync('pdftoppm', ['-r', '110', '-l', '12', '-png', join(dir, 'in.pdf'), join(dir, 'page')], { stdio: 'ignore' });
+      return readdirSync(dir).filter((n) => n.endsWith('.png')).sort()
+        .map((n) => ({ mimeType: 'image/png', data: readFileSync(join(dir, n)).toString('base64'), path: `${f.path || 'upload'}#${n}` }));
+    } catch { return []; } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 }
