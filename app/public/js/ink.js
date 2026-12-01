@@ -67,7 +67,12 @@ export function strokePath(s) {
   }
   return `${d} Z`;
 }
-export const smoothPoints = (s) => getStrokePoints(strokeSamples(s), strokeOptions(s)).map(({ point, pressure }) => [...point, pressure]);
+export function smoothPoints(s) {
+  const samples = strokeSamples(s);
+  // getStrokePoints skips samples; carry their indices through its pressure field.
+  return getStrokePoints(samples.map(([x, y], i) => [x, y, i]), strokeOptions(s))
+    .map(({ point, pressure: i }) => [...point, samples[i][2], s.pts.length === 2 ? i / 4 : i]);
+}
 export const strokeOpacity = (s) => (s.tool === 'hl' ? 0.32 : 0.95);
 
 /** The strokes that touch a point (within r board units): what the eraser removes. */

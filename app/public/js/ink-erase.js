@@ -45,20 +45,27 @@ function cutter([x, y], [ex, ey], radius, widthAt) {
 }
 
 /** Return the pieces left by a swept eraser, or null if the stroke was untouched. */
-export function splitStroke(pts, from, to, radius, widthAt) {
+export function splitStroke(pts, from, to, radius, widthAt, centerline = pts) {
   const cut = cutter(from, to, radius, widthAt);
   const parts = [];
-  let piece = [pts[0]], changed = false;
-  if (pts.length === 1) return cut(pts[0], pts[0]) ? [] : null;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i], hit = cut(a, b);
-    if (!hit) { if (!piece.length) piece.push(a); piece.push(b); continue; }
-    changed = true;
-    const [lo, hi] = hit, at = (t) => a.map((v, j) => v + (b[j] - v) * t);
-    if (lo > 0) { if (!piece.length) piece.push(a); piece.push(at(lo)); }
-    if (piece.length > 1) parts.push(piece);
-    piece = hi < 1 ? [at(hi), b] : [];
+  let start = 0;
+  const last = pts.length - 1;
+  const at = (index) => {
+    const i = Math.floor(index), t = index - i, a = pts[i];
+    return t ? a.map((v, j) => v + (pts[i + 1][j] - v) * t) : a;
+  };
+  function keep(end) {
+    if (start < end) parts.push([at(start), ...pts.slice(Math.floor(start) + 1, Math.ceil(end)), at(end)]);
   }
-  if (piece.length > 1) parts.push(piece);
-  return changed ? parts : null;
+  if (centerline.length === 1) return cut(centerline[0], centerline[0]) ? [] : null;
+  for (let i = 1; i < centerline.length; i++) {
+    const a = centerline[i - 1], b = centerline[i], hit = cut(a, b);
+    if (!hit) continue;
+    const first = a[3] ?? i - 1, end = i === centerline.length - 1 ? last : b[3] ?? i;
+    keep(first + (end - first) * hit[0]);
+    start = first + (end - first) * hit[1];
+  }
+  if (!start) return null;
+  keep(last);
+  return parts;
 }

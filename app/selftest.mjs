@@ -23,6 +23,12 @@ for (const [from, to] of [[[40, 0], [40, 0]], [[40, -20], [40, 20]]]) {
   assert.ok(Math.abs(right[0][0] - 80 * 45 / 70) < 1e-9);
 }
 console.log('ok app: precise eraser clips at the radius interpolated along the stroke');
+const raw = [[0, 0, 0.5], [5, 6, 0.5], [20, 10, 0.5], [40, 10, 0.5], [60, 10, 0.5]];
+const centers = [[0, 0, 0.5, 0], [20, 0, 0.5, 2], [40, 0, 0.5, 3], [60, 10, 0.5, 4]];
+assert.deepEqual(splitStroke(raw, [30, 0], [30, 0], 5, undefined, centers), [
+  [...raw.slice(0, 3), [25, 10, 0.5]], [[35, 10, 0.5], ...raw.slice(3)],
+]);
+console.log('ok app: precise eraser keeps original samples outside a cut in smoothed geometry');
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
 const job = 'abcdef123456', qid = 'q01';
