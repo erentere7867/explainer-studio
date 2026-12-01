@@ -209,7 +209,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     down = null;
     const kind = armed ? 'loop' : tool;
     cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
-    if (kind === 'eraser') { cur.remaining = strokes(); erase(cur.pts[0]); return; }
+    if (kind === 'eraser') { cur.erased = new Set(); erase(cur.pts[0]); return; }
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
@@ -232,7 +232,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     }
     if (c.id !== e.pointerId) return;
     cur = null;
-    if (c.kind === 'eraser') { setStrokes(c.remaining); return; }
+    if (c.kind === 'eraser') { finishErase(c.erased); return; }
     if (c.kind === 'loop') {
       c.el.classList.add('fade');
       setTimeout(() => c.el.remove(), 2500);
@@ -263,9 +263,15 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   layer.addEventListener('pointercancel', cancel);
   layer.addEventListener('lostpointercapture', cancel);
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.kind === 'hl' ? 26 : 3.2, pen: c.pen, pts: c.pts });
+  const withoutErased = (erased) => strokes().filter((s) => !erased.has(s));
   function erase(p) {
-    const gone = touching(cur.remaining, p);
-    if (gone.length) { cur.remaining = cur.remaining.filter((s) => !gone.includes(s)); drawInk(cur.remaining); }
+    const { erased } = cur, size = erased.size;
+    for (const s of touching(strokes(), p)) erased.add(s);
+    if (erased.size !== size) drawInk(withoutErased(erased));
+  }
+  function finishErase(erased) {
+    const remaining = withoutErased(erased);
+    if (remaining.length !== strokes().length) setStrokes(remaining);
   }
 
   // ── marks ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -369,7 +375,17 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
   return {
     layer,
     /** The board on screen changed: show its ink; the tutor's marks belong to the board they were made on. */
-    setBoard(id) { if (id !== boardId) { if (cur?.kind === 'eraser') cur = null; boardId = id; drawInk(); marksG.replaceChildren(); liveG.replaceChildren(); } },
+    setBoard(id) {
+      if (id === boardId) return;
+      if (cur?.kind === 'eraser') {
+        finishErase(cur.erased);
+        cur = null;
+      }
+      boardId = id;
+      drawInk();
+      marksG.replaceChildren();
+      liveG.replaceChildren();
+    },
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
     /** Tool state, for the tool bar: { tool, color, writing, armed }. */
