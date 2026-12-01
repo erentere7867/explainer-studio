@@ -104,7 +104,11 @@ export function lessonView(root, jobId, part) {
     writeBtn.classList.toggle('on', on);
     writeBtn.setAttribute('aria-pressed', String(on));
   }
-  board.layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen' && !main.classList.contains('writing')) setWriting(true, false); });
+  board.layer.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'pen' || main.classList.contains('writing')) return;
+    setWriting(true, false);
+    fit();
+  }, { capture: true });
   const tutor = createTutorPanel({
     jobId, part, board,
     info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur),
