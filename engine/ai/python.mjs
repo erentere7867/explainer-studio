@@ -1,14 +1,37 @@
 // Runs the solver's Python. The model never states a number it did not compute: it writes a program, the harness
-// runs it, and the printed facts are what the lesson may use. In a hosted product this must run in a real sandbox
-// (no network, no file system, CPU and memory limits); here it is a subprocess with a timeout and an import list.
+// runs it, and the printed facts are what the lesson may use. The web app uses a Linux sandbox; standalone CLI
+// runs use a subprocess with a timeout and an import list and are only for trusted inputs.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PYTHON } from '../python-path.mjs';
 
 const ALLOWED = new Set(['math', 'cmath', 'json', 'fractions', 'decimal', 'statistics', 'itertools', 'functools',
   'collections', 're', 'sympy', 'numpy']);
+
+let sandbox;
+function sandboxArgs() {
+  if (sandbox) return sandbox;
+  const [python, ...prefixes] = JSON.parse(execFileSync(PYTHON, ['-I', '-c',
+    'import json, sys; print(json.dumps([sys.executable, sys.prefix, sys.base_prefix]))'],
+    { encoding: 'utf8', timeout: 5e3, stdio: ['ignore', 'pipe', 'pipe'] }));
+  const paths = [...new Set(['/usr/bin', '/usr/lib', '/usr/lib64', '/lib', '/lib64', '/bin', ...prefixes.filter((p) => p !== '/usr')])].filter(existsSync);
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const data = resolve(process.env.APP_DATA || join(root, 'app-data'));
+  const privatePaths = [root, join(root, '.env'), join(root, 'out'), data].map((p) => existsSync(p) ? realpathSync(p) : p);
+  for (const path of new Set(paths.map((p) => realpathSync(p)))) {
+    if (privatePaths.some((p) => p === path || p.startsWith(join(path, '/')))) {
+      throw new Error('Keep the checkout and app data outside the Python sandbox mounts.');
+    }
+  }
+  sandbox = { python, args: ['--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+    ...paths.flatMap((p) => ['--ro-bind', p, p]),
+    '--dev', '/dev', '--dir', '/tmp', '--remount-ro', '/', '--chdir', '/tmp',
+    '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--'] };
+  return sandbox;
+}
 
 /** Returns a reason the code may not run, or null. */
 export function screenPython(code) {
@@ -28,7 +51,12 @@ export function runPython(code, { timeout = 30e3 } = {}) {
   if (reason) return { ok: false, error: reason };
   const dir = mkdtempSync(join(tmpdir(), 'solve-'));
   try {
-    const stdout = execFileSync(PYTHON, ['-I', '-c', code], { cwd: dir, timeout, maxBuffer: 1 << 22,
+    const isolated = process.env.EXPLAINER_PYTHON_SANDBOX === '1';
+    const box = isolated ? sandboxArgs() : null;
+    const cmd = box ? 'bwrap' : PYTHON;
+    const args = box ? [...box.args, '/usr/bin/prlimit', '--as=1073741824', '--nproc=64', '--nofile=64', `--cpu=${Math.ceil(timeout / 1000)}`,
+      '--', box.python, '-I', '-c', code] : ['-I', '-c', code];
+    const stdout = execFileSync(cmd, args, { cwd: dir, timeout, killSignal: 'SIGKILL', maxBuffer: 1 << 22,
       env: { PATH: process.env.PATH, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     return { ok: true, stdout };
   } catch (e) {

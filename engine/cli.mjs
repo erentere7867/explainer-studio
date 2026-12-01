@@ -14,12 +14,15 @@
 //   generate write lesson plans with a model, one question at a time (engine/ai/pipeline.mjs):
 //            --llm gemini:gemini-4-hydrogen [--solver-llm ...] [--explanation teach] [--check | --render] [--dry]
 //            questions come from the file named by lesson.mjs `questions` (or --questions)
+//   live     a lesson that plays while it is written (engine/ai/live.mjs): the question board first, then the
+//            lesson streamed board by board into out/<lesson>/<part>/live.html; --check takes the board pictures
+//            at the end. One question (--only q01); settings as for generate.
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPart, srt, wavHeader } from './build.mjs';
+import { boardStarts, buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
@@ -55,7 +58,7 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate'].includes(cmd) || !lessonArg) {
+if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate', 'live'].includes(cmd) || !lessonArg) {
   console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
@@ -92,6 +95,42 @@ async function pool(items, jobs, fn) {
   }));
 }
 
+async function checkPart(b, server, dir, timeline, id) {
+  return [...await snapshotPart(b, server, dir), ...boardStarts(timeline).map((x) => `${id} ${x}`)];
+}
+
+if (cmd === 'live') {
+  const { liveLesson } = await import('./ai/live.mjs');
+  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
+  const { values } = settings, explanation = values.explanation;
+  const { MIME } = await import('./ai/extract.mjs');
+  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
+  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  const q = set.questions.find((x) => !only || only.includes(x.id));
+  if (!q) { console.error('no such question'); process.exit(2); }
+  const id = partId(q.id, explanation), outDir = outOf(id);
+  const check = argv.includes('--check') ? async (dir, timeline) => {
+    const server = await serve(), b = await browser();
+    try { const problems = await checkPart(b, server, dir, timeline, id); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
+    finally { await b.close(); server.close(); }
+  } : null;
+  try {
+    const r = await liveLesson({ q, constants: set.constants, files, style: explanation, options: settings.options, lesson: { ...lesson, short: lesson.short || lesson.title },
+      label: `Question ${Number(q.id.replace(/\D/g, ''))}`, llm: values.planner, solverLlm: values.solver, boardLlm: values.boardModel,
+      cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), outDir, check });
+    writeFileSync(join(lessonDir, `${id}.json`), JSON.stringify(r.plan, null, 1) + '\n');
+    const t = r.summary.totals;
+    console.log(`${q.id}: live lesson done: ${r.plan.boards.length} boards, ${r.summary.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens; ` +
+      `first board playable at ${r.summary.timeline['first board playable']} s, done at ${r.summary.timeline.done} s`);
+    console.log('plan accepted');
+  } catch (e) {
+    if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
+    console.error(`${id}: error: ${e.message}`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
 if (cmd === 'generate') {
   const { generate } = await import('./ai/pipeline.mjs');
   const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
@@ -102,11 +141,31 @@ if (cmd === 'generate') {
   const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
   const todo = set.questions.filter((q) => !only || only.includes(q.id));
   // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
+  // --solve-only: solve and check each answer against the key, no lesson (an accuracy run over a question set).
+  if (argv.includes('--solve-only')) {
+    const rows = [];
+    for (const q of todo) {
+      const t0 = Date.now();
+      try {
+        const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, files, solveOnly: true,
+          cacheDir: join(ROOT, 'out', name, 'solved'), outDir: join(outOf(q.id), 'solve'), log: () => {} });
+        const t = r.summary.totals;
+        rows.push([q.id, r.verified.option ?? +r.verified.value.toPrecision(5), q.key ?? '-', q.key ? 'yes' : '?', r.summary.calls.length, t.input, t.output, t.thinking, ((Date.now() - t0) / 1000).toFixed(0)]);
+      } catch (e) {
+        const m = /solver answered (\w+), key says (\w)/.exec(e.message);
+        rows.push([q.id, m ? m[1] : 'error', q.key ?? '-', 'NO', '', '', '', '', ((Date.now() - t0) / 1000).toFixed(0), m ? '' : e.message.slice(0, 80)]);
+      }
+      console.log(rows.at(-1).join('\t'));
+    }
+    const right = rows.filter((r) => r[3] === 'yes').length;
+    console.log(`\n${right}/${rows.length} answers match the key with ${values.solver}`);
+    process.exit(0);
+  }
   for (const q of todo) {
     const id = partId(q.id, explanation), outDir = outOf(id);
     try {
       const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, style: explanation,
-        options: settings.options, files, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+        options: settings.options, files, cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
       if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
       const t = r.summary.totals;
       console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +
@@ -143,6 +202,14 @@ if (cmd === 'generate') {
 } else {
   const timelines = {};
   for (const id of ids) {
+    // A streamed lesson is already built (board by board, joined at the end): its pictures and video use that page,
+    // so nothing is narrated again. --rebuild narrates it again as one piece.
+    const page = join(outOf(id), 'index.html'), live = join(outOf(id), 'live.json');
+    if (existsSync(live) && existsSync(page) && JSON.parse(readFileSync(live, 'utf8')).status === 'done' && !argv.includes('--rebuild')) {
+      timelines[id] = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'))[1]);
+      console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s (streamed lesson, reused)`);
+      continue;
+    }
     const part = await loadPart(id);
     timelines[id] = await buildPart(lesson, part, outOf(id));
     console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s`);
@@ -154,7 +221,7 @@ if (cmd === 'generate') {
     // --boards 3 or --boards 2-4: render only those boards (a preview clip, no joined lesson video).
     const range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
     await pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
-      if (cmd === 'check') problems.push(...await snapshotPart(b, server, outOf(id)));
+      if (cmd === 'check') problems.push(...await checkPart(b, server, outOf(id), timelines[id], id));
       else await renderPart(b, server, outOf(id), { boards });
     });
     await b.close();

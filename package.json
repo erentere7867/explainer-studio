@@ -8,7 +8,7 @@
     "build": "node engine/cli.mjs build",
     "preview": "node engine/cli.mjs preview",
     "render": "node engine/cli.mjs render",
-    "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs",
+    "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs && node app/selftest.mjs",
     "validate": "node engine/cli.mjs validate",
     "schema": "node engine/plan/schema.mjs",
     "app": "node app/server.mjs"
@@ -18,9 +18,11 @@
     "@fontsource/inter": "5.1.0",
     "@fontsource/jetbrains-mono": "5.1.0",
     "ajv": "^8.17.1",
+    "jsonrepair": "^3.12.0",
     "katex": "0.16.11",
+    "perfect-freehand": "^1.2.3",
+    "playwright": "1.63.0",
     "three": "0.170.0",
-    "undici": "^6.21.3",
-    "playwright": "1.63.0"
+    "undici": "^6.21.3"
   }
 }

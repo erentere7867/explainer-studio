@@ -25,7 +25,8 @@ Return one JSON object:
 }
 
 Python rules:
-- Two helpers already exist: fact(name, value, unit="", means="") records a number the lesson may show and returns it;
+- Two helpers already exist: fact(name, value, unit="", means="") records a number (or a text result, such as a
+  formula) the lesson may show and returns it;
   answer(value=None, option=None, unit="") records the final answer. Do not print anything yourself.
 - Call fact() for EVERY number the lesson will show or say: each given value, each intermediate result, each unit
   conversion, each rounded value you will display, the estimate or rule of thumb, and the final answer. Names are
@@ -52,7 +53,12 @@ ${constants || '(none)'}`;
 const PRELUDE = `_facts = {}
 _answer = {}
 def fact(name, value, unit="", means=""):
-    _facts[str(name)] = {"value": float(value), "unit": str(unit), "means": str(means)}
+    # Numbers are what the lesson's numbers are checked against; a text result (a formula, an element) is kept as text.
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = str(value)
+    _facts[str(name)] = {"value": v, "unit": str(unit), "means": str(means)}
     return value
 def answer(value=None, option=None, unit=""):
     _answer.update({"value": None if value is None else float(value), "option": option, "unit": unit})
@@ -72,7 +78,7 @@ const EXAMPLES = {
   quick: new URL('./examples/q01-quick.json', import.meta.url),
 };
 
-const PRINCIPLES = `
+export const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
 guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
 
@@ -115,7 +121,7 @@ Mistakes to avoid: background before a question exists for it; jargon defined wi
 line (each unit conversion gets its own visible step the first time); referring to wiped content; colour drift; a pause
 without an immediate reveal; a recap that is only a list; skipping the estimate; ending without transfer.`;
 
-const FORMAT = `
+export const FORMAT = `
 OUTPUT: one JSON object, the lesson plan:
 { "version": 1, "style": "<style>", "label": "Question N", "topic": "<short topic>",
   "colors": { "<colour>": "<what it stands for>", ... },
@@ -215,7 +221,7 @@ ${JSON.stringify(example, null, 1)}`;
 }
 
 export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
-  const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${+f.value.toPrecision(10)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
+  const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
   const st = effectiveStyle(style, options);
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
 
@@ -239,5 +245,67 @@ Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Return only
 
 export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every error below (and the warnings where you can) and return the
 complete corrected plan as one JSON object, not a list of changes.
+
+${report}`;
+
+// ───────────────────────────────────────── streamed lessons ─────────────────────────────────────────
+
+/**
+ * The question board, written while the question is still being solved (it needs no solution), so the lesson starts
+ * within seconds. A small, fast call: the board shows and reads the question and colours its data.
+ */
+export function questionBoardSystem(style, options = {}) {
+  const st = effectiveStyle(style, options);
+  const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
+  return `You write the first board of a narrated lesson: the question board. A voice reads the question while the
+board shows it; the rest of the lesson is written later by someone else, who keeps your colours.
+
+The question board: ${st.roleText('question')}
+
+Rules:
+- "say" is read aloud word for word by a text-to-speech voice: plain English only. Read the question itself in full,
+  in 2–4 beats, starting "Question N." Never read the answer options (they are on the board).
+- No symbols or markup in "say": write "18 degrees Celsius", "kilojoules per kelvin", "10 to the minus 3". Show one
+  thing and say another with [[shown|spoken]]: [[CaCO3|calcium carbonate]], [[ΔH|delta H]].
+- Numbers in "say" as digits exactly as in the question ("4.12 kilojoules"); never round or change a number.
+- On the board: the question as a "text" block in the board markup, with each given value and the unknown as a
+  coloured phrase {colour#id|...} in the colour it will keep for the whole lesson, highlighted by a "highlight" cue
+  when the voice says it ("at": words copied exactly from that beat's "say"). Then an "options" block (id "o") with
+  the options exactly as given (none for an open question).${st.name === 'Teach from zero' ? '\n- Last beat: a one-line summary box "[situation] · [given] · want: [quantity]" (no solving).' : ''}
+- Colours: ${QUANTITY_COLORS.join(', ')} (one per quantity); declare each in "colors" with what it stands for.
+
+${MARKUP}
+
+Return one JSON object: { "colors": { "<colour>": "<what it stands for>" }, "board": { "role": "question", "title": "Question N", "beats": [ { "say": "...", "show": [...], "cues": [...] } ] } }
+
+Example (another question):
+${JSON.stringify({ colors: example.colors, board: example.boards[0] }, null, 1)}`;
+}
+
+export function questionBoardPrompt(q) {
+  return `QUESTION ${q.id} (title it "Question ${Number(q.id.replace(/\D/g, ''))}")
+${q.text}
+${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}`;
+}
+
+/**
+ * Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the board after the
+ * question board when that is already playing (qboard), from the question board otherwise.
+ */
+export const STREAM_FORMAT = (qboard, colors) => `
+STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
+write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
+text around them). Every line is shown to the student as soon as it is complete.
+Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...},"derived":[...]}
+${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
+` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
+  {"role":"...","title":"...","layout":"...","beats":[...]}
+Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
+from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).${qboard ? `
+THE QUESTION BOARD (already written and playing; do not write it again):
+${JSON.stringify(qboard)}` : ''}`;
+
+export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
+return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).
 
 ${report}`;

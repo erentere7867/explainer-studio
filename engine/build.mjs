@@ -1,6 +1,6 @@
 // Lesson part -> out/<lesson>/<part>/{index.html, audio.wav, subs.srt}. Narration is generated first, and the board
 // follows it: Whisper's word timestamps decide when each line is written.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -177,19 +177,60 @@ function quietCut(pcm, a, b) {
   return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
 }
 
-export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
-  const { scenes } = part;
-  const beats = scenes.flatMap((s) => s.beats);
-  // The whole part is read in one request: one voice performance, natural flow between sentences, and one request
-  // per part instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
+/** Word timestamps from Whisper, from a process that keeps the model loaded (a streamed lesson aligns board by board). */
+export function aligner() {
+  let child = null, buf = '';
+  const waiting = [];
+  const start = () => {
+    child = spawn(PYTHON, ['-I', join(ENGINE, 'align.py'), '--serve'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); waiting.shift()?.(line); }
+    });
+  };
+  return {
+    async align(pcmFile) {
+      const cache = `${pcmFile}.words.json`;
+      if (existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8'));
+      if (!child) start();
+      const line = await new Promise((ok) => { waiting.push(ok); child.stdin.write(`${pcmFile}\n`); });
+      writeFileSync(cache, line);
+      return JSON.parse(line);
+    },
+    close() { child?.stdin.end(); child = null; },
+  };
+}
+
+// Narration for development and tests without credits (ttsModel "fake"): silence as long as the words would take,
+// and the word times that go with it, so everything after the voice (timing, pages, players) runs as usual.
+function fakeNarration(script) {
+  const words = [];
+  let t = 0.1;
+  for (const [i, line] of script.entries()) {
+    for (const w of line.split(/\s+/).filter(Boolean)) { const d = 0.12 + w.length * 0.055; words.push([w, +t.toFixed(3), +(t + d).toFixed(3)]); t += d + 0.06; }
+    if (i < script.length - 1) t += 0.5;
+  }
+  return { pcm: Buffer.alloc(Math.ceil((t + 0.3) * RATE) * 2), words };
+}
+
+/** The voice for some beats: one TTS request, word times, pacing. Sets each beat's word times; returns the audio. */
+async function narrate(lesson, beats, { log, align }) {
   const script = beats.map((b) => spoken(b.say));
-  const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
-  let pcm = readFileSync(pcmFile), heardWords = heard(pcmFile);
-  const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
-  if (pace) {
-    const before = pcm.length / 2 / RATE;
-    ({ pcm, words: heardWords } = applyPace(pcmFile, pcm, heardWords, pace));
-    log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
+  let pcm, heardWords;
+  if (lesson.voice?.model === 'fake') ({ pcm, words: heardWords } = fakeNarration(script));
+  else {
+    // One request for the beats together: one voice performance, natural flow between sentences, and one request
+    // instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
+    const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
+    pcm = readFileSync(pcmFile);
+    heardWords = align ? await align(pcmFile) : heard(pcmFile);
+    const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
+    if (pace) {
+      const before = pcm.length / 2 / RATE;
+      ({ pcm, words: heardWords } = applyPace(pcmFile, pcm, heardWords, pace));
+      log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
+    }
   }
   const total = pcm.length / 2 / RATE;
   const tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
@@ -205,16 +246,24 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
     beat.chars = tokens[bi].reduce((acc, t) => [...acc, acc.at(-1) + t.length + 1], [0]);
     k += n;
   }
-  // The narration is cut in the natural gap after each beat. Silence is inserted there for a board change between
-  // scenes and for "pause and try" holds, and everything later shifts by the inserted time (offset).
-  // Beats are cut in the quietest stretch of the gap between them, found in the audio itself: Whisper often marks a
-  // word's start late (it gave "Picture" zero length, 0.2 s after its "P"), and a cut at the midpoint of its times
-  // sent the start of that word to the end of the previous board.
+  // The narration is cut in the natural gap after each beat. Beats are cut in the quietest stretch of the gap between
+  // them, found in the audio itself: Whisper often marks a word's start late (it gave "Picture" zero length, 0.2 s
+  // after its "P"), and a cut at the midpoint of its times sent the start of that word to the end of the previous board.
   const cut = beats.map((b, i) => (i + 1 < beats.length ? quietCut(pcm, b.e, beats[i + 1].s) : total));
+  return { pcm, total, cut, matched: timed.matched };
+}
+
+/**
+ * The board timeline for scenes whose beats are narrated (narrate()): when every block, op, subtitle and pause
+ * happens, and each scene's HTML. Silence is inserted for a board change between scenes and for "pause and try"
+ * holds, and everything later shifts by the inserted time. `first` numbers the scenes (s<first>, ...) and `offset`
+ * is where the first beat's audio starts.
+ */
+function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
   const sceneHtml = [];
   const audio = [];
-  let offset = 0.2, sceneStart = 0, bi = 0;
+  let sceneStart = 0, bi = 0;
   for (const [si, scene] of scenes.entries()) {
     const cols = { L: [], R: [] };
     for (const beat of scene.beats) {
@@ -271,20 +320,27 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
       bi++;
     }
     const sceneEnd = cut[bi - 1] + offset + SCENE_OUT;
-    tl.scenes.push({ id: `s${si}`, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) });
+    const id = `s${first + si}`;
+    tl.scenes.push({ id, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) });
     offset += SCENE_OUT + SCENE_IN;
     sceneStart = sceneEnd;
-    sceneHtml.push(`<section class="scene layout-${scene.layout}" id="s${si}"><div class="scene-title">${words(scene.title)}</div>` +
+    sceneHtml.push(`<section class="scene layout-${scene.layout}" id="${id}"><div class="scene-title">${words(scene.title)}</div>` +
       `<div class="cols"><div class="col L">${cols.L.join('')}</div>` +
       (cols.R.length ? `<div class="col R">${cols.R.join('')}</div>` : '') + '</div></section>');
   }
-  const t = sceneStart;
-  tl.dur = +t.toFixed(3);
-  tl.heard = +timed.matched.toFixed(3);
+  tl.dur = +sceneStart.toFixed(3);
+  return { tl, sceneHtml, audio };
+}
 
-  mkdirSync(outDir, { recursive: true });
-  const out = Buffer.alloc(Math.ceil(t * RATE) * 2);
+/** The voice's pieces placed on the timeline, with silence where boards change and where the lesson waits. */
+function assemble(pcm, audio, dur) {
+  const out = Buffer.alloc(Math.ceil(dur * RATE) * 2);
   for (const a of audio) pcm.copy(out, Math.round(a.at * RATE) * 2, Math.round(a.from * RATE) * 2, Math.round(a.to * RATE) * 2);
+  return out;
+}
+
+function writeLesson(lesson, part, outDir, tl, sceneHtml, out) {
+  mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'audio.wav'), Buffer.concat([wavHeader(out.length), out]));
   // The web player streams compressed audio (a 10-minute WAV is about 29 MB; this is about 5); the renderer muxes the WAV.
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', join(outDir, 'audio.wav'), '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
@@ -292,7 +348,82 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
+}
+
+export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
+  const beats = part.scenes.flatMap((s) => s.beats);
+  // The whole part is read in one request: one voice performance, natural flow between sentences.
+  const { pcm, cut, matched } = await narrate(lesson, beats, { log });
+  const { tl, sceneHtml, audio } = layout(lesson, part.scenes, cut);
+  tl.heard = +matched.toFixed(3);
+  writeLesson(lesson, part, outDir, tl, sceneHtml, assemble(pcm, audio, tl.dur));
   return tl;
+}
+
+/**
+ * One board of a streamed lesson, built on its own as soon as it is written: its narration (one TTS request), word
+ * times, timeline (starting at 0) and HTML, in <outDir>/seg/<k>.{json,m4a,pcm}. The player appends it; joinSegments
+ * makes the usual single page at the end.
+ */
+export async function buildSegment(lesson, scene, k, outDir, { log = console.log, align } = {}) {
+  const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log, align });
+  const { tl, sceneHtml, audio } = layout(lesson, [scene], cut, { first: k, offset: k ? SCENE_IN : 0.2 });
+  tl.heard = +matched.toFixed(3);
+  const out = assemble(pcm, audio, tl.dur);
+  const dir = join(outDir, 'seg');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${k}.pcm`), out);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', join(dir, `${k}.pcm`),
+    '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', join(dir, `${k}.m4a`)]);
+  const seg = { k, id: `s${k}`, title: shown(scene.title).replace(/\*\*|==|\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
+  writeFileSync(join(dir, `${k}.json`), JSON.stringify(seg));
+  return seg;
+}
+
+/** The segments of a streamed lesson joined into the usual page and audio (for the board check, thumbnails, MP4). */
+export function joinSegments(lesson, part, segs, outDir) {
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
+  let at = 0;
+  const pcms = [];
+  for (const seg of segs) {
+    const sh = (x, keys) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, +(x[k] + at).toFixed(3)])) });
+    tl.scenes.push(...seg.tl.scenes.map((x) => sh(x, ['t0', 't1'])));
+    tl.blocks.push(...seg.tl.blocks.map((x) => sh(x, ['t0', 't1'])));
+    tl.ops.push(...seg.tl.ops.map((x) => sh(x, ['t'])));
+    tl.subs.push(...seg.tl.subs.map((x) => sh(x, ['t0', 't1'])));
+    tl.pauses.push(...seg.tl.pauses.map((x) => sh(x, ['t0', 't1'])));
+    const pcm = readFileSync(join(outDir, 'seg', `${seg.k}.pcm`));
+    // Each segment's audio is exactly its timeline's length, so the next one starts where this one ends.
+    const want = Math.round((at + seg.dur) * RATE) - Math.round(at * RATE);
+    pcms.push(pcm.length >= want * 2 ? pcm.subarray(0, want * 2) : Buffer.concat([pcm, Buffer.alloc(want * 2 - pcm.length)]));
+    at += seg.dur;
+  }
+  tl.dur = +at.toFixed(3);
+  tl.heard = +(segs.reduce((a, s) => a + (s.tl.heard || 1), 0) / Math.max(1, segs.length)).toFixed(3);
+  writeLesson(lesson, part, outDir, tl, segs.map((s) => s.html), Buffer.concat(pcms));
+  return tl;
+}
+
+/** The page a streamed lesson plays in while it is being written: empty, and it fetches boards as they are ready. */
+export function livePage(lesson, part, src) {
+  return page(lesson, part, '', null, src);
+}
+
+/**
+ * Every board opens on its own first words: the narration starts soon after the board appears, and nothing from the
+ * board before is still being said when it does (a drift between voice and boards once broke this; streamed
+ * lessons and detours join segments, so this is checked on every joined timeline). Returns the problems found.
+ */
+export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
+  const bad = [];
+  for (const s of tl.scenes) {
+    const subs = tl.subs.filter((x) => x.t0 >= s.t0 - 1e-6 && x.t0 < s.t1);
+    if (!subs.length) { bad.push(`${s.id}: no narration on this board`); continue; }
+    if (subs[0].t0 - s.t0 > late) bad.push(`${s.id}: the first word comes ${(subs[0].t0 - s.t0).toFixed(2)} s after the board opens`);
+    const over = tl.subs.find((x) => x.t0 < s.t0 - 1e-6 && x.t1 > s.t0 + spill);
+    if (over) bad.push(`${s.id}: "${over.text.slice(0, 40)}" is still being said when this board opens`);
+  }
+  return bad;
 }
 
 export function wavHeader(n) {
@@ -307,7 +438,7 @@ const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23)
 export const srt = (subs, offset = 0) =>
   subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
 
-function page(lesson, part, scenes, tl) {
+function page(lesson, part, scenes, tl, live = null) {
   // Paths are relative to the project root, which the renderer serves over HTTP (ES modules do not load from file://).
   return `<!doctype html><html><head><meta charset="utf-8"><title>${part.label}</title>
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
@@ -323,7 +454,7 @@ function page(lesson, part, scenes, tl) {
 <main>${scenes}</main>
 <div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
 <div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
-<script>window.TL = ${JSON.stringify(tl)};</script>
+${tl ? `<script>window.TL = ${JSON.stringify(tl)};</script>` : `<script>window.LIVE = ${JSON.stringify({ src: live })};</script>`}
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;
 }

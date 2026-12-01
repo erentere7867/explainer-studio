@@ -107,7 +107,10 @@
     "type": "object",
     "properties": {
      "value": {
-      "type": "number"
+      "type": [
+       "number",
+       "string"
+      ]
      },
      "unit": {
       "type": "string"
@@ -224,6 +227,30 @@
            },
            {
             "$ref": "#/definitions/forces"
+           },
+           {
+            "$ref": "#/definitions/energy_levels"
+           },
+           {
+            "$ref": "#/definitions/periodic_snippet"
+           },
+           {
+            "$ref": "#/definitions/two_bulbs"
+           },
+           {
+            "$ref": "#/definitions/gas_over_water"
+           },
+           {
+            "$ref": "#/definitions/manometer"
+           },
+           {
+            "$ref": "#/definitions/mole_map"
+           },
+           {
+            "$ref": "#/definitions/reaction_profile"
+           },
+           {
+            "$ref": "#/definitions/titration_curve"
            },
            {
             "$ref": "#/definitions/text"
@@ -1456,6 +1483,707 @@
    ],
    "additionalProperties": false
   },
+  "energy_levels": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "energy_levels"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "top": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 7
+    },
+    "spacing": {
+     "enum": [
+      "bohr",
+      "even"
+     ]
+    },
+    "species": {
+     "type": "string",
+     "minLength": 1
+    },
+    "energies": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "maxItems": 7
+    },
+    "transitions": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 4,
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+       },
+       "from": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 7
+       },
+       "to": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 7
+       },
+       "label": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "from",
+       "to"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "top",
+    "transitions"
+   ],
+   "additionalProperties": false
+  },
+  "periodic_snippet": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "periodic_snippet"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "elements": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 24,
+     "items": {
+      "type": "object",
+      "properties": {
+       "symbol": {
+        "type": "string",
+        "pattern": "^[A-Z][a-z]?$"
+       },
+       "group": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 18
+       },
+       "period": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 7
+       },
+       "note": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "symbol",
+       "group",
+       "period"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "trends": {
+     "type": "array",
+     "maxItems": 3,
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+       },
+       "direction": {
+        "enum": [
+         "right",
+         "left",
+         "up",
+         "down"
+        ]
+       },
+       "label": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "direction",
+       "label"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "elements"
+   ],
+   "additionalProperties": false
+  },
+  "two_bulbs": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "two_bulbs"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "bulbs": {
+     "type": "array",
+     "minItems": 2,
+     "maxItems": 2,
+     "items": {
+      "type": "object",
+      "properties": {
+       "gas": {
+        "type": "string",
+        "minLength": 1
+       },
+       "volume": {
+        "type": "string",
+        "minLength": 1
+       },
+       "pressure": {
+        "type": "string",
+        "minLength": 1
+       },
+       "dots": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 40
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "gas"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "valve": {
+     "enum": [
+      "closed",
+      "open"
+     ]
+    },
+    "mixed": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string",
+       "minLength": 1
+      },
+      "dots": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 60
+      },
+      "color": {
+       "enum": [
+        "blue",
+        "orange",
+        "green",
+        "purple",
+        "grey",
+        "yellow",
+        "pink",
+        "ink",
+        "muted"
+       ]
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "bulbs"
+   ],
+   "additionalProperties": false
+  },
+  "gas_over_water": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "gas_over_water"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "gas": {
+     "type": "string",
+     "minLength": 1
+    },
+    "gas_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "water_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "total_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "volume": {
+     "type": "string",
+     "minLength": 1
+    },
+    "color": {
+     "enum": [
+      "blue",
+      "orange",
+      "green",
+      "purple",
+      "grey",
+      "yellow",
+      "pink",
+      "ink",
+      "muted"
+     ]
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "gas"
+   ],
+   "additionalProperties": false
+  },
+  "manometer": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "manometer"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "end": {
+     "enum": [
+      "open",
+      "closed"
+     ]
+    },
+    "higher": {
+     "enum": [
+      "gas side",
+      "open side"
+     ]
+    },
+    "gas": {
+     "type": "string",
+     "minLength": 1
+    },
+    "h_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "gas_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "air_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "color": {
+     "enum": [
+      "blue",
+      "orange",
+      "green",
+      "purple",
+      "grey",
+      "yellow",
+      "pink",
+      "ink",
+      "muted"
+     ]
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "end",
+    "higher"
+   ],
+   "additionalProperties": false
+  },
+  "mole_map": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "mole_map"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "boxes": {
+     "type": "array",
+     "minItems": 2,
+     "maxItems": 5,
+     "items": {
+      "type": "object",
+      "properties": {
+       "label": {
+        "type": "string",
+        "minLength": 1
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "label"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "steps": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 4,
+     "items": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "boxes",
+    "steps"
+   ],
+   "additionalProperties": false
+  },
+  "reaction_profile": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "reaction_profile"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "reactants": {
+     "type": "string",
+     "minLength": 1
+    },
+    "products": {
+     "type": "string",
+     "minLength": 1
+    },
+    "dh": {
+     "type": "number"
+    },
+    "ea": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "ea_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "dh_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "catalyst_ea": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "color": {
+     "enum": [
+      "blue",
+      "orange",
+      "green",
+      "purple",
+      "grey",
+      "yellow",
+      "pink",
+      "ink",
+      "muted"
+     ]
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "dh",
+    "ea"
+   ],
+   "additionalProperties": false
+  },
+  "titration_curve": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "titration_curve"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "kind": {
+     "enum": [
+      "strong acid",
+      "weak acid",
+      "strong base",
+      "weak base"
+     ]
+    },
+    "analyte_conc": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "analyte_ml": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "titrant_conc": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "pka": {
+     "type": "number"
+    },
+    "eq_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "half_label": {
+     "type": "string",
+     "minLength": 1
+    },
+    "color": {
+     "enum": [
+      "blue",
+      "orange",
+      "green",
+      "purple",
+      "grey",
+      "yellow",
+      "pink",
+      "ink",
+      "muted"
+     ]
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "kind",
+    "analyte_conc",
+    "analyte_ml",
+    "titrant_conc"
+   ],
+   "additionalProperties": false
+  },
   "text": {
    "type": "object",
    "properties": {
@@ -1901,6 +2629,30 @@
        },
        {
         "$ref": "#/definitions/forces"
+       },
+       {
+        "$ref": "#/definitions/energy_levels"
+       },
+       {
+        "$ref": "#/definitions/periodic_snippet"
+       },
+       {
+        "$ref": "#/definitions/two_bulbs"
+       },
+       {
+        "$ref": "#/definitions/gas_over_water"
+       },
+       {
+        "$ref": "#/definitions/manometer"
+       },
+       {
+        "$ref": "#/definitions/mole_map"
+       },
+       {
+        "$ref": "#/definitions/reaction_profile"
+       },
+       {
+        "$ref": "#/definitions/titration_curve"
        }
       ]
      }

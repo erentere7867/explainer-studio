@@ -13,61 +13,68 @@ const MAX_HEIGHT = { wide: 560, R: 600 };
 export function compilePlan(plan) {
   const report = validatePlan(plan);
   if (!report.ok) throw new Error(`invalid lesson plan:\n${formatReport(report)}`);
-  const scenes = plan.boards.map((board, bi) => {
-    const p = `p${bi}_`;
-    const layout = board.layout || (board.beats.some((k) => (k.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
-    const held = new Set([...report.held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
-    const options = new Map();
-    const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`); // highlightable phrases get the board prefix
-    const target = (t) => p + t.replace('.', '-');
-    const beats = board.beats.map((beat) => {
-      const items = [];
-      for (const b of beat.show || []) {
-        const o = { at: b.at, to: b.side === 'right' ? 'R' : 'L', ...(b.id && { id: p + b.id }) };
-        const col = o.to === 'R' && COLUMN[layout].R ? COLUMN[layout].R : COLUMN[layout].L;
-        switch (b.type) {
-          case 'text': items.push(T(ns(b.text), o)); break;
-          case 'heading': items.push(H(ns(b.text), o)); break;
-          case 'note': items.push(Note(ns(b.text), o)); break;
-          case 'math': items.push(M(b.tex, o)); break;
-          case 'list': items.push(List(b.items.map(ns), o)); break;
-          case 'box': items.push(Box(b.kind, ns(b.title), ns(b.text), o)); break;
-          case 'table': items.push(Table(b.rows.map((r) => r.map(ns)), o)); break;
-          case 'options':
-            options.set(b.id, b.items.length);
-            items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
-          case 'molecule': { const { type, id, side, at, ...spec } = b; items.push(Mol(spec, o)); break; }
-          default: { // a component, or a figure of components
-            const parts = (b.type === 'figure' ? b.items : [b]).map(({ type, id, side, at, ...params }) => ({ component: type, id, params }));
-            const fig = composeFigure(parts, held, p);
-            const maxH = o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide;
-            const scale = Math.min(MAX_SCALE, col / fig.w, maxH / fig.h);
-            items.push(Svg(fig.w, fig.h, fig.inner, { ...o, id: o.id || `${p}fig${items.length}`, scale }));
-          }
-        }
-      }
-      for (const c of beat.cues || []) {
-        const opt = { at: c.at, hold: c.hold === 'forever' ? Infinity : c.hold };
-        if (c.do === 'highlight') items.push(hl(target(c.target), opt));
-        else if (c.do === 'reveal') items.push(show(target(c.target), opt));
-        else if (c.do === 'dim') items.push(dim(target(c.target), opt));
-        else if (c.do === 'pick') items.push(pick(target(c.target), opt));
-        else if (c.do === 'strike') items.push(strike(target(c.target), opt));
-        else if (c.do === 'answer') {
-          const [head, letter] = c.target.split('.');
-          items.push(pick(target(c.target), opt));
-          for (let k = 0; k < options.get(head); k++) {
-            const L = 'ABCDEFGH'[k];
-            if (L !== letter) items.push(strike(`${p}${head}-${L}`, opt));
-          }
-        }
-      }
-      if (beat.pause) items.push(pause(beat.pause));
-      return B(beat.say, ...items);
-    });
-    return S(board.title, layout, ...beats);
-  });
+  const scenes = plan.boards.map((board, bi) => compileBoard(board, bi, report.held));
   return { part: { label: plan.label, topic: plan.topic, scenes }, report };
+}
+
+/**
+ * One validated board -> one scene. Ids get a prefix (p<bi>_ by default; a board added to a lesson later uses its
+ * own); blocks without an id get one from their place (b<beat>_<n>), so a board compiled on its own (a streamed
+ * lesson, a change) never collides with another. `held` holds "<bi>:<id>.<part>" entries for parts that wait for a
+ * reveal cue.
+ */
+export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
+  const layout = board.layout || (board.beats.some((k) => (k.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
+  held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
+  const options = new Map();
+  const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`); // highlightable phrases get the board prefix
+  const target = (t) => p + t.replace('.', '-');
+  const beats = board.beats.map((beat, ki) => {
+    const items = [];
+    for (const [si, b] of (beat.show || []).entries()) {
+      const o = { at: b.at, to: b.side === 'right' ? 'R' : 'L', id: p + (b.id || `b${ki}_${si}`) };
+      const col = o.to === 'R' && COLUMN[layout].R ? COLUMN[layout].R : COLUMN[layout].L;
+      switch (b.type) {
+        case 'text': items.push(T(ns(b.text), o)); break;
+        case 'heading': items.push(H(ns(b.text), o)); break;
+        case 'note': items.push(Note(ns(b.text), o)); break;
+        case 'math': items.push(M(b.tex, o)); break;
+        case 'list': items.push(List(b.items.map(ns), o)); break;
+        case 'box': items.push(Box(b.kind, ns(b.title), ns(b.text), o)); break;
+        case 'table': items.push(Table(b.rows.map((r) => r.map(ns)), o)); break;
+        case 'options':
+          options.set(b.id, b.items.length);
+          items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
+        case 'molecule': { const { type, id, side, at, ...spec } = b; items.push(Mol(spec, o)); break; }
+        default: { // a component, or a figure of components
+          const parts = (b.type === 'figure' ? b.items : [b]).map(({ type, id, side, at, ...params }) => ({ component: type, id, params }));
+          const fig = composeFigure(parts, held, p);
+          const maxH = o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide;
+          const scale = Math.min(MAX_SCALE, col / fig.w, maxH / fig.h);
+          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale }));
+        }
+      }
+    }
+    for (const c of beat.cues || []) {
+      const opt = { at: c.at, hold: c.hold === 'forever' ? Infinity : c.hold };
+      if (c.do === 'highlight') items.push(hl(target(c.target), opt));
+      else if (c.do === 'reveal') items.push(show(target(c.target), opt));
+      else if (c.do === 'dim') items.push(dim(target(c.target), opt));
+      else if (c.do === 'pick') items.push(pick(target(c.target), opt));
+      else if (c.do === 'strike') items.push(strike(target(c.target), opt));
+      else if (c.do === 'answer') {
+        const [head, letter] = c.target.split('.');
+        items.push(pick(target(c.target), opt));
+        for (let k = 0; k < options.get(head); k++) {
+          const L = 'ABCDEFGH'[k];
+          if (L !== letter) items.push(strike(`${p}${head}-${L}`, opt));
+        }
+      }
+    }
+    if (beat.pause) items.push(pause(beat.pause));
+    return B(beat.say, ...items);
+  });
+  return S(board.title, layout, ...beats);
 }
 
 export { COMPONENTS };

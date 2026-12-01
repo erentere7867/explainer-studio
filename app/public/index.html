@@ -2,43 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Explainer Studio</title>
-<link rel="stylesheet" href="/style.css">
+<meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c1324" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Explainer">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
+<script>
+  // The theme before the first paint (no flash): saved choice, else the system's.
+  try { const t = localStorage.getItem('es-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+</script>
 </head>
 <body>
-<header class="top">
-  <div class="brand">Explainer Studio <span class="tag">prototype</span></div>
-  <form method="post" action="/logout"><button class="ghost" type="submit">Sign out</button></form>
-</header>
-
-<main class="wrap">
-  <section class="card" id="new">
-    <h2>1 · Your question</h2>
-    <label class="drop" id="drop">
-      <input type="file" id="file" accept="image/*,application/pdf,.txt,.md" hidden>
-      <span id="dropText"><b>Drop a photo, scan or PDF here</b><br><span class="muted">or click to choose a file (up to 20 MB)</span></span>
-    </label>
-    <details class="paste"><summary>…or paste the question as text</summary>
-      <textarea id="text" rows="5" placeholder="Paste the question, its options and any data given with it"></textarea>
-    </details>
-
-    <h2>2 · How should it be explained?</h2>
-    <div class="styles" id="styles"></div>
-
-    <details class="more" open><summary>Voice and video</summary>
-      <div class="grid" id="settings"></div>
-    </details>
-
-    <div class="actions">
-      <button id="go" type="button">Read the questions</button>
-      <span class="muted" id="goNote">One question starts at once; with several you choose which.</span>
-    </div>
-    <p class="error" id="err" hidden></p>
-  </section>
-
-  <section id="jobs"></section>
-</main>
-<script src="/app.js"></script>
+<div id="app" class="app"></div>
+<div id="layer"></div>
+<script type="module" src="/js/main.js"></script>
 </body>
 </html>

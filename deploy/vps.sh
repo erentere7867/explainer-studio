@@ -6,7 +6,9 @@
 #
 # The key and password may instead be in a file .env next to this repository's package.json (never committed):
 #   APP_PASSWORD=...
-#   GEMINI_API_KEY=...
+#   GEMINI_API_KEY=...             (narration, and the default models)
+#   DEEPSEEK_API_KEY=...           (optional) with APP_SOLVER=deepseek:deepseek-flash and
+#                                  APP_PLANNER=deepseek:deepseek-flash#low, DeepSeek solves and writes the lessons
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -17,8 +19,9 @@ SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 need() { command -v "$1" >/dev/null 2>&1; }
 
 echo "== system packages"
-if ! need ffmpeg || ! need python3 || ! python3 -m venv --help >/dev/null 2>&1; then
-  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq ffmpeg python3 python3-venv python3-pip curl
+# poppler-utils (pdftoppm): PDF pages as images, for models that read images but not PDFs (DeepSeek)
+if ! need ffmpeg || ! need pdftoppm || ! need bwrap || ! need prlimit || ! need python3 || ! python3 -m venv --help >/dev/null 2>&1; then
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq ffmpeg poppler-utils bubblewrap util-linux python3 python3-venv python3-pip curl
 fi
 if ! need node || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - && $SUDO apt-get install -y -qq nodejs
@@ -35,6 +38,7 @@ echo "== python packages (Whisper for timing, SymPy for the solver), in .venv"
 
 echo "== self-test"
 npm test --silent | tail -2
+EXPLAINER_PYTHON_SANDBOX=1 node --input-type=module -e "import { runPython } from './engine/ai/python.mjs'; const r = runPython('import sympy; print(sympy.sqrt(9))'); if (!r.ok || r.stdout.trim() !== '3') { console.error('Python sandbox failed:', r.error); process.exit(1); }"
 
 echo "== starting the app"
 mkdir -p app-data

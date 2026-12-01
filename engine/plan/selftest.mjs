@@ -7,7 +7,7 @@ import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
 import { partId, resolveSettings } from '../settings.mjs';
 import { checkNumbers, numbersIn } from './numbers.mjs';
-import { validatePlan } from './validate.mjs';
+import { validateBoard, validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
 let n = 0;
@@ -23,6 +23,15 @@ test('reference plan is valid and compiles', () => {
 test('exported schema is current', () => {
   const file = JSON.parse(readFileSync(new URL('./plan.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(file, JSON.parse(JSON.stringify(fullSchema())), 'run: node engine/plan/schema.mjs');
+});
+
+test('numbers inside question givens do not count as read-aloud answer options', () => {
+  const plan = structuredClone(ref);
+  plan.source = { options: ['4 L', '12 L', '1 L'] };
+  plan.boards[0].beats[0].say = 'Use 4.12 kilojoules and 101 pascals.';
+  assert.ok(!validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
+  plan.boards[0].beats[0].say = 'Pick four liters: 4 liters, 12 liters, or 1 liter.';
+  assert.ok(validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
 });
 
 /** Breaks a copy of the reference plan and expects an error whose text matches `expect`. */
@@ -154,6 +163,24 @@ test('every component draws its example, with unique part names', () => {
     const f = composeFigure([{ component: name, id: 'x', params: c.example }], new Set());
     assert.ok(!/NaN|undefined/.test(f.inner), `${name}: NaN or undefined in the drawing`);
   }
+});
+
+test('new components: their own checks, and drawn numbers traced', () => {
+  const plan = structuredClone(ref);
+  plan.facts = { c: { value: 0.1 }, v: { value: 25 } };
+  plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid (pKa 4.76) with 0.1 M NaOH.', options: [] };
+  const step = plan.boards.findIndex((b) => b.role === 'step');
+  plan.boards[step].beats[0].show = [{ type: 'titration_curve', id: 'tc', kind: 'weak acid', analyte_conc: 0.1, analyte_ml: 25, titrant_conc: 0.1, pka: 4.76 }];
+  let r = validatePlan(plan);
+  assert.ok(!r.errors.some((e) => /tc|titration/.test(e.path)), JSON.stringify(r.errors.filter((e) => /titration/.test(e.path))));
+  plan.boards[step].beats[0].show[0].analyte_ml = 27.3; // a typed number in a drawing
+  r = validatePlan(plan);
+  assert.ok(r.errors.some((e) => /titration_curve/.test(e.path) && /27\.3 is not a computed value/.test(e.message)));
+  plan.boards[step].beats[0].show = [{ type: 'mole_map', id: 'mm', boxes: [{ label: 'g' }, { label: 'mol' }], steps: ['÷ M', 'extra'] },
+    { type: 'energy_levels', id: 'el', top: 3, transitions: [{ id: 't', from: 5, to: 2 }] }];
+  r = validatePlan(plan);
+  assert.ok(r.errors.some((e) => /2 boxes need 1 steps/.test(e.message)));
+  assert.ok(r.errors.some((e) => /levels must be different and at most top/.test(e.message)));
 });
 
 test('expression evaluator', () => {

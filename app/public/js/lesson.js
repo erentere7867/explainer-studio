@@ -1,0 +1,375 @@
+// The lesson view: the board large in the centre, the controls and the board strip under it, the tutor on the right
+// (a bottom sheet in portrait). The lesson is the page the engine built (1920×1080, scaled to fit), or for a lesson
+// still being written its live page, which takes boards as they are ready; its window.player is driven from here
+// (same origin).
+import { createBoard, createInkBar } from './board.js';
+import { fmt, h, icon, rich, toast } from './dom.js';
+import { go } from './main.js';
+import { openLibrary, openSettings, qLabel, sheet } from './sheets.js';
+import { LONG, job as jobOf, saveResume, store, subscribe } from './store.js';
+import { createTutorPanel } from './tutor.js';
+
+const RATES = [1, 1.1, 1.25, 1.5, 0.9];
+const STEPS = [ // what the student sees while a lesson is made, with the progress at which each step starts
+  ['Reading your question', 0], ['Solving it with code', 10], ['Answer checked', 25], ['Writing the lesson', 30],
+  ['Recording the narration', 75], ['Laying out the boards', 92],
+];
+const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: not kept */ } };
+
+export function lessonView(root, jobId, part) {
+  let P = null; // the page's player, once loaded
+  let st = { t: 0, dur: 0, playing: false };
+  let boards = []; // { id, t, title } of the boards ready so far
+  let shown = null; // 'page' | 'building' | 'failed'
+  let picturesShown = false, failedNote = false;
+  let lastSave = 0;
+  const lesson = () => jobOf(jobId)?.lessons?.[part];
+  const cleanups = [];
+
+  // ── layout ──────────────────────────────────────────────────────────────────────────────────────────────────
+  const titleBox = h('div', { class: 'stack' });
+  const tutorBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Tutor', onclick: () => setTutor(!tutorOpen) }, icon('sidebar'));
+  const versionsBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, title: 'Boards you added to this lesson', onclick: () => openVersions() },
+    icon('layers'), h('span', {}, 'Versions'));
+  const top = h('header', { class: 'topbar' },
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('menu')),
+    h('div', { class: 'title' }, titleBox),
+    versionsBtn,
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Study sheet', title: 'Study sheet: your notes and the tutor’s explanations, to print',
+      onclick: () => go(`/s/${jobId}/${part}`) }, icon('print')),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')),
+    tutorBtn);
+  const screen = h('div', { class: 'screen' });
+  const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
+  const stage = h('div', { class: 'stage' }, screen);
+
+  const playBtn = h('button', { class: 'icon-btn play', type: 'button', 'aria-label': 'Play', onclick: () => P?.toggle() }, icon('play'));
+  const time = h('span', { class: 'time tabular' }, '0:00 / 0:00');
+  const fill = h('div', { class: 'fill' }), knob = h('div', { class: 'knob' }), tip = h('div', { class: 'tip', hidden: true });
+  const ticks = h('div');
+  const scrub = h('div', { class: 'scrub', role: 'slider', tabindex: 0, 'aria-label': 'Lesson time', 'aria-valuemin': 0 },
+    h('div', { class: 'track' }, fill, ticks), knob, tip);
+  const rateBtn = h('button', { class: 'rate', type: 'button', 'aria-label': 'Playback speed' }, '1×');
+  let cc = pref('es-cc', true);
+  const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, type: 'button', 'aria-label': 'Subtitles', 'aria-pressed': String(cc) }, icon('cc'));
+  const fsBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Full screen' }, icon('expand'));
+  const writeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Write on the board', title: 'Write on the board (the Pencil always writes)',
+    onclick: () => setWriting(!board.state.writing) }, icon('pen'));
+  const controls = h('div', { class: 'controls' },
+    h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Back 10 seconds', onclick: () => P?.seek(st.t - 10) }, icon('back10')),
+    playBtn,
+    h('button', { class: 'icon-btn hide-sm', type: 'button', 'aria-label': 'Forward 10 seconds', onclick: () => P?.seek(st.t + 10) }, icon('fwd10')),
+    time, scrub, rateBtn, ccBtn, writeBtn, fsBtn);
+  const thumbs = h('div', { class: 'thumbs', role: 'list', 'aria-label': 'Boards' });
+  const main = h('section', { class: 'lesson-main' }, stage, controls, thumbs);
+
+  // The layer over the board (ink, circle to ask, the tutor's marks) and the tutor beside it.
+  const current = () => Math.max(0, boards.findLastIndex((b) => st.t >= b.t - 0.05));
+  const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`;
+  const saving = new Map(); // board id -> timer: a board's ink is saved once the student pauses writing
+  const board = createBoard({
+    host: screen,
+    getFrame: () => screen.querySelector('iframe'),
+    onTap: () => P?.toggle(),
+    // A loop the student wrote stays as ink and offers to ask; a loop from "Circle to ask" asks at once.
+    onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
+    onInk: (id, strokes) => {
+      clearTimeout(saving.get(id));
+      saving.set(id, setTimeout(() => {
+        saving.delete(id);
+        fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes }) })
+          .then((r) => { if (!r.ok) throw new Error(`ink save: ${r.status}`); })
+          .catch(() => toast('Your writing could not be saved. Check the connection.'));
+      }, 600));
+    },
+    // The finished board's picture (taken by the board check), for the crops the tutor gets.
+    pictureUrl: (id) => (lesson()?.status === 'done' ? `/lesson/${jobId}/${part}/board/${id}.jpg` : null),
+  });
+  fetch(inkUrl).then((r) => (r.ok ? r.json() : {})).then((all) => board.setInk(all)).catch(() => {});
+  // Writing: the tools take the place of the board strip. The Pencil writes at any time and brings them up.
+  const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false) });
+  function setWriting(on, finger = on) {
+    main.classList.toggle('writing', on);
+    board.setWriting(finger);
+    writeBtn.classList.toggle('on', on);
+    writeBtn.setAttribute('aria-pressed', String(on));
+  }
+  board.layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen' && !main.classList.contains('writing')) setWriting(true, false); });
+  const tutor = createTutorPanel({
+    jobId, part, board,
+    info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur),
+      playing: st.playing, building: st.building, said: st.said } : null),
+    pause: () => P?.pause(),
+    onOpen: () => setTutor(true),
+    onClose: () => setTutor(false),
+    onChange: (kind, request) => change(kind, request),
+  });
+  main.append(inkBar);
+  const view = h('div', { class: 'lesson-view' }, main, tutor.el);
+  root.replaceChildren(top, view);
+
+  let tutorOpen = pref('es-tutor', true);
+  function setTutor(open) {
+    tutorOpen = open;
+    setPref('es-tutor', open);
+    view.classList.toggle('no-tutor', !open);
+    tutorBtn.classList.toggle('on', open);
+    tutorBtn.setAttribute('aria-pressed', String(open));
+    if (!open) tutor.el.classList.remove('full');
+  }
+  setTutor(tutorOpen);
+
+  // ── boards the student asked for: another way (after a board) or slower (in its place), kept as versions ──────
+  // The original lesson is never changed: a change is a set of boards the player puts in when the lesson loads,
+  // unless the student switched it off (kept on this device).
+  const changesUrl = `/api/jobs/${jobId}/lessons/${part}/changes`, offKey = `es-off-${jobId}-${part}`;
+  let changes = [];
+  const isOff = (c) => pref(offKey, []).includes(c.id);
+  /** Puts a change's boards into the player: the first after (or in place of) its board, the rest after each other. */
+  async function apply(c) {
+    let after = c.after;
+    for (const [i, seg] of c.segs.entries()) {
+      await P.change(seg, after, { replace: c.kind === 'slower' && i === 0 });
+      after = seg.id;
+    }
+  }
+  async function loadChanges() {
+    if (lesson()?.status !== 'done') return;
+    try { ({ changes } = await (await fetch(changesUrl)).json()); } catch { changes = []; }
+    versionsBtn.hidden = !changes.length;
+    for (const c of changes) if (!isOff(c)) await apply(c);
+  }
+  // The lesson board a change hangs on: an added board counts as the board it was added to.
+  const lessonBoard = (id) => changes.find((c) => c.segs.some((x) => x.id === id))?.after ?? id;
+  async function change(kind, request) {
+    if (lesson()?.status !== 'done' || !P) { toast('Boards can be added once the whole lesson is ready.'); return; }
+    const id = lessonBoard(boards[current()].id), n = Number(id.slice(1)) + 1;
+    P.pause();
+    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')),
+      kind === 'slower' ? ` Writing board ${n} again, more slowly…` : ` Writing a new board after board ${n}…`,
+      h('div', { class: 'small' }, 'Its numbers are checked against the computed facts before it is read aloud.'));
+    try {
+      const r = await fetch(changesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, board: id, request }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      changes.push(j.change);
+      versionsBtn.hidden = false;
+      await apply(j.change);
+      const first = j.change.segs[0].id;
+      note.replaceChildren(icon('check'), kind === 'slower' ? ` Board ${n} has a slower version: “${j.change.title}”.` : ` Added “${j.change.title}” after board ${n}.`,
+        h('div', {}, h('button', { class: 'btn soft sm offer', type: 'button', onclick: () => { const b = boards.find((x) => x.id === first); if (b) { P.seek(b.t + 0.01); P.play(); } } },
+          icon('play'), 'Watch it now')));
+    } catch (e) { note.replaceChildren(e.message || 'The new board could not be made just now.'); }
+    tutor.scroll();
+  }
+  function openVersions() {
+    const off = new Set(pref(offKey, []));
+    const rows = changes.map((c) => h('label', { class: 'version' },
+      h('span', {}, h('b', {}, c.kind === 'slower' ? 'Slower: ' : 'Added: '), c.title, h('span', { class: 'muted small' }, ` · board ${Number(c.after.slice(1)) + 1}`)),
+      h('input', { type: 'checkbox', checked: !off.has(c.id), onchange: (e) => (e.target.checked ? off.delete(c.id) : off.add(c.id)) })));
+    const close = sheet({ title: 'Versions of this lesson',
+      body: h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'The original lesson is always kept. Choose which of your added boards play.'), ...rows),
+      foot: [h('button', { class: 'btn secondary', type: 'button', onclick: () => { setPref(offKey, changes.map((c) => c.id)); close(); reload(); } }, 'Original lesson'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { setPref(offKey, [...off]); close(); reload(); } }, 'Play this version')] });
+  }
+  const reload = () => { picturesShown = false; loadPage(lesson()); };
+
+  // ── fitting the 1920×1080 board into the stage ──────────────────────────────────────────────────────────────
+  const isFull = () => [document.fullscreenElement, document.webkitFullscreenElement].includes(screen);
+  const fit = () => {
+    const fs = isFull();
+    const portrait = getComputedStyle(stage).display === 'block'; // the stage is width-led in portrait (CSS)
+    const s = fs ? Math.min(innerWidth / 1920, innerHeight / 1080) : portrait ? stage.clientWidth / 1920 : Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
+    screen.style.width = fs ? '' : `${Math.floor(1920 * s)}px`;
+    screen.style.height = fs ? '' : `${Math.floor(1080 * s)}px`;
+    const frame = screen.querySelector('iframe');
+    if (frame) {
+      frame.style.transform = `scale(${s})`;
+      frame.style.left = fs ? `${(innerWidth - 1920 * s) / 2}px` : '0';
+      frame.style.top = fs ? `${(innerHeight - 1080 * s) / 2}px` : '0';
+    }
+  };
+  const ro = new ResizeObserver(fit);
+  ro.observe(stage);
+  cleanups.push(() => ro.disconnect());
+  fsBtn.onclick = () => {
+    if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
+      if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else (screen.requestFullscreen || screen.webkitRequestFullscreen).call(screen);
+      return;
+    }
+    // iPhone: no element full screen; hide everything around the board instead.
+    const focus = !document.body.classList.contains('focus');
+    document.body.classList.toggle('focus', focus);
+    setTutor(!focus);
+    thumbs.hidden = focus;
+    top.hidden = focus;
+    requestAnimationFrame(fit);
+  };
+  const onFs = () => { fit(); fsBtn.replaceChildren(icon(isFull() ? 'shrink' : 'expand')); };
+  document.addEventListener('fullscreenchange', onFs);
+  document.addEventListener('webkitfullscreenchange', onFs);
+  cleanups.push(() => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); document.body.classList.remove('focus'); });
+
+  // ── the lesson, or how far it is ────────────────────────────────────────────────────────────────────────────
+  function draw() {
+    const j = jobOf(jobId), l = lesson();
+    if (!l) {
+      if (store.loaded) {
+        controls.classList.add('off');
+        titleBox.replaceChildren(h('b', {}, 'Lesson not found'));
+        screen.replaceChildren(progressCard({ status: 'failed', error: 'This lesson is not in your library.' }));
+      }
+      return;
+    }
+    const q = j.questions?.find((x) => x.id === l.qid);
+    titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid)} · `, rich(q?.text?.split('\n')[0] || j.name)),
+      h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, j.name].filter(Boolean).join(' · ')));
+    // A streamed lesson plays from its first board, while the rest is written.
+    const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));
+    controls.classList.toggle('off', !playable);
+    if (!playable) {
+      shown = l.status === 'failed' ? 'failed' : 'building';
+      screen.replaceChildren(progressCard(l));
+      drawThumbs([], l.explanation);
+      fit();
+      return;
+    }
+    if (shown !== 'page') { shown = 'page'; loadPage(l); }
+    // The lesson just finished: the board check's pictures exist now.
+    if (l.status === 'done' && P && !picturesShown) { picturesShown = true; drawThumbs(boards); }
+    if (l.status === 'failed' && !failedNote) { failedNote = true; toast('The rest of this lesson could not be made. You can watch what is ready.', 5000); }
+  }
+
+  function progressCard(l) {
+    if (l.status === 'failed') {
+      return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'),
+        h('p', {}, l.error || 'Something went wrong.'),
+        h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to the questions'))));
+    }
+    const p = l.progress || 0, now = STEPS.findLastIndex(([, at]) => p >= at);
+    return h('div', { class: 'building' }, h('div', { class: 'inner' },
+      h('h3', {}, l.status === 'queued' ? 'Waiting for the lesson before it' : 'Building your lesson'),
+      h('p', {}, 'Every number is computed by code and checked before it reaches the board.'),
+      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, p)}%` } })),
+      h('div', { class: 'steps' }, STEPS.map(([label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' },
+        icon(i < now ? 'check' : i === now ? 'spinner' : 'clock'), label)))));
+  }
+
+  function loadPage(l) {
+    const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
+    screen.replaceChildren(frame, board.layer, coming);
+    boards = l.boards || [];
+    drawThumbs(boards);
+    fit();
+    frame.addEventListener('load', async () => {
+      const w = frame.contentWindow;
+      for (let i = 0; i < 200 && !w.player; i++) await new Promise((r) => setTimeout(r, 100));
+      P = w.player;
+      if (!P) return;
+      P.setSubtitles(cc);
+      // Resume where the student left off (unless they had finished it); a lesson that just started plays at once.
+      const r = l.resume;
+      if (r && r.t > 3 && !r.done) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
+      else if (l.status !== 'done' && Date.now() - (l.started || 0) < 5 * 60e3) P.play();
+      cleanups.push(P.on(onState));
+      tutor.load();
+      await loadChanges();
+    }, { once: true });
+  }
+
+  // ── controls ────────────────────────────────────────────────────────────────────────────────────────────────
+  let dragging = false, lastBoard = -1, rev = -1;
+  function onState(s) {
+    const was = st.playing;
+    st = s;
+    // The boards changed (a streamed lesson grew, or boards were added): reread them.
+    if (s.rev !== rev) {
+      rev = s.rev;
+      boards = P.boards();
+      drawThumbs(boards, s.building ? lesson()?.explanation : null);
+      lastBoard = -1;
+      tutor.load(); // the tutor joins once the first boards are written
+    }
+    playBtn.replaceChildren(icon(s.playing ? 'pause' : 'play'));
+    playBtn.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
+    if (!dragging) setScrub(s.t / s.dur);
+    time.textContent = `${fmt(s.t)} / ${fmt(s.dur)}`;
+    scrub.setAttribute('aria-valuemax', Math.round(s.dur));
+    scrub.setAttribute('aria-valuenow', Math.round(s.t));
+    if (ticks.childElementCount !== Math.max(0, boards.length - 1) || s.building || lastBoard === -1) {
+      ticks.replaceChildren(...boards.slice(1).map((b) => h('i', { class: 'tick', style: { left: `${(100 * b.t) / s.dur}%` } })));
+    }
+    coming.hidden = !s.stalled;
+    const i = current();
+    if (boards[i]) board.setBoard(boards[i].id);
+    tutor.setContext(boards[i] ? `Board ${i + 1} · ${boards[i].title}` : '', s.said);
+    if (i !== lastBoard) {
+      lastBoard = i;
+      [...thumbs.children].forEach((t, k) => t.classList.toggle('now', k === i));
+      thumbs.children[i]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+    const seen = thumbs.children[i]?.querySelector('.seen');
+    if (seen) { const end = boards[i + 1]?.t ?? s.dur; seen.style.width = `${Math.min(100, (100 * (s.t - boards[i].t)) / Math.max(1, end - boards[i].t))}%`; }
+    // Keep the place every few seconds while playing, and at once when paused.
+    const now = Date.now();
+    if ((s.playing && now - lastSave > 5000) || (was && !s.playing)) { lastSave = now; saveResume(jobId, part, s.t, s.t >= s.dur - 1); }
+  }
+  const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
+  rateBtn.onclick = () => {
+    if (!P) return;
+    const r = RATES[(RATES.indexOf(st.rate || 1) + 1) % RATES.length];
+    P.setRate(r);
+    rateBtn.textContent = `${r}×`;
+  };
+  ccBtn.onclick = () => { cc = !cc; setPref('es-cc', cc); P?.setSubtitles(cc); ccBtn.classList.toggle('on', cc); ccBtn.setAttribute('aria-pressed', String(cc)); };
+  const at = (e) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  const showTip = (f) => {
+    const t = f * st.dur, b = boards[Math.max(0, boards.findLastIndex((x) => t >= x.t))];
+    tip.hidden = false;
+    tip.style.left = `${f * 100}%`;
+    tip.textContent = `${fmt(t)}${b ? ` · ${b.title}` : ''}`;
+  };
+  scrub.addEventListener('pointerdown', (e) => { if (!P) return; dragging = true; scrub.setPointerCapture(e.pointerId); setScrub(at(e)); showTip(at(e)); });
+  scrub.addEventListener('pointermove', (e) => { if (dragging) { setScrub(at(e)); showTip(at(e)); } });
+  scrub.addEventListener('pointerup', (e) => { if (!dragging) return; dragging = false; tip.hidden = true; P.seek(at(e) * st.dur); });
+  scrub.addEventListener('pointercancel', () => { dragging = false; tip.hidden = true; });
+  scrub.addEventListener('keydown', (e) => {
+    if (!P || !['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+    e.preventDefault();
+    P.seek(st.t + (e.key === 'ArrowRight' ? 5 : -5));
+  });
+  const keys = (e) => {
+    if (!P || e.target.closest('textarea, input, select, [role=dialog]')) return;
+    if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); P.toggle(); }
+    if (e.target === document.body && ['ArrowRight', 'ArrowLeft'].includes(e.key)) P.seek(st.t + (e.key === 'ArrowRight' ? 5 : -5));
+  };
+  document.addEventListener('keydown', keys);
+  cleanups.push(() => document.removeEventListener('keydown', keys));
+
+  /** The board strip: the boards that are ready; placeholders for those still being written (more: the type). */
+  function drawThumbs(list, more = null) {
+    const pending = list.length ? (more ? 2 : 0) : { teach: 9, explain: 6, quick: 4 }[more] || 0;
+    const pictures = lesson()?.status === 'done';
+    thumbs.replaceChildren(
+      ...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, type: 'button', role: 'listitem',
+        'aria-label': `Board ${i + 1}: ${b.title}`, onclick: () => { P?.seek(b.t + 0.01); P?.play(); } },
+      h('div', { class: 'pic' }, pictures && Number(b.id.slice(1)) < 1000 ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
+        h('span', { class: 'n' }, i + 1), h('i', { class: 'seen' })),
+      h('span', {}, b.title))),
+      ...Array.from({ length: pending }, (_, k) => h('div', { class: 'thumb pending', role: 'listitem' },
+        h('div', { class: `pic ${k ? 'skeleton' : ''}` }, k ? '' : 'writing…'), h('span', {}, k ? '' : list.length ? 'Next board' : 'Question'))));
+  }
+
+  // Leaving: keep the place.
+  const leave = () => { if (P && st.t > 0) saveResume(jobId, part, st.t, st.t >= st.dur - 1); };
+  const onHide = () => { if (document.visibilityState === 'hidden') leave(); };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('pagehide', leave);
+  cleanups.push(() => { leave(); P?.pause(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', leave); });
+
+  draw();
+  cleanups.push(subscribe(draw));
+  return () => cleanups.forEach((f) => f());
+}

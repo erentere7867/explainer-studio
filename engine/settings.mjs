@@ -47,7 +47,8 @@ export const SETTINGS = [
   { key: 'ttsModel', group: 'Models', label: 'Narration model', stage: 'narration', type: 'text', default: 'gemini-3.8-flash-lite-tts' },
   { key: 'solver', group: 'Models', label: 'Model that solves the question', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen',
     hint: 'provider:model, e.g. gemini:gemini-4-hydrogen, opencode:deepseek-v4.1-flash, agent:<dir>' },
-  { key: 'planner', group: 'Models', label: 'Model that writes the lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen' },
+  { key: 'planner', group: 'Models', label: 'Model that writes the lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen#low' },
+  { key: 'boardModel', group: 'Models', label: 'Model that writes the question board of a streamed lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-3.8-flash#low' },
 ];
 const BY_KEY = Object.fromEntries(SETTINGS.map((s) => [s.key, s]));
 

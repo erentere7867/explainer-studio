@@ -32,7 +32,10 @@ export function numbersIn(text, { spoken = false } = {}) {
 /** Values the plan may show: facts, derived values, and every number in the question. */
 export function knownValues(plan) {
   const errors = [], scope = {}, values = [];
-  for (const [name, f] of Object.entries(plan.facts || {})) { scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit }); }
+  for (const [name, f] of Object.entries(plan.facts || {})) {
+    if (typeof f.value !== 'number') continue; // a text result (a formula) has no number to trace
+    scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit });
+  }
   for (const [i, d] of (plan.derived || []).entries()) {
     const unknown = exprNames(d.expr).filter((n) => !(n in scope));
     if (unknown.length) { errors.push({ path: `derived[${i}] (${d.name})`, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }
@@ -77,15 +80,17 @@ function boardStrings(b) {
   };
   walk(b);
   // Numeric component parameters that are drawn as text (number line and graph ticks are generated, not typed).
+  if (COMPONENTS[b.type]?.shownNumbers) out.push(...COMPONENTS[b.type].shownNumbers(b).map(String));
   if (COMPONENTS[b.type] && b.type === 'bars') for (const r of b.rows || []) for (const s of r.segments || []) if (!s.label) out.push(String(s.value));
   return out;
 }
 
-export function checkNumbers(plan) {
-  const { values, errors } = knownValues(plan);
+/** The numbers of one board, checked against the known values. */
+export function checkBoardNumbers(board, bi, values) {
+  const errors = [];
   let checked = 0;
   const say = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
-  plan.boards.forEach((board, bi) => board.beats.forEach((beat, ki) => {
+  board.beats.forEach((beat, ki) => {
     const where = [['narration', numbersIn(say(beat.say), { spoken: true })]];
     (beat.show || []).forEach((b, si) => {
       const blocks = b.type === 'figure' ? b.items : [b];
@@ -110,13 +115,27 @@ export function checkNumbers(plan) {
         checked++;
         const m = matchNumber(t, values);
         if (m.ok) continue;
-        const near = m.nearest && m.nearest.rel < 0.2
-          ? `the nearest known value is ${m.nearest.v.name} = ${+m.nearest.v.value.toPrecision(7)}${m.nearest.v.unit ? ` ${m.nearest.v.unit}` : ''}; `
-          : '';
-        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`,
-          fix: `${near}write a value from facts at its precision, or add {"name", "expr"} to "derived" computing it from facts` });
+        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m) });
       }
     }
-  }));
+  });
+  return { errors, checked };
+}
+
+const untracedFix = (m) => {
+  const near = m.nearest && m.nearest.rel < 0.2
+    ? `the nearest known value is ${m.nearest.v.name} = ${+m.nearest.v.value.toPrecision(7)}${m.nearest.v.unit ? ` ${m.nearest.v.unit}` : ''}; `
+    : '';
+  return `${near}write a value from facts at its precision, or add {"name", "expr"} to "derived" computing it from facts`;
+};
+
+export function checkNumbers(plan) {
+  const { values, errors } = knownValues(plan);
+  let checked = 0;
+  plan.boards.forEach((board, bi) => {
+    const r = checkBoardNumbers(board, bi, values);
+    errors.push(...r.errors);
+    checked += r.checked;
+  });
   return { errors, checked, values: values.length };
 }
