@@ -282,7 +282,7 @@ function startLesson(job, qid, settings) {
     ledger.finish(lesson.ref);
     // The plan goes with the cached pages (ai/plan.json), so a lesson copied from the cache has its tutor and quizzes.
     const plan = join(lessonDir, `${part}.json`), copy = join(partDir(job.id, part), 'ai', 'plan.json');
-    if (existsSync(plan) && !existsSync(copy)) { mkdirSync(join(copy, '..'), { recursive: true }); cpSync(plan, copy); }
+    if (existsSync(plan)) { mkdirSync(join(copy, '..'), { recursive: true }); cpSync(plan, copy); }
     if (key) ledger.remember(key, partDir(job.id, part));
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
       seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [], took: Math.round((Date.now() - lesson.started) / 1000) });
