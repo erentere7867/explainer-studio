@@ -92,7 +92,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     shown[k] = board;
     const scene = compileBoard(board, bi, held);
     const task = build(async () => {
-      segs[k] = await buildSegment(lesson, scene, k, outDir, { log, align: (f) => align.align(f) });
+      segs[k] = await buildSegment(lesson, scene, k, outDir, { log, align: (f, t) => align.align(f, t) });
       const n = publish();
       if (k === 0) mark('first board playable');
       summary.boards[k] = { bi, role: board.role, title: board.title, dur: segs[k].dur, ready: since() };
@@ -123,7 +123,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     source.options = sol.q.options || [];
 
     // 3. The rest of the lesson, streamed board by board.
-    const system = plannerSystem(style, options);
+    const system = plannerSystem(style);
     const prompt = plannerPrompt(sol.q, sol.solved, sol.facts, verified, style, options) +
       STREAM_FORMAT(qb?.board ?? null, qb?.colors ?? {});
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);

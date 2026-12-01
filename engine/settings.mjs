@@ -44,7 +44,8 @@ export const SETTINGS = [
   { key: 'subtitles', group: 'Video', label: 'Subtitles on the video', stage: 'render', type: 'boolean', default: true },
   { key: 'pauseLength', group: 'Lesson', label: 'Length of pause-and-try moments', stage: 'build', type: 'number', default: 1,
     min: 0.5, max: 2, step: 0.25, hint: '× the length the lesson asks for', appliesTo: ['teach', 'explain'] },
-  { key: 'ttsModel', group: 'Models', label: 'Narration model', stage: 'narration', type: 'text', default: 'gemini-3.8-flash-lite-tts' },
+  { key: 'ttsModel', group: 'Models', label: 'Narration model', stage: 'narration', type: 'text',
+    default: process.env.TTS_PROVIDER === 'modal' ? 'libra-tts' : 'gemini-3.8-flash-lite-tts' },
   { key: 'solver', group: 'Models', label: 'Model that solves the question', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen',
     hint: 'provider:model, e.g. gemini:gemini-4-hydrogen, opencode:deepseek-v4.1-flash, agent:<dir>' },
   { key: 'planner', group: 'Models', label: 'Model that writes the lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen#low' },
@@ -93,7 +94,7 @@ export function resolveSettings(lesson = {}, overrides = {}) {
     values.speed !== base.speed && `x${values.speed}`, values.gaps !== base.gaps && `gaps-${values.gaps}`,
     values.pauseLength !== base.pauseLength && `pauses-x${values.pauseLength}`, values.subtitles !== base.subtitles && 'nosubs']
     .filter(Boolean).map((x) => `-${x}`).join('');
-  return { values, voice: { model: values.ttsModel, name: values.voice, style: tone }, pace,
+  return { values, voice: { model: values.ttsModel, name: values.voice, style: tone, tone: values.tone }, pace,
     options: { practice: values.practice, recap: values.recap, pauses: values.pauses },
     pauseScale: values.pauseLength, subtitles: values.subtitles, suffix };
 }

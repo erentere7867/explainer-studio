@@ -8,9 +8,9 @@
 //
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
 // app-data/lessons/job-<id>/; videos come out in out/job-<id>/<part>/video.mp4. Nothing here is committed.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -23,6 +23,7 @@ import { makeChange } from '../engine/ai/change.mjs';
 import { checkReply, makeRound, publicQuestion, questionValues } from '../engine/ai/quiz.mjs';
 import { aligner } from '../engine/build.mjs';
 import { resolveSettings } from '../engine/settings.mjs';
+import { COSTS, lessonKey, openLedger } from './ledger.mjs';
 import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
@@ -101,7 +102,8 @@ function boardsOf(page) {
   return JSON.parse(tl[1]).scenes.map((s) => ({ id: s.id, t: s.t0, title: titles[s.id] || '' }));
 }
 const save = (job) => writeFileSync(join(DATA, 'jobs', job.id, 'job.json'), JSON.stringify(job, null, 1));
-const publicJob = (j) => ({ ...j, lessons: Object.fromEntries(Object.entries(j.lessons || {}).map(([k, l]) => [k, { ...l, log: l.log.slice(-40) }])) });
+// The engine log stays on the server (it holds prompts' answers and internal paths); the client gets stage and progress.
+const publicJob = (j) => ({ ...j, lessons: Object.fromEntries(Object.entries(j.lessons || {}).map(([k, { log, ...l }]) => [k, l])) });
 
 // Two lines of work. Model calls (reading an upload, solving, writing a lesson) mostly wait on the network: up to
 // three run at once. CPU work (narration timing, layout and the board check, MP4s) runs one at a time.
@@ -125,6 +127,12 @@ const position = (job, part) => {
 
 /** The settings a student may set from the page (models are chosen by the server). */
 const USER_SETTINGS = SETTINGS.filter((s) => s.group !== 'Models');
+const FREE_TEXT = process.env.APP_FREE_TEXT_SETTINGS === '1';
+// One account (the password): credits and limits are kept for it as user "owner". APP_CREDITS=1 enforces the
+// balance (APP_START_CREDITS to begin with); APP_DAILY_CREDITS caps what the whole server makes in a day.
+const USER = 'owner';
+const ledger = openLedger(join(DATA, 'ledger.sqlite'), { startCredits: Number(process.env.APP_START_CREDITS || 100),
+  dailyCap: Number(process.env.APP_DAILY_CREDITS || Infinity), enforce: process.env.APP_CREDITS === '1' });
 function cleanSettings(raw = {}) {
   const out = {};
   for (const s of USER_SETTINGS) {
@@ -132,7 +140,8 @@ function cleanSettings(raw = {}) {
     if (v === undefined || v === '') continue;
     if (s.type === 'boolean') out[s.key] = v === true || v === 'true' || v === 'on';
     else if (s.type === 'number') { const n = Number(v); if (Number.isFinite(n)) out[s.key] = Math.min(s.max, Math.max(s.min, n)); }
-    else if (s.type === 'choice') { if (v in s.choices || (s.allowText && String(v).length <= 200)) out[s.key] = String(v); }
+    // Free text (a tone written by the student goes to the TTS) only where APP_FREE_TEXT_SETTINGS=1; presets otherwise.
+    else if (s.type === 'choice') { if (v in s.choices || (s.allowText && FREE_TEXT && String(v).length <= 200)) out[s.key] = String(v); }
   }
   return out;
 }
@@ -180,6 +189,17 @@ function runCli(args, onLine) {
     child.on('close', (c) => { if (buf.trim()) onLine(buf); done(c); });
   });
 }
+const MAX_UPLOAD = 5 * 1024 * 1024;
+/** Photos larger than 1500 px on the longest side are scaled down in place (smaller model input, same legibility). */
+async function downscale(file) {
+  if (!/\.(png|jpe?g|webp)$/i.test(file)) return;
+  const out = file.replace(/(\.\w+)$/, '.small$1');
+  try {
+    await new Promise((ok, fail) => execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf',
+      "scale='if(gt(iw,ih),min(1500,iw),-2)':'if(gt(iw,ih),-2,min(1500,ih))'", '-q:v', '3', out], (e) => (e ? fail(e) : ok())));
+    renameSync(out, file);
+  } catch (e) { console.log(`downscale ${file}: ${e.message.split('\n')[0]}`); rmSync(out, { force: true }); }
+}
 const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
 const logTo = (lesson) => (line) => { lesson.log.push(line); if (lesson.log.length > 400) lesson.log.splice(0, 100); };
 
@@ -193,7 +213,27 @@ function startLesson(job, qid, settings) {
   const lessonDir = join(DATA, 'lessons', lessonName);
   // Each explanation type is its own part; a second request with other voice settings replaces the first.
   job.lessons ||= {};
-  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous lesson', progress: 0, log: [] };
+  const q0 = job.questions.find((x) => x.id === qid);
+  const key = q0 && lessonKey(q0, s, [SOLVER, PLANNER, BOARD_LLM, TTS_MODEL || null, STREAM]);
+  const hit = key && ledger.cached(key);
+  if (hit && existsSync(join(hit, 'index.html'))) {
+    // The same question with the same settings was taught before: the verified lesson is copied, at no cost.
+    const dir = partDir(job.id, part);
+    rmSync(dir, { recursive: true, force: true });
+    cpSync(hit, dir, { recursive: true });
+    const page = join(dir, 'index.html');
+    const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
+    job.lessons[part] = { qid, explanation, settings: s, status: 'done', stage: 'Ready', progress: 100, cached: true, log: [],
+      page: STREAM ? `/lesson/${job.id}/${part}/live` : `/lesson/${job.id}/${part}/`, live: STREAM || undefined, built: liveCount(dir),
+      seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [] };
+    save(job);
+    return { ok: true, cached: true };
+  }
+  const ref = `lesson:${job.id}:${part}:${Date.now()}`;
+  if (!ledger.start(USER, ref, Number(process.env.APP_ACTIVE_LESSONS || 1))) return { ok: false, status: 429, error: 'a lesson is already being made; wait for it to finish' };
+  const debit = ledger.debit(USER, COSTS[explanation] ?? COSTS.teach, ref);
+  if (!debit.ok) { ledger.finish(ref); return debit; }
+  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous lesson', progress: 0, log: [], ref };
   save(job);
   const lessonLog = (lesson) => (line) => {
     logTo(lesson)(line);
@@ -202,6 +242,8 @@ function startLesson(job, qid, settings) {
   const fail = (lesson, code) => {
     const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
     Object.assign(lesson, { status: 'failed', stage: 'Failed', error: why });
+    // A lesson the server could not make costs nothing.
+    if (lesson.ref) { ledger.refund(lesson.ref); ledger.finish(lesson.ref); }
     save(job);
   };
   // Model stage: solve (or reuse the solution) and write the lesson plan.
@@ -230,6 +272,8 @@ function startLesson(job, qid, settings) {
     const page = join(ROOT, 'out', lessonName, part, 'index.html');
     if (!existsSync(page) || statSync(page).mtimeMs < lesson.started) return fail(lesson, code);
     const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
+    ledger.finish(lesson.ref);
+    if (key) ledger.remember(key, partDir(job.id, part));
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
       seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [], took: Math.round((Date.now() - lesson.started) / 1000) });
     // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
@@ -258,7 +302,9 @@ function startLesson(job, qid, settings) {
       const ready = /board (\d+) ready .*; (\d+) published/.exec(line);
       if (ready) { lesson.built = Number(ready[2]); save(job); }
     };
-    const code = await runCli(['live', lessonDir, '--only', qid, '--explanation', explanation, '--check'], onLine);
+    // The browser check (Playwright screenshots of every board) is for offline builds: a live lesson starts playing
+    // without it. APP_LIVE_CHECK=1 brings it back.
+    const code = await runCli(['live', lessonDir, '--only', qid, '--explanation', explanation, ...(process.env.APP_LIVE_CHECK === '1' ? ['--check'] : [])], onLine);
     const dir = partDir(job.id, part);
     if (code !== 0 || !lesson.log.some((l) => /plan accepted/.test(l))) {
       // What was published keeps playing; the student sees that the rest could not be made.
@@ -269,6 +315,8 @@ function startLesson(job, qid, settings) {
     const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [],
       built: liveCount(dir), took: Math.round((Date.now() - lesson.started) / 1000) });
+    ledger.finish(lesson.ref);
+    if (key) ledger.remember(key, dir);
     const summary = join(dir, 'ai', 'live-summary.json');
     if (existsSync(summary)) {
       const { corrected, timeline, totals } = JSON.parse(readFileSync(summary, 'utf8'));
@@ -286,6 +334,9 @@ const liveCount = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'liv
 /** An MP4 of a finished lesson, on request (CPU heavy: a few minutes for a 10-minute lesson). */
 function startVideo(job, part) {
   const lesson = job.lessons[part];
+  const ref = `mp4:${job.id}:${part}:${Date.now()}`;
+  const debit = ledger.debit(USER, COSTS.mp4, ref);
+  if (!debit.ok) return debit;
   lesson.mp4 = { status: 'queued', progress: 0 };
   save(job);
   const task = async () => {
@@ -300,6 +351,7 @@ function startVideo(job, part) {
     const file = join(ROOT, 'out', lessonFolder(job.id, part), part, 'video.mp4');
     lesson.mp4 = existsSync(file) && statSync(file).mtimeMs > lesson.mp4.started
       ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };
+    if (lesson.mp4.status === 'failed') ledger.refund(ref);
     save(job);
   };
   task.job = job.id;
@@ -373,20 +425,24 @@ const server = createServer(async (req, res) => {
         for (const [part, l] of Object.entries(pj.lessons)) if (l.status === 'queued') l.position = position(j, part);
         return pj;
       });
-      return send(res, 200, { jobs: list, running: lines.model.running + lines.cpu.running, queued: lines.model.items.length + lines.cpu.items.length });
+      return send(res, 200, { jobs: list, running: lines.model.running + lines.cpu.running, queued: lines.model.items.length + lines.cpu.items.length,
+        credits: ledger.balance(USER) });
     }
     if (p === '/api/jobs' && req.method === 'POST') {
       const form = await formData(req);
       const file = form.get('file'), text = (form.get('text') || '').trim();
       if ((!file || !file.size) && !text) return send(res, 400, { error: 'add a file or paste the question' });
+      if (file && file.size > MAX_UPLOAD) return send(res, 400, { error: `the file is larger than ${MAX_UPLOAD >> 20} MB` });
+      if (!ledger.upload(USER, Number(process.env.APP_UPLOADS_PER_HOUR || 5))) return send(res, 429, { error: 'five uploads an hour at most; try again later' });
       const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
       mkdirSync(dir, { recursive: true });
       const job = { id, created: Date.now(), settings: cleanSettings(JSON.parse(form.get('settings') || '{}')), lessons: {} };
       if (file && file.size) {
         const ext = extname(file.name || '').toLowerCase();
         if (!MIME[ext]) return send(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
-        if (file.size > 20 * 1024 * 1024) return send(res, 400, { error: 'the file is larger than 20 MB' });
+        if (file.size > MAX_UPLOAD) return send(res, 400, { error: `the file is larger than ${MAX_UPLOAD >> 20} MB` });
         writeFileSync(join(dir, `upload${ext}`), Buffer.from(await file.arrayBuffer()));
+        await downscale(join(dir, `upload${ext}`));
         Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });
       } else {
         writeFileSync(join(dir, 'text.txt'), text.slice(0, 20000));
@@ -404,14 +460,18 @@ const server = createServer(async (req, res) => {
       if (!job || job.status !== 'ready') return send(res, 404, { error: 'no such job, or its questions are not read yet' });
       const body = JSON.parse(await new Response(Readable.toWeb(req)).text() || '{}');
       if (!job.questions.some((q) => q.id === body.qid)) return send(res, 400, { error: 'no such question' });
-      startLesson(job, body.qid, body.settings || job.settings);
+      const r = startLesson(job, body.qid, body.settings || job.settings);
+      if (r && !r.ok) return send(res, r.status, { error: r.error });
       return send(res, 200, { ok: true });
     }
     const v = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/video$/.exec(p);
     if (v && req.method === 'POST') {
       const job = jobs.get(v[1]), lesson = job?.lessons?.[v[2]];
       if (!lesson || lesson.status !== 'done') return send(res, 404, { error: 'no finished lesson there' });
-      if (!lesson.mp4 || lesson.mp4.status === 'failed') startVideo(job, v[2]);
+      if (!lesson.mp4 || lesson.mp4.status === 'failed') {
+        const r = startVideo(job, v[2]);
+        if (r && !r.ok) return send(res, r.status, { error: r.error });
+      }
       return send(res, 200, { ok: true });
     }
     // Where the student is in a lesson, so it resumes there (sent every few seconds while playing, and on leaving).
@@ -659,7 +719,7 @@ async function changeRoute(req, res, jobId, part) {
   const t0 = Date.now(), n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
   try {
     const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: TUTOR, n, outDir: dir,
-      lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`), align: (f) => align.align(f) });
+      lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`), align: (f, t) => align.align(f, t) });
     const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
     changes.push(change);
     writeFileSync(file, JSON.stringify(changes, null, 1));

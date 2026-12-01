@@ -31,10 +31,16 @@ echo "== node packages and the browser that draws the boards"
 npm install --no-audit --no-fund --loglevel=error
 npx playwright install --with-deps chromium >/dev/null
 
-echo "== python packages (Whisper for timing, SymPy for the solver), in .venv"
+echo "== python packages (MMS forced alignment for timing, SymPy for the solver), in .venv"
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/pip install -q --upgrade pip
-.venv/bin/pip install -q faster-whisper==1.2.1 sympy==1.13.3
+.venv/bin/pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchaudio==2.8.0 \
+  num2words==0.5.14 sympy==1.13.3 numpy
+
+if need docker && docker info >/dev/null 2>&1; then
+  echo "== the solver's Python sandbox image (EXPLAINER_PYTHON_SANDBOX=docker)"
+  docker build -q -t explainer-python:1 services/python-sandbox >/dev/null
+fi
 
 echo "== self-test"
 npm test --silent | tail -2

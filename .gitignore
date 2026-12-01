@@ -8,3 +8,5 @@ test/
 app-data/
 lessons/*/solved/
 lessons/*/*.rejected.json
+.venv/
+__pycache__/
