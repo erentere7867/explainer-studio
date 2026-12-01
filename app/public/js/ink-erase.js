@@ -44,6 +44,19 @@ function cutter([x, y], [ex, ey], radius, widthAt) {
   };
 }
 
+export function sweepTouchesPath(path, from, to, radius) {
+  if (path.isPointInFill({ x: from[0], y: from[1] }) || path.isPointInFill({ x: to[0], y: to[1] })) return true;
+  const hit = cutter(from, to, radius);
+  const length = path.getTotalLength();
+  let a = path.getPointAtLength(0);
+  for (let d = 2; d < length + 2; d += 2) {
+    const b = path.getPointAtLength(Math.min(d, length));
+    if (hit([a.x, a.y], [b.x, b.y])) return true;
+    a = b;
+  }
+  return false;
+}
+
 /** Return the pieces left by a swept eraser, or null if the stroke was untouched. */
 export function splitStroke(pts, from, to, radius, widthAt, centerline = pts) {
   const cut = cutter(from, to, radius, widthAt);

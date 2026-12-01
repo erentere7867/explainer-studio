@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { splitStroke } from './public/js/ink-erase.js';
+import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
 const split = [[[0, 0, 0.25], [30, 0, 0.4375]], [[50, 0, 0.5625], [80, 0, 0.75]]];
@@ -29,6 +29,10 @@ assert.deepEqual(splitStroke(raw, [30, 0], [30, 0], 5, undefined, centers), [
   [...raw.slice(0, 3), [25, 0, 0.5]], [[35, 0, 0.5], ...raw.slice(3)],
 ]);
 console.log('ok app: precise eraser keeps original samples outside a cut in smoothed geometry');
+const edge = { isPointInFill: () => false, getTotalLength: () => 20, getPointAtLength: (x) => ({ x, y: 0 }) };
+assert.equal(sweepTouchesPath(edge, [25, -24], [25, 24], 6), true);
+assert.equal(sweepTouchesPath(edge, [27, -24], [27, 24], 6), false);
+console.log('ok app: precise eraser checks the complete sweep against the painted edge');
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
 const job = 'abcdef123456', qid = 'q01';

@@ -10,7 +10,7 @@
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
 import { h, icon } from './dom.js';
 import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
-import { splitStroke } from './ink-erase.js';
+import { splitStroke, sweepTouchesPath } from './ink-erase.js';
 import { getSetting, setSetting } from './store.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -240,6 +240,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (kind === 'eraser') {
       cur.erased = new Map();
       cur.precise = precise;
+      if (precise) cur.geometry = new WeakMap();
       cur.radius = 22 * (getSetting('eraserSize') ?? 1);
       erase(0);
       return;
@@ -315,7 +316,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     return list.flatMap((s) => erased.get(s)?.map((pts, i) => ({ ...s, pts, n: commit && i ? ++n : s.n })) ?? [s]);
   }
   function erase(start) {
-    const { erased, pts, radius, precise } = cur;
+    const { erased, geometry, pts, radius, precise } = cur;
     let changed = false;
     if (precise) {
       for (const s of strokes()) {
@@ -326,8 +327,17 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
           const parts = erased.get(s) ?? [s.pts];
           const to = pts[i], from = pts[i - 1] ?? to;
           const remaining = parts.flatMap((part) => {
-            const centerline = pressure && part.length > 1 ? smoothPoints({ ...s, pts: part }) : undefined;
-            return splitStroke(part, from, to, r, widthAt, centerline) ?? [part];
+            if (!pressure) return splitStroke(part, from, to, r) ?? [part];
+            let shape = geometry.get(part);
+            if (!shape) {
+              const stroke = { ...s, pts: part };
+              shape = { stroke, centerline: part.length > 1 ? smoothPoints(stroke) : part };
+              geometry.set(part, shape);
+            }
+            const pieces = splitStroke(part, from, to, r, widthAt, shape.centerline);
+            if (!pieces) return [part];
+            shape.path ??= svg('path', { d: strokePath(shape.stroke) });
+            return sweepTouchesPath(shape.path, from, to, radius) ? pieces : [part];
           });
           if (remaining.length !== parts.length || remaining.some((part, i) => part !== parts[i])) {
             erased.set(s, remaining);
