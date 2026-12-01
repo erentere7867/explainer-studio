@@ -355,10 +355,11 @@ await test('board patch: only the boards with errors are replaced', () => {
   assert.deepEqual(errorBoards(report), [2]);
   assert.equal(errorBoards({ errors: [{ path: 'boards[1]' }, { path: 'facts' }] }), null);
   const plan = { boards: [{ title: 'a' }, { title: 'b' }, { title: 'c' }], colors: { x: 'blue' } };
-  const next = applyBoardPatch(plan, { boards: { 2: { title: 'C' } }, colors: { y: 'red' } }, [2]);
+  const next = applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ say: 'Hi.' }] } }, colors: { y: 'red' } }, [2]);
   assert.deepEqual(next.boards.map((b) => b.title), ['a', 'b', 'C']);
   assert.deepEqual(next.colors, { x: 'blue', y: 'red' });
-  assert.equal(applyBoardPatch(plan, { boards: { 0: { title: 'A' } } }, [2]), null);
+  assert.equal(applyBoardPatch(plan, { boards: { 0: { title: 'A', beats: [] } } }, [2]), null);
+  assert.equal(applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ show: [] }] } } }, [2]), null);
 });
 await test('ledger: atomic debits, one refund, limits and the question cache key', () => {
   const l = openLedger(':memory:', { startCredits: 6, dailyCap: 10, enforce: true });

@@ -123,7 +123,8 @@ export function applyBoardPatch(plan, patch, allowed) {
   const next = structuredClone(plan);
   for (const [k, board] of Object.entries(patch.boards)) {
     const i = Number(k);
-    if (!allowed.includes(i) || !board || typeof board !== 'object') return null;
+    if (!allowed.includes(i) || !board || typeof board !== 'object' || !Array.isArray(board.beats) ||
+      board.beats.some((b) => !b || typeof b !== 'object' || typeof b.say !== 'string')) return null;
     next.boards[i] = board;
   }
   if (patch.colors && typeof patch.colors === 'object') next.colors = { ...next.colors, ...patch.colors };
@@ -208,7 +209,12 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
   const tries = fallbackLlm && fallbackLlm !== solverLlm ? 3 : 2;
   for (let attempt = 1; attempt <= tries && !solved; attempt++) {
     const model = attempt === 3 ? fallbackLlm : solverLlm;
-    if (attempt === 3) { msgs.length = 1; log(`${q.id}: escalating the solver to ${fallbackLlm}`); }
+    if (attempt === 3) {
+      // A fresh conversation, with the files prepared for the fallback model (a PDF may need to be page images).
+      const files3 = filesFor(fallbackLlm, files);
+      msgs.splice(0, msgs.length, { role: 'user', content: solverPrompt(q, constants, { attached: files3.length > 0 }), files: files3 });
+      log(`${q.id}: escalating the solver to ${fallbackLlm}`);
+    }
     const text = await call('solver', model, SOLVER_SYSTEM, msgs, { maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
     let problem = null;
     try {
@@ -228,6 +234,12 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
         run.facts = out.facts; run.answer = out.answer;
         if (!Object.keys(run.facts).length) problem = 'your Python recorded no facts';
         else { verified = verifyAnswer(q, run.answer); problem = verified.problem ?? null; }
+      }
+      if (!problem && q.key && verified.option !== q.key && tries === 3 && attempt < 3) {
+        // A disagreement with the answer key goes straight to the fallback (the key is never shown to a solver).
+        log(`${q.id}: solver answered ${verified.option}, key says ${q.key}`);
+        solved = null; attempt = 2;
+        continue;
       }
     } catch (e) { problem = `your answer could not be used: ${e.message}`; }
     summary.solver = { attempt, model, problem, answer: run?.answer, facts: run?.facts && Object.keys(run.facts).length };
