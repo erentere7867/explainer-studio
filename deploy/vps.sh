@@ -7,7 +7,8 @@
 # The key and password may instead be in a file .env next to this repository's package.json (never committed):
 #   APP_PASSWORD=...
 #   GEMINI_API_KEY=...             (narration, and the default models)
-#   DEEPSEEK_API_KEY=...           (optional) with it, DeepSeek V4.1 Flash solves and writes the lessons
+#   DEEPSEEK_API_KEY=...           (optional) with APP_SOLVER=deepseek:deepseek-flash and
+#                                  APP_PLANNER=deepseek:deepseek-flash#low, DeepSeek solves and writes the lessons
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)

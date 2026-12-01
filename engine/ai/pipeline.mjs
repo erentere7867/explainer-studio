@@ -103,7 +103,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     const r = await complete(model, { stage, system, messages, json: true, log, ...opts });
     writeFileSync(join(ai, `${stage}-${n}.txt`), r.text);
     calls.push({ stage, n, model, ...r.usage, ms: r.ms, finish: r.finish });
-    log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in, ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s`);
+    log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s`);
     return r.text;
   };
   const summary = { id: q.id, style, options, llm, solverLlm, calls, started: new Date().toISOString() };
@@ -220,7 +220,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
   }
   summary.accepted = report.ok;
   summary.finished = new Date().toISOString();
-  summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, output: 0, thinking: 0, ms: 0 });
+  summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), cached: t.cached + (c.cached || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, cached: 0, output: 0, thinking: 0, ms: 0 });
   save();
   return { plan, report, summary };
 }

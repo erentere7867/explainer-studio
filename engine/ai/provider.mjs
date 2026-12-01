@@ -97,7 +97,9 @@ export async function complete(spec, req) {
     const text = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
     if (!text) throw new Error(`no text from ${m.model} (finishReason ${cand?.finishReason}, block ${data.promptFeedback?.blockReason})`);
     const u = data.usageMetadata || {};
-    return { text, finish: cand.finishReason, usage: { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0 }, ms };
+    // cachedContentTokenCount: the part of the prompt Gemini served from its implicit cache (billed at a discount).
+    return { text, finish: cand.finishReason, usage: { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0,
+      cached: u.cachedContentTokenCount || 0 }, ms };
   }
   const ENDPOINT = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
     deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'] }[m.provider];

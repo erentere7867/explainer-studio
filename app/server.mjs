@@ -2,8 +2,8 @@
 // choose how it should be explained, and get a narrated video. One job runs at a time (rendering is CPU bound).
 //
 //   APP_PASSWORD=... GEMINI_API_KEY=... node app/server.mjs        (PORT: default the first free port from 8787)
-//   APP_SOLVER / APP_PLANNER (or APP_LLM for both): the models that solve and write the lesson (default: DeepSeek V4.1
-//   Flash when DEEPSEEK_API_KEY is set, else Gemini 4 Hydrogen)
+//   APP_SOLVER / APP_PLANNER (or APP_LLM for both): the models that solve and write the lesson (default: Gemini 4
+//   Hydrogen)
 //   APP_READ_LLM: the model that lists the questions of an upload (default gemini:gemini-3.8-flash)
 //
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
@@ -23,11 +23,13 @@ import { SETTINGS, partId } from '../engine/settings.mjs';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const DATA = join(ROOT, 'app-data');
 const PASSWORD = process.env.APP_PASSWORD;
-// Models. With a DeepSeek key: DeepSeek V4.1 Flash solves at its default (high) effort, which got 20/20 on the
+// Models. Measured with DeepSeek V4.1 Flash: it solves at its default (high) effort, which got 20/20 on the
 // midterm (low effort got 19/20; the 20th was caught by the answer check), and writes lessons at low effort (faster:
 // teach 145 s instead of 204 s, accepted at once). Otherwise Gemini 4 Hydrogen does both. APP_SOLVER / APP_PLANNER
 // (or APP_LLM for both) override.
-const DEFAULTS = process.env.DEEPSEEK_API_KEY ? ['deepseek:deepseek-flash', 'deepseek:deepseek-flash#low'] : ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen'];
+// For now the app uses Gemini 4 Hydrogen for both (APP_SOLVER=deepseek:deepseek-flash and
+// APP_PLANNER=deepseek:deepseek-flash#low switch to the DeepSeek setup measured above).
+const DEFAULTS = ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen'];
 const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULTS[0];
 const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULTS[1];
 const LLM = PLANNER;
