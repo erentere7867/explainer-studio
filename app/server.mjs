@@ -55,7 +55,7 @@ const TTS_MODEL = process.env.APP_TTS_MODEL;
 // The tutor: Hydrogen with low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers written by hand).
 const TUTOR = process.env.APP_TUTOR || 'gemini:gemini-4-hydrogen#low';
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
-process.env.EXPLAINER_PYTHON_SANDBOX = '1';
+process.env.EXPLAINER_PYTHON_SANDBOX ||= '1'; // "docker" (services/python-sandbox) for the container boundary
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
 
