@@ -68,6 +68,7 @@ export function runPython(code, { timeout = 15e3 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'solve-'));
   try {
     const mode = process.env.EXPLAINER_PYTHON_SANDBOX;
+    if (mode && mode !== '1' && mode !== 'docker') return { ok: false, error: `EXPLAINER_PYTHON_SANDBOX="${mode}" is not a sandbox (use docker or 1)` };
     if (mode === 'docker') {
       // The container's own limits stop the program; the timeout here also covers starting the container.
       const stdout = execFileSync('docker', dockerArgs(timeout), { cwd: dir, timeout: timeout + 5e3, killSignal: 'SIGKILL',
