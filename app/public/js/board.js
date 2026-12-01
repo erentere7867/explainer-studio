@@ -157,7 +157,7 @@ function arrowMark(a, b) {
 }
 
 /**
- * host: the element the layer covers (the board's frame); getFrame(): the lesson iframe; onTap(): a finger or mouse
+ * host: the board viewport; getFrame(): the lesson iframe; onTap(): a finger or mouse
  * tap that is not writing; onLoop(items, poly, kept): a loop around something (kept: it is ink the student wrote);
  * onInk(board, strokes): a board's ink changed (save it); pictureUrl(board): the finished board's picture, if any.
  */
@@ -165,7 +165,6 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
   const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
   layer.append(inkG, marksG, liveG);
-  host.append(layer);
   let boardId = null;
   let ink = {}; // board id -> strokes
   let tool = 'pen', color = INK[0], writing = false, armed = false;
@@ -398,14 +397,25 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     return c.toDataURL('image/jpeg', 0.8).split(',')[1];
   }
 
+  let offerAnchor;
+  function positionOffer() {
+    const el = host.querySelector('.loop-offer');
+    if (!el) return;
+    const matrix = layer.getScreenCTM();
+    if (!matrix) return;
+    const p = offerAnchor.matrixTransform(matrix), { left, top } = host.getBoundingClientRect();
+    el.style.left = `${Math.max(0, Math.min(p.x - left, host.clientWidth - el.offsetWidth))}px`;
+    el.style.top = `${Math.max(0, Math.min(p.y - top, host.clientHeight - el.offsetHeight))}px`;
+  }
   /** "Ask about this" beside a loop the student wrote. */
   function offer(poly, onAsk) {
     host.querySelector('.loop-offer')?.remove();
     const b = bboxOf(poly);
+    offerAnchor = new DOMPoint(b.x, b.y + b.h + 14);
     const el = h('button', { class: 'loop-offer btn primary sm', type: 'button',
-      style: { left: `${(100 * b.x) / 1920}%`, top: `${(100 * Math.min(1000, b.y + b.h + 14)) / 1080}%` },
       onclick: () => { el.remove(); onAsk(); } }, icon('tutor'), 'Ask about this');
     host.append(el);
+    positionOffer();
     setTimeout(() => el.remove(), 6000);
   }
 
@@ -445,7 +455,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     /** The box around this board's ink (for "check my work"), or null. */
     inkBox: () => (strokes().length ? bboxOf(strokes().flatMap((s) => s.pts)) : null),
     describe: (info) => describe(targets(), strokes(), info),
-    mark, clearMarks, picture, offer,
+    mark, clearMarks, picture, offer, positionOffer,
   };
 }
 

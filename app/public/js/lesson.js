@@ -76,7 +76,7 @@ export function lessonView(root, jobId, part) {
   const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`;
   const saving = new Map(); // board id -> timer: a board's ink is saved once the student pauses writing
   const board = createBoard({
-    host: boardContent,
+    host: screen,
     getFrame: () => boardContent.querySelector('iframe'),
     onTap: () => P?.toggle(),
     onPinch,
@@ -201,6 +201,7 @@ export function lessonView(root, jobId, part) {
     zoom.x = clampPan(zoom.x, w, fullscreenFit ? 1920 * fullscreenFit : w);
     zoom.y = clampPan(zoom.y, h, fullscreenFit ? 1080 * fullscreenFit : h);
     boardContent.style.transform = scale === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
+    board.positionOffer();
     zoomBtn.classList.toggle('on', scale > 1);
     zoomBtn.setAttribute('aria-pressed', String(scale > 1));
   }
