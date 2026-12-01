@@ -375,7 +375,7 @@ export function createBoard({ host, getFrame, onTap, onLoop, onInk, pictureUrl }
     setTool(t) { tool = t; changed(); },
     setColor(c) { color = c; tool = 'pen'; changed(); },
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
-    setPencilOnly(on) { pencilOnly = on; layer.classList.toggle('pencil-only', on); },
+    setPencilOnly(on) { pencilOnly = on; },
     /** The next stroke is a loop to ask about, not ink. */
     arm(on = true) { armed = on; layer.classList.toggle('armed', on); changed(); },
     undo() {

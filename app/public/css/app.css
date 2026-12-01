@@ -467,7 +467,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .board-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; touch-action: none; -webkit-user-select: none; user-select: none;
   -webkit-touch-callout: none; }
 .board-layer.writing { cursor: crosshair; }
-.board-layer.pencil-only { touch-action: manipulation; }
 .board-layer.armed { cursor: crosshair; box-shadow: inset 0 0 0 3px var(--tutor); }
 .board-layer .lasso { fill: rgba(224, 140, 255, .08); stroke: #e08cff; stroke-width: 4; stroke-dasharray: 14 10; transition: opacity 2s; }
 .board-layer .lasso.fade { opacity: 0; }
