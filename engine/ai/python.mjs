@@ -1,6 +1,10 @@
 // Runs the solver's Python. The model never states a number it did not compute: it writes a program, the harness
-// runs it, and the printed facts are what the lesson may use. The web app uses a Linux sandbox; standalone CLI
-// runs use a subprocess with a timeout and an import list and are only for trusted inputs.
+// runs it, and the printed facts are what the lesson may use. EXPLAINER_PYTHON_SANDBOX picks the boundary:
+//   docker   a throwaway container (services/python-sandbox): no network, read-only root, no capabilities,
+//            no-new-privileges, memory / CPU / process limits. The production setting.
+//   1        bubblewrap namespaces with prlimit, on the host.
+//   unset    a plain subprocess with a timeout and an import list: standalone CLI runs on trusted inputs only.
+// Every mode: 15 s, at most 1 MB of output.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,22 +49,42 @@ export function screenPython(code) {
   return null;
 }
 
+const MAX_STDOUT = 1 << 20;
+export const PYTHON_IMAGE = process.env.EXPLAINER_PYTHON_IMAGE || 'explainer-python:1';
+
+/** The docker run arguments for one program (stdin is the code). */
+export function dockerArgs(timeout) {
+  return ['run', '--rm', '-i', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1',
+    '--pids-limit', '64', '--ulimit', `cpu=${Math.ceil(timeout / 1000)}`, '--ulimit', 'nofile=64',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m', '--user', '65534:65534', '--env', 'HOME=/tmp',
+    '--env', 'OPENBLAS_NUM_THREADS=1', PYTHON_IMAGE, 'timeout', '-s', 'KILL', String(Math.ceil(timeout / 1000)), 'python', '-I', '-'];
+}
+
 /** { ok, stdout, error } */
-export function runPython(code, { timeout = 30e3 } = {}) {
+export function runPython(code, { timeout = 15e3 } = {}) {
   const reason = screenPython(code);
   if (reason) return { ok: false, error: reason };
   const dir = mkdtempSync(join(tmpdir(), 'solve-'));
   try {
-    const isolated = process.env.EXPLAINER_PYTHON_SANDBOX === '1';
-    const box = isolated ? sandboxArgs() : null;
+    const mode = process.env.EXPLAINER_PYTHON_SANDBOX;
+    if (mode && mode !== '1' && mode !== 'docker') return { ok: false, error: `EXPLAINER_PYTHON_SANDBOX="${mode}" is not a sandbox (use docker or 1)` };
+    if (mode === 'docker') {
+      // The container's own limits stop the program; the timeout here also covers starting the container.
+      const stdout = execFileSync('docker', dockerArgs(timeout), { cwd: dir, timeout: timeout + 5e3, killSignal: 'SIGKILL',
+        maxBuffer: MAX_STDOUT, input: code, env: { PATH: process.env.PATH, HOME: dir }, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
+      return { ok: true, stdout };
+    }
+    const box = mode === '1' ? sandboxArgs() : null;
     const cmd = box ? 'bwrap' : PYTHON;
     const args = box ? [...box.args, '/usr/bin/prlimit', '--as=1073741824', '--nproc=64', '--nofile=64', `--cpu=${Math.ceil(timeout / 1000)}`,
       '--', box.python, '-I', '-c', code] : ['-I', '-c', code];
-    const stdout = execFileSync(cmd, args, { cwd: dir, timeout, killSignal: 'SIGKILL', maxBuffer: 1 << 22,
+    const stdout = execFileSync(cmd, args, { cwd: dir, timeout, killSignal: 'SIGKILL', maxBuffer: MAX_STDOUT,
       env: { PATH: process.env.PATH, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     return { ok: true, stdout };
   } catch (e) {
-    if (e.killed || e.code === 'ETIMEDOUT') return { ok: false, error: `timed out after ${timeout / 1000} s` };
+    if (e.code === 'ENOBUFS') return { ok: false, error: 'the program printed more than 1 MB' };
+    if (e.killed || e.code === 'ETIMEDOUT' || e.status === 137 || e.signal === 'SIGXCPU') return { ok: false, error: `timed out after ${timeout / 1000} s` };
     return { ok: false, error: e.stderr?.toString().trim().split('\n').slice(-6).join('\n') || e.message };
   } finally {
     rmSync(dir, { recursive: true, force: true });

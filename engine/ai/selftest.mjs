@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { autofix, generate, optionValue, verifyAnswer } from './pipeline.mjs';
+import { applyBoardPatch, autofix, errorBoards, generate, normalize, optionValue, verifyAnswer } from './pipeline.mjs';
+import { spokenText } from '../plan/validate.mjs';
+import { lessonKey, openLedger } from '../../app/ledger.mjs';
 import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
 import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
@@ -339,5 +341,42 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
   assert.equal(r.segs[0].k, 1010);
   assert.match(r.segs[0].html, /id="s1010"/);
   assert.match(r.segs[0].html, /id="x1_0_b0_0"/); // its own prefix: two changes never share an id
+});
+await test('normalize: symbols keep their shown form and get a spoken one; stage directions go', () => {
+  const plan = { boards: [{ beats: [{ say: '(smiling) It rose by 18 °C, so ΔT = 2 × 9.' }] }] };
+  normalize(plan);
+  const say = plan.boards[0].beats[0].say;
+  assert.doesNotMatch(say, /smiling/);
+  assert.match(say, /\[\[18 °C\|18 degrees Celsius\]\]/);
+  assert.equal(spokenText(say).replace(/\s+/g, ' '), 'It rose by 18 degrees Celsius, so delta T = 2 times 9.');
+});
+await test('board patch: only the boards with errors are replaced', () => {
+  const report = { errors: [{ path: 'boards[2].beats[0].say' }, { path: 'boards[2].beats[1]' }], warnings: [] };
+  assert.deepEqual(errorBoards(report), [2]);
+  assert.equal(errorBoards({ errors: [{ path: 'boards[1]' }, { path: 'facts' }] }), null);
+  const plan = { boards: [{ title: 'a' }, { title: 'b' }, { title: 'c' }], colors: { x: 'blue' } };
+  const next = applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ say: 'Hi.' }] } }, colors: { y: 'red' } }, [2]);
+  assert.deepEqual(next.boards.map((b) => b.title), ['a', 'b', 'C']);
+  assert.deepEqual(next.colors, { x: 'blue', y: 'red' });
+  assert.equal(applyBoardPatch(plan, { boards: { 0: { title: 'A', beats: [] } } }, [2]), null);
+  assert.equal(applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ show: [] }] } } }, [2]), null);
+});
+await test('ledger: atomic debits, one refund, limits and the question cache key', () => {
+  const l = openLedger(':memory:', { startCredits: 6, dailyCap: 10, enforce: true });
+  assert.ok(l.debit('u', 4, 'a').ok);
+  assert.equal(l.debit('u', 4, 'b').status, 402);
+  assert.ok(l.refund('a'));
+  assert.ok(!l.refund('a'));
+  assert.equal(l.balance('u'), 6);
+  assert.ok(l.start('u', 'x') && !l.start('u', 'y'));
+  l.finish('x');
+  assert.ok(l.start('u', 'y'));
+  for (let i = 0; i < 5; i++) assert.ok(l.upload('u'));
+  assert.ok(!l.upload('u'));
+  assert.equal(lessonKey({ text: 'Find  ΔH..' }, { b: 1, a: 2 }, 'm'), lessonKey({ text: 'Find ΔH.' }, { a: 2, b: 1 }, 'm'));
+  assert.notEqual(lessonKey({ text: '5 mL' }, {}, 'm'), lessonKey({ text: '5 ML' }, {}, 'm'));
+  assert.notEqual(lessonKey({ text: 'x', key: 'A' }, {}, 'm'), lessonKey({ text: 'x', key: 'B' }, {}, 'm'));
+  assert.notEqual(lessonKey({ text: 'x' }, {}, 'm', 'R = 8.314'), lessonKey({ text: 'x' }, {}, 'm', 'R = 0.0821'));
+  assert.notEqual(lessonKey({ text: 'x' }, { explanation: 'quick' }, 'm'), lessonKey({ text: 'x' }, { explanation: 'teach' }, 'm'));
 });
 console.log(`${n} passed`);

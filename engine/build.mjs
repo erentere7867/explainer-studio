@@ -54,11 +54,11 @@ function countUnits(rev, html) {
 
 const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Word timestamps from Whisper, cached next to the narration. */
-function heard(pcmFile) {
+/** Word timestamps (forced alignment of the script, engine/align.py), cached next to the narration. */
+function heard(pcmFile, text) {
   const cache = `${pcmFile}.words.json`;
   if (!existsSync(cache)) {
-    const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { maxBuffer: 1 << 26 });
+    const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { input: text, maxBuffer: 1 << 26 });
     writeFileSync(cache, out);
   }
   return JSON.parse(readFileSync(cache, 'utf8'));
@@ -177,7 +177,7 @@ function quietCut(pcm, a, b) {
   return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
 }
 
-/** Word timestamps from Whisper, from a process that keeps the model loaded (a streamed lesson aligns board by board). */
+/** Word timestamps from a process that keeps the aligner loaded (a streamed lesson aligns board by board). */
 export function aligner() {
   let child = null, buf = '';
   const waiting = [];
@@ -190,11 +190,11 @@ export function aligner() {
     });
   };
   return {
-    async align(pcmFile) {
+    async align(pcmFile, text) {
       const cache = `${pcmFile}.words.json`;
       if (existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8'));
       if (!child) start();
-      const line = await new Promise((ok) => { waiting.push(ok); child.stdin.write(`${pcmFile}\n`); });
+      const line = await new Promise((ok) => { waiting.push(ok); child.stdin.write(`${JSON.stringify({ pcm: pcmFile, text })}\n`); });
       writeFileSync(cache, line);
       return JSON.parse(line);
     },
@@ -224,7 +224,8 @@ async function narrate(lesson, beats, { log, align }) {
     // instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
     const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
     pcm = readFileSync(pcmFile);
-    heardWords = align ? await align(pcmFile) : heard(pcmFile);
+    const text = script.join('\n\n');
+    heardWords = align ? await align(pcmFile, text) : heard(pcmFile, text);
     const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
     if (pace) {
       const before = pcm.length / 2 / RATE;

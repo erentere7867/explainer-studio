@@ -1,35 +1,89 @@
-"""Word timestamps for a narration: python3 -I engine/align.py <file.pcm> -> JSON [[word, start, end], ...].
+"""Word timestamps for a narration whose words we already know: CTC forced alignment with MMS_FA (torchaudio).
 
-The board is timed from these, so a sentence appears when the narrator actually starts saying it. Input is the raw
-24 kHz 16-bit mono PCM the TTS returned; Whisper wants 16 kHz, so ffmpeg resamples it (plain decimation garbled words
-in a test: "chemistry exam" came back as "tennis-free game").
+  python3 -I engine/align.py <file.pcm> < transcript.txt   -> JSON [[word, start, end], ...]
+  python3 -I engine/align.py --serve                       one JSON line {"pcm": path, "text": transcript} per line on
+                                                           stdin, one JSON line of words per line on stdout
+
+Input is the raw 24 kHz 16-bit mono PCM the TTS returned. The script is aligned word by word instead of being
+transcribed, so chemistry and maths terms are never misheard: numbers are aligned as the words they are read as
+("4.12" -> "four point one two"), and a word with nothing alignable ("=", "→") is left out (the engine times it from
+its neighbours). The Modal GPU worker (services/tts-worker) uses the same functions.
 """
 import json
-import os
-import subprocess
+import re
 import sys
+import unicodedata
 
 import numpy as np
-from faster_whisper import WhisperModel
+import torch
+import torchaudio
+from num2words import num2words
 
-# base.en heard the script as well as small.en on a 10-minute lesson (91.1% vs 90.3% of words) in a quarter of the time
-# (35 s vs 132 s on 4 cores): the words only need lining up with a script we already know. ALIGN_MODEL overrides it.
-name = os.environ.get("ALIGN_MODEL", "base.en")
-model = WhisperModel(name, device="cpu", compute_type="int8")
-
-
-def words(path):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", path,
-                          "-ar", "16000", "-f", "s16le", "-"], capture_output=True, check=True).stdout
-    audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
-    segments, _ = model.transcribe(audio, word_timestamps=True, beam_size=1 if name != "small.en" else 5, condition_on_previous_text=False)
-    return [[w.word.strip(), round(w.start, 3), round(w.end, 3)] for s in segments for w in s.words]
+RATE_IN = 24000
+_model = _dictionary = None
+_device = "cpu"
 
 
-# --serve: one file path per line on stdin, one JSON line per file on stdout (the model is loaded once; a streamed
-# lesson aligns each board as it arrives).
-if sys.argv[1] == "--serve":
-    for line in sys.stdin:
-        print(json.dumps(words(line.strip())), flush=True)
-else:
-    print(json.dumps(words(sys.argv[1])))
+def load(device=None):
+    """Loads MMS_FA once (about 1.2 GB, cached by torch hub)."""
+    global _model, _dictionary, _device
+    if _model is None:
+        _device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        bundle = torchaudio.pipelines.MMS_FA
+        _model = bundle.get_model(with_star=False).to(_device).eval()
+        _dictionary = bundle.get_dict(star=None)
+    return _model
+
+
+def _number(tok):
+    tok = tok.replace(",", "")
+    try:
+        return num2words(float(tok) if "." in tok else int(tok)).replace("-", " ")
+    except (ValueError, OverflowError):
+        return " ".join(num2words(int(d)) for d in tok if d.isdigit())
+
+
+def romanize(word):
+    """The letters MMS_FA aligns for one script word: lowercase a-z and ', with numbers spelled out."""
+    s = re.sub(r"\d[\d,]*(?:\.\d+)?", lambda m: f" {_number(m.group())} ", word)
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return [w for w in (re.sub(r"[^a-z']", "", p) for p in re.split(r"[\s\-/]+", s)) if w.strip("'")]
+
+
+def align(audio, text, rate=RATE_IN):
+    """audio: float32 mono samples at `rate`; text: the exact script. Returns [[word, start, end], ...] in seconds."""
+    model = load()
+    words = text.split()
+    pieces = [(i, p) for i, w in enumerate(words) for p in romanize(w)]
+    if not pieces:
+        return []
+    wav = torch.from_numpy(np.ascontiguousarray(audio, dtype=np.float32)).unsqueeze(0)
+    wav = torchaudio.functional.resample(wav, rate, 16000).to(_device)
+    with torch.inference_mode():
+        emission, _ = model(wav)
+    tokens = [_dictionary[c] for _, p in pieces for c in p]
+    if emission.size(1) < len(tokens):  # far too little audio for the script: nothing sensible to align
+        return []
+    labels, scores = torchaudio.functional.forced_align(emission, torch.tensor([tokens], dtype=torch.int32, device=_device), blank=0)
+    spans = torchaudio.functional.merge_tokens(labels[0], scores[0].exp())
+    sec = wav.size(1) / emission.size(1) / 16000
+    out, k = {}, 0
+    for i, p in pieces:
+        first, last = spans[k], spans[k + len(p) - 1]
+        k += len(p)
+        s, e = out.get(i, (first.start * sec, None))[0], (last.end) * sec
+        out[i] = (s, e)
+    return [[words[i], round(s, 3), round(e, 3)] for i, (s, e) in sorted(out.items())]
+
+
+def pcm_file(path):
+    return np.fromfile(path, dtype="<i2").astype(np.float32) / 32768
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--serve":
+        for line in sys.stdin:
+            req = json.loads(line)
+            print(json.dumps(align(pcm_file(req["pcm"]), req["text"])), flush=True)
+    else:
+        print(json.dumps(align(pcm_file(sys.argv[1]), sys.stdin.read())))

@@ -191,12 +191,14 @@ concept the solution uses is named with one plain clause the first time ("heat c
 - No pauses, no concept or formula boards, no picture board, no twin problem, no recap.`,
 };
 
-export function plannerSystem(style, options = {}) {
-  const st = effectiveStyle(style, options);
+const requiredText = (st) => Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
+
+/** The planner's system prompt: the same text for every lesson of a style (the student's options go in the user
+ * prompt), so consecutive lessons share a cached prefix. */
+export function plannerSystem(style) {
+  const st = effectiveStyle(style);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
-  const required = Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
-  const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
-    options.pauses === false && 'pauses'].filter(Boolean);
+  const required = requiredText(st);
   const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
   delete example.facts; delete example.source;
   return `You write lesson plans for narrated teaching videos: full-screen boards that build up while a voice explains.
@@ -204,7 +206,7 @@ The engine draws everything from your plan; you never write coordinates or code.
 ${PRINCIPLES}
 
 ${GUIDES[style](st)}
-${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
+
 Boards, in this order (roles):
   ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}
 Required: ${required}.${st.max ? ` At most: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
@@ -223,8 +225,10 @@ ${JSON.stringify(example, null, 1)}`;
 export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
   const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
   const st = effectiveStyle(style, options);
+  const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
+    options.pauses === false && 'pauses'].filter(Boolean);
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
-
+${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out. Required boards for this lesson: ${requiredText(st)}.\n` : ''}
 QUESTION ${q.id} (label it "Question ${Number(q.id.replace(/\D/g, ''))}")
 ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
@@ -304,6 +308,14 @@ Each board is checked on its own as it arrives: cues point only at ids on the sa
 from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
 ${JSON.stringify(qboard)}` : ''}`;
+
+/** Repair for a plan whose errors are all inside a few boards: only those boards come back. */
+export const BOARDS_PATCH = (indexes, report) => `Your lesson plan was not accepted, and every error is inside board${indexes.length > 1 ? 's' : ''} ${indexes.join(', ')}
+(0-based index in "boards"). Fix every error below (and the warnings where you can) and return only the corrected
+board${indexes.length > 1 ? 's' : ''}, not the whole plan, as one JSON object: {"boards": {"<index>": <the complete corrected board>, ...}}.
+If a fix needs a colour added to the colour key, add "colors": {...} with the new entries.
+
+${report}`;
 
 export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
 return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).

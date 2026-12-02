@@ -1,4 +1,6 @@
-// Gemini text-to-speech with an on-disk cache, so rebuilding a lesson only pays for sentences that changed.
+// Text-to-speech with an on-disk cache, so rebuilding a lesson only pays for sentences that changed. Two providers,
+// chosen by the narration model: "libra-tts" goes to the board worker (services/tts-worker: Libra-TTS on a Modal L4,
+// which also returns the word times, so no local alignment is needed), anything else is a Gemini TTS model.
 // Gemini 3.8 TTS reads the `text` field verbatim; tone goes in speech_metadata.style (an inline "Say cheerfully:"
 // is spoken aloud). Unary responses are 24 kHz mono 16-bit WAV.
 import { createHash } from 'node:crypto';
@@ -60,6 +62,34 @@ async function request(text, voice) {
   }
 }
 
+/** Libra-TTS styles for the tone presets (settings.mjs TONES). */
+const LIBRA_STYLES = { warm: 'warm', lively: 'cheerful', calm: 'calm', energetic: 'excited' };
+export const isWorkerModel = (model) => /^libra/i.test(model || '');
+
+/** One board from the TTS worker: { pcm, words }. TTS_WORKER_URL is the deployed base URL, TTS_WORKER_TOKEN its key. */
+async function requestWorker(text, voice) {
+  const url = process.env.TTS_WORKER_URL, token = process.env.TTS_WORKER_TOKEN;
+  if (!url || !token) throw new Error('Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
+  const body = { boardId: createHash('sha1').update(text).digest('hex').slice(0, 12),
+    beats: text.split(/\n\s*\n/).map((t, i) => ({ id: `b${i}`, text: t.trim() })).filter((b) => b.text),
+    voice: process.env.LIBRA_VOICE || voice.name, style: LIBRA_STYLES[voice.tone] || voice.tone, lang: voice.lang || 'en' };
+  for (let attempt = 1; ; attempt++) {
+    let res, err;
+    try {
+      res = await fetch(`${url.replace(/\/$/, '')}/synth-board`, { method: 'POST', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300_000) });
+      if (res.ok) {
+        const r = await res.json();
+        return { pcm: Buffer.from(r.audioBase64, 'base64'), words: r.words };
+      }
+      err = `HTTP ${res.status} ${(await res.text()).slice(0, 400)}`;
+    } catch (e) { err = e.message; }
+    // A cold container or a busy GPU answers 5xx/timeouts for a moment; 4xx (bad token, unsupported language) is final.
+    if (attempt >= 4 || (res && res.status < 500 && res.status !== 429)) throw new Error(`TTS worker failed for "${text.slice(0, 60)}...": ${err}`);
+    await new Promise((r) => setTimeout(r, 2000 * attempt));
+  }
+}
+
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
@@ -71,7 +101,11 @@ export async function synthAll(texts, voice, { parallel = 3, log = console.log }
   await Promise.all(Array.from({ length: parallel }, async () => {
     while (next < todo.length) {
       const t = todo[next++];
-      writeFileSync(file(t), await request(t, voice));
+      if (isWorkerModel(voice.model)) {
+        const { pcm, words } = await requestWorker(t, voice);
+        writeFileSync(`${file(t)}.words.json`, JSON.stringify(words));
+        writeFileSync(file(t), pcm);
+      } else writeFileSync(file(t), await request(t, voice));
       if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);
     }
   }));

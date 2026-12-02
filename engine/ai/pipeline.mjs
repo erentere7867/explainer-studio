@@ -8,9 +8,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { QUANTITY_COLORS } from '../plan/schema.mjs';
 import { formatReport, shownText, validatePlan } from '../plan/validate.mjs';
 import { complete, countTokens, filesFor, parseJsonAnswer } from './provider.mjs';
-import { REPAIR, SOLVER_SYSTEM, plannerPrompt, plannerSystem, solverPrompt, wrapSolver } from './prompts.mjs';
+import { BOARDS_PATCH, REPAIR, SOLVER_SYSTEM, plannerPrompt, plannerSystem, solverPrompt, wrapSolver } from './prompts.mjs';
 import { runPython } from './python.mjs';
 
 /** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
@@ -62,6 +63,74 @@ export function speakSymbols(plan) {
   return fixes;
 }
 
+/** Output caps per stage (a call that hits one is asked again with twice the room). */
+export const MAX_TOKENS = { extract: 8192, solver: 8192, planner: { quick: 4096, explain: 8192, teach: 16384 } };
+/** Reasoning per stage, for model specs without their own "#effort": solving thinks hard, so does a full lesson. */
+export const EFFORT = { solver: 'high', planner: { quick: 'low', explain: 'low', teach: 'high' } };
+
+const SPOKEN_SYMBOL = /(-?\d[\d.,]*)\s*°\s*C\b|°\s*C\b|[Δ∆]|×/g;
+const spokenSymbol = (m, n) => `[[${m}|${n ? `${n} degrees Celsius` : /C$/.test(m) ? 'degrees Celsius' : m === '×' ? 'times' : 'delta '}]]`;
+const STAGE_DIRECTION = /^\s*(?:\([^)]{1,40}\)|\[[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;
+
+/**
+ * Deterministic fixes made before every check, so the model is never asked to fix them: symbols the voice would
+ * misread (°C, Δ, ×) given a spoken form ([[°C|degrees Celsius]]: subtitles and "at" cues keep the symbol), a leading stage direction ("(pause)", "[warmly]") dropped from the narration,
+ * a quantity colour used on the boards but missing from the colour key declared with the first phrase it marks.
+ * Spoken text inside [[shown|spoken]] is left alone. Returns the list of changes.
+ */
+export function normalize(plan) {
+  const fixes = [];
+  for (const [bi, b] of (plan.boards || []).entries()) for (const [ki, beat] of (b.beats || []).entries()) {
+    if (typeof beat.say !== 'string') continue;
+    const before = beat.say;
+    let say = before.replace(STAGE_DIRECTION, '');
+    say = say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
+      : part.replace(SPOKEN_SYMBOL, spokenSymbol))).join('').replace(/ {2,}/g, ' ');
+    if (say !== before && say.trim()) { beat.say = say; fixes.push(`boards[${bi}].beats[${ki}] say: "${before.slice(0, 40)}" -> "${say.slice(0, 40)}"`); }
+  }
+  if (plan.boards) {
+    plan.colors ||= {};
+    const text = JSON.stringify(plan.boards);
+    const used = new Map();
+    for (const m of text.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|([^}]*)\}/g)) if (!used.has(m[1])) used.set(m[1], m[2]);
+    for (const m of text.matchAll(/\\\\(blue|orange|green|purple|grey)\{|"(?:color|gas_color)":"([a-z]+)"/g)) {
+      const c = m[1] || m[2];
+      if (!used.has(c)) used.set(c, c);
+    }
+    for (const [c, phrase] of used) {
+      if (!QUANTITY_COLORS.includes(c) || plan.colors[c]) continue;
+      plan.colors[c] = phrase.replace(/[$*=]/g, '').trim().slice(0, 60) || c;
+      fixes.push(`colors.${c}: declared as "${plan.colors[c]}"`);
+    }
+  }
+  return fixes;
+}
+
+/** The boards every error is in, when every error is inside a board (else null: the plan itself needs work). */
+export function errorBoards(report) {
+  const boards = new Set();
+  for (const e of report.errors) {
+    const m = /^boards\[(\d+)\]/.exec(e.path || '');
+    if (!m) return null;
+    boards.add(Number(m[1]));
+  }
+  return boards.size ? [...boards].sort((a, b) => a - b) : null;
+}
+
+/** Applies a board patch ({ boards: { "<index>": board }, colors? }) to a copy of the plan; null if it does not fit. */
+export function applyBoardPatch(plan, patch, allowed) {
+  if (!patch?.boards || typeof patch.boards !== 'object' || Array.isArray(patch.boards)) return null;
+  const next = structuredClone(plan);
+  for (const [k, board] of Object.entries(patch.boards)) {
+    const i = Number(k);
+    if (!allowed.includes(i) || !board || typeof board !== 'object' || !Array.isArray(board.beats) ||
+      board.beats.some((b) => !b || typeof b !== 'object' || typeof b.say !== 'string')) return null;
+    next.boards[i] = board;
+  }
+  if (patch.colors && typeof patch.colors === 'object') next.colors = { ...next.colors, ...patch.colors };
+  return next;
+}
+
 /** Harmless problems the harness fixes itself once the model has had its chances. Returns the list of changes. */
 export function autofix(plan) {
   const fixes = [];
@@ -92,7 +161,7 @@ export function autofix(plan) {
  * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
  * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
  */
-export async function generate({ q, constants, llm, solverLlm = llm, style = 'teach', options = {}, files = [], cacheDir, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, style = 'teach', options = {}, files = [], cacheDir, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -100,7 +169,11 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     const n = calls.filter((c) => c.stage === stage).length + 1;
     writeFileSync(join(ai, `${stage}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
     log(`${q.id}: ${stage} call ${n} (${model})...`);
-    const r = await complete(model, { stage, system, messages, json: true, log, ...opts });
+    let r = await complete(model, { stage, system, messages, json: true, log, ...opts });
+    if (r.finish && /length|max_tokens/i.test(r.finish) && opts.maxTokens) {
+      log(`${q.id}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap, asking again with ${opts.maxTokens * 2}`);
+      r = await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 });
+    }
     writeFileSync(join(ai, `${stage}-${n}.txt`), r.text);
     calls.push({ stage, n, model, ...r.usage, ms: r.ms, finish: r.finish });
     log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s`);
@@ -110,7 +183,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
   const save = () => writeFileSync(join(ai, 'summary.json'), JSON.stringify(summary, null, 1));
 
   if (dry) {
-    const sys = plannerSystem(style, options);
+    const sys = plannerSystem(style);
     const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }] }),
       planner_without_facts: await countTokens(llm, { system: sys, messages: [{ role: 'user', content: q.text }] }) };
     writeFileSync(join(ai, 'planner-system.txt'), sys);
@@ -131,16 +204,27 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
     log(`${q.id}: reusing the solution from before (no solver call)`);
   }
   const attach = filesFor(solverLlm, files);
+  let sent = attach; // the files the current attempt's model got
   const msgs = [{ role: 'user', content: solverPrompt(q, constants, { attached: attach.length > 0 }), files: attach }];
-  for (let attempt = 1; attempt <= 2 && !solved; attempt++) {
-    const text = await call('solver', solverLlm, SOLVER_SYSTEM, msgs);
+  // Two tries with the solver; a stronger model (fallbackLlm, $SOLVER_FALLBACK) gets one fresh try after that.
+  const tries = fallbackLlm && fallbackLlm !== solverLlm ? 3 : 2;
+  for (let attempt = 1; attempt <= tries && !solved; attempt++) {
+    const model = attempt === 3 ? fallbackLlm : solverLlm;
+    if (attempt === 3) {
+      // A fresh conversation, with the files prepared for the fallback model (a PDF may need to be page images).
+      const files3 = filesFor(fallbackLlm, files);
+      msgs.splice(0, msgs.length, { role: 'user', content: solverPrompt(q, constants, { attached: files3.length > 0 }), files: files3 });
+      sent = files3;
+      log(`${q.id}: escalating the solver to ${fallbackLlm}`);
+    }
+    const text = await call('solver', model, SOLVER_SYSTEM, msgs, { maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
     let problem = null;
     try {
       solved = parseJsonAnswer(text);
       for (const k of ['asked', 'big_idea', 'steps', 'twin', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
       // The solver read the original: its version of the question wins over the quick copy.
       const fixed = solved.question;
-      if (attach.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
+      if (sent.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
         summary.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
         q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
         log(`${q.id}: the solver corrected the question from the original`);
@@ -153,13 +237,19 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
         if (!Object.keys(run.facts).length) problem = 'your Python recorded no facts';
         else { verified = verifyAnswer(q, run.answer); problem = verified.problem ?? null; }
       }
+      if (!problem && q.key && verified.option !== q.key && tries === 3 && attempt < 3) {
+        // A disagreement with the answer key goes straight to the fallback (the key is never shown to a solver).
+        log(`${q.id}: solver answered ${verified.option}, key says ${q.key}`);
+        solved = null; attempt = 2;
+        continue;
+      }
     } catch (e) { problem = `your answer could not be used: ${e.message}`; }
-    summary.solver = { attempt, problem, answer: run?.answer, facts: run?.facts && Object.keys(run.facts).length };
+    summary.solver = { attempt, model, problem, answer: run?.answer, facts: run?.facts && Object.keys(run.facts).length };
     save();
     if (!problem) break;
     solved = null; // the attempt failed: ask again
     log(`${q.id}: solver problem: ${problem}`);
-    if (attempt === 2) throw new Error(`${q.id}: the solver failed twice: ${problem}`);
+    if (attempt === tries) throw new Error(`${q.id}: the solver failed ${tries === 3 ? 'twice, and so did the fallback' : 'twice'}: ${problem}`);
     msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}\nReturn the complete corrected JSON.` });
   }
   writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: run.facts, answer: run.answer }, null, 1));
@@ -184,33 +274,66 @@ export async function generate({ q, constants, llm, solverLlm = llm, style = 'te
   }
 
   // 3–4. Plan, validate, repair.
-  const system = plannerSystem(style, options);
+  const system = plannerSystem(style);
   const pm = [{ role: 'user', content: plannerPrompt(q, solved, run.facts, verified, style, options) }];
   let plan, report;
+  const plannerOpts = { maxTokens: MAX_TOKENS.planner[style] || 8192, effort: EFFORT.planner[style] || 'low' };
+  const check = (p) => {
+    const spoken = speakSymbols(p);
+    if (spoken.length) log(`${q.id}: spoke ${spoken.length} isotope symbol(s) as words`);
+    p.style = style; // the type the student chose, whatever the model wrote
+    p.options = options;
+    p.source = { text: q.text, options: q.options || [], constants: constants || '' };
+    p.facts = run.facts;
+    const fixed = normalize(p);
+    if (fixed.length) { (summary.normalized ||= []).push(...fixed); log(`${q.id}: harness normalized ${fixed.length} item(s)`); }
+    const r = validatePlan(p);
+    if (verified.option && p.answer?.option && p.answer.option !== verified.option) {
+      r.errors.push({ path: 'answer', message: `the verified answer is ${verified.option}, not ${p.answer.option}` });
+      r.ok = false;
+    }
+    return r;
+  };
+  let lastText = null;
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
-    const text = await call('planner', llm, system, pm, { maxTokens: 65536 });
-    try {
-      plan = parseJsonAnswer(text);
-      const spoken = speakSymbols(plan);
-      if (spoken.length) log(`${q.id}: spoke ${spoken.length} isotope symbol(s) as words`);
-      plan.style = style; // the type the student chose, whatever the model wrote
-      plan.options = options;
-      plan.source = { text: q.text, options: q.options || [], constants: constants || '' };
-      plan.facts = run.facts;
-      report = validatePlan(plan);
-      if (verified.option && plan.answer?.option && plan.answer.option !== verified.option) {
-        report.errors.push({ path: 'answer', message: `the verified answer is ${verified.option}, not ${plan.answer.option}` });
-        report.ok = false;
+    // A plan whose errors are all inside a few boards gets those boards back, not a whole new plan.
+    const only = attempt > 0 && plan?.boards && errorBoards(report);
+    let text, patched = false;
+    if (only) {
+      const patchMsgs = [...pm, { role: 'assistant', content: lastText }, { role: 'user', content: BOARDS_PATCH(only, formatReport(report)) }];
+      text = await call('planner', llm, system, patchMsgs, plannerOpts);
+      let next = null, answer = null;
+      try { answer = parseJsonAnswer(text); next = applyBoardPatch(plan, answer, only); } catch { next = null; }
+      if (Array.isArray(answer?.boards)) {
+        log(`${q.id}: the model returned the whole plan instead of a board patch`);
+      } else if (next) {
+        const r = check(next);
+        summary.patches = [...(summary.patches || []), { boards: only, chars: text.length, planChars: lastText.length }];
+        log(`${q.id}: board patch for ${only.join(', ')} (${text.length} chars vs ${lastText.length} for the plan)`);
+        plan = next; report = r; lastText = JSON.stringify(next); patched = true;
+      } else {
+        pm.push({ role: 'assistant', content: lastText }, { role: 'user', content: REPAIR(formatReport(report)) });
+        text = await call('planner', llm, system, pm, plannerOpts);
+        only && log(`${q.id}: the board patch did not fit; the whole plan was written again`);
       }
-    } catch (e) {
-      report = { ok: false, errors: [{ path: '(plan)', message: `not valid JSON: ${e.message}` }], warnings: [] };
+    } else {
+      if (attempt > 0) pm.push({ role: 'assistant', content: lastText }, { role: 'user', content: REPAIR(formatReport(report)) });
+      text = await call('planner', llm, system, pm, plannerOpts);
+    }
+    if (!patched) {
+      try {
+        plan = parseJsonAnswer(text);
+        report = check(plan);
+      } catch (e) {
+        report = { ok: false, errors: [{ path: '(plan)', message: `not valid JSON: ${e.message}` }], warnings: [] };
+      }
+      lastText = text;
     }
     summary.planner = { attempt, errors: report.errors.length, warnings: report.warnings.length, stats: report.stats };
     writeFileSync(join(ai, `planner-${attempt + 1}.report.txt`), formatReport(report));
     save();
     log(`${q.id}: plan attempt ${attempt + 1}: ${report.errors.length} errors, ${report.warnings.length} warnings`);
     if (report.ok || attempt === maxRepairs) break;
-    pm.push({ role: 'assistant', content: text }, { role: 'user', content: REPAIR(formatReport(report)) });
   }
 
   // 5. Last resort for harmless problems.

@@ -78,9 +78,11 @@ function writePrompt(dir, stage, n, system, messages, json) {
   return prompt;
 }
 
-/** req: { stage, system, messages: [{ role: 'user' | 'assistant', content }], json, maxTokens, log } */
+/** req: { stage, system, messages: [{ role: 'user' | 'assistant', content }], json, maxTokens, effort, log }. `effort`
+ * (low / high / max / none) is used when the model spec has no "#effort" of its own. */
 export async function complete(spec, req) {
   const m = parseModel(spec);
+  m.effort ??= req.effort;
   const { system, messages, json, maxTokens = 32768, log } = req;
   if (m.provider === 'replay' || m.provider === 'agent') {
     const key = `${m.model}|${req.stage}`, n = (replayCount.get(key) || 0) + 1;
@@ -131,12 +133,19 @@ export async function complete(spec, req) {
     : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
   const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }), ...effort,
     messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(async (x) => ({ role: x.role, content: await content(x) })))] };
-  const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
-  const c = data.choices?.[0];
-  if (!c?.message?.content) throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);
-  const u = data.usage || {};
-  return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens,
-    thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0 }, ms };
+  // DeepSeek's JSON mode can return empty content now and then; one more try is the documented remedy.
+  for (let attempt = 1; ; attempt++) {
+    const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
+    const c = data.choices?.[0];
+    if (!c?.message?.content?.trim()) {
+      if (attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
+      throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);
+    }
+    const u = data.usage || {};
+    return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens,
+      thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0,
+      ...(u.prompt_cache_miss_tokens !== undefined && { missed: u.prompt_cache_miss_tokens }) }, ms };
+  }
 }
 
 /**
@@ -146,6 +155,7 @@ export async function complete(spec, req) {
  */
 export async function stream(spec, req, onText) {
   const m = parseModel(spec);
+  m.effort ??= req.effort;
   const t0 = Date.now();
   let firstMs = null;
   const emit = (d) => { if (!d) return; if (firstMs === null) firstMs = Date.now() - t0; onText(d); };
@@ -207,7 +217,8 @@ export async function stream(spec, req, onText) {
       text += d; emit(d);
       if (c?.finish_reason) finish = c.finish_reason;
       if (j.usage) usage = { input: j.usage.prompt_tokens, output: j.usage.completion_tokens, thinking: j.usage.completion_tokens_details?.reasoning_tokens || 0,
-        cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0 };
+        cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0,
+        ...(j.usage.prompt_cache_miss_tokens !== undefined && { missed: j.usage.prompt_cache_miss_tokens }) };
     }
   };
   await consumeSse(res.body, onEvent);

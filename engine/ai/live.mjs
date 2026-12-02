@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { aligner, buildSegment, joinSegments, livePage } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
-import { autofix, generate, speakSymbols } from './pipeline.mjs';
+import { EFFORT, MAX_TOKENS, autofix, generate, speakSymbols } from './pipeline.mjs';
 import { BOARD_REPAIR, STREAM_FORMAT, plannerPrompt, plannerSystem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 
@@ -92,7 +92,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     shown[k] = board;
     const scene = compileBoard(board, bi, held);
     const task = build(async () => {
-      segs[k] = await buildSegment(lesson, scene, k, outDir, { log, align: (f) => align.align(f) });
+      segs[k] = await buildSegment(lesson, scene, k, outDir, { log, align: (f, t) => align.align(f, t) });
       const n = publish();
       if (k === 0) mark('first board playable');
       summary.boards[k] = { bi, role: board.role, title: board.title, dur: segs[k].dur, ready: since() };
@@ -123,7 +123,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     source.options = sol.q.options || [];
 
     // 3. The rest of the lesson, streamed board by board.
-    const system = plannerSystem(style, options);
+    const system = plannerSystem(style);
     const prompt = plannerPrompt(sol.q, sol.solved, sol.facts, verified, style, options) +
       STREAM_FORMAT(qb?.board ?? null, qb?.colors ?? {});
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
@@ -171,7 +171,9 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       place(bi, acceptBoard(bi));
     };
     const split = lineSplitter();
-    const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }], maxTokens: 65536, log },
+    // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
+    const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
+      maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
       (d) => split.push(d).forEach(onLine));
     split.end().forEach(onLine);
     writeFileSync(join(ai, 'planner-1.txt'), r.text);
