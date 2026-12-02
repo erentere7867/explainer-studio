@@ -11,10 +11,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
+import { derivedEntries } from '../plan/numbers.mjs';
 import { catalogue } from '../plan/schema.mjs';
 import { formatReport, lessonContext, validateBoard } from '../plan/validate.mjs';
-import { autofix, speakSymbols } from './pipeline.mjs';
-import { FORMAT, PRINCIPLES } from './prompts.mjs';
+import { autofix, normalize, renameFields, speakSymbols } from './pipeline.mjs';
+import { FORMAT, PRINCIPLES, factTable } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 
 const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
@@ -36,8 +37,6 @@ YOUR TASK (the request says which):
 No pauses. No answer options and no answer cue. Every number must be a FACT, from the question, or a "derived" entry.
 Return one JSON object: { "derived": [ ...new derived values, if any ], "boards": [ ...boards ] }`;
 
-const factTable = (facts) => Object.entries(facts || {}).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
-
 function changePrompt({ plan, bi, kind, request }) {
   const b = plan.boards[bi];
   return `QUESTION: ${plan.source?.text || ''}
@@ -47,7 +46,7 @@ KEY SENTENCE: ${plan.key_sentence}
 COLOURS (keep them): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
 FACTS (computed by code; the only numbers you may use besides the question's, small integers and round estimates):
 ${factTable(plan.facts)}
-${plan.derived?.length ? `DERIVED (already defined): ${plan.derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}
+${derivedEntries(plan).length ? `DERIVED (already defined): ${derivedEntries(plan).map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}
 ${bi > 0 ? `THE BOARD BEFORE: ${JSON.stringify(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${JSON.stringify(b)}
 
 REQUEST: ${kind === 'slower' ? 'slower: write this board again, more slowly.' : 'detour: new boards to insert after this board.'}
@@ -80,9 +79,11 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
       work.derived = [...(plan.derived || []), ...(Array.isArray(out.derived) ? out.derived : [])];
       work.boards = [...plan.boards, ...boards];
       speakSymbols({ boards });
+      normalize({ boards }); // the harness's own fixes (markup, box headings), as on every other board
       const ctx = lessonContext(work);
       const base = plan.boards.length;
       let results = boards.map((_, i) => validateBoard(work, base + i, ctx));
+      if (results.reduce((a, x) => a + renameFields(work, x).length, 0)) results = boards.map((_, i) => validateBoard(work, base + i, ctx));
       if (results.some((x) => x.errors.length) && attempt === maxRepairs) { autofix({ boards }); results = boards.map((_, i) => validateBoard(work, base + i, ctx)); }
       const errors = [...results.flatMap((x) => x.errors), ...ctx.known.errors];
       if (!errors.length) accepted = { boards, results, base };

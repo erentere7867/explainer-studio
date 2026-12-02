@@ -3,7 +3,7 @@
 import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
-import { checkBoardNumbers, knownValues } from './numbers.mjs';
+import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -57,6 +57,10 @@ function componentColors(params, out = []) {
   }
   return out;
 }
+
+/** An instruction to the voice at the start of a beat ("Say warmly:", "Read slowly and clearly:", "Speak in a calm voice:"),
+ * which text-to-speech reads aloud; not a sentence to the student ("Read the coefficients aloud: two permanganate..."). */
+export const STAGE_DIRECTION = /^\s*(?:say|read|speak)(?: (?:it|this|that|the following))?(?:,? (?:and )?(?:\w+ly|aloud|with (?:enthusiasm|energy|emphasis|feeling|a smile)|in an? [\w -]{1,25}(?:tone|voice)))+\s*:/i;
 
 const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫πθλ₀₁₂₃₄₅₆₇₈₉]/;
 
@@ -168,9 +172,15 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           for (const t of blockTexts(b)) {
             checkMarkup(p, t);
             for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
+            // Outside $...$ a TeX command is shown as typed ("\ce{CaC2O4" on the board).
+            const raw = t.split(/\$[^$]*\$/).join(' ').match(/\\[A-Za-z]+/);
+            if (raw) err(p, `"${raw[0]}" outside $...$ is shown as typed`, 'write maths and chemistry inside $...$, e.g. $\\ce{CO2}$ or $\\Delta H$');
           }
           if (type === 'math') {
             try { tex(fields.tex, true); } catch (e) { err(p, `TeX error: ${e.message.split('\n')[0]}`, 'fix the equation; \\ce{} for chemistry, \\blue{} etc. for colours'); }
+            // KaTeX shows board markup as typed ("yellow|m_O").
+            const markup = /\{[a-z]+(?:#[\w-]+)?\|/.exec(fields.tex);
+            if (markup) err(p, `board markup "${markup[0]}" inside maths is shown as typed`, 'colour a term with \\blue{...} (\\orange, \\green, \\purple, \\grey, \\yellow)');
             for (const m of fields.tex.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(p, m[1]);
             // Visible characters: about 70 fit across a wide board, about 44 in one column of a split board.
             const visible = fields.tex.replace(/\\[a-zA-Z]+|[{}\s^_]/g, '').length;
@@ -223,7 +233,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
     const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
     if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
-    if (/^\s*(say|read|speak)\b[^:]{0,40}:/i.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
+    if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
     if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
     const n = countWords(spokenText(beat.say));
     if (n > 70) warn(kpath, `${n} words in one beat`, 'split it into two beats so the board can change in between');
@@ -240,9 +250,15 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   if (board.role === 'your_turn' && style?.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
   if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
   if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix);
-  // Every number must trace back to the question or to the solver's computation.
+  // Every number must trace back to the question or to the solver's computation. The board's own derived values are
+  // computed first (over the lesson's), so a board can bring a value it needs and be repaired on its own.
   if (ctx.known) {
-    const nums = checkBoardNumbers(board, bi, ctx.known.values);
+    let values = ctx.known.values;
+    if (board.derived?.length) {
+      values = [...values];
+      for (const e of addDerived(board.derived, { ...ctx.known.scope }, values, (i, d) => `${bpath}.derived[${i}] (${d.name})`)) err(e.path, e.message, e.fix);
+    }
+    const nums = checkBoardNumbers(board, bi, values);
     for (const e of nums.errors.slice(0, 12)) err(e.path, e.message, e.fix);
     if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`);
     res.numbersChecked = nums.checked;

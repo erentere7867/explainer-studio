@@ -81,9 +81,17 @@ def pcm_file(path):
 
 
 if __name__ == "__main__":
+    # Only results go to stdout, which the engine reads as JSON: anything a library prints (the model download on
+    # first use, warnings) goes to stderr instead.
+    out, sys.stdout = sys.stdout, sys.stderr
+
+    def reply(words):
+        out.write(json.dumps(words) + "\n")
+        out.flush()
+
     if sys.argv[1] == "--serve":
         for line in sys.stdin:
             req = json.loads(line)
-            print(json.dumps(align(pcm_file(req["pcm"]), req["text"])), flush=True)
+            reply(align(pcm_file(req["pcm"]), req["text"]))
     else:
-        print(json.dumps(align(pcm_file(sys.argv[1]), sys.stdin.read())))
+        reply(align(pcm_file(sys.argv[1]), sys.stdin.read()))

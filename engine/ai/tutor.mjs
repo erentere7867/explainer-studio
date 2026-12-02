@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { evalExpr, exprNames } from '../plan/components.mjs';
-import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
+import { derivedEntries, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
 
@@ -69,7 +69,7 @@ export function questionRecord({ plan, solved, verified }) {
   const q = plan.source || {};
   const facts = Object.entries(plan.facts || {}).map(([k, f]) => `  ${k} = ${fmtNum(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`);
   const { values } = knownValues(plan);
-  const derived = (plan.derived || []).map((d) => {
+  const derived = derivedEntries(plan).map((d) => {
     const v = values.find((x) => x.name === d.name);
     return `  ${d.name} = ${d.expr}${v ? ` = ${fmtNum(v.value)}` : ''}${d.unit ? ` ${d.unit}` : ''}`;
   });

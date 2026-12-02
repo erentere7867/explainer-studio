@@ -8,10 +8,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { COLORS } from '../dsl.mjs';
 import { QUANTITY_COLORS } from '../plan/schema.mjs';
 import { formatReport, shownText, validatePlan } from '../plan/validate.mjs';
+import { dollars, totals } from './prices.mjs';
 import { complete, countTokens, filesFor, parseJsonAnswer } from './provider.mjs';
-import { BOARDS_PATCH, REPAIR, SOLVER_SYSTEM, plannerPrompt, plannerSystem, solverPrompt, wrapSolver } from './prompts.mjs';
+import { BOARDS_PATCH, REPAIR, RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, plannerPrompt, plannerSystem, practiceProblem, solverPrompt, wrapSolver } from './prompts.mjs';
 import { runPython } from './python.mjs';
 
 /** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
@@ -52,6 +54,7 @@ const ELEMENT_NAMES = Object.fromEntries(('H hydrogen,He helium,Li lithium,Be be
 export function speakSymbols(plan) {
   const fixes = [];
   for (const b of plan.boards || []) for (const beat of b.beats || []) {
+    if (typeof beat?.say !== 'string') continue; // a malformed beat: the check reports it
     // Only outside [[shown|spoken]] pairs, which are already spelled out.
     beat.say = beat.say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
       : part.replace(/\b([A-Z][a-z]?)-(\d{1,3})\b/g, (m, el, n) => {
@@ -63,18 +66,73 @@ export function speakSymbols(plan) {
   return fixes;
 }
 
-/** Output caps per stage (a call that hits one is asked again with twice the room). */
-export const MAX_TOKENS = { extract: 8192, solver: 8192, planner: { quick: 4096, explain: 8192, teach: 16384 } };
-/** Reasoning per stage, for model specs without their own "#effort": solving thinks hard, so does a full lesson. */
-export const EFFORT = { solver: 'high', planner: { quick: 'low', explain: 'low', teach: 'high' } };
+/** Output caps per stage, thinking included (a call that hits one is asked again with twice the room). A cap costs
+ * nothing unless used: it only stops a runaway answer. DeepSeek at high effort can think past 8k on a hard question. */
+export const MAX_TOKENS = { extract: 8192, solver: 16384, planner: { quick: 4096, explain: 8192, teach: 16384 } };
+/** Reasoning per stage, for model specs without their own "#effort". Solving thinks hard: a wrong answer is the worst
+ * failure, the answer key that would catch one is often missing, and solving is a small part of the cost (about
+ * $0.003 a question with DeepSeek). Writing the lesson thinks little: thinking was three quarters of its output, and the
+ * board checks and repairs catch what low effort misses. A quick lesson is written without thinking: measured on six
+ * questions, every lesson came through, at half the cost, its first board 4 s after solving instead of 19 s. Longer
+ * types keep low effort: without it a teach lesson once left out its answer board. A board's repair thinks as its
+ * lesson's writer does. */
+export const EFFORT = { solver: 'high', planner: { quick: 'none', explain: 'low', teach: 'low' } };
 
 const SPOKEN_SYMBOL = /(-?\d[\d.,]*)\s*°\s*C\b|°\s*C\b|[Δ∆]|×/g;
 const spokenSymbol = (m, n) => `[[${m}|${n ? `${n} degrees Celsius` : /C$/.test(m) ? 'degrees Celsius' : m === '×' ? 'times' : 'delta '}]]`;
+const TEX_COLOURS = Object.keys(COLORS);
+
+/** Where a block keeps text in the board's markup: [object, key] pairs, so a fix can be written back. */
+const TEXT_FIELDS = {
+  text: (b) => [[b, 'text']], heading: (b) => [[b, 'text']], note: (b) => [[b, 'text']], box: (b) => [[b, 'title'], [b, 'text']],
+  list: (b) => (b.items || []).map((_, i) => [b.items, i]), options: (b) => (b.items || []).map((_, i) => [b.items, i]),
+  table: (b) => (b.rows || []).flatMap((r) => (Array.isArray(r) ? r.map((_, i) => [r, i]) : [])),
+};
+
+/** The index just after the brace that closes the one opening at `open`, or -1 when it is never closed. */
+function closing(s, open) {
+  for (let i = open, depth = 0; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Board text: a complete \ce{...} outside $...$ is put inside it ("\ce{CO2} gas" -> "$\ce{CO2}$ gas"): text outside
+ * maths reads braces as colour markup, so the formula would show half-parsed. */
+export function chemInMaths(s) {
+  return s.split(/(\$[^$]*\$)/).map((part, i) => {
+    if (i % 2) return part; // maths already
+    let out = '', at = 0;
+    for (let k = part.indexOf('\\ce{'); k >= 0; k = part.indexOf('\\ce{', at)) {
+      const end = closing(part, k + 3);
+      if (end < 0) break; // unbalanced: left for the check to report
+      out += `${part.slice(at, k)}$${part.slice(k, end)}$`;
+      at = end;
+    }
+    return out + part.slice(at);
+  }).join('');
+}
+
+/** Maths: board colour markup {blue|x} or {blue#id|x} becomes the TeX colour \blue{x} (every board colour has one). */
+export function texColours(tex) {
+  let out = tex;
+  for (let m; (m = /\{([a-z]+)(?:#[\w-]+)?\|/.exec(out)) && TEX_COLOURS.includes(m[1]);) {
+    const end = closing(out, m.index);
+    if (end < 0) break;
+    out = `${out.slice(0, m.index)}\\${m[1]}{${out.slice(m.index + m[0].length, end - 1)}}${out.slice(end)}`;
+  }
+  return out;
+}
+
+/** A box's heading when the writer left it out (the reference lessons' most common one for each kind). */
+const BOX_TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', warn: 'Watch out' };
 const STAGE_DIRECTION = /^\s*(?:\([^)]{1,40}\)|\[[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;
 
 /**
  * Deterministic fixes made before every check, so the model is never asked to fix them: symbols the voice would
  * misread (°C, Δ, ×) given a spoken form ([[°C|degrees Celsius]]: subtitles and "at" cues keep the symbol), a leading stage direction ("(pause)", "[warmly]") dropped from the narration,
+ * a box without a heading given its kind's usual one, chemistry put inside maths and board colours in maths made TeX ones,
  * a quantity colour used on the boards but missing from the colour key declared with the first phrase it marks.
  * Spoken text inside [[shown|spoken]] is left alone. Returns the list of changes.
  */
@@ -87,6 +145,23 @@ export function normalize(plan) {
     say = say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
       : part.replace(SPOKEN_SYMBOL, spokenSymbol))).join('').replace(/ {2,}/g, ' ');
     if (say !== before && say.trim()) { beat.say = say; fixes.push(`boards[${bi}].beats[${ki}] say: "${before.slice(0, 40)}" -> "${say.slice(0, 40)}"`); }
+    for (const [si, blk] of (beat.show || []).entries()) {
+      const path = `boards[${bi}].beats[${ki}].show[${si}] (${blk?.type})`;
+      if (blk?.type === 'box' && !blk.title && BOX_TITLES[blk.kind]) {
+        blk.title = BOX_TITLES[blk.kind];
+        fixes.push(`${path}: title "${blk.title}"`);
+      }
+      // Markup in the wrong place renders as raw text: chemistry outside maths, board colours inside maths.
+      if (blk?.type === 'math' && typeof blk.tex === 'string') {
+        const tex = texColours(blk.tex);
+        if (tex !== blk.tex) { blk.tex = tex; fixes.push(`${path}: colour markup as TeX colours`); }
+      } else if (blk && TEXT_FIELDS[blk.type]) {
+        for (const [owner, key] of TEXT_FIELDS[blk.type](blk)) {
+          const text = typeof owner[key] === 'string' ? chemInMaths(owner[key]) : owner[key];
+          if (text !== owner[key]) { owner[key] = text; fixes.push(`${path}: \\ce{} put in $...$`); }
+        }
+      }
+    }
   }
   if (plan.boards) {
     plan.colors ||= {};
@@ -101,6 +176,49 @@ export function normalize(plan) {
       if (!QUANTITY_COLORS.includes(c) || plan.colors[c]) continue;
       plan.colors[c] = phrase.replace(/[$*=]/g, '').trim().slice(0, 60) || c;
       fixes.push(`colors.${c}: declared as "${plan.colors[c]}"`);
+    }
+  }
+  return fixes;
+}
+
+/** Field names models write for the schema's short ones (molecule atoms: "element" for "el", "pos" for "p"). */
+const FIELD_NAMES = { el: ['element', 'elem', 'atom', 'symbol'], p: ['pos', 'position', 'xyz', 'coords'], color: ['colour'] };
+
+/** The object a validator path points to ("boards[4].beats[3].show[1] (molecule).atoms[0]"), or undefined. */
+export function objectAt(root, path) {
+  let o = root;
+  for (const m of path.replace(/ \([^)]*\)/g, '').matchAll(/([A-Za-z_]\w*)|\[(\d+)\]/g)) {
+    if (o == null || typeof o !== 'object') return undefined;
+    o = o[m[1] ?? Number(m[2])];
+  }
+  return o;
+}
+
+/**
+ * Renames fields a model gave another name, so no repair call is spent on them: where an object both lacks a required
+ * field and has an unknown one that is a known name for it (FIELD_NAMES), or that the required name begins ("el" /
+ * "element"), the value moves to the required field. Nothing else changes, and only when the match is the one
+ * possible. `root` is what the report's paths start from. Returns the list of changes.
+ */
+export function renameFields(root, report) {
+  const at = new Map(); // path -> { missing: [], unknown: [] }
+  for (const e of report.errors || []) {
+    const m = /is missing the required field "([^"]+)"|has an unknown field "([^"]+)"/.exec(e.message);
+    if (!m) continue;
+    const slot = at.get(e.path) || at.set(e.path, { missing: [], unknown: [] }).get(e.path);
+    if (m[1]) slot.missing.push(m[1]); else slot.unknown.push(m[2]);
+  }
+  const fixes = [];
+  for (const [path, { missing, unknown }] of at) {
+    const obj = objectAt(root, path);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue;
+    for (const want of missing) {
+      const names = unknown.filter((u) => (FIELD_NAMES[want] || []).includes(u.toLowerCase()) || u.toLowerCase().startsWith(want.toLowerCase()));
+      if (names.length !== 1 || !(names[0] in obj) || want in obj) continue;
+      obj[want] = obj[names[0]];
+      delete obj[names[0]];
+      unknown.splice(unknown.indexOf(names[0]), 1);
+      fixes.push(`${path}: "${names[0]}" -> "${want}"`);
     }
   }
   return fixes;
@@ -135,7 +253,8 @@ export function applyBoardPatch(plan, patch, allowed) {
 export function autofix(plan) {
   const fixes = [];
   const loose = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  plan.boards.forEach((b, bi) => b.beats.forEach((beat, ki) => {
+  plan.boards.forEach((b, bi) => (Array.isArray(b?.beats) ? b.beats : []).forEach((beat, ki) => {
+    if (typeof beat?.say !== 'string') return; // a malformed beat: the check reports it
     const said = shownText(beat.say), low = said.toLowerCase();
     const fixAt = (o, what) => {
       if (!o.at || low.includes(o.at.toLowerCase())) return;
@@ -161,7 +280,48 @@ export function autofix(plan) {
  * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
  * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
  */
-export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, style = 'teach', options = {}, files = [], cacheDir, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+/** The key a solution is shared under across uploads and students: the question alone (spacing ignored), not who asked
+ * it, from which photo, or with which model. */
+export function solutionKey(q, constants) {
+  const norm = (x) => String(x || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(JSON.stringify([norm(q.text), (q.options || []).map(norm), norm(constants)])).digest('hex').slice(0, 24);
+}
+
+/**
+ * sharedDir: solutions shared by every upload (solutionKey), so the same question from another student is not solved
+ * again. One that disagrees with this upload's answer key is not used.
+ */
+/**
+ * One run_python call: the program's result and what the solver is told (printed lines, facts, answer, the option it
+ * matches, and anything the later checks would refuse). The answer key is never shown.
+ */
+export function runTool(q, code) {
+  const run = runPython(wrapSolver(code));
+  if (!run.ok) return { text: `the program failed:\n${String(run.error).slice(0, 2000)}` };
+  const lines = run.stdout.trim().split('\n');
+  let out;
+  try { out = JSON.parse(lines.pop()); } catch { return { text: 'the program printed no result (do not print after the last line)' }; }
+  const names = Object.keys(out.facts || {});
+  const facts = Object.entries(out.facts || {}).map(([k, f]) => `${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(8) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}`);
+  const check = verifyAnswer({ options: q.options }, out.answer);
+  // What the harness would refuse later, said now, while the program is in front of the solver.
+  const missing = [!names.length && 'no facts recorded: call fact() for every number the lesson shows',
+    !names.some((n) => /^twin_?answer/i.test(n)) && 'no twin_answer fact: solve the twin problem too and record its answer'].filter(Boolean);
+  return { run, ok: !check.problem && !missing.length, text: [lines.length ? `printed:\n${lines.join('\n').slice(0, 1500)}` : '',
+    `facts (${facts.length}):\n${facts.join('\n').slice(0, 4000)}`, `answer: ${JSON.stringify(out.answer)}`,
+    check.problem ? `check: ${check.problem}` : check.option ? `check: matches option ${check.option}. Wrong options are built from common mistakes, so a match ` +
+      'does not show the method is right: make sure the program computes exactly the quantity the question asks for.' : 'check: an open question: the value is the answer',
+    ...missing.map((m) => `missing: ${m}`)].filter(Boolean).join('\n\n') };
+}
+export const toolResult = (q, code) => runTool(q, code).text;
+
+/** What the solver writes for "python" when its final program is the one it ran last (so it is not written twice). */
+const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
+
+/** The most programs the solver may run with the tool before it must answer. */
+const TOOL_RUNS = 4;
+
+export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, solverTools = process.env.APP_SOLVER_TOOLS !== '0', style = 'teach', options = {}, files = [], cacheDir, sharedDir = null, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -169,15 +329,52 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     const n = calls.filter((c) => c.stage === stage).length + 1;
     writeFileSync(join(ai, `${stage}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
     log(`${q.id}: ${stage} call ${n} (${model})...`);
-    let r = await complete(model, { stage, system, messages, json: true, log, ...opts });
-    if (r.finish && /length|max_tokens/i.test(r.finish) && opts.maxTokens) {
-      log(`${q.id}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap, asking again with ${opts.maxTokens * 2}`);
+    const capped = (finish) => finish && /length|max_tokens/i.test(finish) && opts.maxTokens;
+    // A call that used its whole cap (often all of it thinking, so with no answer at all) is asked again with twice the room.
+    let r = await complete(model, { stage, system, messages, json: true, log, ...opts }).catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
+    if (capped(r.finish)) {
+      log(`${q.id}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${opts.maxTokens * 2}`);
       r = await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 });
     }
     writeFileSync(join(ai, `${stage}-${n}.txt`), r.text);
     calls.push({ stage, n, model, ...r.usage, ms: r.ms, finish: r.finish });
-    log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s`);
+    log(`${q.id}: ${stage} call ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s, ${dollars(r.usage.cost)}`);
     return r.text;
+  };
+  // The solver with the run_python tool: it runs its program (up to TOOL_RUNS times) and sees the facts, the answer
+  // and the option it matches before it replies with the usual JSON. Each round is one call in the summary.
+  let lastRun = null; // the last program the solver ran with the tool, and its result
+  const solveWithTools = async (model, msgs) => {
+    const convo = [...msgs];
+    for (let runs = 0; ;) {
+      const n = calls.filter((c) => c.stage === 'solver').length + 1;
+      log(`${q.id}: solver call ${n} (${model}, with run_python)...`);
+      writeFileSync(join(ai, `solver-${n}.prompt.txt`), `${SOLVER_SYSTEM + SOLVER_TOOLS}\n\n${convo.map((m) => `--- ${m.role}\n${m.content || ''}${m.tool_calls ? `\n${JSON.stringify(m.tool_calls)}` : ''}`).join('\n\n')}`);
+      // The tool stays offered throughout: told it may not call tools, DeepSeek writes the call as markup in its answer
+      // instead. Runs past the limit are refused with a reason, and the model then answers.
+      const r = await complete(model, { stage: 'solver', system: SOLVER_SYSTEM + SOLVER_TOOLS, messages: convo, json: true, log,
+        tools: [RUN_PYTHON], maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
+      calls.push({ stage: 'solver', n, model, ...r.usage, ms: r.ms, finish: r.finish, toolCalls: r.toolCalls?.length || 0 });
+      writeFileSync(join(ai, `solver-${n}.txt`), r.toolCalls?.length ? JSON.stringify({ tool_calls: r.toolCalls }, null, 1) : r.text);
+      log(`${q.id}: solver call ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s, ${dollars(r.usage.cost)}${r.toolCalls?.length ? `, ran ${r.toolCalls.length} program(s)` : ''}`);
+      if (!r.toolCalls?.length) return r.text;
+      if (runs >= TOOL_RUNS + 2) throw new Error(`the solver kept running programs after ${TOOL_RUNS} runs and was told to answer`);
+      convo.push({ role: 'assistant', content: r.text || '', tool_calls: r.toolCalls, ...(r.reasoning && { reasoning_content: r.reasoning }) });
+      for (const tc of r.toolCalls) {
+        runs++;
+        let code = '';
+        try { code = JSON.parse(tc.function?.arguments || '{}').code || ''; } catch {}
+        let result;
+        if (runs > TOOL_RUNS) result = `not run: all ${TOOL_RUNS} runs are used. Reply now with the final JSON object.`;
+        else if (!code) result = 'run_python needs {"code": "..."}';
+        else {
+          const t = runTool(q, code);
+          if (t.run) lastRun = { code, run: t.run }; // the final answer may point at it instead of copying it
+          result = t.text;
+        }
+        convo.push({ role: 'tool', tool_call_id: tc.id, content: result });
+      }
+    }
   };
   const summary = { id: q.id, style, options, llm, solverLlm, calls, started: new Date().toISOString() };
   const save = () => writeFileSync(join(ai, 'summary.json'), JSON.stringify(summary, null, 1));
@@ -195,6 +392,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
   let solved, run, verified;
   const key = createHash('sha1').update(JSON.stringify([q.text, q.options, constants, solverLlm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
   const cacheFile = cacheDir && join(cacheDir, `${q.id}-${key}.json`);
+  const sharedFile = sharedDir && join(sharedDir, `${solutionKey(q, constants)}.json`);
   if (cacheFile && existsSync(cacheFile)) {
     const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
     ({ solved, run, verified } = c);
@@ -202,6 +400,18 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     q = c.q;
     summary.solver = { cached: true, answer: run.answer, facts: Object.keys(run.facts).length };
     log(`${q.id}: reusing the solution from before (no solver call)`);
+  } else if (sharedFile && existsSync(sharedFile)) {
+    const c = JSON.parse(readFileSync(sharedFile, 'utf8'));
+    if (q.key && c.verified?.option && c.verified.option !== q.key) {
+      log(`${q.id}: a shared solution answers ${c.verified.option}, this upload's key says ${q.key}; solving again`);
+    } else {
+      ({ solved, run, verified } = c);
+      if (c.corrected) summary.corrected = c.corrected;
+      q = { ...c.q, id: q.id, key: q.key };
+      summary.solver = { cached: 'shared', answer: run.answer, facts: Object.keys(run.facts).length };
+      log(`${q.id}: reusing a solution another upload of this question got (no solver call)`);
+      if (cacheFile) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(cacheFile, JSON.stringify(c)); } // the tutor reads it here
+    }
   }
   const attach = filesFor(solverLlm, files);
   let sent = attach; // the files the current attempt's model got
@@ -217,7 +427,8 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
       sent = files3;
       log(`${q.id}: escalating the solver to ${fallbackLlm}`);
     }
-    const text = await call('solver', model, SOLVER_SYSTEM, msgs, { maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
+    const text = solverTools && !/^gemini:/.test(model) ? await solveWithTools(model, msgs)
+      : await call('solver', model, SOLVER_SYSTEM, msgs, { maxTokens: MAX_TOKENS.solver, effort: EFFORT.solver });
     let problem = null;
     try {
       solved = parseJsonAnswer(text);
@@ -229,7 +440,12 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
         q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
         log(`${q.id}: the solver corrected the question from the original`);
       }
-      run = runPython(wrapSolver(solved.python));
+      // A program the solver already ran with the tool is not run again (it is deterministic); "same as last run"
+      // stands for it, so the solver does not write it twice.
+      if (lastRun && (SAME_PROGRAM.test(String(solved.python)) || solved.python === lastRun.code)) {
+        solved.python = lastRun.code;
+        run = { ...lastRun.run };
+      } else run = runPython(wrapSolver(solved.python));
       if (!run.ok) problem = `your Python failed:\n${run.error}`;
       else {
         const out = JSON.parse(run.stdout.trim().split('\n').pop());
@@ -260,15 +476,15 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     save();
     throw new Error(`${q.id}: ${summary.verdict}; no lesson written`);
   }
-  if (cacheFile && !summary.solver.cached) {
-    mkdirSync(cacheDir, { recursive: true });
-    writeFileSync(cacheFile, JSON.stringify({ q, solved, run: { facts: run.facts, answer: run.answer }, verified, corrected: summary.corrected }));
+  if (!summary.solver.cached) {
+    const record = JSON.stringify({ q, solved, run: { facts: run.facts, answer: run.answer }, verified, corrected: summary.corrected });
+    for (const [dir, file] of [[cacheDir, cacheFile], [sharedDir, sharedFile]]) if (file) { mkdirSync(dir, { recursive: true }); writeFileSync(file, record); }
   }
   log(`${q.id}: answer ${verified.option ?? ''}${verified.value != null ? ` (${+verified.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(run.facts).length} facts`);
 
   if (solveOnly) {
     summary.finished = new Date().toISOString();
-    summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, output: 0, thinking: 0, ms: 0 });
+    summary.totals = totals(calls);
     save();
     return { summary, verified, q, solved, facts: run.facts, answer: run.answer, calls };
   }
@@ -283,11 +499,14 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     if (spoken.length) log(`${q.id}: spoke ${spoken.length} isotope symbol(s) as words`);
     p.style = style; // the type the student chose, whatever the model wrote
     p.options = options;
-    p.source = { text: q.text, options: q.options || [], constants: constants || '' };
+    const twin = practiceProblem(solved, style, options);
+    p.source = { text: q.text, options: q.options || [], constants: constants || '', ...(twin && { twin }) };
     p.facts = run.facts;
     const fixed = normalize(p);
     if (fixed.length) { (summary.normalized ||= []).push(...fixed); log(`${q.id}: harness normalized ${fixed.length} item(s)`); }
-    const r = validatePlan(p);
+    let r = validatePlan(p);
+    const renamed = renameFields(p, r);
+    if (renamed.length) { (summary.normalized ||= []).push(...renamed); log(`${q.id}: harness renamed ${renamed.length} field(s)`); r = validatePlan(p); }
     if (verified.option && p.answer?.option && p.answer.option !== verified.option) {
       r.errors.push({ path: 'answer', message: `the verified answer is ${verified.option}, not ${p.answer.option}` });
       r.ok = false;
@@ -343,7 +562,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
   }
   summary.accepted = report.ok;
   summary.finished = new Date().toISOString();
-  summary.totals = calls.reduce((t, c) => ({ input: t.input + (c.input || 0), cached: t.cached + (c.cached || 0), output: t.output + (c.output || 0), thinking: t.thinking + (c.thinking || 0), ms: t.ms + c.ms }), { input: 0, cached: 0, output: 0, thinking: 0, ms: 0 });
+  summary.totals = totals(calls);
   save();
   return { plan, report, summary };
 }

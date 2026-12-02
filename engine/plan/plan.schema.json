@@ -94,6 +94,9 @@
     },
     "constants": {
      "type": "string"
+    },
+    "twin": {
+     "type": "string"
     }
    },
    "required": [
@@ -183,6 +186,33 @@
        "half",
        "model"
       ]
+     },
+     "derived": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "expr": {
+         "type": "string",
+         "minLength": 1
+        },
+        "unit": {
+         "type": "string"
+        },
+        "means": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name",
+        "expr"
+       ],
+       "additionalProperties": false
+      }
      },
      "beats": {
       "type": "array",

@@ -24,8 +24,10 @@ export function serve(port = 0) {
 
 export async function browser() {
   const { chromium } = createRequire(import.meta.url)('playwright');
-  // SwiftShader gives headless Chromium WebGL for the 3D models without a GPU.
-  return chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  // SwiftShader gives headless Chromium WebGL for the 3D models without a GPU. CHROMIUM_PATH uses an installed Chromium
+  // or Chrome instead of Playwright's own (npx playwright install chromium).
+  return chromium.launch({ ...(process.env.CHROMIUM_PATH && { executablePath: process.env.CHROMIUM_PATH }),
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 }
 
 export async function openPart(b, server, dir) {
@@ -67,7 +69,7 @@ export async function renderPart(b, server, dir, { log = console.log, boards } =
   await page.close();
   log(`${relative(ROOT, dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
-    '-ss', String(t0), '-i', join(dir, 'audio.wav'), '-map', '0:v', '-map', '1:a', '-vf', `fps=${FPS},format=yuv420p`,
+    '-ss', String(t0), '-i', join(dir, existsSync(join(dir, 'audio.wav')) ? 'audio.wav' : 'audio.m4a'), '-map', '0:v', '-map', '1:a', '-vf', `fps=${FPS},format=yuv420p`,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000',
     '-t', String(dur), '-movflags', '+faststart', join(dir, out)]);
   rmSync(fdir, { recursive: true, force: true });

@@ -1,14 +1,14 @@
 // Explainer Studio web app (prototype): sign in with a password, upload a photo, scan, PDF or text of a question,
 // choose how it should be explained, and get a narrated video. One job runs at a time (rendering is CPU bound).
 //
-//   APP_PASSWORD=... GEMINI_API_KEY=... node app/server.mjs        (PORT: default the first free port from 8787)
-//   APP_SOLVER / APP_PLANNER (or APP_LLM for both): the models that solve and write the lesson (default: Gemini 4
-//   Hydrogen)
-//   APP_READ_LLM: the model that lists the questions of an upload (default gemini:gemini-3.8-flash)
+//   APP_PASSWORD=... DEEPSEEK_API_KEY=... node app/server.mjs      (PORT: default the first free port from 8787)
+//   APP_SOLVER / APP_PLANNER (or APP_LLM for both): the models that solve and write the lesson (default: DeepSeek V4.1
+//   Flash, DEEPSEEK_API_KEY)
+//   APP_READ_LLM: the model that lists the questions of an upload (default the same, without thinking)
 //
 // Jobs live in app-data/jobs/<id>/ (upload, extracted questions, job.json) and their lessons in
 // app-data/lessons/job-<id>/; videos come out in out/job-<id>/<part>/video.mp4. Nothing here is committed.
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -18,12 +18,16 @@ import { extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { extractQuestions, MIME } from '../engine/ai/extract.mjs';
 import { liveFeed } from '../engine/ai/live.mjs';
+import { PYTHON_IMAGE } from '../engine/ai/python.mjs';
 import { stream } from '../engine/ai/provider.mjs';
 import { makeChange } from '../engine/ai/change.mjs';
 import { checkReply, makeRound, publicQuestion, questionValues } from '../engine/ai/quiz.mjs';
 import { aligner } from '../engine/build.mjs';
+import { pruneTtsCache } from '../engine/tts.mjs';
 import { resolveSettings } from '../engine/settings.mjs';
-import { COSTS, lessonKey, openLedger } from './ledger.mjs';
+import { COSTS, lessonKeys, openLedger } from './ledger.mjs';
+import { solutionKey } from '../engine/ai/pipeline.mjs';
+import { dollars, totals } from '../engine/ai/prices.mjs';
 import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
@@ -31,31 +35,42 @@ import { SETTINGS, partId } from '../engine/settings.mjs';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const DATA = process.env.APP_DATA ? resolve(process.env.APP_DATA) : join(ROOT, 'app-data');
 const PASSWORD = process.env.APP_PASSWORD;
-// Models. Measured with DeepSeek V4.1 Flash: it solves at its default (high) effort, which got 20/20 on the
-// midterm (low effort got 19/20; the 20th was caught by the answer check), and writes lessons at low effort (faster:
-// teach 145 s instead of 204 s, accepted at once). Otherwise Gemini 4 Hydrogen does both. APP_SOLVER / APP_PLANNER
-// (or APP_LLM for both) override.
-// For now the app uses Gemini 4 Hydrogen for both (APP_SOLVER=deepseek:deepseek-flash and
-// APP_PLANNER=deepseek:deepseek-flash#low switch to the DeepSeek setup measured above).
-// Lessons are written with low thinking (faster; the checks and repairs catch the rest); solving keeps the default.
-const DEFAULTS = ['gemini:gemini-4-hydrogen', 'gemini:gemini-4-hydrogen#low'];
-const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULTS[0];
-const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULTS[1];
+// Models: DeepSeek V4.1 Flash for every stage by default (about a tenth of Gemini 4 Hydrogen's price, engine/ai/prices.mjs).
+// Thinking: high effort for solving; low for explain and teach lessons, the tutor and reading uploads; none for quick
+// lessons and the question board (pipeline.mjs EFFORT, measured with `eval --live`). The solver runs its program with a run_python tool before it answers (pipeline.mjs;
+// APP_SOLVER_TOOLS=0 turns it off): on the 2023 midterm at high effort, 20/20, 26 s and $0.0035 a question, against
+// 47 s and $0.0059 writing the program blind.
+// The solver and the lesson writer take their effort per stage from pipeline.mjs (EFFORT) unless a spec has its own
+// "#effort". APP_SOLVER / APP_PLANNER (or APP_LLM for both) and the variables below override any stage, e.g.
+// openrouter:deepseek/deepseek-v4.1-flash@<host> or gemini:gemini-4-hydrogen.
+const DEFAULT_LLM = 'deepseek:deepseek-flash';
+const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULT_LLM;
+const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULT_LLM;
 const LLM = PLANNER;
-// Listing the questions of an upload is copying, not reasoning: a fast, cheap model does it (the solver checks the copy
-// against the original anyway). Solving and writing the lesson use APP_LLM.
-// Low thinking: measured 4.6 s for a question board instead of 16.5 s (2,105 thinking tokens) at the default.
-const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || 'gemini:gemini-3.8-flash#low';
-// A streamed lesson's question board is written by a fast model while the question is being solved.
-const BOARD_LLM = process.env.APP_BOARD_LLM || READ_LLM;
+// Listing the questions of an upload (the solver checks the copy against the original anyway).
+const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || `${DEFAULT_LLM}#low`;
+// A streamed lesson's question board is written by a fast call while the question is being solved: it copies the
+// question onto the board, so without thinking (3 s instead of 10-13 s at low effort, a third of the cost).
+const BOARD_LLM = process.env.APP_BOARD_LLM || `${DEFAULT_LLM}#none`;
 // Lessons play while they are written (APP_STREAM=0: the whole lesson is written, then built, as before).
 const STREAM = process.env.APP_STREAM !== '0';
 // APP_TTS_MODEL=fake: silent narration with the right timing (development without credits).
 const TTS_MODEL = process.env.APP_TTS_MODEL;
-// The tutor: Hydrogen with low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers written by hand).
-const TUTOR = process.env.APP_TUTOR || 'gemini:gemini-4-hydrogen#low';
+// The narration model, as the lesson cache sees it (a lesson narrated by another model is narrated again, not copied).
+const NARRATOR = TTS_MODEL || SETTINGS.find((x) => x.key === 'ttsModel').default;
+// Solutions shared by every upload, by question (pipeline.mjs solutionKey).
+const SHARED_SOLVED = join(DATA, 'solved');
+// The tutor (also changes and quizzes): low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers
+// written by hand).
+const TUTOR = process.env.APP_TUTOR || `${DEFAULT_LLM}#low`;
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
 process.env.EXPLAINER_PYTHON_SANDBOX ||= '1'; // "docker" (services/python-sandbox) for the container boundary
+// The solver's programs run in that sandbox: without its image every new question would fail at solving, so the
+// server does not start without it.
+if (process.env.EXPLAINER_PYTHON_SANDBOX === 'docker') {
+  try { execFileSync('docker', ['image', 'inspect', PYTHON_IMAGE], { stdio: 'ignore' }); }
+  catch { console.error(`The Python sandbox image ${PYTHON_IMAGE} is missing: docker build -t ${PYTHON_IMAGE} services/python-sandbox`); process.exit(2); }
+}
 mkdirSync(join(DATA, 'jobs'), { recursive: true });
 mkdirSync(join(DATA, 'lessons'), { recursive: true });
 
@@ -80,6 +95,11 @@ let lastFail = 0;
 const USER = 'owner';
 const ledger = openLedger(join(DATA, 'ledger.sqlite'), { startCredits: Number(process.env.APP_START_CREDITS || 100),
   dailyCap: Number(process.env.APP_DAILY_CREDITS || Infinity), enforce: process.env.APP_CREDITS === '1' });
+// Narration clips not used for APP_TTS_CACHE_DAYS (14) are deleted, at start and then daily: finished lessons keep
+// their own compressed audio, so the cache only saves paying again for a lesson rebuilt soon after it was made.
+const pruneTts = () => { const freed = pruneTtsCache(Number(process.env.APP_TTS_CACHE_DAYS || 14)); if (freed) console.log(`narration cache: ${(freed / 1e6).toFixed(0)} MB of old clips deleted`); };
+pruneTts();
+setInterval(pruneTts, 86400e3).unref();
 
 // ── jobs ───────────────────────────────────────────────────────────────────────────────────────────────────────
 // job: { id, created, name, settings, status, error, questions, constants, lessons: { [part]: lesson } }
@@ -215,36 +235,59 @@ function startLesson(job, qid, settings) {
   const explanation = s.explanation || 'teach';
   const part = partId(qid, explanation);
   // One folder per lesson (lessons of an upload run at the same time, each with its own settings); the solutions are
-  // kept per upload, so every explanation type of a question reuses the same one.
+  // kept per upload, so every explanation type of a question reuses the same one, and shared (DATA/solved), so the
+  // same question from another upload is not solved again.
   const lessonName = lessonFolder(job.id, part);
   const lessonDir = join(DATA, 'lessons', lessonName);
   // Each explanation type is its own part; a second request with other voice settings replaces the first.
   job.lessons ||= {};
   const q0 = job.questions.find((x) => x.id === qid);
-  const key = q0 && lessonKey(q0, s, [SOLVER, PLANNER, BOARD_LLM, TTS_MODEL || null, STREAM], job.constants);
-  const hit = key && ledger.cached(key);
+  const keys = q0 && lessonKeys(q0, s, job.constants, NARRATOR);
+  const remember = (dir) => { if (keys) { ledger.remember(`full:${keys.full}`, dir); ledger.remember(`plan:${keys.plan}`, dir); } };
+  const hit = keys && ledger.cached(`full:${keys.full}`);
   if (hit && existsSync(join(hit, 'index.html'))) {
     // The same question with the same settings was taught before: the verified lesson is copied, at no cost.
     const dir = partDir(job.id, part);
-    rmSync(dir, { recursive: true, force: true });
-    cpSync(hit, dir, { recursive: true });
-    const page = join(dir, 'index.html');
+    if (resolve(hit) !== resolve(dir)) { // the same lesson asked for again in this upload is already in place
+      rmSync(dir, { recursive: true, force: true });
+      cpSync(hit, dir, { recursive: true });
+    }
+    const page = join(dir, 'index.html'), live = existsSync(join(dir, 'live.json'));
     const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
     job.lessons[part] = { qid, explanation, settings: s, status: 'done', stage: 'Ready', progress: 100, cached: true, log: [],
-      page: STREAM ? `/lesson/${job.id}/${part}/live` : `/lesson/${job.id}/${part}/`, live: STREAM || undefined, built: liveCount(dir),
+      page: live ? `/lesson/${job.id}/${part}/live` : `/lesson/${job.id}/${part}/`, live: live || undefined, built: liveCount(dir),
       seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [] };
     save(job);
     return { ok: true, cached: true };
   }
-  const ref = `lesson:${job.id}:${part}:${Date.now()}`;
-  if (!ledger.start(USER, ref, Number(process.env.APP_ACTIVE_LESSONS || 1))) return { ok: false, status: 429, error: 'a lesson is already being made; wait for it to finish' };
-  const debit = ledger.debit(USER, COSTS[explanation] ?? COSTS.teach, ref);
-  if (!debit.ok) { ledger.finish(ref); return debit; }
-  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: 'Waiting for the previous lesson', progress: 0, log: [], ref };
+  // The same lesson was written before with other voice or pace settings: it is narrated again, no model is called.
+  const planHit = keys && ledger.cached(`plan:${keys.plan}`);
+  const reusePlan = planHit && existsSync(join(planHit, 'ai', 'plan.json')) ? join(planHit, 'ai', 'plan.json') : null;
+  const ref = reusePlan ? null : `lesson:${job.id}:${part}:${Date.now()}`;
+  if (ref) {
+    // Lessons wait in line rather than being refused: up to APP_ACTIVE_LESSONS (10) per account queued or being made,
+    // APP_PARALLEL (3) made at the same time across the server.
+    const most = Number(process.env.APP_ACTIVE_LESSONS || 10);
+    if (!ledger.start(USER, ref, most)) return { ok: false, status: 429, error: `${most} lessons are already waiting or being made; wait for one to finish` };
+    const debit = ledger.debit(USER, COSTS[explanation] ?? COSTS.teach, ref);
+    if (!debit.ok) { ledger.finish(ref); return debit; }
+  }
+  job.lessons[part] = { qid, explanation, settings: s, status: 'queued', stage: reusePlan ? 'Waiting to record the narration' : 'Waiting for the previous lesson',
+    progress: 0, log: [], ...(ref ? { ref } : { reused: true }) };
   save(job);
   const lessonLog = (lesson) => (line) => {
     logTo(lesson)(line);
     for (const [re, stage, p] of STAGES) if (re.test(line)) { lesson.stage = stage; lesson.progress = Math.max(lesson.progress, p); }
+  };
+  // The lesson's own settings are the student's choices, so the output folder carries no variant suffix.
+  const writeLessonFile = () => {
+    mkdirSync(lessonDir, { recursive: true });
+    const { explanation: _, ...rest } = s;
+    writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
+      title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
+      settings: { ...rest, solver: SOLVER, planner: PLANNER, boardModel: BOARD_LLM, ...(TTS_MODEL && { ttsModel: TTS_MODEL }) },
+      solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED,
+    }, null, 1)};\n`);
   };
   const fail = (lesson, code) => {
     const why = [...lesson.log].reverse().find((l) => /error|failed|REJECTED|disagree|key says|not/i.test(l)) || `stopped (exit ${code})`;
@@ -258,13 +301,7 @@ function startLesson(job, qid, settings) {
     const lesson = job.lessons[part];
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now() });
     save(job);
-    mkdirSync(lessonDir, { recursive: true });
-    // The lesson's own settings are the student's choices, so the output folder carries no variant suffix.
-    const { explanation: _, ...rest } = s;
-    writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
-      title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
-      settings: { ...rest, solver: SOLVER, planner: PLANNER }, solved: join(DATA, 'jobs', job.id, 'solved'),
-    }, null, 1)};\n`);
+    writeLessonFile();
     const code = await runCli(['generate', lessonDir, '--only', qid, '--explanation', explanation], lessonLog(lesson));
     if (!lesson.log.some((l) => /plan accepted/.test(l))) return fail(lesson, code);
     Object.assign(lesson, { stage: 'Waiting to record the narration', progress: Math.max(lesson.progress, 70) });
@@ -275,7 +312,7 @@ function startLesson(job, qid, settings) {
   // (an MP4 is made only when asked for).
   const build = async () => {
     const lesson = job.lessons[part];
-    const code = await runCli(['check', lessonDir, '--only', part], lessonLog(lesson));
+    const code = await runCli(['check', lessonDir, '--only', part, '--rebuild'], lessonLog(lesson));
     const page = join(ROOT, 'out', lessonName, part, 'index.html');
     if (!existsSync(page) || statSync(page).mtimeMs < lesson.started) return fail(lesson, code);
     const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(page, 'utf8'));
@@ -283,7 +320,7 @@ function startLesson(job, qid, settings) {
     // The plan goes with the cached pages (ai/plan.json), so a lesson copied from the cache has its tutor and quizzes.
     const plan = join(lessonDir, `${part}.json`), copy = join(partDir(job.id, part), 'ai', 'plan.json');
     if (existsSync(plan)) { mkdirSync(join(copy, '..'), { recursive: true }); cpSync(plan, copy); }
-    if (key) ledger.remember(key, partDir(job.id, part));
+    remember(partDir(job.id, part));
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, page: `/lesson/${job.id}/${part}/`, video: null, mp4: null,
       seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [], took: Math.round((Date.now() - lesson.started) / 1000) });
     // If the solver, reading the original, corrected the listed question, show the corrected text from now on.
@@ -301,12 +338,7 @@ function startLesson(job, qid, settings) {
     const lesson = job.lessons[part];
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
     save(job);
-    mkdirSync(lessonDir, { recursive: true });
-    const { explanation: _, ...rest } = s;
-    writeFileSync(join(lessonDir, 'lesson.mjs'), `export default ${JSON.stringify({
-      title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
-      settings: { ...rest, solver: SOLVER, planner: PLANNER, boardModel: BOARD_LLM, ...(TTS_MODEL && { ttsModel: TTS_MODEL }) }, solved: join(DATA, 'jobs', job.id, 'solved'),
-    }, null, 1)};\n`);
+    writeLessonFile();
     const onLine = (line) => {
       lessonLog(lesson)(line);
       const ready = /board (\d+) ready .*; (\d+) published/.exec(line);
@@ -326,7 +358,7 @@ function startLesson(job, qid, settings) {
     Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: tl ? JSON.parse(tl[1]).dur : null, boards: boardsOf(page) || [],
       built: liveCount(dir), took: Math.round((Date.now() - lesson.started) / 1000) });
     ledger.finish(lesson.ref);
-    if (key) ledger.remember(key, dir);
+    remember(dir);
     const summary = join(dir, 'ai', 'live-summary.json');
     if (existsSync(summary)) {
       const { corrected, timeline, totals } = JSON.parse(readFileSync(summary, 'utf8'));
@@ -336,8 +368,24 @@ function startLesson(job, qid, settings) {
     }
     save(job);
   };
-  for (const t of [write, build, live]) Object.assign(t, { job: job.id, part });
-  enqueue(STREAM ? live : write, 'model');
+  // A lesson written before (reusePlan): its plan, and the solution the tutor reads, are copied; only the CPU stage runs.
+  const narrateAgain = async () => {
+    const lesson = job.lessons[part];
+    Object.assign(lesson, { status: 'running', stage: 'Recording the narration', started: Date.now() });
+    save(job);
+    writeLessonFile();
+    rmSync(partDir(job.id, part), { recursive: true, force: true }); // an earlier build of this part (maybe streamed)
+    cpSync(reusePlan, join(lessonDir, `${part}.json`));
+    const solution = join(SHARED_SOLVED, `${solutionKey(q0, job.constants)}.json`), mine = join(DATA, 'jobs', job.id, 'solved');
+    if (existsSync(solution) && !(existsSync(mine) && readdirSync(mine).some((n) => n.startsWith(`${qid}-`)))) {
+      mkdirSync(mine, { recursive: true });
+      cpSync(solution, join(mine, `${qid}-shared.json`));
+    }
+    await build();
+  };
+  for (const t of [write, build, live, narrateAgain]) Object.assign(t, { job: job.id, part });
+  if (reusePlan) enqueue(narrateAgain, 'cpu');
+  else enqueue(STREAM ? live : write, 'model');
 }
 const liveCount = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'live.json'), 'utf8')).built; } catch { return 0; } };
 
@@ -695,7 +743,7 @@ async function tutorRoute(req, res, jobId, part) {
     session.turns.push({ role: 'user', text: message || said, intent, where, about, at },
       { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image });
     saveSession(dir, session);
-    console.log(`tutor ${job.id}/${ctx.qid}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, first text ${r.firstMs} ms, ${r.ms} ms${image ? ', with a picture' : ''}`);
+    console.log(`tutor ${job.id}/${ctx.qid}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, first text ${r.firstMs} ms, ${r.ms} ms${image ? ', with a picture' : ''}, ${dollars(r.usage.cost)}`);
     res.write(`${JSON.stringify({ type: 'done' })}\n`);
   } catch (e) {
     if (!abort.signal.aborted) console.error(`tutor: ${e.message}`);
@@ -737,8 +785,8 @@ async function changeRoute(req, res, jobId, part) {
     const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
     changes.push(change);
     writeFileSync(file, JSON.stringify(changes, null, 1));
-    const tk = r.calls.reduce((a, c) => ({ input: a.input + (c.input || 0), cached: a.cached + (c.cached || 0), output: a.output + (c.output || 0), thinking: a.thinking + (c.thinking || 0) }), { input: 0, cached: 0, output: 0, thinking: 0 });
-    console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s), ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tk.input} in (${tk.cached} cached), ${tk.output} out, ${tk.thinking} thinking`);
+    const tk = totals(r.calls);
+    console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s), ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tk.input} in (${tk.cached} cached), ${tk.output} out, ${tk.thinking} thinking, ${dollars(tk.cost)} + narration`);
     const { usage, ...pub } = change;
     send(res, 200, { change: { ...pub, segs: r.segs } });
   } catch (e) {
@@ -770,7 +818,7 @@ async function quizRoute(req, res, jobId, part, answering) {
       const round = { id: current.quizzes.length + 1, level, at: Date.now(), questions: r.questions, usage: r.usage };
       current.quizzes.push(round);
       saveSession(dir, current);
-      console.log(`quiz ${job.id}/${ctx.qid} round ${round.id} (level ${level}): ${r.questions.length} kept, ${r.dropped} dropped; ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
+      console.log(`quiz ${job.id}/${ctx.qid} round ${round.id} (level ${level}): ${r.questions.length} kept, ${r.dropped} dropped; ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s, ${dollars(r.usage.cost)}`);
       return send(res, 200, { round: round.id, level, questions: round.questions.map(publicQuestion) });
     } catch (e) {
       console.error(`quiz: ${e.message}`);

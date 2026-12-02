@@ -29,25 +29,46 @@ export function numbersIn(text, { spoken = false } = {}) {
   return [...s.matchAll(/\d+(?:\.\d+)?/g)].map((m) => m[0]);
 }
 
-/** Values the plan may show: facts, derived values, and every number in the question. */
-export function knownValues(plan) {
-  const errors = [], scope = {}, values = [];
-  for (const [name, f] of Object.entries(plan.facts || {})) {
-    if (typeof f.value !== 'number') continue; // a text result (a formula) has no number to trace
-    scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit });
-  }
-  for (const [i, d] of (plan.derived || []).entries()) {
+/**
+ * Evaluates derived entries ({ name, expr, unit }) in order, each over the scope so far, into `scope` and `values`.
+ * Returns the errors, each at `at(i, d)`.
+ */
+export function addDerived(list, scope, values, at) {
+  const errors = [];
+  for (const [i, d] of (list || []).entries()) {
+    const path = at(i, d);
     const unknown = exprNames(d.expr).filter((n) => !(n in scope));
-    if (unknown.length) { errors.push({ path: `derived[${i}] (${d.name})`, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }
+    if (unknown.length) { errors.push({ path, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }
     try {
       const v = evalExpr(d.expr, scope);
       if (!Number.isFinite(v)) throw new Error('not a finite number');
       scope[d.name] = v; values.push({ name: d.name, value: v, unit: d.unit });
-    } catch (e) { errors.push({ path: `derived[${i}] (${d.name})`, message: e.message }); }
+    } catch (e) { errors.push({ path, message: e.message }); }
   }
-  const src = plan.source ? [plan.source.text, ...(plan.source.options || []), plan.source.constants || ''].join(' ') : '';
-  for (const t of numbersIn(src)) values.push({ name: 'question', value: Number(t), source: true });
-  return { values, errors };
+  return errors;
+}
+
+/** Every derived entry of a lesson: its own, then each board's, in board order (holes in a lesson being written skipped). */
+export const derivedEntries = (plan) => [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => b?.derived || [])];
+
+/**
+ * Values the plan may show: facts, derived values (the lesson's and its boards'), and every number in the problems
+ * the student is given: the question, and the practice problem (source.twin), whose givens the solver wrote and solved.
+ * Errors are the lesson's own derived entries'; a board's are reported with that board (validateBoard), which may be
+ * repaired on its own, so here a broken board entry is only left out.
+ */
+export function knownValues(plan) {
+  const scope = {}, values = [];
+  for (const [name, f] of Object.entries(plan.facts || {})) {
+    if (typeof f.value !== 'number') continue; // a text result (a formula) has no number to trace
+    scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit });
+  }
+  const errors = addDerived(plan.derived, scope, values, (i, d) => `derived[${i}] (${d.name})`);
+  for (const b of plan.boards || []) addDerived(b?.derived, scope, values, () => '');
+  const src = plan.source || {};
+  for (const t of numbersIn([src.text || '', ...(src.options || []), src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
+  for (const t of numbersIn(src.twin || '')) values.push({ name: 'practice problem', value: Number(t), source: true });
+  return { values, errors, scope };
 }
 
 /** Is the written number t one of the known values, at the precision it is written with (any power of ten)? */
@@ -58,13 +79,17 @@ export function matchNumber(t, values) {
   let best = null;
   for (const v of values) {
     const a = Math.abs(v.value);
-    if (!a) continue;
-    for (let k = -12; k <= 12; k++) {
+    if (!a || !Number.isFinite(a)) continue;
+    // Any power of ten: the exponent is notation (1.986475 written with "× 10^{-25}" is hc = 1.9864748e-25). The power
+    // that brings the value nearest the written number, and its neighbours; a fixed range of powers (±12) once missed
+    // every physical constant (Planck, Avogadro, Rydberg) and refused correct boards.
+    const k0 = Math.round(Math.log10(n / a));
+    for (const k of [k0 - 1, k0, k0 + 1]) {
       const w = a * 10 ** k;
       if (Math.abs(n - w) <= tol + 1e-12 * w) return { ok: true, by: v };
     }
     // Nearest candidate at the same order of magnitude, for the error message.
-    const k = Math.round(Math.log10(n / a)), w = a * 10 ** k, rel = Math.abs(n - w) / n;
+    const k = k0, w = a * 10 ** k, rel = Math.abs(n - w) / n;
     if (!best || rel < best.rel) best = { rel, v, w };
   }
   return { ok: false, nearest: best };
@@ -126,7 +151,7 @@ const untracedFix = (m) => {
   const near = m.nearest && m.nearest.rel < 0.2
     ? `the nearest known value is ${m.nearest.v.name} = ${+m.nearest.v.value.toPrecision(7)}${m.nearest.v.unit ? ` ${m.nearest.v.unit}` : ''}; `
     : '';
-  return `${near}write a value from facts at its precision, or add {"name", "expr"} to "derived" computing it from facts`;
+  return `${near}write a value from facts at its precision, or add {"name", "expr", "unit"} computing it from facts to this board's "derived"`;
 };
 
 export function checkNumbers(plan) {

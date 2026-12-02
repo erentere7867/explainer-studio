@@ -4,8 +4,9 @@
 // Gemini 3.8 TTS reads the `text` field verbatim; tone goes in speech_metadata.style (an inline "Say cheerfully:"
 // is spoken aloud). Unary responses are 24 kHz mono 16-bit WAV.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ttsCostOf } from './ai/prices.mjs';
 
 export const RATE = 24000;
 
@@ -80,7 +81,7 @@ async function requestWorker(text, voice) {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300_000) });
       if (res.ok) {
         const r = await res.json();
-        return { pcm: Buffer.from(r.audioBase64, 'base64'), words: r.words };
+        return { pcm: Buffer.from(r.audioBase64, 'base64'), words: r.words, gpuMs: r.ms?.total || 0 };
       }
       err = `HTTP ${res.status} ${(await res.text()).slice(0, 400)}`;
     } catch (e) { err = e.message; }
@@ -90,24 +91,58 @@ async function requestWorker(text, voice) {
   }
 }
 
+/** What this process has paid for narration: clips generated (cache hits are free), seconds of audio, characters
+ * read, GPU time on the worker, and dollars (prices.mjs). Read a difference before and after to price one lesson. */
+export const ttsUsage = { clips: 0, seconds: 0, chars: 0, gpuMs: 0, cost: 0 };
+function count(voice, text, pcm, gpuMs = 0) {
+  const seconds = pcm.length / 2 / RATE;
+  Object.assign(ttsUsage, { clips: ttsUsage.clips + 1, seconds: ttsUsage.seconds + seconds, chars: ttsUsage.chars + text.length,
+    gpuMs: ttsUsage.gpuMs + gpuMs, cost: ttsUsage.cost + (ttsCostOf(voice.model, { seconds, chars: text.length, gpuMs }) || 0) });
+}
+
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
   const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model, voice.name, voice.style, t]))
     .digest('hex') + '.pcm');
   const todo = [...new Set(texts)].filter((t) => !existsSync(file(t)));
+  // A clip in use stays in the cache (pruneTtsCache removes clips by age).
+  const now = new Date();
+  for (const t of new Set(texts)) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) if (existsSync(f)) utimesSync(f, now, now);
   if (todo.length) log(`TTS: generating ${todo.length} of ${new Set(texts).size} clips with ${voice.model}/${voice.name}`);
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: parallel }, async () => {
     while (next < todo.length) {
       const t = todo[next++];
       if (isWorkerModel(voice.model)) {
-        const { pcm, words } = await requestWorker(t, voice);
+        const { pcm, words, gpuMs } = await requestWorker(t, voice);
         writeFileSync(`${file(t)}.words.json`, JSON.stringify(words));
         writeFileSync(file(t), pcm);
-      } else writeFileSync(file(t), await request(t, voice));
+        count(voice, t, pcm, gpuMs);
+      } else {
+        const pcm = await request(t, voice);
+        writeFileSync(file(t), pcm);
+        count(voice, t, pcm);
+      }
       if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);
     }
   }));
   return texts.map(file);
+}
+
+/**
+ * Deletes narration clips not used for `days` (and their word times). The cache only saves paying again for a lesson
+ * rebuilt soon after it was made (another speed or gap setting); finished lessons keep their own compressed audio.
+ * A clip is "used" when it is read, so its time is refreshed on every build (synthAll touches it). Returns the bytes freed.
+ */
+export function pruneTtsCache(days = 14) {
+  if (!existsSync(CACHE)) return 0;
+  const before = Date.now() - days * 86400e3;
+  let freed = 0;
+  for (const f of readdirSync(CACHE)) {
+    const file = join(CACHE, f), st = statSync(file);
+    // Paced copies are no longer cached at all (build.mjs applyPace): left over from before, they go now.
+    if (st.mtimeMs < before || f.includes('.pace-')) { freed += st.size; rmSync(file, { force: true }); }
+  }
+  return freed;
 }

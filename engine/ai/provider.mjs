@@ -3,14 +3,18 @@
 //   deepseek:<model>      DeepSeek's own API (DEEPSEEK_API_KEY), e.g. deepseek:deepseek-flash (V4.1 Flash, reads images)
 //   opencode:<model>      OpenCode Zen, OpenAI-compatible (OPENCODE_API_KEY), e.g. opencode:deepseek-v4.1-flash
 //   openai:<model>@<url>  any OpenAI-compatible chat-completions endpoint (OPENAI_API_KEY)
+//   openrouter:<model>[@<host>]   OpenRouter (OPENROUTER_API_KEY); "@<host>" pins one host with no fallback to others
+//                         (its price and quantization are what was measured), e.g.
+//                         openrouter:deepseek/deepseek-v4.1-flash@particle. OpenRouter reports each call's cost.
 //   A "#low" / "#high" / "#max" suffix sets the reasoning effort where the API has one (deepseek:deepseek-flash#low);
 //   "#none" turns thinking off (DeepSeek).
 //   replay:<dir>          recorded responses <dir>/<stage>-<n>.txt, for tests that must not spend credits
 //   agent:<dir>           an outside agent answers: a missing answer is requested as <dir>/<stage>-<n>.prompt.md and
 //                         the run stops (error.needResponse); run again once <dir>/<stage>-<n>.txt exists. Runs are
 //                         deterministic, so earlier answers replay and the conversation continues where it stopped.
-// complete() returns { text, usage: { input, output, thinking }, ms }. Calls wait up to 20 minutes for an answer:
-// thinking models can be silent for minutes, and Node's fetch gives up on headers after 5.
+// complete() returns { text, usage: { input, cached, output, thinking, cost }, ms }: cost in dollars (prices.mjs), null
+// when the price is not known. Calls wait up to 20 minutes for an answer: thinking models can be silent for minutes,
+// and Node's fetch gives up on headers after 5.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,6 +22,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { jsonrepair } from 'jsonrepair';
 import { EnvHttpProxyAgent, FormData, fetch } from 'undici';
+import { costOf } from './prices.mjs';
 
 process.removeAllListeners('warning'); // undici marks EnvHttpProxyAgent experimental on every start
 const dispatcher = new EnvHttpProxyAgent({ headersTimeout: 20 * 60e3, bodyTimeout: 20 * 60e3 });
@@ -26,10 +31,54 @@ export function parseModel(spec) {
   const i = spec.indexOf(':');
   if (i < 0) throw new Error(`model "${spec}": write provider:model, e.g. gemini:gemini-4-hydrogen`);
   const provider = spec.slice(0, i), rest = spec.slice(i + 1);
-  if (!['gemini', 'deepseek', 'opencode', 'openai', 'replay', 'agent'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
+  if (!['gemini', 'deepseek', 'opencode', 'openrouter', 'openai', 'replay', 'agent'].includes(provider)) throw new Error(`unknown provider "${provider}"`);
   const [main, effort] = rest.split('#');
   const [model, url] = main.split('@');
   return { provider, model, url, effort, spec };
+}
+
+/** An answer with no text. `finish` says why: "length" (or MAX_TOKENS) means the thinking used all the room, and the
+ * caller may ask again with more (pipeline.mjs does). */
+function noText(m, finish, detail = `finish ${finish}`) {
+  const e = new Error(`no text from ${m.model} (${detail})`);
+  e.finish = finish;
+  return e;
+}
+
+/** Endpoint, key and the provider-specific body fields of an OpenAI-compatible call. */
+const ENDPOINTS = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
+  deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'],
+  openrouter: ['https://openrouter.ai/api/v1/chat/completions', 'OPENROUTER_API_KEY'] };
+function openaiTarget(m) {
+  const known = ENDPOINTS[m.provider];
+  const url = known ? known[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
+  const keyName = known ? known[1] : 'OPENAI_API_KEY', key = process.env[keyName];
+  if (!key) throw new Error(`Set ${keyName}.`);
+  let extra;
+  if (m.provider === 'openrouter') {
+    // One reasoning field for every model; the cost of each call in the usage; a pinned host never falls back.
+    extra = { usage: { include: true }, ...(m.effort && { reasoning: m.effort === 'none' ? { enabled: false } : { effort: m.effort === 'max' ? 'high' : m.effort } }),
+      ...(m.url && { provider: { order: [m.url], allow_fallbacks: false } }) };
+  } else {
+    // "#none" turns thinking off (DeepSeek), "#low" / "#high" / "#max" set its effort.
+    extra = m.effort === 'none' ? { thinking: { type: 'disabled' } }
+      : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
+  }
+  return { url, key, extra };
+}
+
+/** Usage of an OpenAI-compatible answer (reasoning tokens are part of completion_tokens there). */
+function openaiUsage(spec, u = {}) {
+  const usage = { input: u.prompt_tokens, output: u.completion_tokens, thinking: u.completion_tokens_details?.reasoning_tokens || 0,
+    cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0,
+    ...(u.prompt_cache_miss_tokens !== undefined && { missed: u.prompt_cache_miss_tokens }), ...(typeof u.cost === 'number' && { cost: u.cost }) };
+  return { ...usage, cost: costOf(spec, usage) };
+}
+
+/** Usage of a Gemini answer (thinking tokens are counted apart from the output there, and billed as output). */
+function geminiUsage(spec, u = {}) {
+  const usage = { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0, cached: u.cachedContentTokenCount || 0 };
+  return { ...usage, cost: costOf(spec, { ...usage, thinkingApart: true }) };
 }
 
 async function post(url, headers, body, { retries = 3, log }) {
@@ -102,7 +151,11 @@ export async function complete(spec, req) {
       throw e;
     }
     const text = readFileSync(file, 'utf8');
-    return { text, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true }, ms: 0 };
+    // A recorded tool call: {"tool_calls": [{ "id", "type": "function", "function": { "name", "arguments" } }]}.
+    if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
+      return { text: '', toolCalls: JSON.parse(text).tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
+    }
+    return { text, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
   }
   if (m.provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;
@@ -111,40 +164,38 @@ export async function complete(spec, req) {
       { 'x-goog-api-key': key }, geminiBody({ system, messages, json, maxTokens, effort: m.effort }), { log });
     const cand = data.candidates?.[0];
     const text = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
-    if (!text) throw new Error(`no text from ${m.model} (finishReason ${cand?.finishReason}, block ${data.promptFeedback?.blockReason})`);
-    const u = data.usageMetadata || {};
+    if (!text) throw noText(m, cand?.finishReason, `finishReason ${cand?.finishReason}, block ${data.promptFeedback?.blockReason}`);
     // cachedContentTokenCount: the part of the prompt Gemini served from its implicit cache (billed at a discount).
-    return { text, finish: cand.finishReason, usage: { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0,
-      cached: u.cachedContentTokenCount || 0 }, ms };
+    return { text, finish: cand.finishReason, usage: geminiUsage(spec, data.usageMetadata), ms };
   }
-  const ENDPOINT = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
-    deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'] }[m.provider];
-  const url = ENDPOINT ? ENDPOINT[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
-  const keyName = ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY', key = process.env[keyName];
-  if (!key) throw new Error(`Set ${keyName}.`);
+  const { url, key, extra: effort } = openaiTarget(m);
   // Files go before the text, so requests about the same upload share a prefix (cache hits). DeepSeek reads documents
   // it parsed itself (uploaded once, referenced by file_id); images go inline everywhere.
   const part = async (f) => (m.provider === 'deepseek' && !f.mimeType.startsWith('image/')
     ? { type: 'file', file_id: await deepseekFile(f, key, log) }
     : { type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } });
   const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
-  // Reasoning: "#none" turns thinking off (DeepSeek), "#low" / "#high" / "#max" set its effort.
-  const effort = m.effort === 'none' ? { thinking: { type: 'disabled' } }
-    : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
-  const body = { model: m.model, max_tokens: maxTokens, ...(json && { response_format: { type: 'json_object' } }), ...effort,
-    messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(async (x) => ({ role: x.role, content: await content(x) })))] };
+  // Tool use (OpenAI-compatible APIs): an assistant turn may carry tool_calls (and, with thinking on, the reasoning that
+  // led to them, which DeepSeek wants back within the same question), answered by role "tool" messages.
+  const message = async (x) => (x.role === 'tool' ? { role: 'tool', tool_call_id: x.tool_call_id, content: x.content }
+    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }) });
+  const { tools, toolChoice } = req;
+  const body = { model: m.model, max_tokens: maxTokens, ...(json && !tools && { response_format: { type: 'json_object' } }), ...effort,
+    ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }),
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(message))] };
   // DeepSeek's JSON mode can return empty content now and then; one more try is the documented remedy.
   for (let attempt = 1; ; attempt++) {
     const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
     const c = data.choices?.[0];
+    if (c?.message?.tool_calls?.length) {
+      return { text: c.message.content || '', toolCalls: c.message.tool_calls, reasoning: c.message.reasoning_content || null,
+        finish: c.finish_reason, usage: openaiUsage(spec, data.usage), ms };
+    }
     if (!c?.message?.content?.trim()) {
       if (attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
-      throw new Error(`no text from ${m.model} (finish ${c?.finish_reason})`);
+      throw noText(m, c?.finish_reason);
     }
-    const u = data.usage || {};
-    return { text: c.message.content, finish: c.finish_reason, usage: { input: u.prompt_tokens, output: u.completion_tokens,
-      thinking: u.completion_tokens_details?.reasoning_tokens || 0, cached: u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0,
-      ...(u.prompt_cache_miss_tokens !== undefined && { missed: u.prompt_cache_miss_tokens }) }, ms };
+    return { text: c.message.content, finish: c.finish_reason, usage: openaiUsage(spec, data.usage), ms };
   }
 }
 
@@ -177,14 +228,9 @@ export async function stream(spec, req, onText) {
     headers = { 'x-goog-api-key': key };
     body = geminiBody({ system, messages, json, maxTokens, effort: m.effort });
   } else {
-    const ENDPOINT = { opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
-      deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'] }[m.provider];
-    url = ENDPOINT ? ENDPOINT[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
-    const key = process.env[ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY'];
-    if (!key) throw new Error(`Set ${ENDPOINT ? ENDPOINT[1] : 'OPENAI_API_KEY'}.`);
-    headers = { Authorization: `Bearer ${key}` };
-    const effort = m.effort === 'none' ? { thinking: { type: 'disabled' } }
-      : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
+    const t = openaiTarget(m), effort = t.extra;
+    url = t.url;
+    headers = { Authorization: `Bearer ${t.key}` };
     body = { model: m.model, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true }, ...effort,
       ...(json && { response_format: { type: 'json_object' } }),
       messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map((x) => ({ role: x.role,
@@ -209,20 +255,17 @@ export async function stream(spec, req, onText) {
       const d = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
       text += d; emit(d);
       if (cand?.finishReason) finish = cand.finishReason;
-      const u = j.usageMetadata;
-      if (u) usage = { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0, cached: u.cachedContentTokenCount || 0 };
+      if (j.usageMetadata) usage = geminiUsage(spec, j.usageMetadata);
     } else {
       const c = j.choices?.[0];
       const d = c?.delta?.content || '';
       text += d; emit(d);
       if (c?.finish_reason) finish = c.finish_reason;
-      if (j.usage) usage = { input: j.usage.prompt_tokens, output: j.usage.completion_tokens, thinking: j.usage.completion_tokens_details?.reasoning_tokens || 0,
-        cached: j.usage.prompt_cache_hit_tokens ?? j.usage.prompt_tokens_details?.cached_tokens ?? 0,
-        ...(j.usage.prompt_cache_miss_tokens !== undefined && { missed: j.usage.prompt_cache_miss_tokens }) };
+      if (j.usage) usage = openaiUsage(spec, j.usage);
     }
   };
   await consumeSse(res.body, onEvent);
-  if (!text) throw new Error(`no text from ${m.model} (finish ${finish})`);
+  if (!text) throw noText(m, finish);
   return { text, finish, usage, ms: Date.now() - t0, firstMs };
 }
 

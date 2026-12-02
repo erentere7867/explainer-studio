@@ -1,8 +1,7 @@
-// Lesson part -> out/<lesson>/<part>/{index.html, audio.wav, subs.srt}. Narration is generated first, and the board
+// Lesson part -> out/<lesson>/<part>/{index.html, audio.m4a, subs.srt}. Narration is generated first, and the board
 // follows it: Whisper's word timestamps decide when each line is written.
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { RATE, synthAll } from './tts.mjs';
@@ -16,20 +15,27 @@ const SUB_MAX = 88; // characters per subtitle line pair
 const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se ' +
   'Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf ' +
   'Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra U Pu').split(' '));
-const SUB = '₀₁₂₃₄₅₆₇₈₉';
+const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
-// Chemical formulas in subtitles get real subscripts: "K2Cr2O7" -> "K₂Cr₂O₇". Only tokens made entirely of element
-// symbols, digits and brackets qualify, so ordinary words and numbers are left alone.
+// Chemical formulas in subtitles get real subscripts: "K2Cr2O7" -> "K₂Cr₂O₇", and a single element's ion its charge as a
+// superscript: "Mn2+" -> "Mn²⁺" (a polyatomic one, "SO42-", is ambiguous and keeps its digits). Only tokens made entirely
+// of element symbols, digits and brackets qualify, so ordinary words and numbers are left alone. Every character is
+// replaced by one character, so positions in the text do not move (cue phrases are found before this, build.layout).
 function formulaSubscripts(s) {
-  return s.replace(/\b[A-Z][A-Za-z0-9()]*\d[A-Za-z0-9()]*/g, (tok) => {
+  return s.replace(/\b[A-Z][A-Za-z0-9()]*\d[A-Za-z0-9()]*([+\-−]?)/g, (all, sign, at, str) => {
+    const tok = sign ? all.slice(0, -1) : all;
     const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g);
-    if (!parts || parts.join('') !== tok) return tok;
-    if (!parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return tok;
-    return tok.replace(/([A-Za-z)])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUB[c]).join(''));
+    if (!parts || parts.join('') !== tok) return all;
+    if (!parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return all;
+    // A charge ends the formula ("Mn2+ ion"); a hyphen inside a word does not ("O2-rich").
+    const charge = sign && !/[A-Za-z0-9]/.test(str[at + all.length] || '');
+    if (charge && parts.length === 2) return parts[0] + [...parts[1]].map((c) => SUP[c]).join('') + (sign === '+' ? '⁺' : '⁻');
+    return tok.replace(/([A-Za-z)])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUB[c]).join('')) + sign;
   });
 }
+const unwrap = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1'); // what [[shown|spoken]] shows
 export const spoken = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
-export const shown = (s) => formulaSubscripts(s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1'));
+export const shown = (s) => formulaSubscripts(unwrap(s));
 
 function chunk(text) {
   if (text.length <= SUB_MAX) return [text];
@@ -120,12 +126,9 @@ export function mapTime(cuts, t) {
   return (x - removed) / RATE;
 }
 
+// Not cached: it takes milliseconds, and a cached copy of every clip at every pace doubled the narration cache.
 function applyPace(pcmFile, pcm, words, pace) {
-  const key = createHash('sha1').update(JSON.stringify({ v: 3, ...pace })).digest('hex').slice(0, 10);
-  const file = `${pcmFile}.pace-${key}`;
-  if (existsSync(`${file}.pcm`) && existsSync(`${file}.json`)) {
-    return { pcm: readFileSync(`${file}.pcm`), words: JSON.parse(readFileSync(`${file}.json`, 'utf8')) };
-  }
+  const file = `${pcmFile}.pace-${process.pid}-${Date.now()}`;
   const F = Math.round(RATE * 0.01); // 10 ms frames
   const loud = (f) => { let q = 0; for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; } return Math.sqrt(q / F) >= QUIET; };
   const cuts = []; // [from, to) in samples
@@ -148,15 +151,14 @@ function applyPace(pcmFile, pcm, words, pace) {
   let out = Buffer.concat(kept);
   let moved = words.map(([w, s, e, ...r]) => [w, mapTime(cuts, s), mapTime(cuts, e), ...r]);
   if (pace.tempo && pace.tempo !== 1) {
-    writeFileSync(`${file}.in.pcm`, out);
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
-      '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', `${file}.pcm`]);
-    out = readFileSync(`${file}.pcm`);
-    rmSync(`${file}.in.pcm`, { force: true });
+    try {
+      writeFileSync(`${file}.in.pcm`, out);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
+        '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', `${file}.pcm`]);
+      out = readFileSync(`${file}.pcm`);
+    } finally { rmSync(`${file}.in.pcm`, { force: true }); rmSync(`${file}.pcm`, { force: true }); }
     moved = moved.map(([w, s, e, ...r]) => [w, s / pace.tempo, e / pace.tempo, ...r]);
   }
-  writeFileSync(`${file}.pcm`, out);
-  writeFileSync(`${file}.json`, JSON.stringify(moved));
   return { pcm: out, words: moved };
 }
 
@@ -271,7 +273,9 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
       const from = bi ? cut[bi - 1] : 0, to = cut[bi];
       audio.push({ at: from + offset, from, to });
       const shift = offset;
-      const text = shown(beat.say);
+      // Cue phrases are found in the narration as the validator finds them (before formulas get their sub- and
+      // superscripts, which keep every position), so a phrase it accepted is always found here.
+      const text = unwrap(beat.say);
       // Time at a fraction of the beat's text, following the narrator's actual pace word by word.
       const when = (f) => {
         const c = f * beat.chars.at(-1);
@@ -305,7 +309,7 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
       for (const o of beat.items.filter((x) => x.kind === 'op')) {
         tl.ops.push({ id: o.id, op: o.op, t: +at(o.at, t0).toFixed(3), dur: o.dur ?? (o.op === 'show' ? 0.8 : 0.3), hold: o.hold });
       }
-      const pieces = text.split(/(?<=[.?!])\s+/).flatMap(chunk);
+      const pieces = shown(beat.say).split(/(?<=[.?!])\s+/).flatMap(chunk); // subtitles show formulas as formulas
       const len = pieces.reduce((x, p) => x + p.length + 1, 0);
       let c = 0;
       for (const p of pieces) {
@@ -342,10 +346,14 @@ function assemble(pcm, audio, dur) {
 
 function writeLesson(lesson, part, outDir, tl, sceneHtml, out) {
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, 'audio.wav'), Buffer.concat([wavHeader(out.length), out]));
-  // The web player streams compressed audio (a 10-minute WAV is about 29 MB; this is about 5); the renderer muxes the WAV.
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', join(outDir, 'audio.wav'), '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
-    '-movflags', '+faststart', join(outDir, 'audio.m4a')]);
+  // Only the compressed audio is kept: the player streams it and the MP4 renderer muxes it (a 10-minute WAV is about
+  // 29 MB; this is about 5). A WAV left by an earlier build would go stale, so it goes too.
+  const wav = join(outDir, `audio.${process.pid}.wav`);
+  try {
+    writeFileSync(wav, Buffer.concat([wavHeader(out.length), out]));
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', wav, '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
+      '-movflags', '+faststart', join(outDir, 'audio.m4a')]);
+  } finally { rmSync(wav, { force: true }); rmSync(join(outDir, 'audio.wav'), { force: true }); }
   tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
@@ -366,16 +374,19 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
  * times, timeline (starting at 0) and HTML, in <outDir>/seg/<k>.{json,m4a,pcm}. The player appends it; joinSegments
  * makes the usual single page at the end.
  */
-export async function buildSegment(lesson, scene, k, outDir, { log = console.log, align } = {}) {
+export async function buildSegment(lesson, scene, k, outDir, { log = console.log, align, keepPcm = false } = {}) {
   const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log, align });
   const { tl, sceneHtml, audio } = layout(lesson, [scene], cut, { first: k, offset: k ? SCENE_IN : 0.2 });
   tl.heard = +matched.toFixed(3);
   const out = assemble(pcm, audio, tl.dur);
   const dir = join(outDir, 'seg');
   mkdirSync(dir, { recursive: true });
+  // The raw audio is kept only until joinSegments needs it (keepPcm, a streamed lesson); the player streams the AAC.
   writeFileSync(join(dir, `${k}.pcm`), out);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', join(dir, `${k}.pcm`),
-    '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', join(dir, `${k}.m4a`)]);
+  try {
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', join(dir, `${k}.pcm`),
+      '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', join(dir, `${k}.m4a`)]);
+  } finally { if (!keepPcm) rmSync(join(dir, `${k}.pcm`), { force: true }); }
   const seg = { k, id: `s${k}`, title: shown(scene.title).replace(/\*\*|==|\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
   writeFileSync(join(dir, `${k}.json`), JSON.stringify(seg));
   return seg;
@@ -402,7 +413,15 @@ export function joinSegments(lesson, part, segs, outDir) {
   tl.dur = +at.toFixed(3);
   tl.heard = +(segs.reduce((a, s) => a + (s.tl.heard || 1), 0) / Math.max(1, segs.length)).toFixed(3);
   writeLesson(lesson, part, outDir, tl, segs.map((s) => s.html), Buffer.concat(pcms));
+  dropSegmentAudio(outDir);
   return tl;
+}
+
+/** Removes the raw audio of a streamed lesson's segments (the AAC of each stays; the joined lesson has its own). */
+export function dropSegmentAudio(outDir) {
+  const dir = join(outDir, 'seg');
+  if (!existsSync(dir)) return;
+  for (const f of readdirSync(dir)) if (f.endsWith('.pcm')) rmSync(join(dir, f), { force: true });
 }
 
 /** The page a streamed lesson plays in while it is being written: empty, and it fetches boards as they are ready. */

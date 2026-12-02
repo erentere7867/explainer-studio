@@ -46,10 +46,11 @@ export const SETTINGS = [
     min: 0.5, max: 2, step: 0.25, hint: '× the length the lesson asks for', appliesTo: ['teach', 'explain'] },
   { key: 'ttsModel', group: 'Models', label: 'Narration model', stage: 'narration', type: 'text',
     default: process.env.TTS_PROVIDER === 'modal' ? 'libra-tts' : 'gemini-3.8-flash-lite-tts' },
-  { key: 'solver', group: 'Models', label: 'Model that solves the question', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen',
-    hint: 'provider:model, e.g. gemini:gemini-4-hydrogen, opencode:deepseek-v4.1-flash, agent:<dir>' },
-  { key: 'planner', group: 'Models', label: 'Model that writes the lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-4-hydrogen#low' },
-  { key: 'boardModel', group: 'Models', label: 'Model that writes the question board of a streamed lesson', stage: 'plan', type: 'text', default: 'gemini:gemini-3.8-flash#low' },
+  { key: 'solver', group: 'Models', label: 'Model that solves the question', stage: 'plan', type: 'text', default: 'deepseek:deepseek-flash',
+    hint: 'provider:model, e.g. deepseek:deepseek-flash, openrouter:deepseek/deepseek-v4.1-flash@<host>, gemini:gemini-4-hydrogen, agent:<dir>' },
+  { key: 'planner', group: 'Models', label: 'Model that writes the lesson', stage: 'plan', type: 'text', default: 'deepseek:deepseek-flash',
+    hint: 'without "#effort" the effort for each explanation type comes from engine/ai/pipeline.mjs (EFFORT)' },
+  { key: 'boardModel', group: 'Models', label: 'Model that writes the question board of a streamed lesson', stage: 'plan', type: 'text', default: 'deepseek:deepseek-flash#none' },
 ];
 const BY_KEY = Object.fromEntries(SETTINGS.map((s) => [s.key, s]));
 

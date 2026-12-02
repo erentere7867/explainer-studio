@@ -128,6 +128,8 @@ export const CUES = {
 const cue = obj({ do: { enum: Object.keys(CUES) }, target: str, at: str,
   hold: { anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { const: 'forever' }] } }, ['do', 'target']);
 
+const derived = { type: 'array', items: obj({ name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, expr: str, unit: { type: 'string' }, means: { type: 'string' } }, ['name', 'expr']) };
+
 /** Structural schema (blocks checked per type afterwards, so errors stay local and readable). */
 export const planSchema = obj({
   version: { const: 1 },
@@ -142,12 +144,15 @@ export const planSchema = obj({
   options: obj({ practice: { type: 'boolean' }, recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
   // Provenance, filled in by the harness (not the model): the question as given, and the values the solver's code
   // computed. With facts present, every number in the lesson must trace back to them (numbers.mjs).
-  source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
+  // twin: the practice problem the solver wrote and solved, when the lesson has one (its givens are numbers too).
+  source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' }, twin: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' } }, ['value']) },
   // Numbers the lesson needs beyond the facts, as expressions over facts ("1 + ratio"), so they are computed too.
-  derived: { type: 'array', items: obj({ name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, expr: str, unit: { type: 'string' }, means: { type: 'string' } }, ['name', 'expr']) },
+  derived,
   boards: { type: 'array', minItems: 1, items: obj({
     role: { enum: Object.keys(ROLES) }, title: str, layout: { enum: ['wide', 'split', 'half', 'model'] },
+    // A board may bring the derived values it needs (written board by board, a lesson cannot add them to its header).
+    derived,
     beats: { type: 'array', minItems: 1, items: obj({
       say: str,
       show: { type: 'array', items: { type: 'object', required: ['type'], properties: { type: { enum: BLOCK_TYPES } } } },

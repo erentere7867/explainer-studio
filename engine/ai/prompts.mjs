@@ -39,6 +39,23 @@ Python rules:
 - Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy. No files, no network,
   no eval/exec, no dunder names.`;
 
+/** Added to SOLVER_SYSTEM when the solver has the run_python tool (APP_SOLVER_TOOLS=1). */
+export const SOLVER_TOOLS = `
+
+You have a tool, run_python(code): it runs a program under the rules above (fact() and answer() exist; print() is
+allowed here to look at intermediate values) and returns what it printed, the facts it recorded, its answer and, for
+multiple choice, which option that answer matches, and anything still missing. Work out the method first: what exactly
+is asked, what the measured or given quantities include, which principle applies. Then run your program; if a number
+looks wrong, no option matches or something is missing, fix it and run it again (at most 4 runs). Wrong options are
+built from common mistakes, so matching one proves nothing: before you answer, read the question's wording once more
+and check that your program computes exactly the asked quantity, and name in "trap" the mistake behind the most
+tempting wrong option. Then reply with the JSON object. When your final program is the one you ran last (it usually is), write
+"python": "same as last run" instead of copying it.`;
+
+export const RUN_PYTHON = { type: 'function', function: { name: 'run_python',
+  description: 'Run a solver program (fact() and answer() are defined) and see its facts, its answer and the option it matches.',
+  parameters: { type: 'object', properties: { code: { type: 'string', description: 'the Python program' } }, required: ['code'] } } };
+
 export function solverPrompt(q, constants, { attached = false } = {}) {
   return `${attached ? `The original material is attached; it may contain several questions. This is question ${Number(q.id.replace(/\D/g, ''))} of it.
 Its text as copied by a quick reader (check it against the original):
@@ -128,8 +145,9 @@ OUTPUT: one JSON object, the lesson plan:
   "key_sentence": "<the one-line big idea>",   (copy it into "say" character for character, same words and punctuation,
                    as often as the type asks: a paraphrase does not count)
   "answer": { "option": "<letter>", "text": "<answer in words and units>" },
-  "derived": [ { "name": "...", "expr": "...", "unit": "...", "means": "..." } ],   (optional)
-  "boards": [ { "role": "...", "title": "...", "layout": "wide|split", "beats": [ ... ] } ] }
+  "boards": [ { "role": "...", "title": "...", "layout": "wide|split",
+                "derived": [ { "name": "...", "expr": "...", "unit": "...", "means": "..." } ],   (optional, see NUMBERS)
+                "beats": [ ... ] } ] }
 
 A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues": [cues], "pause": <seconds, optional> }
 - "say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such
@@ -141,9 +159,11 @@ A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues":
 - Cues fire when their "at" phrase is spoken; "at" must be copied exactly from this beat's "say".
 - Ids: letters, digits and _, unique within a board. Cues can only point at things on their own board.
 - NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you
-  write it, any power of ten), a number from the question, a small integer, or a one-significant-digit estimate
-  (20, 100, 0.5). If you need another number (a sum, a percentage), add it to "derived" as an expression over fact
-  names, e.g. { "name": "total_parts", "expr": "ratio + 1" }. Never type a number you did not get from the facts.
+  write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the
+  twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself:
+  for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that
+  board's "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }];
+  the harness computes it, and you write it at the precision you choose. Later boards may show it too.
 - "pause": about 5 s for a prediction, a one-step calculation or an estimate; 6–7 s for the recap questions; 8–10 s
   for the twin problem. The beat after a pause reveals the answer.
 - "layout": "split" when a drawing sits beside text (put the drawing on "side": "right"); "wide" otherwise.
@@ -222,8 +242,26 @@ picture, numbers and wording.
 ${JSON.stringify(example, null, 1)}`;
 }
 
+/** The practice ("your turn") problem the solver wrote and solved, when this lesson has a board for it; else null. */
+export const practiceProblem = (solved, style, options = {}) => (effectiveStyle(style, options).ranks.your_turn && solved?.twin) || null;
+
+/** A computed value as a board writes it: full precision, and very large or small values as a × 10^n (as the tutor
+ * shows them), so the writer copies a number instead of converting one. */
+export function boardNumber(v) {
+  if (typeof v !== 'number') return JSON.stringify(v);
+  const a = Math.abs(v);
+  if (a && (a >= 1e6 || a < 1e-3)) {
+    const [m, e] = v.toExponential().split('e');
+    return `${+Number(m).toPrecision(10)} × 10^${Number(e)}`;
+  }
+  return String(+v.toPrecision(10));
+}
+
+/** The facts as every writer sees them (the lesson writer, changes): one line each, name = value unit (meaning). */
+export const factTable = (facts) => Object.entries(facts || {})
+  .map(([k, f]) => `  ${k} = ${boardNumber(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
+
 export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
-  const table = Object.entries(facts).map(([k, f]) => `  ${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(10) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
   const st = effectiveStyle(style, options);
   const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
     options.pauses === false && 'pauses'].filter(Boolean);
@@ -239,10 +277,10 @@ THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
   steps: ${solved.steps.map((s, i) => `${i + 1}. ${s}`).join('  ')}
-  trap: ${solved.trap}${st.ranks.your_turn ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
+  trap: ${solved.trap}${practiceProblem(solved, style, options) ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
 
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
-${table}
+${factTable(facts)}
 
 Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Return only the JSON lesson plan.`;
 }
@@ -300,12 +338,12 @@ export const STREAM_FORMAT = (qboard, colors) => `
 STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
 write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
 text around them). Every line is shown to the student as soon as it is complete.
-Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...},"derived":[...]}
+Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...}}
 ${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
 ` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
-  {"role":"...","title":"...","layout":"...","beats":[...]}
+  {"role":"...","title":"...","layout":"...","derived":[...],"beats":[...]}   ("derived" only when the board needs it)
 Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
-from the same beat, and every number traces to the facts, the question or "derived" (declared in the header).${qboard ? `
+from the same beat, and every number traces to the facts, the question, or a "derived" value of this or an earlier board.${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
 ${JSON.stringify(qboard)}` : ''}`;
 

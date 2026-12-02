@@ -1,14 +1,15 @@
 // npm test (part 2): the whole question -> plan pipeline, offline, with recorded model answers (no credits spent).
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyBoardPatch, autofix, errorBoards, generate, normalize, optionValue, verifyAnswer } from './pipeline.mjs';
+import { applyBoardPatch, autofix, errorBoards, generate, normalize, objectAt, optionValue, renameFields, speakSymbols, verifyAnswer } from './pipeline.mjs';
 import { spokenText } from '../plan/validate.mjs';
-import { lessonKey, openLedger } from '../../app/ledger.mjs';
+import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
 import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
+import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
@@ -95,6 +96,22 @@ await test('pipeline: another lesson for the same question reuses the solution (
   assert.deepEqual(second.summary.calls.map((c) => c.stage), ['planner']);
   assert.equal(second.summary.solver.cached, true);
   assert.equal(second.report.ok, true);
+});
+await test('pipeline: another upload of the same question reuses the shared solution, unless its key disagrees', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-')), sharedDir = join(dir, 'shared');
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer); // there is no solver-2: a second solve would fail
+  const first = await generate({ q, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job1'), sharedDir, solveOnly: true, outDir: join(dir, 'a'), log: () => {} });
+  assert.deepEqual(first.summary.calls.map((c) => c.stage), ['solver']);
+  // Another upload: its own folder is empty, and its copy has other spacing and another id.
+  const other = { ...q, id: 'q07', text: q.text.replace(/ /g, '  ') };
+  const second = await generate({ q: other, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job2'), sharedDir, solveOnly: true, outDir: join(dir, 'b'), log: () => {} });
+  assert.deepEqual(second.summary.calls, []);
+  assert.equal(second.summary.solver.cached, 'shared');
+  assert.equal(second.q.id, 'q07');
+  assert.equal(readdirSync(join(dir, 'job2')).filter((f) => f.startsWith('q07-')).length, 1); // the tutor finds it by id
+  // An upload whose answer key says otherwise does not take it: it is solved again (here: no recorded answer left).
+  await assert.rejects(generate({ q: { ...q, key: 'A' }, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job3'), sharedDir, solveOnly: true,
+    outDir: join(dir, 'c'), log: () => {} }), /no recorded response/);
 });
 await test('pipeline: stops when the answer disagrees with the key', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
@@ -206,6 +223,11 @@ await test('live: the question board plays first, boards stream in, a bad board 
   const shifted = structuredClone(tl); shifted.subs.forEach((x) => { x.t0 += 1.5; x.t1 += 1.5; }); // a drift
   assert.ok(boardStarts(shifted).some((x) => /still being said/.test(x)));
   assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
+  // Only compressed audio is kept: the joined lesson's and each board's AAC, no WAV or raw PCM.
+  const { readdirSync, existsSync } = await import('node:fs');
+  assert.ok(existsSync(join(out, 'audio.m4a')) && !existsSync(join(out, 'audio.wav')));
+  assert.deepEqual(readdirSync(join(out, 'seg')).filter((f) => !/\.(m4a|json)$/.test(f)), []);
+  assert.equal(r.summary.cost.tts, 0); // silent narration is free; the cost is in every summary
   // The lesson so far, for the tutor: the boards that were shown, with the facts.
   const sofar = JSON.parse(readFileSync(join(out, 'ai', 'plan.json'), 'utf8'));
   assert.equal(sofar.boards.length, boards.length);
@@ -215,6 +237,42 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(sp.push('{"a":1}\n{"b"'), ['{"a":1}']);
   assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
   assert.deepEqual(sp.end(), []);
+});
+await test('live: a streamed board brings a derived value; later boards may show it, a dropped board\'s never count', async () => {
+  const { liveLesson } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-derived-'));
+  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: good.boards[0] }));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  const lesson = boards.map((b) => structuredClone(b));
+  lesson[4].derived = [{ name: 'parts', expr: '1 + 2.591' }];
+  lesson[4].beats[0].say += ' The total is 3.591 parts.';
+  lesson[6].beats[0].say += ' Remember the 3.591 parts.'; // shown on a later board, declared on board 5
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...lesson.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
+  const r = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
+    llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
+  assert.deepEqual(r.summary.calls.filter((c) => c.stage === 'board-repair'), []); // both accepted at once
+  assert.equal(r.plan.boards.length, boards.length);
+  const { questionRecord } = await import('./tutor.mjs');
+  assert.match(questionRecord({ plan: r.plan }), /parts = 1 \+ 2\.591 = 3\.591/); // the tutor knows it too
+
+  // The board that declares it is dropped (its repairs fail): a later board showing the value is refused.
+  const dir2 = mkdtempSync(join(tmpdir(), 'live-derived-dropped-'));
+  writeFileSync(join(dir2, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: good.boards[0] }));
+  writeFileSync(join(dir2, 'solver-1.txt'), solverAnswer);
+  const broken = structuredClone(lesson);
+  broken[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // and a typed number no repair fixes
+  writeFileSync(join(dir2, 'planner-1.txt'), [header, ...broken.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
+  // The lines arrive in one pass, so the repairs go: board 5's first, board 7's, board 5's second.
+  writeFileSync(join(dir2, 'board-repair-1.txt'), JSON.stringify(broken[4]));
+  writeFileSync(join(dir2, 'board-repair-2.txt'), JSON.stringify(boards[6])); // board 7 without the value
+  writeFileSync(join(dir2, 'board-repair-3.txt'), JSON.stringify(broken[4]));
+  const r2 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
+    llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: () => {} });
+  assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
+  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /Board 7 [\s\S]*3\.591 is not a computed value/);
+  const { derivedEntries } = await import('../plan/numbers.mjs');
+  assert.deepEqual(derivedEntries(r2.plan), []); // the finished lesson has only the values its boards brought
 });
 await test('live: missing answer fails the lesson but preserves its playable boards', async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
@@ -341,6 +399,8 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
   assert.equal(r.segs[0].k, 1010);
   assert.match(r.segs[0].html, /id="s1010"/);
   assert.match(r.segs[0].html, /id="x1_0_b0_0"/); // its own prefix: two changes never share an id
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(readdirSync(join(dir, 'out', 'seg')).filter((f) => f.endsWith('.pcm')), []); // a change keeps only its AAC
 });
 await test('normalize: symbols keep their shown form and get a spoken one; stage directions go', () => {
   const plan = { boards: [{ beats: [{ say: '(smiling) It rose by 18 °C, so ΔT = 2 × 9.' }] }] };
@@ -373,10 +433,149 @@ await test('ledger: atomic debits, one refund, limits and the question cache key
   assert.ok(l.start('u', 'y'));
   for (let i = 0; i < 5; i++) assert.ok(l.upload('u'));
   assert.ok(!l.upload('u'));
-  assert.equal(lessonKey({ text: 'Find  ΔH..' }, { b: 1, a: 2 }, 'm'), lessonKey({ text: 'Find ΔH.' }, { a: 2, b: 1 }, 'm'));
-  assert.notEqual(lessonKey({ text: '5 mL' }, {}, 'm'), lessonKey({ text: '5 ML' }, {}, 'm'));
-  assert.notEqual(lessonKey({ text: 'x', key: 'A' }, {}, 'm'), lessonKey({ text: 'x', key: 'B' }, {}, 'm'));
-  assert.notEqual(lessonKey({ text: 'x' }, {}, 'm', 'R = 8.314'), lessonKey({ text: 'x' }, {}, 'm', 'R = 0.0821'));
-  assert.notEqual(lessonKey({ text: 'x' }, { explanation: 'quick' }, 'm'), lessonKey({ text: 'x' }, { explanation: 'teach' }, 'm'));
+  const K = (q, st = {}, c = '', n = 'tts') => lessonKeys(q, st, c, n);
+  assert.deepEqual(K({ text: 'Find  ΔH..' }, { recap: true, explanation: 'quick' }), K({ text: 'Find ΔH.' }, { explanation: 'quick', recap: true }));
+  assert.notEqual(K({ text: '5 mL' }).plan, K({ text: '5 ML' }).plan);
+  assert.notEqual(K({ text: 'x', key: 'A' }).plan, K({ text: 'x', key: 'B' }).plan);
+  assert.notEqual(K({ text: 'x' }, {}, 'R = 8.314').plan, K({ text: 'x' }, {}, 'R = 0.0821').plan);
+  assert.notEqual(K({ text: 'x' }, { explanation: 'quick' }).plan, K({ text: 'x' }, { explanation: 'teach' }).plan);
+  // Voice, pace and subtitles change only the full key: the written lesson is reused and narrated again.
+  for (const other of [{ voice: 'Kore' }, { tone: 'calm' }, { speed: 1.2 }, { gaps: 'brisk' }, { pauseLength: 1.5 }, { subtitles: false }]) {
+    const a = K({ text: 'x' }, { explanation: 'teach' }), b = K({ text: 'x' }, { explanation: 'teach', ...other });
+    assert.equal(a.plan, b.plan, JSON.stringify(other));
+    assert.notEqual(a.full, b.full, JSON.stringify(other));
+  }
+  assert.notEqual(K({ text: 'x' }, {}, '', 'libra-tts').full, K({ text: 'x' }, {}, '', 'gemini-3.8-flash-lite-tts').full);
+  assert.notEqual(K({ text: 'x' }, { somethingNew: 1 }).plan, K({ text: 'x' }).plan); // an unknown setting counts as a plan setting
+});
+
+await test('prices: peak hours, dated changes, thinking billed as output, unknown prices stay unknown', () => {
+  const offPeak = new Date('2026-12-02T18:00:00Z'), peak = new Date('2026-12-02T07:00:00Z'), saturday = new Date('2026-12-05T07:00:00Z');
+  assert.ok(!isPeak(offPeak) && isPeak(peak) && !isPeak(saturday));
+  assert.deepEqual(priceOf('deepseek:deepseek-flash#low', offPeak), { input: 0.15, cached: 0.003, output: 0.60 });
+  assert.equal(priceOf('deepseek:deepseek-flash', peak).output, 1.20);
+  assert.equal(priceOf('gemini:gemini-3.8-flash#low', new Date('2026-12-31T12:00:00Z')).output, 3.75);
+  assert.equal(priceOf('gemini:gemini-3.8-flash#low', new Date('2027-01-01T00:00:00Z')).output, 7.50);
+  // DeepSeek counts reasoning inside completion_tokens; Gemini counts thinking apart and bills it as output.
+  const u = { input: 1e6, cached: 5e5, output: 1e6, thinking: 4e5 };
+  assert.equal(+costOf('deepseek:deepseek-flash', u, offPeak).toFixed(4), +(0.5 * 0.15 + 0.5 * 0.003 + 0.60).toFixed(4));
+  assert.equal(+costOf('gemini:gemini-4-hydrogen', { ...u, thinkingApart: true }).toFixed(4), +(0.5 * 1.5 + 0.5 * 0.15 + 1.4 * 7.5).toFixed(4));
+  assert.equal(costOf('openrouter:deepseek/deepseek-v4.1-flash@particle', { ...u, cost: 0.0123 }), 0.0123);
+  assert.equal(costOf('openai:some-model@http://x', u), null);
+  assert.equal(totals([{ input: 5, cost: 0.1 }, { input: 7, cost: 0.2 }]).cost, 0.3);
+  assert.equal(totals([{ cost: 0.1 }, { cost: null }]).cost, null);
+  // 100 s of Gemini Flash-Lite audio = 2,500 audio tokens; the Libra worker is priced by GPU time.
+  assert.equal(+ttsCostOf('gemini-3.8-flash-lite-tts', { seconds: 100 }, new Date('2026-12-02')).toFixed(4), 0.015);
+  process.env.MODAL_L4_PER_HOUR = '0.72';
+  assert.equal(+ttsCostOf('libra-tts', { gpuMs: 3.6e6 }).toFixed(2), 0.72);
+  delete process.env.MODAL_L4_PER_HOUR;
+});
+
+await test('provider: openrouter specs pin one host, with the model id kept whole', () => {
+  const m = parseModel('openrouter:deepseek/deepseek-v4.1-flash@particle#low');
+  assert.deepEqual([m.provider, m.model, m.url, m.effort], ['openrouter', 'deepseek/deepseek-v4.1-flash', 'particle', 'low']);
+});
+
+await test('renameFields: a field under another name moves to the required one, without a repair call', () => {
+  const plan = { boards: [{ beats: [{ show: [{ type: 'molecule', atoms: [{ element: 'C', pos: [0, 0, 0] }, { el: 'O', p: [1, 0, 0] }] }] }] }] };
+  assert.equal(objectAt(plan, 'boards[0].beats[0].show[0] (molecule).atoms[1]').el, 'O');
+  const at = 'boards[0].beats[0].show[0] (molecule).atoms[0]';
+  const report = { errors: [{ path: at, message: 'is missing the required field "el"' }, { path: at, message: 'is missing the required field "p"' },
+    { path: at, message: 'has an unknown field "element"' }, { path: at, message: 'has an unknown field "pos"' }] };
+  assert.equal(renameFields(plan, report).length, 2);
+  assert.deepEqual(plan.boards[0].beats[0].show[0].atoms[0], { el: 'C', p: [0, 0, 0] });
+  // Two candidates for one field, or no candidate: nothing is guessed.
+  const two = { a: { elem: 'C', element: 'N' } };
+  assert.equal(renameFields(two, { errors: [{ path: 'a', message: 'is missing the required field "el"' }, { path: 'a', message: 'has an unknown field "elem"' },
+    { path: 'a', message: 'has an unknown field "element"' }] }).length, 0);
+  const none = { a: { colour: 'blue' } };
+  assert.equal(renameFields(none, { errors: [{ path: 'a', message: 'is missing the required field "label"' }, { path: 'a', message: 'has an unknown field "colour"' }] }).length, 0);
+});
+
+await test('pipeline: the solver with run_python sees its facts and the option they match, then answers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
+  const call = { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'run_python', arguments: JSON.stringify({ code: python }) } }] };
+  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify(call));
+  writeFileSync(join(dir, 'solver-2.txt'), JSON.stringify({ ...JSON.parse(solverAnswer), python: 'same as last run' })); // not written twice
+  const r = await generate({ q, constants, llm: `replay:${dir}`, solverTools: true, cacheDir: join(dir, 'solved'), solveOnly: true, outDir: join(dir, 'a'), log: () => {} });
+  assert.deepEqual(r.calls.map((c) => [c.stage, c.toolCalls]), [['solver', 1], ['solver', 0]]);
+  assert.equal(r.verified.option, 'E');
+  assert.equal(r.solved.python, python); // "same as last run" is the program the tool ran
+  assert.ok(Object.keys(r.facts).length > 5);
+  const { toolResult } = await import('./pipeline.mjs');
+  const seen = toolResult(q, python);
+  assert.match(seen, /check: matches option E/);
+  assert.match(seen, /facts \(\d+\):/);
+  assert.doesNotMatch(seen, /key/i); // the answer key is never shown to the solver
+  assert.match(toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /check: the computed answer 5 is more than 1.5% away/);
+  assert.match(toolResult(q, 'raise ValueError("boom")'), /the program failed:[\s\S]*boom/);
+  assert.match(toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /missing: no twin_answer fact/);
+  // The reference program predates twin_answer: the tool says so, and is quiet once it is recorded.
+  assert.match(seen, /missing: no twin_answer fact/);
+  assert.doesNotMatch(toolResult(q, `${python}\nfact("twin_answer", twin_dV_L, "L")`), /missing:/);
+});
+
+await test('live: after the boards played, a wrong or missing answer fails the lesson; its shape does not', async () => {
+  const { isBlocking } = await import('./live.mjs');
+  assert.ok(isBlocking({ path: 'answer', message: 'the answer is option B but no "answer" cue picks it' }));
+  assert.ok(isBlocking({ path: 'boards', message: 'the Quick solve style needs a "answer" board' }));
+  assert.ok(isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
+  assert.ok(!isBlocking({ path: 'boards', message: 'the Quick solve style needs a "spot" board' }));
+  assert.ok(!isBlocking({ path: 'boards', message: '4 "step" boards; the Explain style allows at most 3' }));
+  assert.ok(!isBlocking({ path: 'key_sentence', message: 'the key sentence is said word for word 1 time(s); this style needs 2' }));
+});
+
+await test('prompts: facts as a board writes them; the practice problem only for lessons that have one', async () => {
+  const { boardNumber, factTable, plannerPrompt, practiceProblem } = await import('./prompts.mjs');
+  assert.equal(boardNumber(1.9864748e-25), '1.9864748 × 10^-25');
+  assert.equal(boardNumber(6.02214076e23), '6.02214076 × 10^23');
+  assert.equal(boardNumber(54.47500000000001), '54.475');
+  assert.equal(boardNumber(101325), '101325');
+  assert.equal(factTable({ hc: { value: 1.9864748e-25, unit: 'J m', means: 'h times c' } }), '  hc = 1.9864748 × 10^-25 J m   (h times c)');
+  const solved = JSON.parse(solverAnswer);
+  assert.equal(practiceProblem(solved, 'teach'), solved.twin);
+  assert.equal(practiceProblem(solved, 'teach', { practice: false }), null);
+  assert.equal(practiceProblem(solved, 'quick'), null);
+  const facts = { dV_L: { value: 19.74, unit: 'L' } }, verified = { option: 'E' };
+  assert.match(plannerPrompt(q, solved, facts, verified, 'teach'), /twin problem for "your turn"/);
+  assert.doesNotMatch(plannerPrompt(q, solved, facts, verified, 'quick'), /twin problem/);
+});
+
+await test('normalize: a box without a heading gets its kind\'s usual one, instead of a repair call', () => {
+  const plan = { boards: [{ beats: [{ say: 'The answer.', show: [{ type: 'box', kind: 'answer', text: 'ΔV = 19.74 L' }, { type: 'box', kind: 'rule', title: 'Spot it', text: 'x' }] }] }] };
+  const fixes = normalize(plan);
+  assert.deepEqual(plan.boards[0].beats[0].show.map((b) => b.title), ['Result', 'Spot it']);
+  assert.equal(fixes.filter((f) => /title/.test(f)).length, 1);
+});
+
+await test('build: a cue phrase with an ion is found as the validator finds it; subtitles show the ion as Mn²⁺', async () => {
+  const { buildSegment } = await import('../build.mjs');
+  const { compileBoard } = await import('../plan/compile.mjs');
+  const board = { role: 'concept', title: 'Ions', beats: [{ say: 'The Mn2+ ion takes two electrons from CO2-rich air.',
+    show: [{ type: 'text', id: 'ion', text: 'Mn²⁺', at: 'Mn2+ ion' }] }] };
+  const seg = await buildSegment({ voice: { model: 'fake' }, pace: false, short: 'Test' }, compileBoard(board, 0), 0, mkdtempSync(join(tmpdir(), 'ion-')), { log: () => {} });
+  assert.match(seg.tl.subs.map((x) => x.text).join(' '), /The Mn²⁺ ion takes two electrons from CO₂-rich air\./);
+});
+await test('harness fixes skip a beat without narration, so the check reports it instead of the lesson crashing', () => {
+  const plan = { boards: [{ role: 'step', title: 'Step 1', beats: [{ show: [] }, { say: 'Rb-85 is lighter.' }] }] };
+  assert.doesNotThrow(() => { speakSymbols(plan); normalize(plan); autofix(plan); });
+  assert.match(plan.boards[0].beats[1].say, /\[\[Rb-85\|rubidium 85\]\]/);
+});
+
+await test('markup in the wrong place: chemistry put in maths, board colours in maths made TeX ones, the rest refused', async () => {
+  const { chemInMaths, texColours } = await import('./pipeline.mjs');
+  // As the writers wrote them (both renders showed raw markup on the board).
+  assert.equal(chemInMaths(String.raw`\ce{CaC2O4} is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of \ce{KMnO4}}`),
+    String.raw`$\ce{CaC2O4}$ is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of $\ce{KMnO4}$}`);
+  assert.equal(chemInMaths(String.raw`a broken \ce{CO2 stays`), String.raw`a broken \ce{CO2 stays`);
+  assert.equal(texColours(String.raw`{yellow|m_{\text{O}}} = {blue#q1|10.65}`), String.raw`\yellow{m_{\text{O}}} = \blue{10.65}`);
+  const board = { role: 'concept', title: 'Ions', beats: [{ say: 'Calcium oxalate is insoluble.', show: [
+    { type: 'text', text: String.raw`\ce{CaC2O4} is insoluble` }, { type: 'math', tex: String.raw`{yellow|m} = 2` }] }] };
+  const plan = { version: 1, style: 'teach', label: 'Q', topic: 't', colors: { blue: 'x' }, key_sentence: 'k', answer: { text: 'a' }, boards: [board] };
+  const { validateBoard } = await import('../plan/validate.mjs');
+  const before = validateBoard(structuredClone(plan), 0).errors.map((e) => e.message);
+  assert.ok(before.some((m) => /"\\ce" outside \$\.\.\.\$ is shown as typed/.test(m)) && before.some((m) => /inside maths is shown as typed/.test(m)));
+  normalize(plan);
+  assert.deepEqual(validateBoard(plan, 0).errors, []);
 });
 console.log(`${n} passed`);

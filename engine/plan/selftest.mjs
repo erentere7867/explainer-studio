@@ -6,8 +6,8 @@ import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
 import { partId, resolveSettings } from '../settings.mjs';
-import { checkNumbers, numbersIn } from './numbers.mjs';
-import { validateBoard, validatePlan } from './validate.mjs';
+import { checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
+import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
 let n = 0;
@@ -88,6 +88,38 @@ test('number check: catches typed numbers, accepts derived ones', () => {
   assert.equal(checkNumbers(plan).errors.length, 0);
   plan.derived = [{ name: 'parts', expr: '1 + nonsense' }];
   assert.match(checkNumbers(plan).errors[0].message, /unknown name/);
+});
+test('number check: a board may bring its own derived values; they count for the whole lesson', () => {
+  const plan = withFacts();
+  plan.boards[4].beats[4].show[0].tex = 'q = 3.591'; // a number the facts do not have
+  const ctx = () => lessonContext(plan);
+  assert.match(validateBoard(plan, 4, ctx()).errors[0].fix, /this board's "derived"/);
+  plan.boards[4].derived = [{ name: 'parts', expr: '1 + 2.591' }];
+  assert.deepEqual(validateBoard(plan, 4, ctx()).errors, []);
+  plan.boards[6].beats[0].say += ' That is 3.591 parts.'; // a later board shows the same value
+  assert.deepEqual(validateBoard(plan, 6, ctx()).errors.filter((e) => /3\.591/.test(e.message)), []);
+  assert.deepEqual(validatePlan(plan).errors.filter((e) => /3\.591/.test(e.message)), []);
+  // A broken entry is the board's error (so that board alone is repaired), not the lesson's.
+  plan.boards[4].derived = [{ name: 'parts', expr: '1 + nonsense' }];
+  const r = validateBoard(plan, 4, ctx());
+  assert.equal(r.errors[0].path, 'boards[4].derived[0] (parts)');
+  assert.match(r.errors[0].message, /unknown name/);
+  assert.deepEqual(knownValues(plan).errors, []);
+});
+test('number check: the practice problem\'s givens are known, as the question\'s are', () => {
+  const plan = withFacts();
+  const yourTurn = plan.boards.findIndex((b) => b.role === 'your_turn');
+  plan.boards[yourTurn].beats[0].say = 'Now you: an element X has isotopes X-119 and X-121.';
+  const untraced = () => validateBoard(plan, yourTurn, lessonContext(plan)).errors.filter((e) => /\b(119|121)\b/.test(e.message));
+  assert.equal(untraced().length, 2);
+  plan.source = { ...plan.source, twin: 'Element X has two isotopes, X-119 and X-121; find their abundances.' };
+  assert.deepEqual(untraced(), []);
+});
+test('stage directions: an instruction to the voice is refused, a sentence to the student is not', () => {
+  for (const t of ['Say warmly: hello.', 'Read slowly and clearly: the question.', 'Speak in a calm voice: now.']) assert.ok(STAGE_DIRECTION.test(t), t);
+  for (const t of ['Read the coefficients aloud: two permanganate for five.', 'Say it with me: heat in, work out.', 'Speaking of energy: it is kept.']) {
+    assert.ok(!STAGE_DIRECTION.test(t), t);
+  }
 });
 test('twin problem: its own answer cue and distractor options are allowed', () => {
   const plan = withFacts();
@@ -190,5 +222,12 @@ test('expression evaluator', () => {
   assert.throws(() => evalExpr('process.exit()', 0));
   assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
   assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
+});
+test('number check: physical constants match at any power of ten, at the precision they are written', () => {
+  const v = [{ name: 'hc', value: 1.9864748e-25 }, { name: 'h', value: 6.626e-34 }, { name: 'NA', value: 6.02214076e23 }];
+  // Written in TeX as "1.986475 \times 10^{-25}": the exponent is notation, the mantissa is checked.
+  assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475', '6.626']);
+  for (const t of ['1.986475', '1.9864748', '1.99', '6.626', '6.022', '6.63']) assert.ok(matchNumber(t, v).ok, t);
+  for (const t of ['1.987', '1.975', '6.70', '6.03']) assert.ok(!matchNumber(t, v).ok, t);
 });
 console.log(`${n} passed`);

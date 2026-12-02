@@ -3,9 +3,13 @@
 //             (the balance never goes below zero); a lesson the server failed to make is refunded.
 //   limits    one lesson being made per user at a time, five uploads per user per hour, and a daily total of credits
 //             for the whole server (a circuit breaker on model and GPU spend).
-//   cache     a verified lesson is reused for the exact same question and settings, at no cost.
+//   cache     a verified lesson is reused for the same question: with the same settings it is copied, with other voice or
+//             pace settings only narrated again (lessonKeys); either way no model is called and nothing is charged.
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { SETTINGS } from '../engine/settings.mjs';
+
+const STAGE = Object.fromEntries(SETTINGS.map((x) => [x.key, x.stage]));
 
 export const COSTS = { quick: 1, explain: 2, teach: 4, mp4: 2 };
 
@@ -75,11 +79,25 @@ export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enfo
   };
 }
 
-/** The cache key of a lesson: the question as written (spacing and punctuation runs ignored; case kept, since mL and
- * ML differ), its options, answer key and given constants, and every setting that changes the lesson or its narration. */
-export function lessonKey(q, settings, models, constants = '') {
-  const norm = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
-  const s = Object.fromEntries(Object.entries(settings || {}).sort(([a], [b]) => a.localeCompare(b)));
-  return createHash('sha256').update(JSON.stringify([norm(q.text), (q.options || []).map(norm), q.key || null, norm(constants), s, models]))
-    .digest('hex');
+/** Bumped when a change makes earlier cached lessons unfit to reuse (the plan format, the checks); models are not in the
+ * key, since a lesson that passed every check stays a good lesson when the default model changes. */
+export const CACHE_VERSION = 2;
+
+const normText = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
+const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+
+/**
+ * The cache keys of a lesson, one per stage a setting changes (engine/settings.mjs `stage`):
+ *   plan   the question as written (spacing and punctuation runs ignored; case kept, since mL and ML differ), its
+ *          options, answer key and given constants, and the settings that change what the lesson says. A hit reuses
+ *          the written lesson: only the narration and the page are made again (no model call).
+ *   full   the plan key, the voice settings, the build and render settings and the narration model. A hit copies the
+ *          finished lesson.
+ * Settings not in the list count as plan settings (the safe side).
+ */
+export function lessonKeys(q, settings = {}, constants = '', narrator = null) {
+  const pick = (stages) => sorted(Object.fromEntries(Object.entries(settings || {}).filter(([k]) => stages.includes(STAGE[k] || 'plan'))));
+  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan'])]);
+  return { plan, full: hash([plan, pick(['narration', 'build', 'render']), narrator]) };
 }

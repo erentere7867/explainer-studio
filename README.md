@@ -15,7 +15,9 @@ and ask for a question, a problem set or an exam to be explained.
 npm install                     # KaTeX, three.js, fonts
 pip install faster-whisper      # word timing for the narration
 # also needed: ffmpeg, and Playwright with Chromium (npm i -g playwright && npx playwright install chromium)
-export GEMINI_API_KEY=...       # narration (gemini-3.8-flash-lite-tts)
+export DEEPSEEK_API_KEY=...     # the models (DeepSeek V4.1 Flash: solving, lessons, tutor)
+export GEMINI_API_KEY=...       # narration with Gemini TTS, or the Libra-TTS worker instead (services/tts-worker):
+                                # TTS_PROVIDER=modal TTS_WORKER_URL=... TTS_WORKER_TOKEN=...
 ```
 
 ## Use
@@ -31,6 +33,8 @@ node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to
 node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
 node engine/cli.mjs validate lessons/<lesson>             # check JSON lesson plans (qNN.json), no API calls
 node engine/cli.mjs live lessons/<lesson> --only q01 --check   # a lesson that plays while it is written (live.html)
+node engine/cli.mjs eval lessons/<lesson> --explanation teach --tag low --llm deepseek:deepseek-flash#low --only q01,q04
+                                                          # measure a model and effort: answers, repairs, length, $ per lesson
 npm test                                                  # lesson-plan harness self-test
 ```
 
@@ -81,19 +85,35 @@ Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js
 `js/lesson.js` the lesson view, `js/board.js` the layer over the board (ink, circle to ask, the tutor's marks, the
 screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/quiz.js` quiz cards, `js/sheet.js` the study sheet, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
 
-Models (environment): `APP_SOLVER` (default `gemini:gemini-4-hydrogen`), `APP_PLANNER` (`gemini:gemini-4-hydrogen#low`),
-`APP_TUTOR` (`gemini:gemini-4-hydrogen#low`, also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`
-(`gemini:gemini-3.8-flash#low`). For development without credits: `replay:<dir>` / `agent:<dir>` for any of them
-(`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
+Models (environment): every stage uses DeepSeek V4.1 Flash by default (`DEEPSEEK_API_KEY`): `APP_SOLVER` and
+`APP_PLANNER` (`deepseek:deepseek-flash`, effort per explanation type from `EFFORT` in `engine/ai/pipeline.mjs`),
+`APP_TUTOR` (also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`; thinking is high for solving, low for explain and teach lessons, the tutor and reading uploads, and off for quick lessons and the question board (`EFFORT` in `engine/ai/pipeline.mjs`, measured with `eval --live`). The solver runs its
+program with a `run_python` tool before it answers (it sees the facts, the answer and the option it matches, and what
+the later checks would refuse); `APP_SOLVER_TOOLS=0` turns that off. Any stage can use
+another model: `openrouter:<model>@<host>` (`OPENROUTER_API_KEY`; the host is pinned, with no fallback to another),
+`gemini:<model>`, `openai:<model>@<url>`. For development without credits: `replay:<dir>` / `agent:<dir>` for any of
+them (`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
 `APP_DATA=<dir>` (another data folder), `APP_STREAM=0` (the whole lesson first, as before).
+
+**Cost.** Every model call records what it cost in dollars (`engine/ai/prices.mjs`: a price table with DeepSeek's peak
+hours and Gemini's scheduled price changes; OpenRouter reports each call's cost itself), and so does the narration
+(Gemini TTS by seconds of audio, the Libra worker by GPU time, `MODAL_L4_PER_HOUR`). Lesson summaries
+(`ai/summary.json`, `ai/live-summary.json`) carry the totals; the server log shows each tutor turn, change and quiz.
+
+**Cache.** A lesson is cached by stage (`app/ledger.mjs`, `lessonKeys`): the same question with the same lesson
+settings reuses the written lesson whatever the voice, tone, speed or gaps (only the narration and page are made again,
+no model call, nothing charged), and with the same settings throughout the finished lesson is copied. Solutions are
+shared by every upload (`DATA/solved`, by the question alone), so a question another student asked is not solved
+again; one whose answer key disagrees is solved again. Lessons keep only compressed audio (AAC); narration clips not
+used for `APP_TTS_CACHE_DAYS` (14) are deleted.
 
 Measured on Gemini 4 Hydrogen: a quick lesson was written in 7.3 s at low thinking (7.6k input, 1.1k output, 0.4k
 thinking tokens); the question board takes 4.6 s with Flash at low thinking; a tutor turn is about 4.2k input tokens
 (2.2k cached from the second turn), 160 output and 400–530 thinking tokens, first text after about 3.8 s.
 
 ```bash
-APP_PASSWORD='...' GEMINI_API_KEY='...' node app/server.mjs        # here, on the first free port from 8787
-APP_PASSWORD='...' GEMINI_API_KEY='...' bash deploy/vps.sh         # on a Debian/Ubuntu server: installs everything, starts it
+APP_PASSWORD='...' DEEPSEEK_API_KEY='...' GEMINI_API_KEY='...' node app/server.mjs   # here, on the first free port from 8787
+APP_PASSWORD='...' DEEPSEEK_API_KEY='...' bash deploy/vps.sh        # on a Debian/Ubuntu server (see the script for narration)
 ```
 
 The web app runs generated Python in Bubblewrap. On Linux, install `bubblewrap` and `util-linux` and allow
