@@ -4,7 +4,7 @@
 // Gemini 3.8 TTS reads the `text` field verbatim; tone goes in speech_metadata.style (an inline "Say cheerfully:"
 // is spoken aloud). Unary responses are 24 kHz mono 16-bit WAV.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ttsCostOf } from './ai/prices.mjs';
 
@@ -110,18 +110,20 @@ export async function synthAll(texts, voice, { parallel = 3, log = console.log }
   const now = new Date();
   for (const t of new Set(texts)) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) if (existsSync(f)) utimesSync(f, now, now);
   if (todo.length) log(`TTS: generating ${todo.length} of ${new Set(texts).size} clips with ${voice.model}/${voice.name}`);
+  // Written whole (a temp file renamed over it): lessons made at the same time share clips, and must never read half of one.
+  const put = (f, data) => { writeFileSync(`${f}.${process.pid}.tmp`, data); renameSync(`${f}.${process.pid}.tmp`, f); };
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: parallel }, async () => {
     while (next < todo.length) {
       const t = todo[next++];
       if (isWorkerModel(voice.model)) {
         const { pcm, words, gpuMs } = await requestWorker(t, voice);
-        writeFileSync(`${file(t)}.words.json`, JSON.stringify(words));
-        writeFileSync(file(t), pcm);
+        put(`${file(t)}.words.json`, JSON.stringify(words));
+        put(file(t), pcm);
         count(voice, t, pcm, gpuMs);
       } else {
         const pcm = await request(t, voice);
-        writeFileSync(file(t), pcm);
+        put(file(t), pcm);
         count(voice, t, pcm);
       }
       if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);

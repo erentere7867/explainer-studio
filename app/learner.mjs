@@ -191,11 +191,11 @@ const GROUPS = [['secure', (x) => x.concept], ['shaky', detail], ['learning', (x
 function render(items) {
   const quoted = new Set();
   const parts = GROUPS.map(([k, f]) => [k, items.filter((x) => x.status === k).map((x) => f(x, quoted))]).filter(([, l]) => l.length);
-  return parts.length ? `STUDENT: ${parts.map(([k, l], i) => `${i ? k[0].toUpperCase() + k.slice(1) : k}: ${l.join(', ')}.`).join(' ')}` : '';
+  return parts.length ? `${parts.map(([k, l], i) => `${k[0].toUpperCase() + k.slice(1)}: ${l.join(', ')}.`).join(' ')}` : '';
 }
 /**
  * The profile text (at most `max` tokens): items { concept, status, lost, wrong, mistake } in order of relevance; the
- * least relevant go first when it is too long. "STUDENT: secure: molar mass. Shaky: limiting reagent (lost twice,
+ * least relevant go first when it is too long. "Secure: molar mass. Shaky: limiting reagent (lost twice,
  * quiz: the 25.0 mL is not converted to litres). New: equilibrium constant."
  */
 export function profileText(items, max = 120) {

@@ -165,7 +165,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   return out;
 }
 
-export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, lesson, label, llm, solverLlm = llm, boardLlm = llm,
+export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, learner = null, lesson, label, llm, solverLlm = llm, boardLlm = llm,
   cacheDir, sharedDir = null, outDir, maxBoardRepairs = 2, parallel = 3, check = null, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
@@ -267,7 +267,9 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     if (twin) source.twin = twin; // its givens are numbers the lesson may show
 
     // 3. The rest of the lesson, streamed board by board.
-    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts: sol.facts, verified, style, options, qb, corrected: qb && sol.summary.corrected });
+    // learner: the student's profile, for this prompt only (the plan, shared by students, never keeps it).
+    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts: sol.facts, verified, style, options: learner ? { ...options, learner } : options,
+      qb, corrected: qb && sol.summary.corrected });
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
     emit('stage', { stage: 'writing', label: 'Writing the lesson' });
     const writer = lessonStream({ label, style, options, qb, verified, source, facts: sol.facts, concepts: q.concepts, log, id: q.id });

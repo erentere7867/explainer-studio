@@ -105,7 +105,7 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
 
   const items = [{ concept: 'limiting reagent', status: 'shaky', lost: 2, mistake: 'the 25.0 mL is not converted to litres' },
     { concept: 'equilibrium constant', status: 'new' }, { concept: 'molar mass', status: 'secure' }, { concept: 'titration', status: 'learning' }];
-  assert.equal(profileText(items), 'STUDENT: secure: molar mass. Shaky: limiting reagent (lost twice, quiz: the 25.0 mL is not converted to litres). ' +
+  assert.equal(profileText(items), 'Secure: molar mass. Shaky: limiting reagent (lost twice, quiz: the 25.0 mL is not converted to litres). ' +
     'Learning: titration. New: equilibrium constant.');
   const many = Array.from({ length: 40 }, (_, i) => ({ concept: `a rather long concept name ${i}`, status: ['secure', 'shaky', 'learning'][i % 3], wrong: i % 4 }));
   const long2 = profileText(many);
@@ -114,7 +114,7 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   assert.equal(profileText([]), '');
   const slip = 'the moles of NaOH are taken as the moles of acid (the 1 : 2 ratio is left out)'; // one question, two concepts
   assert.equal(profileText([{ concept: 'titration', status: 'shaky', mistake: slip }, { concept: 'mole fraction', status: 'shaky', mistake: slip }]),
-    'STUDENT: shaky: titration (quiz: the moles of NaOH are taken as the moles of acid), mole fraction.');
+    'Shaky: titration (quiz: the moles of NaOH are taken as the moles of acid), mole fraction.');
   console.log('ok app: the profile is factual, grouped, and at most 120 tokens');
 
   const dir0 = mkdtempSync(join(tmpdir(), 'learner-'));
@@ -158,7 +158,7 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   assert.equal((await call('/api/review/answer', { round: made.body.round, id: made.body.questions[0].id, reply: '7.5 mm' })).body.mistake,
     'the lengths are not converted from cm to mm');
   const profile = learning.profile(job1, 'q01');
-  assert.match(profile, /^STUDENT: .*shaky: titration \(lost once, quiz: the 25\.0 mL is not converted to litres\)/i);
+  assert.match(profile, /^.*shaky: titration \(lost once, quiz: the 25\.0 mL is not converted to litres\)/i);
   assert.ok(tokens(profile) <= 120);
   store.close();
   rmSync(dir0, { recursive: true, force: true });
@@ -294,7 +294,7 @@ try {
   const prompt = join(data, 'tutor-1.prompt.md');
   for (let i = 0; i < 100 && !existsSync(prompt); i++) await delay(20);
   assert.ok(existsSync(prompt));
-  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nSTUDENT: learning: arithmetic\.\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // the profile, on this turn only
+  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // the profile, on this turn only
   const answer = await json(tutor + '/quiz/answer', 'POST', { round: 1, id: 'a', reply: '2' });
   assert.equal(answer.status, 200, await answer.text());
   writeFileSync(join(data, 'tutor-1.txt'), 'Here is an explanation.');

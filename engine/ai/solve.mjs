@@ -36,6 +36,10 @@ export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'high', tw
 /** Output cap per solver call, thinking included; a call that hits it is asked again with twice the room. DeepSeek at
  * high effort can think past 8k on a hard question. */
 const CAP = 16384;
+/** Output tokens (thinking included) one question may use across all its solves, escalation included: a question no
+ * solve can answer (Hydrogen once thought 18k tokens at high effort on one and still failed it) stops here instead of
+ * costing more. About $0.05 with DeepSeek; APP_SOLVE_TOKEN_BUDGET overrides. */
+const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 80000);
 /** The most programs a solve may run with the tool before it must answer. */
 const TOOL_RUNS = 4;
 /** What the solver writes for "python" when its final program is the one it ran last (so it is not written twice). */
@@ -249,7 +253,7 @@ export async function solve({ q, constants, files = [], llm, fallbackLlm = proce
   cacheDir = null, sharedDir = null, outDir, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
-  const ctx = { q, constants, files, tools, ai, calls: [], count: {}, log };
+  const ctx = { q, constants, files, tools, ai, calls: [], count: {}, spent: 0, log };
   const summary = {};
   const fp = questionFingerprint(q, constants);
   const key = createHash('sha1').update(JSON.stringify([q.text, q.options, constants, llm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
@@ -374,6 +378,7 @@ export async function solve({ q, constants, files = [], llm, fallbackLlm = proce
 /** One model call of a solve: prompt and answer written to ai/<track>-<n>, usage recorded, a cost event emitted; a call
  * that used its whole cap (often all of it thinking) is asked again with twice the room. */
 async function ask(ctx, track, model, system, messages, extra = {}) {
+  if (ctx.spent >= BUDGET()) throw new Error(`the question used its budget of ${BUDGET()} output tokens`);
   const n = (ctx.count[track] = (ctx.count[track] || 0) + 1);
   writeFileSync(join(ctx.ai, `${track}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content || ''}${m.tool_calls ? `\n${JSON.stringify(m.tool_calls)}` : ''}`).join('\n\n')}`);
   ctx.log(`${ctx.q.id}: solver call ${n} (${track}, ${model}${extra.tools ? ', with run_python' : ''})...`);
@@ -387,6 +392,7 @@ async function ask(ctx, track, model, system, messages, extra = {}) {
   writeFileSync(join(ctx.ai, `${track}-${n}.txt`), r.toolCalls?.length ? JSON.stringify({ tool_calls: r.toolCalls }, null, 1) : r.text);
   const c = { stage: 'solver', track, n, model, ...r.usage, ms: r.ms, finish: r.finish, ...(extra.tools && { toolCalls: r.toolCalls?.length || 0 }) };
   ctx.calls.push(c);
+  ctx.spent += (c.output || 0) + (/^gemini:/.test(model) ? c.thinking || 0 : 0); // Gemini counts thinking apart
   emit('cost', { stage: 'solver', model, input: c.input ?? null, cached: c.cached ?? 0, output: c.output ?? null, thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms });
   ctx.log(`${ctx.q.id}: solver call ${n} (${track}): ${c.input ?? '?'} in (${c.cached ?? 0} cached), ${c.output ?? '?'} out, ${c.thinking ?? 0} thinking, ` +
     `${(r.ms / 1000).toFixed(0)} s, ${dollars(c.cost)}${r.toolCalls?.length ? `, ran ${r.toolCalls.length} program(s)` : ''}`);

@@ -45,7 +45,7 @@ export function errorBoards(report) {
  * cacheDir / sharedDir: solutions kept for this upload and shared by every upload (solve.mjs). needTwin: solve a twin
  * problem (by default when the lesson type and settings have a "your turn" board). solverMode: "agree" or "single".
  */
-export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, solverTools = process.env.APP_SOLVER_TOOLS !== '0', solverMode, style = 'teach', options = {}, needTwin = needsTwin(style, options), files = [], cacheDir, sharedDir = null, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, solverTools = process.env.APP_SOLVER_TOOLS !== '0', solverMode, style = 'teach', options = {}, learner = null, needTwin = needsTwin(style, options), files = [], cacheDir, sharedDir = null, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -95,7 +95,8 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
 
   // 3–4. Plan, validate, repair.
   const system = plannerSystem(style);
-  const pm = [{ role: 'user', content: plannerPrompt(q, solved, run.facts, verified, style, options) }];
+  // learner: the student's profile, in this prompt only (the plan, shared by students, never keeps it).
+  const pm = [{ role: 'user', content: plannerPrompt(q, solved, run.facts, verified, style, learner ? { ...options, learner } : options) }];
   let plan, report;
   const plannerOpts = { maxTokens: MAX_TOKENS.planner[style] || 8192, effort: EFFORT.planner[style] || 'low' };
   const check = (p) => {

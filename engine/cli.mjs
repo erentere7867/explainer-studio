@@ -160,7 +160,7 @@ if (cmd === 'live') {
   // The question board and the solution start together; the boards that follow come as board events from live.mjs.
   say('stage', { stage: 'solving', label: 'Solving it with code' });
   try {
-    const r = await liveLesson({ q, constants: set.constants, files, style: explanation, options: settings.options, lesson: { ...lesson, short: lesson.short || lesson.title },
+    const r = await liveLesson({ q, constants: set.constants, files, style: explanation, options: settings.options, learner: lesson.learner || null, lesson: { ...lesson, short: lesson.short || lesson.title },
       label: `Question ${Number(q.id.replace(/\D/g, ''))}`, llm: values.planner, solverLlm: values.solver, boardLlm: values.boardModel, ...solvedDirs(), outDir, check });
     writeFileSync(join(lessonDir, `${id}.json`), JSON.stringify(r.plan, null, 1) + '\n');
     const t = r.summary.totals;
@@ -325,12 +325,12 @@ if (cmd === 'generate') {
       const given = { q, constants: set.constants, llm: values.planner, solverLlm: values.solver, files, ...solvedDirs(), outDir };
       if (!argv.includes('--dry')) {
         // Solved first, into the cache the lesson is then written from: so the events say when writing starts.
-        const s = await generate({ ...given, solveOnly: true });
+        const s = await generate({ ...given, style: explanation, options: settings.options, solveOnly: true });
         sayCosts(s.calls);
         saySolved(q, s.verified, s.summary.solver);
         say('stage', { stage: 'writing', label: 'Writing the lesson' });
       }
-      const r = await generate({ ...given, style: explanation, options: settings.options, maxRepairs: Number(flag('repairs', 2)), dry: argv.includes('--dry') });
+      const r = await generate({ ...given, style: explanation, options: settings.options, learner: lesson.learner || null, maxRepairs: Number(flag('repairs', 2)), dry: argv.includes('--dry') });
       if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
       const t = r.summary.totals;
       console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +

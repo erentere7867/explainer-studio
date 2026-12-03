@@ -53,8 +53,9 @@ const DEFAULT_LLM = 'deepseek:deepseek-flash';
 const SOLVER = process.env.APP_SOLVER || process.env.APP_LLM || DEFAULT_LLM;
 const PLANNER = process.env.APP_PLANNER || process.env.APP_LLM || DEFAULT_LLM;
 const LLM = PLANNER;
-// Listing the questions of an upload (the solver checks the copy against the original anyway).
-const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || `${DEFAULT_LLM}#low`;
+// Listing the questions of an upload (the solver checks the copy against the original anyway). Its effort is
+// READ_EFFORT in extract.mjs (none for typed text, low for a photo or PDF) unless the spec names one.
+const READ_LLM = process.env.APP_READ_LLM || process.env.APP_EXTRACT_LLM || DEFAULT_LLM;
 // A streamed lesson's question board is written by a fast call while the question is being solved: it copies the
 // question onto the board, so without thinking (3 s instead of 10-13 s at low effort, a third of the cost).
 const BOARD_LLM = process.env.APP_BOARD_LLM || `${DEFAULT_LLM}#none`;
@@ -337,13 +338,14 @@ async function downscale(file) {
 }
 const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
 /** The lesson.mjs the engine reads: the upload's questions, its solutions (its own and the shared ones), the models. */
-async function writeLessonFile(dir, job, settings) {
+/** extra: top-level fields of the lesson file, such as learner (the student's profile for the lesson writer). */
+async function writeLessonFile(dir, job, settings, extra = {}) {
   await mkdir(dir, { recursive: true });
   const { explanation: _, ...rest } = settings;
   await writeFile(join(dir, 'lesson.mjs'), `export default ${JSON.stringify({
     title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
     settings: { ...rest, solver: SOLVER, planner: PLANNER, boardModel: BOARD_LLM, ...(TTS_MODEL && { ttsModel: TTS_MODEL }) },
-    solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED,
+    solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED, ...extra,
   }, null, 1)};\n`);
 }
 
@@ -430,7 +432,7 @@ async function startLesson(job, qid, settings) {
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now() });
     changed(job, { now: true });
     await solvedAhead(lesson);
-    await writeLessonFile(lessonDir, job, s);
+    await writeLessonFile(lessonDir, job, s, { learner: learning.profile(job, part) || undefined });
     const r = await engine(lesson, ['generate', lessonDir, '--only', qid, '--explanation', explanation]);
     if (!succeeded(r, lesson)) return fail(lesson, r);
     lesson.stage = 'Waiting to record the narration';
@@ -465,7 +467,8 @@ async function startLesson(job, qid, settings) {
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
     changed(job, { now: true });
     await solvedAhead(lesson);
-    await writeLessonFile(lessonDir, job, s);
+    // The student's profile goes to the lesson writer (last in its prompt; never stored with the shared plan).
+    await writeLessonFile(lessonDir, job, s, { learner: learning.profile(job, part) || undefined });
     // The board check runs after the last board is published, so playback never waits for it; its pictures are the
     // board thumbnails, study sheets and tutor crops. APP_LIVE_CHECK=0 skips it (faster "Ready", no pictures).
     const r = await engine(lesson, ['live', lessonDir, '--only', qid, '--explanation', explanation, ...(process.env.APP_LIVE_CHECK === '0' ? [] : ['--check'])]);

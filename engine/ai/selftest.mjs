@@ -1,6 +1,6 @@
 // npm test (part 2): the whole question -> plan pipeline, offline, with recorded model answers (no credits spent).
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
@@ -548,10 +548,10 @@ await test('tutor: thinking only for checking work; the learner profile rides on
   assert.equal(tutorEffort({ intent: 'check', image: 'abc' }), 'low');
   assert.equal(tutorEffort({ intent: null, image: 'abc' }), 'low'); // a picture of the student's work
   for (const turn of [{ intent: 'lost' }, { intent: 'circle', image: 'abc' }, { intent: null }]) assert.equal(tutorEffort(turn), 'none');
-  const learner = 'STUDENT: secure: molar mass. Shaky: titration (lost twice).';
+  const learner = 'Secure: molar mass. Shaky: titration (lost twice).';
   const m = tutorMessages({ record: 'RECORD', turns: [], screen: 'SCREEN', message: 'why?', learner });
   assert.equal(m[0].content, 'RECORD');
-  assert.equal(m.at(-1).content, `${learner}\n\nSCREEN\n\nSTUDENT: why?`);
+  assert.equal(m.at(-1).content, `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\nSCREEN\n\nSTUDENT: why?`);
 });
 await test('change: new boards pass the lesson checks, are repaired, narrated and get their own ids', async () => {
   const { makeChange } = await import('./change.mjs');
@@ -745,6 +745,18 @@ await test('solver: a disagreement, or a solve that fails twice, goes to one hig
   writeFileSync(join(fb, 'solver-fallback-1.txt'), solverAnswer);
   const r4 = await solveIn(dir4, { fallbackLlm: `replay:${fb}` });
   assert.deepEqual([r4.summary.solver.agreement, r4.summary.solver.model, r4.verified.option], ['escalated', `replay:${fb}#high`, 'E']);
+});
+
+await test('solver: a question that has used its token budget stops, however many solves are left', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'budget-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'solver-b-1.txt'), otherOption); // a disagreement: escalation would come next
+  writeFileSync(join(dir, 'solver-high-1.txt'), solverAnswer);
+  process.env.APP_SOLVE_TOKEN_BUDGET = '500'; // the two replayed answers count about 550 output tokens (a quarter of their characters)
+  try {
+    await assert.rejects(solveIn(dir), /used its budget of 500 output tokens/);
+    assert.ok(!existsSync(join(dir, 'out', 'ai', 'solver-high-1.prompt.txt')), 'no escalation call was made');
+  } finally { delete process.env.APP_SOLVE_TOKEN_BUDGET; }
 });
 
 await test('solver: with an answer key one low solve is enough; APP_SOLVER_MODE=single is one high solve', async () => {

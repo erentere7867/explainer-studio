@@ -250,7 +250,7 @@ export function tutorMessages({ record, turns, screen, message, intent, image, l
   while (history.length && history[0].role !== 'user') history.shift();
   const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',
     check: 'Check my work: look at what I wrote on the board and mark it.' }[intent];
-  const content = `${learner ? `${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
+  const content = `${learner ? `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
     { role: 'user', content: record },
     { role: 'assistant', content: 'Ready.' },
