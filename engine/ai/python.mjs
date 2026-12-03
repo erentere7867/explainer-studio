@@ -5,8 +5,9 @@
 //   1        bubblewrap namespaces with prlimit, on the host.
 //   unset    a plain subprocess with a timeout and an import list: standalone CLI runs on trusted inputs only.
 // Every mode: 15 s, at most 1 MB of output.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,32 +62,67 @@ export function dockerArgs(timeout) {
     '--env', 'OPENBLAS_NUM_THREADS=1', PYTHON_IMAGE, 'timeout', '-s', 'KILL', String(Math.ceil(timeout / 1000)), 'python', '-I', '-'];
 }
 
-/** { ok, stdout, error } */
+/** How one program runs in the chosen sandbox: { cmd, args, input, timeout } (input is stdin), or { error }. */
+function invocation(code, timeout) {
+  const mode = process.env.EXPLAINER_PYTHON_SANDBOX;
+  if (mode && mode !== '1' && mode !== 'docker') return { error: `EXPLAINER_PYTHON_SANDBOX="${mode}" is not a sandbox (use docker or 1)` };
+  // The container's own limits stop the program; the timeout here also covers starting the container.
+  if (mode === 'docker') return { cmd: 'docker', args: dockerArgs(timeout), input: code, timeout: timeout + 5e3 };
+  const box = mode === '1' ? sandboxArgs() : null;
+  const args = box ? [...box.args, '/usr/bin/prlimit', '--as=1073741824', '--nproc=64', '--nofile=64', `--cpu=${Math.ceil(timeout / 1000)}`,
+    '--', box.python, '-I', '-c', code] : ['-I', '-c', code];
+  return { cmd: box ? 'bwrap' : PYTHON, args, input: null, timeout };
+}
+
+const failure = (e, timeout) => {
+  if (e.code === 'ENOBUFS') return { ok: false, error: 'the program printed more than 1 MB' };
+  if (e.killed || e.code === 'ETIMEDOUT' || e.status === 137 || e.signal === 'SIGXCPU') return { ok: false, error: `timed out after ${timeout / 1000} s` };
+  return { ok: false, error: e.stderr?.toString().trim().split('\n').slice(-6).join('\n') || e.message };
+};
+
+/** { ok, stdout, error }. Blocks the event loop while the program runs: use runPythonAsync on any shared path. */
 export function runPython(code, { timeout = 15e3 } = {}) {
   const reason = screenPython(code);
   if (reason) return { ok: false, error: reason };
   const dir = mkdtempSync(join(tmpdir(), 'solve-'));
   try {
-    const mode = process.env.EXPLAINER_PYTHON_SANDBOX;
-    if (mode && mode !== '1' && mode !== 'docker') return { ok: false, error: `EXPLAINER_PYTHON_SANDBOX="${mode}" is not a sandbox (use docker or 1)` };
-    if (mode === 'docker') {
-      // The container's own limits stop the program; the timeout here also covers starting the container.
-      const stdout = execFileSync('docker', dockerArgs(timeout), { cwd: dir, timeout: timeout + 5e3, killSignal: 'SIGKILL',
-        maxBuffer: MAX_STDOUT, input: code, env: { PATH: process.env.PATH, HOME: dir }, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
-      return { ok: true, stdout };
-    }
-    const box = mode === '1' ? sandboxArgs() : null;
-    const cmd = box ? 'bwrap' : PYTHON;
-    const args = box ? [...box.args, '/usr/bin/prlimit', '--as=1073741824', '--nproc=64', '--nofile=64', `--cpu=${Math.ceil(timeout / 1000)}`,
-      '--', box.python, '-I', '-c', code] : ['-I', '-c', code];
-    const stdout = execFileSync(cmd, args, { cwd: dir, timeout, killSignal: 'SIGKILL', maxBuffer: MAX_STDOUT,
-      env: { PATH: process.env.PATH, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    const run = invocation(code, timeout);
+    if (run.error) return { ok: false, error: run.error };
+    const stdout = execFileSync(run.cmd, run.args, { cwd: dir, timeout: run.timeout, killSignal: 'SIGKILL', maxBuffer: MAX_STDOUT,
+      input: run.input ?? undefined, env: { PATH: process.env.PATH, HOME: dir }, stdio: [run.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] }).toString();
     return { ok: true, stdout };
   } catch (e) {
-    if (e.code === 'ENOBUFS') return { ok: false, error: 'the program printed more than 1 MB' };
-    if (e.killed || e.code === 'ETIMEDOUT' || e.status === 137 || e.signal === 'SIGXCPU') return { ok: false, error: `timed out after ${timeout / 1000} s` };
-    return { ok: false, error: e.stderr?.toString().trim().split('\n').slice(-6).join('\n') || e.message };
+    return failure(e, timeout);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** runPython without blocking: a Promise of { ok, stdout, error }, the same sandbox, limits and messages. */
+export async function runPythonAsync(code, { timeout = 15e3 } = {}) {
+  const reason = screenPython(code);
+  if (reason) return { ok: false, error: reason };
+  const run = invocation(code, timeout);
+  if (run.error) return { ok: false, error: run.error };
+  const dir = await mkdtemp(join(tmpdir(), 'solve-'));
+  try {
+    return await new Promise((done) => {
+      const child = spawn(run.cmd, run.args, { cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, stdio: [run.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+      const out = [], err = [];
+      let size = 0, killed = false, overflow = false;
+      const timer = setTimeout(() => { killed = true; child.kill('SIGKILL'); }, run.timeout);
+      child.stdout.on('data', (d) => { size += d.length; if (size > MAX_STDOUT) { overflow = true; child.kill('SIGKILL'); } else out.push(d); });
+      child.stderr.on('data', (d) => { if (err.length < 64) err.push(d); });
+      child.on('error', (e) => { clearTimeout(timer); done(failure(e, timeout)); });
+      child.on('close', (status, signal) => {
+        clearTimeout(timer);
+        if (overflow) return done(failure({ code: 'ENOBUFS' }, timeout));
+        if (status === 0) return done({ ok: true, stdout: Buffer.concat(out).toString() });
+        done(failure({ killed, status, signal, stderr: Buffer.concat(err), message: `exit ${status ?? signal}` }, timeout));
+      });
+      if (run.input != null) child.stdin.end(run.input);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }

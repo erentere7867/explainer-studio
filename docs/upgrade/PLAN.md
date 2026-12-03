@@ -113,12 +113,20 @@ production model; Gemini 4 Hydrogen (test runs only) $1.50 / $7.50 / $0.075 cach
     "kind": "given" | "unknown" }]`, givens in reading order, at most one unknown;
   - `topic` (short) and `concepts` (2–5 canonical lower-case concept names, e.g. "limiting reagent").
   Older questions without these fields must keep working (fallback: today's model-written question board).
-- **Python**: `runPythonAsync(code, opts)` in `engine/ai/python.mjs` returns a Promise of `{ ok, stdout, error }` with the
-  same sandbox modes and limits; callers on hot paths use it. `runPython` (sync) stays until every caller has moved.
-- **Events** (`engine/events.mjs`): `emit(type, data)` writes one line `@@event {"type", ...data, "t": <ms since start>}`
-  to stdout. Types: `stage` `{ stage, label }`, `board` `{ k, role, title, dur, published }`, `solved` `{ option, value,
-  agreement }`, `cost` `{ stage, model, input, cached, output, thinking, usd }`, `done` `{ boards, seconds, usd }`,
-  `failed` `{ error, published }`. The server's progress comes only from these.
+- **Python**: `runPythonAsync(code, opts)` in `engine/ai/python.mjs` (already in the base) returns a Promise of
+  `{ ok, stdout, error }` with the same sandbox modes, limits and messages; every caller moves to it. `runPython` (sync)
+  stays until every caller has moved. (Pre-existing: `EXPLAINER_PYTHON_SANDBOX=1` fails because the `.venv` python is
+  inside the checkout, which bubblewrap deliberately does not mount; docker is the production mode.)
+- **Events** (`engine/events.mjs`, already in the base): `emit(type, data)` writes one line
+  `@@event {"type", ...data, "t": <ms since the engine started>}` to stdout; `parseEvent(line)` reads one back. Types:
+  - `stage` `{ stage, label }`: `stage` is one of `reading` | `solving` | `writing` | `recording` | `checking`; `label`
+    is what the student sees ("Solving it with code", "Writing the lesson", ...);
+  - `board` `{ k, role, title, dur, published, total }`: board k (0-based) is built; `published` = boards playable in
+    order; `total` = boards expected, or null while unknown;
+  - `solved` `{ option, value, unit, agreement }`: `agreement` is `agree` | `key` | `escalated` | `single` | `cached`;
+  - `cost` `{ stage, model, input, cached, output, thinking, usd, ms }`: one per model call (and `stage: "tts"`);
+  - `done` `{ boards, seconds, usd }` and `failed` `{ error, published }`.
+  The server's lesson progress comes only from these (the engine's log lines stay for people).
 - **Learner profile**: `plannerPrompt(q, solved, facts, verified, style, options)` and the tutor accept
   `options.learner` / a `learner` string (≤120 tokens) and add it as a `STUDENT` section at the end of the user prompt
   (never in the system prompt: the cache prefix stays shared).
