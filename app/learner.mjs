@@ -179,13 +179,18 @@ export function boardConcepts(plan, bi, concepts) {
 export const tokens = (s) => Math.ceil(String(s).length / 3.5);
 const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-const detail = (x) => {
-  const why = [x.lost && `lost ${times(x.lost)}`, x.wrong && `wrong ${times(x.wrong)}`, x.mistake && `quiz: ${clip(x.mistake, 60)}`].filter(Boolean);
+/** A shaky concept with what happened: "titration (lost twice, quiz: the 25.0 mL is not converted to litres)"; a slip
+ * already quoted for another concept (one question tests several) is not quoted again. */
+const detail = (x, quoted) => {
+  const slip = x.mistake && clip(x.mistake.replace(/\s*\([^)]*\)/g, ''), 70);
+  const why = [x.lost && `lost ${times(x.lost)}`, x.wrong && `wrong ${times(x.wrong)}`, slip && !quoted.has(slip) && `quiz: ${slip}`].filter(Boolean);
+  if (slip) quoted.add(slip);
   return why.length ? `${x.concept} (${why.join(', ')})` : x.concept;
 };
 const GROUPS = [['secure', (x) => x.concept], ['shaky', detail], ['learning', (x) => x.concept], ['new', (x) => x.concept]];
 function render(items) {
-  const parts = GROUPS.map(([k, f]) => [k, items.filter((x) => x.status === k).map(f)]).filter(([, l]) => l.length);
+  const quoted = new Set();
+  const parts = GROUPS.map(([k, f]) => [k, items.filter((x) => x.status === k).map((x) => f(x, quoted))]).filter(([, l]) => l.length);
   return parts.length ? `STUDENT: ${parts.map(([k, l], i) => `${i ? k[0].toUpperCase() + k.slice(1) : k}: ${l.join(', ')}.`).join(' ')}` : '';
 }
 /**

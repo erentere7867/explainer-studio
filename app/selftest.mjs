@@ -112,6 +112,9 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   assert.ok(tokens(long2) <= 120 && long2.length > 300, `${tokens(long2)} tokens`);
   assert.match(long2, /concept name 0\b/); // the most relevant are the ones kept
   assert.equal(profileText([]), '');
+  const slip = 'the moles of NaOH are taken as the moles of acid (the 1 : 2 ratio is left out)'; // one question, two concepts
+  assert.equal(profileText([{ concept: 'titration', status: 'shaky', mistake: slip }, { concept: 'mole fraction', status: 'shaky', mistake: slip }]),
+    'STUDENT: shaky: titration (quiz: the moles of NaOH are taken as the moles of acid), mole fraction.');
   console.log('ok app: the profile is factual, grouped, and at most 120 tokens');
 
   const dir0 = mkdtempSync(join(tmpdir(), 'learner-'));
