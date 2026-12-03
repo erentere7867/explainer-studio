@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { dollars } from '../../engine/ai/prices.mjs';
 import { answerText, checkReply, makeRound, publicQuestion, questionValues } from '../../engine/ai/quiz.mjs';
 import { vetEvents } from '../../engine/ai/tutor.mjs';
-import { DAY, boardConcepts, lessonConcepts, mastery, openLearner, statusOf } from '../learner.mjs';
+import { DAY, boardConcepts, confidence, lessonConcepts, mastery, openLearner, statusOf } from '../learner.mjs';
 
 /** A round: up to three lessons and four questions; a lesson's questions are written two at a time and, written ahead,
  * keep for three days. */
@@ -135,8 +135,9 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
 
   function overview(tz) {
     const t = Date.now();
-    const concepts = learner.states(user).map((s) => ({ concept: s.concept, mastery: Math.round(mastery(s, t) * 100) / 100, status: statusOf(s, t),
-      due: s.due ?? null, lessons: lessonsOf(s.concept) }));
+    const two = (x) => Math.round(x * 100) / 100;
+    const concepts = learner.states(user).map((s) => ({ concept: s.concept, mastery: two(mastery(s, t)), confidence: two(confidence(s, t)),
+      status: statusOf(s, t), due: s.due ?? null, lessons: lessonsOf(s.concept) }));
     const due = concepts.filter((c) => c.due && c.due <= t && c.lessons.length).sort((a, b) => a.due - b.due);
     const later = concepts.filter((c) => c.due > t && c.lessons.length).map((c) => c.due);
     const counts = { due: due.length, concepts: concepts.length };

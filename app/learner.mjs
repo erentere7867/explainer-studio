@@ -60,7 +60,8 @@ export function mastery(st, t) {
 /** How sure the estimate is, 0–1: 0.4 after one full answer, 0.77 after five. */
 export const confidence = (st, t) => { const { w } = evidenceAt(st, t); return w / (w + 1.5); };
 
-/** secure | learning | shaky | new (met, but nothing known yet). */
+/** secure (mastery 0.75 or more, on at least one full answer's evidence) | learning | shaky (under 0.5) | new (met, but
+ * nothing known yet). */
 export function statusOf(st, t) {
   const { w } = evidenceAt(st, t), p = mastery(st, t);
   if (w < 0.25) return 'new';
