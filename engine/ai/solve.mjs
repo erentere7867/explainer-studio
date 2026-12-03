@@ -23,8 +23,9 @@ import { runPythonAsync } from './python.mjs';
 /**
  * Thinking effort per solver role, measured (docs/upgrade/reports/ws2-solver.md). A model spec's own "#effort" wins
  * for the first solves; escalation always thinks at its own level.
- *   pair      each of the two solves that must agree, and the one solve an answer key checks: low. On the 2023 midterm,
- *             high effort spent 4.4k thinking tokens and 36 s a question to reach answers two quick solves also agree on.
+ *   pair      each of the two solves that must agree, and the one solve an answer key checks: low. DeepSeek at high
+ *             effort spends 4.4k thinking tokens and 36 s on a midterm question; two such runs disagreed only where one
+ *             was wrong or failed. Gemini 4 Hydrogen at low: 8–9 s and $0.017 a solve, against 18–40 s and $0.04–0.08.
  *   escalate  the solve that decides when the pair disagrees, a solve fails twice or the key refutes it: high.
  *   single    APP_SOLVER_MODE=single (one solve, as before agreement): high.
  *   twin      a practice problem added to a solution kept without one: low (the recipe is solved already).
