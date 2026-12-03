@@ -670,11 +670,13 @@ await test('fingerprint: OCR noise still finds a shared solution; other numbers,
   const same = (text, options, c) => sameQuestion(fp(base.text), fp(text, options, c));
   const near = {
     'ml for mL, spacing and punctuation': base.text.replace('29.58 mL', '29.58ml').replace('NaOH(aq)', 'NaOH (aq)').replace(/\. /g, '.  ').replace('Calculate', 'calculate'),
-    'subscripts and a dropped word': base.text.replace('H2C2O4', 'H₂C₂O₄').replace('completely in water', 'in water'),
+    'subscripts and a dropped word': base.text.replace('H2C2O4', 'H₂C₂O₄').replace('Resulting solution', 'Solution'),
     'a misread word': base.text.replace('dissolved', 'dissoIved'),
     'options with other spacing': [base.text, base.options.map((o) => ` ${o} `)],
   };
   for (const [why, t] of Object.entries(near)) assert.ok(Array.isArray(t) ? same(...t) : same(t), `should match: ${why}`);
+  assert.equal(fp(near['subscripts and a dropped word']).words.length, fp(base.text).words.length - 1);
+  assert.notEqual(fp(near['a misread word']).exact, fp(base.text).exact);
   const differ = {
     'a number changed': base.text.replace('2.16 g', '2.61 g'),
     'a number written otherwise': base.text.replace('0.55 M', '0.550 M'),
@@ -684,13 +686,16 @@ await test('fingerprint: OCR noise still finds a shared solution; other numbers,
     'grams for milligrams': base.text.replace('2.16 g', '2.16 mg'),
     'another asked quantity': base.text.replace('the mole fraction of NaCl', 'the mass percent of oxalic acid'),
     'not': base.text.replace('Calculate the', 'Calculate what is not the'),
+    'one word for another': base.text.replace('is dissolved', 'is heated'),
+    'one compound for another': base.text.replace('oxalic acid', 'oxalic ester'),
+    'a word dropped from each copy': [base.text.replace('g sample', 'g'), base.text.replace('Resulting', '')],
     'least for most': [`${base.text} Which is the most likely?`, `${base.text} Which is the least likely?`],
     'an option changed': [base.text, ['0.52', '0.64', '0.57', '0.18', '0.37']],
     'options in another order': [base.text, ['0.64', '0.52', '0.75', '0.18', '0.37']],
     'other constants': [base.text, base.options, '1 atm = 101.325 kPa'],
   };
   for (const [why, t] of Object.entries(differ)) {
-    if (why === 'least for most') assert.ok(!sameQuestion(fp(t[0]), fp(t[1])), why);
+    if (why === 'least for most' || why === 'a word dropped from each copy') assert.ok(!sameQuestion(fp(t[0]), fp(t[1])), why);
     else assert.ok(!(Array.isArray(t) ? same(...t) : same(t)), `must not match: ${why}`);
   }
   assert.equal(fp(base.text).exact, fp(base.text.replace(/ /g, '  ')).exact); // spacing alone: the exact key already

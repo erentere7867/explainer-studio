@@ -64,7 +64,7 @@ export const RUN_PYTHON = { type: 'function', function: { name: 'run_python',
   parameters: { type: 'object', properties: { code: { type: 'string', description: 'the Python program' } }, required: ['code'] } } };
 
 /** The second of two solves that must agree: the same question, approached on its own. */
-export const SECOND_OPINION = `Your solution will be compared with another solver's, so work it out on your own: from the definitions, balances
+const SECOND_OPINION = `Your solution will be compared with another solver's, so work it out on your own: from the definitions, balances
 and units rather than a remembered shortcut, and compute the answer before you compare it with the options.`;
 
 /**

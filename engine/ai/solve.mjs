@@ -125,7 +125,6 @@ export const toolResult = async (q, code, opts) => (await runTool(q, code, opts)
 // ── shared solutions: found by the question, whoever asked it and from whichever photo ───────────────────────────
 
 const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[−–—‐]/g, '-');
-const norm = (x) => fold(x).replace(/\s+/g, ' ').trim();
 
 /** The key a solution is shared under across uploads and students: the question alone (spacing ignored), not who asked
  * it, from which photo, or with which model. */
@@ -161,10 +160,10 @@ function scan(text) {
 const STOP = new Set(('a an the of in on at to for and or is are was were be been being by with as that this these those it its from ' +
   'into than then there their what which who whom when where how do does did has have had will would can could should ' +
   'shall may might must if so such also each per').split(' '));
-/** Words that change what is asked: a near match may differ in any word but these. */
+/** Words that change what is asked: a near match never differs in one of these. */
 const MEANING = new Set(('not no none never except only all false true incorrect correct least most maximum minimum max min ' +
   'increase increases increased decrease decreases decreased higher lower greater smaller larger largest smallest ' +
-  'strongest weakest stronger weaker more less fewer before after initial final first last').split(' '));
+  'strongest weakest stronger weaker more less fewer before after initial final first last total net average molar molal').split(' '));
 /** The content words of a text, without its numbers and units (those are compared as written). */
 const wordsOf = (text) => [...new Set((scan(text).rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
   .filter((w) => !/^\d+$/.test(w) && !STOP.has(w)))].sort();
@@ -183,12 +182,22 @@ export function questionFingerprint(q, constants) {
   return { exact: solutionKey(q, constants), loose, words: wordsOf(q.text) };
 }
 
-/** Near-identical content words: Jaccard at least 0.85, at most 3 words on one side only, none of them a word that
- * changes the question ("not", "least", "increase"...). */
-export function nearWords(a, b) {
-  const A = new Set(a), B = new Set(b), only = [...a.filter((w) => !B.has(w)), ...b.filter((w) => !A.has(w))];
-  const union = new Set([...a, ...b]).size;
-  return union > 0 && (union - only.length) / union >= 0.85 && only.length <= 3 && !only.some((w) => MEANING.has(w));
+/** One spelling for letters a reader confuses (l, i, 1, |; o, 0; rn, m; vv, w), so a misread word pairs with the word. */
+const misread = (w) => w.replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/[i1|]/g, 'l').replace(/0/g, 'o');
+
+/**
+ * Near-identical content words, as two readings of one question differ: Jaccard at least 0.85 and at most 3 words
+ * differing, each either dropped from one of the two (never words dropped from both, which is another word in its
+ * place: "oxidized" for "reduced", "ethene" for "ethane") or a misreading of its partner ("dissoIved"), and none of
+ * them a word that changes the question ("not", "least", "molar"...).
+ */
+function nearWords(a, b) {
+  const A = new Set(a), B = new Set(b), onlyA = a.filter((w) => !B.has(w)), onlyB = b.filter((w) => !A.has(w));
+  const readA = new Set(onlyA.map(misread)), readB = new Set(onlyB.map(misread));
+  const droppedA = onlyA.filter((w) => !readB.has(misread(w))), droppedB = onlyB.filter((w) => !readA.has(misread(w)));
+  const changed = [...onlyA, ...onlyB], union = new Set([...a, ...b]).size;
+  return union > 0 && (union - changed.length) / union >= 0.85 && changed.length <= 3 && !(droppedA.length && droppedB.length) &&
+    !changed.some((w) => MEANING.has(w));
 }
 
 /** The same question by fingerprint: the exact key, or the same numbers, units, options and constants and near-identical words. */
