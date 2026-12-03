@@ -8,7 +8,7 @@
 //   - what is on the board, as text for the tutor (describe), and a small picture of a region (picture).
 // The lesson page is same-origin, so its elements are read directly; their positions are already in board
 // coordinates, because the page itself is 1920×1080 and only scaled from outside.
-import { h, icon } from './dom.js';
+import { h, icon, popover } from './dom.js';
 import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
 import { splitStroke, sweepTouchesPath } from './ink-erase.js';
 import { getSetting, setSetting } from './store.js';
@@ -88,17 +88,50 @@ function describe(targets, strokes, info) {
   return lines.join('\n');
 }
 
-/** What a loop encloses: the things whose middle, or three of whose corners, are inside it (a part only when its
- * block is not wholly inside too). */
-function enclosed(targets, poly) {
-  const out = [];
-  for (const [id, t] of targets) {
-    const { x, y, w, h: hh } = t.box;
-    const corners = [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + hh - 4], [x + w - 4, y + hh - 4]];
-    if (inside([x + w / 2, y + hh / 2], poly) || corners.filter((p) => inside(p, poly)).length >= 3) out.push({ id, text: t.text, parent: t.parent });
+/** The boxes of what can actually be seen of an element: its lines of text (formulas included, glyph by glyph run)
+ * and its pictures. A block's own box is no use here: blocks are as wide as their column, however short their text. */
+function inkRects(el) {
+  const doc = el.ownerDocument, view = doc.defaultView, out = [], shown = new Map();
+  const seen = (e) => { // an element with text that has not been revealed yet does not count
+    if (!shown.has(e)) {
+      const cs = view.getComputedStyle(e);
+      shown.set(e, cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) >= 0.05 && (e === el || !e.parentElement || seen(e.parentElement)));
+    }
+    return shown.get(e);
+  };
+  const walk = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!t.textContent.trim() || !t.parentElement || t.parentElement.closest('annotation, .katex-mathml') || !seen(t.parentElement)) continue;
+    range.selectNodeContents(t);
+    for (const r of range.getClientRects()) if (r.width > 1 && r.height > 1) out.push(r);
   }
+  for (const pic of el.querySelectorAll('img, canvas, svg:not(svg svg)')) {
+    if (pic.closest('.katex') || !seen(pic)) continue;
+    const r = pic.getBoundingClientRect();
+    if (r.width > 1 && r.height > 1) out.push(r);
+  }
+  return out;
+}
+
+/** What a loop encloses. Each thing on the board scores the share of its visible content (by area) whose middle is
+ * inside the loop: what is at least half inside is chosen; when nothing is, the blocks the loop touches at all (a
+ * loop round one number in a sentence asks about that sentence). A part is left out when its block is chosen too. */
+function enclosed(targets, poly) {
+  const scored = [];
+  for (const [id, t] of targets) {
+    let all = 0, inn = 0;
+    for (const r of inkRects(t.el)) {
+      const a = r.width * r.height;
+      all += a;
+      if (inside([r.left + r.width / 2, r.top + r.height / 2], poly)) inn += a;
+    }
+    if (inn) scored.push({ id, text: t.text, parent: t.parent, share: inn / all });
+  }
+  let out = scored.filter((x) => x.share >= 0.5);
+  if (!out.length) out = scored.filter((x) => !x.parent);
   const ids = new Set(out.map((x) => x.id));
-  return out.filter((x) => !x.parent || !ids.has(x.parent));
+  return out.filter((x) => !x.parent || !ids.has(x.parent)).map(({ id, text, parent }) => ({ id, text, parent }));
 }
 
 // ── the tutor's marks ──────────────────────────────────────────────────────────────────────────────────────────
@@ -168,7 +201,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   layer.append(inkG, marksG, liveG);
   let boardId = null;
   let ink = {}; // board id -> strokes
-  let tool = 'pen', color = INK[0], writing = false, armed = false;
+  let tool = 'pen', color = getSetting('penColor') || INK[0], hlColor = getSetting('hlColor') || HIGHLIGHTER, writing = false, armed = false;
   let precise = getSetting('eraserMode') === 'precise';
   let pencilOnly = false;
   const undo = []; // [board id, its strokes before the change]
@@ -245,7 +278,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       erase(0);
       return;
     }
-    cur.width = kind === 'hl' ? 26 : 3.2 * (getSetting('penSize') ?? 1);
+    cur.width = kind === 'hl' ? 26 * (getSetting('hlSize') ?? 1) : 3.2 * (getSetting('penSize') ?? 1);
     liveG.replaceChildren(cur.el);
   });
   layer.addEventListener('pointermove', (e) => {
@@ -285,7 +318,8 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       armed = false;
       layer.classList.remove('armed');
       changed();
-      onLoop?.(isLoop(c.pts) ? enclosed(targets(), c.pts) : [], c.pts, false);
+      // Asked for, so it need not close neatly: the loop is read as closed from its last point to its first.
+      onLoop?.(c.pts.length > 4 ? enclosed(targets(), c.pts) : [], c.pts, false);
       return;
     }
     liveG.replaceChildren();
@@ -309,7 +343,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   }
   layer.addEventListener('pointercancel', cancel);
   layer.addEventListener('lostpointercapture', cancel);
-  const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? HIGHLIGHTER : color, w: c.width, pen: c.pen, pts: c.pts });
+  const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? hlColor : color, w: c.width, pen: c.pen, pts: c.pts });
   function afterErase(erased, commit) {
     const list = strokes();
     let n = commit ? list.reduce((a, s) => Math.max(a, s.n), 0) : 0;
@@ -482,18 +516,14 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setInk(all) { ink = all || {}; drawInk(); },
     ink: () => ink,
     /** Tool state, for the tool bar. */
-    get state() { return { tool, color, writing, armed, precise }; },
+    get state() { return { tool, color, hlColor, writing, armed, precise }; },
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
-    setTool(t) { tool = t; changed(); },
-    selectEraser() {
-      if (tool === 'eraser') {
-        precise = !precise;
-        setSetting('eraserMode', precise ? 'precise' : 'stroke');
-      }
-      tool = 'eraser';
-      changed();
-    },
-    setColor(c) { color = c; tool = 'pen'; changed(); },
+    setTool(t) { tool = t; if (armed) this.arm(false); changed(); },
+    setColor(c) { color = c; setSetting('penColor', c); changed(); },
+    setHlColor(c) { hlColor = c; setSetting('hlColor', c); changed(); },
+    setPrecise(on) { precise = on; setSetting('eraserMode', on ? 'precise' : 'stroke'); changed(); },
+    /** Board units to screen pixels, for previews of a tool's size. */
+    scale: () => layer.getScreenCTM()?.a || 0.5,
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
     setPencilOnly(on) { pencilOnly = on; },
     /** The next stroke is a loop to ask about, not ink. */
@@ -513,27 +543,119 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   };
 }
 
-/** The writing tools, in place of the board strip while writing: colours, highlighter, eraser, undo, check, done. */
-export function createInkBar(board, { onCheck, onDone, onSizes }) {
-  const el = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' });
-  const btn = (label, ic, on, onclick, cls = 'icon-btn') => h('button', { class: `${cls} ${on ? 'on' : ''}`, type: 'button', 'aria-label': label, title: label, 'aria-pressed': String(!!on), onclick }, icon(ic));
+/** The writing tools, in place of the board strip while writing: pen, highlighter, eraser, undo, circle to ask, check,
+ * done. A tool is chosen with one tap; a tap on the tool already chosen opens its options (colour, size, eraser mode). */
+const PEN_COLOURS = ['#ffffff', '#ffd166', '#ff8a4c', '#ff7aa8', '#e08cff', '#5ab8ff', '#4fd6a6', '#a8b3c7', '#ff5f57'];
+const HL_COLOURS = ['#ffd166', '#4fd6a6', '#5ab8ff', '#ff7aa8', '#ff8a4c'];
+const NAMES = { '#ffffff': 'white', '#ffd166': 'yellow', '#ff8a4c': 'orange', '#ff7aa8': 'pink', '#e08cff': 'purple', '#5ab8ff': 'blue',
+  '#4fd6a6': 'green', '#a8b3c7': 'grey', '#ff5f57': 'red' };
+
+export function createInkBar(board, { onCheck, onDone, onCircle }) {
+  let closeOptions = null, optionsFor = null;
+  const tool = (key, label, ic) => {
+    const b = h('button', { class: 'icon-btn tool', type: 'button', 'aria-label': label, 'aria-haspopup': 'dialog',
+      onclick: () => {
+        if (optionsFor === key) { closeOptions?.(); return; }
+        if (board.state.tool === key && !board.state.armed) openOptions(key, b);
+        else { closeOptions?.(); board.setTool(key); }
+      } }, icon(ic), h('i', { class: 'tool-dot' }));
+    return b;
+  };
+  const pen = tool('pen', 'Pen', 'pen'), hl = tool('hl', 'Highlighter', 'marker'), eraser = tool('eraser', 'Eraser', 'eraser');
+  const circle = h('button', { class: 'btn quiet sm', type: 'button', 'aria-pressed': 'false', onclick: onCircle }, icon('lasso'), 'Circle to ask');
+  const el = h('div', { class: 'inkbar', role: 'toolbar', 'aria-label': 'Writing tools' },
+    pen, hl, eraser,
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Undo', title: 'Undo', onclick: () => board.undo() }, icon('undo')),
+    h('span', { class: 'sep' }),
+    circle,
+    h('button', { class: 'btn soft sm', type: 'button', onclick: onCheck }, icon('check'), 'Check my work'),
+    h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { closeOptions?.(); onDone(); } }, 'Done'));
+
   const draw = () => {
-    const { tool, color, precise } = board.state;
-    el.replaceChildren(
-      ...INK.map((c) => h('button', { class: `swatch ${tool === 'pen' && color === c ? 'on' : ''}`, type: 'button', 'aria-label': `Pen, colour ${c}`, style: { '--c': c },
-        onclick: () => board.setColor(c) })),
-      btn('Highlighter', 'marker', tool === 'hl', () => board.setTool(tool === 'hl' ? 'pen' : 'hl')),
-      btn(precise ? 'Eraser: precise' : 'Eraser: whole stroke', precise ? 'eraserPrecise' : 'eraser', tool === 'eraser', (e) => {
-        board.selectEraser();
-        if (!e.detail) el.querySelector('.eraser-btn').focus();
-      }, 'icon-btn eraser-btn'),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Pen and eraser sizes', title: 'Pen and eraser sizes', onclick: onSizes }, icon('sliders')),
-      btn('Undo', 'undo', false, () => board.undo()),
-      h('span', { class: 'sep' }),
-      h('button', { class: 'btn soft sm', type: 'button', onclick: onCheck }, icon('check'), 'Check my work'),
-      h('button', { class: 'btn quiet sm', type: 'button', onclick: onDone }, 'Done'));
+    const { tool: t, color, hlColor, precise, armed } = board.state;
+    for (const [key, b, name] of [['pen', pen, 'Pen'], ['hl', hl, 'Highlighter'], ['eraser', eraser, 'Eraser']]) {
+      const on = t === key && !armed;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? `${name}: tap again for its options` : name;
+    }
+    pen.style.setProperty('--c', color);
+    hl.style.setProperty('--c', hlColor);
+    eraser.replaceChildren(icon(precise ? 'eraserPrecise' : 'eraser'), h('i', { class: 'tool-dot' }));
+    circle.classList.toggle('soft', armed);
+    circle.classList.toggle('quiet', !armed);
+    circle.setAttribute('aria-pressed', String(armed));
   };
   board.onChange(draw);
   draw();
+
+  /** A row of colours and a well for any other colour. */
+  function colours(list, current, set) {
+    const row = h('div', { class: 'colours', role: 'radiogroup', 'aria-label': 'Colour' });
+    const custom = h('input', { type: 'color', 'aria-label': 'Another colour', value: /^#[0-9a-f]{6}$/i.test(current) ? current : '#ffffff',
+      oninput: (e) => { set(e.target.value); mark(e.target.value); } });
+    const well = h('label', { class: 'swatch custom', title: 'Another colour' }, custom);
+    const mark = (c) => {
+      for (const b of row.querySelectorAll('button.swatch')) { const on = b.dataset.c === c; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+      const other = !list.includes(c);
+      well.classList.toggle('on', other);
+      well.style.setProperty('--c', other ? c : 'conic-gradient(#ff7aa8, #ffd166, #4fd6a6, #5ab8ff, #e08cff, #ff7aa8)');
+    };
+    row.append(...list.map((c) => h('button', { class: 'swatch', type: 'button', role: 'radio', 'data-c': c, 'aria-label': NAMES[c] || c, style: { '--c': c },
+      onclick: () => { set(c); mark(c); } })), well);
+    mark(current);
+    return row;
+  }
+  /** A size slider with a preview at the board's real scale. */
+  function size(key, { min, max, step }, preview) {
+    const out = h('output', {});
+    const pic = h('div', { class: 'size-preview', 'aria-hidden': 'true' });
+    const show = (v) => { out.textContent = `${Math.round(v * 100)}%`; preview(pic, v); };
+    const input = h('input', { type: 'range', min, max, step, value: getSetting(key) ?? 1, 'aria-label': 'Size',
+      oninput: (e) => { setSetting(key, Number(e.target.value)); show(Number(e.target.value)); } });
+    show(Number(input.value));
+    return h('div', { class: 'size' }, h('div', { class: 'top' }, h('span', {}, 'Size'), out), pic, input);
+  }
+  const line = (colour, width, opacity = 1) => (pic) => {
+    pic.innerHTML = '';
+    const s = svg('svg', { viewBox: '0 0 220 40' });
+    s.append(svg('path', { d: 'M12 26 C 50 6, 80 34, 112 20 S 176 8, 208 22', fill: 'none', stroke: colour(), 'stroke-width': Math.max(1, width), 'stroke-linecap': 'round', 'stroke-opacity': opacity }));
+    pic.append(s);
+  };
+
+  function openOptions(key, anchor) {
+    closeOptions?.();
+    const st = board.state, k = board.scale();
+    let body;
+    if (key === 'pen') {
+      let preview;
+      body = [h('h3', {}, 'Pen'),
+        colours(PEN_COLOURS, st.color, (c) => { board.setColor(c); preview(); }),
+        size('penSize', { min: 0.5, max: 3, step: 0.25 }, (pic, v) => { preview = () => line(() => board.state.color, 3.2 * 2.2 * v * k)(pic); preview(); })];
+    } else if (key === 'hl') {
+      let preview;
+      body = [h('h3', {}, 'Highlighter'),
+        colours(HL_COLOURS, st.hlColor, (c) => { board.setHlColor(c); preview(); }),
+        size('hlSize', { min: 0.5, max: 2, step: 0.25 }, (pic, v) => { preview = () => line(() => board.state.hlColor, 26 * v * k, 0.32)(pic); preview(); })];
+    } else {
+      const mode = h('div', { class: 'seg', role: 'group', 'aria-label': 'What the eraser takes' });
+      const drawMode = () => mode.replaceChildren(...[[false, 'Whole stroke'], [true, 'Only what it touches']].map(([p, label]) =>
+        h('button', { type: 'button', 'aria-pressed': String(board.state.precise === p), onclick: () => { board.setPrecise(p); drawMode(); } }, label)));
+      drawMode();
+      body = [h('h3', {}, 'Eraser'), mode,
+        size('eraserSize', { min: 0.5, max: 3, step: 0.25 }, (pic, v) => {
+          const r = Math.max(3, 22 * v * k);
+          pic.innerHTML = '';
+          pic.append(h('i', { class: 'eraser-dot', style: { width: `${2 * r}px`, height: `${2 * r}px` } }));
+        })];
+    }
+    optionsFor = key;
+    anchor.setAttribute('aria-expanded', 'true');
+    const close = popover(anchor, body, { label: `${{ pen: 'Pen', hl: 'Highlighter', eraser: 'Eraser' }[key]} options`, onClose: () => {
+      anchor.setAttribute('aria-expanded', 'false');
+      if (closeOptions === close) { closeOptions = null; optionsFor = null; }
+    } });
+    closeOptions = close;
+  }
   return el;
 }

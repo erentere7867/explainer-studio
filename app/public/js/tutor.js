@@ -6,6 +6,7 @@
 import katex from '/node_modules/katex/dist/katex.mjs';
 import '/node_modules/katex/dist/contrib/mhchem.mjs';
 import { h, icon, toast } from './dom.js';
+import { friendly } from './store.js';
 import { bboxOf } from './ink.js';
 import { createQuiz } from './quiz.js';
 
@@ -92,12 +93,12 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   const url = `/api/tutor/${jobId}/${part}`;
   let busy = false, circled = null, loaded = false;
 
-  const ctxBoard = h('b'), ctxLine = h('span', { class: 'said' });
+  const ctxText = h('span');
   const chat = h('div', { class: 'tutor-body', 'aria-live': 'polite' });
   const empty = h('div', { class: 'tutor-empty' },
     h('div', { class: 'avatar big' }, icon('sparkle')),
     h('h3', {}, 'Ask about anything on the board'),
-    h('p', {}, 'Your tutor sees the board you are on, what was just said and what you write. It answers here and shows you on the board. Write with the Pencil, circle something to ask about it, or ask it to check your work.'),
+    h('p', {}, 'Your tutor sees the board you are on and what you write, and shows you on the board.'),
     h('div', { class: 'suggest' }, ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'].map((s) =>
       h('button', { type: 'button', onclick: () => ask({ message: s }) }, s))));
   chat.append(empty);
@@ -105,22 +106,23 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     oninput: () => { box.style.height = 'auto'; box.style.height = `${Math.min(140, box.scrollHeight)}px`; update(); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } } });
   const sendBtn = h('button', { class: 'icon-btn send', type: 'button', 'aria-label': 'Send', onclick: () => send() }, icon('send'));
-  const lostBtn = h('button', { class: 'btn soft lost', type: 'button', onclick: () => ask({ intent: 'lost' }) }, icon('help'), 'I didn’t understand here');
+  const lostBtn = h('button', { class: 'lost', type: 'button', onclick: () => ask({ intent: 'lost' }) }, icon('help'), 'I didn’t understand here');
   const circleBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Circle something on the board to ask about it', title: 'Circle to ask',
     onclick: () => { board.arm(); toast('Draw a loop around what you want to ask about.'); } }, icon('lasso'));
   const chip = h('div', { class: 'about-chip', hidden: true });
+  const chips = h('div', { class: 'chips', role: 'toolbar', 'aria-label': 'Ask the tutor to' },
+    lostBtn,
+    h('button', { type: 'button', onclick: () => quiz.start() }, icon('quiz'), 'Quiz me'),
+    h('button', { type: 'button', onclick: () => onChange('detour', 'Show this another way.') }, icon('sparkle'), 'Another way'),
+    h('button', { type: 'button', onclick: () => onChange('slower', 'This board, more slowly.') }, icon('clock'), 'Slower'));
   const el = h('aside', { class: 'tutor', 'aria-label': 'Tutor' },
     h('div', { class: 'tutor-head', onclick: (e) => { if (!e.target.closest('button')) onOpen(); } },
       h('span', { class: 'grab', onclick: () => el.classList.toggle('full') }),
-      h('span', { class: 'avatar' }, icon('sparkle')), h('b', {}, 'Tutor'),
+      h('span', { class: 'avatar' }, icon('sparkle')),
+      h('div', { class: 'who' }, h('b', {}, 'Tutor'), h('div', { class: 'sees' }, icon('eye'), ctxText)),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
-    h('div', { class: 'context', title: 'What the tutor sees' }, icon('eye'), h('div', {}, ctxBoard, ctxLine)),
-    h('div', { class: 'actions', role: 'toolbar', 'aria-label': 'Ask the tutor to' },
-      h('button', { type: 'button', onclick: () => quiz.start() }, icon('quiz'), 'Quiz me'),
-      h('button', { type: 'button', onclick: () => onChange('detour', 'Show this another way.') }, icon('sparkle'), 'Another way'),
-      h('button', { type: 'button', onclick: () => onChange('slower', 'This board, more slowly.') }, icon('clock'), 'Slower')),
     chat,
-    h('div', { class: 'tutor-foot' }, lostBtn, chip, h('div', { class: 'composer' }, circleBtn, box, sendBtn)));
+    h('div', { class: 'tutor-foot' }, chips, chip, h('div', { class: 'composer' }, circleBtn, box, sendBtn)));
   const update = () => { sendBtn.disabled = busy || !(box.value.trim() || circled); lostBtn.disabled = busy; };
   update();
 
@@ -196,10 +198,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     circled = { items, poly };
     onOpen();
     chip.hidden = false;
-    chip.replaceChildren(icon('lasso'), h('span', {}, ...inlineNodes(aboutLine(items))),
-      h('button', { class: 'btn quiet sm', type: 'button', onclick: () => ask({ message: 'Explain this.' }) }, 'Explain this'),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Do not ask about this', onclick: () => { circled = null; chip.hidden = true; update(); } }, icon('close')));
-    box.placeholder = 'What would you like to know about it?';
+    chip.replaceChildren(icon('lasso'), h('div', { class: 'about-text' }, ...inlineNodes(aboutLine(items))),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Do not ask about this', onclick: () => { circled = null; chip.hidden = true; box.placeholder = 'Ask your tutor…'; update(); } }, icon('close')),
+      h('button', { class: 'btn quiet sm explain', type: 'button', onclick: () => ask({ message: 'Explain this.' }) }, 'Explain this'));
+    box.placeholder = 'Ask about it…';
     update();
     box.focus();
   }
@@ -248,7 +250,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
         }
       }
       loaded = true;
-    } catch (e) { error = e.message; }
+    } catch (e) { error = friendly(e); }
     reply.end(error);
     busy = false;
     update();
@@ -266,6 +268,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   return {
     el, load, circle, check, note, scroll,
     /** What the tutor sees, kept up to date with the lesson. */
-    setContext(title, said) { ctxBoard.textContent = title; ctxLine.textContent = said ? `“${said}”` : ''; },
+    setContext(title, said) { ctxText.textContent = title ? `Sees ${title.charAt(0).toLowerCase()}${title.slice(1)}` : ''; const sees = el.querySelector('.sees'); sees.hidden = !title; sees.title = said ? `Saying: “${said}”` : ''; },
+    quiz: () => quiz.start(),
   };
 }

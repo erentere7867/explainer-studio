@@ -1,8 +1,8 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
-import { ago, fmt, h, icon, rich } from './dom.js';
+import { ago, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
 import { go } from './main.js';
-import { openLibrary, openNewQuestion, openSettings, qLabel, typePicker } from './sheets.js';
-import { LABEL, LONG, getSetting, job as jobOf, recentLessons, setSetting, startLesson, store, subscribe } from './store.js';
+import { openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
+import { LABEL, friendly, getSetting, job as jobOf, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 const topbar = (...middle) => h('header', { class: 'topbar' }, ...middle,
   h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')));
@@ -31,24 +31,36 @@ export function homeView(root) {
   root.replaceChildren(
     topbar(h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio'))),
     h('div', { class: 'scroll' }, body));
+  let filter = '';
+  const find = h('input', { class: 'input', type: 'search', placeholder: 'Find an upload', 'aria-label': 'Find an upload', oninput: (e) => { filter = e.target.value.toLowerCase(); drawUploads(); } });
+  const uploads = h('div', { class: 'uploads' });
+  const empty = h('div', { class: 'empty' });
+  const findRow = h('div', { class: 'field', hidden: true }, find);
+  const uploadsHead = h('span', { class: 'muted small' });
+  const drawUploads = () => {
+    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`.toLowerCase().includes(filter));
+    findRow.hidden = store.jobs.length <= 8;
+    uploadsHead.textContent = store.jobs.length ? `${store.jobs.length}` : '';
+    uploads.hidden = !list.length;
+    empty.hidden = !!list.length || !store.loaded;
+    if (!list.length) empty.replaceChildren(...(store.jobs.length ? [h('b', {}, 'No match'), 'Try another word.'] : [h('b', {}, 'Nothing here yet'), 'Your uploads and lessons will be kept here.']));
+    fill(uploads, list.map(uploadCard));
+  };
   const draw = () => {
     const recent = recentLessons().filter((r) => r.lesson.status !== 'failed').slice(0, 10);
     const hour = new Date().getHours();
-    body.replaceChildren(
+    const rail = recent.length ? edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))) : null;
+    fill(body,
       h('div', { class: 'hello' }, h('h1', {}, hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'),
-        h('p', {}, recent.length ? 'Pick up where you left off, or bring a new question.' : 'Bring a question. You get a lesson that builds itself, step by step.')),
+        recent.length ? null : h('p', {}, 'Bring a question. You get a lesson that builds itself, step by step.')),
       installHint(),
-      h('section', { class: 'start' },
-        h('div', {}, h('h2', {}, 'New question'), h('p', {}, 'A photo, a scan, a PDF of an exam, or the text. The lesson starts within seconds.')),
-        h('div', { class: 'ways' }, h('button', { class: 'btn primary', type: 'button', onclick: openNewQuestion }, icon('plus'), 'New question'))),
-      recent.length ? h('section', { class: 'section' },
-        h('div', { class: 'section-head' }, h('h2', {}, 'Continue')),
-        h('div', { class: 'rail' }, recent.map(resumeCard))) : null,
+      h('button', { class: 'start', type: 'button', onclick: openNewQuestion },
+        h('span', { class: 'plus' }, icon('plus')), h('span', {}, h('b', {}, 'New question'), h('span', { class: 'sub' }, 'Photo, scan, PDF or text')), icon('chevron')),
+      rail ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Continue')), rail) : null,
       h('section', { class: 'section' },
-        h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), store.jobs.length ? h('span', { class: 'muted small' }, `${store.jobs.length}`) : null),
-        store.jobs.length ? h('div', { class: 'uploads' }, store.jobs.map(uploadCard))
-          : store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Your uploads and lessons will be kept here.') : null),
-    );
+        h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), uploadsHead),
+        findRow, uploads, empty));
+    drawUploads();
   };
   draw();
   return subscribe(draw);
@@ -71,17 +83,46 @@ function resumeCard({ job, part, lesson: l, question: q }) {
 function uploadCard(j) {
   const lessons = Object.values(j.lessons || {});
   const building = lessons.some((l) => ['queued', 'running'].includes(l.status));
-  const n = j.questions?.length || 0;
-  return h('button', { class: 'upload', type: 'button', onclick: () => go(`/u/${j.id}`) },
-    h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('file')) }) : icon('text')),
-    h('div', { class: 'info' }, h('b', {}, j.name || 'Question'),
-      h('div', { class: 'line' },
-        j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading') :
-          j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, `${n} question${n === 1 ? '' : 's'}`),
-        lessons.length ? h('span', {}, `· ${lessons.length} lesson${lessons.length === 1 ? '' : 's'}`) : null,
-        building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
-        h('span', {}, `· ${ago(j.opened || j.created)}`))),
-    icon('chevron', 'chev'));
+  const n = j.questions?.length || 0, title = titleOf(j);
+  const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More for ${title}`, onclick: () => menu(more, [
+    { label: 'Rename', icon: 'edit', onclick: () => renameSheet(j) },
+    { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: 'Upload' }) }, icon('more'));
+  return h('div', { class: 'upload-wrap' },
+    h('button', { class: 'upload', type: 'button', onclick: () => go(`/u/${j.id}`) },
+      h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('file')) }) : icon('text')),
+      h('div', { class: 'info' }, h('b', {}, title),
+        h('div', { class: 'line' },
+          j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading') :
+            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [j.subject, `${n} question${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+          lessons.length ? h('span', {}, `· ${lessons.length} lesson${lessons.length === 1 ? '' : 's'}`) : null,
+          building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
+          h('span', {}, `· ${ago(j.opened || j.created)}`)))),
+    more);
+}
+
+function renameSheet(j) {
+  const input = h('input', { class: 'input', type: 'text', value: titleOf(j), maxlength: 80, 'aria-label': 'Name' });
+  const save = async () => {
+    try { await renameJob(j.id, input.value); close(); } catch (e) { err.textContent = friendly(e); err.hidden = false; }
+  };
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  const close = sheet({ title: 'Rename', body: [h('label', { class: 'field' }, h('span', {}, 'Name'), input), err],
+    foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')] });
+  setTimeout(() => { input.focus(); input.select(); }, 80);
+}
+
+function removeSheet(j, building) {
+  const n = Object.keys(j.lessons || {}).length;
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const go_ = h('button', { class: 'btn primary', type: 'button', disabled: building, onclick: async () => {
+    go_.disabled = true;
+    try { await removeJob(j.id); close(); toast('Removed.'); } catch (e) { err.textContent = friendly(e); err.hidden = false; go_.disabled = false; }
+  } }, 'Remove');
+  const close = sheet({ title: 'Remove this upload?',
+    body: [h('p', { style: { margin: 0 } }, building ? 'A lesson is still being made for it. Remove it once that is done.'
+      : `“${titleOf(j)}” and its ${n} lesson${n === 1 ? '' : 's'}, your writing on the boards and your tutor conversations will be deleted. This cannot be undone.`), err],
+    foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'), go_] });
 }
 
 // ── an upload: its questions, each with the three explanation types ───────────────────────────────────────────
@@ -97,8 +138,8 @@ export function uploadView(root, id, params) {
   let seen = null; // lessons already there when the page opened: a new one (auto-started) opens by itself
   const draw = () => {
     const j = jobOf(id);
-    if (!j) { body.replaceChildren(store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This upload is not in your library.') : null); return; }
-    title.replaceChildren(h('b', {}, j.name || 'Question'), h('span', { class: 'sub' }, j.subject ? `${j.subject} · ${j.questions?.length || 0} questions` : ''));
+    if (!j) { fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This upload is not in your library.') : null); return; }
+    fill(title, h('b', {}, titleOf(j)), h('span', { class: 'sub' }, j.subject ? `${j.subject} · ${j.questions?.length || 0} questions` : ''));
     // A new upload has no lessons of its own yet: any lesson there is the one started for it (it may have started
     // before this page first saw the upload).
     seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
@@ -108,13 +149,13 @@ export function uploadView(root, id, params) {
       if (part) return go(`/l/${id}/${part}`, { replace: true });
     }
     if (j.status === 'reading' || j.status === 'queued') {
-      body.replaceChildren(h('div', { class: 'card reading' }, h('b', {}, 'Reading the questions…'),
+      fill(body, h('div', { class: 'card reading' }, h('b', {}, 'Reading the questions…'),
         h('p', { class: 'muted', style: { margin: 0 } }, 'Listing every question in your upload. This takes a few seconds.'),
         h('div', { class: 'progress busy' }, h('i'))));
       return;
     }
-    if (j.status === 'failed') { body.replaceChildren(h('div', { class: 'card reading' }, h('b', { class: 'error' }, 'Could not read this upload'), h('p', { class: 'muted' }, j.error))); return; }
-    body.replaceChildren(h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened))));
+    if (j.status === 'failed') { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, 'Could not read this upload'), h('p', { class: 'muted' }, j.error))); return; }
+    fill(body, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened))));
   };
   draw();
   return subscribe(draw);
@@ -125,22 +166,27 @@ function questionCard(j, q, opened) {
   const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === q.id);
   const text = h('div', { class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`, onclick: (e) => { e.currentTarget.classList.toggle('clamp'); opened.has(q.id) ? opened.delete(q.id) : opened.add(q.id); } }, rich(q.text),
     q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(o)))) : null);
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Explanation' });
-  const drawSeg = () => seg.replaceChildren(...Object.keys(LABEL).map((k) => h('button', { type: 'button', 'aria-pressed': String(type === k), title: LONG[k],
-    onclick: () => { type = k; setSetting('explanation', k); drawSeg(); } }, LABEL[k])));
-  drawSeg();
+  const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
+  const picker = h('div', {});
+  const drawPicker = () => picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); }));
+  const err = h('span', { class: 'error small', role: 'alert', hidden: true });
   const start = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    const have = exists();
+    if (have) return go(`/l/${j.id}/${have[0]}`);
     start.disabled = true;
-    const existing = lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
-    if (existing) return go(`/l/${j.id}/${existing[0]}`);
-    try { go(`/l/${j.id}/${await startLesson(j.id, q.id, type)}`); } catch (e) { start.disabled = false; alert(e.message); }
-  } }, icon('play'), 'Start');
+    err.hidden = true;
+    try { go(`/l/${j.id}/${await startLesson(j.id, q.id, type)}`); } catch (e) { start.disabled = false; err.textContent = friendly(e); err.hidden = false; start.lastChild.textContent = 'Try again'; }
+  } }, icon('play'), h('span', {}, 'Start'));
+  const hint = h('span', { class: 'muted small grow' });
+  const drawStart = () => { start.lastChild.textContent = exists() ? 'Open' : 'Start'; hint.textContent = exists() ? 'Already made: it opens at once.' : 'Starts playing within seconds; the rest is written while you watch.'; };
+  drawPicker();
+  drawStart();
   return h('article', { class: 'card q' },
     h('div', { class: 'q-top' }, h('span', { class: 'qn' }, qLabel(q.id)), text),
     lessons.length ? h('div', { class: 'made' }, lessons.map(([part, l]) => h('button', { type: 'button', onclick: () => go(`/l/${j.id}/${part}`) },
       icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
-    h('div', { class: 'q-actions' }, seg, h('span', { class: 'grow' }), start));
+    h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, hint, err, start)));
 }
 
 export { typePicker };

@@ -516,6 +516,29 @@ const server = createServer(async (req, res) => {
       enqueue(task);
       return send(res, 200, { id });
     }
+    // Rename (PATCH { title }) or remove (DELETE) an upload; one with a lesson being made stays until it is done.
+    const one = /^\/api\/jobs\/([a-f0-9]{12})$/.exec(p);
+    if (one && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const job = jobs.get(one[1]);
+      if (!job) return send(res, 404, { error: 'no such upload' });
+      if (req.method === 'PATCH') {
+        const body = JSON.parse(await new Response(Readable.toWeb(req)).text() || '{}');
+        const title = String(body.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (title) job.title = title; else delete job.title;
+        save(job);
+        return send(res, 200, { ok: true });
+      }
+      if (job.status === 'reading' || job.status === 'queued' || Object.values(job.lessons || {}).some((l) => ['queued', 'running'].includes(l.status))) {
+        return send(res, 409, { error: 'A lesson is still being made for this upload. Remove it once it is done.' });
+      }
+      for (const part of Object.keys(job.lessons || {})) {
+        rmSync(join(DATA, 'lessons', lessonFolder(job.id, part)), { recursive: true, force: true });
+        rmSync(join(ROOT, 'out', lessonFolder(job.id, part)), { recursive: true, force: true });
+      }
+      rmSync(join(DATA, 'jobs', job.id), { recursive: true, force: true });
+      jobs.delete(job.id);
+      return send(res, 200, { ok: true });
+    }
     const m = /^\/api\/jobs\/([a-f0-9]{12})\/lessons$/.exec(p);
     if (m && req.method === 'POST') {
       const job = jobs.get(m[1]);

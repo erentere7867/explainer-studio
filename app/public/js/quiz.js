@@ -1,6 +1,7 @@
 // Quiz cards in the tutor panel. Questions arrive without their answers; each reply is checked by the server against
 // the answer its program computed (a number within 2% and its unit, or an option). Two tries, then the answer.
-import { h, icon } from './dom.js';
+import { h, icon, scribble } from './dom.js';
+import { friendly } from './store.js';
 import { renderReply } from './tutor.js';
 
 const L = 'ABCDEFGH';
@@ -32,12 +33,13 @@ export function createQuiz({ chat, url, scroll, onDetour }) {
       const finished = (ok) => {
         right += ok ? 1 : 0;
         if (--left) return;
-        chat.append(h('div', { class: 'quiz-end' }, h('b', {}, `${right} of ${r.questions.length} right.`),
+        const all = right === r.questions.length;
+        chat.append(h('div', { class: `quiz-end ${all ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${r.questions.length} right`), all ? scribble('ring') : null),
           h('button', { class: 'btn soft sm', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; start(); } }, icon('quiz'), right >= 2 ? 'Harder questions' : 'More questions')));
         scroll();
       };
       r.questions.forEach((q, i) => chat.append(card(r.round, q, `Question ${i + 1} of ${r.questions.length}`, finished)));
-    } catch (e) { note.replaceChildren(e.message); }
+    } catch (e) { note.replaceChildren(friendly(e)); }
     busy = false;
     scroll();
   }
@@ -60,7 +62,7 @@ export function createQuiz({ chat, url, scroll, onDetour }) {
       try {
         const r = await post('quiz/answer', { round, id: q.id, reply, reveal: show });
         el.classList.toggle('right', r.correct);
-        feedback.replaceChildren(h('b', { class: r.correct ? 'good' : 'bad' }, r.correct ? 'Correct.' : r.done ? 'Not this time.' : 'Not quite.'),
+        feedback.replaceChildren(h('b', { class: r.correct ? 'good' : 'bad' }, r.correct ? scribble('tick') : null, r.correct ? 'Correct.' : r.done ? 'Not this time.' : 'Not quite.'),
           ` ${HINTS[r.why] || (r.done ? '' : 'Try once more.')}`);
         if (!r.done) return;
         done = true;
@@ -70,7 +72,7 @@ export function createQuiz({ chat, url, scroll, onDetour }) {
         feedback.append(h('div', { class: 'quiz-answer' }, 'Answer: ', h('b', {}, ...inline(r.answer))), h('div', { class: 'msg-body' }, ...renderReply(r.explain)));
         if (!r.correct) feedback.append(h('button', { class: 'btn soft sm offer', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; onDetour(q.text); } }, icon('sparkle'), 'Show me this step on the board'));
         finished(r.correct);
-      } catch (e) { feedback.replaceChildren(e.message); }
+      } catch (e) { feedback.replaceChildren(friendly(e)); }
       scroll();
     }
     return el;

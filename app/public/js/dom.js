@@ -15,6 +15,8 @@ export function h(tag, attrs = {}, ...kids) {
   add(el, kids);
   return el;
 }
+/** Replaces an element's children, leaving out nothing-values: the native replaceChildren would write "null". */
+export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
 function add(el, kids) {
   for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
@@ -33,7 +35,14 @@ const P = {
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   zoom: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5M8.5 10.5h4m-2-2v4"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
-  library: '<rect x="4" y="4" width="6" height="16" rx="1.5"/><rect x="12" y="4" width="4" height="16" rx="1.2"/><path d="m17.5 5.2 3 14.5"/>',
+  library: '<rect x="3" y="4" width="4.5" height="16" rx="1.2"/><rect x="9" y="4" width="4.5" height="16" rx="1.2"/><path d="m15.6 6.3 3.6-1 2.9 11.8-3.6 1z"/>',
+  home: '<path d="M4 11.5 12 4.5l8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>',
+  notes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M8.5 12.5h7M8.5 16h5"/>',
+  more: '<circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17Z"/><path d="m14 8 3 3"/>',
+  trash: '<path d="M4 7h16M10 7V4h4v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/>',
+  replay: '<path d="M4 12a8 8 0 1 1 2.4 5.7"/><path d="M4 19v-4.5h4.5"/>',
+  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
   tutor: '<path d="M21 12a8.5 8.5 0 0 1-12.4 7.55L4 21l1.45-4.6A8.5 8.5 0 1 1 21 12Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" stroke-width="2.6"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',
@@ -81,6 +90,28 @@ export function icon(name, cls = '') {
   return s;
 }
 
+// Marks drawn by hand, like the tutor's on the board: a tick, a ring. They draw themselves once (draw: false shows
+// them finished, for a mark that was already there). Each has its length in its own units: the stroke is dashed
+// only while it draws, so a mark at rest is always whole.
+const MARKS = {
+  tick: ['0 0 24 24', 28, 'M3.5 13.2c1.9 1 3.6 2.9 5 5.6C11 12.6 15 7.4 20.8 3.6'],
+  ring: ['0 0 132 56', 305, 'M92 7.5C64 1.8 18 5 8.6 23.4 1 38.6 30 52.8 68 51.4c36.4-1.4 58.6-13.8 55.2-28.2C120.4 9.4 94 3.2 58 5.2'],
+};
+export function scribble(name, { draw = true, cls = '' } = {}) {
+  const [box, len, d] = MARKS[name];
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', box);
+  // A ring goes round a label wider than itself: scaled evenly to the label's width (a stretched, dashed stroke
+  // draws wrongly in Chrome), it overflows the label's height a little.
+  if (name === 'ring') s.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('class', `scribble ${name} ${draw ? 'drawing' : ''} ${cls}`.trim());
+  s.style.setProperty('--len', len);
+  s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`;
+  if (draw) s.addEventListener('animationend', () => s.classList.remove('drawing'), { once: true });
+  return s;
+}
+
 export const fmt = (s) => {
   s = Math.max(0, Math.round(s || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -95,10 +126,83 @@ export const ago = (ms) => {
   return d === 1 ? 'yesterday' : d < 7 ? `${d} days ago` : new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 };
 
-export function toast(text, ms = 2600) {
-  const t = h('div', { class: 'toast', role: 'status' }, text);
+/**
+ * A short message, at the bottom; a new one replaces the one showing. ms = 0 keeps it until dismissed (or until
+ * `action` is used): for what the student must not miss, like writing that could not be saved. Returns remove().
+ */
+export function toast(text, ms = 2600, action = null) {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const remove = () => t.remove();
+  const t = h('div', { class: 'toast', role: ms ? 'status' : 'alert' }, h('span', {}, text),
+    action ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { remove(); action.onclick?.(); } }, action.label) : null,
+    ms ? null : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: remove }, icon('close')));
   document.body.append(t);
-  setTimeout(() => t.remove(), ms);
+  if (ms) setTimeout(remove, ms);
+  return remove;
+}
+
+/** A small menu next to a button: items are { label, icon, onclick, on }. Escape, a tap outside or a choice closes it. */
+export function menu(anchor, items, { label = 'Menu' } = {}) {
+  const close = () => { box.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); anchor.focus?.(); };
+  const away = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const box = h('div', { class: 'menu', role: 'menu', 'aria-label': label },
+    items.map((it) => (it.sep ? h('hr') : h('button', { class: it.on ? 'on' : '', type: 'button', role: it.radio ? 'menuitemradio' : 'menuitem', 'aria-checked': it.radio ? String(!!it.on) : null,
+      onclick: () => { close(); it.onclick?.(); } }, it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('small', {}, it.hint) : null))));
+  document.body.append(box);
+  const r = anchor.getBoundingClientRect(), mw = box.offsetWidth, mh = box.offsetHeight;
+  box.style.left = `${Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw))}px`;
+  box.style.top = `${r.top - mh - 8 > 8 ? r.top - mh - 8 : r.bottom + 8}px`;
+  document.addEventListener('pointerdown', away, true);
+  document.addEventListener('keydown', esc, true);
+  box.querySelector('button')?.focus();
+  return close;
+}
+
+/**
+ * A small panel of options beside a button (above it when there is room): Escape or a tap outside closes it; the
+ * button itself is left to the caller (it usually closes it). Only one is open at a time. Returns close().
+ */
+export function popover(anchor, body, { label = 'Options', onClose } = {}) {
+  document.querySelectorAll('.popover').forEach((p) => p.close?.());
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
+    box.remove();
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('keydown', esc, true);
+    removeEventListener('resize', close);
+    onClose?.();
+  };
+  const away = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus?.(); } };
+  const box = h('div', { class: 'popover', role: 'dialog', 'aria-label': label }, body);
+  box.close = close;
+  document.body.append(box);
+  const r = anchor.getBoundingClientRect(), w = box.offsetWidth, hh = box.offsetHeight;
+  box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
+  const above = r.top - hh - 10 > 8;
+  box.style.top = `${above ? r.top - hh - 10 : r.bottom + 10}px`;
+  box.classList.add(above ? 'above' : 'below');
+  document.addEventListener('pointerdown', away, true);
+  document.addEventListener('keydown', esc, true);
+  addEventListener('resize', close);
+  box.querySelector('button, input')?.focus({ preventScroll: true });
+  return close;
+}
+
+/** Fades the edge of a row that scrolls sideways where more is hidden. */
+export function edgeFade(el) {
+  const update = () => {
+    el.classList.toggle('fade-l', el.scrollLeft > 4);
+    el.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+  el.addEventListener('scroll', update, { passive: true });
+  new ResizeObserver(update).observe(el);
+  new MutationObserver(update).observe(el, { childList: true });
+  update();
+  return el;
 }
 
 // Question text as copied from an upload ("72.16 kJ", "K^-1", "H2O", "[Ar] 3d^9") with real superscripts and
@@ -112,7 +216,7 @@ export function rich(text) {
   for (const m of String(text).matchAll(re)) {
     if (m[1] !== undefined) {
       if (!m[1]) continue;
-      out.push(text.slice(at, m.index), h('sup', {}, m[1].replace(/-/g, '−')));
+      out.push(text.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
       at = m.index + m[0].length;
       continue;
     }

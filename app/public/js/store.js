@@ -9,6 +9,15 @@ export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving'
 export function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 const emit = () => listeners.forEach((f) => f(store));
 
+/** What a student can act on, for any failure: the server's own message when it gave one, else a plain sentence. */
+export function friendly(e) {
+  const m = String(e?.message || '');
+  if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(m)) return 'No connection. Check your internet and try again.';
+  if (/^request failed \(5/.test(m)) return 'Something went wrong on our side. Try again in a moment.';
+  if (/^request failed/.test(m)) return 'That did not work. Try again.';
+  return m || 'That did not work. Try again.';
+}
+
 export async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   if (r.status === 401) { location.reload(); throw new Error('signed out'); }
@@ -16,6 +25,15 @@ export async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.error || `request failed (${r.status})`);
   return j;
 }
+
+/** The name an upload shows: the student's own, else its first question, else the file it came from. */
+export function titleOf(j) {
+  if (j.title) return j.title;
+  const first = j.questions?.[0]?.text?.split('\n')[0]?.replace(/\s+/g, ' ').trim();
+  return first ? (first.length > 70 ? `${first.slice(0, 68)}…` : first) : j.name || 'Question';
+}
+export const renameJob = async (id, title) => { await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) }); await refresh(); };
+export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 'DELETE' }); await refresh(); };
 
 let timer = null, lastJson = '';
 export async function refresh() {

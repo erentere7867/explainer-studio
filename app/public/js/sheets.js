@@ -1,6 +1,6 @@
 // Sheets (a centred card on iPad, a bottom sheet on a phone) and the library drawer.
 import { $, h, icon, toast } from './dom.js';
-import { LABEL, LONG, api, currentSettings, getSetting, job as jobOf, refresh, setSetting, setTheme, store, theme } from './store.js';
+import { LABEL, LONG, api, currentSettings, friendly, getSetting, job as jobOf, refresh, setSetting, setTheme, store, theme, titleOf } from './store.js';
 import { go } from './main.js';
 
 const layer = () => document.getElementById('layer');
@@ -62,16 +62,6 @@ function control(s, onChange) {
   return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' ? null : hint);
 }
 
-export function openToolSizes() {
-  const sizes = [['penSize', 'Pen size'], ['eraserSize', 'Eraser size']];
-  const close = sheet({
-    title: 'Pen and eraser sizes',
-    body: h('div', { class: 'rows' }, sizes.map(([key, label]) =>
-      control({ key, label, type: 'number', min: 0.5, max: 3, step: 0.25, default: 1 }))),
-    foot: h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done'),
-  });
-}
-
 export function openSettings({ onPencilOnlyChange } = {}) {
   const by = (keys) => keys.map((k) => store.settings.find((s) => s.key === k)).filter(Boolean).map((s) => control(s));
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Appearance' });
@@ -86,12 +76,32 @@ export function openSettings({ onPencilOnlyChange } = {}) {
       h('div', { class: 'group' }, h('h3', {}, 'Board'), h('div', { class: 'rows' },
         control({ key: 'pencilOnly', type: 'boolean', label: 'Write with Apple Pencil only' }, onPencilOnlyChange))),
       h('div', { class: 'group' }, h('h3', {}, 'Appearance'), h('div', { class: 'rows' }, h('div', { class: 'field' }, themeSeg))),
+      h('button', { class: 'btn secondary', type: 'button', onclick: () => { close(); openHelp(); } }, icon('help'), 'How it works'),
       h('p', { class: 'muted small', style: { margin: 0 } }, 'Voice and lesson settings apply to the next lesson you make. Playback speed and subtitles of the lesson you are watching are in its controls.'),
     ],
     foot: [h('form', { method: 'post', action: '/logout', class: 'grow' }, h('button', { class: 'btn quiet sm', type: 'submit' }, icon('logout'), 'Sign out')),
       h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done')],
   });
 }
+
+/** What the product can do that is not obvious at a glance, and the keys. */
+export function openHelp() {
+  const item = (title, text) => h('li', {}, h('b', {}, title), h('span', {}, text));
+  const close = sheet({ title: 'How it works', body: [
+    h('ul', { class: 'help-list' },
+      item('Pause and try', 'The lesson stops for you to predict or work a step. Continue when you are ready.'),
+      item('Write on the board', 'The Apple Pencil always writes. With a finger, turn on Write in the controls. Colours, highlighter, eraser and undo appear while you write.'),
+      item('Circle to ask', 'Draw a loop around anything on the board, with the Pencil or after tapping Circle to ask, and the tutor answers about just that.'),
+      item('Check my work', 'Write your working on the board, then ask the tutor to check it. It marks what is right and what is not.'),
+      item('Another way, Slower, Quiz me', 'Ask the tutor for a new board after this one, this board again more slowly, or practice questions. Your original lesson is always kept; Versions switches added boards on or off.'),
+      item('Study sheet', 'The boards you wrote on or asked about, with the tutor’s explanations, to print or save as a PDF.'),
+      item('Numbers', 'A green underline means the number was computed by code. A dotted amber one could not be checked: check it yourself.')),
+    h('div', { class: 'group' }, h('h3', {}, 'Keys'), keyList())],
+    foot: h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done') });
+}
+export const SHORTCUTS = [['Space', 'Play or pause'], ['← →', 'Back or forward 5 seconds'], ['[  ]', 'Slower or faster'], ['N  P', 'Next or previous board'],
+  ['C', 'Subtitles on or off'], ['W', 'Write on the board'], ['T', 'Show or hide the tutor'], ['F', 'Full screen'], ['?', 'This list']];
+export const keyList = () => h('dl', { class: 'keys' }, SHORTCUTS.flatMap(([k, d]) => [h('dt', {}, ...k.split('  ').map((x) => h('kbd', {}, x))), h('dd', {}, d)]));
 
 // ── a new question ────────────────────────────────────────────────────────────────────────────────────────────
 export function typePicker(value, onChange) {
@@ -139,16 +149,16 @@ export function openNewQuestion() {
       close();
       await refresh();
       go(`/u/${id}?new=1`);
-    } catch (e) { err.textContent = e.message; err.hidden = false; go_.disabled = false; go_.textContent = 'Read the questions'; }
+    } catch (e) { err.textContent = friendly(e); err.hidden = false; go_.disabled = false; go_.textContent = 'Read the questions'; }
   }
   const close = sheet({
     title: 'New question',
     body: [
+      h('div', { class: 'field' }, h('span', {}, 'How should it be explained?'), typePicker(explanation, (k) => { explanation = k; })),
       drop, input, camera,
       h('button', { class: 'btn secondary', type: 'button', onclick: () => camera.click() }, icon('camera'), 'Take a photo'),
       h('div', { class: 'or' }, 'or paste it'),
       text,
-      h('div', { class: 'field' }, h('span', {}, 'How should it be explained?'), typePicker(explanation, (k) => { explanation = k; })),
       err,
     ],
     foot: [h('span', { class: 'muted small grow' }, 'One question starts at once; with several, you pick.'), go_],
@@ -164,7 +174,7 @@ export function openLibrary(current = {}) {
   for (const j of store.jobs) {
     const lessons = Object.entries(j.lessons || {});
     if (!lessons.length && j.status !== 'ready') continue;
-    tree.append(h('h4', { title: j.name }, j.name || 'Question'));
+    tree.append(h('h4', { title: titleOf(j) }, titleOf(j)));
     for (const [part, l] of lessons) {
       const q = j.questions?.find((x) => x.id === l.qid);
       tree.append(h('button', { type: 'button', class: current.job === j.id && current.part === part ? 'now' : '', onclick: () => nav(`/l/${j.id}/${part}`) },
@@ -179,7 +189,7 @@ export function openLibrary(current = {}) {
   const drawer = h('aside', { class: 'drawer', role: 'dialog', 'aria-label': 'Library' },
     h('header', { class: 'drawer-head' }, h('b', {}, 'Library'),
       h('button', { class: 'btn soft sm', type: 'button', onclick: () => { close(); openNewQuestion(); } }, icon('plus'), 'New'),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => nav('/') }, icon('library')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => nav('/') }, icon('home')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'))),
     tree);
   layer().append(scrim, drawer);
