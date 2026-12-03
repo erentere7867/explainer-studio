@@ -82,19 +82,19 @@ export function listen() {
     if (document.hidden) return;
     if (typeof EventSource !== 'function') return poll();
     const es = source = new EventSource('/api/events');
-    let errors = 0;
+    let errors = 0, worked = false;
     // The server pings every 20 s: a stream quiet for longer is held back on the way, and polling takes over.
-    const seen = () => { errors = 0; clearTimeout(alive); alive = setTimeout(poll, 45e3); };
+    const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(poll, 45e3); };
     const on = (type, f) => es.addEventListener(type, (m) => { seen(); f(JSON.parse(m.data)); });
-    seen();
+    seen(false);
     on('library', (d) => { store.credits = d.credits; setLibrary(d.jobs); });
     on('job', upsert);
     on('removed', (d) => remove(d.id));
     on('status', (d) => { store.credits = d.credits; });
     on('ping', () => {});
-    // The browser reconnects by itself (and gets the whole library again); a stream refused, or failing again and
-    // again, gives way to polling until the tab is next shown.
-    es.onerror = () => { if (es.readyState === EventSource.CLOSED || ++errors >= 3) poll(); };
+    // The browser reconnects by itself (and gets the whole library again); a stream refused, failing before it ever
+    // worked, or failing again and again gives way to polling until the tab is next shown.
+    es.onerror = () => { if (es.readyState === EventSource.CLOSED || !worked || ++errors >= 3) poll(); };
   };
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : open()));
   open();

@@ -437,10 +437,10 @@ if (!navigator.webdriver) {
     };
     const stream = () => {
       const es = new EventSource(`${window.LIVE.src.replace(/\.json$/, '.events')}?from=${segs.length}`);
-      let alive = 0, errors = 0;
+      let alive = 0, errors = 0, worked = false;
       const fallBack = () => { clearTimeout(alive); es.close(); if (!done && !polling) poll(); };
-      const seen = () => { errors = 0; clearTimeout(alive); alive = setTimeout(fallBack, 45e3); }; // pinged every 20 s
-      seen();
+      const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(fallBack, 45e3); }; // pinged every 20 s
+      seen(false);
       es.addEventListener('segment', (m) => { seen(); take({ segments: [JSON.parse(m.data)] }); });
       es.addEventListener('status', (m) => {
         seen();
@@ -448,10 +448,10 @@ if (!navigator.webdriver) {
         take(s);
         if (s.status !== 'building') { clearTimeout(alive); es.close(); } // finished: the server ends the stream too
       });
-      es.addEventListener('ping', seen);
-      // A refused stream (no such route) or one that keeps failing gives way to polling; a dropped one reconnects by
-      // itself, saying which board it got last.
-      es.onerror = () => { if (es.readyState === EventSource.CLOSED || ++errors >= 3) fallBack(); };
+      es.addEventListener('ping', () => seen());
+      // A stream refused (no such route), failing before it ever worked, or failing again and again gives way to
+      // polling; one that dropped reconnects by itself, saying which board it got last.
+      es.onerror = () => { if (es.readyState === EventSource.CLOSED || !worked || ++errors >= 3) fallBack(); };
     };
     if (typeof EventSource === 'function') stream(); else poll();
   }
