@@ -11,7 +11,7 @@
 // Only DeepSeek's lessons count unless --all-models. Tokens are estimated at 3.5 characters each: measured on 169
 // recorded DeepSeek calls of these prompts (planner, question board, board repairs; 3.45–3.51).
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { lessonContext, validateBoard, validateLesson } from '../plan/validate.mjs';
 import { settleBoard } from '../plan/fix.mjs';
 import { verifyAnswer } from './pipeline.mjs';

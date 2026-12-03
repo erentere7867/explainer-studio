@@ -5,7 +5,7 @@ import { COLORS } from '../dsl.mjs';
 import { COMPONENTS, partNames } from './components.mjs';
 import { addDerived, snapNumber } from './numbers.mjs';
 import { QUANTITY_COLORS } from './schema.mjs';
-import { STAGE_DIRECTION as VOICE_DIRECTION, shownText, spokenText, validateBoard } from './validate.mjs';
+import { STAGE_DIRECTION as VOICE_DIRECTION, shownText, validateBoard } from './validate.mjs';
 
 const ELEMENT_NAMES = Object.fromEntries(('H hydrogen,He helium,Li lithium,Be beryllium,B boron,C carbon,N nitrogen,O oxygen,' +
   'F fluorine,Ne neon,Na sodium,Mg magnesium,Al aluminium,Si silicon,P phosphorus,S sulfur,Cl chlorine,Ar argon,K potassium,' +

@@ -292,7 +292,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         const req = repairRequest({ plan, bi, report: r, style, options });
         let text;
         try { text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' }); }
-        catch (e) { log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); break; } // the board is dropped (and written again if needed)
+        catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); break; } // dropped (and written again if needed)
         try {
           const fixed = parseJsonAnswer(text);
           fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
@@ -341,7 +341,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         const text = await call('board-write', llm, BOARD_SYSTEM, [{ role: 'user', content: boardWritePrompt(view, view.boards.length,
           { role, title: name, style, options, next, note: writeNote(role, { verified, entry, label }) }) }], { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' });
         board = parseJsonAnswer(text);
-      } catch (e) { log(`${q.id}: the ${role} board could not be written: ${e.message}`); return; }
+      } catch (e) { if (e.needResponse) throw e; log(`${q.id}: the ${role} board could not be written: ${e.message}`); return; } // agent: wait for it
       if (!board || !Array.isArray(board.beats)) { log(`${q.id}: the ${role} board written was not a board`); return; }
       Object.assign(board, { role, title: board.title || name });
       const fixes = prepareBoard(plan, board);
