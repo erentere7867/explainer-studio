@@ -79,7 +79,7 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
   const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind, request }) }];
   let boards = [];
   for (let attempt = 1; attempt <= 2 && !boards.length; attempt++) {
-    const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 16384 });
+    const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 16384, effort: 'low' });
     try {
       const out = parseJsonAnswer(text);
       boards = (Array.isArray(out.boards) ? out.boards : []).filter((b) => b && Array.isArray(b.beats)).slice(0, kind === 'slower' ? 2 : 3);

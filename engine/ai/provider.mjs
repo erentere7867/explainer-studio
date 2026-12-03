@@ -150,12 +150,16 @@ export async function complete(spec, req) {
       e.needResponse = file;
       throw e;
     }
-    const text = readFileSync(file, 'utf8');
+    let text = readFileSync(file, 'utf8');
+    // A first line "%finish <reason>" records how the answer ended, so a test can replay a truncated answer.
+    let finish;
+    const cut = /^%finish (\S+)\n/.exec(text);
+    if (cut) { finish = cut[1]; text = text.slice(cut[0].length); }
     // A recorded tool call: {"tool_calls": [{ "id", "type": "function", "function": { "name", "arguments" } }]}.
     if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
       return { text: '', toolCalls: JSON.parse(text).tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
     }
-    return { text, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
+    return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
   }
   if (m.provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;

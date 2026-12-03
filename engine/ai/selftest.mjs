@@ -543,6 +543,27 @@ await test('quiz: a review round from a replayed model: programs run without blo
   assert.equal(r.mistakes, 1);
   assert.deepEqual(Object.keys(publicQuestion(r.questions[0])), ['id', 'text', 'options', 'unit']); // no answer, no mistakes
 });
+await test('quiz: a capped answer is never parsed — the round is asked again with twice the room', async () => {
+  const { makeRound } = await import('./quiz.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'quiz-cap-'));
+  const python = 'C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(q, unit="kJ")';
+  const good1 = { text: 'A calorimeter with C = 3.00 kJ/K warms by 15 K. Heat?', options: [], unit: 'kJ', python, explain: 'q = C × ΔT = 45 kJ.' };
+  // The first answer is capped inside the second question; its repairable salvage would keep a question marked CUT.
+  const cut1 = { ...good1, text: 'CUT VERSION — salvaged from the capped answer' };
+  const truncated = JSON.stringify({ questions: [cut1, { text: 'Harder', options: [], python: 'x = fact("x", 2)\nanswer(x' }] }).slice(0, -40);
+  writeFileSync(join(dir, 'review-1.txt'), `%finish MAX_TOKENS\n${truncated}`);
+  writeFileSync(join(dir, 'review-2.txt'), JSON.stringify({ questions: [good1] }));
+  let logged = '';
+  const r = await makeRound({ plan: good, llm: `replay:${dir}`, n: 1, stage: 'review', log: (m) => { logged += m; } });
+  assert.equal(r.questions.length, 1);
+  assert.match(r.questions[0].text, /calorimeter/); // the retry's question, never the salvaged cut one
+  assert.match(logged, /asking again/);
+  // Capped twice: nothing is used, however much of it looks repairable.
+  const dir2 = mkdtempSync(join(tmpdir(), 'quiz-cap2-'));
+  writeFileSync(join(dir2, 'review-1.txt'), `%finish MAX_TOKENS\n${truncated}`);
+  writeFileSync(join(dir2, 'review-2.txt'), `%finish length\n${truncated}`);
+  await assert.rejects(() => makeRound({ plan: good, llm: `replay:${dir2}`, n: 1, stage: 'review', log: () => {} }), /capped twice/);
+});
 await test('tutor: thinking only for checking work; the learner profile rides on the turn, not the cached record', async () => {
   const { tutorEffort, tutorMessages } = await import('./tutor.mjs');
   assert.equal(tutorEffort({ intent: 'check', image: 'abc' }), 'low');

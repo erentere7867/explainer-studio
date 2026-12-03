@@ -425,7 +425,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const system = questionBoardSystem(style, options);
     const msgs = [{ role: 'user', content: questionBoardPrompt(q) }];
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const text = await call('board', boardLlm, system, msgs, { json: true, maxTokens: 4096 });
+      const text = await call('board', boardLlm, system, msgs, { json: true, maxTokens: 4096, effort: 'none' });
       let report;
       try {
         const { colors = {}, board } = parseJsonAnswer(text);
