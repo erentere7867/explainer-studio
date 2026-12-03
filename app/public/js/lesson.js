@@ -10,9 +10,9 @@ import { LONG, friendly, getSetting, job as jobOf, saveResume, store, subscribe 
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-const STEPS = [ // what the student sees while a lesson is made, with the progress at which each step starts
-  ['Reading your question', 0], ['Solving it with code', 10], ['Answer checked', 25], ['Writing the lesson', 30],
-  ['Recording the narration', 75], ['Laying out the boards', 92],
+const STEPS = [ // what the student sees while a lesson is made: the engine's stages (lesson.step), in order
+  ['reading', 'Reading your question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'],
+  ['recording', 'Recording the narration'], ['checking', 'Checking the boards'],
 ];
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: not kept */ } };
@@ -292,7 +292,7 @@ export function lessonView(root, jobId, part) {
         h('p', {}, l.error || 'Something went wrong.'),
         h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to the questions'))));
     }
-    const p = l.progress || 0, now = STEPS.findLastIndex(([, at]) => p >= at);
+    const p = l.progress || 0, now = Math.max(0, STEPS.findIndex(([step]) => step === l.step));
     const ticked = stepsTicked ?? now; // steps done before this page opened show finished
     stepsTicked = Math.max(ticked, now);
     return h('div', { class: 'building' }, h('div', { class: 'inner' },
@@ -300,7 +300,7 @@ export function lessonView(root, jobId, part) {
       h('p', {}, 'Every number is computed by code and checked before it reaches the board.'),
       l.status === 'running' ? h('p', {}, 'It keeps going if you leave. The lesson starts playing as soon as its first board is ready.') : null,
       h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, p)}%` } })),
-      h('div', { class: 'steps' }, STEPS.map(([label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' },
+      h('div', { class: 'steps' }, STEPS.map(([, label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' },
         i < now ? scribble('tick', { draw: i >= ticked }) : icon(i === now ? 'spinner' : 'clock'), label)))));
   }
 

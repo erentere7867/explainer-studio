@@ -2,7 +2,7 @@
 import { ago, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
-import { LABEL, friendly, getSetting, job as jobOf, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
+import { LABEL, friendly, getSetting, job as jobOf, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 const topbar = (...middle) => h('header', { class: 'topbar' }, ...middle,
   h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')));
@@ -181,7 +181,10 @@ function questionCard(j, q, opened) {
   const drawStart = () => { start.lastChild.textContent = exists() ? 'Open' : 'Start'; hint.textContent = exists() ? 'Already made: it opens at once.' : 'Starts playing within seconds; the rest is written while you watch.'; };
   drawPicker();
   drawStart();
-  return h('article', { class: 'card q' },
+  // Touching a question (reading it in full, choosing how to explain it) starts solving it on the server, so the lesson
+  // that follows starts with its answer worked out. Not the start button itself: that lesson solves it at once.
+  const ahead = (e) => { if (!e.target.closest('.go')) prefetch(j.id, q.id); };
+  return h('article', { class: 'card q', onpointerdown: ahead, onfocusin: ahead },
     h('div', { class: 'q-top' }, h('span', { class: 'qn' }, qLabel(q.id)), text),
     lessons.length ? h('div', { class: 'made' }, lessons.map(([part, l]) => h('button', { type: 'button', onclick: () => go(`/l/${j.id}/${part}`) },
       icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],

@@ -364,7 +364,8 @@ if (!navigator.webdriver) {
   const player = window.player = {
     autoPause: true,
     play() {
-      if (!segs.length) return;
+      // A lesson being written may be asked to play before its first board has come: it plays when the board does.
+      if (!segs.length) { if (!done) { playing = stalled = true; emit(); } return; }
       playing = true;
       if (waiting) { const t1 = waiting.t1; stopWaiting(); go(segAt(t1), t1, true); } // done thinking: skip the rest of the hold
       else if (done && now() >= TL.dur - 0.1) go(0, 0, true); // from the start again
@@ -410,24 +411,49 @@ if (!navigator.webdriver) {
     if (e.key === 'ArrowRight') player.seek(now() + 5);
     if (e.key === 'ArrowLeft') player.seek(now() - 5);
   });
-  // A lesson being written: fetch the boards that are ready, every 1.5 s, until it is finished.
+  // A lesson being written: its boards come as they are ready, over a stream (the app's live.events: each board the
+  // moment it is published, from the first one this page lacks). Where there is no stream (a page served by another
+  // server, a proxy that holds it back), the feed (live.json) is fetched every 1.5 s instead, until it is finished.
   if (window.LIVE) {
+    let work = Promise.resolve(), polling = false;
+    // Boards are put in one at a time, in order, whichever way they came.
+    const take = (feed) => (work = work.then(async () => {
+      const had = segs.length;
+      for (const seg of feed.segments || []) if (seg.k === segs.length) await window.addSegment(seg);
+      loadAudio();
+      if (feed.status === 'failed') { done = true; failed = true; }
+      if (feed.status === 'done' && segs.length >= feed.total) done = true;
+      if (stalled && !had && segs.length) { stalled = false; go(0, 0, playing); } // the first board, asked to play already
+      else if (stalled && (segs[cur + 1] || done)) { stalled = false; next(); }
+      emit();
+    }));
     const poll = async () => {
+      polling = true;
       try {
         const r = await fetch(`${window.LIVE.src}?from=${segs.length}`, { cache: 'no-store' });
-        if (r.ok) {
-          const feed = await r.json();
-          for (const seg of feed.segments) if (seg.k === segs.length) await window.addSegment(seg);
-          loadAudio();
-          if (feed.status === 'failed') { done = true; failed = true; }
-          if (feed.status === 'done' && segs.length >= feed.total) done = true;
-          if (stalled && (segs[cur + 1] || done)) { stalled = false; next(); }
-          emit();
-        }
+        if (r.ok) await take(await r.json());
       } catch { /* the next poll tries again */ }
       if (!done) setTimeout(poll, 1500);
     };
-    poll();
+    const stream = () => {
+      const es = new EventSource(`${window.LIVE.src.replace(/\.json$/, '.events')}?from=${segs.length}`);
+      let alive = 0, errors = 0, worked = false;
+      const fallBack = () => { clearTimeout(alive); es.close(); if (!done && !polling) poll(); };
+      const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(fallBack, 45e3); }; // pinged every 20 s
+      seen(false);
+      es.addEventListener('segment', (m) => { seen(); take({ segments: [JSON.parse(m.data)] }); });
+      es.addEventListener('status', (m) => {
+        seen();
+        const s = JSON.parse(m.data);
+        take(s);
+        if (s.status !== 'building') { clearTimeout(alive); es.close(); } // finished: the server ends the stream too
+      });
+      es.addEventListener('ping', () => seen());
+      // A stream refused (no such route), failing before it ever worked, or failing again and again gives way to
+      // polling; one that dropped reconnects by itself, saying which board it got last.
+      es.onerror = () => { if (es.readyState === EventSource.CLOSED || !worked || ++errors >= 3) fallBack(); };
+    };
+    if (typeof EventSource === 'function') stream(); else poll();
   }
   const loop = () => {
     const t = now();

@@ -33,6 +33,7 @@ node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to
 node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
 node engine/cli.mjs validate lessons/<lesson>             # check JSON lesson plans (qNN.json), no API calls
 node engine/cli.mjs live lessons/<lesson> --only q01 --check   # a lesson that plays while it is written (live.html)
+node engine/cli.mjs solve lessons/<lesson> --only q01      # solve and verify one question, no lesson (the same caches as live)
 node engine/cli.mjs eval lessons/<lesson> --explanation teach --tag low --llm deepseek:deepseek-flash#low --only q01,q04
                                                           # measure a model and effort: answers, repairs, length, $ per lesson
 npm test                                                  # lesson-plan harness self-test
@@ -56,6 +57,14 @@ Screen installs it as a full-screen app.
   by a Whisper process that stays loaded, and appended to the playing page (`window.addSegment`). At the end the
   lesson-wide checks run (`validateLesson`) and the boards are joined into the usual page for the board check,
   thumbnails and MP4.
+- **Progress without polling.** The server runs each lesson as an engine process and keeps its state from the typed
+  events the engine prints (`engine/events.mjs`, `app/state.mjs`), never from log text; the log goes to
+  `jobs/<id>/logs/`. The library (`/api/events`) and a lesson being written (`live.events`) are Server-Sent Events
+  streams: a board reaches the player a few milliseconds after it is published, and the page polls only where a
+  stream does not get through. A question the student opens is solved in the background (`solve`, free for the
+  student), so the lesson asked for next starts with its answer verified. An engine process silent for
+  `APP_WATCHDOG_MINUTES` (10) is stopped and its lesson refunded. `APP_ENGINE=app/stub-engine.mjs` stands in for the
+  engine in tests.
 - **The tutor** (`engine/ai/tutor.mjs`, `js/tutor.js`) keeps one conversation per question. Each turn is laid out for
   the API's cache: fixed instructions, the question record (question, verified answer, analysis, facts, the lesson's
   narration), the recent turns, then the screen as text (the visible ids, kinds, positions and contents, and the

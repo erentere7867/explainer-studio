@@ -1,7 +1,7 @@
-// The app's state: the library (uploads, their questions and lessons) polled from the server, the student's
-// settings (kept on this device), and the theme. Views subscribe and redraw only what changed.
+// The app's state: the library (uploads, their questions and lessons) as the server pushes it, the student's settings
+// (kept on this device), and the theme. Views subscribe and redraw only what changed.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {} };
+export const store = { jobs: [], loaded: false, settings: [], styles: {}, credits: null };
 
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
@@ -32,18 +32,72 @@ export function titleOf(j) {
   const first = j.questions?.[0]?.text?.split('\n')[0]?.replace(/\s+/g, ' ').trim();
   return first ? (first.length > 70 ? `${first.slice(0, 68)}…` : first) : j.name || 'Question';
 }
-export const renameJob = async (id, title) => { await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) }); await refresh(); };
-export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 'DELETE' }); await refresh(); };
+export const renameJob = async (id, title) => { upsert((await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })).job); };
+export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 'DELETE' }); remove(id); };
 
-let timer = null, lastJson = '';
+// ── the library, kept up to date ──────────────────────────────────────────────────────────────────────────────
+// The server pushes each change over one stream (/api/events): the whole library when it opens, then every job that
+// changes. Where the stream does not get through (a proxy that holds it back, a network that keeps dropping it), the
+// library is polled instead: every 2 s while something is being made, every 15 s otherwise. A tab out of sight
+// holds neither (browsers allow few connections to one server), and catches up when it is shown again.
+/** The server's copy of a job, unless the page has a newer one already (a stream message and a request can cross). */
+const newer = (mine, theirs) => (mine && (mine.rev || 0) > (theirs.rev || 0) ? mine : theirs);
+let lastJson = '';
+function setLibrary(jobs) {
+  const mine = new Map(store.jobs.map((j) => [j.id, j]));
+  store.jobs = jobs.map((j) => newer(mine.get(j.id), j));
+  const json = JSON.stringify(store.jobs);
+  if (json !== lastJson || !store.loaded) { lastJson = json; store.loaded = true; emit(); }
+}
+function upsert(j) {
+  if (!j) return;
+  const i = store.jobs.findIndex((x) => x.id === j.id);
+  if (i >= 0 && newer(store.jobs[i], j) !== j) return;
+  if (i >= 0) store.jobs[i] = j; else store.jobs.unshift(j);
+  emit();
+  rearm();
+}
+function remove(id) { store.jobs = store.jobs.filter((j) => j.id !== id); emit(); }
+
 export async function refresh() {
+  try { setLibrary((await api('/api/jobs')).jobs); } catch (e) { console.warn(e); }
+  rearm();
+}
+let source = null, timer = null, alive = null, polling = false;
+function stop() { source?.close(); source = null; polling = false; clearTimeout(timer); clearTimeout(alive); }
+async function poll() {
+  if (!polling) { stop(); polling = true; }
+  await refresh();
+}
+// The next poll comes sooner as soon as something is being made (a lesson just started, say).
+function rearm() {
+  if (!polling) return;
   clearTimeout(timer);
-  try {
-    const { jobs } = await api('/api/jobs');
-    const json = JSON.stringify(jobs);
-    if (json !== lastJson) { lastJson = json; store.jobs = jobs; store.loaded = true; emit(); }
-  } catch (e) { console.warn(e); }
-  timer = setTimeout(refresh, busy() ? 2000 : 15000);
+  timer = setTimeout(poll, busy() ? 2000 : 15000);
+}
+/** Starts the live library (once, at boot). */
+export function listen() {
+  const open = () => {
+    stop();
+    if (document.hidden) return;
+    if (typeof EventSource !== 'function') return poll();
+    const es = source = new EventSource('/api/events');
+    let errors = 0, worked = false;
+    // The server pings every 20 s: a stream quiet for longer is held back on the way, and polling takes over.
+    const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(poll, 45e3); };
+    const on = (type, f) => es.addEventListener(type, (m) => { seen(); f(JSON.parse(m.data)); });
+    seen(false);
+    on('library', (d) => { store.credits = d.credits; setLibrary(d.jobs); });
+    on('job', upsert);
+    on('removed', (d) => remove(d.id));
+    on('status', (d) => { store.credits = d.credits; });
+    on('ping', () => {});
+    // The browser reconnects by itself (and gets the whole library again); a stream refused, failing before it ever
+    // worked, or failing again and again gives way to polling until the tab is next shown.
+    es.onerror = () => { if (es.readyState === EventSource.CLOSED || !worked || ++errors >= 3) poll(); };
+  };
+  document.addEventListener('visibilitychange', () => (document.hidden ? stop() : open()));
+  open();
 }
 export const busy = () => store.jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) => ['queued', 'running'].includes(l.status)));
 export const job = (id) => store.jobs.find((j) => j.id === id);
@@ -85,10 +139,21 @@ export function setTheme(t) {
 
 // ── actions ───────────────────────────────────────────────────────────────────────────────────────────────────
 export async function startLesson(jobId, qid, explanation) {
-  await api(`/api/jobs/${jobId}/lessons`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const r = await api(`/api/jobs/${jobId}/lessons`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ qid, settings: { ...currentSettings(), explanation } }) });
-  await refresh();
-  return explanation === 'teach' ? qid : `${qid}-${explanation}`;
+  upsert(r.job);
+  return r.part;
+}
+
+/** The student opened a question: the server starts solving it now, so the lesson they ask for next starts with its
+ * answer worked out. Once per question (again later only if the server had no room for it just then). */
+const asked = new Set();
+export function prefetch(jobId, qid) {
+  const key = `${jobId}:${qid}`;
+  if (asked.has(key)) return;
+  asked.add(key);
+  fetch(`/api/jobs/${jobId}/questions/${qid}/prefetch`, { method: 'POST' }).then((r) => r.json())
+    .then((r) => { if (r.state === 'busy') asked.delete(key); }, () => asked.delete(key));
 }
 
 export function saveResume(jobId, part, t, done = false) {
