@@ -418,7 +418,7 @@ await test('quiz: a review round from a replayed model: programs run without blo
     { text: 'Broken', options: [], python: 'answer(1/0)' }] }));
   let ticks = 0;
   const clock = setInterval(() => ticks++, 1); // the event loop keeps turning while the programs run
-  const r = await makeRound({ plan: good, llm: `replay:${dir}`, n: 1, review: true, stage: 'review', log: () => {} });
+  const r = await makeRound({ plan: good, llm: `replay:${dir}`, n: 1, focus: ['calorimetry'], stage: 'review', log: () => {} });
   clearInterval(clock);
   assert.ok(ticks > 0);
   assert.equal(r.questions.length, 1);

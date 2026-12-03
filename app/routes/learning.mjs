@@ -8,9 +8,10 @@
 //   route(req, res, url)                GET /api/review (what is due, with the lessons that taught it, mastery, streak,
 //                                       counts), POST /api/review/round (a short round of verified questions on what is
 //                                       due), POST /api/review/answer (marked like a quiz, a computed mistake named)
-// A review round is written by quiz.mjs from each concept's own lesson plan: one small call per concept, at most three
-// concepts and four questions, the fixed system prompt cached. It is written ahead (after a lesson is finished, after
-// a round, or when the home screen shows something due), so a review opens at once.
+// A review round is written by quiz.mjs from the plans of the lessons that taught the due concepts: one small call per
+// lesson (its due concepts named as the focus), at most three lessons and four questions, the fixed system prompt
+// cached. It is written ahead (after a lesson is finished, after a round, or when the home screen shows something
+// due), so a review opens at once.
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { dollars, totals } from '../../engine/ai/prices.mjs';
@@ -18,8 +19,8 @@ import { answerText, checkReply, makeRound, publicQuestion, questionValues } fro
 import { vetEvents } from '../../engine/ai/tutor.mjs';
 import { DAY, boardConcepts, lessonConcepts, mastery, openLearner, statusOf } from '../learner.mjs';
 
-/** A round: up to three concepts and four questions; one written ahead keeps for three days. */
-const ROUND = { concepts: 3, questions: 4, keep: 3 * DAY };
+/** A round: up to three lessons and four questions; one written ahead keeps for three days. */
+const ROUND = { lessons: 3, questions: 4, keep: 3 * DAY };
 
 const send = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -70,33 +71,36 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const rows = learner.states(user);
     let list = rows.filter((s) => s.due && s.due <= t + horizon).sort((a, b) => a.due - b.due || mastery(a, t) - mastery(b, t));
     if (practice && !list.length) list = rows.filter((s) => statusOf(s, t) !== 'new').sort((a, b) => mastery(a, t) - mastery(b, t));
-    const out = [];
-    for (const s of list) {
-      const src = learner.sources(user, s.concept).map(({ job, part }) => ({ job: jobs.get(job), part }))
-        .find(({ job, part }) => job?.lessons?.[part] && context(job, part));
-      if (src) out.push({ concept: s.concept, p: mastery(s, t), ...src });
-      if (out.length === ROUND.concepts) break;
-    }
-    return out;
+    const lessonOf = (concept) => learner.sources(user, concept).map(({ job, part }) => ({ job: jobs.get(job), part }))
+      .find(({ job, part }) => job?.lessons?.[part] && context(job, part));
+    return list.map((s) => ({ concept: s.concept, p: mastery(s, t), ...lessonOf(s.concept) })).filter((c) => c.job);
   }
   async function makeReview({ horizon = 0, practice = false } = {}) {
-    const t = Date.now(), chosen = pick(t, horizon, practice);
-    if (!chosen.length) return null;
-    const each = Math.max(1, Math.floor(ROUND.questions / chosen.length)), before = learner.asked(user);
-    const made = await Promise.allSettled(chosen.map(async (c) => {
-      const { plan, solved } = context(c.job, c.part);
-      const asked = before.filter((x) => x.concept === c.concept).map((x) => x.text).slice(0, 8);
-      return { c, r: await makeRound({ plan, solved, llm, level: c.p < 0.4 ? 1 : c.p < 0.7 ? 2 : 3, n: each, asked, review: true, stage: 'review', log }) };
+    const t = Date.now(), lessons = new Map(); // one call per lesson, for its due concepts (the weakest sets the level)
+    for (const c of pick(t, horizon, practice)) {
+      const key = `${c.job.id}/${c.part}`;
+      if (!lessons.has(key) && lessons.size === ROUND.lessons) continue;
+      const l = lessons.get(key) || { job: c.job, part: c.part, concepts: [], p: 1 };
+      l.concepts.push(c.concept);
+      l.p = Math.min(l.p, c.p);
+      lessons.set(key, l);
+    }
+    if (!lessons.size) return null;
+    const each = Math.max(1, Math.floor(ROUND.questions / lessons.size)), before = learner.asked(user);
+    const made = await Promise.allSettled([...lessons.values()].map(async (l) => {
+      const { plan, solved } = context(l.job, l.part);
+      const asked = before.filter((x) => x.job === l.job.id && x.part === l.part).map((x) => x.text).slice(0, 8);
+      return { l, r: await makeRound({ plan, solved, llm, level: l.p < 0.4 ? 1 : l.p < 0.7 ? 2 : 3, n: each, asked, focus: l.concepts, stage: 'review', log }) };
     }));
     const questions = [], calls = [];
     for (const m of made) {
       if (m.status === 'rejected') { log(`review: ${m.reason.message}`); continue; }
-      const { c, r } = m.value;
+      const { l, r } = m.value;
       calls.push({ ...r.usage, ms: r.ms });
-      questions.push(...r.questions.slice(0, each).map((q) => ({ ...q, concept: c.concept, job: c.job.id, part: c.part })));
+      questions.push(...r.questions.slice(0, each).map((q) => ({ ...q, concepts: l.concepts, job: l.job.id, part: l.part })));
     }
     if (!questions.length) throw new Error('no review question passed the check');
-    const round = { id: randomBytes(5).toString('hex'), at: t, concepts: [...new Set(questions.map((q) => q.concept))], questions, usage: totals(calls) };
+    const round = { id: randomBytes(5).toString('hex'), at: t, concepts: [...new Set(questions.flatMap((q) => q.concepts))], questions, usage: totals(calls) };
     learner.saveRound(user, round, 'ready');
     const u = round.usage;
     log(`review round ${round.id}: ${questions.length} question(s) on ${round.concepts.join(', ')}, ${questions.reduce((a, q) => a + q.mistakes.length, 0)} computed mistakes; ` +
@@ -147,8 +151,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       }
       if (!round) return send(res, 404, { error: 'Nothing to review yet: finish a lesson first.' });
       learner.saveRound(user, round, 'served');
-      return send(res, 200, { round: round.id, concepts: round.concepts,
-        questions: round.questions.map((q) => ({ ...publicQuestion(q), concept: q.concept, lesson: lessonsOf(q.concept).find((l) => l.job === q.job && l.part === q.part) || null })) });
+      return send(res, 200, { round: round.id, concepts: round.concepts, questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })) });
     }
     if (p === '/api/review/answer' && req.method === 'POST') {
       const body = await readJson(req);
@@ -162,10 +165,9 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       const done = result.correct || reveal || q.tries >= 2;
       const reply = { correct: result.correct, why: result.why || null, mistake: result.mistake?.says || null, done };
       if (done) {
-        const [moved] = learner.record(user, { kind: 'review', job: q.job, part: q.part, concepts: [q.concept], o: outcome(result.correct, q.tries),
+        const moved = learner.record(user, { kind: 'review', job: q.job, part: q.part, concepts: q.concepts, o: outcome(result.correct, q.tries),
           ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, mistake: q.mistake } }) || [];
-        Object.assign(reply, { answer: answerText(q), explain: vetEvents([{ type: 'text', text: q.explain }], { scope: {}, values: questionValues(q) }),
-          mastery: moved || null });
+        Object.assign(reply, { answer: answerText(q), explain: vetEvents([{ type: 'text', text: q.explain }], { scope: {}, values: questionValues(q) }), mastery: moved });
         q.final = reply;
       }
       learner.saveRound(user, round, 'served');

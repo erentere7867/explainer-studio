@@ -35,7 +35,7 @@ Rules
 - explain: every number in it must be one of your facts or from the question text.
 - Write formulas plainly in text (H2O, kJ/mol, 10^-3); maths may use $...$ TeX.`;
 
-function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [], review = false }) {
+function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) {
   return `THE QUESTION THE STUDENT STUDIED:
 ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
@@ -43,7 +43,7 @@ ${plan.source?.constants ? `Data given: ${plan.source.constants}` : ''}
 How it is solved: ${solved ? `${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap}` : plan.key_sentence}
 ${solved?.twin ? `A twin problem used in the lesson: ${solved.twin}` : ''}
 ${asked.length ? `Questions already asked (do not repeat them): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
-${review ? 'This is a spaced review, a day or more after the lesson: ask what shows whether the core idea stuck.\n' : ''}
+${focus.length ? `This is a spaced review, a day or more after the lesson: ask what shows whether these ideas stuck: ${focus.join(', ')}.\n` : ''}
 Write ${n} question${n === 1 ? '' : 's'}. Level ${level} of 3 (1: same recipe, new numbers; 2: one extra step or a changed unknown; 3: the
 idea in a new situation or reversed). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'a mix of multiple choice and open numeric'}.`;
 }
@@ -125,9 +125,10 @@ export async function verifyQuestions(raw) {
   return { kept, dropped };
 }
 
-/** One round: the model writes, the code computes, failures are dropped. `stage` names the call (quiz, review). */
-export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], review = false, stage = 'quiz', log = console.log }) {
-  const r = await complete(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, review }) }],
+/** One round: the model writes, the code computes, failures are dropped. `stage` names the call (quiz, review); `focus`
+ * names the ideas a review is about. */
+export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) {
+  const r = await complete(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
     json: true, maxTokens: 12000, log, wait: 10 * 60e3 });
   const { questions = [] } = parseJsonAnswer(r.text);
   const { kept, dropped } = await verifyQuestions(questions.slice(0, 5));

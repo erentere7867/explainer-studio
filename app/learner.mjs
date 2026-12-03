@@ -278,8 +278,8 @@ export function openLearner(file) {
     round(user, id) { const r = st.round.get(user, String(id)); return r ? JSON.parse(r.body) : null; },
     /** The newest round written ahead and not served yet (made since `since`). */
     readyRound(user, since) { const r = st.ready.get(user, since); return r ? JSON.parse(r.body) : null; },
-    /** Questions asked in recent rounds: [{ concept, text }] (a new round does not repeat them). */
-    asked(user, n = 20) { return st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map((x) => ({ concept: x.concept, text: x.text }))); },
+    /** Questions asked in recent rounds, with their lessons: [{ job, part, text }] (a new round does not repeat them). */
+    asked(user, n = 20) { return st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))); },
     close() { db.close(); },
   };
 }

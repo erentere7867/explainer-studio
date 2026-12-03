@@ -137,10 +137,9 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   const kinds = new DatabaseSync(join(dir0, 'learner.sqlite')).prepare('SELECT kind, concepts FROM events ORDER BY id').all().map((e) => `${e.kind}:${JSON.parse(e.concepts).join('+')}`);
   assert.deepEqual(kinds, ['seen:titration+mole fraction', 'lost:titration', 'check:mole fraction', 'quiz:titration+mole fraction', 'slower:titration']);
   assert.deepEqual(store.sources('u', 'titration').map((s) => `${s.job}/${s.part}`), ['j1/q01']);
-  // A practice round (nothing is due yet): one replayed call per concept, weakest first, through the route itself.
-  const ask = (n) => JSON.stringify({ questions: [{ ...sticks, text: `${sticks.text} (${n})` }, { text: 'Broken', options: [], python: 'answer(1/0)' }] });
-  writeFileSync(join(dir0, 'review-1.txt'), ask('titration'));
-  writeFileSync(join(dir0, 'review-2.txt'), ask('mole fraction'));
+  // A practice round (nothing is due yet), through the route itself: one replayed call for the lesson that taught both
+  // concepts, the weakest first; the question whose program fails is dropped.
+  writeFileSync(join(dir0, 'review-1.txt'), JSON.stringify({ questions: [sticks, { text: 'Broken', options: [], python: 'answer(1/0)' }] }));
   const call = async (path, body) => {
     const req = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
     const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -149,7 +148,7 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   };
   const made = await call('/api/review/round', { practice: true });
   assert.equal(made.code, 200, JSON.stringify(made.body));
-  assert.deepEqual(made.body.questions.map((x) => [x.concept, /\((.*)\)$/.exec(x.text)[1]]), [['titration', 'titration'], ['mole fraction', 'mole fraction']]);
+  assert.deepEqual(made.body.questions.map((x) => x.concepts), [['titration', 'mole fraction']]);
   assert.equal((await call('/api/review/answer', { round: made.body.round, id: made.body.questions[0].id, reply: '7.5 mm' })).body.mistake,
     'the lengths are not converted from cm to mm');
   const profile = learning.profile(job1, 'q01');
@@ -176,7 +175,7 @@ writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: []
 const seed = openLearner(join(data, 'learner.sqlite'));
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
 const ahead = { id: 'r1', at: Date.now(), concepts: ['arithmetic'], usage: {},
-  questions: (await verifyQuestions([sticks])).kept.map((x) => ({ ...x, concept: 'arithmetic', job, part: qid })) };
+  questions: (await verifyQuestions([sticks])).kept.map((x) => ({ ...x, concepts: ['arithmetic'], job, part: qid })) };
 seed.saveRound('owner', ahead, 'ready');
 seed.close();
 
@@ -237,12 +236,13 @@ try {
   assert.equal(round.round, 'r1'); // the one written ahead: no model call
   assert.equal(round.questions.length, 1);
   const rq = round.questions[0];
-  assert.ok(rq.concept === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
+  assert.ok(rq.concepts.join() === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
   const answer1 = (reply) => json('/api/review/answer', 'POST', { round: round.round, id: rq.id, reply }).then((r) => r.json());
   assert.deepEqual(await answer1('7.5'), { correct: false, why: 'mistake', mistake: 'the lengths are not converted from cm to mm', done: false });
   const right = await answer1('75 mm');
-  assert.ok(right.correct && right.done && right.answer === '75 mm' && right.mastery.concept === 'arithmetic');
-  assert.ok(right.mastery.after > right.mastery.before, JSON.stringify(right.mastery));
+  const [arith] = right.mastery;
+  assert.ok(right.correct && right.done && right.answer === '75 mm' && arith.concept === 'arithmetic');
+  assert.ok(arith.after > arith.before, JSON.stringify(arith));
   assert.deepEqual(await answer1('76 mm'), right); // a question that is done keeps its answer
   const after = await (await api('/api/review?tz=0')).json();
   assert.ok(after.due.length === 0 && after.streak === 1 && after.next > Date.now() + DAY);
