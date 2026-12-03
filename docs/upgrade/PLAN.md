@@ -173,3 +173,10 @@ programs), tutor effort routing.
   docs/upgrade/reports/<ws>.md on its branch. Merge order planned: WS2 → WS1 → WS3 → WS4 (solver interface first,
   then the writer that consumes it, then the server, then the learning hooks), npm test after each.
 - Owner directive: the model stays DeepSeek V4.1 Flash on every stage; no Gemma or other models, not even for tests.
+- 3 Dec: **WS2 merged** into upgrade/main (abc551a). Verified: npm test green; code reviewed (solve.mjs: agreement,
+  escalation, key path, twin on demand, fingerprint index; extract.mjs reader fields with code validation). Paid spend
+  $0.426 (over cap: one escalated q08 on Hydrogen high thought 18k tokens = $0.30). Follow-ups for integration:
+  (a) live.mjs must pass `style, options` to `generate({ solveOnly })` or every live lesson solves a twin;
+  (b) solve.mjs already emits `solved` + per-call `cost` events: WS1 must not duplicate them;
+  (c) server READ_LLM default `#low` overrides READ_EFFORT (drop the suffix); README solver-effort text outdated;
+  (d) consider a per-question escalation token budget; (e) low-effort DeepSeek agreement rate unmeasured (no balance).
