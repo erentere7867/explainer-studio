@@ -41,9 +41,10 @@ export function applyEvent(l, e, now = Date.now()) {
     u.usd = round(u.usd + (e.usd || 0));
     u.stages[e.stage] = round((u.stages[e.stage] || 0) + (e.usd || 0));
   } else if (e.type === 'done') {
-    // Not 100: the command may be one step of several (generate, then check), and the server says when it is ready.
+    // Not 100: the command may be one step of several (generate, then check), and the server says when it is ready;
+    // the timeline keeps the last step's end.
     l.end = { ok: true, boards: e.boards ?? null, seconds: e.seconds ?? null, usd: e.usd ?? null };
-    timeline.done ??= at;
+    timeline.done = at;
   } else if (e.type === 'failed') {
     l.end = { ok: false, error: e.error || 'the lesson could not be made', published: e.published ?? null };
     if (e.published) l.built = Math.max(l.built || 0, e.published);
