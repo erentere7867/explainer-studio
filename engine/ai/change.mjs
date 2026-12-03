@@ -14,7 +14,7 @@ import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
 import { catalogue } from '../plan/schema.mjs';
 import { formatReport, lessonContext, validateBoard } from '../plan/validate.mjs';
-import { autofix, normalize, renameFields, speakSymbols } from './pipeline.mjs';
+import { autofix, normalize, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { FORMAT, PRINCIPLES, factTable } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 

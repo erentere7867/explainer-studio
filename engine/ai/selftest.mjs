@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyBoardPatch, autofix, errorBoards, generate, normalize, objectAt, optionValue, renameFields, speakSymbols, verifyAnswer } from './pipeline.mjs';
+import { applyBoardPatch, errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
+import { autofix, normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPython, screenPython } from './python.mjs';
@@ -563,7 +564,7 @@ await test('harness fixes skip a beat without narration, so the check reports it
 });
 
 await test('markup in the wrong place: chemistry put in maths, board colours in maths made TeX ones, the rest refused', async () => {
-  const { chemInMaths, texColours } = await import('./pipeline.mjs');
+  const { chemInMaths, texColours } = await import('../plan/fix.mjs');
   // As the writers wrote them (both renders showed raw markup on the board).
   assert.equal(chemInMaths(String.raw`\ce{CaC2O4} is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of \ce{KMnO4}}`),
     String.raw`$\ce{CaC2O4}$ is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of $\ce{KMnO4}$}`);

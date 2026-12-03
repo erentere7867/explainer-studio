@@ -15,7 +15,8 @@ import { aligner, buildSegment, dropSegmentAudio, joinSegments, livePage } from 
 import { ttsUsage } from '../tts.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
-import { EFFORT, MAX_TOKENS, autofix, generate, normalize, renameFields, speakSymbols } from './pipeline.mjs';
+import { autofix, normalize, renameFields, speakSymbols } from '../plan/fix.mjs';
+import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
 import { BOARD_REPAIR, STREAM_FORMAT, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
 import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
