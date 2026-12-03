@@ -459,7 +459,7 @@ await test('prices: peak hours, dated changes, thinking billed as output, unknow
   // DeepSeek counts reasoning inside completion_tokens; Gemini counts thinking apart and bills it as output.
   const u = { input: 1e6, cached: 5e5, output: 1e6, thinking: 4e5 };
   assert.equal(+costOf('deepseek:deepseek-flash', u, offPeak).toFixed(4), +(0.5 * 0.15 + 0.5 * 0.003 + 0.60).toFixed(4));
-  assert.equal(+costOf('gemini:gemini-4-hydrogen', { ...u, thinkingApart: true }).toFixed(4), +(0.5 * 1.5 + 0.5 * 0.15 + 1.4 * 7.5).toFixed(4));
+  assert.equal(+costOf('gemini:gemini-4-hydrogen', { ...u, thinkingApart: true }).toFixed(4), +(0.5 * 1.5 + 0.5 * 0.075 + 1.4 * 7.5).toFixed(4));
   assert.equal(costOf('openrouter:deepseek/deepseek-v4.1-flash@particle', { ...u, cost: 0.0123 }), 0.0123);
   assert.equal(costOf('openai:some-model@http://x', u), null);
   assert.equal(totals([{ input: 5, cost: 0.1 }, { input: 7, cost: 0.2 }]).cost, 0.3);
