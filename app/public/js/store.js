@@ -29,7 +29,7 @@ export async function refresh() {
 }
 export const busy = () => store.jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) => ['queued', 'running'].includes(l.status)));
 export const job = (id) => store.jobs.find((j) => j.id === id);
-export const lessonOf = (jobId, part) => job(jobId)?.lessons?.[part];
+const lessonOf = (jobId, part) => job(jobId)?.lessons?.[part];
 
 /** Every lesson, newest activity first (for "continue"). */
 export function recentLessons() {

@@ -454,7 +454,6 @@ const server = createServer(async (req, res) => {
       if (file && file.size) {
         const ext = extname(file.name || '').toLowerCase();
         if (!MIME[ext]) return send(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
-        if (file.size > MAX_UPLOAD) return send(res, 400, { error: `the file is larger than ${MAX_UPLOAD >> 20} MB` });
         writeFileSync(join(dir, `upload${ext}`), Buffer.from(await file.arrayBuffer()));
         await downscale(join(dir, `upload${ext}`));
         Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });

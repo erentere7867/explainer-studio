@@ -1,6 +1,6 @@
 // Sheets (a centred card on iPad, a bottom sheet on a phone) and the library drawer.
-import { $, h, icon, toast } from './dom.js';
-import { LABEL, LONG, api, currentSettings, getSetting, job as jobOf, refresh, setSetting, setTheme, store, theme } from './store.js';
+import { h, icon } from './dom.js';
+import { LABEL, LONG, api, currentSettings, getSetting, refresh, setSetting, setTheme, store, theme } from './store.js';
 import { go } from './main.js';
 
 const layer = () => document.getElementById('layer');
@@ -94,7 +94,7 @@ export function openSettings({ onPencilOnlyChange } = {}) {
 }
 
 // ── a new question ────────────────────────────────────────────────────────────────────────────────────────────
-export function typePicker(value, onChange) {
+function typePicker(value, onChange) {
   const box = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Explanation' });
   const draw = () => box.replaceChildren(...Object.entries(store.styles).map(([k, s]) => h('button', {
     type: 'button', class: 'type', role: 'radio', 'aria-pressed': String(value === k), 'aria-checked': String(value === k),
@@ -188,4 +188,3 @@ export function openLibrary(current = {}) {
 }
 
 export const qLabel = (qid) => `Q${Number(String(qid).replace(/\D/g, '')) || qid}`;
-export { jobOf, toast, $ };
