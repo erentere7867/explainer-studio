@@ -1,7 +1,7 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
 import { ago, fmt, h, icon, rich } from './dom.js';
 import { go } from './main.js';
-import { openLibrary, openNewQuestion, openSettings, qLabel, typePicker } from './sheets.js';
+import { openLibrary, openNewQuestion, openSettings, qLabel } from './sheets.js';
 import { LABEL, LONG, getSetting, job as jobOf, recentLessons, setSetting, startLesson, store, subscribe } from './store.js';
 
 const topbar = (...middle) => h('header', { class: 'topbar' }, ...middle,
@@ -142,5 +142,3 @@ function questionCard(j, q, opened) {
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
     h('div', { class: 'q-actions' }, seg, h('span', { class: 'grow' }), start));
 }
-
-export { typePicker };
