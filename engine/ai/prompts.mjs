@@ -96,6 +96,19 @@ const EXAMPLES = {
   quick: new URL('./examples/q01-quick.json', import.meta.url),
 };
 
+/** The rules every board is checked against, in one text for every writer (the planner's FORMAT, the one-board
+ * prompt): what the voice can read, and where numbers may come from. */
+export const SAY_RULE = '"say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such ' +
+  'as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another). ' +
+  'Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing ' +
+  'and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].';
+export const NUMBER_RULE = 'NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you ' +
+  'write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the ' +
+  'twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
+  'for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that ' +
+  'board\'s "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }]; ' +
+  'the harness computes it, and you write it at the precision you choose. Later boards may show it too.';
+
 export const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
 guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
@@ -130,9 +143,9 @@ THE TWELVE PRINCIPLES
 9. Estimate and sense-check: a rule of thumb before the exact number; after it, check sign or direction, size against
    the estimate, an everyday comparison. Name the most likely slip.
 10. Sign and convention rules as a viewpoint, not a rule list ("we keep the books from the reaction's side: out is minus").
-11. Write for the ear: short sentences, one idea each; units always spoken; the key sentence phrased identically each
-    time; no filler ("now let's go ahead and"). Write numbers as digits in "say" ("4.12 kilojoules per kelvin");
-    say units in words; write symbols as [[shown|spoken]] (e.g. [[ΔH|delta H]]); big numbers as "101 thousand 325".
+11. Write for the ear: short sentences, one idea each; units always spoken, in words; the key sentence phrased
+    identically each time; no filler ("now let's go ahead and"); numbers as digits ("4.12 kilojoules per kelvin"),
+    big ones as "101 thousand 325".
 12. Teach recognition and the recipe, then test transfer (spot it next time + your turn).
 
 Mistakes to avoid: background before a question exists for it; jargon defined with jargon; several hidden steps in one
@@ -151,26 +164,15 @@ OUTPUT: one JSON object, the lesson plan:
                 "beats": [ ... ] } ] }
 
 A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues": [cues], "pause": <seconds, optional> }
-- "say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such
-  as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another).
-  Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing
-  and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].
-- Blocks appear when their beat starts (or at "at": a phrase copied exactly from this beat's "say").
-- "side": "right" puts a block in the right column (the board becomes split: text left, picture right).
-- Cues fire when their "at" phrase is spoken; "at" must be copied exactly from this beat's "say".
+- ${SAY_RULE}
+- Blocks appear when their beat starts; a block or cue with "at" waits until that phrase is spoken ("at": a phrase
+  copied exactly from the same beat's "say"). "side": "right" puts a block in the right column (text left, picture right).
 - Ids: letters, digits and _, unique within a board. Cues can only point at things on their own board.
-- NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you
-  write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the
-  twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself:
-  for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that
-  board's "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }];
-  the harness computes it, and you write it at the precision you choose. Later boards may show it too.
+- ${NUMBER_RULE}
 - "pause": about 5 s for a prediction, a one-step calculation or an estimate; 6–7 s for the recap questions; 8–10 s
   for the twin problem. The beat after a pause reveals the answer.
 - "layout": "split" when a drawing sits beside text (put the drawing on "side": "right"); "wide" otherwise.
-- Long equations overflow the board: keep each math block short; split a long chain into two blocks.
-
-${MARKUP}`;
+- Long equations overflow the board: keep each math block short; split a long chain into two blocks.`;
 
 // What each explanation type is for, and how it spends its words. These carry most of the difference between types.
 const GUIDES = {
@@ -222,14 +224,16 @@ export function plannerSystem(style) {
   const required = requiredText(st);
   const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
   delete example.facts; delete example.source;
+  // The types whose guide gives every role its line need no list of roles besides (teach's guide is prose).
+  const listed = roles.every((r) => new RegExp(`^- ${r}[ :(]`, 'm').test(GUIDES[style](st)));
   return `You write lesson plans for narrated teaching videos: full-screen boards that build up while a voice explains.
 The engine draws everything from your plan; you never write coordinates or code.
 ${PRINCIPLES}
 
 ${GUIDES[style](st)}
-
+${listed ? '' : `
 Boards, in this order (roles):
-  ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}
+  ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}`}
 Required: ${required}.${st.max ? ` At most: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 ${FORMAT}
 
@@ -240,7 +244,7 @@ EXAMPLE of this explanation type (${st.name}), for another question. A real stud
 this lesson "wow, that was great". Match this example's depth and length for this type, its way of introducing symbols,
 building equations from numbers, and explaining with pictures. Your lesson is for a different question: its own
 picture, numbers and wording.
-${JSON.stringify(example, null, 1)}`;
+${JSON.stringify(example)}`;
 }
 
 /** The practice ("your turn") problem the solver wrote and solved, when this lesson has a board for it; else null. */
@@ -321,16 +325,18 @@ ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o
 
 VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ` The answer board picks it with an "answer" cue on its options block.` : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
 
-THE SOLVER'S ANALYSIS (use it, improve the teaching):
+THE SOLVER'S ANALYSIS (use it, improve the teaching; its steps are the outline's):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
-  steps: ${solved.steps.map((x, i) => `${i + 1}. ${x}`).join('  ')}
   trap: ${solved.trap}${practiceProblem(solved, style, options) ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
 
 ${outlineText(lessonOutline(style, options, solved, { label }), st, { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
 ${factTable(facts)}
+
+Before each number you write that is not in FACTS or the question (a difference, a share, a conversion, a rounded
+value, an estimate of two digits or more), put it in that board's "derived" first, as an expression over fact names.
 
 Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}) : ''}${studentSection(options.learner)}`;
 }
@@ -371,7 +377,7 @@ ${MARKUP}
 Return one JSON object: { "colors": { "<colour>": "<what it stands for>" }, "board": { "role": "question", "title": "Question N", "beats": [ { "say": "...", "show": [...], "cues": [...] } ] } }
 
 Example (another question):
-${JSON.stringify({ colors: example.colors, board: example.boards[0] }, null, 1)}`;
+${JSON.stringify({ colors: example.colors, board: example.boards[0] })}`;
 }
 
 export function questionBoardPrompt(q) {
@@ -392,8 +398,8 @@ Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colo
 ${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
 ` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
   {"role":"...","title":"...","layout":"...","derived":[...],"beats":[...]}   ("derived" only when the board needs it)
-Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
-from the same beat, and every number traces to the facts, the question, or a "derived" value of this or an earlier board.${qboard ? `
+Each board is checked on its own as it arrives (the rules above: its own ids, "at" phrases from its own beats, every
+number a fact, a question's number or a "derived" value of this or an earlier board).${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
 ${JSON.stringify(qboard)}` : ''}`;
 
@@ -403,19 +409,6 @@ return that board alone, corrected, as one JSON object on one line (the same boa
 ${report}`;
 
 // ───────────────────────────────────────── one board on its own ─────────────────────────────────────────
-
-/** The rules every board is checked against, said once for the writers of single boards (and, word for word, in the
- * planner's FORMAT): what the voice can read, and where numbers may come from. */
-export const SAY_RULE = '"say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such ' +
-  'as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another). ' +
-  'Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing ' +
-  'and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].';
-export const NUMBER_RULE = 'NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you ' +
-  'write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the ' +
-  'twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
-  'for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that ' +
-  'board\'s "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }]; ' +
-  'the harness computes it, and you write it at the precision you choose. Later boards may show it too.';
 
 /**
  * The system prompt for one board written on its own: a board the checks refused (a repair), or one the lesson is
