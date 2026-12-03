@@ -390,7 +390,10 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     Object.assign(status, { status: 'done', total: segs.length });
     publish();
     mark('done');
-    if (check) summary.check = await check(outDir, tl);
+    // The board pictures (thumbnails, study sheets) come after the lesson is done: without them it is still done.
+    if (check) {
+      try { summary.check = await check(outDir, tl); } catch (e) { log(`${q.id}: the board check could not run: ${e.message.split('\n')[0]}`); }
+    }
     summary.finished = new Date().toISOString();
     summary.totals = totals(summary.calls);
     // What the narration cost (clips taken from the cache are free), and the whole lesson.
