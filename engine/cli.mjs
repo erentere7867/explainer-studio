@@ -189,9 +189,11 @@ if (cmd === 'solve') {
   say('stage', { stage: 'solving', label: 'Solving it with code' });
   const t0 = Date.now();
   try {
-    // The same model, files and caches as `live`: the solution is kept under the key the lesson will look for.
+    // The same model, files and caches as `live`: the solution is kept under the key the lesson will look for. A twin
+    // problem only for an explanation type that has a "your turn" board, when one is named; otherwise none (a teach
+    // lesson adds it later with one small call, while its question board plays).
     const r = await generate({ q, constants: set.constants, llm: settings.values.planner, solverLlm: settings.values.solver, files, solveOnly: true,
-      ...solvedDirs(), outDir: outOf(q.id) });
+      ...(flag('explanation') ? { style: settings.values.explanation, options: settings.options } : { needTwin: false }), ...solvedDirs(), outDir: outOf(q.id) });
     const t = r.summary.totals;
     console.log(`${q.id}: solved${r.summary.solver?.cached ? ' (from the cache)' : ''} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.calls.length} calls, ` +
       `${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens, ${dollars(t.cost)}`);

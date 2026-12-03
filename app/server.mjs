@@ -534,7 +534,9 @@ async function prefetch(job, qid) {
     const dir = join(DATA, 'lessons', lessonFolder(job.id, 'solve'));
     await writeLessonFile(dir, job, {});
     const log = await openLog(job.id, `solve-${qid}`), run = { started: entry.started };
-    const r = await runCli(['solve', dir, '--only', qid], { log, signal: stop.signal, onEvent: (e) => applyEvent(run, e) });
+    // The student's usual explanation type decides whether a twin problem is solved now (only for a "your turn" board).
+    const type = cleanSettings(job.settings).explanation;
+    const r = await runCli(['solve', dir, '--only', qid, ...(type ? ['--explanation', type] : [])], { log, signal: stop.signal, onEvent: (e) => applyEvent(run, e) });
     log.end();
     const ok = r.code === 0 && run.end?.ok === true;
     Object.assign(entry, { status: ok ? 'done' : 'failed', took: +((Date.now() - entry.started) / 1000).toFixed(1), solved: run.solved, usage: run.usage,
