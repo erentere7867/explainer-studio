@@ -50,10 +50,10 @@ export function screenPython(code) {
 }
 
 const MAX_STDOUT = 1 << 20;
-export const PYTHON_IMAGE = process.env.EXPLAINER_PYTHON_IMAGE || 'explainer-python:1';
+const PYTHON_IMAGE = process.env.EXPLAINER_PYTHON_IMAGE || 'explainer-python:1';
 
 /** The docker run arguments for one program (stdin is the code). */
-export function dockerArgs(timeout) {
+function dockerArgs(timeout) {
   return ['run', '--rm', '-i', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1',
     '--pids-limit', '64', '--ulimit', `cpu=${Math.ceil(timeout / 1000)}`, '--ulimit', 'nofile=64',

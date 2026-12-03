@@ -259,7 +259,7 @@ export function lineSplitter() {
  * Outside strings, a closer that does not match the open bracket and is followed by the one that does is either a
  * stray (removed) or swapped with it; mode picks which. Nothing else is changed.
  */
-export function repairBrackets(s, mode = 'stray') {
+function repairBrackets(s, mode = 'stray') {
   const out = [...s], stack = [];
   let inStr = false, esc = false;
   for (let i = 0; i < out.length; i++) {
