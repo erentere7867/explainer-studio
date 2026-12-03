@@ -17,7 +17,7 @@ import { compileBoard } from '../plan/compile.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
 import { closeLists, normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
-import { BOARD_REPAIR, STREAM_FORMAT, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
+import { BOARD_REPAIR, BOARD_SYSTEM, STREAM_FORMAT, boardRepairPrompt, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
 import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 
@@ -55,10 +55,10 @@ export function plannerRequest({ q, solved, facts, verified, style, options = {}
   return { system: plannerSystem(style), prompt: plannerPrompt(q, solved, facts, verified, style, options) + STREAM_FORMAT(qb?.board ?? null, qb?.colors ?? {}) };
 }
 
-/** A board's repair request: the writer's conversation so far, and the board's report. */
-export function repairRequest({ system, prompt, written, history = [], bi, title, report }) {
-  return { system, messages: [{ role: 'user', content: prompt }, { role: 'assistant', content: written }, ...history,
-    { role: 'user', content: BOARD_REPAIR(bi + 1, title, report) }] };
+/** A board's repair request: the one-board system prompt (fixed, cached), the lesson's brief, the board and what is
+ * still wrong with it. No conversation: about 2–3k tokens, where resending the planner's prompt and stream was 10–19k. */
+export function repairRequest({ plan, bi, report, style, options, next }) {
+  return { system: BOARD_SYSTEM, messages: [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style, options, next }) }] };
 }
 
 /** How many brackets a piece of JSON leaves open (strings skipped). */
@@ -232,12 +232,10 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     };
     const acceptBoard = async (bi) => {
       let r = settle(bi);
-      const seen = written, history = []; // the conversation as it was when this board arrived
       for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
-        const req = repairRequest({ system, prompt, written: seen, history, bi, title: boards[bi].title, report: formatReport(r) });
-        const text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: 16384, effort: EFFORT.planner[style] ?? EFFORT.planner.teach });
-        history.push(req.messages.at(-1), { role: 'assistant', content: text });
+        const req = repairRequest({ plan, bi, report: r, style, options });
+        const text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' });
         try {
           const fixed = parseJsonAnswer(text);
           fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board

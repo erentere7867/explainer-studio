@@ -12,7 +12,7 @@
 // recorded DeepSeek calls of these prompts (planner, question board, board repairs; 3.45–3.51).
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { lessonContext, validateBoard, validateLesson, formatReport } from '../plan/validate.mjs';
+import { lessonContext, validateBoard, validateLesson } from '../plan/validate.mjs';
 import { settleBoard } from '../plan/fix.mjs';
 import { verifyAnswer } from './pipeline.mjs';
 import * as live from './live.mjs';
@@ -131,7 +131,7 @@ function bench(run) {
   const req = live.plannerRequest({ q, solved: run.solved, facts, verified, style, options, qb });
   const accepted = qb ? [qb.board] : [];
   const lines = run.run === 'whole' ? asLines(run.text) : run.text.split('\n');
-  let ctx = null, written = '';
+  let ctx = null;
   let prepared = [];
   const onBoard = (bi) => {
     // A whole plan brought its own question board; with one already playing the writer starts after it.
@@ -143,8 +143,7 @@ function bench(run) {
       result.repairBoards++;
       const seen = new Set(report.errors.map(errorClass));
       for (const c of seen) result.classes[c] = (result.classes[c] || 0) + 1;
-      const r = live.repairRequest({ system: req.system, prompt: req.prompt, written, history: [], bi, title: writer.plan.boards[bi].title,
-        report: formatReport(report), plan: writer.plan, board: writer.plan.boards[bi], ctx });
+      const r = live.repairRequest({ plan: writer.plan, bi, report, style, options });
       result.repairTokens.push(requestTokens(r));
       if (verbose) result.notes.push(`board ${bi + 1} (${writer.plan.boards[bi].role}): ${report.errors.map((e) => `[${errorClass(e)}] ${e.path}: ${e.message}`).join(' | ')}`);
     }
@@ -154,7 +153,6 @@ function bench(run) {
   };
   for (const line of lines) {
     if (!line.trim()) continue;
-    written += `${line}\n`;
     for (const ev of writer.push(line)) {
       if (ev.header) ctx = lessonContext({ ...writer.plan, boards: accepted });
       else { if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = lessonContext({ ...writer.plan, boards: accepted }); prepared = ev.fixes; onBoard(ev.board); }
@@ -206,12 +204,12 @@ for (const { r } of rows) {
 }
 const byStyle = {};
 for (const { run, r } of rows) (byStyle[run.style] ||= []).push({ run, r });
-console.log(`\n${pad('style', 8)} lessons  boards  repairs/lesson  fills/lesson  at once  blocked  system tok  prompt tok  tok/repair  recorded repairs/lesson (tok/repair)`);
+console.log(`\n${pad('style', 8)} lessons  boards  repairs/lesson  fills/lesson  at once  blocked  system tok  prompt tok  tok/repair (max)  recorded repairs/lesson (tok/repair)`);
 for (const [style, xs] of Object.entries(byStyle)) {
   const reps = xs.flatMap((x) => x.r.repairTokens), rec = xs.flatMap((x) => x.run.recorded.repairInput);
   console.log(`${pad(style, 8)} ${lpad(xs.length, 7)}  ${lpad(xs.reduce((a, x) => a + x.r.boards, 0), 6)}  ${lpad(avg(xs.map((x) => x.r.repairBoards)).toFixed(2), 14)}  ${lpad(avg(xs.map((x) => x.r.missing.length)).toFixed(2), 12)}` +
     `  ${lpad(xs.filter((x) => !x.r.repairBoards && !x.r.blocking.length).length, 7)}  ${lpad(xs.filter((x) => x.r.blocking.length).length, 7)}` +
-    `  ${lpad(Math.round(avg(xs.map((x) => x.r.plannerTokens.system))), 10)}  ${lpad(Math.round(avg(xs.map((x) => x.r.plannerTokens.prompt))), 10)}  ${lpad(Math.round(avg(reps)), 10)}` +
+    `  ${lpad(Math.round(avg(xs.map((x) => x.r.plannerTokens.system))), 10)}  ${lpad(Math.round(avg(xs.map((x) => x.r.plannerTokens.prompt))), 10)}  ${lpad(`${Math.round(avg(reps))} (${reps.length ? Math.max(...reps) : 0})`, 16)}` +
     `  ${avg(xs.map((x) => x.run.recorded.repairs)).toFixed(2)} (${Math.round(avg(rec))})`);
 }
 const reps = rows.flatMap((x) => x.r.repairTokens);

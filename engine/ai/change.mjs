@@ -4,8 +4,8 @@
 //   slower  the board the student is on, written again more slowly (more, smaller steps; it may become two boards);
 //           the original stays, and the student can switch between the versions.
 // The new boards use the lesson plan's format, components and checks: each is validated on its own (numbers traced
-// to the facts, the question or `derived`), repaired on its own, narrated and built as segments of the same page.
-// One model call (plus repairs). The system prompt is fixed for every change (cached); the request carries what
+// to the facts, the question or `derived`), fixed by the harness, repaired on its own if still refused (one small call
+// per board), narrated and built as segments of the same page. One model call (plus those repairs). The system prompt is fixed for every change (cached); the request carries what
 // this change needs: the question, the facts, the colour key and the board(s) around the student.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,9 +13,10 @@ import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
 import { catalogue } from '../plan/schema.mjs';
-import { formatReport, lessonContext, validateBoard } from '../plan/validate.mjs';
+import { formatReport, lessonContext } from '../plan/validate.mjs';
 import { normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
-import { FORMAT, PRINCIPLES, factTable } from './prompts.mjs';
+import { MAX_TOKENS } from './pipeline.mjs';
+import { BOARD_SYSTEM, FORMAT, PRINCIPLES, boardRepairPrompt, factTable } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 
 const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
@@ -55,48 +56,69 @@ ${request ? `What the student said or accepted: "${request}"` : ''}`;
 
 /**
  * Writes, checks and builds a change. Returns { boards, segs, calls }. `n` numbers the change (its segments are
- * k = 1000 + 10n + i, so their scene ids never collide with the lesson's).
+ * k = 1000 + 10n + i, so their scene ids never collide with the lesson's). One call writes the change; each of its
+ * boards then gets the harness's own fixes and, if the checks still refuse it, its own small repairs (BOARD_SYSTEM:
+ * that board, its errors and the lesson's brief), as boards of a lesson do. A board that cannot be accepted is left
+ * out; a change with no board left fails.
  */
 export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir, n, log = console.log, align, maxRepairs = 2 }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
+  const ask = async (name, stage, system, messages, opts) => {
+    writeFileSync(join(ai, `${name}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
+    const r = await complete(llm, { stage, system, messages, json: true, log, wait: 10 * 60e3, ...opts });
+    writeFileSync(join(ai, `${name}.txt`), r.text);
+    calls.push({ stage, ...r.usage, ms: r.ms });
+    log(`change ${n}: ${stage}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
+    return r.text;
+  };
+  const role = (b) => b.role || (kind === 'slower' ? plan.boards[bi].role : 'concept');
+  const noPauses = (b) => { delete b.pause; for (const k of b.beats || []) if (k) delete k.pause; return b; };
+  // 1. The change: asked again only when its answer has no boards at all.
   const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind, request }) }];
-  const work = structuredClone(plan);
-  let accepted = null;
-  for (let attempt = 0; attempt <= maxRepairs && !accepted; attempt++) {
-    writeFileSync(join(ai, `change-${n}-${attempt + 1}.prompt.txt`), `${CHANGE_SYSTEM}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
-    const r = await complete(llm, { stage: 'change', system: CHANGE_SYSTEM, messages, json: true, maxTokens: 16384, log, wait: 10 * 60e3 });
-    writeFileSync(join(ai, `change-${n}-${attempt + 1}.txt`), r.text);
-    calls.push({ stage: 'change', ...r.usage, ms: r.ms });
-    log(`change ${n}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
-    let report;
+  let boards = [];
+  for (let attempt = 1; attempt <= 2 && !boards.length; attempt++) {
+    const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 16384 });
     try {
-      const out = parseJsonAnswer(r.text);
-      const boards = (Array.isArray(out.boards) ? out.boards : []).slice(0, kind === 'slower' ? 2 : 3);
+      const out = parseJsonAnswer(text);
+      boards = (Array.isArray(out.boards) ? out.boards : []).filter((b) => b && Array.isArray(b.beats)).slice(0, kind === 'slower' ? 2 : 3);
       if (!boards.length) throw new Error('no boards');
-      for (const b of boards) { b.role ||= kind === 'slower' ? plan.boards[bi].role : 'concept'; delete b.pause; for (const k of b.beats || []) delete k.pause; }
-      work.derived = [...(plan.derived || []), ...(Array.isArray(out.derived) ? out.derived : [])];
-      work.boards = [...plan.boards, ...boards];
-      speakSymbols({ boards });
-      normalize({ boards }); // the harness's own fixes (markup, box headings), as on every other board
-      const ctx = lessonContext(work);
-      const base = plan.boards.length;
-      const results = boards.map((_, i) => settleBoard(work, base + i, ctx, null).report); // the harness's own fixes first
-      const errors = [...results.flatMap((x) => x.errors), ...ctx.known.errors];
-      if (!errors.length) accepted = { boards, results, base };
-      else report = formatReport({ errors, warnings: [] });
-    } catch (e) { report = `not valid JSON: ${e.message}`; }
-    if (!accepted) {
-      log(`change ${n}: attempt ${attempt + 1} not accepted`);
-      messages.push({ role: 'assistant', content: r.text }, { role: 'user', content: `Not accepted:\n${report}\nReturn the complete corrected JSON object.` });
+      // Values the change defines go with its first board, so each board is checked (and repaired) on its own.
+      if (Array.isArray(out.derived) && out.derived.length) boards[0].derived = [...out.derived, ...(boards[0].derived || [])];
+    } catch (e) {
+      log(`change ${n}: attempt ${attempt} not usable: ${e.message}`);
+      messages.push({ role: 'assistant', content: text }, { role: 'user', content: `Not usable: ${e.message}\nReturn the complete JSON object.` });
     }
   }
-  if (!accepted) throw new Error('the new board did not pass the checks');
+  if (!boards.length) throw new Error('the change was not written');
+  // 2. Each board in turn, checked where it will play (after the board the student is on, and the change's boards before it).
+  const accepted = [], base = plan.boards.length, after = plan.boards[bi]?.title;
+  let repairs = 0;
+  for (const first of boards) {
+    const at = base + accepted.length;
+    const work = { ...plan, colors: { ...plan.colors }, boards: [...plan.boards, ...accepted.map((x) => x.board), noPauses({ ...first, role: role(first) })] };
+    const ctx = lessonContext({ ...work, boards: work.boards.slice(0, at) });
+    const prepare = (b) => { speakSymbols({ boards: [b] }); normalize({ boards: [b], colors: work.colors }); };
+    prepare(work.boards[at]);
+    let r = settleBoard(work, at, ctx, null).report;
+    for (let attempt = 1; attempt <= maxRepairs && r.errors.length; attempt++) {
+      const prompt = boardRepairPrompt(work, at, formatReport({ errors: r.errors, warnings: [] }), { style: plan.style, options: plan.options, after });
+      const text = await ask(`change-${n}-repair-${++repairs}`, 'change-repair', BOARD_SYSTEM, [{ role: 'user', content: prompt }], { maxTokens: MAX_TOKENS.board, effort: 'none' });
+      try {
+        const fixed = parseJsonAnswer(text);
+        if (Array.isArray(fixed?.beats)) { work.boards[at] = noPauses({ ...fixed, role: work.boards[at].role }); prepare(work.boards[at]); }
+      } catch (e) { log(`change ${n}: a repair was not JSON: ${e.message}`); }
+      r = settleBoard(work, at, ctx, null).report;
+    }
+    if (r.errors.length) { log(`change ${n}: a board was left out: ${r.errors[0].path}: ${r.errors[0].message}`); continue; }
+    accepted.push({ board: work.boards[at], held: r.held });
+  }
+  if (!accepted.length) throw new Error('the new board did not pass the checks');
   const segs = [];
-  for (const [i, b] of accepted.boards.entries()) {
-    const scene = compileBoard(b, accepted.base + i, accepted.results[i].held, `x${n}_${i}_`);
+  for (const [i, { board, held }] of accepted.entries()) {
+    const scene = compileBoard(board, base + i, held, `x${n}_${i}_`);
     segs.push(await buildSegment(lesson, scene, 1000 + 10 * n + i, outDir, { log, align }));
   }
-  return { boards: accepted.boards, derived: work.derived, segs, calls };
+  return { boards: accepted.map((x) => x.board), derived: accepted.flatMap((x) => x.board.derived || []), segs, calls };
 }

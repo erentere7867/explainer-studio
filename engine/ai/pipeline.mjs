@@ -12,7 +12,7 @@ import { normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.
 import { formatReport, lessonContext, validatePlan } from '../plan/validate.mjs';
 import { dollars, totals } from './prices.mjs';
 import { complete, countTokens, filesFor, parseJsonAnswer } from './provider.mjs';
-import { BOARDS_PATCH, REPAIR, RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, plannerPrompt, plannerSystem, practiceProblem, solverPrompt, wrapSolver } from './prompts.mjs';
+import { BOARD_SYSTEM, REPAIR, RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, boardRepairPrompt, plannerPrompt, plannerSystem, practiceProblem, solverPrompt, wrapSolver } from './prompts.mjs';
 import { runPython } from './python.mjs';
 
 /** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
@@ -42,7 +42,7 @@ export function verifyAnswer(q, ans) {
 
 /** Output caps per stage, thinking included (a call that hits one is asked again with twice the room). A cap costs
  * nothing unless used: it only stops a runaway answer. DeepSeek at high effort can think past 8k on a hard question. */
-export const MAX_TOKENS = { extract: 8192, solver: 16384, planner: { quick: 4096, explain: 8192, teach: 16384 } };
+export const MAX_TOKENS = { extract: 8192, solver: 16384, planner: { quick: 4096, explain: 8192, teach: 16384 }, board: 4096 };
 /** Reasoning per stage, for model specs without their own "#effort". Solving thinks hard: a wrong answer is the worst
  * failure, the answer key that would catch one is often missing, and solving is a small part of the cost (about
  * $0.003 a question with DeepSeek). Writing the lesson thinks little: thinking was three quarters of its output, and the
@@ -61,20 +61,6 @@ export function errorBoards(report) {
     boards.add(Number(m[1]));
   }
   return boards.size ? [...boards].sort((a, b) => a - b) : null;
-}
-
-/** Applies a board patch ({ boards: { "<index>": board }, colors? }) to a copy of the plan; null if it does not fit. */
-export function applyBoardPatch(plan, patch, allowed) {
-  if (!patch?.boards || typeof patch.boards !== 'object' || Array.isArray(patch.boards)) return null;
-  const next = structuredClone(plan);
-  for (const [k, board] of Object.entries(patch.boards)) {
-    const i = Number(k);
-    if (!allowed.includes(i) || !board || typeof board !== 'object' || !Array.isArray(board.beats) ||
-      board.beats.some((b) => !b || typeof b !== 'object' || typeof b.say !== 'string')) return null;
-    next.boards[i] = board;
-  }
-  if (patch.colors && typeof patch.colors === 'object') next.colors = { ...next.colors, ...patch.colors };
-  return next;
 }
 
 /**
@@ -322,26 +308,24 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
   };
   let lastText = null;
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
-    // A plan whose errors are all inside a few boards gets those boards back, not a whole new plan.
+    // A plan whose errors are all inside a few boards: each of them is repaired on its own (one small call per board,
+    // as in a streamed lesson), not the whole plan.
     const only = attempt > 0 && plan?.boards && errorBoards(report);
     let text, patched = false;
     if (only) {
-      const patchMsgs = [...pm, { role: 'assistant', content: lastText }, { role: 'user', content: BOARDS_PATCH(only, formatReport(report)) }];
-      text = await call('planner', llm, system, patchMsgs, plannerOpts);
-      let next = null, answer = null;
-      try { answer = parseJsonAnswer(text); next = applyBoardPatch(plan, answer, only); } catch { next = null; }
-      if (Array.isArray(answer?.boards)) {
-        log(`${q.id}: the model returned the whole plan instead of a board patch`);
-      } else if (next) {
-        const r = check(next);
-        summary.patches = [...(summary.patches || []), { boards: only, chars: text.length, planChars: lastText.length }];
-        log(`${q.id}: board patch for ${only.join(', ')} (${text.length} chars vs ${lastText.length} for the plan)`);
-        plan = next; report = r; lastText = JSON.stringify(next); patched = true;
-      } else {
-        pm.push({ role: 'assistant', content: lastText }, { role: 'user', content: REPAIR(formatReport(report)) });
-        text = await call('planner', llm, system, pm, plannerOpts);
-        only && log(`${q.id}: the board patch did not fit; the whole plan was written again`);
+      const next = structuredClone(plan);
+      for (const bi of only) {
+        const errors = report.errors.filter((e) => new RegExp(`^boards\\[${bi}\\](?!\\d)`).test(e.path));
+        const answer = await call('board-repair', llm, BOARD_SYSTEM, [{ role: 'user', content: boardRepairPrompt(next, bi, formatReport({ errors, warnings: [] }), { style, options }) }],
+          { maxTokens: MAX_TOKENS.board, effort: 'none' });
+        try {
+          const board = parseJsonAnswer(answer);
+          if (Array.isArray(board?.beats)) next.boards[bi] = { ...board, role: next.boards[bi].role }; // fixed, not another kind of board
+        } catch (e) { log(`${q.id}: the repair of board ${bi + 1} was not JSON: ${e.message}`); }
       }
+      summary.patches = [...(summary.patches || []), { boards: only }];
+      log(`${q.id}: boards ${only.map((i) => i + 1).join(', ')} repaired on their own`);
+      plan = next; report = check(next); lastText = JSON.stringify(next); patched = true;
     } else {
       if (attempt > 0) pm.push({ role: 'assistant', content: lastText }, { role: 'user', content: REPAIR(formatReport(report)) });
       text = await call('planner', llm, system, pm, plannerOpts);

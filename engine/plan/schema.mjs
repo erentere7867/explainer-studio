@@ -176,17 +176,25 @@ export function fullSchema() {
   return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Explainer Studio lesson plan', ...s, definitions };
 }
 
-/** Plain-text catalogue of blocks, components and cues for the planner prompt. */
-export function catalogue() {
-  const lines = ['BLOCKS (every block may have id, side: "right", at: "phrase")'];
-  for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
-  lines.push('', 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
-  for (const [t, c] of Object.entries(COMPONENTS)) {
+/** Plain-text catalogue of blocks, components and cues for the planner prompt. `components` picks the drawings (a
+ * board written on its own sees only its own); `blocks: false` leaves out the blocks, cues and markup. */
+export function catalogue({ components = Object.keys(COMPONENTS), blocks = true } = {}) {
+  const lines = [];
+  if (blocks) {
+    lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
+    for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
+    lines.push('');
+  }
+  if (components.length) lines.push('COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
+  for (const t of components) {
+    const c = COMPONENTS[t];
     lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
   }
-  lines.push('', 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
-  for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
-  lines.push('', MARKUP);
+  if (blocks) {
+    lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
+    for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
+    lines.push('', MARKUP);
+  }
   return lines.join('\n');
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyBoardPatch, errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
+import { errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
 import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
@@ -57,18 +57,19 @@ await test('pipeline: solve, verify, plan, repair (offline replay)', async () =>
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
-  writeFileSync(join(dir, 'planner-2.txt'), JSON.stringify(good));
+  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[4])); // every error is on board 5: it alone comes back
   const r = await generate({ q, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
   assert.equal(r.summary.solver.problem, null);
-  assert.equal(r.summary.calls.length, 3); // one solve, one plan, one repair
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']); // one solve, one plan, one board's repair
   const first = readFileSync(join(dir, 'out', 'ai', 'planner-1.report.txt'), 'utf8');
   assert.match(first, /74\.61 is not a computed value/);
   assert.match(first, /nearest known value is q_bomb = 74\.16/);
   assert.match(first, /"⁻" outside/);
   assert.doesNotMatch(first, /air presses down hard/); // the harness fixed that one itself: no repair asked for it
   assert.ok(r.summary.fixed.some((f) => /at "air presses down hard" is not said/.test(f)));
-  const repair = readFileSync(join(dir, 'out', 'ai', 'planner-2.prompt.txt'), 'utf8');
-  assert.match(repair, /Your lesson plan was not accepted/);
+  const repair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
+  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/); // the one-board prompt, not the planner's
   assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
   assert.ok(r.report.stats.numbersChecked > 100);
   assert.equal(Object.keys(r.plan.facts).length, 19);
@@ -216,7 +217,9 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.equal(feed.segments.length, boards.length);
   assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
   assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
-  assert.match(readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /Board 5 \(.*\) was not accepted[\s\S]*74\.61 is not a computed value/);
+  const repair = readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
+  assert.ok(repair.length < 3 * 3500, `${repair.length} characters`); // one board and the lesson's brief, not the planner's conversation
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
   assert.equal(checked, tl.dur);
@@ -275,7 +278,7 @@ await test('live: a streamed board brings a derived value; later boards may show
   const r2 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
     llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: () => {} });
   assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
-  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /Board 7 [\s\S]*3\.591 is not a computed value/);
+  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /FIX board 7 [\s\S]*3\.591 is not a computed value/);
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan), []); // the finished lesson has only the values its boards brought
 });
@@ -395,11 +398,14 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
   const board = (n) => ({ role: 'concept', title: 'Another way: paying for each degree', beats: [
     { say: `Each degree costs 4.12 kilojoules. Two degrees cost ${n} kilojoules.`, show: [{ type: 'math', tex: `2 \\times 4.12 = ${n}` }] }] });
   writeFileSync(join(dir, 'change-1.txt'), JSON.stringify({ boards: [board('8.24')] })); // 8.24 is typed, not computed
-  writeFileSync(join(dir, 'change-2.txt'), JSON.stringify({ derived: [{ name: 'q_2K', expr: 'C * 2', unit: 'kJ' }], boards: [board('8.24')] }));
+  writeFileSync(join(dir, 'change-repair-1.txt'), JSON.stringify({ ...board('8.24'), derived: [{ name: 'q_2K', expr: 'C * 2', unit: 'kJ' }] }));
   const r = await makeChange({ plan, bi: 4, kind: 'detour', request: 'Show this another way.', llm: `replay:${dir}`, n: 1, outDir: join(dir, 'out'),
     lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
-  assert.equal(r.calls.length, 2);
-  assert.match(readFileSync(join(dir, 'out', 'ai', 'change-1-2.prompt.txt'), 'utf8'), /8\.24 is not a computed value/);
+  assert.deepEqual(r.calls.map((c) => c.stage), ['change', 'change-repair']);
+  const repair = readFileSync(join(dir, 'out', 'ai', 'change-1-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 14 \(after "Step 1 of 4[^"]*"\)[\s\S]*8\.24 is not a computed value/); // where it plays: after the student's board
+  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
+  assert.deepEqual(r.derived.map((d) => d.name), ['q_2K']);
   assert.equal(r.segs.length, 1);
   assert.equal(r.segs[0].k, 1010);
   assert.match(r.segs[0].html, /id="s1010"/);
@@ -415,16 +421,10 @@ await test('normalize: symbols keep their shown form and get a spoken one; stage
   assert.match(say, /\[\[18 °C\|18 degrees Celsius\]\]/);
   assert.equal(spokenText(say).replace(/\s+/g, ' '), 'It rose by 18 degrees Celsius, so delta T = 2 times 9.');
 });
-await test('board patch: only the boards with errors are replaced', () => {
+await test('board repairs: only plans whose errors are all inside boards are repaired board by board', () => {
   const report = { errors: [{ path: 'boards[2].beats[0].say' }, { path: 'boards[2].beats[1]' }], warnings: [] };
   assert.deepEqual(errorBoards(report), [2]);
   assert.equal(errorBoards({ errors: [{ path: 'boards[1]' }, { path: 'facts' }] }), null);
-  const plan = { boards: [{ title: 'a' }, { title: 'b' }, { title: 'c' }], colors: { x: 'blue' } };
-  const next = applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ say: 'Hi.' }] } }, colors: { y: 'red' } }, [2]);
-  assert.deepEqual(next.boards.map((b) => b.title), ['a', 'b', 'C']);
-  assert.deepEqual(next.colors, { x: 'blue', y: 'red' });
-  assert.equal(applyBoardPatch(plan, { boards: { 0: { title: 'A', beats: [] } } }, [2]), null);
-  assert.equal(applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ show: [] }] } } }, [2]), null);
 });
 await test('ledger: atomic debits, one refund, limits and the question cache key', () => {
   const l = openLedger(':memory:', { startCredits: 6, dailyCap: 10, enforce: true });

@@ -1,6 +1,7 @@
 // Prompts for the two model stages. Everything the model is told about the format comes from the same schema,
 // roles, styles and catalogue the validator enforces, so instructions and checks cannot drift apart.
 import { readFileSync } from 'node:fs';
+import { COMPONENTS } from '../plan/components.mjs';
 import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
 
 // ───────────────────────────────────────── solver ─────────────────────────────────────────
@@ -347,15 +348,100 @@ from the same beat, and every number traces to the facts, the question, or a "de
 THE QUESTION BOARD (already written and playing; do not write it again):
 ${JSON.stringify(qboard)}` : ''}`;
 
-/** Repair for a plan whose errors are all inside a few boards: only those boards come back. */
-export const BOARDS_PATCH = (indexes, report) => `Your lesson plan was not accepted, and every error is inside board${indexes.length > 1 ? 's' : ''} ${indexes.join(', ')}
-(0-based index in "boards"). Fix every error below (and the warnings where you can) and return only the corrected
-board${indexes.length > 1 ? 's' : ''}, not the whole plan, as one JSON object: {"boards": {"<index>": <the complete corrected board>, ...}}.
-If a fix needs a colour added to the colour key, add "colors": {...} with the new entries.
-
-${report}`;
-
 export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
 return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).
 
 ${report}`;
+
+// ───────────────────────────────────────── one board on its own ─────────────────────────────────────────
+
+/** The rules every board is checked against, said once for the writers of single boards (and, word for word, in the
+ * planner's FORMAT): what the voice can read, and where numbers may come from. */
+export const SAY_RULE = '"say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such ' +
+  'as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another). ' +
+  'Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing ' +
+  'and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].';
+export const NUMBER_RULE = 'NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you ' +
+  'write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the ' +
+  'twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
+  'for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that ' +
+  'board\'s "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }]; ' +
+  'the harness computes it, and you write it at the precision you choose. Later boards may show it too.';
+
+/**
+ * The system prompt for one board written on its own: a board the checks refused (a repair), or one the lesson is
+ * missing. The format, markup and number rule only, and no drawing's details (the request brings those of the board's
+ * own drawings), so every call of every lesson shares it as a cached prefix, and a repair costs about 2–3k tokens
+ * instead of the planner's whole conversation.
+ */
+export const BOARD_SYSTEM = `You write one board of a narrated lesson on its own: a full-screen board that builds up while a voice explains.
+The rest of the lesson is written already, and the student may be watching it. The engine draws everything from the
+board's JSON; you never write coordinates or code. The request says what to do: FIX a board the checks refused, or
+WRITE a board the lesson is missing. It gives the lesson's question, verified answer, key sentence, colours and facts.
+
+Reply with the board alone, as one JSON object on one line, nothing else:
+{"role":"...","title":"...","layout":"wide|split","derived":[...],"beats":[{"say":"...","show":[...],"cues":[...]}]}
+("derived" only when the board needs it; "pause": <seconds> on a beat only where the request allows pauses.)
+
+- ${SAY_RULE}
+- Blocks appear when their beat starts (or at "at": a phrase copied exactly from this beat's "say"). "side": "right"
+  puts a block in the right column ("layout": "split"): text left, picture right.
+- Cues fire when their "at" phrase is spoken ("at" copied exactly from the same beat's "say") and point only at ids on
+  this board: "<id>", "<component id>.<part>", "<options id>.B".
+- Ids: letters, digits and _, unique within the board.
+- One colour per quantity, as in the colour key: {blue|...} in text, \\blue{...} in TeX, "color": "blue" in drawings.
+- ${NUMBER_RULE}
+- Keep each math block short (split a long chain into two blocks); a board holds one idea, at most about six blocks.
+- FIX: change only what the errors name; keep every other word, block and cue as it was.
+- WRITE: match the boards around it (their colours, symbols and voice); never repeat what they already said.
+
+${catalogue({ components: [] })}`;
+
+/** The lesson as every one-board request sees it: the same text for each request of a lesson, first, so requests of
+ * the same lesson share it as a cached prefix too. */
+function lessonBrief(plan, { twin = false } = {}) {
+  const src = plan.source || {};
+  // The twin problem's facts matter only to its own board.
+  const facts = twin ? plan.facts : Object.fromEntries(Object.entries(plan.facts || {}).filter(([k]) => !/^twin_?/i.test(k)));
+  const answer = plan.answer || {};
+  return `QUESTION: ${src.text || ''}
+${src.options?.length ? `Options: ${src.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}\n` : ''}VERIFIED ANSWER: ${answer.option ? `option ${answer.option}` : 'open question'}${answer.text ? ` (${answer.text})` : ''}
+KEY SENTENCE (say it word for word where a board repeats it): ${plan.key_sentence || ''}
+COLOURS (keep them): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
+${twin && src.twin ? `TWIN PROBLEM (for "your turn"): ${src.twin}\n` : ''}FACTS (computed by code; the only numbers you may use besides the question's, small integers and one-digit estimates):
+${factTable(facts)}`;
+}
+
+/** The derived values of the boards before board bi (usable by name), and the drawings a board uses. */
+function boardExtras(plan, bi, board) {
+  const derived = (plan.boards || []).slice(0, bi).flatMap((b) => b?.derived || []);
+  const types = [...new Set(JSON.stringify(board || {}).match(/"type":"[a-z_]+"/g) || [])].map((t) => t.slice(8, -1)).filter((t) => COMPONENTS[t]);
+  return `${derived.length ? `DERIVED (from earlier boards; usable by name): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}` +
+    `${types.length ? `${catalogue({ blocks: false, components: types })}\n` : ''}`;
+}
+
+/** A repair of one board: the lesson brief, the board, its errors (with fixes). `after` and `next` are the titles of the
+ * boards it plays between, when known. */
+export function boardRepairPrompt(plan, bi, report, { style, options = {}, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
+  const board = plan.boards[bi], st = effectiveStyle(style || plan.style, options);
+  return `${lessonBrief(plan, { twin: ['your_turn', 'drill'].includes(board.role) })}
+${boardExtras(plan, bi, board)}
+FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}
+${report}
+THE BOARD:
+${JSON.stringify(board)}`;
+}
+
+/** A board the lesson is missing, written on its own: `at` is where it goes in the plan (the boards before it are
+ * plan.boards[0..at-1]). */
+export function boardWritePrompt(plan, at, { role, title, style, options = {}, next = null, note = '' }) {
+  const st = effectiveStyle(style || plan.style, options);
+  const before = plan.boards[at - 1];
+  const pauses = st.pauses[1] ? 'Pauses: only where this role asks for one (5 s, the beat after it reveals the answer).' : 'No pauses.';
+  return `${lessonBrief(plan, { twin: role === 'your_turn' })}
+${boardExtras(plan, at, null)}
+WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next ? `, before "${next}"` : ', the last board'}): role "${role}", title "${title}".
+What it does (${st.name}): ${st.roleText(role)}
+${pauses}${note ? `\n${note}` : ''}
+${before ? `THE BOARD BEFORE IT (for its colours, symbols and voice):\n${JSON.stringify(before)}` : ''}`;
+}
