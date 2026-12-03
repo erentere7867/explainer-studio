@@ -3,7 +3,7 @@
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { sheetView } from './sheet.js';
-import { loadSettings, refresh } from './store.js';
+import { listen, loadSettings } from './store.js';
 
 const app = document.getElementById('app');
 let leave = null;
@@ -52,4 +52,4 @@ addEventListener('resize', fitHomeScreenApp);
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 await loadSettings();
 route();
-refresh();
+listen();
