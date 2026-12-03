@@ -166,4 +166,10 @@ programs), tutor effort routing.
 
 ## 6. Status log
 
-- 3 Dec: findings and plan written; branch `upgrade/main` holds the previous session's UI work as its first commit.
+- 3 Dec: findings and plan written; branch `upgrade/main` holds the previous session's UI work as its first commit
+  (backup patch of that work: /tmp/es-wip-ui-backup.patch). Base contracts added: engine/events.mjs, runPythonAsync.
+- 3 Dec: wave 1 launched. Worktrees /home/ubuntu/es-wt/{ws1-writer,ws2-solver,ws3-platform,ws4-learning}, branches
+  upgrade/<ws>; agent ids: WS1 e23b03f9, WS2 054c98c5, WS3 ca6870a8, WS4 06839c09. Each writes
+  docs/upgrade/reports/<ws>.md on its branch. Merge order planned: WS2 → WS1 → WS3 → WS4 (solver interface first,
+  then the writer that consumes it, then the server, then the learning hooks), npm test after each.
+- Owner directive: the model stays DeepSeek V4.1 Flash on every stage; no Gemma or other models, not even for tests.
