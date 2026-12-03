@@ -5,7 +5,7 @@
 //   concepts  per student and concept: the evidence, attempts, struggles, the last diagnosed mistake, the review gap
 //             and the due date
 //   sources   the lessons that taught each concept (a review question is written from that lesson's own plan)
-//   rounds    review rounds, written ahead of time so a review opens at once
+//   rounds    review questions: written ahead per lesson (ready, then used), and the rounds served from them
 //
 // The model, as a teacher would put it: every signal is a piece of evidence that the student can (1) or cannot (0) use
 // an idea, and each kind of signal has a set weight. An answer marked against a value computed by code counts fully;
@@ -215,8 +215,9 @@ export function openLearner(file) {
       due INTEGER, lapses INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, concept));
     CREATE TABLE IF NOT EXISTS sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL, part TEXT NOT NULL,
       at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
-    CREATE TABLE IF NOT EXISTS rounds (id TEXT PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS rounds_user ON rounds (user, status, at);`);
+    CREATE TABLE IF NOT EXISTS rounds (id TEXT PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, lesson TEXT,
+      body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS rounds_user ON rounds (user, status, lesson, at);`);
   const q = (sql) => db.prepare(sql);
   const st = {
     event: q('INSERT INTO events (user, kind, at, job, part, concepts, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING'),
@@ -227,10 +228,10 @@ export function openLearner(file) {
     sources: q('SELECT job, part, at FROM sources WHERE user = ? AND concept = ? ORDER BY at DESC'),
     had: q('SELECT 1 FROM events WHERE user = ? AND kind = ? AND ref = ?'),
     active: q(`SELECT at FROM events WHERE user = ? AND at >= ? AND kind IN (${ACTIVE.map(() => '?').join(', ')})`),
-    saveRound: q('INSERT OR REPLACE INTO rounds (id, user, at, status, body) VALUES (?, ?, ?, ?, ?)'),
+    saveRound: q('INSERT OR REPLACE INTO rounds (id, user, at, status, lesson, body) VALUES (?, ?, ?, ?, ?, ?)'),
     round: q('SELECT body FROM rounds WHERE user = ? AND id = ?'),
-    ready: q(`SELECT body FROM rounds WHERE user = ? AND status = 'ready' AND at >= ? ORDER BY at DESC LIMIT 1`),
-    recent: q('SELECT body FROM rounds WHERE user = ? ORDER BY at DESC LIMIT ?'),
+    ready: q(`SELECT body FROM rounds WHERE user = ? AND status = 'ready' AND lesson = ? AND at >= ? ORDER BY at DESC LIMIT 1`),
+    recent: q(`SELECT body FROM rounds WHERE user = ? AND status = 'served' ORDER BY at DESC LIMIT ?`),
   };
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const row = (r) => r && { ...r }; // node:sqlite rows have no prototype
@@ -273,12 +274,13 @@ export function openLearner(file) {
       const rank = { shaky: 0, secure: 1, learning: 2 };
       return profileText([...here.map(item), ...rest.sort((a, b) => rank[a.status] - rank[b.status])]);
     },
-    /** Keeps a round (its questions with their answers and mistakes, server side only): ready, or served. */
-    saveRound(user, round, status) { st.saveRound.run(round.id, user, round.at, status, JSON.stringify(round)); },
+    /** Keeps questions with their answers and mistakes (server side only): a lesson's set written ahead ('ready', then
+     * 'used'), or a round served to the student ('served', lesson null). */
+    saveRound(user, round, status, lesson = null) { st.saveRound.run(round.id, user, round.at, status, lesson, JSON.stringify(round)); },
     round(user, id) { const r = st.round.get(user, String(id)); return r ? JSON.parse(r.body) : null; },
-    /** The newest round written ahead and not served yet (made since `since`). */
-    readyRound(user, since) { const r = st.ready.get(user, since); return r ? JSON.parse(r.body) : null; },
-    /** Questions asked in recent rounds, with their lessons: [{ job, part, text }] (a new round does not repeat them). */
+    /** A lesson's newest set written ahead and not used yet (written since `since`). */
+    readyRound(user, lesson, since) { const r = st.ready.get(user, lesson, since); return r ? JSON.parse(r.body) : null; },
+    /** Questions served in recent rounds, with their lessons: [{ job, part, text }] (new questions do not repeat them). */
     asked(user, n = 20) { return st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))); },
     close() { db.close(); },
   };

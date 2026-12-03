@@ -8,19 +8,20 @@
 //   route(req, res, url)                GET /api/review (what is due, with the lessons that taught it, mastery, streak,
 //                                       counts), POST /api/review/round (a short round of verified questions on what is
 //                                       due), POST /api/review/answer (marked like a quiz, a computed mistake named)
-// A review round is written by quiz.mjs from the plans of the lessons that taught the due concepts: one small call per
-// lesson (its due concepts named as the focus), at most three lessons and four questions, the fixed system prompt
-// cached. It is written ahead (after a lesson is finished, after a round, or when the home screen shows something
-// due), so a review opens at once.
+// Review questions are written by quiz.mjs from the plans of the lessons that taught the due concepts: one small call
+// per lesson (its due concepts named as the focus, two questions), the fixed system prompt cached. They are written
+// ahead, per lesson (after a lesson is finished, after a round, or when the home screen shows something due), so a
+// review opens at once; a round takes them from up to three lessons, four questions at most.
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { dollars, totals } from '../../engine/ai/prices.mjs';
+import { dollars } from '../../engine/ai/prices.mjs';
 import { answerText, checkReply, makeRound, publicQuestion, questionValues } from '../../engine/ai/quiz.mjs';
 import { vetEvents } from '../../engine/ai/tutor.mjs';
 import { DAY, boardConcepts, lessonConcepts, mastery, openLearner, statusOf } from '../learner.mjs';
 
-/** A round: up to three lessons and four questions; one written ahead keeps for three days. */
-const ROUND = { lessons: 3, questions: 4, keep: 3 * DAY };
+/** A round: up to three lessons and four questions; a lesson's questions are written two at a time and, written ahead,
+ * keep for three days. */
+const ROUND = { lessons: 3, questions: 4, perLesson: 2, keep: 3 * DAY };
 
 const send = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -75,54 +76,61 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       .find(({ job, part }) => job?.lessons?.[part] && context(job, part));
     return list.map((s) => ({ concept: s.concept, p: mastery(s, t), ...lessonOf(s.concept) })).filter((c) => c.job);
   }
-  async function makeReview({ horizon = 0, practice = false } = {}) {
-    const t = Date.now(), lessons = new Map(); // one call per lesson, for its due concepts (the weakest sets the level)
+  /** The lessons a round asks about (at most three): those of the concepts `pick` finds, each with its concepts there
+   * and the weakest one's mastery. */
+  function lessonsDue(t, horizon, practice = false) {
+    const lessons = new Map();
     for (const c of pick(t, horizon, practice)) {
       const key = `${c.job.id}/${c.part}`;
       if (!lessons.has(key) && lessons.size === ROUND.lessons) continue;
-      const l = lessons.get(key) || { job: c.job, part: c.part, concepts: [], p: 1 };
+      const l = lessons.get(key) || { key, job: c.job, part: c.part, concepts: [], p: 1 };
       l.concepts.push(c.concept);
       l.p = Math.min(l.p, c.p);
       lessons.set(key, l);
     }
-    if (!lessons.size) return null;
-    const each = Math.max(1, Math.floor(ROUND.questions / lessons.size)), before = learner.asked(user);
-    const made = await Promise.allSettled([...lessons.values()].map(async (l) => {
+    return [...lessons.values()];
+  }
+  const writing = new Map(); // lesson -> its question set being written
+  /** A lesson's next review questions: written ahead and kept (one call, its concepts the focus, its weakest concept
+   * setting the level), or being written now. */
+  function questionsFor(l) {
+    const ready = learner.readyRound(user, l.key, Date.now() - ROUND.keep);
+    if (ready) return Promise.resolve(ready);
+    if (writing.has(l.key)) return writing.get(l.key);
+    const made = (async () => {
       const { plan, solved } = context(l.job, l.part);
-      const asked = before.filter((x) => x.job === l.job.id && x.part === l.part).map((x) => x.text).slice(0, 8);
-      return { l, r: await makeRound({ plan, solved, llm, level: l.p < 0.4 ? 1 : l.p < 0.7 ? 2 : 3, n: each, asked, focus: l.concepts, stage: 'review', log }) };
-    }));
-    const questions = [], calls = [];
-    let proposed = 0;
-    for (const m of made) {
-      if (m.status === 'rejected') { log(`review: ${m.reason.message}`); continue; }
-      const { l, r } = m.value;
-      calls.push({ ...r.usage, ms: r.ms });
-      proposed += r.proposed;
-      questions.push(...r.questions.slice(0, each).map((q) => ({ ...q, concepts: l.concepts, job: l.job.id, part: l.part })));
-    }
-    if (!questions.length) throw new Error('no review question passed the check');
-    const round = { id: randomBytes(5).toString('hex'), at: t, concepts: [...new Set(questions.flatMap((q) => q.concepts))], questions, usage: totals(calls) };
-    learner.saveRound(user, round, 'ready');
-    const u = round.usage;
-    log(`review round ${round.id}: ${questions.length} question(s) on ${round.concepts.join(', ')}, ${questions.reduce((a, q) => a + q.mistakes.length, 0)} of ${proposed} computed mistakes kept; ` +
-      `${calls.length} call(s), ${u.input} in (${u.cached} cached), ${u.output} out, ${u.thinking} thinking, ${(u.ms / 1000).toFixed(1)} s, ${dollars(u.cost)}`);
-    return round;
+      const asked = learner.asked(user).filter((x) => x.job === l.job.id && x.part === l.part).map((x) => x.text).slice(0, 8);
+      const r = await makeRound({ plan, solved, llm, level: l.p < 0.4 ? 1 : l.p < 0.7 ? 2 : 3, n: ROUND.perLesson, asked, focus: l.concepts, stage: 'review', log });
+      if (!r.questions.length) throw new Error(`no review question for ${l.key} passed the check`);
+      const set = { id: randomBytes(5).toString('hex'), at: Date.now(), concepts: l.concepts, usage: { ...r.usage, ms: r.ms },
+        questions: r.questions.map((q) => ({ ...q, concepts: l.concepts, job: l.job.id, part: l.part })) };
+      learner.saveRound(user, set, 'ready', l.key);
+      const u = set.usage;
+      log(`review questions for ${l.key} (${l.concepts.join(', ')}): ${set.questions.length} kept, ${r.mistakes} of ${r.proposed} computed mistakes kept; ` +
+        `${u.input ?? '?'} in (${u.cached ?? 0} cached), ${u.output ?? '?'} out, ${u.thinking ?? 0} thinking, ${(u.ms / 1000).toFixed(1)} s, ${dollars(u.cost)}`);
+      return set;
+    })().finally(() => writing.delete(l.key));
+    writing.set(l.key, made);
+    return made;
   }
-  let making = null;
-  /** Writes the next round ahead, unless one is ready or being written. */
+  /** Writes ahead the questions of every lesson due within a day that has none ready (after a lesson is finished,
+   * after a round, and when the home screen shows something due). */
   function prepare() {
-    if (making || learner.readyRound(user, Date.now() - ROUND.keep)) return;
-    making = makeReview({ horizon: DAY }).catch((e) => { log(`review: ${e.message}`); return null; }).finally(() => { making = null; });
+    for (const l of lessonsDue(Date.now(), DAY)) questionsFor(l).catch((e) => log(`review: ${e.message}`));
   }
-  /** The round to serve: the one written ahead if it asks about something due now (or this is practice), else a new one. */
-  async function roundToServe(practice) {
-    if (making) await making;
-    const t = Date.now(), now = new Set(pick(t, 0).map((c) => c.concept));
-    const ready = learner.readyRound(user, t - ROUND.keep);
-    if (ready && (practice || ready.concepts.some((c) => now.has(c)))) return ready;
-    making = makeReview({ practice }).finally(() => { making = null; });
-    return making;
+  /** A round: each due lesson's questions (the ones written ahead, or written now, in parallel), up to four in all. */
+  async function makeReview(practice) {
+    const lessons = lessonsDue(Date.now(), 0, practice);
+    if (!lessons.length) return null;
+    const sets = await Promise.allSettled(lessons.map(questionsFor));
+    const each = Math.max(1, Math.floor(ROUND.questions / lessons.length)), questions = [];
+    sets.forEach((x, i) => {
+      if (x.status === 'rejected') return log(`review: ${x.reason.message}`);
+      learner.saveRound(user, x.value, 'used', lessons[i].key);
+      questions.push(...x.value.questions.slice(0, each));
+    });
+    if (!questions.length) throw new Error('no review question passed the check');
+    return { id: randomBytes(5).toString('hex'), at: Date.now(), concepts: [...new Set(questions.flatMap((q) => q.concepts))], questions };
   }
 
   function overview(tz) {
@@ -134,8 +142,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const counts = { due: due.length, concepts: concepts.length };
     for (const s of ['secure', 'learning', 'shaky', 'new']) counts[s] = concepts.filter((c) => c.status === s).length;
     if (due.length) prepare();
-    return { due, next: later.length ? Math.min(...later) : null, streak: learner.streak(user, { t, tz }), counts, concepts,
-      ready: !!learner.readyRound(user, t - ROUND.keep) };
+    return { due, next: later.length ? Math.min(...later) : null, streak: learner.streak(user, { t, tz }), counts, concepts };
   }
 
   async function route(req, res, url) {
@@ -147,7 +154,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     if (p === '/api/review/round' && req.method === 'POST') {
       const body = await readJson(req);
       let round;
-      try { round = await roundToServe(!!body.practice); } catch (e) {
+      try { round = await makeReview(!!body.practice); } catch (e) {
         log(`review: ${e.message}`);
         return send(res, 502, { error: 'The review could not be made just now. Try again.' });
       }
@@ -179,32 +186,34 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     return send(res, 404, { error: 'not found' });
   }
 
+  // The hooks never fail the route they sit in: what the learner model could not take is logged.
+  const guard = (f, fallback = undefined) => (...a) => { try { return f(...a); } catch (e) { log(`learning: ${e.message}`); return fallback; } };
   return {
-    watched(job, part, lesson) {
+    watched: guard((job, part, lesson) => {
       const r = lesson?.resume, kind = r?.done ? 'finished' : 'seen', ref = `${job.id}/${part}`;
       if (!r || learner.had(user, kind, ref)) return; // posted every few seconds while a lesson plays
       if (signal(job, part, kind, conceptsOf(job, part), { ref }) && kind === 'finished') prepare();
-    },
-    tutorTurn(job, part, ctx, { intent, where, shown = [] }) {
+    }),
+    tutorTurn: guard((job, part, ctx, { intent, where, shown = [] }) => {
       if (!intent) return; // a question in words says little about what the student can do
       const concepts = boardConcepts(ctx.plan, boardOf(where), conceptsOf(job, part, ctx));
       if (intent !== 'check') return void signal(job, part, intent, concepts, { data: { where } });
       const marks = shown.filter((e) => e.type === 'tag').map((e) => e.name);
       const ticks = marks.filter((m) => m === 'tick').length, crosses = marks.filter((m) => m === 'cross').length;
       if (ticks + crosses) signal(job, part, 'check', concepts, { o: ticks / (ticks + crosses), data: { where, ticks, crosses } });
-    },
-    quizAnswer(job, part, ctx, q, result, done) {
+    }),
+    quizAnswer: guard((job, part, ctx, q, result, done) => {
       const ref = `${job.id}/${part}/${q.id}`;
       if (result.mistake && !firstMistake.has(ref)) firstMistake.set(ref, result.mistake.says);
       if (!done) return;
       const mistake = firstMistake.get(ref);
       firstMistake.delete(ref);
       signal(job, part, 'quiz', conceptsOf(job, part, ctx), { o: outcome(result.correct, q.tries), ref, data: { correct: result.correct, tries: q.tries || 0, mistake } });
-    },
-    changed(job, part, ctx, kind, bi) {
+    }),
+    changed: guard((job, part, ctx, kind, bi) => {
       signal(job, part, kind === 'slower' ? 'slower' : 'detour', boardConcepts(ctx.plan, bi, conceptsOf(job, part, ctx)), { data: { board: bi } });
-    },
-    profile: (job, part) => learner.learnerProfile(user, conceptsOf(job, part)),
+    }),
+    profile: guard((job, part) => learner.learnerProfile(user, conceptsOf(job, part)), ''),
     route,
   };
 }

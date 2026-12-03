@@ -117,7 +117,8 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   const dir0 = mkdtempSync(join(tmpdir(), 'learner-'));
   const jobs = new Map([['j1', { id: 'j1', lessons: { q01: { qid: 'q01', explanation: 'teach' } }, questions: [{ id: 'q01', text: 'A titration…' }] }]]);
   const job1 = jobs.get('j1'), ctx = { plan };
-  const learning = createLearning({ data: dir0, user: 'u', jobs, context: () => ctx, llm: `replay:${dir0}`, log: () => {} });
+  const logged = [];
+  const learning = createLearning({ data: dir0, user: 'u', jobs, context: () => ctx, llm: `replay:${dir0}`, log: (m) => logged.push(m) });
   learning.watched(job1, 'q01', { resume: { t: 4 } });
   learning.watched(job1, 'q01', { resume: { t: 9 } }); // the same lesson again: counted once
   learning.tutorTurn(job1, 'q01', ctx, { intent: 'lost', where: 'board 1 "Moles of NaOH from the titration" at 0:12' });
@@ -129,6 +130,8 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   learning.quizAnswer(job1, 'q01', ctx, { ...quizQ, tries: 2 }, { correct: true }, true);
   learning.quizAnswer(job1, 'q01', ctx, { ...quizQ, tries: 2 }, { correct: true }, true); // asked again: counted once
   learning.changed(job1, 'q01', ctx, 'slower', 0);
+  learning.tutorTurn(job1, 'q01', ctx, { intent: 'nonsense' }); // a hook never fails its route: it logs
+  assert.deepEqual(logged, ['learning: unknown signal "nonsense"']);
   const store = openLearner(join(dir0, 'learner.sqlite'));
   const tit = store.state('u', 'Titration'), mf = store.state('u', 'mole fraction');
   assert.ok(tit.lost === 1 && tit.attempts === 1 && tit.correct === 1 && tit.mistake === 'the 25.0 mL is not converted to litres');
@@ -157,6 +160,25 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   store.close();
   rmSync(dir0, { recursive: true, force: true });
   console.log('ok app: lessons, tutor turns, checks, quizzes and changes are signals, each counted once, on the right concept');
+
+  // Two lessons finished two days ago: the home screen's overview writes each one's questions ahead (one call per
+  // lesson), and the round takes them both, without another call.
+  const dir2 = mkdtempSync(join(tmpdir(), 'learner-'));
+  const two = new Map(['j1', 'j2'].map((id) => [id, { id, lessons: { q01: { qid: 'q01' } }, questions: [{ id: 'q01', text: `Question of ${id}` }] }]));
+  const plans = { j1: { topic: 'Unit conversion', boards: [] }, j2: { topic: 'Mole fraction', boards: [] } };
+  const pre = openLearner(join(dir2, 'learner.sqlite'));
+  for (const id of ['j1', 'j2']) pre.record('u', { kind: 'finished', at: Date.now() - 2 * DAY, job: id, part: 'q01', concepts: [plans[id].topic], ref: id });
+  pre.close();
+  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), JSON.stringify({ questions: [sticks, { ...sticks, text: `${sticks.text} Again.` }] }));
+  const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
+  const reply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+  await pair.route({ method: 'GET' }, reply, new URL('http://x/api/review'));
+  assert.deepEqual(reply.body.due.map((c) => c.concept), ['unit conversion', 'mole fraction']);
+  const served = Object.create(reply);
+  await pair.route(Object.assign([Buffer.from('{}')], { method: 'POST' }), served, new URL('http://x/api/review/round'));
+  assert.deepEqual(served.body.questions.map((x) => x.concepts.join()), ['unit conversion', 'unit conversion', 'mole fraction', 'mole fraction']);
+  rmSync(dir2, { recursive: true, force: true });
+  console.log('ok app: each lesson due gets its own review questions written ahead; a round takes them all');
 }
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
@@ -170,13 +192,13 @@ writeFileSync(join(dir, 'job.json'), JSON.stringify({ id: job, lessons: { [qid]:
 writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: [], quizzes: [{ id: 1, level: 1,
   questions: [{ id: 'a', text: 'How many sides does a line segment have?', options: [], unit: '', facts: {},
     explain: 'Count its two ends.', answer: { value: 2 } }] }] }));
-// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and its round is written ahead (its
-// question checked by its program here, as the server would: `sticks`, above).
+// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the lesson's review questions
+// are written ahead (checked by their programs here, as the server would: `sticks`, above).
 const seed = openLearner(join(data, 'learner.sqlite'));
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
-const ahead = { id: 'r1', at: Date.now(), concepts: ['arithmetic'], usage: {},
+const ahead = { id: 'set1', at: Date.now(), concepts: ['arithmetic'], usage: {},
   questions: (await verifyQuestions([sticks])).kept.map((x) => ({ ...x, concepts: ['arithmetic'], job, part: qid })) };
-seed.saveRound('owner', ahead, 'ready');
+seed.saveRound('owner', ahead, 'ready', `${job}/${qid}`);
 seed.close();
 
 const lesson = `/api/jobs/${job}/lessons/${qid}`;
@@ -233,7 +255,7 @@ try {
   assert.deepEqual(due.due[0].lessons.map((l) => `${l.job}/${l.part}`), [`${job}/${qid}`]);
   assert.equal(due.counts.due, 1);
   const round = await (await json('/api/review/round', 'POST', {})).json();
-  assert.equal(round.round, 'r1'); // the one written ahead: no model call
+  assert.ok(!existsSync(join(data, 'review-1.prompt.md'))); // the questions written ahead: no model call
   assert.equal(round.questions.length, 1);
   const rq = round.questions[0];
   assert.ok(rq.concepts.join() === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
