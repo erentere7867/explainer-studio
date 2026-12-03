@@ -389,10 +389,12 @@ await test('quiz: a wrong reply that a computed mistake gives is named, in the u
     'mistake("mL_not_L", c * V, "the 25.0 mL is not converted to litres")', 'mistake("divided", V / c / 1000, "the volume is divided by the concentration")',
     'mistake("right", c * V / 1000, "nothing at all")', 'mistake("made_up", 31.4, "the 31.4 g is used")', `answer(n${opt ? `, option="${opt}"` : ''}, unit="mol")`].join('\n');
   const text = '25.0 mL of 0.100 mol/L NaOH. How many moles of NaOH?';
-  const { kept: [open, mc] } = await verifyQuestions([{ text, options: [], unit: 'mol', python: prog() },
+  const { kept: [open, mc], proposed, refused } = await verifyQuestions([{ text, options: [], unit: 'mol', python: prog() },
     { text, options: ['2.5 mol', '0.0025 mol', '0.25 mol', '0.025 mol'], unit: 'mol', python: prog('B') }]);
   // Kept: computed results that are not the answer and say no number nobody computed (31.4 is not in the question).
   assert.deepEqual(open.mistakes.map((m) => m.name), ['mL_not_L', 'divided']);
+  assert.equal(proposed, 8);
+  assert.deepEqual(refused.slice(0, 2), ['right (gives the right answer)', 'made_up (a number not in the question)']);
   const says = 'the 25.0 mL is not converted to litres';
   for (const reply of ['2.5', '2.5 mol', '2.5e0 mol', '25 × 10^-1 mol']) assert.deepEqual(checkReply(open, reply), { correct: false, why: 'mistake', mistake: { name: 'mL_not_L', says } }, reply);
   for (const reply of ['0.0025', '2.5e-3 mol', '2.5 mmol', '2500 µmol']) assert.equal(checkReply(open, reply).correct, true, reply); // never marked wrong

@@ -74,35 +74,43 @@ const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().t
 /**
  * The mistakes a question keeps: a computed result that is not the answer, said with numbers of the question only; in
  * multiple choice only those whose result is one of the wrong options, each tied to its option. Two mistakes with
- * the same result cannot tell the student which one they made: neither is named.
+ * the same result cannot tell the student which one they made: neither is named. `refused` collects why the others
+ * were not kept (the prompt is tuned on it).
  */
-export function vetMistakes(list, q, { tol = 0.02 } = {}) {
+export function vetMistakes(list, q, { tol = 0.02, refused = [] } = {}) {
   const values = questionValues(q), ok = [];
-  for (const m of Array.isArray(list) ? list : []) {
+  const why = (m) => {
     const says = String(m?.says || '').trim().replace(/^(?:that is what you get )?if\s+/i, '').replace(/[.\s]+$/, '');
-    if (!says || says.length > 160 || numbersIn(says).some((t) => !matchNumber(t, values).ok)) continue;
+    if (!says || says.length > 160) return 'no text, or too long';
+    if (numbersIn(says).some((t) => !matchNumber(t, values).ok)) return 'a number not in the question';
     let option = null;
     if (typeof m.value === 'number') {
-      if (!Number.isFinite(m.value) || (q.answer.value != null && near(m.value, q.answer.value, tol))) continue;
+      if (!Number.isFinite(m.value)) return 'not a number';
+      if (q.answer.value != null && near(m.value, q.answer.value, tol)) return 'gives the right answer';
       if (q.options.length) {
         const k = q.options.findIndex((o) => optionValue(o) != null && near(optionValue(o), m.value, tol));
-        if (k < 0 || L[k] === q.answer.option) continue;
+        if (k < 0) return 'no option gives it';
+        if (L[k] === q.answer.option) return 'gives the right option';
         option = L[k];
       }
     } else {
       const k = q.options.findIndex((o) => sameText(o, m.value)); // a text result: an option written the same way
-      if (k < 0 || L[k] === q.answer.option) continue;
+      if (k < 0 || L[k] === q.answer.option) return 'no wrong option says it';
       option = L[k];
     }
     ok.push({ name: String(m.name || '').slice(0, 40), value: m.value, says, ...(option && { option }) });
-  }
+    return null;
+  };
+  for (const m of Array.isArray(list) ? list : []) { const w = why(m); if (w) refused.push(`${m?.name} (${w})`); }
   const clash = (a, b) => (a.option ? a.option === b.option : typeof b.value === 'number' && near(a.value, b.value, tol));
-  return ok.filter((m) => !ok.some((x) => x !== m && clash(m, x)));
+  return ok.filter((m) => { const twin = ok.some((x) => x !== m && clash(m, x)); if (twin) refused.push(`${m.name} (the same result as another)`); return !twin; });
 }
 
-/** Runs each question's program and keeps the questions whose answers are computed and consistent. */
+/** Runs each question's program and keeps the questions whose answers are computed and consistent (proposed: how many
+ * mistakes their programs computed; refused: the ones not kept, and why). */
 export async function verifyQuestions(raw) {
-  const kept = [], dropped = [];
+  const kept = [], dropped = [], refused = [];
+  let proposed = 0;
   const runs = await Promise.all(raw.map((q) => (q?.text && q?.python ? runPythonAsync(program(q.python), { timeout: 15e3 }) : null)));
   raw.forEach((q, i) => {
     const options = Array.isArray(q?.options) ? q.options.map(String).slice(0, 6) : [];
@@ -120,9 +128,10 @@ export async function verifyQuestions(raw) {
     if (options.length && v.value == null && !out.answer.option) return dropped.push({ q, why: 'no option chosen' });
     const kept1 = { id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit: String(q.unit || out.answer.unit || '').slice(0, 20),
       explain: String(q.explain || '').slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || out.answer.unit || q.unit || '' } };
-    kept.push({ ...kept1, mistakes: vetMistakes(made, kept1) });
+    proposed += Array.isArray(made) ? made.length : 0;
+    kept.push({ ...kept1, mistakes: vetMistakes(made, kept1, { refused }) });
   });
-  return { kept, dropped };
+  return { kept, dropped, proposed, refused };
 }
 
 /** One round: the model writes, the code computes, failures are dropped. `stage` names the call (quiz, review); `focus`
@@ -131,9 +140,10 @@ export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'm
   const r = await complete(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
     json: true, maxTokens: 12000, log, wait: 10 * 60e3 });
   const { questions = [] } = parseJsonAnswer(r.text);
-  const { kept, dropped } = await verifyQuestions(questions.slice(0, 5));
+  const { kept, dropped, proposed, refused } = await verifyQuestions(questions.slice(0, 5));
   if (dropped.length) log(`${stage}: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
-  return { questions: kept, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0) };
+  if (refused.length) log(`${stage}: mistakes not named: ${refused.join('; ')}`);
+  return { questions: kept, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
 }
 
 // Units as students type them: spacing, "litre" and the degree sign do not matter; an SI prefix more or less on the

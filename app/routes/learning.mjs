@@ -93,17 +93,19 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       return { l, r: await makeRound({ plan, solved, llm, level: l.p < 0.4 ? 1 : l.p < 0.7 ? 2 : 3, n: each, asked, focus: l.concepts, stage: 'review', log }) };
     }));
     const questions = [], calls = [];
+    let proposed = 0;
     for (const m of made) {
       if (m.status === 'rejected') { log(`review: ${m.reason.message}`); continue; }
       const { l, r } = m.value;
       calls.push({ ...r.usage, ms: r.ms });
+      proposed += r.proposed;
       questions.push(...r.questions.slice(0, each).map((q) => ({ ...q, concepts: l.concepts, job: l.job.id, part: l.part })));
     }
     if (!questions.length) throw new Error('no review question passed the check');
     const round = { id: randomBytes(5).toString('hex'), at: t, concepts: [...new Set(questions.flatMap((q) => q.concepts))], questions, usage: totals(calls) };
     learner.saveRound(user, round, 'ready');
     const u = round.usage;
-    log(`review round ${round.id}: ${questions.length} question(s) on ${round.concepts.join(', ')}, ${questions.reduce((a, q) => a + q.mistakes.length, 0)} computed mistakes; ` +
+    log(`review round ${round.id}: ${questions.length} question(s) on ${round.concepts.join(', ')}, ${questions.reduce((a, q) => a + q.mistakes.length, 0)} of ${proposed} computed mistakes kept; ` +
       `${calls.length} call(s), ${u.input} in (${u.cached} cached), ${u.output} out, ${u.thinking} thinking, ${(u.ms / 1000).toFixed(1)} s, ${dollars(u.cost)}`);
     return round;
   }
