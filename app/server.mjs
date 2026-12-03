@@ -379,7 +379,7 @@ const send = (res, code, body, type = 'application/json') => {
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2', '.jpg': 'image/jpeg' };
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
-const APP_FILE = /^\/(js\/[\w.-]+\.js|vendor\/[\w.-]+\.(?:js|css))$/;
+const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const FONT = /^\/fonts\/inter-([1-9]00)\.woff2$/;
 function sendFile(res, file, maxAge = 300) {
   if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
@@ -556,7 +556,7 @@ const server = createServer(async (req, res) => {
       return streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
     }
     // What a lesson page loads: the engine's runtime and style, KaTeX, three.js and the fonts (nothing else).
-    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
+    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
     if (asset && !p.includes('..')) {
       const file = join(ROOT, asset[1]);
       if (!existsSync(file) || statSync(file).isDirectory()) return send(res, 404, { error: 'not found' });
