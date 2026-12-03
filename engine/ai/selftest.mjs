@@ -407,8 +407,9 @@ await test('live: a question with the reader\'s fields gets its board at once, f
       { text: '72.16 kJ of heat', spoken: '72.16 kilojoules of heat', means: 'heat at constant pressure', kind: 'given' }, { text: 'volume expansion', spoken: 'volume expansion', means: 'volume change', kind: 'unknown' }] };
   const outDir = join(dir, 'out');
   const r = await liveLesson({ q: { ...q, ...fields }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' },
-    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} });
+    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {}, check: async () => { throw new Error('no browser'); } });
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']); // no question board call
+  assert.equal(liveFeed(outDir).status, 'done'); // the board pictures failed after it played: still done
   assert.equal(r.plan.boards[0].beats[0].say.startsWith('Question one. A reaction occurs'), true);
   assert.equal(r.plan.colors.blue, 'heat capacity of the bomb'); // the question board's colours keep their meaning
   assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
