@@ -701,3 +701,80 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
   .btn.sm, .seg button, .suggest button, .actions button, .chips button, .made button { min-height: var(--touch); }
   .seg.lg button { min-height: 48px; }
 }
+
+/* ── learning: the review card, strengths and ideas to practise, the daily review (js/review.js) ──────────── */
+.review-home { display: grid; gap: var(--s4); margin-top: var(--s5); }
+.review-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--s4); align-items: center; width: 100%; text-align: left;
+  padding: var(--s4) var(--s5) var(--s4) var(--s4); border-radius: var(--r-xl); background: var(--surface); border: 1px solid var(--line);
+  box-shadow: var(--shadow-1); color: var(--ink); cursor: pointer; transition: box-shadow var(--fast), border-color var(--fast); }
+.review-card:hover { box-shadow: var(--shadow-2); border-color: var(--tutor); }
+.review-card:active { transform: scale(.995); }
+.review-card .badge { position: relative; width: 48px; height: 48px; border-radius: var(--r-md); display: grid; place-items: center;
+  background: var(--tutor-soft); color: var(--tutor); }
+.review-card .badge svg { width: 24px; height: 24px; }
+.review-card .badge b { position: absolute; top: -6px; right: -6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-full);
+  display: grid; place-items: center; background: var(--tutor); color: var(--surface); font-size: var(--fs-xs); box-shadow: 0 0 0 2px var(--surface); }
+.review-card .text { display: grid; gap: 2px; min-width: 0; }
+.review-card .text b { font-size: var(--fs-lg); letter-spacing: -.01em; }
+.review-card .sub { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-card > svg { width: 22px; height: 22px; color: var(--faint); }
+.review-card .go { pointer-events: none; }
+.streak { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: var(--r-full); background: var(--warn-soft);
+  color: var(--warn); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.streak svg { width: 15px; height: 15px; }
+.streak b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mastery-strip { display: grid; gap: var(--s3); padding: 0 var(--s1); }
+.mastery-strip .row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--s3); align-items: center; }
+.mastery-strip .label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.chips-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.mastery-chip { display: inline-grid; gap: 6px; min-height: var(--touch); padding: 7px 12px 8px; border-radius: var(--r-md); border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--ink-2); font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer;
+  transition: border-color var(--fast), color var(--fast); }
+.mastery-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
+.mastery-chip:disabled { cursor: default; }
+.mastery-chip .name { line-height: 1.2; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { display: block; height: 4px; min-width: 64px; border-radius: var(--r-full); background: var(--surface-3); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .9s var(--ease); }
+.mastery-chip.secure .meter i, .mastery-move.secure .meter i { background: var(--good); }
+.mastery-chip.shaky .meter i, .mastery-move.shaky .meter i { background: var(--warn); }
+
+.review-page { max-width: 760px; }
+.review-intro { display: grid; gap: var(--s4); padding: var(--s6); }
+.review-intro .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.review-intro h1, .review-head h1 { margin: 0; font-size: var(--fs-2xl); line-height: var(--lh-tight); letter-spacing: -.02em; }
+.review-intro p, .review-head p { margin: 0; }
+.due-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.due-list li { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.due-list .from { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-intro .go, .review-end .go { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; justify-content: flex-end; }
+.review-head { display: grid; gap: var(--s1); margin-bottom: var(--s4); }
+.review-cards { display: grid; gap: var(--s4); }
+.review-cards .quiz-card { gap: var(--s3); padding: var(--s4) var(--s5); box-shadow: var(--shadow-1); }
+.review-cards .quiz-n { color: var(--accent); }
+.quiz-opts .opt.wrong { border-color: var(--bad); background: var(--bad-soft); }
+/* the slip a wrong answer comes from, computed by the question's own program */
+.quiz-why { display: flex; gap: var(--s2); align-items: flex-start; margin-top: var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-md);
+  border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--ink); font-size: var(--fs-sm); line-height: 1.45; }
+.quiz-why svg { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--warn); }
+.mastery-move { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line);
+  font-size: var(--fs-sm); animation: fade var(--slow) var(--ease); }
+.mastery-move .name { font-weight: 600; }
+.mastery-move .meter { width: 120px; height: 6px; }
+.mastery-move .trend { font-weight: 600; }
+.mastery-move .trend.up { color: var(--good); }
+.mastery-move .trend.down { color: var(--bad); }
+.review-end { display: grid; gap: var(--s3); justify-items: center; text-align: center; padding: var(--s6); }
+.review-end .score { position: relative; font: 600 30px/1.1 Caveat, 'Segoe Print', cursive; color: var(--tutor); padding: 2px 6px; white-space: nowrap; }
+.review-end.all .score { padding: 10px 20px; }
+.review-end .score .scribble { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.review-end .score .scribble path { stroke-width: 2.6; }
+.review-end p { margin: 0; }
+@media (max-width: 640px) {
+  .review-card { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s2) var(--s3); padding: var(--s4); }
+  .review-card .badge, .review-card > :last-child { grid-row: span 2; }
+  .review-card .streak { grid-column: 2; grid-row: 2; justify-self: start; height: 24px; }
+  .mastery-strip .row { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+  .review-intro, .review-end { padding: var(--s5); }
+  .due-list li { flex-wrap: wrap; }
+  .due-list .from { flex-basis: 100%; }
+}

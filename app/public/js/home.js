@@ -1,6 +1,7 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
 import { ago, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
 import { go } from './main.js';
+import { reviewHome } from './review.js';
 import { openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
 import { LABEL, friendly, getSetting, job as jobOf, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
@@ -37,6 +38,7 @@ export function homeView(root) {
   const empty = h('div', { class: 'empty' });
   const findRow = h('div', { class: 'field', hidden: true }, find);
   const uploadsHead = h('span', { class: 'muted small' });
+  const review = reviewHome(); // the daily review and the strengths strip (review.js), kept across redraws
   const drawUploads = () => {
     const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`.toLowerCase().includes(filter));
     findRow.hidden = store.jobs.length <= 8;
@@ -56,6 +58,7 @@ export function homeView(root) {
       installHint(),
       h('button', { class: 'start', type: 'button', onclick: openNewQuestion },
         h('span', { class: 'plus' }, icon('plus')), h('span', {}, h('b', {}, 'New question'), h('span', { class: 'sub' }, 'Photo, scan, PDF or text')), icon('chevron')),
+      review,
       rail ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Continue')), rail) : null,
       h('section', { class: 'section' },
         h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), uploadsHead),
