@@ -24,6 +24,10 @@
 //   live     a lesson that plays while it is written (engine/ai/live.mjs): the question board first, then the
 //            lesson streamed board by board into out/<lesson>/<part>/live.html; --check takes the board pictures
 //            at the end. One question (--only q01); settings as for generate.
+//   solve    solve one question (--only q01) and verify its answer, no lesson: the same caches as live, so the lesson
+//            that follows starts with the answer (the app solves a question ahead when a student opens it).
+// Progress goes to whoever runs these as typed events on stdout (events.mjs), between the log lines meant for people.
+// EXPLAINER_OUT_PREFIX: put in front of the output folder's name (the app's instances on other data folders use one).
 // A part is either a hand-written qNN.mjs or a lesson plan qNN.json (engine/plan/), compiled to the same scenes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -33,9 +37,10 @@ import { boardStarts, buildPart, srt, wavHeader } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
-import { VOICES, synthAll } from './tts.mjs';
+import { VOICES, synthAll, ttsUsage } from './tts.mjs';
 import { SETTINGS, partId, resolveSettings } from './settings.mjs';
 import { dollars } from './ai/prices.mjs';
+import { emit, parseEvent, setEventSink } from './events.mjs';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -66,8 +71,8 @@ if (cmd === 'voices') {
 }
 
 const lessonArg = argv[1];
-if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate', 'live', 'eval'].includes(cmd) || !lessonArg) {
-  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
+if (!['build', 'check', 'render', 'preview', 'join', 'validate', 'generate', 'live', 'eval', 'solve'].includes(cmd) || !lessonArg) {
+  console.error('usage: node engine/cli.mjs <build|check|render|preview|join|validate|generate|live|solve|eval> lessons/<name> [--only q01,q02] [--jobs 3] [--voice Kore] [--style "..."]\n' +
     '       node engine/cli.mjs voices [--sample "text"] [--only Kore,Puck]');
   process.exit(2);
 }
@@ -82,7 +87,7 @@ let settings;
 try { settings = resolveSettings(lesson, { ...Object.fromEntries(Object.entries(shortcuts).filter(([, v]) => v !== undefined)), ...sets }); }
 catch (e) { console.error(e.message); process.exit(2); }
 Object.assign(lesson, { voice: settings.voice, pace: settings.pace, pauseScale: settings.pauseScale, subtitles: settings.subtitles });
-const name = basename(lessonDir) + settings.suffix;
+const name = (process.env.EXPLAINER_OUT_PREFIX || '').replace(/[^\w-]/g, '') + basename(lessonDir) + settings.suffix;
 const only = flag('only')?.split(',');
 const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'questions.json'].includes(f)).sort()
   .map((f) => f.replace(/\.(mjs|json)$/, '')))];
@@ -107,35 +112,96 @@ async function checkPart(b, server, dir, timeline, id) {
   return [...await snapshotPart(b, server, dir), ...boardStarts(timeline).map((x) => `${id} ${x}`)];
 }
 
-if (cmd === 'live') {
-  const { liveLesson } = await import('./ai/live.mjs');
+/** The question set (lesson.mjs `questions`, or --questions) and the original upload it was read from, if there is one:
+ * the solver reads the question from that too, and the solution caches are keyed by it. */
+async function questionSet() {
   const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
-  const { values } = settings, explanation = values.explanation;
   const { MIME } = await import('./ai/extract.mjs');
   const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
   const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  return { set, files };
+}
+/** Where solutions are kept: per upload (lesson.mjs `solved`) and shared by every upload (`sharedSolved`). */
+const solvedDirs = () => ({ cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'),
+  sharedDir: lesson.sharedSolved ? resolve(ROOT, lesson.sharedSolved) : null });
+
+// Events (events.mjs) for whoever runs a command, such as the web app. The engine's libraries send what they see as it
+// happens (live.mjs: boards and costs); the commands add the coarse ones (a stage starting, done or failed, matching
+// the exit status) and, after the fact, any type a library did not send itself, so none is counted twice.
+const sentByLibraries = new Set();
+let ours = false;
+const forward = setEventSink((line) => { if (!ours) sentByLibraries.add(parseEvent(line)?.type); forward(line); });
+const say = (type, data) => { ours = true; try { emit(type, data); } finally { ours = false; } };
+const sayUnlessSent = (type, data) => { if (!sentByLibraries.has(type)) say(type, data); };
+/** The model calls of a summary as cost events, and the narration as one more (stage "tts"). */
+function sayCosts(calls, tts = null, ttsModel = null) {
+  if (sentByLibraries.has('cost')) return;
+  for (const c of calls) say('cost', { stage: c.stage, model: c.model, input: c.input ?? 0, cached: c.cached ?? 0, output: c.output ?? 0,
+    thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms ?? null });
+  if (tts?.clips) say('cost', { stage: 'tts', model: ttsModel, input: 0, cached: 0, output: 0, thinking: 0, usd: tts.cost ?? null, ms: null });
+}
+/** The verified answer; agreement: from the cache, checked against the answer key, or one solve. */
+const saySolved = (q, verified, solver) => sayUnlessSent('solved', { option: verified?.option ?? null, value: verified?.value ?? null,
+  unit: verified?.unit ?? null, agreement: solver?.cached ? 'cached' : q.key ? 'key' : 'single' });
+
+if (cmd === 'live') {
+  const { liveFeed, liveLesson } = await import('./ai/live.mjs');
+  const { set, files } = await questionSet();
+  const { values } = settings, explanation = values.explanation;
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const id = partId(q.id, explanation), outDir = outOf(id);
   const check = argv.includes('--check') ? async (dir, timeline) => {
+    say('stage', { stage: 'checking', label: 'Checking the boards' });
     const server = await serve(), b = await browser();
     try { const problems = await checkPart(b, server, dir, timeline, id); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
     finally { await b.close(); server.close(); }
   } : null;
+  // The question board and the solution start together; the boards that follow come as board events from live.mjs.
+  say('stage', { stage: 'solving', label: 'Solving it with code' });
   try {
     const r = await liveLesson({ q, constants: set.constants, files, style: explanation, options: settings.options, lesson: { ...lesson, short: lesson.short || lesson.title },
-      label: `Question ${Number(q.id.replace(/\D/g, ''))}`, llm: values.planner, solverLlm: values.solver, boardLlm: values.boardModel,
-      cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), sharedDir: lesson.sharedSolved ? resolve(ROOT, lesson.sharedSolved) : null, outDir, check });
+      label: `Question ${Number(q.id.replace(/\D/g, ''))}`, llm: values.planner, solverLlm: values.solver, boardLlm: values.boardModel, ...solvedDirs(), outDir, check });
     writeFileSync(join(lessonDir, `${id}.json`), JSON.stringify(r.plan, null, 1) + '\n');
     const t = r.summary.totals;
     console.log(`${q.id}: live lesson done: ${r.plan.boards.length} boards, ${r.summary.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens; ` +
       `first board playable at ${r.summary.timeline['first board playable']} s, done at ${r.summary.timeline.done} s; ` +
       `cost ${dollars(r.summary.cost.total)} (models ${dollars(r.summary.cost.model)}, narration ${dollars(r.summary.cost.tts)})`);
     console.log('plan accepted');
+    const feed = liveFeed(outDir);
+    sayCosts(r.summary.calls, r.summary.tts, settings.voice.model);
+    saySolved(q, { ...r.summary.solver?.answer, option: r.plan.answer?.option ?? r.summary.solver?.answer?.option }, r.summary.solver);
+    sayUnlessSent('done', { boards: feed.built, seconds: +feed.segments.reduce((a, x) => a + x.dur, 0).toFixed(1), usd: r.summary.cost.total });
   } catch (e) {
+    sayUnlessSent('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: liveFeed(outDir)?.built ?? 0 });
     if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
     console.error(`${id}: error: ${e.message}`);
     process.exit(1);
+  }
+  process.exit(0);
+}
+
+if (cmd === 'solve') {
+  const { generate } = await import('./ai/pipeline.mjs');
+  const { set, files } = await questionSet();
+  const q = set.questions.find((x) => !only || only.includes(x.id));
+  if (!q) { console.error('no such question'); process.exit(2); }
+  say('stage', { stage: 'solving', label: 'Solving it with code' });
+  const t0 = Date.now();
+  try {
+    // The same model, files and caches as `live`: the solution is kept under the key the lesson will look for.
+    const r = await generate({ q, constants: set.constants, llm: settings.values.planner, solverLlm: settings.values.solver, files, solveOnly: true,
+      ...solvedDirs(), outDir: outOf(q.id) });
+    const t = r.summary.totals;
+    console.log(`${q.id}: solved${r.summary.solver?.cached ? ' (from the cache)' : ''} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.calls.length} calls, ` +
+      `${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens, ${dollars(t.cost)}`);
+    sayCosts(r.calls);
+    saySolved(q, r.verified, r.summary.solver);
+    sayUnlessSent('done', { boards: 0, seconds: +((Date.now() - t0) / 1000).toFixed(1), usd: t.cost ?? null });
+  } catch (e) {
+    sayUnlessSent('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: 0 });
+    console.error(`${q.id}: ${e.needResponse ? `waiting for a model answer: ${e.needResponse}` : `error: ${e.message}`}`);
+    process.exit(e.needResponse ? 3 : 1);
   }
   process.exit(0);
 }
@@ -217,12 +283,9 @@ if (cmd === 'eval') {
 
 if (cmd === 'generate') {
   const { generate } = await import('./ai/pipeline.mjs');
-  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
-  const { values } = settings, explanation = values.explanation;
   // The original upload (a photo, scan or PDF), when the questions were read from one: the solver checks against it.
-  const { MIME } = await import('./ai/extract.mjs');
-  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
-  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  const { set, files } = await questionSet();
+  const { values } = settings, explanation = values.explanation;
   const todo = set.questions.filter((q) => !only || only.includes(q.id));
   // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
   // --solve-only: solve and check each answer against the key, no lesson (an accuracy run over a question set).
@@ -252,11 +315,20 @@ if (cmd === 'generate') {
       `${dollars(sum('cost') / solved)}; ${rows.filter((r) => r[4] > 1).length} needed more than one call`);
     process.exit(0);
   }
+  let failed = 0;
   for (const q of todo) {
     const id = partId(q.id, explanation), outDir = outOf(id);
+    say('stage', { stage: 'solving', label: 'Solving it with code' });
     try {
-      const r = await generate({ q, constants: set.constants, llm: values.planner, solverLlm: values.solver, style: explanation,
-        options: settings.options, files, cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), sharedDir: lesson.sharedSolved ? resolve(ROOT, lesson.sharedSolved) : null, maxRepairs: Number(flag('repairs', 2)), outDir, dry: argv.includes('--dry') });
+      const given = { q, constants: set.constants, llm: values.planner, solverLlm: values.solver, files, ...solvedDirs(), outDir };
+      if (!argv.includes('--dry')) {
+        // Solved first, into the cache the lesson is then written from: so the events say when writing starts.
+        const s = await generate({ ...given, solveOnly: true });
+        sayCosts(s.calls);
+        saySolved(q, s.verified, s.summary.solver);
+        say('stage', { stage: 'writing', label: 'Writing the lesson' });
+      }
+      const r = await generate({ ...given, style: explanation, options: settings.options, maxRepairs: Number(flag('repairs', 2)), dry: argv.includes('--dry') });
       if (r.dry) { console.log(`${q.id}: dry run, prompt tokens:`, r.tokens, `(planner system prompt in ${relative(ROOT, outDir)}/ai/)`); continue; }
       const t = r.summary.totals;
       console.log(`${q.id}: ${r.report.ok ? 'plan accepted' : 'plan REJECTED'} after ${r.summary.calls.length} calls, ` +
@@ -270,12 +342,17 @@ if (cmd === 'generate') {
           !['--only', '--llm', '--solver-llm', '--repairs'].includes(l[i - 1]));
         for (const step of steps) execFileSync(process.execPath, [join(ROOT, 'engine', 'cli.mjs'), step, lessonDir, '--only', id, ...pass], { stdio: 'inherit' });
       }
+      sayCosts(r.summary.calls);
+      if (r.report.ok) say('done', { boards: r.plan.boards?.length ?? 0, seconds: null, usd: t.cost ?? null });
+      else { failed++; say('failed', { error: `the lesson did not pass the checks: ${r.report.errors[0]?.message ?? 'rejected'}`, published: 0 }); }
     } catch (e) {
+      failed++;
+      say('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: 0 });
       if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); process.exit(3); }
       console.error(`${id}: ${e.message}`);
     }
   }
-  process.exit(0);
+  process.exit(failed ? 1 : 0);
 } else if (cmd === 'validate') {
   let bad = 0;
   for (const id of ids.filter((i) => existsSync(join(lessonDir, `${i}.json`)))) {
@@ -291,6 +368,13 @@ if (cmd === 'generate') {
   const server = await serve(8123);
   console.log(`Open http://127.0.0.1:${server.address().port}/out/${name}/<part>/index.html (parts: ${all.join(', ')})`);
 } else {
+  // build, check and render: the narration first, then the pictures (check) or the frames (render).
+  try { await buildCheckRender(); } catch (e) { say('failed', { error: e.message, published: 0 }); throw e; }
+}
+
+async function buildCheckRender() {
+  if (!ids.length) throw new Error(`no lesson part ${only ? only.join(', ') : ''} in ${lessonDir}`);
+  say('stage', { stage: 'recording', label: 'Recording the narration' });
   const timelines = {};
   for (const id of ids) {
     // A streamed lesson is already built (board by board, joined at the end): its pictures and video use that page,
@@ -305,6 +389,7 @@ if (cmd === 'generate') {
     timelines[id] = await buildPart(lesson, part, outOf(id));
     console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s`);
   }
+  if (cmd === 'check') say('stage', { stage: 'checking', label: 'Checking the boards' });
   if (cmd !== 'build') {
     const server = await serve();
     const b = await browser();
@@ -320,6 +405,9 @@ if (cmd === 'generate') {
     if (cmd === 'check') console.log(problems.length ? problems.join('\n') : 'check: every board fits');
     if (cmd === 'render' && ids.length === all.length && !boards) await joinParts();
   }
+  sayCosts([], ttsUsage, settings.voice.model);
+  const tls = Object.values(timelines);
+  say('done', { boards: tls.reduce((a, t) => a + t.scenes.length, 0), seconds: +tls.reduce((a, t) => a + t.dur, 0).toFixed(1), usd: ttsUsage.clips ? ttsUsage.cost : 0 });
 }
 
 // One video for the whole lesson: parts share codec settings, so they join without re-encoding; chapters let a
