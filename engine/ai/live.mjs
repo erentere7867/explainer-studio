@@ -1,5 +1,6 @@
 // A lesson that plays while it is being written:
-//   1. the question board is written by a small, fast call (it needs no solution), narrated and published at once;
+//   1. the question board is compiled from the reader's spoken form and quantities (question-board.mjs; no model call),
+//      or written by a small, fast call (it needs no solution), narrated and published at once;
 //   2. meanwhile the question is solved with code and the answer verified (pipeline.mjs);
 //   3. the lesson writer streams the rest as JSON Lines (a header, then one board per line), thinking off, from an
 //      outline the harness built (lessonOutline); each board gets the harness's own fixes (engine/plan/fix.mjs), is
@@ -22,6 +23,7 @@ import { effectiveStyle } from '../plan/schema.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
 import { closeLists, normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
+import { questionBoard } from './question-board.mjs';
 import { BOARD_REPAIR, BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
 import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
@@ -77,8 +79,8 @@ export function prepareBoard(plan, board) {
 }
 
 /** The planner's request for a streamed lesson: the style's fixed system prompt, and the lesson's own text. */
-export function plannerRequest({ q, solved, facts, verified, style, options = {}, qb = null }) {
-  return { system: plannerSystem(style), prompt: plannerPrompt(q, solved, facts, verified, style, options, { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {} } }) };
+export function plannerRequest({ q, solved, facts, verified, style, options = {}, qb = null, corrected = null }) {
+  return { system: plannerSystem(style), prompt: plannerPrompt(q, solved, facts, verified, style, options, { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {}, corrected } }) };
 }
 
 /** A board's repair request: the one-board system prompt (fixed, cached), the lesson's brief, the board and what is
@@ -245,7 +247,11 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     emit('stage', { stage: 'solving', label: 'Solving it with code' });
     const solving = generate({ q, constants, llm, solverLlm, files, cacheDir, sharedDir, solveOnly: true, outDir, log });
     solving.catch(() => {}); // awaited below
-    const qb = files.length ? null : await writeQuestionBoard().catch((e) => { log(`${q.id}: ${e.message}; the lesson writer writes it`); return null; });
+    // The question board: compiled from the reader's spoken form and quantities when it has them (no model call, photos
+    // and PDFs too), else written by a small call for a typed question; else the writer writes it from the solver's copy.
+    let qb = questionBoard(q, { style, options, label });
+    if (qb) { log(`${q.id}: question board compiled from the reader's reading (no model call)`); mark('question board written'); }
+    else if (!files.length) qb = await writeQuestionBoard().catch((e) => { log(`${q.id}: ${e.message}; the lesson writer writes it`); return null; });
     if (qb) place(0, qb, 'question');
     const sol = await solving;
     mark('solved');
@@ -264,7 +270,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     if (twin) source.twin = twin; // its givens are numbers the lesson may show
 
     // 3. The rest of the lesson, streamed board by board.
-    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts: sol.facts, verified, style, options, qb });
+    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts: sol.facts, verified, style, options, qb, corrected: qb && sol.summary.corrected });
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
     emit('stage', { stage: 'writing', label: 'Writing the lesson' });
     const writer = lessonStream({ label, style, options, qb, verified, source, facts: sol.facts, concepts: q.concepts, log, id: q.id });

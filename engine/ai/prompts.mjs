@@ -338,7 +338,7 @@ ${factTable(facts)}
 Before each number you write that is not in FACTS or the question (a difference, a share, a conversion, a rounded
 value, an estimate of two digits or more), put it in that board's "derived" first, as an expression over fact names.
 
-Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}) : ''}${studentSection(options.learner)}`;
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}, stream.corrected) : ''}${studentSection(options.learner)}`;
 }
 
 export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every error below (and the warnings where you can) and return the
@@ -388,9 +388,10 @@ ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o
 
 /**
  * Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the board after the
- * question board when that is already playing (qboard), from the question board otherwise.
+ * question board when that is already playing (qboard), from the question board otherwise. `corrected`: the solver's
+ * correction of a question the playing board shows as it was misread ({ before, after }).
  */
-export const STREAM_FORMAT = (qboard, colors) => `
+export const STREAM_FORMAT = (qboard, colors, corrected = null) => `
 STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
 write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
 text around them). Every line is shown to the student as soon as it is complete.
@@ -401,7 +402,11 @@ ${qboard ? `  Keep the question board's colours with the same meanings (${Object
 Each board is checked on its own as it arrives (the rules above: its own ids, "at" phrases from its own beats, every
 number a fact, a question's number or a "derived" value of this or an earlier board).${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
-${JSON.stringify(qboard)}` : ''}`;
+${JSON.stringify(qboard)}` : ''}${qboard && corrected ? `
+It shows the question as a quick reader copied it from the photo, and the solver, reading the original, corrected it:
+  copied: ${corrected.before?.text}
+  really: ${corrected.after?.text}
+Open the next board with one short sentence that puts the student right ("On the paper it is really ..."), then go on.` : ''}`;
 
 export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
 return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).

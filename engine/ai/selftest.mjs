@@ -346,6 +346,74 @@ await test('live: attached questions use the verified transcription on the openi
   assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
 });
 
+// The reader's fields for a few questions of the eval set (docs/upgrade/PLAN.md section 4), written by hand.
+const exam = JSON.parse(read('../../evals/kim101e-2023-mt1.json'));
+const examQ = (id) => exam.questions.find((x) => x.id === id);
+const READ = {
+  q01: { spoken: 'Natural rubidium has an average mass of 85.4678 atomic mass units and is composed of isotopes rubidium 85, mass 84.9117 atomic mass units, and rubidium 87. The ratio of the percent abundances of the two isotopes in natural rubidium, rubidium 85 to rubidium 87, is 2.591. Calculate the mass of rubidium 87.',
+    topic: 'average atomic mass', concepts: ['average atomic mass', 'isotopic abundance'],
+    quantities: [{ text: '85.4678 amu', spoken: '85.4678 atomic mass units', means: 'average mass', kind: 'given' },
+      { text: 'mass = 84.9117 amu', spoken: 'mass 84.9117', means: 'mass of Rb-85', kind: 'given' },
+      { text: 'is 2.591', spoken: 'is 2.591', means: 'abundance ratio', kind: 'given' },
+      { text: 'mass of Rb-87', spoken: 'mass of rubidium 87', means: 'mass of Rb-87', kind: 'unknown' }] },
+  q07: { spoken: 'The combustion of 40.10 grams of a compound that contains only carbon, hydrogen, oxygen, and chlorine yields 58.57 grams of carbon dioxide and 14.98 grams of water. Another sample of the same compound with a mass of 75.00 grams contains 22.06 grams of chlorine. What is the empirical formula of the compound?',
+    quantities: [{ text: '40.10 g', spoken: '40.10 grams', means: 'mass burned', kind: 'given' }, { text: '58.57 g of CO2', spoken: '58.57 grams of carbon dioxide', means: 'carbon dioxide made', kind: 'given' },
+      { text: '14.98 g of H2O', spoken: '14.98 grams of water', means: 'water made', kind: 'given' }, { text: '75.00 g', spoken: '75.00 grams', means: 'second sample', kind: 'given' },
+      { text: '22.06 g of Cl', spoken: '22.06 grams of chlorine', means: 'chlorine in it', kind: 'given' }, { text: 'empirical formula', spoken: 'empirical formula', means: 'the formula', kind: 'unknown' }] },
+  q20: { spoken: 'Hydrogen gas released from the reaction of 0.135 grams of aluminium with hydrochloric acid solution occupies a volume of 217.5 millilitres over water at 27 degrees Celsius. What is the pressure measured on the manometer in millimetres of mercury? The vapour pressure of water at 27 degrees Celsius is 20 millimetres of mercury.',
+    quantities: [{ text: '0.135 g aluminum', spoken: '0.135 grams of aluminium', means: 'mass of aluminium', kind: 'given' }, { text: '217.5 mL', spoken: '217.5 millilitres', means: 'gas volume', kind: 'given' },
+      { text: '27 °C', spoken: '27 degrees Celsius', means: 'temperature', kind: 'given' }, { text: 'pressure measured on the manometer', spoken: 'pressure measured on the manometer', means: 'manometer pressure', kind: 'unknown' }] },
+};
+await test('question board: compiled from the reader\'s spoken question and quantities, no model call; null without them', async () => {
+  const { questionBoard, boardText } = await import('./question-board.mjs');
+  const { validateBoard } = await import('../plan/validate.mjs');
+  assert.equal(questionBoard(examQ('q01')), null); // read before the reader returned these: the model writes it
+  for (const [id, fields] of Object.entries(READ)) for (const style of ['teach', 'quick']) {
+    const qq = { ...examQ(id), ...fields };
+    const qb = questionBoard(qq, { style });
+    assert.ok(qb, `${id} ${style}`);
+    const { board, colors } = qb;
+    const plan = { version: 1, style, label: 'Q', topic: '-', colors, key_sentence: '-', answer: { text: '-' }, source: { text: qq.text, options: qq.options }, facts: {}, boards: [board] };
+    assert.deepEqual(validateBoard(plan, 0).errors, [], `${id} ${style}`);
+    assert.equal(board.title, `Question ${Number(id.slice(1))}`);
+    assert.match(board.beats[0].say, /^Question (one|seven|twenty)\. /);
+    const reading = board.beats.filter((b) => !b.show?.some((x) => x.type === 'box'));
+    assert.ok(reading.length >= 2 && reading.length <= 4, `${id}: ${reading.length} beats`);
+    assert.deepEqual(Object.keys(colors), ['blue', 'orange', 'green', 'purple', 'grey'].slice(0, Math.min(5, fields.quantities.length)));
+    assert.equal(colors.blue, fields.quantities[0].means);
+    const cues = board.beats.flatMap((b) => b.cues || []);
+    assert.deepEqual(cues.map((c) => c.at), fields.quantities.map((x) => x.spoken)); // each lights up as it is said
+    assert.deepEqual(board.beats[0].show.find((x) => x.type === 'options'), { type: 'options', id: 'o', items: qq.options });
+    assert.equal(board.beats.some((b) => b.show?.some((x) => x.type === 'box')), style === 'teach'); // teach: the one-line summary
+  }
+  const q07 = questionBoard({ ...examQ('q07'), ...READ.q07 }).board.beats[0].show[0].text;
+  assert.match(q07, /\{orange#q2\|58\.57 g of CO₂\}/);
+  assert.match(q07, /\{grey#q5\|22\.06 g of Cl\}/);
+  assert.match(q07, /\{#q6\|empirical formula\}/); // past the fifth colour: highlightable, no colour of its own
+  // What the board's markup would misread in a typed question is shown as typed; TeX the reader kept still renders.
+  assert.equal(boardText('Fill in the __ for {x} at $5 and K^-1, C2O4^2-(aq), CO2(g)'), 'Fill in the _\u200b_ for (x) at ＄5 and K⁻¹, C₂O₄²⁻(aq), CO₂\u200b(g)');
+  const tex = questionBoard({ id: 'q3', text: 'Find $\\Delta H$ for {A} __ when 2.5 g react.', options: ['1 kJ', '2 kJ'], spoken: 'Find delta H for A, blank, when 2.5 grams react.',
+    quantities: [{ text: '2.5 g', spoken: '2.5 grams', means: 'mass', kind: 'given' }, { text: '$\\Delta H$', spoken: 'delta H', means: 'enthalpy change', kind: 'unknown' }] }, { style: 'quick' });
+  assert.match(tex.board.beats[0].show[0].text, /^Find \{blue#q1\|\$\\Delta H\$\} for \(A\) _\u200b_ when \{orange#q2\|2\.5 g\} react\.$/);
+});
+await test('live: a question with the reader\'s fields gets its board at once, for a photo too, with no board call', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-instant-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1)].map((b) => JSON.stringify(b)).join('\n'));
+  const fields = { spoken: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kilojoules per kelvin, resulting in an observed temperature increase of 18 degrees Celsius. The identical reaction is then performed in an expandable container under constant pressure of 1 atmosphere, releasing 72.16 kilojoules of heat to the surroundings. Calculate the volume expansion in the cylinder.',
+    quantities: [{ text: '4.12 kJ K^-1', spoken: '4.12 kilojoules per kelvin', means: 'heat capacity of the bomb', kind: 'given' }, { text: '18 °C', spoken: '18 degrees Celsius', means: 'temperature rise', kind: 'given' },
+      { text: '72.16 kJ of heat', spoken: '72.16 kilojoules of heat', means: 'heat at constant pressure', kind: 'given' }, { text: 'volume expansion', spoken: 'volume expansion', means: 'volume change', kind: 'unknown' }] };
+  const outDir = join(dir, 'out');
+  const r = await liveLesson({ q: { ...q, ...fields }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' },
+    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']); // no question board call
+  assert.equal(r.plan.boards[0].beats[0].say.startsWith('Question one. A reaction occurs'), true);
+  assert.equal(r.plan.colors.blue, 'heat capacity of the bomb'); // the question board's colours keep their meaning
+  assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
+  assert.match(readFileSync(join(outDir, 'ai', 'planner-1.prompt.txt'), 'utf8'), /THE QUESTION BOARD \(already written and playing/);
+});
 await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
   const { tagStream } = await import('./tutor.mjs');
   const reply = 'Look at <circle target="p_heat"/>the heat: it is 74.16 kJ. <bogus x="1"/>Then <note at="1200,300">ΔV = 0.0197 m³</note> and x < 3.<arrow from="a"';
