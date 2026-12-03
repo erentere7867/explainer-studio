@@ -20,6 +20,8 @@ export function numbersIn(text, { spoken = false } = {}) {
   s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
   s = s.replace(/(\d{1,3}) (\d{3})(?![\d.])/g, '$1$2');
   if (spoken) {
+    // A spoken power of ten is notation too ("6.626 times 10 to the minus 34"), as it is in TeX.
+    s = s.replace(/\b(?:10|ten) to the (?:power of )?(?:(?:minus|negative|plus) )?\d+(?:st|nd|rd|th)?(?: power)?/gi, ' ');
     s = s.replace(/(\d+) (?:million) (\d+) thousand (\d+)/gi, (_, a, b, c) => String(a * 1e6 + b * 1e3 + +c));
     s = s.replace(/(\d+) thousand (\d+)/gi, (_, a, b) => String(a * 1000 + +b));
     s = s.replace(/(\d+(?:\.\d+)?) thousand/gi, (_, a) => String(a * 1000));
@@ -71,11 +73,15 @@ export function knownValues(plan) {
   return { values, errors, scope };
 }
 
+/** The place of a written number's last digit: 2 for "4.12", 0 for "273", -1 for "740" (an integer's trailing zeros
+ * are rounding: 737.7 is written 740 at two significant digits, as 0.7377 is written 0.74). */
+const place = (t) => (t.includes('.') ? decimals(t) : -(/0*$/.exec(t)[0].length));
+
 /** Is the written number t one of the known values, at the precision it is written with (any power of ten)? */
 export function matchNumber(t, values) {
   const n = Number(t);
   if (n === 0 || (Number.isInteger(n) && n <= 12) || ROUND_OK(t)) return { ok: true };
-  const tol = 0.5 * 10 ** -decimals(t) * 1.0001;
+  const tol = 0.5 * 10 ** -place(t) * 1.0001;
   let best = null;
   for (const v of values) {
     const a = Math.abs(v.value);
@@ -93,6 +99,31 @@ export function matchNumber(t, values) {
     if (!best || rel < best.rel) best = { rel, v, w };
   }
   return { ok: false, nearest: best };
+}
+
+/** A known value as the shortest decimal it is (float noise dropped: 0.1 * 3 is "0.3"). */
+const plain = (w) => String(+w.toPrecision(12));
+
+/**
+ * The verified spelling of a written number that is not a known value but is one of them written carelessly, or null:
+ * written with more digits than the value has ("0.27847" for a value of exactly 0.2785: the extra digits were made up,
+ * so they go), or rounded wrongly in its last digit ("24.2017" for 24.20178: it becomes "24.2018"). Only numbers with
+ * four or more significant digits, and only when exactly one known value is that close, so no other number can be
+ * meant; the value itself never changes, only how many of its digits are shown.
+ */
+export function snapNumber(t, values) {
+  const n = Number(t), sig = t.replace('.', '').replace(/^0+/, '').length;
+  if (!n || sig < 4 || matchNumber(t, values).ok) return null;
+  const ulp = 10 ** -place(t);
+  const found = new Set();
+  for (const v of values) {
+    const a = Math.abs(v.value);
+    if (!a || !Number.isFinite(a)) continue;
+    const k = Math.round(Math.log10(n / a)), w = a * 10 ** k, shown = plain(w);
+    if (decimals(shown) < decimals(t) && Number(n.toFixed(decimals(shown))) === Number(shown)) found.add(shown); // extra digits
+    else if (Math.abs(n - w) <= 2 * ulp) found.add(Math.abs(n - w) <= ulp * 1.0001 ? w.toFixed(Math.max(0, place(t))) : '?'); // last digit
+  }
+  return found.size === 1 && !found.has('?') ? [...found][0] : null;
 }
 
 /** Texts of a block that are drawn on the board (labels of components included). */
@@ -140,7 +171,7 @@ export function checkBoardNumbers(board, bi, values) {
         checked++;
         const m = matchNumber(t, values);
         if (m.ok) continue;
-        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m) });
+        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m), number: t });
       }
     }
   });

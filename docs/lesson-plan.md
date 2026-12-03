@@ -12,7 +12,7 @@ The quality comes from the template, the rules and the components, which are wri
 and much less from the model.
 
 ```
-question ─► [planner model] ─► plan.json ─► validate ──✗──► errors + fixes ─► [planner model] (repair, ≤ 3 rounds)
+question ─► [planner model] ─► plan.json ─► harness fixes ─► validate ──✗──► one board + its errors ─► [repair] (≤ 2 per board)
                                                │
                                                ✓
                                                ▼
@@ -109,9 +109,29 @@ Every error has a location, what is wrong and how to fix it, written for the mod
   the style's range (estimated at 2.6 words per second, which matched q01 within 3%).
 
 - **Numbers** (engine/plan/numbers.mjs, when the plan carries `facts`): every number on the board or in the narration
-  must be a value the solver's code computed (at the precision written, any power of ten), a number of the question,
-  a small integer, a one-significant-digit estimate, or a `derived` expression over facts (`"expr": "ratio + 1"`).
-  On the gold lesson all 151 numbers trace back; a swapped digit is reported with the nearest real value.
+  must be a value the solver's code computed (at the precision written, any power of ten; an integer's trailing zeros
+  are its rounding, 740 for 737.7), a number of the question, a small integer, a one-significant-digit estimate, or a
+  `derived` expression over facts (`"expr": "ratio + 1"`). A spoken power of ten ("10 to the minus 34") is notation,
+  as in TeX. On the gold lesson all 151 numbers trace back; a swapped digit is reported with the nearest real value.
+
+## What the harness fixes itself (engine/plan/fix.mjs)
+
+Before any repair call, every board (streamed, whole plan or a change) gets the harness's own fixes, none of which
+changes what the board teaches or a number it shows: symbols and formulas in the narration get a spoken form
+(`[[CO2|carbon dioxide]]`, `[[Mn2+|manganese two plus]]`, unknown compounds symbol by symbol), board markup and voice
+directions are dropped from it, maths written in LaTeX's own delimiters or without any goes into `$...$`; then, from
+the board's check: cue phrases are matched to the narration's own words (or fire when the beat starts), cues at ids
+or parts the board lacks are retargeted when unambiguous or dropped, the answer board gets the verified answer's cue,
+cues written on the board go into their beats, a caption a drawing has no field for becomes text, and a number
+written with made-up extra digits or a wrong last digit is written as the computed value (`snapNumber`, only when
+exactly one known value is that close). What is still refused is repaired with one small call for that board alone
+(`BOARD_SYSTEM`: the format, the number rule, the board, its errors and the lesson's facts, about 2.5k tokens).
+
+A streamed lesson is written from an outline the harness builds (`lessonOutline`: the type's roles in order, one step
+board per step of the solver's analysis), with thinking off; a required board that does not arrive, or one that had
+to be dropped, is written by the harness with the same small call in its place. Only a missing or wrong answer fails
+a lesson that played; the rest of the lesson-wide checks are reported as its shape. `node engine/ai/bench-writer.mjs`
+replays recorded lesson streams through all of this, with no model call, and counts what would still need a call.
 
 ## From a question to a lesson (engine/ai/)
 
@@ -137,8 +157,8 @@ question ─► solver model ─► JSON: asked, big idea, steps, trap, twin pro
                               ▼
            planner model ─► lesson plan (prompt: method, style, catalogue, the reference lesson, the facts)
                               │
-           validate ─✗─► the report goes back to the model, which returns the whole plan corrected (≤ 2 rounds)
-                              │      then the harness fixes only harmless problems (cue phrases)
+           harness fixes, validate ─✗─► each refused board is repaired on its own (one small call per board);
+                              │      errors outside boards send the report back for the whole plan (≤ 2 rounds)
                               ▼
            lessons/<lesson>/qNN.json (with source and facts) ─► check ─► render
 ```

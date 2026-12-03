@@ -1,6 +1,7 @@
 // Prompts for the two model stages. Everything the model is told about the format comes from the same schema,
 // roles, styles and catalogue the validator enforces, so instructions and checks cannot drift apart.
 import { readFileSync } from 'node:fs';
+import { COMPONENTS } from '../plan/components.mjs';
 import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
 
 // ───────────────────────────────────────── solver ─────────────────────────────────────────
@@ -146,6 +147,19 @@ const EXAMPLES = {
   quick: new URL('./examples/q01-quick.json', import.meta.url),
 };
 
+/** The rules every board is checked against, in one text for every writer (the planner's FORMAT, the one-board
+ * prompt): what the voice can read, and where numbers may come from. */
+export const SAY_RULE = '"say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such ' +
+  'as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another). ' +
+  'Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing ' +
+  'and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].';
+export const NUMBER_RULE = 'NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you ' +
+  'write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the ' +
+  'twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
+  'for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that ' +
+  'board\'s "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }]; ' +
+  'the harness computes it, and you write it at the precision you choose. Later boards may show it too.';
+
 export const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
 guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
@@ -180,9 +194,9 @@ THE TWELVE PRINCIPLES
 9. Estimate and sense-check: a rule of thumb before the exact number; after it, check sign or direction, size against
    the estimate, an everyday comparison. Name the most likely slip.
 10. Sign and convention rules as a viewpoint, not a rule list ("we keep the books from the reaction's side: out is minus").
-11. Write for the ear: short sentences, one idea each; units always spoken; the key sentence phrased identically each
-    time; no filler ("now let's go ahead and"). Write numbers as digits in "say" ("4.12 kilojoules per kelvin");
-    say units in words; write symbols as [[shown|spoken]] (e.g. [[ΔH|delta H]]); big numbers as "101 thousand 325".
+11. Write for the ear: short sentences, one idea each; units always spoken, in words; the key sentence phrased
+    identically each time; no filler ("now let's go ahead and"); numbers as digits ("4.12 kilojoules per kelvin"),
+    big ones as "101 thousand 325".
 12. Teach recognition and the recipe, then test transfer (spot it next time + your turn).
 
 Mistakes to avoid: background before a question exists for it; jargon defined with jargon; several hidden steps in one
@@ -201,26 +215,15 @@ OUTPUT: one JSON object, the lesson plan:
                 "beats": [ ... ] } ] }
 
 A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues": [cues], "pause": <seconds, optional> }
-- "say" is read aloud word for word by a text-to-speech voice: plain English only. No $, no markup, no symbols such
-  as Δ × ÷ ° ⁻ ² ₂ (write "18 degrees Celsius", "delta V", or [[ΔV|delta V]] to show one thing and say another).
-  Never start with stage directions like "Say warmly:". Say chemical symbols and formulas in words, or show one thing
-  and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].
-- Blocks appear when their beat starts (or at "at": a phrase copied exactly from this beat's "say").
-- "side": "right" puts a block in the right column (the board becomes split: text left, picture right).
-- Cues fire when their "at" phrase is spoken; "at" must be copied exactly from this beat's "say".
+- ${SAY_RULE}
+- Blocks appear when their beat starts; a block or cue with "at" waits until that phrase is spoken ("at": a phrase
+  copied exactly from the same beat's "say"). "side": "right" puts a block in the right column (text left, picture right).
 - Ids: letters, digits and _, unique within a board. Cues can only point at things on their own board.
-- NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you
-  write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the
-  twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself:
-  for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that
-  board's "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }];
-  the harness computes it, and you write it at the precision you choose. Later boards may show it too.
+- ${NUMBER_RULE}
 - "pause": about 5 s for a prediction, a one-step calculation or an estimate; 6–7 s for the recap questions; 8–10 s
   for the twin problem. The beat after a pause reveals the answer.
 - "layout": "split" when a drawing sits beside text (put the drawing on "side": "right"); "wide" otherwise.
-- Long equations overflow the board: keep each math block short; split a long chain into two blocks.
-
-${MARKUP}`;
+- Long equations overflow the board: keep each math block short; split a long chain into two blocks.`;
 
 // What each explanation type is for, and how it spends its words. These carry most of the difference between types.
 const GUIDES = {
@@ -272,14 +275,16 @@ export function plannerSystem(style) {
   const required = requiredText(st);
   const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
   delete example.facts; delete example.source;
+  // The types whose guide gives every role its line need no list of roles besides (teach's guide is prose).
+  const listed = roles.every((r) => new RegExp(`^- ${r}[ :(]`, 'm').test(GUIDES[style](st)));
   return `You write lesson plans for narrated teaching videos: full-screen boards that build up while a voice explains.
 The engine draws everything from your plan; you never write coordinates or code.
 ${PRINCIPLES}
 
 ${GUIDES[style](st)}
-
+${listed ? '' : `
 Boards, in this order (roles):
-  ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}
+  ${roles.map((r) => `${r}: ${st.roleText(r)}`).join('\n  ')}`}
 Required: ${required}.${st.max ? ` At most: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 ${FORMAT}
 
@@ -290,7 +295,7 @@ EXAMPLE of this explanation type (${st.name}), for another question. A real stud
 this lesson "wow, that was great". Match this example's depth and length for this type, its way of introducing symbols,
 building equations from numbers, and explaining with pictures. Your lesson is for a different question: its own
 picture, numbers and wording.
-${JSON.stringify(example, null, 1)}`;
+${JSON.stringify(example)}`;
 }
 
 /** The practice ("your turn") problem the solver wrote and solved, when this lesson has a board for it; else null. */
@@ -312,28 +317,79 @@ export function boardNumber(v) {
 export const factTable = (facts) => Object.entries(facts || {})
   .map(([k, f]) => `  ${k} = ${boardNumber(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
 
-export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
+/** Default titles of the boards that are not steps (the reference lessons'); the writer may write its own. */
+const TITLES = { question: null, picture: 'Picture it: …', idea: 'The big idea', answer: 'Answer and sense check', spot: 'Spot it next time',
+  your_turn: 'Your turn', recap: 'Recap: say it back' };
+
+/**
+ * The lesson's boards, decided by the harness before a word is written: the type's roles in their order and counts,
+ * and one step board per step of the solver's analysis ("Step k of N · <the question it answers>"; consecutive steps
+ * share a board when the type allows fewer, and choosing the option is the answer board's). Structure comes from
+ * here, not from the writer's thinking: a required board that does not arrive is written by the harness (live.mjs).
+ * Returns [{ role, title, answers?, optional? }] in order; optional entries (concept, formula) may be left out.
+ */
+export function lessonOutline(style, options = {}, solved = {}, { label = 'Question 1' } = {}) {
+  const st = effectiveStyle(style, options);
+  const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0] || st.ranks[a][1] - st.ranks[b][1]);
+  const asked = (solved.steps || []).filter((x) => !/\b(options?|choices?)\b/i.test(x)); // picking the option is the answer board's
+  const n = Math.max(1, Math.min(asked.length, st.max?.step ?? asked.length));
+  const groups = Array.from({ length: n }, (_, k) => asked.slice(Math.floor((k * asked.length) / n), Math.floor(((k + 1) * asked.length) / n)));
+  return roles.flatMap((role) => {
+    if (role === 'step') return groups.map((g, k) => ({ role, title: `Step ${k + 1} of ${n} · …`, answers: g.join(' Then: ') || solved.asked || '' }));
+    if (!st.required[role]) return [{ role, optional: true }];
+    return [{ role, title: role === 'question' ? label : TITLES[role] }];
+  });
+}
+
+/** The outline as the writer reads it. */
+function outlineText(outline, st, { qboard = false } = {}) {
+  const line = (e) => {
+    if (e.optional) return e.role === 'concept' ? '  (concept boards, 0–2, here only for fundamentals the steps need)'
+      : `  (a ${e.role} board, here only if ${e.role === 'formula' ? 'the question rests on a textbook equation' : 'it helps'})`;
+    const extra = e.role === 'step' ? `   answers: ${e.answers}` : e.role === 'question' && qboard ? '   (already playing: do not write it)' : '';
+    return `  ${e.role.padEnd(9)} "${e.title}"${extra}`;
+  };
+  return `LESSON OUTLINE (decided for you: write exactly these boards, in this order, each as the guide for its role says;
+a step's title keeps "Step k of N · " and ends with the question that step answers, in at most 8 words):
+${outline.map(line).join('\n')}`;
+}
+
+/** The student's profile (a short text from the learner model), last in the prompt: it changes per student, and the
+ * prompt before it stays a shared, cached prefix. */
+export const studentSection = (learner) => (learner ? `\n\nSTUDENT (adapt the explanations to this student; never the structure or the numbers):\n${String(learner).trim()}` : '');
+
+/**
+ * The planner's request for one lesson (the user prompt; plannerSystem is the cached system prompt): the question,
+ * the verified answer, the solver's analysis, the outline and the facts, then `stream` (the streamed output's format:
+ * { qboard, colors } or {} for no question board yet), then the student's profile (options.learner), always last.
+ */
+export function plannerPrompt(q, solved, facts, verified, style, options = {}, { stream = null } = {}) {
   const st = effectiveStyle(style, options);
   const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
     options.pauses === false && 'pauses'].filter(Boolean);
+  const label = `Question ${Number(q.id.replace(/\D/g, ''))}`;
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
-${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out. Required boards for this lesson: ${requiredText(st)}.\n` : ''}
-QUESTION ${q.id} (label it "Question ${Number(q.id.replace(/\D/g, ''))}")
+${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
+QUESTION ${q.id} (label it "${label}")
 ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
 
-VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? '' : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
+VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ` The answer board picks it with an "answer" cue on its options block.` : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
 
-THE SOLVER'S ANALYSIS (use it, improve the teaching):
+THE SOLVER'S ANALYSIS (use it, improve the teaching; its steps are the outline's):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
-  steps: ${solved.steps.map((s, i) => `${i + 1}. ${s}`).join('  ')}
   trap: ${solved.trap}${practiceProblem(solved, style, options) ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
+
+${outlineText(lessonOutline(style, options, solved, { label }), st, { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
 ${factTable(facts)}
 
-Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Return only the JSON lesson plan.`;
+Before each number you write that is not in FACTS or the question (a difference, a share, a conversion, a rounded
+value, an estimate of two digits or more), put it in that board's "derived" first, as an expression over fact names.
+
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}, stream.corrected) : ''}${studentSection(options.learner)}`;
 }
 
 export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every error below (and the warnings where you can) and return the
@@ -372,7 +428,7 @@ ${MARKUP}
 Return one JSON object: { "colors": { "<colour>": "<what it stands for>" }, "board": { "role": "question", "title": "Question N", "beats": [ { "say": "...", "show": [...], "cues": [...] } ] } }
 
 Example (another question):
-${JSON.stringify({ colors: example.colors, board: example.boards[0] }, null, 1)}`;
+${JSON.stringify({ colors: example.colors, board: example.boards[0] })}`;
 }
 
 export function questionBoardPrompt(q) {
@@ -383,9 +439,10 @@ ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o
 
 /**
  * Appended to the planner's prompt (after the question) for a streamed lesson: JSON Lines, from the board after the
- * question board when that is already playing (qboard), from the question board otherwise.
+ * question board when that is already playing (qboard), from the question board otherwise. `corrected`: the solver's
+ * correction of a question the playing board shows as it was misread ({ before, after }).
  */
-export const STREAM_FORMAT = (qboard, colors) => `
+export const STREAM_FORMAT = (qboard, colors, corrected = null) => `
 STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
 write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
 text around them). Every line is shown to the student as soon as it is complete.
@@ -393,20 +450,96 @@ Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colo
 ${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
 ` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
   {"role":"...","title":"...","layout":"...","derived":[...],"beats":[...]}   ("derived" only when the board needs it)
-Each board is checked on its own as it arrives: cues point only at ids on the same board, "at" phrases are copied
-from the same beat, and every number traces to the facts, the question, or a "derived" value of this or an earlier board.${qboard ? `
+Each board is checked on its own as it arrives (the rules above: its own ids, "at" phrases from its own beats, every
+number a fact, a question's number or a "derived" value of this or an earlier board).${qboard ? `
 THE QUESTION BOARD (already written and playing; do not write it again):
-${JSON.stringify(qboard)}` : ''}`;
-
-/** Repair for a plan whose errors are all inside a few boards: only those boards come back. */
-export const BOARDS_PATCH = (indexes, report) => `Your lesson plan was not accepted, and every error is inside board${indexes.length > 1 ? 's' : ''} ${indexes.join(', ')}
-(0-based index in "boards"). Fix every error below (and the warnings where you can) and return only the corrected
-board${indexes.length > 1 ? 's' : ''}, not the whole plan, as one JSON object: {"boards": {"<index>": <the complete corrected board>, ...}}.
-If a fix needs a colour added to the colour key, add "colors": {...} with the new entries.
-
-${report}`;
+${JSON.stringify(qboard)}` : ''}${qboard && corrected ? `
+It shows the question as a quick reader copied it from the photo, and the solver, reading the original, corrected it:
+  copied: ${corrected.before?.text}
+  really: ${corrected.after?.text}
+Open the next board with one short sentence that puts the student right ("On the paper it is really ..."), then go on.` : ''}`;
 
 export const BOARD_REPAIR = (n, title, report) => `Board ${n} ("${title}") was not accepted. Fix every error below (and the warnings where you can) and
 return that board alone, corrected, as one JSON object on one line (the same board format, nothing else).
 
 ${report}`;
+
+// ───────────────────────────────────────── one board on its own ─────────────────────────────────────────
+
+/**
+ * The system prompt for one board written on its own: a board the checks refused (a repair), or one the lesson is
+ * missing. The format, markup and number rule only, and no drawing's details (the request brings those of the board's
+ * own drawings), so every call of every lesson shares it as a cached prefix, and a repair costs about 2–3k tokens
+ * instead of the planner's whole conversation.
+ */
+export const BOARD_SYSTEM = `You write one board of a narrated lesson on its own: a full-screen board that builds up while a voice explains.
+The rest of the lesson is written already, and the student may be watching it. The engine draws everything from the
+board's JSON; you never write coordinates or code. The request says what to do: FIX a board the checks refused, or
+WRITE a board the lesson is missing. It gives the lesson's question, verified answer, key sentence, colours and facts.
+
+Reply with the board alone, as one JSON object on one line, nothing else:
+{"role":"...","title":"...","layout":"wide|split","derived":[...],"beats":[{"say":"...","show":[...],"cues":[...]}]}
+("derived" only when the board needs it; "pause": <seconds> on a beat only where the request allows pauses.)
+
+- ${SAY_RULE}
+- Blocks appear when their beat starts (or at "at": a phrase copied exactly from this beat's "say"). "side": "right"
+  puts a block in the right column ("layout": "split"): text left, picture right.
+- Cues fire when their "at" phrase is spoken ("at" copied exactly from the same beat's "say") and point only at ids on
+  this board: "<id>", "<component id>.<part>", "<options id>.B".
+- Ids: letters, digits and _, unique within the board.
+- One colour per quantity, as in the colour key: {blue|...} in text, \\blue{...} in TeX, "color": "blue" in drawings.
+- ${NUMBER_RULE}
+- Keep each math block short (split a long chain into two blocks); a board holds one idea, at most about six blocks.
+- FIX: change only what the errors name; keep every other word, block and cue as it was.
+- WRITE: match the boards around it (their colours, symbols and voice); never repeat what they already said.
+
+${catalogue({ components: [] })}`;
+
+/** The lesson as every one-board request sees it: the same text for each request of a lesson, first, so requests of
+ * the same lesson share it as a cached prefix too. */
+function lessonBrief(plan, { twin = false } = {}) {
+  const src = plan.source || {};
+  // The twin problem's facts matter only to its own board.
+  const facts = twin ? plan.facts : Object.fromEntries(Object.entries(plan.facts || {}).filter(([k]) => !/^twin_?/i.test(k)));
+  const answer = plan.answer || {};
+  return `QUESTION: ${src.text || ''}
+${src.options?.length ? `Options: ${src.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}\n` : ''}VERIFIED ANSWER: ${answer.option ? `option ${answer.option}` : 'open question'}${answer.text ? ` (${answer.text})` : ''}
+KEY SENTENCE (say it word for word where a board repeats it): ${plan.key_sentence || ''}
+COLOURS (keep them): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
+${twin && src.twin ? `TWIN PROBLEM (for "your turn"): ${src.twin}\n` : ''}FACTS (computed by code; the only numbers you may use besides the question's, small integers and one-digit estimates):
+${factTable(facts)}`;
+}
+
+/** The derived values of the boards before board bi (usable by name), and the drawings a board uses. */
+function boardExtras(plan, bi, board) {
+  const derived = (plan.boards || []).slice(0, bi).flatMap((b) => b?.derived || []);
+  const types = [...new Set(JSON.stringify(board || {}).match(/"type":"[a-z_]+"/g) || [])].map((t) => t.slice(8, -1)).filter((t) => COMPONENTS[t]);
+  return `${derived.length ? `DERIVED (from earlier boards; usable by name): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}` +
+    `${types.length ? `${catalogue({ blocks: false, components: types })}\n` : ''}`;
+}
+
+/** A repair of one board: the lesson brief, the board, its errors (with fixes). `after` and `next` are the titles of the
+ * boards it plays between, when known. */
+export function boardRepairPrompt(plan, bi, report, { style, options = {}, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
+  const board = plan.boards[bi], st = effectiveStyle(style || plan.style, options);
+  return `${lessonBrief(plan, { twin: ['your_turn', 'drill'].includes(board.role) })}
+${boardExtras(plan, bi, board)}
+FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}
+${report}
+THE BOARD:
+${JSON.stringify(board)}`;
+}
+
+/** A board the lesson is missing, written on its own: `at` is where it goes in the plan (the boards before it are
+ * plan.boards[0..at-1]). */
+export function boardWritePrompt(plan, at, { role, title, style, options = {}, next = null, note = '' }) {
+  const st = effectiveStyle(style || plan.style, options);
+  const before = plan.boards[at - 1];
+  const pauses = st.pauses[1] ? 'Pauses: only where this role asks for one; the beat after a pause reveals the answer.' : 'No pauses.';
+  return `${lessonBrief(plan, { twin: role === 'your_turn' })}
+${boardExtras(plan, at, null)}
+WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next ? `, before "${next}"` : ', the last board'}): role "${role}", title "${title}".
+What it does (${st.name}): ${st.roleText(role)}
+${pauses}${note ? `\n${note}` : ''}
+${before ? `THE BOARD BEFORE IT (for its colours, symbols and voice):\n${JSON.stringify(before)}` : ''}`;
+}

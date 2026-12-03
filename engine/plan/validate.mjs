@@ -259,7 +259,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       for (const e of addDerived(board.derived, { ...ctx.known.scope }, values, (i, d) => `${bpath}.derived[${i}] (${d.name})`)) err(e.path, e.message, e.fix);
     }
     const nums = checkBoardNumbers(board, bi, values);
-    for (const e of nums.errors.slice(0, 12)) err(e.path, e.message, e.fix);
+    errors.push(...nums.errors.slice(0, 12)); // with the number, for the harness's own fixes
     if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`);
     res.numbersChecked = nums.checked;
   }

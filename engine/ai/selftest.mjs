@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyBoardPatch, autofix, errorBoards, generate, normalize, objectAt, optionValue, renameFields, speakSymbols, verifyAnswer } from './pipeline.mjs';
+import { errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
+import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPython, screenPython } from './python.mjs';
@@ -60,17 +61,19 @@ await test('pipeline: solve, verify, plan, repair (offline replay)', async () =>
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
-  writeFileSync(join(dir, 'planner-2.txt'), JSON.stringify(good));
+  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[4])); // every error is on board 5: it alone comes back
   const r = await generate({ q, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
   assert.equal(r.summary.solver.problem, null);
-  assert.equal(r.summary.calls.length, 3); // one solve, one plan, one repair
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']); // one solve, one plan, one board's repair
   const first = readFileSync(join(dir, 'out', 'ai', 'planner-1.report.txt'), 'utf8');
   assert.match(first, /74\.61 is not a computed value/);
   assert.match(first, /nearest known value is q_bomb = 74\.16/);
   assert.match(first, /"⁻" outside/);
-  assert.match(first, /"air presses down hard" is not in this beat's narration/);
-  const repair = readFileSync(join(dir, 'out', 'ai', 'planner-2.prompt.txt'), 'utf8');
-  assert.match(repair, /Your lesson plan was not accepted/);
+  assert.doesNotMatch(first, /air presses down hard/); // the harness fixed that one itself: no repair asked for it
+  assert.ok(r.summary.fixed.some((f) => /at "air presses down hard" is not said/.test(f)));
+  const repair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
+  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/); // the one-board prompt, not the planner's
   assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
   assert.ok(r.report.stats.numbersChecked > 100);
   assert.equal(Object.keys(r.plan.facts).length, 20);
@@ -147,14 +150,17 @@ await test('model names: provider, model, reasoning effort', () => {
   assert.equal(parseModel('gemini:gemini-4-hydrogen').effort, undefined);
   assert.equal(parseModel('openai:m@https://x.example/v1').url, 'https://x.example/v1');
 });
-await test('autofix: repairs cue phrases, removes unspoken ones', () => {
-  const p = structuredClone(good);
-  p.boards[1].beats[1].cues[3].at = 'AIR PRESSES,';
-  p.boards[1].beats[1].cues[4].at = 'never said';
-  const fixes = autofix(p);
-  assert.equal(fixes.length, 2);
-  assert.equal(p.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
-  assert.equal(p.boards[1].beats[1].cues[4].at, undefined);
+await test('live: a writer that pretty-prints one JSON object, or writes the question board again, still streams', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const { boards, ...header } = good;
+  const base = { label: 'Question 1', style: 'teach', options: {}, verified: { option: 'E' }, source: { text: q.text, options: q.options }, facts: {} };
+  const pretty = lessonStream(base);
+  const events = JSON.stringify(good, null, 2).split('\n').flatMap((l) => pretty.push(l));
+  assert.deepEqual(events.filter((e) => e.board !== undefined).map((e) => e.board), boards.map((_, i) => i));
+  assert.equal(pretty.plan.key_sentence, good.key_sentence);
+  const lines = lessonStream({ ...base, qb: { board: structuredClone(boards[0]), colors: good.colors } });
+  const got = [header, ...boards].map((x) => JSON.stringify(x)).flatMap((l) => lines.push(l));
+  assert.equal(got.filter((e) => e.board !== undefined).length, boards.length - 1); // the playing question board is not repeated
 });
 await test('provider: an SSE separator can straddle a CRLF chunk boundary', async () => {
   const payloads = [];
@@ -210,9 +216,17 @@ await test('live: the question board plays first, boards stream in, a bad board 
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
   let checked;
+  events.length = 0;
   const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {},
     check: (_dir, timeline) => { checked = timeline.dur; return []; } });
   const stages = r.summary.calls.map((c) => c.stage);
+  // The typed events, as the server reads them: stages in order, the answer, one cost per call, every board, the end.
+  assert.deepEqual(events.filter((e) => e.type === 'stage').map((e) => e.stage), ['solving', 'writing', 'recording', 'checking']);
+  assert.deepEqual(events.find((e) => e.type === 'solved'), { ...events.find((e) => e.type === 'solved'), option: 'E', agreement: 'key' });
+  assert.deepEqual(events.filter((e) => e.type === 'cost' && e.stage !== 'tts').map((e) => e.stage).sort(), [...stages].sort());
+  assert.deepEqual(events.filter((e) => e.type === 'board').map((e) => e.k), boards.map((_, i) => i));
+  assert.ok(events.filter((e) => e.type === 'board').every((e) => e.published >= e.k + 1 && e.title && e.dur > 0));
+  assert.deepEqual(events.at(-1), { ...events.at(-1), type: 'done', boards: boards.length });
   assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board', 'board-repair', 'planner']);
   assert.equal(r.plan.boards.length, boards.length);
   const feed = liveFeed(out);
@@ -220,7 +234,9 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.equal(feed.segments.length, boards.length);
   assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
   assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
-  assert.match(readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /Board 5 \(.*\) was not accepted[\s\S]*74\.61 is not a computed value/);
+  const repair = readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
+  assert.ok(repair.length < 3 * 3500, `${repair.length} characters`); // one board and the lesson's brief, not the planner's conversation
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
   assert.equal(checked, tl.dur);
@@ -279,23 +295,44 @@ await test('live: a streamed board brings a derived value; later boards may show
   const r2 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
     llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: () => {} });
   assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
-  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /Board 7 [\s\S]*3\.591 is not a computed value/);
+  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /FIX board 7 [\s\S]*3\.591 is not a computed value/);
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan), []); // the finished lesson has only the values its boards brought
 });
-await test('live: missing answer fails the lesson but preserves its playable boards', async () => {
-  const { liveLesson, liveFeed } = await import('./live.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'live-missing-answer-'));
+await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
+  const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');
+  assert.deepEqual(missingRoles(['question', 'idea', 'step'], 'quick', {}, 'spot'), ['answer']);
+  assert.deepEqual(missingRoles(['question', 'idea', 'step', 'answer'], 'quick'), ['spot']);
+  assert.deepEqual(missingRoles(['question', 'concept'], 'teach', {}, 'concept'), []); // a concept may come before the picture
   const { boards, ...header } = good;
-  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: boards[0] }));
-  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => b.role !== 'answer')].map((b) => JSON.stringify(b)).join('\n'));
-  const outDir = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-  await assert.rejects(liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }), /"answer" board/);
-  const feed = liveFeed(outDir);
+  const run = async (written) => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-complete-'));
+    writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: boards[0] }));
+    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+    // The writer leaves out the answer (between the steps and "spot") and the recap (the last board).
+    writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => !['answer', 'recap'].includes(b.role))].map((b) => JSON.stringify(b)).join('\n'));
+    written.forEach((b, i) => writeFileSync(join(dir, `board-write-${i + 1}.txt`), JSON.stringify(b)));
+    const outDir = join(dir, 'out');
+    const result = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }).catch((e) => e);
+    return { result, outDir, dir };
+  };
+  // The answer board without its cue, as a cheap writer might write it: the harness adds the cue on the options.
+  const answer = structuredClone(boards.find((b) => b.role === 'answer'));
+  delete answer.beats[0].cues;
+  const ok = await run([answer, boards.at(-1)]);
+  assert.ok(!(ok.result instanceof Error), ok.result.message);
+  assert.deepEqual(ok.result.plan.boards.map((b) => b.role), boards.map((b) => b.role)); // each where it belongs
+  assert.deepEqual(ok.result.summary.written.map((w) => w.role), ['answer', 'recap']);
+  assert.deepEqual(ok.result.summary.lesson.errors, []);
+  assert.match(readFileSync(join(ok.outDir, 'ai', 'board-write-1.prompt.txt'), 'utf8'), /WRITE the missing board \(after "Step 4 of 4 · Cubic metres to litres", before "How to spot[^"]*"\): role "answer"[\s\S]*pick option E/);
+  assert.equal(liveFeed(ok.outDir).status, 'done');
+  // When the answer board cannot be written, the lesson fails, and what played keeps playing.
+  const bad = await run([]);
+  assert.match(bad.result.message, /"answer" board/);
+  const feed = liveFeed(bad.outDir);
   assert.equal(feed.status, 'failed');
-  assert.ok(feed.segments.length > 0);
+  assert.ok(feed.segments.length > 5);
 });
 
 await test('live: attached questions use the verified transcription on the opening board', async () => {
@@ -314,6 +351,75 @@ await test('live: attached questions use the verified transcription on the openi
   assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
 });
 
+// The reader's fields for a few questions of the eval set (docs/upgrade/PLAN.md section 4), written by hand.
+const exam = JSON.parse(read('../../evals/kim101e-2023-mt1.json'));
+const examQ = (id) => exam.questions.find((x) => x.id === id);
+const READ = {
+  q01: { spoken: 'Natural rubidium has an average mass of 85.4678 atomic mass units and is composed of isotopes rubidium 85, mass 84.9117 atomic mass units, and rubidium 87. The ratio of the percent abundances of the two isotopes in natural rubidium, rubidium 85 to rubidium 87, is 2.591. Calculate the mass of rubidium 87.',
+    topic: 'average atomic mass', concepts: ['average atomic mass', 'isotopic abundance'],
+    quantities: [{ text: '85.4678 amu', spoken: '85.4678 atomic mass units', means: 'average mass', kind: 'given' },
+      { text: 'mass = 84.9117 amu', spoken: 'mass 84.9117', means: 'mass of Rb-85', kind: 'given' },
+      { text: 'is 2.591', spoken: 'is 2.591', means: 'abundance ratio', kind: 'given' },
+      { text: 'mass of Rb-87', spoken: 'mass of rubidium 87', means: 'mass of Rb-87', kind: 'unknown' }] },
+  q07: { spoken: 'The combustion of 40.10 grams of a compound that contains only carbon, hydrogen, oxygen, and chlorine yields 58.57 grams of carbon dioxide and 14.98 grams of water. Another sample of the same compound with a mass of 75.00 grams contains 22.06 grams of chlorine. What is the empirical formula of the compound?',
+    quantities: [{ text: '40.10 g', spoken: '40.10 grams', means: 'mass burned', kind: 'given' }, { text: '58.57 g of CO2', spoken: '58.57 grams of carbon dioxide', means: 'carbon dioxide made', kind: 'given' },
+      { text: '14.98 g of H2O', spoken: '14.98 grams of water', means: 'water made', kind: 'given' }, { text: '75.00 g', spoken: '75.00 grams', means: 'second sample', kind: 'given' },
+      { text: '22.06 g of Cl', spoken: '22.06 grams of chlorine', means: 'chlorine in it', kind: 'given' }, { text: 'empirical formula', spoken: 'empirical formula', means: 'the formula', kind: 'unknown' }] },
+  q20: { spoken: 'Hydrogen gas released from the reaction of 0.135 grams of aluminium with hydrochloric acid solution occupies a volume of 217.5 millilitres over water at 27 degrees Celsius. What is the pressure measured on the manometer in millimetres of mercury? The vapour pressure of water at 27 degrees Celsius is 20 millimetres of mercury.',
+    quantities: [{ text: '0.135 g aluminum', spoken: '0.135 grams of aluminium', means: 'mass of aluminium', kind: 'given' }, { text: '217.5 mL', spoken: '217.5 millilitres', means: 'gas volume', kind: 'given' },
+      { text: '27 °C', spoken: '27 degrees Celsius', means: 'temperature', kind: 'given' }, { text: 'pressure measured on the manometer', spoken: 'pressure measured on the manometer', means: 'manometer pressure', kind: 'unknown' }] },
+};
+await test('question board: compiled from the reader\'s spoken question and quantities, no model call; null without them', async () => {
+  const { questionBoard, boardText } = await import('./question-board.mjs');
+  const { validateBoard } = await import('../plan/validate.mjs');
+  assert.equal(questionBoard(examQ('q01')), null); // read before the reader returned these: the model writes it
+  for (const [id, fields] of Object.entries(READ)) for (const style of ['teach', 'quick']) {
+    const qq = { ...examQ(id), ...fields };
+    const qb = questionBoard(qq, { style });
+    assert.ok(qb, `${id} ${style}`);
+    const { board, colors } = qb;
+    const plan = { version: 1, style, label: 'Q', topic: '-', colors, key_sentence: '-', answer: { text: '-' }, source: { text: qq.text, options: qq.options }, facts: {}, boards: [board] };
+    assert.deepEqual(validateBoard(plan, 0).errors, [], `${id} ${style}`);
+    assert.equal(board.title, `Question ${Number(id.slice(1))}`);
+    assert.match(board.beats[0].say, /^Question (one|seven|twenty)\. /);
+    const reading = board.beats.filter((b) => !b.show?.some((x) => x.type === 'box'));
+    assert.ok(reading.length >= 2 && reading.length <= 4, `${id}: ${reading.length} beats`);
+    assert.deepEqual(Object.keys(colors), ['blue', 'orange', 'green', 'purple', 'grey'].slice(0, Math.min(5, fields.quantities.length)));
+    assert.equal(colors.blue, fields.quantities[0].means);
+    const cues = board.beats.flatMap((b) => b.cues || []);
+    assert.deepEqual(cues.map((c) => c.at), fields.quantities.map((x) => x.spoken)); // each lights up as it is said
+    assert.deepEqual(board.beats[0].show.find((x) => x.type === 'options'), { type: 'options', id: 'o', items: qq.options });
+    assert.equal(board.beats.some((b) => b.show?.some((x) => x.type === 'box')), style === 'teach'); // teach: the one-line summary
+  }
+  const q07 = questionBoard({ ...examQ('q07'), ...READ.q07 }).board.beats[0].show[0].text;
+  assert.match(q07, /\{orange#q2\|58\.57 g of CO₂\}/);
+  assert.match(q07, /\{grey#q5\|22\.06 g of Cl\}/);
+  assert.match(q07, /\{#q6\|empirical formula\}/); // past the fifth colour: highlightable, no colour of its own
+  // What the board's markup would misread in a typed question is shown as typed; TeX the reader kept still renders.
+  assert.equal(boardText('Fill in the __ for {x} at $5 and K^-1, C2O4^2-(aq), CO2(g)'), 'Fill in the _\u200b_ for (x) at ＄5 and K⁻¹, C₂O₄²⁻(aq), CO₂\u200b(g)');
+  const tex = questionBoard({ id: 'q3', text: 'Find $\\Delta H$ for {A} __ when 2.5 g react.', options: ['1 kJ', '2 kJ'], spoken: 'Find delta H for A, blank, when 2.5 grams react.',
+    quantities: [{ text: '2.5 g', spoken: '2.5 grams', means: 'mass', kind: 'given' }, { text: '$\\Delta H$', spoken: 'delta H', means: 'enthalpy change', kind: 'unknown' }] }, { style: 'quick' });
+  assert.match(tex.board.beats[0].show[0].text, /^Find \{blue#q1\|\$\\Delta H\$\} for \(A\) _\u200b_ when \{orange#q2\|2\.5 g\} react\.$/);
+});
+await test('live: a question with the reader\'s fields gets its board at once, for a photo too, with no board call', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-instant-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1)].map((b) => JSON.stringify(b)).join('\n'));
+  const fields = { spoken: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kilojoules per kelvin, resulting in an observed temperature increase of 18 degrees Celsius. The identical reaction is then performed in an expandable container under constant pressure of 1 atmosphere, releasing 72.16 kilojoules of heat to the surroundings. Calculate the volume expansion in the cylinder.',
+    quantities: [{ text: '4.12 kJ K^-1', spoken: '4.12 kilojoules per kelvin', means: 'heat capacity of the bomb', kind: 'given' }, { text: '18 °C', spoken: '18 degrees Celsius', means: 'temperature rise', kind: 'given' },
+      { text: '72.16 kJ of heat', spoken: '72.16 kilojoules of heat', means: 'heat at constant pressure', kind: 'given' }, { text: 'volume expansion', spoken: 'volume expansion', means: 'volume change', kind: 'unknown' }] };
+  const outDir = join(dir, 'out');
+  const r = await liveLesson({ q: { ...q, ...fields }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' },
+    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {}, check: async () => { throw new Error('no browser'); } });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']); // no question board call
+  assert.equal(liveFeed(outDir).status, 'done'); // the board pictures failed after it played: still done
+  assert.equal(r.plan.boards[0].beats[0].say.startsWith('Question one. A reaction occurs'), true);
+  assert.equal(r.plan.colors.blue, 'heat capacity of the bomb'); // the question board's colours keep their meaning
+  assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
+  assert.match(readFileSync(join(outDir, 'ai', 'planner-1.prompt.txt'), 'utf8'), /THE QUESTION BOARD \(already written and playing/);
+});
 await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
   const { tagStream } = await import('./tutor.mjs');
   const reply = 'Look at <circle target="p_heat"/>the heat: it is 74.16 kJ. <bogus x="1"/>Then <note at="1200,300">ΔV = 0.0197 m³</note> and x < 3.<arrow from="a"';
@@ -399,11 +505,14 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
   const board = (n) => ({ role: 'concept', title: 'Another way: paying for each degree', beats: [
     { say: `Each degree costs 4.12 kilojoules. Two degrees cost ${n} kilojoules.`, show: [{ type: 'math', tex: `2 \\times 4.12 = ${n}` }] }] });
   writeFileSync(join(dir, 'change-1.txt'), JSON.stringify({ boards: [board('8.24')] })); // 8.24 is typed, not computed
-  writeFileSync(join(dir, 'change-2.txt'), JSON.stringify({ derived: [{ name: 'q_2K', expr: 'C * 2', unit: 'kJ' }], boards: [board('8.24')] }));
+  writeFileSync(join(dir, 'change-repair-1.txt'), JSON.stringify({ ...board('8.24'), derived: [{ name: 'q_2K', expr: 'C * 2', unit: 'kJ' }] }));
   const r = await makeChange({ plan, bi: 4, kind: 'detour', request: 'Show this another way.', llm: `replay:${dir}`, n: 1, outDir: join(dir, 'out'),
     lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
-  assert.equal(r.calls.length, 2);
-  assert.match(readFileSync(join(dir, 'out', 'ai', 'change-1-2.prompt.txt'), 'utf8'), /8\.24 is not a computed value/);
+  assert.deepEqual(r.calls.map((c) => c.stage), ['change', 'change-repair']);
+  const repair = readFileSync(join(dir, 'out', 'ai', 'change-1-repair-1.prompt.txt'), 'utf8');
+  assert.match(repair, /FIX board 14 \(after "Step 1 of 4[^"]*"\)[\s\S]*8\.24 is not a computed value/); // where it plays: after the student's board
+  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
+  assert.deepEqual(r.derived.map((d) => d.name), ['q_2K']);
   assert.equal(r.segs.length, 1);
   assert.equal(r.segs[0].k, 1010);
   assert.match(r.segs[0].html, /id="s1010"/);
@@ -419,16 +528,10 @@ await test('normalize: symbols keep their shown form and get a spoken one; stage
   assert.match(say, /\[\[18 °C\|18 degrees Celsius\]\]/);
   assert.equal(spokenText(say).replace(/\s+/g, ' '), 'It rose by 18 degrees Celsius, so delta T = 2 times 9.');
 });
-await test('board patch: only the boards with errors are replaced', () => {
+await test('board repairs: only plans whose errors are all inside boards are repaired board by board', () => {
   const report = { errors: [{ path: 'boards[2].beats[0].say' }, { path: 'boards[2].beats[1]' }], warnings: [] };
   assert.deepEqual(errorBoards(report), [2]);
   assert.equal(errorBoards({ errors: [{ path: 'boards[1]' }, { path: 'facts' }] }), null);
-  const plan = { boards: [{ title: 'a' }, { title: 'b' }, { title: 'c' }], colors: { x: 'blue' } };
-  const next = applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ say: 'Hi.' }] } }, colors: { y: 'red' } }, [2]);
-  assert.deepEqual(next.boards.map((b) => b.title), ['a', 'b', 'C']);
-  assert.deepEqual(next.colors, { x: 'blue', y: 'red' });
-  assert.equal(applyBoardPatch(plan, { boards: { 0: { title: 'A', beats: [] } } }, [2]), null);
-  assert.equal(applyBoardPatch(plan, { boards: { 2: { title: 'C', beats: [{ show: [] }] } } }, [2]), null);
 });
 await test('ledger: atomic debits, one refund, limits and the question cache key', () => {
   const l = openLedger(':memory:', { startCredits: 6, dailyCap: 10, enforce: true });
@@ -753,7 +856,7 @@ await test('live: after the boards played, a wrong or missing answer fails the l
   const { isBlocking } = await import('./live.mjs');
   assert.ok(isBlocking({ path: 'answer', message: 'the answer is option B but no "answer" cue picks it' }));
   assert.ok(isBlocking({ path: 'boards', message: 'the Quick solve style needs a "answer" board' }));
-  assert.ok(isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
+  assert.ok(!isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
   assert.ok(!isBlocking({ path: 'boards', message: 'the Quick solve style needs a "spot" board' }));
   assert.ok(!isBlocking({ path: 'boards', message: '4 "step" boards; the Explain style allows at most 3' }));
   assert.ok(!isBlocking({ path: 'key_sentence', message: 'the key sentence is said word for word 1 time(s); this style needs 2' }));
@@ -774,6 +877,33 @@ await test('prompts: facts as a board writes them; the practice problem only for
   assert.match(plannerPrompt(q, solved, facts, verified, 'teach'), /twin problem for "your turn"/);
   assert.doesNotMatch(plannerPrompt(q, solved, facts, verified, 'quick'), /twin problem/);
 });
+await test('prompts: the outline comes from the type and the solver\'s steps; the student\'s profile goes last', async () => {
+  const { lessonOutline, plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const solved = { ...JSON.parse(solverAnswer), steps: ['How much energy is lost?', 'How much leaves as heat?', 'What is the work?', 'What volume does it push?', 'Which option is closest?'] };
+  const teach = lessonOutline('teach', {}, solved);
+  assert.deepEqual(teach.filter((e) => !e.optional).map((e) => e.role), ['question', 'picture', 'idea', 'step', 'step', 'step', 'step', 'answer', 'spot', 'your_turn', 'recap']);
+  assert.deepEqual(teach.filter((e) => e.optional).map((e) => e.role), ['concept', 'formula']);
+  assert.equal(teach[4].title, 'Step 1 of 4 · …');
+  assert.equal(teach[4].answers, 'How much energy is lost?'); // choosing the option is the answer board's, not a step
+  const quick = lessonOutline('quick', { recap: false }, solved);
+  assert.deepEqual(quick.filter((e) => e.role === 'step').map((e) => e.answers), ['How much energy is lost?', 'How much leaves as heat?',
+    'What is the work? Then: What volume does it push?']); // at most 3 steps: the last two share a board
+  assert.deepEqual(lessonOutline('teach', { practice: false, recap: false }, solved).filter((e) => ['your_turn', 'recap'].includes(e.role)), []);
+  const facts = { dV_L: { value: 19.74, unit: 'L' } }, verified = { option: 'E' };
+  const prompt = plannerPrompt(q, solved, facts, verified, 'teach', { learner: 'Knows moles; mixes up heat and work.' }, { stream: { qboard: { role: 'question' }, colors: {} } });
+  assert.match(prompt, /LESSON OUTLINE[\s\S]*step +"Step 4 of 4 · …" +answers: What volume does it push\?[\s\S]*STREAMED OUTPUT[\s\S]*\nSTUDENT [^\n]*\nKnows moles; mixes up heat and work\.$/);
+  assert.match(prompt, /add "concepts"/); // the reader named none: the writer does
+  assert.doesNotMatch(plannerPrompt({ ...q, concepts: ['enthalpy'] }, solved, facts, verified, 'teach'), /concepts|\nSTUDENT \(/);
+  assert.doesNotMatch(plannerSystem('teach'), /\nSTUDENT \(/); // the cached prefix is the same for every student
+  const { lessonStream } = await import('./live.mjs');
+  const base = { label: 'Question 1', style: 'teach', options: {}, verified, source: { text: q.text }, facts };
+  const theirs = lessonStream({ ...base, concepts: ['enthalpy', 'work'] });
+  theirs.push(JSON.stringify({ topic: 't', concepts: ['Other'] }));
+  assert.deepEqual(theirs.plan.concepts, ['enthalpy', 'work']);
+  const written = lessonStream(base);
+  written.push(JSON.stringify({ topic: 't', concepts: ['Enthalpy ', 'PV work'] }));
+  assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
+});
 
 await test('normalize: a box without a heading gets its kind\'s usual one, instead of a repair call', () => {
   const plan = { boards: [{ beats: [{ say: 'The answer.', show: [{ type: 'box', kind: 'answer', text: 'ΔV = 19.74 L' }, { type: 'box', kind: 'rule', title: 'Spot it', text: 'x' }] }] }] };
@@ -792,12 +922,12 @@ await test('build: a cue phrase with an ion is found as the validator finds it; 
 });
 await test('harness fixes skip a beat without narration, so the check reports it instead of the lesson crashing', () => {
   const plan = { boards: [{ role: 'step', title: 'Step 1', beats: [{ show: [] }, { say: 'Rb-85 is lighter.' }] }] };
-  assert.doesNotThrow(() => { speakSymbols(plan); normalize(plan); autofix(plan); });
+  assert.doesNotThrow(() => { speakSymbols(plan); normalize(plan); });
   assert.match(plan.boards[0].beats[1].say, /\[\[Rb-85\|rubidium 85\]\]/);
 });
 
 await test('markup in the wrong place: chemistry put in maths, board colours in maths made TeX ones, the rest refused', async () => {
-  const { chemInMaths, texColours } = await import('./pipeline.mjs');
+  const { chemInMaths, texColours } = await import('../plan/fix.mjs');
   // As the writers wrote them (both renders showed raw markup on the board).
   assert.equal(chemInMaths(String.raw`\ce{CaC2O4} is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of \ce{KMnO4}}`),
     String.raw`$\ce{CaC2O4}$ is insoluble; ($\ce{O2}$) and {blue#q2|$24.2$ mL of $\ce{KMnO4}$}`);

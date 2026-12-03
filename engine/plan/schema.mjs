@@ -139,6 +139,9 @@ export const planSchema = obj({
   language: str,
   colors: { type: 'object', minProperties: 1, propertyNames: { enum: QUANTITY_COLORS }, additionalProperties: str },
   key_sentence: str,
+  // The concepts the lesson teaches (2–5 lower-case names, e.g. "limiting reagent"), for the learner model: the
+  // question's own when the reader named them, else the writer's.
+  concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
   // Choices the user made (set by the harness, not the model): twin problem and recap boards, think pauses.
   options: obj({ practice: { type: 'boolean' }, recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
@@ -176,17 +179,25 @@ export function fullSchema() {
   return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Explainer Studio lesson plan', ...s, definitions };
 }
 
-/** Plain-text catalogue of blocks, components and cues for the planner prompt. */
-export function catalogue() {
-  const lines = ['BLOCKS (every block may have id, side: "right", at: "phrase")'];
-  for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
-  lines.push('', 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
-  for (const [t, c] of Object.entries(COMPONENTS)) {
+/** Plain-text catalogue of blocks, components and cues for the planner prompt. `components` picks the drawings (a
+ * board written on its own sees only its own); `blocks: false` leaves out the blocks, cues and markup. */
+export function catalogue({ components = Object.keys(COMPONENTS), blocks = true } = {}) {
+  const lines = [];
+  if (blocks) {
+    lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
+    for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
+    lines.push('');
+  }
+  if (components.length) lines.push('COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
+  for (const t of components) {
+    const c = COMPONENTS[t];
     lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
   }
-  lines.push('', 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
-  for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
-  lines.push('', MARKUP);
+  if (blocks) {
+    lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
+    for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
+    lines.push('', MARKUP);
+  }
   return lines.join('\n');
 }
 
