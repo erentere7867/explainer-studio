@@ -170,8 +170,8 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
   jobs.set(id, job);
 }
 
-// Saving: job.json is written soon after a change (coalesced, so a lesson's many events make a few writes) and
-// atomically (a temp file renamed over it); at once when credits or a lesson's status change.
+// Saving: job.json is written soon after a change (APP_SAVE_MS, 300; coalesced, so a lesson's many events make a few
+// writes) and atomically (a temp file renamed over it); at once when credits or a lesson's status change.
 const saves = coalesce(async (id) => {
   const job = jobs.get(id);
   try { if (job) await writeAtomic(jobFile(id), JSON.stringify(job, null, 1)); } catch (e) { if (jobs.has(id)) throw e; } // removed meanwhile
@@ -504,7 +504,7 @@ async function startLesson(job, qid, settings) {
 // Solving is the longest wait (20–75 s), so a question is solved in the background as soon as the student opens it
 // (engine `solve`, the same caches as a lesson), and the lesson asked for then starts with its answer verified. Free
 // for the student (it counts against the server's daily total only); once per question, APP_PREFETCH_PARALLEL (3)
-// at a time and APP_PREFETCH_PER_UPLOAD (15) in all per upload.
+// at a time and APP_PREFETCH_PER_UPLOAD (15) in all per upload, and twice that many at a time across the server.
 const PREFETCH_PARALLEL = Number(process.env.APP_PREFETCH_PARALLEL || 3), PREFETCH_TOTAL = Number(process.env.APP_PREFETCH_PER_UPLOAD || 15);
 const prefetching = new Map(); // `${job}:${qid}` -> { done, stop } while it runs
 /** Whether the engine will find a question's solution already: this upload's own, or (without an answer key, which a
@@ -523,7 +523,7 @@ async function prefetch(job, qid) {
   if (state()) return state();
   if (await solutionKept(job, q)) return 'cached';
   if (state()) return state(); // asked for twice at once
-  if ([...prefetching.keys()].filter((k) => k.startsWith(`${job.id}:`)).length >= PREFETCH_PARALLEL) return 'busy';
+  if ([...prefetching.keys()].filter((k) => k.startsWith(`${job.id}:`)).length >= PREFETCH_PARALLEL || prefetching.size >= 2 * PREFETCH_PARALLEL) return 'busy';
   if (Object.keys(job.prefetch).length >= PREFETCH_TOTAL) return 'limit';
   const ref = `prefetch:${job.id}:${qid}:${Date.now()}`;
   if (!ledger.spend(ref, COSTS.prefetch)) return 'limit';
