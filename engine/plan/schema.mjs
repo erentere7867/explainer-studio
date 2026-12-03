@@ -108,7 +108,7 @@ export const BLOCKS = {
   figure: { doc: 'Several components side by side in one drawing (e.g. two containers to compare). items: component blocks without side/at.',
     schema: obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { type: 'object', required: ['type', 'id'] } } }, ['items']) },
 };
-export const BLOCK_TYPES = [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)];
+const BLOCK_TYPES = [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)];
 
 /** Schema of a block's own fields (without type/id/side/at), for per-type validation with clear errors. */
 export function blockFieldSchema(type) {
@@ -116,7 +116,7 @@ export function blockFieldSchema(type) {
   return COMPONENTS[type].params;
 }
 
-export const CUES = {
+const CUES = {
   highlight: 'Glow around a block, a {colour#id|phrase} or a component part, then fade (hold: seconds, or "forever").',
   reveal: 'Draw a component part when the phrase is said ("<component id>.<part>"). Parts never revealed are drawn with their block.',
   answer: 'Pick the right option ("<options id>.E") and strike all the others.',

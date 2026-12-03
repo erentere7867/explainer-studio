@@ -18,7 +18,7 @@ export const TONES = {
 };
 
 /** Silence between words (see build.mjs, applyPace): the longest gap kept after a sentence, a comma, other words. */
-export const GAPS = {
+const GAPS = {
   natural: null, // as the voice read it
   tight: { sentence: 0.5, comma: 0.3, other: 0.2 },
   brisk: { sentence: 0.35, comma: 0.2, other: 0.12 },

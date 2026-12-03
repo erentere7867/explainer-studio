@@ -64,7 +64,7 @@ async function request(text, voice) {
 
 /** Libra-TTS styles for the tone presets (settings.mjs TONES). */
 const LIBRA_STYLES = { warm: 'warm', lively: 'cheerful', calm: 'calm', energetic: 'excited' };
-export const isWorkerModel = (model) => /^libra/i.test(model || '');
+const isWorkerModel = (model) => /^libra/i.test(model || '');
 
 /** One board from the TTS worker: { pcm, words }. TTS_WORKER_URL is the deployed base URL, TTS_WORKER_TOKEN its key. */
 async function requestWorker(text, voice) {

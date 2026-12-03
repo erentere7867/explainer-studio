@@ -104,7 +104,7 @@ function timeTokens(tokens, heardWords, total) {
 // a lesson was silence between words. Each gap is cut to a cap set by the punctuation before it, removing only audio
 // that is actually quiet (so a word is never clipped, even where Whisper's times are a little off). An optional
 // tempo then speeds the voice with its pitch kept. Word times move with the audio, so no new alignment is needed.
-export const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
+const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
 const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
 
 /** Time t (seconds) in the original audio -> time after the sample ranges `cuts` ([from, to), sorted) are removed.

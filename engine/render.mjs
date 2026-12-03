@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { extname, join, relative, resolve } from 'node:path';
 
 export const ROOT = resolve(new URL('..', import.meta.url).pathname);
-export const FPS = 30;
+const FPS = 30;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
 
@@ -28,7 +28,7 @@ export async function browser() {
   return chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 }
 
-export async function openPart(b, server, dir) {
+async function openPart(b, server, dir) {
   const page = await b.newPage({ viewport: { width: 1920, height: 1080 } });
   page.setDefaultTimeout(180e3); // parallel renders share the CPU; the 30 s default timed out a screenshot
   const errors = [];
