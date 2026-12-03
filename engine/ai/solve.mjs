@@ -11,7 +11,8 @@
 // gets it from a small twin-only call when such a lesson asks for it. Solutions are kept per upload (cacheDir) and
 // shared by every upload (sharedDir), found by a fingerprint that survives OCR noise (questionFingerprint).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { effectiveStyle } from '../plan/schema.mjs';
@@ -236,6 +237,29 @@ function storeShared(dir, fps, text) {
   }
 }
 
+/**
+ * One solve of a question at a time, across processes: a lesson started while its question is being solved ahead (the
+ * app's prefetch, another process) waits for that solve and uses its solution, instead of paying for a second one,
+ * while its question board plays. The lock file names its process; one whose process has gone is taken over. Returns
+ * the function that releases it; after `wait` it stops waiting and solves anyway.
+ */
+export async function solveLock(file, { log = () => {}, wait = 10 * 60e3 } = {}) {
+  mkdirSync(join(file, '..'), { recursive: true });
+  for (let told = false, end = Date.now() + wait; ;) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: 'wx' });
+      return () => rmSync(file, { force: true });
+    } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    const pid = Number(readJson(file)); // empty for the instant between its creation and its writing: still running
+    let alive = true;
+    if (pid) try { process.kill(pid, 0); } catch (e) { alive = e.code === 'EPERM'; }
+    if (!alive) { rmSync(file, { force: true }); continue; }
+    if (Date.now() > end) return () => {};
+    if (!told) { log('this question is being solved already (solving ahead); waiting for that solution'); told = true; }
+    await sleep(250);
+  }
+}
+
 // ── solving ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -248,7 +272,18 @@ function storeShared(dir, fps, text) {
  * { solver, corrected?, question } }. Throws when no answer passes (error.solve carries the calls and the summary):
  * a lesson is never written from an answer that failed its checks or that the key refutes.
  */
-export async function solve({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
+export async function solve(args) {
+  const { q, constants, files = [], llm, cacheDir = null, log = console.log } = args;
+  if (!cacheDir) return solveUnlocked(args);
+  const release = await solveLock(join(cacheDir, `${q.id}-${cacheKey(q, constants, llm, files)}.lock`), { log: (m) => log(`${q.id}: ${m}`) });
+  try { return await solveUnlocked(args); } finally { release(); }
+}
+
+/** The key of this upload's copy of a solution: the question as copied, the model and the attached files. */
+const cacheKey = (q, constants, llm, files) => createHash('sha1')
+  .update(JSON.stringify([q.text, q.options, constants, llm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
+
+async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
   tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'agree', needTwin = true,
   cacheDir = null, sharedDir = null, outDir, log = console.log }) {
   const ai = join(outDir, 'ai');
@@ -256,11 +291,10 @@ export async function solve({ q, constants, files = [], llm, fallbackLlm = proce
   const ctx = { q, constants, files, tools, ai, calls: [], count: {}, spent: 0, log };
   const summary = {};
   const fp = questionFingerprint(q, constants);
-  const key = createHash('sha1').update(JSON.stringify([q.text, q.options, constants, llm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
-  const cacheFile = cacheDir && join(cacheDir, `${q.id}-${key}.json`);
+  const cacheFile = cacheDir && join(cacheDir, `${q.id}-${cacheKey(q, constants, llm, files)}.json`);
   // This upload's copy (the tutor reads it here) and the shared one, under each fingerprint in fps.
   const keep = (record, fps, sharedQ = record.q) => {
-    if (cacheFile) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(cacheFile, JSON.stringify(record)); }
+    if (cacheFile) { mkdirSync(cacheDir, { recursive: true }); writeAtomic(cacheFile, JSON.stringify(record)); } // read by other processes
     if (sharedDir && fps.length) storeShared(sharedDir, fps, JSON.stringify({ ...record, q: sharedQ }));
   };
   const finish = (r, agreement) => {

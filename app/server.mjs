@@ -418,20 +418,18 @@ async function startLesson(job, qid, settings) {
     if (lesson.live) pushLive(partDir(job.id, part), lesson);
   };
   /** A question being solved ahead (prefetch) is waited for, not solved a second time: its answer is cached then. */
-  const solvedAhead = async (lesson) => {
+  // A solve ahead still running for this question is not waited for here: the engine waits for it (solveLock in
+  // solve.mjs) while the lesson's question board already plays, and then uses its solution.
+  const solvedAhead = (lesson) => {
     const ahead = prefetching.get(`${job.id}:${qid}`);
-    if (!ahead) return;
-    applyEvent(lesson, { type: 'stage', stage: 'solving', label: 'Solving it with code' });
-    changed(job);
-    await ahead.done;
-    lesson.timeline['solved ahead'] = +((Date.now() - lesson.started) / 1000).toFixed(1);
+    if (ahead) ahead.done.then(() => { lesson.timeline['solved ahead'] = +((Date.now() - lesson.started) / 1000).toFixed(1); });
   };
   // Model stage: solve (or reuse the solution) and write the lesson plan.
   const write = async () => {
     const lesson = job.lessons[part];
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now() });
     changed(job, { now: true });
-    await solvedAhead(lesson);
+    solvedAhead(lesson);
     await writeLessonFile(lessonDir, job, s, { learner: learning.profile(job, part) || undefined });
     const r = await engine(lesson, ['generate', lessonDir, '--only', qid, '--explanation', explanation]);
     if (!succeeded(r, lesson)) return fail(lesson, r);
@@ -466,7 +464,7 @@ async function startLesson(job, qid, settings) {
     const lesson = job.lessons[part], dir = partDir(job.id, part);
     Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
     changed(job, { now: true });
-    await solvedAhead(lesson);
+    solvedAhead(lesson);
     // The student's profile goes to the lesson writer (last in its prompt; never stored with the shared plan).
     await writeLessonFile(lessonDir, job, s, { learner: learning.profile(job, part) || undefined });
     // The board check runs after the last board is published, so playback never waits for it; its pictures are the

@@ -747,6 +747,25 @@ await test('solver: a disagreement, or a solve that fails twice, goes to one hig
   assert.deepEqual([r4.summary.solver.agreement, r4.summary.solver.model, r4.verified.option], ['escalated', `replay:${fb}#high`, 'E']);
 });
 
+await test('solver: a question being solved already (a solve ahead) is waited for and its solution used, not solved twice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lock-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'solver-b-1.txt'), answerWith(python));
+  const cacheDir = join(dir, 'solved'), said = [];
+  const [first, second] = await Promise.all([solveIn(dir, { cacheDir }), solveIn(dir, { cacheDir, log: (m) => said.push(m) })]);
+  assert.equal(first.summary.solver.agreement, 'agree');
+  assert.equal(second.summary.solver.cached, true);
+  assert.equal(second.calls.length, 0);
+  assert.ok(said.some((m) => /being solved already/.test(m)));
+  assert.deepEqual(readdirSync(cacheDir).filter((f) => f.endsWith('.lock')), []); // released
+  // A lock left by a process that has gone is taken over.
+  const { solveLock } = await import('./solve.mjs');
+  writeFileSync(join(cacheDir, 'stale.lock'), '999999999');
+  const release = await solveLock(join(cacheDir, 'stale.lock'), { wait: 1000 });
+  assert.equal(readFileSync(join(cacheDir, 'stale.lock'), 'utf8'), String(process.pid));
+  release();
+});
+
 await test('solver: a question that has used its token budget stops, however many solves are left', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'budget-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);

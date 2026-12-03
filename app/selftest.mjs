@@ -502,7 +502,8 @@ try {
   assert.ok(live.ended(), 'a finished lesson ends its stream');
   const solves = runs().filter(([w, c]) => c === 'solve'), lives = runs().filter(([w, c]) => c === 'live');
   assert.deepEqual(solves.map(([w, , q]) => `${w} ${q}`), ['start q01', 'end q01']);
-  assert.ok(Number(lives[0][3]) >= Number(solves[1][3]), 'the lesson started after the solution was ready');
+  assert.ok(Number(lives[0][3]) < Number(solves[1][3]), 'the lesson started while the question was being solved ahead');
+  assert.ok(segs[0].data.readyAt < Number(solves[1][3]), 'its question board was published before the solve ahead ended');
   const done = await lib.wait((e) => lessonIn(e, part)?.status === 'done');
   const l = done.data.lessons[part];
   const steps = lib.got.filter((e) => lessonIn(e, part)).map((e) => e.data.lessons[part].step);
@@ -510,10 +511,10 @@ try {
   assert.deepEqual([l.progress, l.built, l.total, l.boards.map((b) => b.title), l.seconds], [100, 4, 4, ['Question', 'Step 1', 'Step 2', 'Step 3'], 8]);
   // Its solution came from the solve ahead: no solver call of its own (planner and narration only).
   assert.deepEqual([l.usage.calls, l.usage.usd, l.usage.stages, l.solved.agreement], [2, 0.0025, { planner: 0.002, tts: 0.0005 }, 'cached']);
-  assert.ok(l.timeline['solved ahead'] >= 0 && l.timeline['first board'] >= l.timeline['solved ahead']);
+  assert.ok(l.timeline['solved ahead'] >= 0 && l.timeline['first board'] <= l.timeline['solved ahead']);
   assert.equal(l.log, undefined);
   assert.match(readFileSync(join(pdir, 'logs', `${part}.log`), 'utf8'), /board 4 ready/);
-  console.log('ok app: a question opened is solved ahead once, and its lesson waits for that solution');
+  console.log('ok app: a question opened is solved ahead once; its lesson plays its question board at once and waits for that solution');
   console.log(`ok app: lesson state from events only, pushed to the library stream; boards reach the page ${Math.max(...late)} ms after publishing`);
 
   // Reconnecting: the board it got last (Last-Event-ID) or from= says where to go on.

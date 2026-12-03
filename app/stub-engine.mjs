@@ -7,7 +7,7 @@
 //   STUB_STEP_MS (150) between boards; STUB_SOLVE_MS (the same) to solve
 //   STUB_FAIL=<qid>   that question's lesson fails after its first board; STUB_HANG=<qid> goes silent (the watchdog's case)
 //   STUB_TRACE=<file> each run appends "start|end <command> <question> <ms>", so a test can see what ran when
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -35,8 +35,11 @@ if (process.env.STUB_HANG === qid) {
 } else if (cmd === 'solve') {
   emit('stage', { stage: 'solving', label: 'Solving it with code' });
   console.log(`${qid}: solver call 1 (stub)...`);
+  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), lock = join(solved, `${qid}-stub.lock`);
+  write(lock, String(process.pid)); // as solve.mjs's solveLock: a lesson started meanwhile waits for this solve
   await sleep(solveMs);
-  write(join(resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), `${qid}-stub.json`), JSON.stringify({ stub: true }));
+  write(join(solved, `${qid}-stub.json`), JSON.stringify({ stub: true }));
+  rmSync(lock, { force: true });
   cost('solver', 0.001);
   emit('solved', { option: 'B', value: 12.01, unit: 'L', agreement: 'single' });
   emit('done', { boards: 0, seconds: solveMs / 1000, usd: 0.001 });
@@ -110,8 +113,10 @@ async function live() {
   console.log(`${qid}: board call 1 (stub)...`);
   await sleep(step);
   board(0);
-  // A solution solved ahead (by `solve`) is reused, as the engine reuses its cache.
-  const cached = existsSync(join(resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), `${qid}-stub.json`));
+  // A solution solved ahead (by `solve`) is reused, as the engine reuses its cache, waited for while it is being made.
+  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved'));
+  while (existsSync(join(solved, `${qid}-stub.lock`))) await sleep(20);
+  const cached = existsSync(join(solved, `${qid}-stub.json`));
   if (!cached) { await sleep(solveMs); cost('solver', 0.001); }
   emit('solved', { option: 'B', value: 12.01, unit: 'L', agreement: cached ? 'cached' : 'single' });
   emit('stage', { stage: 'writing', label: 'Writing the lesson' });
