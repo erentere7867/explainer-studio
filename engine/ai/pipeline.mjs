@@ -2,14 +2,14 @@
 //   1. solve: the model analyses the question and writes Python; the harness runs it and keeps the printed facts
 //   2. verify: the computed answer must match an option and the answer key (if any); otherwise stop
 //   3. plan: the model writes the lesson plan from the analysis and the facts
-//   4. validate: template, sync, voice, TeX, colours, numbers traced to facts; errors go back to the model (repair)
-//   5. last resort: harmless problems (a cue phrase that is not in the narration) are fixed by the harness
+//   4. validate: template, sync, voice, TeX, colours, numbers traced to facts; what the harness cannot fix itself
+//      (engine/plan/fix.mjs) goes back to the model (repair)
 // Every prompt, response, token count and timing is written to out/<lesson>/<id>/ai/ so changes can be measured.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { autofix, normalize, renameFields, speakSymbols } from '../plan/fix.mjs';
-import { formatReport, validatePlan } from '../plan/validate.mjs';
+import { normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { formatReport, lessonContext, validatePlan } from '../plan/validate.mjs';
 import { dollars, totals } from './prices.mjs';
 import { complete, countTokens, filesFor, parseJsonAnswer } from './provider.mjs';
 import { BOARDS_PATCH, REPAIR, RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, plannerPrompt, plannerSystem, practiceProblem, solverPrompt, wrapSolver } from './prompts.mjs';
@@ -308,6 +308,12 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     let r = validatePlan(p);
     const renamed = renameFields(p, r);
     if (renamed.length) { (summary.normalized ||= []).push(...renamed); log(`${q.id}: harness renamed ${renamed.length} field(s)`); r = validatePlan(p); }
+    // What the check found that the harness can fix itself, board by board, before any repair call (as when streamed).
+    if (!r.ok && Array.isArray(p.boards) && p.boards.every((b) => b && typeof b === 'object' && Array.isArray(b.beats))) {
+      const ctx = lessonContext(p);
+      const done = p.boards.flatMap((_, bi) => settleBoard(p, bi, ctx, verified).fixes);
+      if (done.length) { (summary.fixed ||= []).push(...done); log(`${q.id}: harness fixed ${done.length} item(s) the check found`); r = validatePlan(p); }
+    }
     if (verified.option && p.answer?.option && p.answer.option !== verified.option) {
       r.errors.push({ path: 'answer', message: `the verified answer is ${verified.option}, not ${p.answer.option}` });
       r.ok = false;
@@ -356,11 +362,6 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     if (report.ok || attempt === maxRepairs) break;
   }
 
-  // 5. Last resort for harmless problems.
-  if (!report.ok && plan?.boards) {
-    summary.autofix = autofix(plan);
-    if (summary.autofix.length) { report = validatePlan(plan); log(`${q.id}: harness fixed ${summary.autofix.length} cue phrase(s)`); }
-  }
   summary.accepted = report.ok;
   summary.finished = new Date().toISOString();
   summary.totals = totals(calls);

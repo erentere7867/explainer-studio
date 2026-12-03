@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyBoardPatch, errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs';
-import { autofix, normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
+import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPython, screenPython } from './python.mjs';
@@ -65,7 +65,8 @@ await test('pipeline: solve, verify, plan, repair (offline replay)', async () =>
   assert.match(first, /74\.61 is not a computed value/);
   assert.match(first, /nearest known value is q_bomb = 74\.16/);
   assert.match(first, /"⁻" outside/);
-  assert.match(first, /"air presses down hard" is not in this beat's narration/);
+  assert.doesNotMatch(first, /air presses down hard/); // the harness fixed that one itself: no repair asked for it
+  assert.ok(r.summary.fixed.some((f) => /at "air presses down hard" is not said/.test(f)));
   const repair = readFileSync(join(dir, 'out', 'ai', 'planner-2.prompt.txt'), 'utf8');
   assert.match(repair, /Your lesson plan was not accepted/);
   assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
@@ -139,14 +140,17 @@ await test('model names: provider, model, reasoning effort', () => {
   assert.equal(parseModel('gemini:gemini-4-hydrogen').effort, undefined);
   assert.equal(parseModel('openai:m@https://x.example/v1').url, 'https://x.example/v1');
 });
-await test('autofix: repairs cue phrases, removes unspoken ones', () => {
-  const p = structuredClone(good);
-  p.boards[1].beats[1].cues[3].at = 'AIR PRESSES,';
-  p.boards[1].beats[1].cues[4].at = 'never said';
-  const fixes = autofix(p);
-  assert.equal(fixes.length, 2);
-  assert.equal(p.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
-  assert.equal(p.boards[1].beats[1].cues[4].at, undefined);
+await test('live: a writer that pretty-prints one JSON object, or writes the question board again, still streams', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const { boards, ...header } = good;
+  const base = { label: 'Question 1', style: 'teach', options: {}, verified: { option: 'E' }, source: { text: q.text, options: q.options }, facts: {} };
+  const pretty = lessonStream(base);
+  const events = JSON.stringify(good, null, 2).split('\n').flatMap((l) => pretty.push(l));
+  assert.deepEqual(events.filter((e) => e.board !== undefined).map((e) => e.board), boards.map((_, i) => i));
+  assert.equal(pretty.plan.key_sentence, good.key_sentence);
+  const lines = lessonStream({ ...base, qb: { board: structuredClone(boards[0]), colors: good.colors } });
+  const got = [header, ...boards].map((x) => JSON.stringify(x)).flatMap((l) => lines.push(l));
+  assert.equal(got.filter((e) => e.board !== undefined).length, boards.length - 1); // the playing question board is not repeated
 });
 await test('provider: an SSE separator can straddle a CRLF chunk boundary', async () => {
   const payloads = [];
@@ -559,7 +563,7 @@ await test('build: a cue phrase with an ion is found as the validator finds it; 
 });
 await test('harness fixes skip a beat without narration, so the check reports it instead of the lesson crashing', () => {
   const plan = { boards: [{ role: 'step', title: 'Step 1', beats: [{ show: [] }, { say: 'Rb-85 is lighter.' }] }] };
-  assert.doesNotThrow(() => { speakSymbols(plan); normalize(plan); autofix(plan); });
+  assert.doesNotThrow(() => { speakSymbols(plan); normalize(plan); });
   assert.match(plan.boards[0].beats[1].say, /\[\[Rb-85\|rubidium 85\]\]/);
 });
 

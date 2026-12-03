@@ -6,7 +6,8 @@ import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
 import { partId, resolveSettings } from '../settings.mjs';
-import { checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
+import { checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { boardTex, closeLists, findPhrase, normalize, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
@@ -229,5 +230,118 @@ test('number check: physical constants match at any power of ten, at the precisi
   assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475', '6.626']);
   for (const t of ['1.986475', '1.9864748', '1.99', '6.626', '6.022', '6.63']) assert.ok(matchNumber(t, v).ok, t);
   for (const t of ['1.987', '1.975', '6.70', '6.03']) assert.ok(!matchNumber(t, v).ok, t);
+});
+// ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
+const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
+  assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
+  assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
+  assert.equal(findPhrase('sodium chloride', 'Some [[NaCl|sodium chloride]], dissolved.'), 'NaCl');
+  assert.equal(findPhrase('never said', 'The air presses down.'), null);
+  const plan = withFacts();
+  plan.boards[1].beats[1].cues[3].at = 'AIR PRESSES,';
+  plan.boards[1].beats[1].cues[4].at = 'never said';
+  const { report, fixes } = settled(plan, 1);
+  assert.deepEqual(report.errors, []);
+  assert.equal(fixes.length, 2);
+  assert.equal(plan.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
+  assert.equal(plan.boards[1].beats[1].cues[4].at, undefined);
+});
+test('fixes: cues at ids or parts the board does not have are retargeted when unambiguous, else dropped', () => {
+  const plan = withFacts();
+  const cues = plan.boards[1].beats[1].cues;
+  cues.push({ do: 'highlight', target: 'CYL' }, { do: 'highlight', target: 'nowhere' }, { do: 'highlight', target: 'cyl.nope' },
+    { do: 'reveal', target: 'cyl.nope' }, { do: 'highlight', target: 'expansion' });
+  const { report } = settled(plan, 1);
+  assert.deepEqual(report.errors, []);
+  // Other case; dropped; the whole component for a highlight; a reveal of nothing dropped; the one component with that part.
+  assert.deepEqual(plan.boards[1].beats[1].cues.slice(5).map((c) => c.target), ['cyl', 'cyl', 'cyl.expansion']);
+  // A periodic table's cells are "el_<symbol>".
+  const board = { role: 'step', title: 'Step 1 of 1 · Trend', beats: [{ say: 'Calcium sits lowest.', show: [{ type: 'periodic_snippet', id: 'per', ...COMPONENTS.periodic_snippet.example }],
+    cues: [{ do: 'highlight', target: 'per.Ca' }] }] };
+  const p2 = { ...withFacts(), boards: [plan.boards[0], board] };
+  assert.deepEqual(settled(p2, 1).report.errors, []);
+  assert.equal(board.beats[0].cues[0].target, 'per.el_Ca');
+});
+test('fixes: the answer board gets the verified answer\'s cue, unless its narration names another option', () => {
+  const plan = withFacts();
+  delete plan.boards[9].beats[0].cues;
+  assert.deepEqual(settled(plan, 9).report.errors, []);
+  assert.deepEqual(plan.boards[9].beats[0].cues, [{ do: 'answer', target: 'c.E', at: 'option E' }]);
+  // No options on the board: they are shown, as given, and picked.
+  const bare = withFacts();
+  bare.boards[9].beats[0].show = [];
+  delete bare.boards[9].beats[0].cues;
+  assert.deepEqual(settled(bare, 9).report.errors, []);
+  assert.deepEqual(bare.boards[9].beats[0].show[0].items, bare.source.options);
+  // The cue picks D: fixed; but a narration that says "option D" is the writer's mistake, not the cue's.
+  const wrong = withFacts();
+  wrong.boards[9].beats[0].cues[0] = { do: 'answer', target: 'c.D' };
+  wrong.boards[9].beats[0].say = '19.74 litres.';
+  assert.deepEqual(settled(wrong, 9).report.errors, []);
+  assert.equal(wrong.boards[9].beats[0].cues[0].target, 'c.E');
+  const said = withFacts();
+  said.boards[9].beats[0].cues[0] = { do: 'answer', target: 'c.D', at: 'option D' };
+  said.boards[9].beats[0].say = '19.74 litres: option D.';
+  assert.match(settled(said, 9).report.errors.map((e) => e.message).join(), /picks D, but the verified answer is E/);
+});
+test('fixes: cues written on the board go into their beats; a caption a drawing has no field for becomes text', () => {
+  const plan = withFacts();
+  const b = plan.boards[3];
+  b.cues = b.beats[1].cues;
+  delete b.beats[1].cues;
+  b.beats[0].show[0].caption = 'where the energy went';
+  const { report } = settled(plan, 3);
+  assert.deepEqual(report.errors, []);
+  assert.equal(b.cues, undefined);
+  assert.deepEqual(b.beats[1].cues.map((c) => c.target), ['bars.work', 'bars.guide']);
+  assert.deepEqual(b.beats[0].show[1], { type: 'text', text: 'where the energy went' });
+});
+test('fixes: a number with made-up digits or a wrong last digit is written as the computed value; others stay refused', () => {
+  const v = [{ name: 'a', value: 24.20178 }, { name: 'b', value: 0.2785 }, { name: 'q', value: 86.9084 }, { name: 'r', value: 86.9086551 }];
+  assert.equal(snapNumber('24.2017', v), '24.2018'); // rounded down instead of to nearest
+  assert.equal(snapNumber('0.27847', v), '0.2785'); // more digits than the value has
+  assert.equal(snapNumber('86.9085', v), null); // between two values: not guessed
+  assert.equal(snapNumber('24.2081', v), null); // a swapped digit is a different number
+  assert.equal(snapNumber('24.3', v), null); // too few digits to be sure
+  const plan = withFacts();
+  plan.boards[4].beats[4].say = plan.boards[4].beats[4].say.replace(/74\.16/, '74.1616'); // q_bomb = 74.16 exactly
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: still refused
+  const { report, fixes } = settled(plan, 4);
+  assert.ok(fixes.some((f) => /74\.1616 written as the computed 74\.16/.test(f)), fixes.join('\n'));
+  assert.deepEqual(report.errors.map((e) => e.message), ['74.61 is not a computed value']);
+});
+test('numbers: a spoken power of ten is notation; an integer\'s trailing zeros are its rounding', () => {
+  assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626']);
+  const v = [{ name: 'ie', value: 737.7 }];
+  assert.ok(matchNumber('740', v).ok); // 737.7 at two significant digits
+  assert.ok(!matchNumber('730', v).ok && !matchNumber('738.1', v).ok);
+});
+test('fixes: formulas in narration get the words a chemist says; words and plain symbols are left alone', () => {
+  assert.equal(spokenFormula('CO2', 'CO2'), 'carbon dioxide');
+  assert.equal(spokenFormula('Mn2+', 'Mn2', '+'), 'manganese two plus');
+  assert.equal(spokenFormula('MnO₄⁻', 'MnO₄', '⁻'), 'permanganate');
+  assert.equal(spokenFormula('SO42-', 'SO42', '-'), 'sulfate');
+  assert.equal(spokenFormula('C4H5O2Cl', 'C4H5O2Cl'), 'C four H five O two C L');
+  assert.equal(spokenFormula('C4', 'C4'), null);
+  const plan = { boards: [{ beats: [{ say: 'Say warmly: In {orange#mn|Mn2+} and Ca²⁺, CO2-rich air and **C4H5O2Cl**; NaCl, Step 2, OK, X-121 and [[H2O|water]].' }] }] };
+  normalize(plan);
+  assert.equal(plan.boards[0].beats[0].say, 'In [[Mn2+|manganese two plus]] and [[Ca²⁺|calcium ion]], [[CO2|carbon dioxide]]-rich air and ' +
+    '[[C4H5O2Cl|C four H five O two C L]]; [[NaCl|sodium chloride]], Step 2, OK, X-121 and [[H2O|water]].');
+  const board = { role: 'concept', title: 'Ions', beats: [{ say: plan.boards[0].beats[0].say }] };
+  assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, []);
+  assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).warnings.filter((w) => /symbol/.test(w.message)).map((w) => w.message), ['narration contains the symbol "X-121"; the voice may spell it out letter by letter']);
+});
+test('fixes: maths markup the board would show as typed goes into $...$', () => {
+  assert.equal(boardTex('so \\(6 \\div 2 = 3\\) and \\[x^2\\]'), 'so $6 \\div 2 = 3$ and $x^2$');
+  assert.equal(boardTex('weight \\times share, \\green{fast}, $\\green{x}$'), 'weight $\\times$ share, {green|fast}, $\\green{x}$');
+  assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
+  assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
+});
+test('fixes: a list left open before the next key is closed', () => {
+  const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
+  assert.throws(() => JSON.parse(line));
+  assert.deepEqual(JSON.parse(closeLists(line)).beats[0], { say: 'A.', show: [{ type: 'text', text: 'x' }], cues: [] });
+  assert.equal(closeLists('{"a":[1,2],"b":"c"}'), null);
 });
 console.log(`${n} passed`);

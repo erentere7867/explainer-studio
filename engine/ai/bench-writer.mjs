@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { lessonContext, validateBoard, validateLesson, formatReport } from '../plan/validate.mjs';
+import { settleBoard } from '../plan/fix.mjs';
 import { verifyAnswer } from './pipeline.mjs';
 import * as live from './live.mjs';
 import { practiceProblem } from './prompts.mjs';
@@ -42,6 +43,15 @@ export function errorClass(e) {
     ['schema', /unknown field|missing the required field|must be|must NOT|unknown block type|needs an id|cannot draw|figure can only|must have/],
   ];
   return classes.find(([, re]) => re.test(m))?.[0] ?? 'other';
+}
+
+/** What a harness fix (fix.mjs) was about, so fixes can be counted by kind. */
+export function fixClass(f) {
+  const kinds = [['formula-spoken', /formulas spoken/], ['narration-markup', /markup or direction dropped/], ['symbol-spoken', /say: "/],
+    ['colour-declared', /^colors\./], ['box-title', /: title "/], ['maths-markup', /maths markup|colour markup as TeX/],
+    ['cue-at', /: at "/], ['cue-target', /target "|cue at "|reveal of|reveal of a block/], ['answer-cue', /answer cue/],
+    ['cues-moved', /moved into the beats/], ['field', /unknown field|text block under it|" -> "/], ['number-snap', /written as the computed/]];
+  return kinds.find(([, re]) => re.test(f))?.[0] ?? (/^Rb-|^[A-Z][a-z]?-\d/.test(f) ? 'isotope-spoken' : 'other');
 }
 
 /** Every lesson run under a corpus folder: a folder whose ai/ holds a recorded planner answer. */
@@ -116,18 +126,19 @@ function bench(run) {
   const source = { text: q.text, options: q.options, constants: run.constants };
   const twin = practiceProblem(run.solved, style, options);
   if (twin && twin !== 'none') source.twin = twin;
-  const writer = live.lessonStream({ label, style, options, qb, verified, source, facts });
+  const result = { boards: 0, repairBoards: 0, classes: {}, fixes: {}, repairTokens: [], skipped: 0, notes: [] };
+  const writer = live.lessonStream({ label, style, options, qb, verified, source, facts, log: (m) => { if (/skipped/.test(m)) result.skipped++; } });
   const req = live.plannerRequest({ q, solved: run.solved, facts, verified, style, options, qb });
   const accepted = qb ? [qb.board] : [];
   const lines = run.run === 'whole' ? asLines(run.text) : run.text.split('\n');
-  const result = { boards: 0, repairBoards: 0, classes: {}, fixes: {}, repairTokens: [], skipped: 0, notes: [] };
   let ctx = null, written = '';
+  let prepared = [];
   const onBoard = (bi) => {
     // A whole plan brought its own question board; with one already playing the writer starts after it.
     if (qb && bi > 0 && writer.plan.boards[bi].role === 'question') { writer.plan.boards.splice(bi, 1); return; }
     result.boards++;
-    const { report, fixes } = live.settleBoard(writer.plan, bi, ctx, verified);
-    for (const f of fixes) { const k = f.split(':')[0]; result.fixes[k] = (result.fixes[k] || 0) + 1; }
+    const { report, fixes } = settleBoard(writer.plan, bi, ctx, verified);
+    for (const f of [...prepared, ...fixes]) { const k = fixClass(f); result.fixes[k] = (result.fixes[k] || 0) + 1; }
     if (report.errors.length) {
       result.repairBoards++;
       const seen = new Set(report.errors.map(errorClass));
@@ -144,14 +155,15 @@ function bench(run) {
   for (const line of lines) {
     if (!line.trim()) continue;
     written += `${line}\n`;
-    const events = writer.push(line);
-    if (!events.length) result.skipped++;
-    for (const ev of events) {
+    for (const ev of writer.push(line)) {
       if (ev.header) ctx = lessonContext({ ...writer.plan, boards: accepted });
-      else { if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = lessonContext({ ...writer.plan, boards: accepted }); onBoard(ev.board); }
+      else { if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = lessonContext({ ...writer.plan, boards: accepted }); prepared = ev.fixes; onBoard(ev.board); }
     }
   }
-  for (const ev of writer.end?.() || []) if (!ev.header) onBoard(ev.board); // a writer that buffers lines flushes here
+  for (const ev of writer.end()) {
+    if (ev.header) ctx = lessonContext({ ...writer.plan, boards: accepted });
+    else { prepared = ev.fixes; onBoard(ev.board); }
+  }
   const plan = writer.plan;
   result.missing = [];
   if (plan) {

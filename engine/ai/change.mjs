@@ -14,7 +14,7 @@ import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
 import { catalogue } from '../plan/schema.mjs';
 import { formatReport, lessonContext, validateBoard } from '../plan/validate.mjs';
-import { autofix, normalize, renameFields, speakSymbols } from '../plan/fix.mjs';
+import { normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { FORMAT, PRINCIPLES, factTable } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
 
@@ -82,9 +82,7 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
       normalize({ boards }); // the harness's own fixes (markup, box headings), as on every other board
       const ctx = lessonContext(work);
       const base = plan.boards.length;
-      let results = boards.map((_, i) => validateBoard(work, base + i, ctx));
-      if (results.reduce((a, x) => a + renameFields(work, x).length, 0)) results = boards.map((_, i) => validateBoard(work, base + i, ctx));
-      if (results.some((x) => x.errors.length) && attempt === maxRepairs) { autofix({ boards }); results = boards.map((_, i) => validateBoard(work, base + i, ctx)); }
+      const results = boards.map((_, i) => settleBoard(work, base + i, ctx, null).report); // the harness's own fixes first
       const errors = [...results.flatMap((x) => x.errors), ...ctx.known.errors];
       if (!errors.length) accepted = { boards, results, base };
       else report = formatReport({ errors, warnings: [] });

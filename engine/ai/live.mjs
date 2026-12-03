@@ -15,7 +15,7 @@ import { aligner, buildSegment, dropSegmentAudio, joinSegments, livePage } from 
 import { ttsUsage } from '../tts.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
-import { autofix, normalize, renameFields, speakSymbols } from '../plan/fix.mjs';
+import { closeLists, normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
 import { BOARD_REPAIR, STREAM_FORMAT, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
@@ -43,25 +43,12 @@ function writeAtomic(file, text) {
 export const isBlocking = (e) => e.path === 'answer' || e.path === 'boards[0]' || /^derived/.test(e.path) ||
   /pause on the last beat/.test(e.message) || /needs (a|\d+) "answer"/.test(e.message);
 
-/** The board checks, plus one only a streamed lesson needs here: the answer board picks the verified answer. */
-export function checkBoard(plan, bi, ctx, verified) {
-  let r = validateBoard(plan, bi, ctx);
-  if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx); // a renamed field costs no repair call
-  if (plan.boards[bi].role === 'answer' && verified?.option && r.answerCue?.letter !== verified.option) {
-    r.errors.push({ path: `boards[${bi}]`, message: r.answerCue ? `the answer cue picks ${r.answerCue.letter}, but the verified answer is ${verified.option}`
-      : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`, fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }` });
-  }
-  return r;
-}
-
-/** The fixes the harness makes itself on every board before it is checked, as on whole lessons (pipeline.mjs):
- * symbols the voice would misread given a spoken form, stage directions dropped, box headings, colours declared. */
+/** The fixes the harness makes itself on every board as it arrives, as on whole lessons (engine/plan/fix.mjs): symbols
+ * and formulas the voice would misread given a spoken form, markup and stage directions dropped from the narration, box
+ * headings, maths markup put in maths, colours declared. What the board's check then finds is fixed by settleBoard. */
 export function prepareBoard(plan, board) {
   return [...speakSymbols({ boards: [board] }), ...normalize({ boards: [board], colors: plan.colors })];
 }
-
-/** What a board gets before a repair call: the harness's own checks (and, today, nothing else). */
-export const settleBoard = (plan, bi, ctx, verified) => ({ report: checkBoard(plan, bi, ctx, verified), fixes: [] });
 
 /** The planner's request for a streamed lesson: the style's fixed system prompt, and the lesson's own text. */
 export function plannerRequest({ q, solved, facts, verified, style, options = {}, qb = null }) {
@@ -74,6 +61,18 @@ export function repairRequest({ system, prompt, written, history = [], bi, title
     { role: 'user', content: BOARD_REPAIR(bi + 1, title, report) }] };
 }
 
+/** How many brackets a piece of JSON leaves open (strings skipped). */
+function depthOf(text) {
+  let d = 0, str = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (str) { if (c === '\\') i++; else if (c === '"') str = false; } else if (c === '"') str = true;
+    else if (c === '{' || c === '[') d++;
+    else if (c === '}' || c === ']') d--;
+  }
+  return d;
+}
+
 /**
  * The writer's stream, line by line: the header (the first line) makes the plan, each later line is a board that gets
  * the harness's own fixes (prepareBoard). No model calls: the live lesson checks and repairs each board; the writer
@@ -83,9 +82,36 @@ export function repairRequest({ system, prompt, written, history = [], bi, title
 export function lessonStream({ label, style, options, qb = null, verified, source, facts, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
   const out = { boards, plan: null, push };
+  let held = null, depth = 0; // a writer that pretty-prints its JSON: the lines of one object, until it closes
+  const read = (text) => {
+    try { return JSON.parse(text); } catch {}
+    const closed = closeLists(text);
+    if (closed) try { return JSON.parse(closed); } catch {}
+    return parseJsonAnswer(text);
+  };
   function push(line) {
+    if (held !== null || line.trim() === '{') { // one object over many lines: kept until it closes
+      held = held === null ? line : `${held}\n${line}`;
+      depth += depthOf(line);
+      if (depth > 0) return [];
+      const text = held;
+      held = null; depth = 0;
+      return whole(text);
+    }
     let obj;
-    try { obj = parseJsonAnswer(line); } catch (e) { log(`${id}: a line that is not JSON was skipped: ${e.message}`); return []; }
+    try { obj = read(line); } catch (e) { log(`${id}: a line that is not JSON was skipped: ${e.message}`); return []; }
+    return take(obj);
+  }
+  /** A whole plan in one piece (one object with "boards"): its header, then each board, as if they had been lines. */
+  function whole(text) {
+    let obj;
+    try { obj = read(text); } catch (e) { log(`${id}: a JSON object over several lines was skipped: ${e.message}`); return []; }
+    if (!Array.isArray(obj.boards)) return take(obj);
+    const { boards: list, ...header } = obj;
+    log(`${id}: the writer wrote one JSON object, not lines: ${list.length} boards`);
+    return [...take(header), ...list.flatMap((b) => (b && typeof b === 'object' ? take(b) : []))];
+  }
+  function take(obj) {
     const events = [];
     if (!out.plan) { // the header (the first line), or a writer that went straight to the boards
       const header = { version: 1, label, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), style, options };
@@ -99,10 +125,13 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
       if (!obj.role) return events;
     }
     if (!obj.role || !Array.isArray(obj.beats)) { log(`${id}: a line that is not a board was skipped`); return events; }
+    if (qb && obj.role === 'question') { log(`${id}: the question board again was skipped (it is playing already)`); return events; }
     const fixes = prepareBoard(out.plan, obj);
     events.push({ board: boards.push(obj) - 1, fixes });
     return events;
   }
+  /** The end of the stream: an object still open is read as it is. */
+  out.end = () => { if (held === null) return []; const text = held; held = null; return whole(text); };
   return out;
 }
 
@@ -196,8 +225,13 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const accepted = qb ? [qb.board] : [];
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null, written = '';
+    const settle = (bi) => {
+      const { report, fixes } = settleBoard(plan, bi, ctx, verified);
+      if (fixes.length) (summary.fixed ||= []).push(...fixes);
+      return report;
+    };
     const acceptBoard = async (bi) => {
-      let r = settleBoard(plan, bi, ctx, verified).report;
+      let r = settle(bi);
       const seen = written, history = []; // the conversation as it was when this board arrived
       for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
@@ -212,10 +246,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
           if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
           boards[bi] = fixed;
         } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
-        r = settleBoard(plan, bi, ctx, verified).report;
+        r = settle(bi);
       }
-      // Last resort for harmless problems (cue phrases), as for whole lessons.
-      if (r.errors.length && autofix({ boards: [boards[bi]] }).length) r = checkBoard(plan, bi, ctx, verified);
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
       if (!r.errors.length) {
         accepted[bi] = boards[bi];
@@ -226,21 +258,22 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       (summary.dropped ||= []).push({ bi, title: boards[bi].title, errors: r.errors });
       return null;
     };
+    const handle = (ev) => {
+      if (ev.header) {
+        plan = writer.plan;
+        ctx = contextOf();
+        publish(); // the tutor can join now
+        mark('lesson header written');
+        return;
+      }
+      if (ev.fixes.length) (summary.normalized ||= []).push(...ev.fixes);
+      if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour the board declared is in the key now
+      if (ev.board === (qb ? 1 : 0)) mark('first lesson board written');
+      place(ev.board, acceptBoard(ev.board));
+    };
     const onLine = (line) => {
       written += `${line}\n`;
-      for (const ev of writer.push(line)) {
-        if (ev.header) {
-          plan = writer.plan;
-          ctx = contextOf();
-          publish(); // the tutor can join now
-          mark('lesson header written');
-          continue;
-        }
-        if (ev.fixes.length) (summary.normalized ||= []).push(...ev.fixes);
-        if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour the board declared is in the key now
-        if (ev.board === (qb ? 1 : 0)) mark('first lesson board written');
-        place(ev.board, acceptBoard(ev.board));
-      }
+      writer.push(line).forEach(handle);
     };
     const split = lineSplitter();
     // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
@@ -248,6 +281,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
       (d) => split.push(d).forEach(onLine));
     split.end().forEach(onLine);
+    for (const ev of writer.end()) handle(ev);
     writeFileSync(join(ai, 'planner-1.txt'), r.text);
     record('planner', 1, llm, r);
     mark('lesson written');
