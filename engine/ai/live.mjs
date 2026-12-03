@@ -43,7 +43,7 @@ export const isBlocking = (e) => e.path === 'answer' || e.path === 'boards[0]' |
   /pause on the last beat/.test(e.message) || /needs (a|\d+) "answer"/.test(e.message);
 
 /** The board checks, plus one only a streamed lesson needs here: the answer board picks the verified answer. */
-function checkBoard(plan, bi, ctx, verified) {
+export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx); // a renamed field costs no repair call
   if (plan.boards[bi].role === 'answer' && verified?.option && r.answerCue?.letter !== verified.option) {
@@ -51,6 +51,58 @@ function checkBoard(plan, bi, ctx, verified) {
       : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`, fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }` });
   }
   return r;
+}
+
+/** The fixes the harness makes itself on every board before it is checked, as on whole lessons (pipeline.mjs):
+ * symbols the voice would misread given a spoken form, stage directions dropped, box headings, colours declared. */
+export function prepareBoard(plan, board) {
+  return [...speakSymbols({ boards: [board] }), ...normalize({ boards: [board], colors: plan.colors })];
+}
+
+/** What a board gets before a repair call: the harness's own checks (and, today, nothing else). */
+export const settleBoard = (plan, bi, ctx, verified) => ({ report: checkBoard(plan, bi, ctx, verified), fixes: [] });
+
+/** The planner's request for a streamed lesson: the style's fixed system prompt, and the lesson's own text. */
+export function plannerRequest({ q, solved, facts, verified, style, options = {}, qb = null }) {
+  return { system: plannerSystem(style), prompt: plannerPrompt(q, solved, facts, verified, style, options) + STREAM_FORMAT(qb?.board ?? null, qb?.colors ?? {}) };
+}
+
+/** A board's repair request: the writer's conversation so far, and the board's report. */
+export function repairRequest({ system, prompt, written, history = [], bi, title, report }) {
+  return { system, messages: [{ role: 'user', content: prompt }, { role: 'assistant', content: written }, ...history,
+    { role: 'user', content: BOARD_REPAIR(bi + 1, title, report) }] };
+}
+
+/**
+ * The writer's stream, line by line: the header (the first line) makes the plan, each later line is a board that gets
+ * the harness's own fixes (prepareBoard). No model calls: the live lesson checks and repairs each board; the writer
+ * benchmark (bench-writer.mjs) replays recorded streams through it. push(line) returns what the line was:
+ * [{ header: true }] and/or [{ board: bi, fixes }] (bi: the board's index in the plan), or [] for a line that was skipped.
+ */
+export function lessonStream({ label, style, options, qb = null, verified, source, facts, log = () => {}, id = '' }) {
+  const boards = qb ? [qb.board] : [];
+  const out = { boards, plan: null, push };
+  function push(line) {
+    let obj;
+    try { obj = parseJsonAnswer(line); } catch (e) { log(`${id}: a line that is not JSON was skipped: ${e.message}`); return []; }
+    const events = [];
+    if (!out.plan) { // the header (the first line), or a writer that went straight to the boards
+      const header = { version: 1, label, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), style, options };
+      delete header.boards;
+      header.colors = { ...(header.colors || {}), ...(qb?.colors || {}) }; // the question board's colours keep their meaning
+      if (verified.option) header.answer = { ...header.answer, option: verified.option }; // the computed answer wins
+      const h = validateHeader(header);
+      if (!h.ok) log(`${id}: header problems: ${formatReport(h)}`);
+      out.plan = { ...header, source, facts, boards };
+      events.push({ header: true });
+      if (!obj.role) return events;
+    }
+    if (!obj.role || !Array.isArray(obj.beats)) { log(`${id}: a line that is not a board was skipped`); return events; }
+    const fixes = prepareBoard(out.plan, obj);
+    events.push({ board: boards.push(obj) - 1, fixes });
+    return events;
+  }
+  return out;
 }
 
 export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, lesson, label, llm, solverLlm = llm, boardLlm = llm,
@@ -134,38 +186,32 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     if (twin) source.twin = twin; // its givens are numbers the lesson may show
 
     // 3. The rest of the lesson, streamed board by board.
-    const system = plannerSystem(style);
-    const prompt = plannerPrompt(sol.q, sol.solved, sol.facts, verified, style, options) +
-      STREAM_FORMAT(qb?.board ?? null, qb?.colors ?? {});
+    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts: sol.facts, verified, style, options, qb });
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
-    const boards = qb ? [qb.board] : [];
+    const writer = lessonStream({ label, style, options, qb, verified, source, facts: sol.facts, log, id: q.id });
+    const { boards } = writer;
     // What every board check sees: the header, and the derived values of the boards accepted so far (a dropped board's
     // never count, so the finished lesson knows every value its boards show).
     const accepted = qb ? [qb.board] : [];
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null, written = '';
-    /** The fixes the harness makes itself on every board before it is checked, as on whole lessons (pipeline.mjs):
-     * symbols the voice would misread given a spoken form, stage directions dropped, box headings, colours declared. */
-    const prepareBoard = (board) => {
-      const fixes = [...speakSymbols({ boards: [board] }), ...normalize({ boards: [board], colors: plan.colors })];
-      if (fixes.length) (summary.normalized ||= []).push(...fixes);
-      if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
-      return board;
-    };
     const acceptBoard = async (bi) => {
-      let r = checkBoard(plan, bi, ctx, verified);
-      const msgs = [{ role: 'user', content: prompt }, { role: 'assistant', content: written }];
+      let r = settleBoard(plan, bi, ctx, verified).report;
+      const seen = written, history = []; // the conversation as it was when this board arrived
       for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
-        msgs.push({ role: 'user', content: BOARD_REPAIR(bi + 1, boards[bi].title, formatReport(r)) });
-        const text = await call('board-repair', llm, system, msgs, { json: true, maxTokens: 16384, effort: EFFORT.planner[style] ?? EFFORT.planner.teach });
-        msgs.push({ role: 'assistant', content: text });
+        const req = repairRequest({ system, prompt, written: seen, history, bi, title: boards[bi].title, report: formatReport(r) });
+        const text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: 16384, effort: EFFORT.planner[style] ?? EFFORT.planner.teach });
+        history.push(req.messages.at(-1), { role: 'assistant', content: text });
         try {
           const fixed = parseJsonAnswer(text);
           fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
-          boards[bi] = prepareBoard(fixed);
+          const fixes = prepareBoard(plan, fixed);
+          if (fixes.length) (summary.normalized ||= []).push(...fixes);
+          if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
+          boards[bi] = fixed;
         } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
-        r = checkBoard(plan, bi, ctx, verified);
+        r = settleBoard(plan, bi, ctx, verified).report;
       }
       // Last resort for harmless problems (cue phrases), as for whole lessons.
       if (r.errors.length && autofix({ boards: [boards[bi]] }).length) r = checkBoard(plan, bi, ctx, verified);
@@ -181,25 +227,19 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     };
     const onLine = (line) => {
       written += `${line}\n`;
-      let obj;
-      try { obj = parseJsonAnswer(line); } catch (e) { log(`${q.id}: a line that is not JSON was skipped: ${e.message}`); return; }
-      if (!ctx) { // the header (the first line), or a writer that went straight to the boards
-        const header = { version: 1, label, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), style, options };
-        delete header.boards;
-        header.colors = { ...(header.colors || {}), ...(qb?.colors || {}) }; // the question board's colours keep their meaning
-        if (verified.option) header.answer = { ...header.answer, option: verified.option }; // the computed answer wins
-        const h = validateHeader(header);
-        if (!h.ok) log(`${q.id}: header problems: ${formatReport(h)}`);
-        plan = { ...header, source, facts: sol.facts, boards };
-        ctx = contextOf();
-        publish(); // the tutor can join now
-        mark('lesson header written');
-        if (!obj.role) return;
+      for (const ev of writer.push(line)) {
+        if (ev.header) {
+          plan = writer.plan;
+          ctx = contextOf();
+          publish(); // the tutor can join now
+          mark('lesson header written');
+          continue;
+        }
+        if (ev.fixes.length) (summary.normalized ||= []).push(...ev.fixes);
+        if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour the board declared is in the key now
+        if (ev.board === (qb ? 1 : 0)) mark('first lesson board written');
+        place(ev.board, acceptBoard(ev.board));
       }
-      if (!obj.role || !Array.isArray(obj.beats)) { log(`${q.id}: a line that is not a board was skipped`); return; }
-      const bi = boards.push(prepareBoard(obj)) - 1;
-      if (bi === (qb ? 1 : 0)) mark('first lesson board written');
-      place(bi, acceptBoard(bi));
     };
     const split = lineSplitter();
     // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
