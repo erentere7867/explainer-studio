@@ -262,28 +262,77 @@ export function boardNumber(v) {
 export const factTable = (facts) => Object.entries(facts || {})
   .map(([k, f]) => `  ${k} = ${boardNumber(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
 
-export function plannerPrompt(q, solved, facts, verified, style, options = {}) {
+/** Default titles of the boards that are not steps (the reference lessons'); the writer may write its own. */
+const TITLES = { question: null, picture: 'Picture it: …', idea: 'The big idea', answer: 'Answer and sense check', spot: 'Spot it next time',
+  your_turn: 'Your turn', recap: 'Recap: say it back' };
+
+/**
+ * The lesson's boards, decided by the harness before a word is written: the type's roles in their order and counts,
+ * and one step board per step of the solver's analysis ("Step k of N · <the question it answers>"; consecutive steps
+ * share a board when the type allows fewer, and choosing the option is the answer board's). Structure comes from
+ * here, not from the writer's thinking: a required board that does not arrive is written by the harness (live.mjs).
+ * Returns [{ role, title, answers?, optional? }] in order; optional entries (concept, formula) may be left out.
+ */
+export function lessonOutline(style, options = {}, solved = {}, { label = 'Question 1' } = {}) {
+  const st = effectiveStyle(style, options);
+  const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0] || st.ranks[a][1] - st.ranks[b][1]);
+  const asked = (solved.steps || []).filter((x) => !/\b(options?|choices?)\b/i.test(x)); // picking the option is the answer board's
+  const n = Math.max(1, Math.min(asked.length, st.max?.step ?? asked.length));
+  const groups = Array.from({ length: n }, (_, k) => asked.slice(Math.floor((k * asked.length) / n), Math.floor(((k + 1) * asked.length) / n)));
+  return roles.flatMap((role) => {
+    if (role === 'step') return groups.map((g, k) => ({ role, title: `Step ${k + 1} of ${n} · …`, answers: g.join(' Then: ') || solved.asked || '' }));
+    if (!st.required[role]) return [{ role, optional: true }];
+    return [{ role, title: role === 'question' ? label : TITLES[role] }];
+  });
+}
+
+/** The outline as the writer reads it. */
+function outlineText(outline, st, { qboard = false } = {}) {
+  const line = (e) => {
+    if (e.optional) return e.role === 'concept' ? '  (concept boards, 0–2, here only for fundamentals the steps need)'
+      : `  (a ${e.role} board, here only if ${e.role === 'formula' ? 'the question rests on a textbook equation' : 'it helps'})`;
+    const extra = e.role === 'step' ? `   answers: ${e.answers}` : e.role === 'question' && qboard ? '   (already playing: do not write it)' : '';
+    return `  ${e.role.padEnd(9)} "${e.title}"${extra}`;
+  };
+  return `LESSON OUTLINE (decided for you: write exactly these boards, in this order, each as the guide for its role says;
+a step's title keeps "Step k of N · " and ends with the question that step answers, in at most 8 words):
+${outline.map(line).join('\n')}`;
+}
+
+/** The student's profile (a short text from the learner model), last in the prompt: it changes per student, and the
+ * prompt before it stays a shared, cached prefix. */
+export const studentSection = (learner) => (learner ? `\n\nSTUDENT (adapt the explanations to this student; never the structure or the numbers):\n${String(learner).trim()}` : '');
+
+/**
+ * The planner's request for one lesson (the user prompt; plannerSystem is the cached system prompt): the question,
+ * the verified answer, the solver's analysis, the outline and the facts, then `stream` (the streamed output's format:
+ * { qboard, colors } or {} for no question board yet), then the student's profile (options.learner), always last.
+ */
+export function plannerPrompt(q, solved, facts, verified, style, options = {}, { stream = null } = {}) {
   const st = effectiveStyle(style, options);
   const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
     options.pauses === false && 'pauses'].filter(Boolean);
+  const label = `Question ${Number(q.id.replace(/\D/g, ''))}`;
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
-${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out. Required boards for this lesson: ${requiredText(st)}.\n` : ''}
-QUESTION ${q.id} (label it "Question ${Number(q.id.replace(/\D/g, ''))}")
+${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
+QUESTION ${q.id} (label it "${label}")
 ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
 
-VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? '' : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
+VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value !== undefined && verified.value !== null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. It was computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ` The answer board picks it with an "answer" cue on its options block.` : ' There are no options: show the answer in a box, with no options block and no answer cue.'}
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
-  steps: ${solved.steps.map((s, i) => `${i + 1}. ${s}`).join('  ')}
+  steps: ${solved.steps.map((x, i) => `${i + 1}. ${x}`).join('  ')}
   trap: ${solved.trap}${practiceProblem(solved, style, options) ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
+
+${outlineText(lessonOutline(style, options, solved, { label }), st, { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
 ${factTable(facts)}
 
-Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Return only the JSON lesson plan.`;
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}) : ''}${studentSection(options.learner)}`;
 }
 
 export const REPAIR = (report) => `Your lesson plan was not accepted. Fix every error below (and the warnings where you can) and return the

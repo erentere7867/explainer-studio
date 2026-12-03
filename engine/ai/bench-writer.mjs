@@ -165,13 +165,14 @@ function bench(run) {
   const plan = writer.plan;
   result.missing = [];
   if (plan) {
-    // Boards the harness writes itself once the stream ends (the completion guarantee), when it can.
-    const filled = live.missingBoards?.(plan, style, options) || [];
-    result.missing = filled.map((m) => m.role);
+    // Boards the harness writes itself once the stream ends (the completion guarantee): each one is a small call.
+    result.missing = live.missingRoles(plan.boards.map((b) => b.role), style, options);
     const fctx = lessonContext(plan);
     const report = validateLesson(plan, plan.boards.map((_, i) => validateBoard(plan, i, fctx)), fctx);
-    result.blocking = report.errors.filter(live.isBlocking).map((e) => e.message);
-    result.shape = report.errors.filter((e) => !live.isBlocking(e)).map((e) => e.message);
+    // What the harness's own boards resolve is not an error of the lesson any more.
+    const filled = (e) => result.missing.some((r) => e.message.includes(`"${r}" board`));
+    result.blocking = report.errors.filter((e) => live.isBlocking(e) && !filled(e)).map((e) => e.message);
+    result.shape = report.errors.filter((e) => !live.isBlocking(e) && !filled(e)).map((e) => e.message);
   } else {
     result.blocking = ['the lesson writer returned no lesson'];
     result.shape = [];

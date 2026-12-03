@@ -45,12 +45,12 @@ export function verifyAnswer(q, ans) {
 export const MAX_TOKENS = { extract: 8192, solver: 16384, planner: { quick: 4096, explain: 8192, teach: 16384 }, board: 4096 };
 /** Reasoning per stage, for model specs without their own "#effort". Solving thinks hard: a wrong answer is the worst
  * failure, the answer key that would catch one is often missing, and solving is a small part of the cost (about
- * $0.003 a question with DeepSeek). Writing the lesson thinks little: thinking was three quarters of its output, and the
- * board checks and repairs catch what low effort misses. A quick lesson is written without thinking: measured on six
- * questions, every lesson came through, at half the cost, its first board 4 s after solving instead of 19 s. Longer
- * types keep low effort: without it a teach lesson once left out its answer board. A board's repair thinks as its
- * lesson's writer does. */
-export const EFFORT = { solver: 'high', planner: { quick: 'none', explain: 'low', teach: 'low' } };
+ * $0.003 a question with DeepSeek). Writing the lesson does not think, for every type: with thinking, DeepSeek's first
+ * teach board came after 50–85 s (16k thinking tokens); without it, after 3–7 s. What the thinking bought (the
+ * lesson's structure) now comes from the harness: the outline in the prompt (lessonOutline), its own fixes to each
+ * board (fix.mjs), small repairs of one board, and the boards it writes itself when one is missing. Repairs and those
+ * boards do not think either. */
+export const EFFORT = { solver: 'high', planner: { quick: 'none', explain: 'none', teach: 'none' } };
 
 /** The boards every error is in, when every error is inside a board (else null: the plan itself needs work). */
 export function errorBoards(report) {
@@ -286,6 +286,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     if (spoken.length) log(`${q.id}: spoke ${spoken.length} isotope symbol(s) as words`);
     p.style = style; // the type the student chose, whatever the model wrote
     p.options = options;
+    if (q.concepts?.length) p.concepts = q.concepts; // the reader's, when it named them
     const twin = practiceProblem(solved, style, options);
     p.source = { text: q.text, options: q.options || [], constants: constants || '', ...(twin && { twin }) };
     p.facts = run.facts;

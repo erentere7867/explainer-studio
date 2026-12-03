@@ -14,6 +14,10 @@ import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
 
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
+// The engine's progress events, kept here instead of printed (a test reads them back).
+const { parseEvent, setEventSink } = await import('../events.mjs');
+let events = [];
+setEventSink((line) => events.push(parseEvent(line)));
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 const q = { id: 'q01', key: 'E', options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'],
@@ -207,9 +211,17 @@ await test('live: the question board plays first, boards stream in, a bad board 
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
   let checked;
+  events = [];
   const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {},
     check: (_dir, timeline) => { checked = timeline.dur; return []; } });
   const stages = r.summary.calls.map((c) => c.stage);
+  // The typed events, as the server reads them: stages in order, the answer, one cost per call, every board, the end.
+  assert.deepEqual(events.filter((e) => e.type === 'stage').map((e) => e.stage), ['solving', 'writing', 'recording', 'checking']);
+  assert.deepEqual(events.find((e) => e.type === 'solved'), { ...events.find((e) => e.type === 'solved'), option: 'E', agreement: 'key' });
+  assert.deepEqual(events.filter((e) => e.type === 'cost' && e.stage !== 'tts').map((e) => e.stage).sort(), [...stages].sort());
+  assert.deepEqual(events.filter((e) => e.type === 'board').map((e) => e.k), boards.map((_, i) => i));
+  assert.ok(events.filter((e) => e.type === 'board').every((e) => e.published >= e.k + 1 && e.title && e.dur > 0));
+  assert.deepEqual(events.at(-1), { ...events.at(-1), type: 'done', boards: boards.length });
   assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board', 'board-repair', 'planner']);
   assert.equal(r.plan.boards.length, boards.length);
   const feed = liveFeed(out);
@@ -282,19 +294,40 @@ await test('live: a streamed board brings a derived value; later boards may show
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan), []); // the finished lesson has only the values its boards brought
 });
-await test('live: missing answer fails the lesson but preserves its playable boards', async () => {
-  const { liveLesson, liveFeed } = await import('./live.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'live-missing-answer-'));
+await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
+  const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');
+  assert.deepEqual(missingRoles(['question', 'idea', 'step'], 'quick', {}, 'spot'), ['answer']);
+  assert.deepEqual(missingRoles(['question', 'idea', 'step', 'answer'], 'quick'), ['spot']);
+  assert.deepEqual(missingRoles(['question', 'concept'], 'teach', {}, 'concept'), []); // a concept may come before the picture
   const { boards, ...header } = good;
-  writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: boards[0] }));
-  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => b.role !== 'answer')].map((b) => JSON.stringify(b)).join('\n'));
-  const outDir = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-  await assert.rejects(liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }), /"answer" board/);
-  const feed = liveFeed(outDir);
+  const run = async (written) => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-complete-'));
+    writeFileSync(join(dir, 'board-1.txt'), JSON.stringify({ colors: good.colors, board: boards[0] }));
+    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+    // The writer leaves out the answer (between the steps and "spot") and the recap (the last board).
+    writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => !['answer', 'recap'].includes(b.role))].map((b) => JSON.stringify(b)).join('\n'));
+    written.forEach((b, i) => writeFileSync(join(dir, `board-write-${i + 1}.txt`), JSON.stringify(b)));
+    const outDir = join(dir, 'out');
+    const result = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }).catch((e) => e);
+    return { result, outDir, dir };
+  };
+  // The answer board without its cue, as a cheap writer might write it: the harness adds the cue on the options.
+  const answer = structuredClone(boards.find((b) => b.role === 'answer'));
+  delete answer.beats[0].cues;
+  const ok = await run([answer, boards.at(-1)]);
+  assert.ok(!(ok.result instanceof Error), ok.result.message);
+  assert.deepEqual(ok.result.plan.boards.map((b) => b.role), boards.map((b) => b.role)); // each where it belongs
+  assert.deepEqual(ok.result.summary.written.map((w) => w.role), ['answer', 'recap']);
+  assert.deepEqual(ok.result.summary.lesson.errors, []);
+  assert.match(readFileSync(join(ok.outDir, 'ai', 'board-write-1.prompt.txt'), 'utf8'), /WRITE the missing board \(after "Step 4 of 4 · Cubic metres to litres", before "How to spot[^"]*"\): role "answer"[\s\S]*pick option E/);
+  assert.equal(liveFeed(ok.outDir).status, 'done');
+  // When the answer board cannot be written, the lesson fails, and what played keeps playing.
+  const bad = await run([]);
+  assert.match(bad.result.message, /"answer" board/);
+  const feed = liveFeed(bad.outDir);
   assert.equal(feed.status, 'failed');
-  assert.ok(feed.segments.length > 0);
+  assert.ok(feed.segments.length > 5);
 });
 
 await test('live: attached questions use the verified transcription on the opening board', async () => {
@@ -524,7 +557,7 @@ await test('live: after the boards played, a wrong or missing answer fails the l
   const { isBlocking } = await import('./live.mjs');
   assert.ok(isBlocking({ path: 'answer', message: 'the answer is option B but no "answer" cue picks it' }));
   assert.ok(isBlocking({ path: 'boards', message: 'the Quick solve style needs a "answer" board' }));
-  assert.ok(isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
+  assert.ok(!isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
   assert.ok(!isBlocking({ path: 'boards', message: 'the Quick solve style needs a "spot" board' }));
   assert.ok(!isBlocking({ path: 'boards', message: '4 "step" boards; the Explain style allows at most 3' }));
   assert.ok(!isBlocking({ path: 'key_sentence', message: 'the key sentence is said word for word 1 time(s); this style needs 2' }));
@@ -544,6 +577,33 @@ await test('prompts: facts as a board writes them; the practice problem only for
   const facts = { dV_L: { value: 19.74, unit: 'L' } }, verified = { option: 'E' };
   assert.match(plannerPrompt(q, solved, facts, verified, 'teach'), /twin problem for "your turn"/);
   assert.doesNotMatch(plannerPrompt(q, solved, facts, verified, 'quick'), /twin problem/);
+});
+await test('prompts: the outline comes from the type and the solver\'s steps; the student\'s profile goes last', async () => {
+  const { lessonOutline, plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const solved = { ...JSON.parse(solverAnswer), steps: ['How much energy is lost?', 'How much leaves as heat?', 'What is the work?', 'What volume does it push?', 'Which option is closest?'] };
+  const teach = lessonOutline('teach', {}, solved);
+  assert.deepEqual(teach.filter((e) => !e.optional).map((e) => e.role), ['question', 'picture', 'idea', 'step', 'step', 'step', 'step', 'answer', 'spot', 'your_turn', 'recap']);
+  assert.deepEqual(teach.filter((e) => e.optional).map((e) => e.role), ['concept', 'formula']);
+  assert.equal(teach[4].title, 'Step 1 of 4 · …');
+  assert.equal(teach[4].answers, 'How much energy is lost?'); // choosing the option is the answer board's, not a step
+  const quick = lessonOutline('quick', { recap: false }, solved);
+  assert.deepEqual(quick.filter((e) => e.role === 'step').map((e) => e.answers), ['How much energy is lost?', 'How much leaves as heat?',
+    'What is the work? Then: What volume does it push?']); // at most 3 steps: the last two share a board
+  assert.deepEqual(lessonOutline('teach', { practice: false, recap: false }, solved).filter((e) => ['your_turn', 'recap'].includes(e.role)), []);
+  const facts = { dV_L: { value: 19.74, unit: 'L' } }, verified = { option: 'E' };
+  const prompt = plannerPrompt(q, solved, facts, verified, 'teach', { learner: 'Knows moles; mixes up heat and work.' }, { stream: { qboard: { role: 'question' }, colors: {} } });
+  assert.match(prompt, /LESSON OUTLINE[\s\S]*step +"Step 4 of 4 · …" +answers: What volume does it push\?[\s\S]*STREAMED OUTPUT[\s\S]*\nSTUDENT [^\n]*\nKnows moles; mixes up heat and work\.$/);
+  assert.match(prompt, /add "concepts"/); // the reader named none: the writer does
+  assert.doesNotMatch(plannerPrompt({ ...q, concepts: ['enthalpy'] }, solved, facts, verified, 'teach'), /concepts|\nSTUDENT \(/);
+  assert.doesNotMatch(plannerSystem('teach'), /\nSTUDENT \(/); // the cached prefix is the same for every student
+  const { lessonStream } = await import('./live.mjs');
+  const base = { label: 'Question 1', style: 'teach', options: {}, verified, source: { text: q.text }, facts };
+  const theirs = lessonStream({ ...base, concepts: ['enthalpy', 'work'] });
+  theirs.push(JSON.stringify({ topic: 't', concepts: ['Other'] }));
+  assert.deepEqual(theirs.plan.concepts, ['enthalpy', 'work']);
+  const written = lessonStream(base);
+  written.push(JSON.stringify({ topic: 't', concepts: ['Enthalpy ', 'PV work'] }));
+  assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
 });
 
 await test('normalize: a box without a heading gets its kind\'s usual one, instead of a repair call', () => {

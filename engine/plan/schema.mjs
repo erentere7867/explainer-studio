@@ -139,6 +139,9 @@ export const planSchema = obj({
   language: str,
   colors: { type: 'object', minProperties: 1, propertyNames: { enum: QUANTITY_COLORS }, additionalProperties: str },
   key_sentence: str,
+  // The concepts the lesson teaches (2–5 lower-case names, e.g. "limiting reagent"), for the learner model: the
+  // question's own when the reader named them, else the writer's.
+  concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
   // Choices the user made (set by the harness, not the model): twin problem and recap boards, think pauses.
   options: obj({ practice: { type: 'boolean' }, recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
