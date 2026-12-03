@@ -10,8 +10,11 @@ import { runPython, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
 import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
 import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
+import { parseEvent, setEventSink } from '../events.mjs';
 
 let n = 0;
+const events = []; // the engine's progress events, kept here instead of printed
+setEventSink((line) => events.push(parseEvent(line)));
 const test = async (name, fn) => { await fn(); n++; console.log(`ok ${n} ${name}`); };
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -24,9 +27,10 @@ const python = read('./fixtures/q01-2026-solver.py')
   .replace(/facts = \{\}\ndef fact[\s\S]*?return value\n/, '')
   .replace(/print\(json\.dumps.*\n/, 'answer(dV_L, option="E", unit="L")\n')
   .replace('import json\n', '');
+// The solver's answer: the reference program, which also records the twin's answer as twin_answer.
 const solverAnswer = JSON.stringify({ asked: 'the volume the gas pushes out at 1 atm', big_idea: 'bomb heat is everything; cylinder heat is everything minus the pushing',
   steps: ['How much energy is lost in total?', 'How much leaves as heat in the cylinder?', 'What is the work?', 'What volume does that work push?'],
-  trap: 'subtracting the wrong way round gives a shrinking volume', twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV', python });
+  trap: 'subtracting the wrong way round gives a shrinking volume', twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV', python: `${python}fact("twin_answer", tdV * 1000, "L")\n` });
 
 const good = JSON.parse(read('../../lessons/kim101e-plan/q01.json'));
 const flawed = structuredClone(good);
@@ -69,7 +73,7 @@ await test('pipeline: solve, verify, plan, repair (offline replay)', async () =>
   assert.match(repair, /Your lesson plan was not accepted/);
   assert.equal(r.report.ok, true, JSON.stringify(r.report.errors));
   assert.ok(r.report.stats.numbersChecked > 100);
-  assert.equal(Object.keys(r.plan.facts).length, 19);
+  assert.equal(Object.keys(r.plan.facts).length, 20);
 });
 await test('pipeline: the solver reads the original and corrects a misread copy', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
@@ -113,11 +117,16 @@ await test('pipeline: another upload of the same question reuses the shared solu
   await assert.rejects(generate({ q: { ...q, key: 'A' }, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job3'), sharedDir, solveOnly: true,
     outDir: join(dir, 'c'), log: () => {} }), /no recorded response/);
 });
-await test('pipeline: stops when the answer disagrees with the key', async () => {
+await test('pipeline: an answer the key refutes goes to a high-effort solve; if that one disagrees too, no lesson is written', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'solver-high-1.txt'), solverAnswer);
   await assert.rejects(generate({ q: { ...q, key: 'D' }, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} }),
     /solver answered E, key says D; no lesson written/);
+  const summary = JSON.parse(readFileSync(join(dir, 'out', 'ai', 'summary.json'), 'utf8'));
+  assert.deepEqual(summary.solver.tracks.map((t) => [t.track, t.model.split('#')[1], t.answer]), [['solver', 'low', 'E'], ['solver-high', 'high', 'E']]);
+  assert.equal(summary.calls.length, 2); // the calls of a failed solve are counted (and paid)
+  for (const f of ['solver-1.prompt.txt', 'solver-high-1.prompt.txt']) assert.doesNotMatch(readFileSync(join(dir, 'out', 'ai', f), 'utf8'), /\bkey\b/i);
 });
 await test('pace: word times follow the audio after silences are removed', () => {
   const R = 24000, cuts = [[1 * R, 2 * R], [5 * R, 5.5 * R], [8 * R, 9 * R]]; // remove 1-2 s, 5-5.5 s, 8-9 s
@@ -231,7 +240,7 @@ await test('live: the question board plays first, boards stream in, a bad board 
   // The lesson so far, for the tutor: the boards that were shown, with the facts.
   const sofar = JSON.parse(readFileSync(join(out, 'ai', 'plan.json'), 'utf8'));
   assert.equal(sofar.boards.length, boards.length);
-  assert.equal(Object.keys(sofar.facts).length, 19);
+  assert.equal(Object.keys(sofar.facts).length, 20);
   // Lines arrive in pieces: only complete lines come out.
   const sp = lineSplitter();
   assert.deepEqual(sp.push('{"a":1}\n{"b"'), ['{"a":1}']);
@@ -503,16 +512,201 @@ await test('pipeline: the solver with run_python sees its facts and the option t
   assert.equal(r.solved.python, python); // "same as last run" is the program the tool ran
   assert.ok(Object.keys(r.facts).length > 5);
   const { toolResult } = await import('./pipeline.mjs');
-  const seen = toolResult(q, python);
+  const seen = await toolResult(q, python);
   assert.match(seen, /check: matches option E/);
   assert.match(seen, /facts \(\d+\):/);
   assert.doesNotMatch(seen, /key/i); // the answer key is never shown to the solver
-  assert.match(toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /check: the computed answer 5 is more than 1.5% away/);
-  assert.match(toolResult(q, 'raise ValueError("boom")'), /the program failed:[\s\S]*boom/);
-  assert.match(toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /missing: no twin_answer fact/);
-  // The reference program predates twin_answer: the tool says so, and is quiet once it is recorded.
+  assert.match(await toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /check: the computed answer 5 is more than 1.5% away/);
+  assert.match(await toolResult(q, 'raise ValueError("boom")'), /the program failed:[\s\S]*boom/);
+  assert.match(await toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /missing: no twin_answer fact/);
+  // The reference program predates twin_answer: the tool says so, and is quiet once it is recorded, or when the
+  // lesson has no "your turn" board (no twin was asked for).
   assert.match(seen, /missing: no twin_answer fact/);
-  assert.doesNotMatch(toolResult(q, `${python}\nfact("twin_answer", twin_dV_L, "L")`), /missing:/);
+  assert.doesNotMatch(await toolResult(q, `${python}\nfact("twin_answer", twin_dV_L, "L")`), /missing:/);
+  assert.doesNotMatch(await toolResult(q, python, { twin: false }), /missing:/);
+});
+
+// Solver answers for the agreement tests: the reference solution, one that picks another option, one whose program fails.
+const answerWith = (python) => JSON.stringify({ ...JSON.parse(solverAnswer), python });
+const otherOption = answerWith('fact("dV_L", 12.01, "L")\nanswer(12.01, option="B", unit="L")\n');
+const broken = answerWith('raise ValueError("boom")\n');
+const solveIn = async (dir, opts = {}) => {
+  const { solve } = await import('./solve.mjs');
+  events.length = 0;
+  return solve({ q: { ...q, key: null }, constants, llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {}, ...opts });
+};
+
+await test('solver: two low-effort solves that agree are accepted, side by side, the second asked to work it out on its own', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agree-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'solver-b-1.txt'), answerWith(python)); // the same answer by its own program (no twin asked of it)
+  const r = await solveIn(dir);
+  assert.equal(r.summary.solver.agreement, 'agree');
+  assert.equal(r.verified.option, 'E');
+  assert.deepEqual(r.calls.map((c) => [c.track, c.model.split('#')[1]]).sort(), [['solver', 'low'], ['solver-b', 'low']]); // in the order they ended
+  assert.deepEqual(events.filter((e) => e.type === 'solved').map(({ t, ...e }) => e), [{ type: 'solved', option: 'E', value: r.verified.value, unit: 'L', agreement: 'agree' }]);
+  assert.equal(events.filter((e) => e.type === 'cost' && e.stage === 'solver').length, 2);
+  // One fixed prefix (system prompt and question) for both; what differs comes last.
+  const [a, b] = ['solver-1', 'solver-b-1'].map((f) => readFileSync(join(dir, 'out', 'ai', `${f}.prompt.txt`), 'utf8'));
+  const common = a.slice(0, a.indexOf('Constants and data'));
+  assert.ok(common.length > 1000 && b.startsWith(common));
+  assert.match(a, /Also write a twin problem/);
+  assert.match(b, /No twin problem/);
+  assert.match(b, /compared with another solver's/);
+  assert.doesNotMatch(a, /compared with another solver's/);
+});
+
+await test('solver: a disagreement, or a solve that fails twice, goes to one high-effort solve, which decides', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agree-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'solver-b-1.txt'), otherOption);
+  writeFileSync(join(dir, 'solver-high-1.txt'), solverAnswer);
+  const r = await solveIn(dir);
+  assert.equal(r.summary.solver.agreement, 'escalated');
+  assert.deepEqual(r.summary.solver.tracks.map((t) => [t.track, t.answer]), [['solver', 'E'], ['solver-b', 'B'], ['solver-high', 'E']]);
+  assert.equal(r.calls.at(-1).model.split('#')[1], 'high');
+  assert.equal(events.find((e) => e.type === 'solved').agreement, 'escalated');
+  // The second solve's program fails, and fails again after it is told why.
+  const dir2 = mkdtempSync(join(tmpdir(), 'agree-'));
+  writeFileSync(join(dir2, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir2, 'solver-b-1.txt'), broken);
+  writeFileSync(join(dir2, 'solver-b-2.txt'), broken);
+  writeFileSync(join(dir2, 'solver-high-1.txt'), solverAnswer);
+  const r2 = await solveIn(dir2);
+  assert.equal(r2.summary.solver.agreement, 'escalated');
+  assert.match(readFileSync(join(dir2, 'out', 'ai', 'solver-b-2.prompt.txt'), 'utf8'), /your Python failed:[\s\S]*boom[\s\S]*Return the complete corrected JSON/);
+  // A high solve that fails too, with no fallback: no answer, no lesson.
+  const dir3 = mkdtempSync(join(tmpdir(), 'agree-'));
+  for (const f of ['solver-1', 'solver-b-1', 'solver-high-1', 'solver-high-2']) writeFileSync(join(dir3, `${f}.txt`), f === 'solver-1' ? solverAnswer : broken);
+  writeFileSync(join(dir3, 'solver-b-2.txt'), broken);
+  await assert.rejects(solveIn(dir3), (e) => /the solver failed \(solver E, solver-b failed, solver-high failed\)/.test(e.message) && e.solve.calls.length === 5);
+  // With $SOLVER_FALLBACK, the fallback decides after the high solve.
+  const dir4 = mkdtempSync(join(tmpdir(), 'agree-')), fb = mkdtempSync(join(tmpdir(), 'fallback-'));
+  for (const f of ['solver-1', 'solver-b-1', 'solver-high-1', 'solver-high-2']) writeFileSync(join(dir4, `${f}.txt`), f === 'solver-1' ? solverAnswer : broken);
+  writeFileSync(join(dir4, 'solver-b-2.txt'), broken);
+  writeFileSync(join(fb, 'solver-fallback-1.txt'), solverAnswer);
+  const r4 = await solveIn(dir4, { fallbackLlm: `replay:${fb}` });
+  assert.deepEqual([r4.summary.solver.agreement, r4.summary.solver.model, r4.verified.option], ['escalated', `replay:${fb}#high`, 'E']);
+});
+
+await test('solver: with an answer key one low solve is enough; APP_SOLVER_MODE=single is one high solve', async () => {
+  const { solve } = await import('./solve.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'key-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  events.length = 0;
+  const r = await solve({ q, constants, llm: `replay:${dir}`, outDir: join(dir, 'a'), log: () => {} });
+  assert.deepEqual([r.summary.solver.agreement, r.calls.length, r.calls[0].model.split('#')[1]], ['key', 1, 'low']);
+  assert.equal(events.find((e) => e.type === 'solved').agreement, 'key');
+  // The key refutes the low solve, and the high one agrees with the key: accepted.
+  const dir2 = mkdtempSync(join(tmpdir(), 'key-'));
+  writeFileSync(join(dir2, 'solver-1.txt'), otherOption);
+  writeFileSync(join(dir2, 'solver-high-1.txt'), solverAnswer);
+  const r2 = await solve({ q, constants, llm: `replay:${dir2}`, outDir: join(dir2, 'a'), log: () => {} });
+  assert.deepEqual([r2.summary.solver.agreement, r2.verified.option], ['escalated', 'E']);
+  const dir3 = mkdtempSync(join(tmpdir(), 'single-'));
+  writeFileSync(join(dir3, 'solver-1.txt'), solverAnswer);
+  const r3 = await solveIn(dir3, { mode: 'single' });
+  assert.deepEqual([r3.summary.solver.agreement, r3.calls.length, r3.calls[0].model.split('#')[1]], ['single', 1, 'high']);
+  // A spec's own effort is kept for the first solves.
+  const dir4 = mkdtempSync(join(tmpdir(), 'single-'));
+  writeFileSync(join(dir4, 'solver-1.txt'), solverAnswer);
+  const r4 = await solve({ q, constants, llm: `replay:${dir4}#none`, outDir: join(dir4, 'a'), log: () => {} });
+  assert.equal(r4.calls[0].model, `replay:${dir4}#none`);
+});
+
+await test('solver: open questions agree within 0.5% in the same unit, however it is written', async () => {
+  const { sameAnswer, unitKey } = await import('./solve.mjs');
+  assert.equal(unitKey('kJ/mol'), unitKey('kJ mol^-1'));
+  assert.equal(unitKey('kJ·mol⁻¹'), unitKey('kJ mol-1'));
+  assert.equal(unitKey('mL'), unitKey('ml'));
+  assert.notEqual(unitKey('M'), unitKey('m'));
+  assert.notEqual(unitKey('J'), unitKey('kJ'));
+  const open = (value, unit, option = null) => ({ q: { options: [] }, verified: { option, value, unit } });
+  assert.ok(sameAnswer(open(50.0, 'kJ/mol'), open(50.2, 'kJ mol^-1')));
+  assert.ok(!sameAnswer(open(50.0, 'kJ/mol'), open(50.5, 'kJ/mol')));
+  assert.ok(!sameAnswer(open(50.0, 'kJ/mol'), open(50.0, 'J/mol')));
+  const mc = (option, options = ['a', 'b']) => ({ q: { options }, verified: { option } });
+  assert.ok(sameAnswer(mc('B'), mc('B')) && !sameAnswer(mc('A'), mc('B')) && !sameAnswer(mc('B'), mc('B', ['a', 'c'])));
+});
+
+await test('solver: a twin only when the lesson has a "your turn" board; a kept solution without one gets it from a twin-only call', async () => {
+  const { needsTwin } = await import('./solve.mjs');
+  assert.deepEqual([needsTwin('teach'), needsTwin('teach', { practice: false }), needsTwin('explain'), needsTwin('quick')], [true, false, false, false]);
+  const dir = mkdtempSync(join(tmpdir(), 'twin-')), cacheDir = join(dir, 'solved'), sharedDir = join(dir, 'shared');
+  const noTwin = answerWith(python.replace(/^.*twin.*$/gm, '')); // a solution for a quick lesson: no twin problem
+  const quick = JSON.parse(noTwin);
+  delete quick.twin;
+  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify(quick));
+  const first = await generate({ q, constants, llm: `replay:${dir}`, style: 'quick', cacheDir, sharedDir, solveOnly: true, outDir: join(dir, 'a'), log: () => {} });
+  assert.equal(first.summary.solver.hasTwin, false);
+  assert.match(readFileSync(join(dir, 'a', 'ai', 'solver-1.prompt.txt'), 'utf8'), /No twin problem/);
+  assert.ok(!Object.keys(first.facts).some((k) => k.startsWith('twin_')));
+  // A teach lesson of the same question: one small call writes and solves the twin; the solution is not solved again.
+  const twinProgram = 'tC = fact("twin_C", 3.00, "kJ/K"); tdT = fact("twin_dT", 15, "K")\nfact("twin_answer", 8.37, "L")\nfact("stray", 1)\n';
+  writeFileSync(join(dir, 'twin-1.txt'), JSON.stringify({ twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV', python: 'fact("twin_C", 3.00)\n' }));
+  writeFileSync(join(dir, 'twin-2.txt'), JSON.stringify({ twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV', python: twinProgram }));
+  const teach = await generate({ q, constants, llm: `replay:${dir}`, style: 'teach', cacheDir, sharedDir, solveOnly: true, outDir: join(dir, 'b'), log: () => {} });
+  assert.deepEqual(teach.calls.map((c) => [c.track, c.model.split('#')[1]]), [['twin', 'low'], ['twin', 'low']]); // the first had no twin_answer
+  assert.match(readFileSync(join(dir, 'b', 'ai', 'twin-2.prompt.txt'), 'utf8'), /no twin_answer fact/);
+  assert.equal(teach.solved.twin, 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV');
+  assert.deepEqual(Object.keys(teach.facts).filter((k) => k.startsWith('twin_')), ['twin_C', 'twin_dT', 'twin_answer']);
+  assert.ok(!('stray' in teach.facts)); // only the twin's own facts join the solution
+  assert.equal(teach.summary.solver.cached, true);
+  const { practiceProblem } = await import('./prompts.mjs');
+  assert.equal(practiceProblem(teach.solved, 'teach'), teach.solved.twin);
+  // Kept with its twin now, here and for every upload: the next teach lesson calls nothing.
+  const again = await generate({ q, constants, llm: `replay:${dir}`, style: 'teach', cacheDir, sharedDir, solveOnly: true, outDir: join(dir, 'c'), log: () => {} });
+  assert.deepEqual([again.calls.length, again.summary.solver.hasTwin], [0, true]);
+  const other = await generate({ q: { ...q, id: 'q09' }, constants, llm: `replay:${dir}`, style: 'teach', cacheDir: join(dir, 'job2'), sharedDir, solveOnly: true, outDir: join(dir, 'd'), log: () => {} });
+  assert.deepEqual([other.calls.length, other.summary.solver.cached, other.solved.twin], [0, 'shared', teach.solved.twin]);
+});
+
+await test('fingerprint: OCR noise still finds a shared solution; other numbers, options, units or meaning never do', async () => {
+  const { questionFingerprint, sameQuestion } = await import('./solve.mjs');
+  const base = { text: 'A mixture is composed of oxalic acid (H2C2O4) and NaCl. A 2.16 g sample of this mixture is dissolved completely in water. ' +
+    'Resulting solution requires 29.58 mL 0.55 M NaOH(aq) to neutralize completely. Calculate the mole fraction of NaCl in the mixture.',
+  options: ['0.52', '0.64', '0.75', '0.18', '0.37'] };
+  const fp = (text, options = base.options, c = constants) => questionFingerprint({ text, options }, c);
+  const same = (text, options, c) => sameQuestion(fp(base.text), fp(text, options, c));
+  const near = {
+    'ml for mL, spacing and punctuation': base.text.replace('29.58 mL', '29.58ml').replace('NaOH(aq)', 'NaOH (aq)').replace(/\. /g, '.  ').replace('Calculate', 'calculate'),
+    'subscripts and a dropped word': base.text.replace('H2C2O4', 'H₂C₂O₄').replace('completely in water', 'in water'),
+    'a misread word': base.text.replace('dissolved', 'dissoIved'),
+    'options with other spacing': [base.text, base.options.map((o) => ` ${o} `)],
+  };
+  for (const [why, t] of Object.entries(near)) assert.ok(Array.isArray(t) ? same(...t) : same(t), `should match: ${why}`);
+  const differ = {
+    'a number changed': base.text.replace('2.16 g', '2.61 g'),
+    'a number written otherwise': base.text.replace('0.55 M', '0.550 M'),
+    'two numbers swapped': base.text.replace('2.16 g', '29.58 g').replace('29.58 mL', '2.16 mL'),
+    'a sign': base.text.replace('2.16 g', '-2.16 g'),
+    'molal for molar': base.text.replace('0.55 M', '0.55 m'),
+    'grams for milligrams': base.text.replace('2.16 g', '2.16 mg'),
+    'another asked quantity': base.text.replace('the mole fraction of NaCl', 'the mass percent of oxalic acid'),
+    'not': base.text.replace('Calculate the', 'Calculate what is not the'),
+    'least for most': [`${base.text} Which is the most likely?`, `${base.text} Which is the least likely?`],
+    'an option changed': [base.text, ['0.52', '0.64', '0.57', '0.18', '0.37']],
+    'options in another order': [base.text, ['0.64', '0.52', '0.75', '0.18', '0.37']],
+    'other constants': [base.text, base.options, '1 atm = 101.325 kPa'],
+  };
+  for (const [why, t] of Object.entries(differ)) {
+    if (why === 'least for most') assert.ok(!sameQuestion(fp(t[0]), fp(t[1])), why);
+    else assert.ok(!(Array.isArray(t) ? same(...t) : same(t)), `must not match: ${why}`);
+  }
+  assert.equal(fp(base.text).exact, fp(base.text.replace(/ /g, '  ')).exact); // spacing alone: the exact key already
+  // Through the shared store: a near-identical copy reuses the solution (no solver call) and is filed under its own key.
+  const dir = mkdtempSync(join(tmpdir(), 'shared-')), sharedDir = join(dir, 'shared');
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  await generate({ q, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job1'), sharedDir, solveOnly: true, outDir: join(dir, 'a'), log: () => {} });
+  const ocr = { ...q, id: 'q03', text: q.text.replace('4.12 kJ K^-1', '4.12 kJ K^-1 ,').replace('identical reaction', 'reaction') };
+  const r = await generate({ q: ocr, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job2'), sharedDir, solveOnly: true, outDir: join(dir, 'b'), log: () => {} });
+  assert.deepEqual([r.calls.length, r.summary.solver.cached, r.summary.solver.match, r.q.id, r.q.text], [0, 'shared', 'fuzzy', 'q03', q.text]);
+  const { solutionKey } = await import('./pipeline.mjs');
+  assert.ok(readdirSync(sharedDir).includes(`${solutionKey(ocr, constants)}.json`)); // the app finds it by its own copy now
+  assert.equal(readdirSync(join(sharedDir, 'index')).length, 1); // one group: the same numbers and options
+  // Another number: solved afresh (here: no recorded answer left).
+  await assert.rejects(generate({ q: { ...q, text: q.text.replace('72.16', '72.61') }, constants, llm: `replay:${dir}`, cacheDir: join(dir, 'job3'), sharedDir,
+    solveOnly: true, outDir: join(dir, 'c'), log: () => {} }), /no recorded response/);
 });
 
 await test('live: after the boards played, a wrong or missing answer fails the lesson; its shape does not', async () => {

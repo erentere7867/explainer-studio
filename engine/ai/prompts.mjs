@@ -5,6 +5,20 @@ import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../p
 
 // ───────────────────────────────────────── solver ─────────────────────────────────────────
 
+// The Python rules every program written for the harness follows (the solver's, and a practice problem's).
+const PYTHON_RULES = `Python rules:
+- Two helpers already exist: fact(name, value, unit="", means="") records a number (or a text result, such as a
+  formula) the lesson may show and returns it;
+  answer(value=None, option=None, unit="") records the final answer. Do not print anything yourself.
+- Call fact() for EVERY number the lesson will show or say: each given value, each intermediate result, each unit
+  conversion, each rounded value you will display, the estimate or rule of thumb, and the final answer. Names are
+  snake_case and say what the number is (rb87_fraction, dV_litres).
+- Use the data exactly as given in the question and the constants (including the atomic masses listed there).`;
+const PYTHON_LIMITS = `- Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy. No files, no network,
+  no eval/exec, no dunder names.`;
+
+// Fixed for every question and every solve (the request at the end of the user message says what varies: a twin
+// problem, a second opinion), so the whole system prompt is one cached prefix.
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths) for a teaching video, and you prove every number with code.
 
 When the original material (a photo, scan or PDF) is attached, it is the truth: the question text you are given was
@@ -14,30 +28,23 @@ figure shows (labels, values, arrows) even when the text does not mention it.
 
 Return one JSON object:
 {
-  "question": { "text": "the question exactly as in the original (corrected if the copy was wrong; any figure described in words with all its values)",
+  "question": only when the original material is attached: { "text": "the question exactly as in the original (corrected if the copy was wrong; any figure described in words with all its values)",
                 "options": ["option texts, without the letters", ...] or [] },
   "asked": "what the question really asks, in one plain sentence",
   "big_idea": "the single principle that cracks it, in plain words a beginner understands",
   "steps": ["each step of the solution as a question it answers, e.g. 'How many moles of gas are there?'"],
   "trap": "the most likely mistake and what catches it",
-  "twin": "a twin problem for the student: same type and recipe, different numbers (and options if the original has them)",
+  "twin": only when the request asks for one: "a twin problem for the student: same type and recipe, different numbers (and options if the original has them)",
   "python": "a Python program (see rules)"
 }
 
-Python rules:
-- Two helpers already exist: fact(name, value, unit="", means="") records a number (or a text result, such as a
-  formula) the lesson may show and returns it;
-  answer(value=None, option=None, unit="") records the final answer. Do not print anything yourself.
-- Call fact() for EVERY number the lesson will show or say: each given value, each intermediate result, each unit
-  conversion, each rounded value you will display, the estimate or rule of thumb, and the final answer. Names are
-  snake_case and say what the number is (rb87_fraction, dV_litres).
-- Use the data exactly as given in the question and the constants (including the atomic masses listed there).
+${PYTHON_RULES}
 - For multiple choice: compute the answer, then pick the option in code (for numeric options, the closest one) and
   call answer(value, option="D"). For a conceptual question, encode the reasoning (data tables, comparisons) in code
   and call answer(option="B").
-- Solve the twin problem in the same program, independently, with facts named twin_... and a fact twin_answer.
-- Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy. No files, no network,
-  no eval/exec, no dunder names.`;
+- When a twin problem is asked for, solve it in the same program, independently, with facts named twin_... and a fact
+  twin_answer.
+${PYTHON_LIMITS}`;
 
 /** Added to SOLVER_SYSTEM when the solver has the run_python tool (APP_SOLVER_TOOLS=1). */
 export const SOLVER_TOOLS = `
@@ -56,7 +63,15 @@ export const RUN_PYTHON = { type: 'function', function: { name: 'run_python',
   description: 'Run a solver program (fact() and answer() are defined) and see its facts, its answer and the option it matches.',
   parameters: { type: 'object', properties: { code: { type: 'string', description: 'the Python program' } }, required: ['code'] } } };
 
-export function solverPrompt(q, constants, { attached = false } = {}) {
+/** The second of two solves that must agree: the same question, approached on its own. */
+export const SECOND_OPINION = `Your solution will be compared with another solver's, so work it out on your own: from the definitions, balances
+and units rather than a remembered shortcut, and compute the answer before you compare it with the options.`;
+
+/**
+ * The question as the solver gets it. The parts that vary between solves of one question come last (twin: a twin
+ * problem is asked for; second: the second opinion of a pair), so every solve of it shares the prefix before them.
+ */
+export function solverPrompt(q, constants, { attached = false, twin = true, second = false } = {}) {
   return `${attached ? `The original material is attached; it may contain several questions. This is question ${Number(q.id.replace(/\D/g, ''))} of it.
 Its text as copied by a quick reader (check it against the original):
 ` : ''}QUESTION ${q.id}
@@ -64,7 +79,43 @@ ${q.text}
 ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options; call answer(value, unit=...))'}
 
 Constants and data given with the exam:
-${constants || '(none)'}`;
+${constants || '(none)'}
+
+${twin ? 'Also write a twin problem ("twin") and solve it in the same program (twin_... facts and a twin_answer fact).'
+    : 'No twin problem: leave out "twin" and the twin_... facts.'}${second ? `\n${SECOND_OPINION}` : ''}`;
+}
+
+/** A practice problem for a question solved without one (its lesson had no "your turn" board; this one has). */
+export const TWIN_SYSTEM = `You write a practice problem for a teaching video and prove every number with code.
+
+You get a solved exam question: its analysis and its program. Write a twin problem for the student: the same type and
+recipe, different numbers (and options if the original has them, one of them the right answer), and a program that
+solves it independently.
+
+Return one JSON object:
+{
+  "twin": "the twin problem, with its options if the original has them",
+  "python": "a Python program (see rules) that solves the twin only"
+}
+
+${PYTHON_RULES}
+- Every fact name starts with twin_, and the twin's answer is a fact named twin_answer. Do not call answer().
+${PYTHON_LIMITS}`;
+
+export function twinPrompt(q, constants, solved) {
+  return `QUESTION ${q.id}
+${q.text}
+${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
+
+Constants and data given with the exam:
+${constants || '(none)'}
+
+ITS SOLUTION
+  asked: ${solved.asked}
+  big idea: ${solved.big_idea}
+  steps: ${(solved.steps || []).map((s, i) => `${i + 1}. ${s}`).join('  ')}
+  program:
+${solved.python}`;
 }
 
 const PRELUDE = `_facts = {}
