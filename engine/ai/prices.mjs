@@ -8,7 +8,7 @@ export const PRICES = [
   // DeepSeek's own API: peak hours cost twice as much (weekdays 01:00–04:00 and 06:00–10:00 UTC).
   { match: /^deepseek:deepseek-(v4\.1-)?flash/, input: 0.15, cached: 0.003, output: 0.60, peak: 2 },
   { match: /^opencode:deepseek-v4\.1-flash/, input: 0.15, cached: 0.003, output: 0.60, peak: 2 },
-  { match: /^gemini:gemini-4-hydrogen/, input: 1.50, cached: 0.15, output: 7.50 },
+  { match: /^gemini:gemini-4-hydrogen/, input: 1.50, cached: 0.075, output: 7.50 },
   { match: /^gemini:gemini-3\.8-flash(?!-lite)/, input: 0.75, cached: 0.075, output: 3.75,
     until: '2027-01-01', then: { input: 1.50, cached: 0.15, output: 7.50 } },
 ];
