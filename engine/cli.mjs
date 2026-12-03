@@ -99,13 +99,19 @@ async function checkPart(b, server, dir, timeline, id) {
   return [...await snapshotPart(b, server, dir), ...boardStarts(timeline).map((x) => `${id} ${x}`)];
 }
 
-if (cmd === 'live') {
-  const { liveLesson } = await import('./ai/live.mjs');
+async function loadQuestions() {
   const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
-  const { values } = settings, explanation = values.explanation;
+  // The original upload (a photo, scan or PDF), when the questions were read from one: the solver checks against it.
   const { MIME } = await import('./ai/extract.mjs');
   const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
   const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
+  return { set, files };
+}
+
+if (cmd === 'live') {
+  const { liveLesson } = await import('./ai/live.mjs');
+  const { set, files } = await loadQuestions();
+  const { values } = settings, explanation = values.explanation;
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const id = partId(q.id, explanation), outDir = outOf(id);
@@ -133,12 +139,8 @@ if (cmd === 'live') {
 
 if (cmd === 'generate') {
   const { generate } = await import('./ai/pipeline.mjs');
-  const set = JSON.parse(readFileSync(resolve(ROOT, flag('questions', lesson.questions || join(lessonDir, 'questions.json'))), 'utf8'));
+  const { set, files } = await loadQuestions();
   const { values } = settings, explanation = values.explanation;
-  // The original upload (a photo, scan or PDF), when the questions were read from one: the solver checks against it.
-  const { MIME } = await import('./ai/extract.mjs');
-  const src = set.file && resolve(ROOT, set.file), mime = src && MIME[extname(src).toLowerCase()];
-  const files = mime && mime !== 'text/plain' && existsSync(src) ? [{ mimeType: mime, data: readFileSync(src).toString('base64'), path: src }] : [];
   const todo = set.questions.filter((q) => !only || only.includes(q.id));
   // One question at a time: each lesson is written, checked and (with --render) rendered before the next starts.
   // --solve-only: solve and check each answer against the key, no lesson (an accuracy run over a question set).
