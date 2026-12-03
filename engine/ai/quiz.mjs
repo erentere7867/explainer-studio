@@ -1,17 +1,19 @@
 // Quiz me: new questions of the same type, whose answers are computed by code before the student sees them. One model
 // call writes a round (3 questions): each comes with a Python program that records its facts and its answer, as the
-// solver's does; the harness runs every program, and a question whose program fails, or whose computed answer is not
-// one of its options, is dropped. The student's reply is checked against the computed answer (a number with a
-// tolerance and its unit, or an option), so a quiz never marks a correct answer wrong.
+// solver's does, and what typical mistakes give (mistake(name, value, says)); the harness runs every program, and a
+// question whose program fails, or whose computed answer is not one of its options, is dropped. The student's reply is
+// checked against the computed answer (a number with a tolerance and its unit, or an option), so a quiz never marks a
+// correct answer wrong; a wrong reply that is what a computed mistake gives is told which mistake that is ("That is
+// what you get if the 25.0 mL is not converted to litres"), so the diagnosis is computed too, never guessed.
 import { randomBytes } from 'node:crypto';
-import { knownValues } from '../plan/numbers.mjs';
+import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { verifyAnswer } from './pipeline.mjs';
 import { wrapSolver } from './prompts.mjs';
 import { complete, parseJsonAnswer } from './provider.mjs';
-import { runPython } from './python.mjs';
+import { runPythonAsync } from './python.mjs';
 
-const QUIZ_SYSTEM = `You write practice questions for a student who has just studied one exam question with a tutor. The
-questions test the same idea and recipe with new numbers or a new situation, from the student's level up.
+const QUIZ_SYSTEM = `You write practice questions for a student who has studied one exam question with a tutor. The questions
+test the same idea and recipe with new numbers or a new situation, from the student's level up.
 
 Return one JSON object: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "unit of a numeric answer, or empty",
   "python": "...", "explain": "how to solve it in 2–4 short sentences" } ] }
@@ -19,16 +21,21 @@ Return one JSON object: { "questions": [ { "text": "...", "options": ["...", ...
 Rules
 - Exactly the number of questions asked for, each self-contained (all the data it needs is in its text).
 - Multiple choice (4 options, without letters) or open numeric (options []), as the request says.
-- python: a program that computes the answer. Two helpers exist: fact(name, value, unit="", means="") records a number
-  and returns it; answer(value=None, option=None, unit="") records the answer. Call fact() for every given value and
-  every intermediate result your "explain" mentions. For multiple choice, compute the value, then pick the option whose
-  value is closest and call answer(value, option="B"). For open questions call answer(value, unit="..."). Do not print.
+- python: a program that computes the answer. Three helpers exist: fact(name, value, unit="", means="") records a number
+  and returns it; answer(value=None, option=None, unit="") records the answer; mistake(name, value, says) records what a
+  typical mistake gives. Call fact() for every given value and every intermediate result your "explain" mentions. For
+  multiple choice, compute the value, then pick the option whose value is closest and call answer(value, option="B").
+  For open questions call answer(value, unit="..."). Do not print.
   Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy.
+- Mistakes: for 2–3 mistakes students really make on the question (a unit not converted, a wrong sign, the wrong
+  formula, a step left out), compute in the program the result the mistake gives, in the answer's unit, and record it:
+  mistake("mL_not_L", n_wrong, "the 25.0 mL is not converted to litres"). The text completes "That is what you get
+  if …"; its numbers come from the question text. In multiple choice the wrong options are these results, written
+  like the right one.
 - explain: every number in it must be one of your facts or from the question text.
-- Distractors in options should be the results of the typical mistakes (wrong sign, missed conversion, wrong formula).
 - Write formulas plainly in text (H2O, kJ/mol, 10^-3); maths may use $...$ TeX.`;
 
-function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [] }) {
+function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) {
   return `THE QUESTION THE STUDENT STUDIED:
 ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
@@ -36,43 +43,121 @@ ${plan.source?.constants ? `Data given: ${plan.source.constants}` : ''}
 How it is solved: ${solved ? `${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap}` : plan.key_sentence}
 ${solved?.twin ? `A twin problem used in the lesson: ${solved.twin}` : ''}
 ${asked.length ? `Questions already asked (do not repeat them): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
-
-Write ${n} questions. Level ${level} of 3 (1: same recipe, new numbers; 2: one extra step or a changed unknown; 3: the
+${focus.length ? `This is a spaced review, a day or more after the lesson: ask what shows whether these ideas stuck: ${focus.join(', ')}.\n` : ''}
+Write ${n} question${n === 1 ? '' : 's'}. Level ${level} of 3 (1: same recipe, new numbers; 2: one extra step or a changed unknown; 3: the
 idea in a new situation or reversed). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'a mix of multiple choice and open numeric'}.`;
 }
 
 const L = 'ABCDEFGH';
+// The quiz programs' third helper (fact() and answer() are the solver's, prompts.mjs), printed on a line of its own
+// before the solver's last line.
+const MISTAKE = `_mistakes = []
+def mistake(name, value, says):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = str(value)
+    _mistakes.append({"name": str(name), "value": v, "says": str(says)})
+    return value
+`;
+const MISTAKES_OUT = `
+import json as _json
+print(_json.dumps({"mistakes": _mistakes}))
+`;
+const program = (code) => wrapSolver(MISTAKE + code + MISTAKES_OUT);
 
-/** Runs each question's program and keeps the questions whose answers are computed and consistent. */
-export function verifyQuestions(raw) {
-  const kept = [], dropped = [];
-  for (const q of raw) {
-    const options = Array.isArray(q.options) ? q.options.map(String).slice(0, 6) : [];
-    if (!q.text || !q.python) { dropped.push({ q, why: 'missing text or program' }); continue; }
-    const run = runPython(wrapSolver(q.python), { timeout: 15e3 });
-    if (!run.ok) { dropped.push({ q, why: run.error }); continue; }
-    let out;
-    try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { dropped.push({ q, why: 'no output' }); continue; }
-    const v = verifyAnswer({ options }, out.answer);
-    if (v.problem) { dropped.push({ q, why: v.problem }); continue; }
-    if (options.length && v.value == null && !out.answer.option) { dropped.push({ q, why: 'no option chosen' }); continue; }
-    kept.push({ id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit: String(q.unit || out.answer.unit || '').slice(0, 20),
-      explain: String(q.explain || '').slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || out.answer.unit || q.unit || '' } });
-  }
-  return { kept, dropped };
+/** a within `tol` of b, relative to b (the marking's own rule). */
+const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
+const optionValue = (o) => parseReply(o)?.value ?? null;
+const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+/**
+ * The mistakes a question keeps: a computed result that is not the answer, said with numbers of the question only; in
+ * multiple choice only those whose result is one of the wrong options, each tied to its option. Two mistakes with
+ * the same result cannot tell the student which one they made: neither is named. `refused` collects why the others
+ * were not kept (the prompt is tuned on it).
+ */
+export function vetMistakes(list, q, { tol = 0.02, refused = [] } = {}) {
+  const values = questionValues(q), ok = [];
+  const why = (m) => {
+    const says = String(m?.says || '').trim().replace(/^(?:that is what you get )?if\s+/i, '').replace(/[.\s]+$/, '');
+    if (!says || says.length > 160) return 'no text, or too long';
+    if (numbersIn(says).some((t) => !matchNumber(t, values).ok)) return 'a number not in the question';
+    let option = null;
+    if (typeof m.value === 'number') {
+      if (!Number.isFinite(m.value)) return 'not a number';
+      if (q.answer.value != null && near(m.value, q.answer.value, tol)) return 'gives the right answer';
+      if (q.options.length) {
+        const k = q.options.findIndex((o) => optionValue(o) != null && near(optionValue(o), m.value, tol));
+        if (k < 0) return 'no option gives it';
+        if (L[k] === q.answer.option) return 'gives the right option';
+        option = L[k];
+      }
+    } else {
+      const k = q.options.findIndex((o) => sameText(o, m.value)); // a text result: an option written the same way
+      if (k < 0 || L[k] === q.answer.option) return 'no wrong option says it';
+      option = L[k];
+    }
+    ok.push({ name: String(m.name || '').slice(0, 40), value: m.value, says, ...(option && { option }) });
+    return null;
+  };
+  for (const m of Array.isArray(list) ? list : []) { const w = why(m); if (w) refused.push(`${m?.name} (${w})`); }
+  const clash = (a, b) => (a.option ? a.option === b.option : typeof b.value === 'number' && near(a.value, b.value, tol));
+  return ok.filter((m) => { const twin = ok.some((x) => x !== m && clash(m, x)); if (twin) refused.push(`${m.name} (the same result as another)`); return !twin; });
 }
 
-/** One round: the model writes, the code computes, failures are dropped. */
-export async function makeRound({ plan, solved, llm, level = 1, n = 3, asked = [], log = console.log }) {
-  const r = await complete(llm, { stage: 'quiz', system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, asked }) }],
+/** Runs each question's program and keeps the questions whose answers are computed and consistent (proposed: how many
+ * mistakes their programs computed; refused: the ones not kept, and why). */
+export async function verifyQuestions(raw) {
+  const kept = [], dropped = [], refused = [];
+  let proposed = 0;
+  const runs = await Promise.all(raw.map((q) => (q?.text && q?.python ? runPythonAsync(program(q.python), { timeout: 15e3 }) : null)));
+  raw.forEach((q, i) => {
+    const options = Array.isArray(q?.options) ? q.options.map(String).slice(0, 6) : [];
+    const run = runs[i];
+    if (!run) return dropped.push({ q, why: 'missing text or program' });
+    if (!run.ok) return dropped.push({ q, why: run.error });
+    let out, made;
+    try {
+      const lines = run.stdout.trim().split('\n');
+      out = JSON.parse(lines.at(-1));
+      made = JSON.parse(lines.at(-2)).mistakes;
+    } catch { return dropped.push({ q, why: 'no output' }); }
+    const v = verifyAnswer({ options }, out.answer);
+    if (v.problem) return dropped.push({ q, why: v.problem });
+    if (options.length && v.value == null && !out.answer.option) return dropped.push({ q, why: 'no option chosen' });
+    const kept1 = { id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit: String(q.unit || out.answer.unit || '').slice(0, 20),
+      explain: String(q.explain || '').slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || out.answer.unit || q.unit || '' } };
+    proposed += Array.isArray(made) ? made.length : 0;
+    kept.push({ ...kept1, mistakes: vetMistakes(made, kept1, { refused }) });
+  });
+  return { kept, dropped, proposed, refused };
+}
+
+/** One round: the model writes, the code computes, failures are dropped. `stage` names the call (quiz, review); `focus`
+ * names the ideas a review is about. */
+export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) {
+  const r = await complete(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
     json: true, maxTokens: 12000, log, wait: 10 * 60e3 });
   const { questions = [] } = parseJsonAnswer(r.text);
-  const { kept, dropped } = verifyQuestions(questions.slice(0, 5));
-  if (dropped.length) log(`quiz: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
-  return { questions: kept, usage: r.usage, ms: r.ms, dropped: dropped.length };
+  const { kept, dropped, proposed, refused } = await verifyQuestions(questions.slice(0, 5));
+  if (dropped.length) log(`${stage}: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
+  if (refused.length) log(`${stage}: mistakes not named: ${refused.join('; ')}`);
+  return { questions: kept, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
 }
 
-const UNIT = (u) => String(u || '').toLowerCase().replace(/\s+/g, '').replace(/litres?|liters?/, 'l').replace(/^\^?°/, '').replace(/[·*]/g, '');
+// Units as students type them: spacing, "litre" and the degree sign do not matter; an SI prefix more or less on the
+// question's unit converts ("2.5 mmol" for an answer in mol), any other unit does not.
+const PREFIX = { G: 1e9, M: 1e6, k: 1e3, d: 1e-1, c: 1e-2, m: 1e-3, µ: 1e-6, μ: 1e-6, u: 1e-6, n: 1e-9, p: 1e-12 };
+const unitKey = (u) => String(u || '').replace(/\s+/g, '').replace(/litres?|liters?/i, 'L').replace(/^\^?°/, '').replace(/[·*]/g, '');
+/** A reply's value in the question's unit, or null when it is written in another unit. */
+function inUnit(r, unit) {
+  const a = unitKey(r.unit), b = unitKey(unit);
+  if (!a || !b || a.toLowerCase() === b.toLowerCase()) return r.value;
+  if (a.length === b.length + 1 && PREFIX[a[0]] && a.slice(1).toLowerCase() === b.toLowerCase()) return r.value * PREFIX[a[0]];
+  if (b.length === a.length + 1 && PREFIX[b[0]] && b.slice(1).toLowerCase() === a.toLowerCase()) return r.value / PREFIX[b[0]];
+  return null;
+}
 
 /** Reads the student's reply: an option letter, or a number with an optional unit ("19.7 L", "1.97e1", "19,7"). */
 export function parseReply(s) {
@@ -85,27 +170,44 @@ export function parseReply(s) {
   return Number.isFinite(value) ? { value, unit: m[3].trim() } : null;
 }
 
-/** Marks a reply against the computed answer: { correct, why } (why: 'unit' when only the unit is off). */
+/**
+ * Marks a reply against the computed answer: { correct, why, given, mistake }. why: 'unit' when only the unit is off,
+ * 'mistake' when the reply is what a computed mistake gives (mistake: { name, says }; compared in the question's unit,
+ * so never for a reply in another unit), 'power of ten' for the right digits at the wrong power of ten.
+ */
 export function checkReply(q, reply, { tol = 0.02 } = {}) {
   const r = parseReply(reply);
   if (!r) return { correct: false, why: 'unreadable' };
+  const named = (m) => (m ? { why: 'mistake', mistake: { name: m.name, says: m.says } } : {});
   if (q.options.length) {
-    if (r.option) return { correct: r.option === q.answer.option, given: r.option };
-    // A number given for a multiple-choice question: the option it matches.
-    const k = q.options.findIndex((o) => { const p = parseReply(o); return p?.value != null && Math.abs(p.value - r.value) <= tol * Math.max(Math.abs(p.value), 1e-12); });
-    return k >= 0 ? { correct: L[k] === q.answer.option, given: L[k] } : { correct: false, why: 'not an option' };
+    let given = r.option;
+    if (!given) { // a number given for a multiple-choice question: the option it matches
+      const k = q.options.findIndex((o) => optionValue(o) != null && near(r.value, optionValue(o), tol));
+      if (k < 0) return { correct: false, why: 'not an option' };
+      given = L[k];
+    }
+    const correct = given === q.answer.option;
+    return { correct, given, ...(!correct && named(q.mistakes?.find((m) => m.option === given))) };
   }
   if (r.value == null || q.answer.value == null) return { correct: false, why: 'unreadable' };
-  const close = Math.abs(r.value - q.answer.value) <= tol * Math.max(Math.abs(q.answer.value), 1e-12);
-  if (close && r.unit && q.unit && UNIT(r.unit) !== UNIT(q.unit)) return { correct: false, why: 'unit' };
+  const v = inUnit(r, q.unit), ans = q.answer.value;
+  if (v != null && near(v, ans, tol)) return { correct: true };
+  if (near(r.value, ans, tol)) return { correct: false, why: 'unit' }; // the number is right, its unit is not
+  if (v == null) return { correct: false };
+  const m = q.mistakes?.find((x) => typeof x.value === 'number' && near(v, x.value, tol));
+  if (m) return { correct: false, ...named(m) };
   // The right digits at the wrong power of ten: a conversion slip worth naming.
-  const ratio = r.value / q.answer.value, p10 = Math.round(Math.log10(Math.abs(ratio)));
-  if (!close && p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol) return { correct: false, why: 'power of ten' };
-  return { correct: close };
+  const ratio = v / ans, p10 = Math.round(Math.log10(Math.abs(ratio)));
+  if (p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol) return { correct: false, why: 'power of ten' };
+  return { correct: false };
 }
 
 /** The values a question's explanation may show: its facts and its own numbers. */
 export const questionValues = (q) => knownValues({ facts: q.facts, source: { text: q.text, options: q.options } }).values;
 
-/** What the student is sent: never the answer or the program's facts. */
+/** The answer as the student is shown it once a question is done: "B) 0.0025 mol" or "0.0025 mol". */
+export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.options[L.indexOf(q.answer.option)]}`
+  : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`);
+
+/** What the student is sent: never the answer, the program's facts or its mistakes. */
 export const publicQuestion = ({ id, text, options, unit }) => ({ id, text, options, unit });

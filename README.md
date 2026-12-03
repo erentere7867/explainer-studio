@@ -87,8 +87,19 @@ Screen installs it as a full-screen app.
   put into the player (`player.change`, which splits a single-audio lesson where needed). The original is kept;
   Versions switches the changes on or off. "Quiz me" (`engine/ai/quiz.mjs`) writes a round of questions, each with a
   program; the harness runs them and drops any whose answer is not computed or not an option, and marks the student's
-  replies against the computed answers (2% tolerance, units, a power-of-ten slip named). The tutor can offer any of
-  these at the end of a reply (`<offer kind="detour|slower|quiz">`); it happens only if the student taps it.
+  replies against the computed answers (2% tolerance, units and SI prefixes, a power-of-ten slip named). Each program
+  also computes what typical mistakes give (`mistake(name, value, says)`): a wrong reply that matches one is told which
+  ("That is what you get if the 25.0 mL is not converted to litres"), and each wrong option is tied to the mistake that
+  produces it. The tutor can offer any of these at the end of a reply (`<offer kind="detour|slower|quiz">`); it
+  happens only if the student taps it.
+- **Learning across sessions** (`app/learner.mjs`, `app/routes/learning.mjs`, `js/review.js`). Every lesson has 1–5
+  concepts (the lesson's or the question's, else from its topic); lessons finished, "I didn't understand here", circled
+  questions, checked work (the tutor's ticks and crosses), quiz and review answers and "slower"/"another way" are
+  weighted signals that move a per-concept mastery estimate (a weighted share of successes that fades with time) and
+  a spaced-repetition due date. The tutor's turn and the lesson writer get a profile of at most 120 tokens ("STUDENT:
+  secure: … Shaky: … New: …"). The home screen shows a daily review (due ideas, streak, strengths and ideas to
+  practise); its questions are written ahead per lesson by the quiz writer and marked and diagnosed the same way.
+  The tutor thinks (low effort) only to check written work; other turns answer without thinking.
 
 Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js/home.js` library and questions,
 `js/lesson.js` the lesson view, `js/board.js` the layer over the board (ink, circle to ask, the tutor's marks, the
@@ -96,7 +107,7 @@ screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/quiz.js
 
 Models (environment): every stage uses DeepSeek V4.1 Flash by default (`DEEPSEEK_API_KEY`): `APP_SOLVER` and
 `APP_PLANNER` (`deepseek:deepseek-flash`, effort per explanation type from `EFFORT` in `engine/ai/pipeline.mjs`),
-`APP_TUTOR` (also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`; thinking is high for solving, low for explain and teach lessons, the tutor and reading uploads, and off for quick lessons and the question board (`EFFORT` in `engine/ai/pipeline.mjs`, measured with `eval --live`). The solver runs its
+`APP_TUTOR` (also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`; thinking is high for solving, low for explain and teach lessons, the tutor checking written work and reading uploads, and off for quick lessons, the question board and the tutor's other turns (`EFFORT` in `engine/ai/pipeline.mjs`, measured with `eval --live`). The solver runs its
 program with a `run_python` tool before it answers (it sees the facts, the answer and the option it matches, and what
 the later checks would refuse); `APP_SOLVER_TOOLS=0` turns that off. Any stage can use
 another model: `openrouter:<model>@<host>` (`OPENROUTER_API_KEY`; the host is pinned, with no fallback to another),

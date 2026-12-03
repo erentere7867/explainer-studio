@@ -1,0 +1,24 @@
+// The tutor's "Quiz me" in the lesson view: the shared quiz card, a distractor's mistake named.
+import { chromium } from 'playwright';
+import { readFileSync } from 'node:fs';
+const pw = readFileSync(new URL('../../../../../.env', import.meta.url), 'utf8').match(/^APP_PASSWORD=(.*)$/m)[1];
+const browser = await chromium.launch({ executablePath: '/usr/local/bin/chromium' });
+const page = await (await browser.newContext({ viewport: { width: 1366, height: 1024 }, colorScheme: 'dark', deviceScaleFactor: 2 })).newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto('http://127.0.0.1:8814/');
+await page.fill('input[name=password]', pw);
+await page.click('button[type=submit]');
+await page.waitForSelector('.review-card');
+await page.goto('http://127.0.0.1:8814/#/l/376d4f8e9009/q01-quick');
+await page.waitForSelector('.tutor .chips');
+await page.click('.chips button:has-text("Quiz me")');
+await page.waitForSelector('.tutor .quiz-card .opt', { timeout: 30000 });
+const card = page.locator('.tutor .quiz-card').nth(1);
+await card.locator('.opt').nth(2).click();
+await card.locator('.quiz-why').waitFor();
+console.log('tutor quiz wrong:', await card.locator('.quiz-why').innerText());
+await card.scrollIntoViewIfNeeded();
+await page.screenshot({ path: new URL('../tutor-quiz.png', import.meta.url).pathname });
+console.log('errors:', errors);
+await browser.close();

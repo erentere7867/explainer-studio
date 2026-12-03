@@ -3,9 +3,11 @@
 //   2. the question record: the question, the verified answer, the solver's analysis, the computed facts and the
 //      lesson's narration board by board; the same on every turn of this lesson (cached after the first turn),
 //   3. the conversation so far (short: each student turn keeps one line about where they were, not the screen),
-//   4. the turn itself: what is on the screen now (as text: ids, places and contents of what is visible, the
-//      sentence being said, the student's ink as shapes and boxes), a picture only when the turn needs one (a small
-//      crop of the board with the ink: check my work, or what the student circled), and the student's message.
+//   4. the turn itself: what earlier sessions showed about the student (the learner profile, app/learner.mjs: it
+//      changes as they learn, so it rides on the turn, not on the cached record), what is on the screen now (as text:
+//      ids, places and contents of what is visible, the sentence being said, the student's ink as shapes and boxes),
+//      a picture only when the turn needs one (a small crop of the board with the ink: check my work, or what the
+//      student circled), and the student's message.
 // The reply streams back as text with inline action tags (<circle target="..."/>, <note at="...">...</note>, ...)
 // that the app draws on the board as the words arrive. Numbers keep the lessons' guarantee: a number in the reply
 // must be a computed fact, a number from the question or on the screen, or a <calc expr="..."/> the server computes
@@ -57,6 +59,8 @@ How to answer
   again more slowly, or practice questions:
     <offer kind="detour">Want me to add a board that shows this with a picture?</offer>   (kind: detour, slower or quiz)
   It becomes a button; it happens only if the student taps it.
+- A turn may start with what earlier lessons and quizzes showed ("STUDENT: secure: … Shaky: … New: …"): build on what
+  is secure, take smaller steps and check understanding on what is shaky or new. Never mention that you were told.
 - Format: plain text with **bold** and short lists; maths in $...$ (TeX). No HTML, no headings, no code blocks.`;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
@@ -227,8 +231,16 @@ export function saveSession(dir, session) {
   writeFileSync(join(dir, 'tutor', `${session.qid}.json`), JSON.stringify(session, null, 1));
 }
 
-/** The messages of one turn, static parts first (see the top of this file). */
-export function tutorMessages({ record, turns, screen, message, intent, image, keep = 12 }) {
+/**
+ * How much the tutor thinks on a turn. Reading handwriting and marking it step by step is where thinking pays (check
+ * my work, or any other picture that is not a circled part of the lesson); every other turn answers from the screen
+ * as text, which the model reads well without it. Thinking costs the wait, not only tokens: on DeepSeek a turn's first
+ * text came after 0.7–1 s with a few dozen thinking tokens and after 4.5 s with 624 (docs/upgrade/reports/ws4-learning.md).
+ */
+export const tutorEffort = ({ intent, image }) => (intent === 'check' || (image && intent !== 'circle') ? 'low' : 'none');
+
+/** The messages of one turn, static parts first (see the top of this file); `learner` is the student's profile. */
+export function tutorMessages({ record, turns, screen, message, intent, image, learner = '', keep = 12 }) {
   // An earlier student turn keeps one line about where they were and what they circled, not the whole screen.
   const context = (t) => [t.where, t.about].filter(Boolean).join(' · ');
   const history = turns.slice(-keep).map((t) => (t.role === 'user'
@@ -238,7 +250,7 @@ export function tutorMessages({ record, turns, screen, message, intent, image, k
   while (history.length && history[0].role !== 'user') history.shift();
   const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',
     check: 'Check my work: look at what I wrote on the board and mark it.' }[intent];
-  const content = `${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
+  const content = `${learner ? `${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
     { role: 'user', content: record },
     { role: 'assistant', content: 'Ready.' },
