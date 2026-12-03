@@ -28,7 +28,8 @@ import { resolveSettings } from '../engine/settings.mjs';
 import { COSTS, lessonKeys, openLedger } from './ledger.mjs';
 import { solutionKey } from '../engine/ai/pipeline.mjs';
 import { dollars, totals } from '../engine/ai/prices.mjs';
-import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
+import { TUTOR_SYSTEM, calcScope, lessonContextFiles, loadSession, questionRecord, saveSession, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../engine/ai/tutor.mjs';
+import { createLearning } from './routes/learning.mjs';
 import { STYLES } from '../engine/plan/schema.mjs';
 import { SETTINGS, partId } from '../engine/settings.mjs';
 
@@ -60,8 +61,8 @@ const TTS_MODEL = process.env.APP_TTS_MODEL;
 const NARRATOR = TTS_MODEL || SETTINGS.find((x) => x.key === 'ttsModel').default;
 // Solutions shared by every upload, by question (pipeline.mjs solutionKey).
 const SHARED_SOLVED = join(DATA, 'solved');
-// The tutor (also changes and quizzes): low thinking, streamed (APP_TUTOR overrides; agent:<dir> waits for answers
-// written by hand).
+// The tutor (also changes, quizzes and reviews): low thinking, streamed; its own turns think only where it pays
+// (tutorEffort in tutor.mjs). APP_TUTOR overrides; agent:<dir> waits for answers written by hand.
 const TUTOR = process.env.APP_TUTOR || `${DEFAULT_LLM}#low`;
 if (!PASSWORD || PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
 process.env.EXPLAINER_PYTHON_SANDBOX ||= '1'; // "docker" (services/python-sandbox) for the container boundary
@@ -123,6 +124,8 @@ for (const id of readdirSync(join(DATA, 'jobs'))) {
   }
   jobs.set(id, job);
 }
+// What the student knows, from what they do (app/learner.mjs), and the daily review (app/routes/learning.mjs).
+const learning = createLearning({ data: DATA, user: USER, jobs, context: tutorContext, llm: TUTOR });
 /** The boards of a built lesson page: id, start time and title (for thumbnails and chapters). */
 function boardsOf(page) {
   if (!existsSync(page)) return null;
@@ -471,6 +474,7 @@ const server = createServer(async (req, res) => {
     if (p === '/') return send(res, 200, readFileSync(join(ROOT, 'app', 'public', 'index.html')), 'text/html; charset=utf-8');
     const app = APP_FILE.exec(p);
     if (app) return sendFile(res, join(ROOT, 'app', 'public', app[1]), 0);
+    if (p.startsWith('/api/review')) return await learning.route(req, res, url);
     if (p === '/api/settings') return send(res, 200, { settings: FREE_TEXT ? USER_SETTINGS : USER_SETTINGS.map(({ allowText, ...s }) => s), styles: STYLES, model: LLM });
     if (p === '/api/jobs' && req.method === 'GET') {
       for (const j of jobs.values()) {
@@ -570,6 +574,7 @@ const server = createServer(async (req, res) => {
       lesson.resume = { t: Math.round(t * 10) / 10, at: Date.now(), done: !!body.done };
       job.opened = Date.now();
       save(job);
+      learning.watched(job, rs[2], lesson);
       return send(res, 200, { ok: true });
     }
     // A small picture of the upload for the library: the photo itself, or the first page of a PDF.
@@ -751,13 +756,14 @@ async function tutorRoute(req, res, jobId, part) {
     shown.push(e);
     res.write(`${JSON.stringify(e)}\n`);
   };
-  const messages = tutorMessages({ record: questionRecord(ctx), turns: loadSession(dir, ctx.qid).turns, screen, message, intent, image });
+  const messages = tutorMessages({ record: questionRecord(ctx), turns: loadSession(dir, ctx.qid).turns, screen, message, intent, image, learner: learning.profile(job, part) });
   const vet = { scope: calcScope(ctx.plan), values: turnValues(ctx.plan, screen, message) };
   const tags = tagStream();
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableFinished) abort.abort(); }); // the student left: stop paying for the answer
   try {
-    const r = await stream(TUTOR, { stage: 'tutor', system: TUTOR_SYSTEM, messages, maxTokens: 2048, signal: abort.signal, wait: 10 * 60e3 },
+    // Thinking only where it pays (tutorEffort); an APP_TUTOR with its own "#effort" keeps it.
+    const r = await stream(process.env.APP_TUTOR || DEFAULT_LLM, { stage: 'tutor', system: TUTOR_SYSTEM, messages, maxTokens: 2048, effort: tutorEffort({ intent, image }), signal: abort.signal, wait: 10 * 60e3 },
       (d) => vetEvents(tags.push(d), vet).forEach(send1));
     vetEvents(tags.end(), vet).forEach(send1);
     const at = Date.now();
@@ -766,6 +772,7 @@ async function tutorRoute(req, res, jobId, part) {
     session.turns.push({ role: 'user', text: message || said, intent, where, about, at },
       { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image });
     saveSession(dir, session);
+    learning.tutorTurn(job, part, ctx, { intent, where, shown });
     console.log(`tutor ${job.id}/${ctx.qid}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, first text ${r.firstMs} ms, ${r.ms} ms${image ? ', with a picture' : ''}, ${dollars(r.usage.cost)}`);
     res.write(`${JSON.stringify({ type: 'done' })}\n`);
   } catch (e) {
@@ -797,6 +804,7 @@ async function changeRoute(req, res, jobId, part) {
   const bi = Number(/^s(\d{1,3})$/.exec(body.board || '')?.[1]);
   if (!(bi >= 0 && bi < ctx.plan.boards.length)) return send(res, 400, { error: 'which board?' });
   if (changing.has(dir)) return send(res, 409, { error: 'A change is being made already.' });
+  learning.changed(job, part, ctx, kind, bi);
   changing.add(dir);
   // The new boards are narrated with the lesson's own voice settings.
   const st = resolveSettings({ settings: { ...(l.settings || {}), ...(TTS_MODEL && { ttsModel: TTS_MODEL }) } });
@@ -857,8 +865,9 @@ async function quizRoute(req, res, jobId, part, answering) {
   saveSession(dir, session);
   // Two tries, then the answer and how to get it (its numbers traced to that question's own computed facts).
   const done = result.correct || reveal || q.tries >= 2;
+  learning.quizAnswer(job, part, ctx, q, result, done);
   const answer = q.answer.option ? `${q.answer.option}) ${q.options['ABCDEFGH'.indexOf(q.answer.option)]}` : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`;
-  send(res, 200, { correct: result.correct, why: result.why || null, done,
+  send(res, 200, { correct: result.correct, why: result.why || null, mistake: result.mistake?.says || null, done,
     ...(done && { answer, explain: vetEvents([{ type: 'text', text: q.explain }], { scope: {}, values: questionValues(q) }) }) });
 }
 
