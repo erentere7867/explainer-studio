@@ -2,7 +2,8 @@
 //   credits   a lesson costs its explanation type (quick 1, explain 2, teach 4), an MP4 2 more. Debits are atomic
 //             (the balance never goes below zero); a lesson the server failed to make is refunded.
 //   limits    one lesson being made per user at a time, five uploads per user per hour, and a daily total of credits
-//             for the whole server (a circuit breaker on model and GPU spend).
+//             for the whole server (a circuit breaker on model and GPU spend). Work no student pays for (a question
+//             solved ahead of its lesson) is a "spend" of the server's own: it counts against that total only.
 //   cache     a verified lesson is reused for the same question: with the same settings it is copied, with other voice or
 //             pace settings only narrated again (lessonKeys); either way no model is called and nothing is charged.
 import { createHash } from 'node:crypto';
@@ -11,7 +12,9 @@ import { SETTINGS } from '../engine/settings.mjs';
 
 const STAGE = Object.fromEntries(SETTINGS.map((x) => [x.key, x.stage]));
 
-export const COSTS = { quick: 1, explain: 2, teach: 4, mp4: 2 };
+export const COSTS = { quick: 1, explain: 2, teach: 4, mp4: 2, prefetch: 1 };
+/** Who the server's own spends are booked to (never a student, so never a balance anyone sees). */
+const SERVER = '~server';
 
 export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enforce = false } = {}) {
   const db = new DatabaseSync(file);
@@ -26,9 +29,9 @@ export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enfo
   const sums = { balance: q('SELECT COALESCE(SUM(delta), 0) AS b FROM entries WHERE user = ?'),
     count: q('SELECT COUNT(*) AS n FROM entries WHERE user = ?'),
     // Debits made since then and not refunded (a refund after midnight gives back an earlier day's credits).
-    spentSince: q(`SELECT COALESCE(-SUM(delta), 0) AS s FROM entries WHERE kind = 'debit' AND at >= ?
+    spentSince: q(`SELECT COALESCE(-SUM(delta), 0) AS s FROM entries WHERE kind IN ('debit', 'spend') AND at >= ?
       AND ref NOT IN (SELECT ref FROM entries WHERE kind = 'refund')`),
-    debit: q(`SELECT delta, user FROM entries WHERE ref = ? AND kind = 'debit'`) };
+    debit: q(`SELECT delta, user FROM entries WHERE ref = ? AND kind IN ('debit', 'spend')`) };
   const add = q('INSERT INTO entries (user, delta, ref, kind, at) VALUES (?, ?, ?, ?, ?)');
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const dayStart = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
@@ -48,7 +51,15 @@ export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enfo
         return { ok: true };
       });
     },
-    /** Gives back the credits taken for `ref` (once). */
+    /** Books `cost` credits of the server's own work against the daily total; false when that would pass it. */
+    spend(ref, cost) {
+      return tx(() => {
+        if (this.spentToday() + cost > dailyCap) return false;
+        add.run(SERVER, -cost, ref, 'spend', Date.now());
+        return true;
+      });
+    },
+    /** Gives back the credits taken (or spent) for `ref` (once). */
     refund(ref) {
       return tx(() => {
         const d = sums.debit.get(ref);
