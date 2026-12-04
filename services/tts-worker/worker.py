@@ -1,4 +1,4 @@
-"""Board narration: Libra-TTS speech and MMS_FA word times for one board, behind one HTTP endpoint.
+"""Board narration: Libra-TTS speech and Qwen3-ForcedAligner word times for one board, behind one HTTP endpoint.
 
   POST /synth-board  (Authorization: Bearer $TTS_WORKER_TOKEN)
     { "boardId": "s3", "beats": [{ "id": "b0", "text": "..." }, ...], "voice": "nina", "style": "warm", "lang": "en" }
@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 import align
+import qalign
 
 LANGS = {"en", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "ru", "ar", "hi", "pa", "bn", "ur", "id"}
 BEAT_GAP = 0.3  # silence between beats, as Libra puts between utterances
@@ -28,7 +29,7 @@ class Worker:
     def __init__(self, backend="auto"):
         from libra_tts import LibraTTS
         self.tts = LibraTTS(backend=backend)
-        align.load()
+        qalign.load()
         # One GPU, CUDA graphs over shared buffers: requests take turns (a container still serves several at once,
         # without a cold start each).
         self.lock = threading.Lock()
@@ -58,12 +59,23 @@ class Worker:
                 at += len(a) + len(gap)
             audio = np.concatenate(parts[:-1])
             synth = time.time() - t0
-            words = align.align(audio, "\n".join(b["text"] for b in beats), self.tts.sample_rate)
+            text = "\n".join(b["text"] for b in beats)
+            t1 = time.time()
+            try:
+                if lang not in qalign.LANGS:
+                    raise ValueError(f"{lang}: outside Qwen3-ForcedAligner languages")
+                words = qalign.align(audio, text, self.tts.sample_rate)
+                used = "qwen3-fa"
+            except Exception as e:
+                print(f"qwen alignment failed ({e}); falling back to MMS_FA", flush=True)
+                words = align.align(audio, text, self.tts.sample_rate)
+                used = "mms-fa"
+            aligned = time.time() - t1
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
         return {"boardId": req.get("boardId"), "voice": voice, "style": style, "sampleRate": self.tts.sample_rate,
                 "duration": round(len(audio) / self.tts.sample_rate, 3), "audioBase64": base64.b64encode(pcm).decode(),
                 "beatTimestamps": [{"id": i, "start": round(s, 3), "end": round(e, 3)} for i, s, e in spans],
-                "words": words, "ms": {"synth": round(synth * 1000), "total": round((time.time() - t0) * 1000)}}
+                "words": words, "ms": {"synth": round(synth * 1000), "align": round(aligned * 1000), "aligner": used, "total": round((time.time() - t0) * 1000)}}
 
 
 def make_app(worker):

@@ -1,4 +1,4 @@
-"""The board TTS worker on a Modal L4: Libra-TTS speech + MMS_FA word times (worker.py), as an authenticated web app.
+"""The board TTS worker on a Modal L4: Libra-TTS speech + Qwen3-ForcedAligner word times (worker.py), as an authenticated web app.
 
   modal secret create explainer-tts-token TTS_WORKER_TOKEN=<random>     once
   modal deploy services/tts-worker/modal_app.py                          prints the URL for TTS_WORKER_URL
@@ -19,15 +19,17 @@ def download_models():
     from huggingface_hub import snapshot_download
 
     snapshot_download("Ekam/Libra-TTS")
+    snapshot_download("Qwen/Qwen3-ForcedAligner-0.6B-hf")
     torchaudio.pipelines.MMS_FA.get_model(with_star=False)
 
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "libsndfile1", "gcc")  # gcc: Triton builds its launcher for torch.compile
-    .pip_install("torch==2.8.0", "torchaudio==2.8.0", LIBRA, "num2words==0.5.14", "numpy<2.4", "fastapi[standard]==0.115.12")
+    .pip_install("torch==2.8.0", "torchaudio==2.8.0", LIBRA, "num2words==0.5.14", "numpy<2.4", "fastapi[standard]==0.115.12", "git+https://github.com/huggingface/transformers", "accelerate", "librosa", "soundfile")
     .run_function(download_models)
     .add_local_file(HERE.parent.parent / "engine" / "align.py", "/root/align.py")
+    .add_local_file(HERE / "qalign.py", "/root/qalign.py")
     .add_local_file(HERE / "worker.py", "/root/worker.py")
 )
 
