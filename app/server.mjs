@@ -12,7 +12,7 @@
 // comes from the engine's events (engine/events.mjs, app/state.mjs) and reaches the page over Server-Sent Events.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -92,12 +92,16 @@ mkdirSync(join(DATA, 'lessons'), { recursive: true });
 // ── sessions ───────────────────────────────────────────────────────────────────────────────────────────────────
 // Sign-ins are kept on disk, so an installed app stays signed in across server restarts.
 const SESSIONS = join(DATA, 'sessions.json');
-const savedSessions = existsSync(SESSIONS) ? JSON.parse(readFileSync(SESSIONS, 'utf8')) : null;
+let savedSessions = null;
+if (existsSync(SESSIONS)) {
+  try { savedSessions = JSON.parse(readFileSync(SESSIONS, 'utf8')); }
+  catch (e) { renameSync(SESSIONS, `${SESSIONS}.broken-${Date.now()}`); console.error(`sessions.json was unreadable; moved aside: ${e.message}`); }
+}
 const salt = savedSessions?.salt || randomBytes(16).toString('hex');
 const passwordVersion = scryptSync(PASSWORD, salt, 32).toString('hex');
 const samePassword = savedSessions?.passwordVersion === passwordVersion;
 const sessions = new Set(samePassword ? savedSessions.ids : []);
-const saveSessions = () => writeFileSync(SESSIONS, JSON.stringify({ salt, passwordVersion, ids: [...sessions].slice(-200) }), { mode: 0o600 });
+const saveSessions = () => writeAtomicSync(SESSIONS, JSON.stringify({ salt, passwordVersion, ids: [...sessions].slice(-200) }), { mode: 0o600 });
 if (savedSessions && !samePassword) saveSessions();
 const sha = (s) => createHash('sha256').update(String(s)).digest();
 const passwordOk = (p) => timingSafeEqual(sha(p), sha(PASSWORD));
@@ -230,7 +234,15 @@ function pump(line) {
     const task = q.items.shift();
     q.running++;
     for (const t of q.items) if (jobs.has(t.job)) announce(t.job); // the lessons still waiting moved up the line
-    Promise.resolve().then(task).catch((e) => console.error(e)).finally(() => { q.running--; pump(line); });
+    Promise.resolve().then(task).catch((e) => {
+      console.error(e);
+      const job = jobs.get(task.job), part = String(task.part || '').split(':')[0], lesson = part && job?.lessons?.[part];
+      if (lesson && ['queued', 'running'].includes(lesson.status)) {
+        Object.assign(lesson, { status: 'failed', stage: 'Failed', error: e.message });
+        if (lesson.ref) { ledger.refund(lesson.ref); ledger.finish(lesson.ref); }
+        changed(job, { now: true });
+      }
+    }).finally(() => { q.running--; pump(line); });
   }
 }
 const position = (job, part) => {
@@ -688,11 +700,15 @@ async function sendFile(res, file, maxAge = 300) {
   if (!st || st.isDirectory()) return send(res, 404, { error: 'not found' });
   const type = TYPES[extname(file)] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': type.startsWith('text/html') ? 'no-store' : `max-age=${maxAge}`, 'X-Content-Type-Options': 'nosniff' });
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
-async function formData(req) {
-  return new Request('http://local/', { method: 'POST', headers: req.headers, body: Readable.toWeb(req), duplex: 'half' }).formData();
+async function formData(req, max = MAX_UPLOAD + 64 * 1024) {
+  let seen = 0;
+  const guard = (chunk) => { seen += chunk.length; if (seen > max) req.destroy(new Error('request too large')); };
+  req.on('data', guard);
+  try { return await new Request('http://local/', { method: 'POST', headers: req.headers, body: Readable.toWeb(req), duplex: 'half' }).formData(); }
+  finally { req.off('data', guard); }
 }
 
 const server = createServer(async (req, res) => {
@@ -703,16 +719,19 @@ const server = createServer(async (req, res) => {
     if (pub) return await sendFile(res, join(ROOT, 'app', 'public', pub[1]));
     if (font) return await sendFile(res, join(ROOT, 'node_modules', '@fontsource/inter/files', `inter-latin-${font[1]}-normal.woff2`), 86400);
     if (p === '/login' && req.method === 'POST') {
-      const form = await formData(req);
-      // One attempt per second at most: enough for a person, slow for guessing.
-      const wait = Math.max(0, lastFail + 1000 - Date.now());
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      if (!passwordOk(form.get('password') || '')) { lastFail = Date.now(); res.writeHead(303, { Location: '/?wrong=1' }); return res.end(); }
-      const sid = randomBytes(24).toString('hex');
-      sessions.add(sid);
-      saveSessions();
-      res.writeHead(303, { Location: '/', 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=15552000` });
-      return res.end();
+      return await serially('login', async () => {
+        const form = await formData(req, 64 * 1024);
+        // One attempt per second at most, and concurrent attempts do not share a slot: enough for a person, slow for guessing.
+        const wait = Math.max(0, lastFail + 1000 - Date.now());
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        lastFail = Date.now();
+        if (!passwordOk(form.get('password') || '')) { res.writeHead(303, { Location: '/?wrong=1' }); return res.end(); }
+        const sid = randomBytes(24).toString('hex');
+        sessions.add(sid);
+        saveSessions();
+        res.writeHead(303, { Location: '/', 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=15552000` });
+        return res.end();
+      });
     }
     if (p === '/logout' && req.method === 'POST') {
       sessions.delete(cookie(req, 'sid'));
@@ -781,7 +800,10 @@ const server = createServer(async (req, res) => {
       if (job.status === 'reading' || job.status === 'queued' || Object.values(job.lessons || {}).some((l) => ['queued', 'running'].includes(l.status))) {
         return send(res, 409, { error: 'A lesson is still being made for this upload. Remove it once it is done.' });
       }
-      // A question being solved ahead is only a guess at what the student wants: it stops.
+      // A question being solved ahead is only a guess at what the student wants: it stops. Mark the job first, so
+      // no lesson or prefetch can slip in while those stops are awaited.
+      if (job.deleting) return send(res, 409, { error: 'this upload is already being removed' });
+      job.deleting = true;
       await Promise.all([...prefetching].filter(([k]) => k.startsWith(`${job.id}:`)).map(([, x]) => { x.stop(); return x.done; }));
       jobs.delete(job.id);
       saves.cancel(job.id);
@@ -795,13 +817,13 @@ const server = createServer(async (req, res) => {
     const pf = /^\/api\/jobs\/([a-f0-9]{12})\/questions\/([\w-]{1,24})\/prefetch$/.exec(p);
     if (pf && req.method === 'POST') {
       const job = jobs.get(pf[1]);
-      if (!job || job.status !== 'ready' || !job.questions?.some((q) => q.id === pf[2])) return send(res, 404, { error: 'no such question' });
+      if (!job || job.deleting || job.status !== 'ready' || !job.questions?.some((q) => q.id === pf[2])) return send(res, 404, { error: 'no such question' });
       return send(res, 200, { state: await prefetch(job, pf[2]) });
     }
     const m = /^\/api\/jobs\/([a-f0-9]{12})\/lessons$/.exec(p);
     if (m && req.method === 'POST') {
       const job = jobs.get(m[1]);
-      if (!job || job.status !== 'ready') return send(res, 404, { error: 'no such job, or its questions are not read yet' });
+      if (!job || job.deleting || job.status !== 'ready') return send(res, 404, { error: 'no such job, or its questions are not read yet' });
       const body = JSON.parse(await readBody(req, 1e5) || '{}');
       if (!job.questions.some((q) => q.id === body.qid)) return send(res, 400, { error: 'no such question' });
       const r = await startLesson(job, body.qid, body.settings || job.settings);
@@ -826,7 +848,7 @@ const server = createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req, 1e4) || '{}');
       const t = Number(body.t);
       if (!Number.isFinite(t) || t < 0) return send(res, 400, { error: 'bad time' });
-      lesson.resume = { t: Math.round(t * 10) / 10, at: Date.now(), done: !!body.done };
+      lesson.resume = { t: Math.round(t * 10) / 10, at: Date.now(), done: !!body.done && lesson.status === 'done' };
       job.opened = Date.now();
       changed(job, { quiet: true });
       learning.watched(job, rs[2], lesson);
@@ -931,12 +953,18 @@ async function streamFile(req, res, file, type) {
   if (!st?.isFile()) return send(res, 404, { error: 'not found' });
   const size = st.size, range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
   if (range) {
-    const start = range[1] ? Number(range[1]) : size - Number(range[2]), end = range[1] && range[2] ? Number(range[2]) : size - 1;
+    let start, end = size - 1;
+    if (range[1]) { start = Number(range[1]); if (range[2]) end = Math.min(end, Number(range[2])); }
+    else { const suffix = Number(range[2]); start = suffix ? Math.max(0, size - suffix) : size; }
+    if (!Number.isFinite(start) || start < 0 || start >= size || end < start) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      return res.end();
+    }
     res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
-    return createReadStream(file, { start, end }).pipe(res);
+    return createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
   }
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes' });
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
 async function readBody(req, max) {
