@@ -41,7 +41,6 @@ ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
 ${plan.source?.constants ? `Data given: ${plan.source.constants}` : ''}
 How it is solved: ${solved ? `${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap}` : plan.key_sentence}
-${solved?.twin ? `A twin problem used in the lesson: ${solved.twin}` : ''}
 ${asked.length ? `Questions already asked (do not repeat them): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
 ${focus.length ? `This is a spaced review, a day or more after the lesson: ask what shows whether these ideas stuck: ${focus.join(', ')}.\n` : ''}
 Write ${n} question${n === 1 ? '' : 's'}. Level ${level} of 3 (1: same recipe, new numbers; 2: one extra step or a changed unknown; 3: the

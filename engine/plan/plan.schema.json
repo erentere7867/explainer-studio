@@ -74,9 +74,6 @@
   "options": {
    "type": "object",
    "properties": {
-    "practice": {
-     "type": "boolean"
-    },
     "recap": {
      "type": "boolean"
     },
@@ -101,9 +98,6 @@
      }
     },
     "constants": {
-     "type": "string"
-    },
-    "twin": {
      "type": "string"
     }
    },
@@ -179,7 +173,6 @@
        "formula",
        "answer",
        "spot",
-       "your_turn",
        "recap"
       ]
      },

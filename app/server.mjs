@@ -551,7 +551,6 @@ async function prefetch(job, qid) {
     const dir = join(DATA, 'lessons', lessonFolder(job.id, 'solve'));
     await writeLessonFile(dir, job, {});
     const log = await openLog(job.id, `solve-${qid}`), run = { started: entry.started };
-    // The student's usual explanation type decides whether a twin problem is solved now (only for a "your turn" board).
     const type = cleanSettings(job.settings).explanation;
     const r = await runCli(['solve', dir, '--only', qid, ...(type ? ['--explanation', type] : [])], { log, signal: stop.signal, onEvent: (e) => applyEvent(run, e) });
     log.end();

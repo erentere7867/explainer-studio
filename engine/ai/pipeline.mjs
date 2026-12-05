@@ -10,9 +10,9 @@ import { join } from 'node:path';
 import { normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { formatReport, lessonContext, validatePlan } from '../plan/validate.mjs';
 import { dollars, totals } from './prices.mjs';
-import { complete, countTokens, parseJsonAnswer } from './provider.mjs';
-import { BOARD_SYSTEM, REPAIR, SOLVER_SYSTEM, boardRepairPrompt, plannerPrompt, plannerSystem, practiceProblem, solverPrompt } from './prompts.mjs';
-import { needsTwin, solve } from './solve.mjs';
+import { complete, countTokens, mergeUsage, parseJsonAnswer } from './provider.mjs';
+import { BOARD_SYSTEM, REPAIR, SOLVER_SYSTEM, boardRepairPrompt, plannerPrompt, plannerSystem, solverPrompt } from './prompts.mjs';
+import { solve } from './solve.mjs';
 
 // The solver's checks live in solve.mjs; the app and the quiz import them from here.
 export { optionValue, solutionKey, toolResult, verifyAnswer } from './solve.mjs';
@@ -42,10 +42,9 @@ export function errorBoards(report) {
 /**
  * files: the original upload ({ mimeType, data (base64), path }), sent to the solver so it reads the question from the
  * source itself (and corrects the copy it was given); the lesson writer works from the corrected text and the facts.
- * cacheDir / sharedDir: solutions kept for this upload and shared by every upload (solve.mjs). needTwin: solve a twin
- * problem (by default when the lesson type and settings have a "your turn" board). solverMode: "agree" or "single".
+ * cacheDir / sharedDir: solutions kept for this upload and shared by every upload (solve.mjs). solverMode: "agree" or "single".
  */
-export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, solverTools = process.env.APP_SOLVER_TOOLS !== '0', solverMode, style = 'teach', options = {}, learner = null, needTwin = needsTwin(style, options), files = [], cacheDir, sharedDir = null, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
+export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm = process.env.SOLVER_FALLBACK || null, solverTools = process.env.APP_SOLVER_TOOLS !== '0', solverMode, style = 'teach', options = {}, learner = null, files = [], cacheDir, sharedDir = null, solveOnly = false, maxRepairs = 2, outDir, dry = false, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -72,7 +71,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
 
   if (dry) {
     const sys = plannerSystem(style);
-    const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0, twin: needTwin }), files }] }),
+    const tokens = { solver: await countTokens(solverLlm, { system: SOLVER_SYSTEM, messages: [{ role: 'user', content: solverPrompt(q, constants, { attached: files.length > 0 }), files }] }),
       planner_without_facts: await countTokens(llm, { system: sys, messages: [{ role: 'user', content: q.text }] }) };
     writeFileSync(join(ai, 'planner-system.txt'), sys);
     return { dry: true, tokens };
@@ -80,7 +79,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
 
   // 1–2. Solve with code and verify. A solution is kept per question (cacheDir), so another explanation type for the
   // same question, or a retry, only writes a new lesson.
-  const sol = await solve({ q, constants, files, llm: solverLlm, fallbackLlm, tools: solverTools, mode: solverMode, needTwin, cacheDir, sharedDir, outDir, log })
+  const sol = await solve({ q, constants, files, llm: solverLlm, fallbackLlm, tools: solverTools, mode: solverMode, cacheDir, sharedDir, outDir, log })
     .catch((e) => { if (e.solve) { calls.push(...e.solve.calls); Object.assign(summary, e.solve.summary); save(); } throw e; });
   calls.push(...sol.calls);
   Object.assign(summary, sol.summary);
@@ -107,8 +106,7 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     p.style = style; // the type the student chose, whatever the model wrote
     p.options = options;
     if (q.concepts?.length) p.concepts = q.concepts; // the reader's, when it named them
-    const twin = practiceProblem(solved, style, options);
-    p.source = { text: q.text, options: q.options || [], constants: constants || '', ...(twin && { twin }) };
+    p.source = { text: q.text, options: q.options || [], constants: constants || '' };
     p.facts = run.facts;
     const fixed = normalize(p);
     if (fixed.length) { (summary.normalized ||= []).push(...fixed); log(`${q.id}: harness normalized ${fixed.length} item(s)`); }

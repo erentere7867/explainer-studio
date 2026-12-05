@@ -163,7 +163,7 @@ export function lessonConcepts({ plan, question } = {}) {
 const STOP = new Set('the and for with from that this what which into onto how why does its are was were has have our your one two of to in on at by is it'.split(' '));
 const wordsOf = (s) => normalizeConcept(s).split(' ').map(singular).filter((w) => w.length > 2 && !STOP.has(w));
 /** The boards about the whole question (it, its answer, the recap): a signal there is about every concept. */
-const WHOLE = new Set(['question', 'answer', 'recap', 'spot', 'your_turn']);
+const WHOLE = new Set(['question', 'answer', 'recap', 'spot']);
 /** Which of a lesson's concepts board `bi` is about: the ones whose words its title and narration use most, or all. */
 export function boardConcepts(plan, bi, concepts) {
   const b = plan?.boards?.[bi];

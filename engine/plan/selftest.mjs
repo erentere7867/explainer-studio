@@ -65,8 +65,7 @@ refuses('stage direction in the narration', (p) => { p.boards[0].beats[0].say = 
 refuses('broken TeX', (p) => { p.boards[4].beats[1].show[0].tex = '\\frac{1}{2'; }, /TeX error/);
 refuses('colour outside the key', (p) => { delete p.colors.purple; }, /colour "purple", which the colour key does not define/);
 refuses('answer cue disagrees with the key', (p) => { p.boards[9].beats[0].cues[0].target = 'c.D'; }, /picks D but answer.option is E/);
-refuses('missing your-turn board', (p) => { p.boards.splice(11, 1); }, /needs a "your_turn" board/);
-refuses('boards out of order', (p) => { const [b] = p.boards.splice(12, 1); p.boards.splice(2, 0, b); }, /cannot come after/);
+refuses('boards out of order', (p) => { const [b] = p.boards.splice(11, 1); p.boards.splice(2, 0, b); }, /cannot come after/);
 refuses('too few pauses', (p) => { for (const b of p.boards) for (const k of b.beats) delete k.pause; }, /0 pauses/);
 refuses('pause on the last beat', (p) => { p.boards.at(-1).beats.at(-1).pause = 5; }, /nothing reveals/);
 refuses('key sentence never repeated', (p) => { p.key_sentence = 'Something never said.'; }, /key sentence is said word for word 0/);
@@ -79,7 +78,7 @@ const withFacts = () => {
   const plan = structuredClone(ref);
   plan.facts = JSON.parse(readFileSync(new URL('../ai/fixtures/q01-2026-facts.json', import.meta.url), 'utf8')).facts;
   plan.source = { text: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kJ K^-1, resulting in an observed temperature increase of 18 °C. The identical reaction is then performed in an expandable container under constant pressure of 1 atm, releasing 72.16 kJ of heat to the surroundings. Calculate the volume expansion in the cylinder.',
-    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa', twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV' };
+    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
   return plan;
 };
 test('number check: every number of the gold lesson traces to a fact or the question', () => {
@@ -120,33 +119,11 @@ test('number check: a board may bring its own derived values; they count for the
   assert.match(r.errors[0].message, /unknown name/);
   assert.deepEqual(knownValues(plan).errors, []);
 });
-test('number check: the practice problem\'s givens are known, as the question\'s are', () => {
-  const plan = withFacts();
-  const yourTurn = plan.boards.findIndex((b) => b.role === 'your_turn');
-  plan.boards[yourTurn].beats[0].say = 'Now you: an element X has isotopes X-119 and X-121.';
-  const untraced = () => validateBoard(plan, yourTurn, lessonContext(plan)).errors.filter((e) => /\b(119|121)\b/.test(e.message));
-  assert.equal(untraced().length, 2);
-  plan.source = { ...plan.source, twin: 'Element X has two isotopes, X-119 and X-121; find their abundances.' };
-  assert.deepEqual(untraced(), []);
-});
 test('stage directions: an instruction to the voice is refused, a sentence to the student is not', () => {
   for (const t of ['Say warmly: hello.', 'Read slowly and clearly: the question.', 'Speak in a calm voice: now.']) assert.ok(STAGE_DIRECTION.test(t), t);
   for (const t of ['Read the coefficients aloud: two permanganate for five.', 'Say it with me: heat in, work out.', 'Speaking of energy: it is kept.']) {
     assert.ok(!STAGE_DIRECTION.test(t), t);
   }
-});
-test('twin problem: its own answer cue and distractor options are allowed', () => {
-  const plan = withFacts();
-  plan.facts.twin_answer = { value: 9.87, unit: 'L' };
-  const turn = plan.boards.find((b) => b.role === 'your_turn');
-  turn.beats[0].show.push({ type: 'options', id: 'tw', items: ['4.93 L', '9.87 L', '14.81 L'] });
-  turn.beats[1].cues = [{ do: 'answer', target: 'tw.B' }];
-  const r = validatePlan(plan);
-  assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
-  turn.beats[0].show.at(-1).items = ['4.93 L', '9.12 L', '14.81 L'];
-  assert.match(checkNumbers(plan).errors[0].message, /none of the twin options is the computed twin answer/);
-  const simple = { role: 'your_turn', beats: [{ say: 'Try it.', show: [{ type: 'options', id: 'tw', items: ['5', '10', '20'] }] }] };
-  assert.deepEqual(checkBoardNumbers(simple, 0, [{ name: 'twin_answer', value: 10 }]).errors, []);
 });
 test('number check: distractors trace only inside their options block; quantitative component parameters are checked', () => {
   const plan = withFacts();
@@ -185,11 +162,6 @@ test('types are enforced: quick has no pauses, a word budget, at most 3 steps', 
   const steps = example('quick');
   steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[3])));
   assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
-  const teach = withFacts();
-  teach.options = { practice: false };
-  assert.match(validatePlan(teach).errors.map((e) => e.message).join('\n'), /role "your_turn" is not part of/);
-  teach.boards = teach.boards.filter((b) => b.role !== 'your_turn');
-  assert.equal(validatePlan(teach).ok, true);
 });
 test('settings: defaults, lesson, command line, output folder, bad values', () => {
   const lesson = { voice: { model: 'gemini-3.8-flash-lite-tts', name: 'Charon', style: 'warm, patient teacher' } };

@@ -6,7 +6,7 @@ import { MARKUP, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../p
 
 // ───────────────────────────────────────── solver ─────────────────────────────────────────
 
-// The Python rules every program written for the harness follows (the solver's, and a practice problem's).
+// The Python rules every solver program written for the harness follows.
 const PYTHON_RULES = `Python rules:
 - Two helpers already exist: fact(name, value, unit="", means="") records a number (or a text result, such as a
   formula) the lesson may show and returns it;
@@ -18,8 +18,8 @@ const PYTHON_RULES = `Python rules:
 const PYTHON_LIMITS = `- Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy. No files, no network,
   no eval/exec, no dunder names.`;
 
-// Fixed for every question and every solve (the request at the end of the user message says what varies: a twin
-// problem, a second opinion), so the whole system prompt is one cached prefix.
+// Fixed for every question and every solve (only the second-opinion note varies at the end of the user message),
+// so the whole system prompt is one cached prefix.
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths) for a teaching video, and you prove every number with code.
 
 When the original material (a photo, scan or PDF) is attached, it is the truth: the question text you are given was
@@ -35,7 +35,6 @@ Return one JSON object:
   "big_idea": "the single principle that cracks it, in plain words a beginner understands",
   "steps": ["each step of the solution as a question it answers, e.g. 'How many moles of gas are there?'"],
   "trap": "the most likely mistake and what catches it",
-  "twin": only when the request asks for one: "a twin problem for the student: same type and recipe, different numbers (and options if the original has them)",
   "python": "a Python program (see rules)"
 }
 
@@ -43,8 +42,6 @@ ${PYTHON_RULES}
 - For multiple choice: compute the answer, then pick the option in code (for numeric options, the closest one) and
   call answer(value, option="D"). For a conceptual question, encode the reasoning (data tables, comparisons) in code
   and call answer(option="B").
-- When a twin problem is asked for, solve it in the same program, independently, with facts named twin_... and a fact
-  twin_answer.
 ${PYTHON_LIMITS}`;
 
 /** Added to SOLVER_SYSTEM when the solver has the run_python tool (APP_SOLVER_TOOLS=1). */
@@ -69,10 +66,10 @@ const SECOND_OPINION = `Your solution will be compared with another solver's, so
 and units rather than a remembered shortcut, and compute the answer before you compare it with the options.`;
 
 /**
- * The question as the solver gets it. The parts that vary between solves of one question come last (twin: a twin
- * problem is asked for; second: the second opinion of a pair), so every solve of it shares the prefix before them.
+ * The question as the solver gets it. The second-opinion note comes last, so every solve of a question shares the
+ * prefix before it.
  */
-export function solverPrompt(q, constants, { attached = false, twin = true, second = false } = {}) {
+export function solverPrompt(q, constants, { attached = false, second = false } = {}) {
   return `${attached ? `The original material is attached; it may contain several questions. This is question ${Number(q.id.replace(/\D/g, ''))} of it.
 Its text as copied by a quick reader (check it against the original):
 ` : ''}QUESTION ${q.id}
@@ -82,41 +79,7 @@ ${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o
 Constants and data given with the exam:
 ${constants || '(none)'}
 
-${twin ? 'Also write a twin problem ("twin") and solve it in the same program (twin_... facts and a twin_answer fact).'
-    : 'No twin problem: leave out "twin" and the twin_... facts.'}${second ? `\n${SECOND_OPINION}` : ''}`;
-}
-
-/** A practice problem for a question solved without one (its lesson had no "your turn" board; this one has). */
-export const TWIN_SYSTEM = `You write a practice problem for a teaching video and prove every number with code.
-
-You get a solved exam question: its analysis and its program. Write a twin problem for the student: the same type and
-recipe, different numbers (and options if the original has them, one of them the right answer), and a program that
-solves it independently.
-
-Return one JSON object:
-{
-  "twin": "the twin problem, with its options if the original has them",
-  "python": "a Python program (see rules) that solves the twin only"
-}
-
-${PYTHON_RULES}
-- Every fact name starts with twin_, and the twin's answer is a fact named twin_answer. Do not call answer().
-${PYTHON_LIMITS}`;
-
-export function twinPrompt(q, constants, solved) {
-  return `QUESTION ${q.id}
-${q.text}
-${q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question: no options)'}
-
-Constants and data given with the exam:
-${constants || '(none)'}
-
-ITS SOLUTION
-  asked: ${solved.asked}
-  big idea: ${solved.big_idea}
-  steps: ${(solved.steps || []).map((s, i) => `${i + 1}. ${s}`).join('  ')}
-  program:
-${solved.python}`;
+${second ? `\n${SECOND_OPINION}` : ''}`;
 }
 
 const PRELUDE = `_facts = {}
@@ -155,14 +118,14 @@ export const SAY_RULE = '"say" is read aloud word for word by a text-to-speech v
   'and say another: [[Rb-85|rubidium 85]], [[CaCO3|calcium carbonate]], [[H2O|water]].';
 export const NUMBER_RULE = 'NUMBERS: every number on the board or in the narration must be one of the computed FACTS (at the precision you ' +
   'write it, any power of ten: 1.986 × 10^-25 is written $1.986 \\times 10^{-25}$), a number from the question or the ' +
-  'twin problem, a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
+  'a small integer, or a one-significant-digit estimate (20, 100, 0.5). Never work a number out yourself: ' +
   'for any other number (a sum, a difference, a percentage, a unit conversion, a rounded intermediate), add it to that ' +
   'board\'s "derived" as an expression over fact names, e.g. "derived": [{ "name": "total_parts", "expr": "ratio + 1" }]; ' +
   'the harness computes it, and you write it at the precision you choose. Later boards may show it too.';
 
 export const PRINCIPLES = `
 THE METHOD (for every explanation type; the type's guide further down decides how much room each part gets, and the
-guide wins where they differ, e.g. on pauses, concept boards and the twin problem)
+guide wins where they differ, e.g. on pauses and concept boards)
 
 WHAT REAL STUDENTS REJECTED (never do these):
 - Text that appears word by word or long sentences on the board: the board holds keywords, equations and labels;
@@ -189,7 +152,7 @@ THE TWELVE PRINCIPLES
    most quantitative ideas (proportions, averages, balances, trends).
 7. Rich boards, one focal area: one idea or step per board, 30–70 seconds, at most about six blocks. Box the result.
 8. Make the student think: pauses for a prediction, a one-step calculation right after the method is shown, an
-   estimate before the exact value, the twin problem, the recap questions. Reveal right after; never pause on
+   estimate before the exact value, the recap questions. Reveal right after; never pause on
    something they cannot yet do.
 9. Estimate and sense-check: a rule of thumb before the exact number; after it, check sign or direction, size against
    the estimate, an everyday comparison. Name the most likely slip.
@@ -197,7 +160,7 @@ THE TWELVE PRINCIPLES
 11. Write for the ear: short sentences, one idea each; units always spoken, in words; the key sentence phrased
     identically each time; no filler ("now let's go ahead and"); numbers as digits ("4.12 kilojoules per kelvin"),
     big ones as "101 thousand 325".
-12. Teach recognition and the recipe, then test transfer (spot it next time + your turn).
+12. Teach recognition and the recipe: how to spot this type next time, and the steps in order.
 
 Mistakes to avoid: background before a question exists for it; jargon defined with jargon; several hidden steps in one
 line (each unit conversion gets its own visible step the first time); referring to wiped content; colour drift; a pause
@@ -221,7 +184,7 @@ A beat: { "say": "<narration, 1–3 short sentences>", "show": [blocks], "cues":
 - Ids: letters, digits and _, unique within a board. Cues can only point at things on their own board.
 - ${NUMBER_RULE}
 - "pause": about 5 s for a prediction, a one-step calculation or an estimate; 6–7 s for the recap questions; 8–10 s
-  for the twin problem. The beat after a pause reveals the answer.
+  The beat after a pause reveals the answer.
 - "layout": "split" when a drawing sits beside text (put the drawing on "side": "right"); "wide" otherwise.
 - Long equations overflow the board: keep each math block short; split a long chain into two blocks.`;
 
@@ -233,7 +196,7 @@ next similar question alone. Use the whole template: the question read in full (
 on the board, not read out); a picture of it with a prediction
 pause; concept boards only for fundamentals the solution truly needs, each just before it is used; the big idea and the
 plan; one board per step; a formula board when the question rests on a textbook equation; the answer with sense checks
-and the trap; spot it next time; your turn; and the recap. Spend words on understanding, not on repetition: say each
+and the trap; spot it next time; and the recap. Spend words on understanding, not on repetition: say each
 thing once, and let the board carry what it already shows.`,
   explain: (st) => `TYPE: EXPLAIN WHILE SOLVING (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, at most ${st.pauses[1]} pauses)
 The student wants to understand THIS question, not take a course on the topic. The lesson is the solution, explained:
@@ -248,7 +211,7 @@ every concept appears at the moment the solution needs it, in one or two plain s
 - formula: only if the question is about a textbook equation; otherwise leave it out.
 - answer: pick the option (answer cue), one sense check against an estimate or the sign, the likely trap in one sentence.
 - spot (the takeaway): one line of clues to recognise this type, the recipe in 3–4 short steps, the key sentence again.
-- No concept boards, no separate picture board, no twin problem, no recap. Pauses only for one prediction or estimate.
+- No concept boards, no separate picture board, no recap. Pauses only for one prediction or estimate.
 Stay short by cutting words, never steps or explanations: say each thing once, let the board show what it shows, no
 filler, no repeated summaries.`,
   quick: (st) => `TYPE: QUICK SOLVE (${st.minutes[0]}–${st.minutes[1]} minutes, about ${st.words[0]}–${st.words[1]} spoken words, no pauses)
@@ -262,7 +225,7 @@ concept the solution uses is named with one plain clause the first time ("heat c
   units on the board; results boxed or highlighted. Two short calculations can share a board.
 - answer: the option picked (answer cue) and one quick sense check, in one or two sentences.
 - spot (the takeaway): one sentence to recognise this type next time, with the key sentence.
-- No pauses, no concept or formula boards, no picture board, no twin problem, no recap.`,
+- No pauses, no concept or formula boards, no picture board, no recap.`,
 };
 
 const requiredText = (st) => Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
@@ -298,9 +261,6 @@ picture, numbers and wording.
 ${JSON.stringify(example)}`;
 }
 
-/** The practice ("your turn") problem the solver wrote and solved, when this lesson has a board for it; else null. */
-export const practiceProblem = (solved, style, options = {}) => (effectiveStyle(style, options).ranks.your_turn && solved?.twin) || null;
-
 /** A computed value as a board writes it: full precision, and very large or small values as a × 10^n (as the tutor
  * shows them), so the writer copies a number instead of converting one. */
 export function boardNumber(v) {
@@ -319,7 +279,7 @@ export const factTable = (facts) => Object.entries(facts || {})
 
 /** Default titles of the boards that are not steps (the reference lessons'); the writer may write its own. */
 const TITLES = { question: null, picture: 'Picture it: …', idea: 'The big idea', answer: 'Answer and sense check', spot: 'Spot it next time',
-  your_turn: 'Your turn', recap: 'Recap: say it back' };
+  recap: 'Recap: say it back' };
 
 /**
  * The lesson's boards, decided by the harness before a word is written: the type's roles in their order and counts,
@@ -365,8 +325,7 @@ export const studentSection = (learner) => (learner ? `\n\nSTUDENT (adapt the ex
  */
 export function plannerPrompt(q, solved, facts, verified, style, options = {}, { stream = null } = {}) {
   const st = effectiveStyle(style, options);
-  const off = [options.practice === false && 'the "your turn" twin problem', options.recap === false && 'the recap',
-    options.pauses === false && 'pauses'].filter(Boolean);
+  const off = [options.recap === false && 'the recap', options.pauses === false && 'pauses'].filter(Boolean);
   const label = `Question ${Number(q.id.replace(/\D/g, ''))}`;
   return `Write the ${st.name} lesson plan for this question ("style": "${style}").
 ${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
@@ -379,7 +338,7 @@ VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open questio
 THE SOLVER'S ANALYSIS (use it, improve the teaching; its steps are the outline's):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}
-  trap: ${solved.trap}${practiceProblem(solved, style, options) ? `\n  twin problem for "your turn": ${solved.twin}` : ''}
+  trap: ${solved.trap}
 
 ${outlineText(lessonOutline(style, options, solved, { label }), st, { qboard: !!stream?.qboard })}
 
@@ -497,16 +456,15 @@ ${catalogue({ components: [] })}`;
 
 /** The lesson as every one-board request sees it: the same text for each request of a lesson, first, so requests of
  * the same lesson share it as a cached prefix too. */
-function lessonBrief(plan, { twin = false } = {}) {
+function lessonBrief(plan) {
   const src = plan.source || {};
-  // The twin problem's facts matter only to its own board.
-  const facts = twin ? plan.facts : Object.fromEntries(Object.entries(plan.facts || {}).filter(([k]) => !/^twin_?/i.test(k)));
+  const facts = plan.facts || {};
   const answer = plan.answer || {};
   return `QUESTION: ${src.text || ''}
 ${src.options?.length ? `Options: ${src.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}\n` : ''}VERIFIED ANSWER: ${answer.option ? `option ${answer.option}` : 'open question'}${answer.text ? ` (${answer.text})` : ''}
 KEY SENTENCE (say it word for word where a board repeats it): ${plan.key_sentence || ''}
 COLOURS (keep them): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
-${twin && src.twin ? `TWIN PROBLEM (for "your turn"): ${src.twin}\n` : ''}FACTS (computed by code; the only numbers you may use besides the question's, small integers and one-digit estimates):
+FACTS (computed by code; the only numbers you may use besides the question's, small integers and one-digit estimates):
 ${factTable(facts)}`;
 }
 
@@ -522,7 +480,7 @@ function boardExtras(plan, bi, board) {
  * boards it plays between, when known. */
 export function boardRepairPrompt(plan, bi, report, { style, options = {}, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
   const board = plan.boards[bi], st = effectiveStyle(style || plan.style, options);
-  return `${lessonBrief(plan, { twin: ['your_turn', 'drill'].includes(board.role) })}
+  return `${lessonBrief(plan)}
 ${boardExtras(plan, bi, board)}
 FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}
 ${report}
@@ -536,7 +494,7 @@ export function boardWritePrompt(plan, at, { role, title, style, options = {}, n
   const st = effectiveStyle(style || plan.style, options);
   const before = plan.boards[at - 1];
   const pauses = st.pauses[1] ? 'Pauses: only where this role asks for one; the beat after a pause reveals the answer.' : 'No pauses.';
-  return `${lessonBrief(plan, { twin: role === 'your_turn' })}
+  return `${lessonBrief(plan)}
 ${boardExtras(plan, at, null)}
 WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next ? `, before "${next}"` : ', the last board'}): role "${role}", title "${title}".
 What it does (${st.name}): ${st.roleText(role)}

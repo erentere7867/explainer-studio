@@ -21,7 +21,6 @@ export const ROLES = {
   formula: 'Where the textbook equation comes from: the concrete case → signed or symbolic form → words under each term.',
   answer: 'Pick the option and strike the rest; sense checks (sign, estimate, everyday comparison) and the most likely trap.',
   spot: 'How to recognise this type next time: the clues and the recipe in 3–5 coloured steps, and one variant.',
-  your_turn: 'A twin problem with different numbers, the recipe as a scaffold, a long pause, then a compact solution.',
   recap: 'Say it back: 2–3 questions, a pause, short answers, and the key sentence word for word.',
 };
 
@@ -32,16 +31,16 @@ export const ROLES = {
  * (2.6 words per second); `max` caps the count of a role; `roles` rewords a role for this type.
  */
 const teachRanks = { question: [0, 0], picture: [1, 1], concept: [1, 3], idea: [2, 2], step: [3, 3], formula: [3, 3],
-  answer: [4, 4], spot: [5, 5], your_turn: [6, 6], recap: [7, 7] };
+  answer: [4, 4], spot: [5, 5], recap: [6, 6] };
 export const STYLES = {
   teach: {
     name: 'Teach from zero', minutes: [5, 10], words: [800, 1500], pauses: [4, 8], keyRepeats: 2,
-    brief: 'For a student starting from nothing: the full template, with fundamentals just in time, prediction and try-it pauses, how to spot the type, a twin problem and a recap.',
-    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, your_turn: 1, recap: 1 }, ranks: teachRanks, roles: {},
+    brief: 'For a student starting from nothing: the full template, with fundamentals just in time, prediction and try-it pauses, how to spot the type, and a recap.',
+    required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, recap: 1 }, ranks: teachRanks, roles: {},
   },
   explain: {
     name: 'Explain while solving', minutes: [3, 5], words: [450, 780], pauses: [0, 2], keyRepeats: 2, max: { step: 5 },
-    brief: 'For a student who wants to understand this question: it is solved step by step, and each concept is explained at the moment the solution uses it. No theory boards, no twin problem.',
+    brief: 'For a student who wants to understand this question: it is solved step by step, and each concept is explained at the moment the solution uses it. No theory boards.',
     required: { question: 1, idea: 1, step: 1, answer: 1, spot: 1 },
     ranks: { question: [0, 0], idea: [1, 1], step: [2, 2], formula: [2, 2], answer: [3, 3], spot: [4, 4] },
     roles: {
@@ -67,12 +66,11 @@ export const STYLES = {
   },
 };
 
-/** The type a plan is checked against, after the options the user chose (practice and recap boards, pauses). */
+/** The type a plan is checked against, after the options the user chose (recap board, pauses). */
 export function effectiveStyle(name, options = {}) {
   const st = structuredClone(STYLES[name]);
   if (!st) return null;
   const drop = (role) => { delete st.required[role]; delete st.ranks[role]; };
-  if (options.practice === false) drop('your_turn');
   if (options.recap === false) drop('recap');
   if (options.pauses === false) st.pauses = [0, 0];
   st.roleText = (r) => st.roles[r] || ROLES[r];
@@ -143,12 +141,11 @@ export const planSchema = obj({
   // question's own when the reader named them, else the writer's.
   concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
-  // Choices the user made (set by the harness, not the model): twin problem and recap boards, think pauses.
-  options: obj({ practice: { type: 'boolean' }, recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
+  // Choices the user made (set by the harness, not the model): recap board and think pauses.
+  options: obj({ recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
   // Provenance, filled in by the harness (not the model): the question as given, and the values the solver's code
   // computed. With facts present, every number in the lesson must trace back to them (numbers.mjs).
-  // twin: the practice problem the solver wrote and solved, when the lesson has one (its givens are numbers too).
-  source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' }, twin: { type: 'string' } }, ['text']),
+  source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' } }, ['value']) },
   // Numbers the lesson needs beyond the facts, as expressions over facts ("1 + ratio"), so they are computed too.
   derived,

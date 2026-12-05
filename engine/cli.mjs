@@ -193,7 +193,7 @@ if (cmd === 'solve') {
   say('stage', { stage: 'solving', label: 'Solving it with code' });
   const t0 = Date.now();
   try {
-    // The same model, files and caches as `live`: the solution is kept under the key the lesson will look for. A twin
+    // The same model, files and caches as `live`: the solution is kept under the key the lesson will look for.
     // problem only for an explanation type that has a "your turn" board, when one is named; otherwise none (a teach
     // lesson adds it later with one small call, while its question board plays).
     const r = await generate({ q, constants: set.constants, llm: settings.values.planner, solverLlm: settings.values.solver, files, solveOnly: true,

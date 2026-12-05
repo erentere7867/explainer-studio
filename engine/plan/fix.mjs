@@ -17,7 +17,7 @@ const ELEMENT_NAMES = Object.fromEntries(('H hydrogen,He helium,Li lithium,Be be
   'Th thorium,U uranium,Pu plutonium').split(',').map((x) => x.split(' ')));
 
 /** Safe narration fixes the harness always applies: isotope symbols are spoken as words ("Rb-85" -> "rubidium 85",
- * a practice problem's "X-121" -> "X 121"). */
+ * a dummy element's "X-121" -> "X 121"). */
 export function speakSymbols(plan) {
   const fixes = [];
   for (const b of plan.boards || []) for (const beat of b.beats || []) {
@@ -25,7 +25,7 @@ export function speakSymbols(plan) {
     // Only outside [[shown|spoken]] pairs, which are already spelled out.
     beat.say = beat.say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
       : part.replace(/\b([A-Z][a-z]?)-(\d{1,3})\b/g, (m, el, n) => {
-        const name = ELEMENT_NAMES[el] || (/^[XZ]$/.test(el) && el); // X and Z: a practice problem's made-up element
+        const name = ELEMENT_NAMES[el] || (/^[XZ]$/.test(el) && el); // X and Z: a question's made-up element
         if (!name) return m;
         fixes.push(m);
         return `[[${m}|${name} ${n}]]`;

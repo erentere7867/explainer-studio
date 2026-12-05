@@ -27,7 +27,6 @@ export const GAPS = {
 export const SETTINGS = [
   { key: 'explanation', group: 'Lesson', label: 'Explanation', stage: 'plan', type: 'choice', default: 'teach',
     choices: Object.fromEntries(Object.entries(STYLES).map(([k, s]) => [k, { label: s.name, hint: `${s.minutes[0]}–${s.minutes[1]} min. ${s.brief}` }])) },
-  { key: 'practice', group: 'Lesson', label: 'Your turn: a twin problem to try', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach'] },
   { key: 'recap', group: 'Lesson', label: 'Recap questions at the end', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach'] },
   { key: 'pauses', group: 'Lesson', label: 'Pause-and-try moments', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach', 'explain'] },
 
@@ -82,6 +81,7 @@ export function resolveSettings(lesson = {}, overrides = {}) {
   for (const src of [legacy, lesson.settings || {}, overrides]) {
     for (const [k, v] of Object.entries(src)) {
       if (v === undefined || v === null) continue;
+      if (k === 'practice') continue; // removed lesson feature: harmless in saved older jobs
       if (!BY_KEY[k]) throw new Error(`unknown setting "${k}" (node engine/cli.mjs settings lists them)`);
       values[k] = coerce(BY_KEY[k], v);
     }
@@ -97,7 +97,7 @@ export function resolveSettings(lesson = {}, overrides = {}) {
     values.ttsModel !== base.ttsModel && `tts-${slug(values.ttsModel)}`]
     .filter(Boolean).map((x) => `-${x}`).join('');
   return { values, voice: { model: values.ttsModel, name: values.voice, style: tone, tone: values.tone }, pace,
-    options: { practice: values.practice, recap: values.recap, pauses: values.pauses },
+    options: { recap: values.recap, pauses: values.pauses },
     pauseScale: values.pauseLength, subtitles: values.subtitles, suffix };
 }
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24).replace(/-$/, '');

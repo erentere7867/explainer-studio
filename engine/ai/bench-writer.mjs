@@ -16,7 +16,6 @@ import { lessonContext, validateBoard, validateLesson } from '../plan/validate.m
 import { settleBoard } from '../plan/fix.mjs';
 import { verifyAnswer } from './pipeline.mjs';
 import * as live from './live.mjs';
-import { practiceProblem } from './prompts.mjs';
 
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -33,7 +32,7 @@ const exam = readJson(join(ROOT, 'evals', 'kim101e-2023-mt1.json'));
 export function errorClass(e) {
   const m = `${e.path} ${e.message}`;
   const classes = [
-    ['number', /is not a computed value|more numbers are not computed/], ['twin-options', /twin options/],
+    ['number', /is not a computed value|more numbers are not computed/],
     ['cue-at', /"at": .* is not in this beat's narration/], ['cue-id', /no block, component or \{colour#id\|phrase\} with id/],
     ['cue-part', /has no part|has no parts|needs a component part|needs an option|has no option/],
     ['answer-cue', /answer cue picks|must pick the verified answer|"answer" cue/],
@@ -70,7 +69,7 @@ function analysisFrom(prompt) {
   const sec = /THE SOLVER'S ANALYSIS[^\n]*\n([\s\S]*?)\n\n/.exec(prompt)?.[1] || '';
   const field = (k) => new RegExp(`^  ${k}: (.*)$`, 'm').exec(sec)?.[1]?.trim() || '';
   const steps = field('steps').split(/\s*(?:^|\s{2})\d+\.\s+/).map((s) => s.trim()).filter(Boolean);
-  return { asked: field('asked'), big_idea: field('big idea'), steps, trap: field('trap'), twin: field('twin problem for "your turn"') || 'none' };
+  return { asked: field('asked'), big_idea: field('big idea'), steps, trap: field('trap') };
 }
 
 /** One recorded run, as the harness would have seen it. */
@@ -124,8 +123,6 @@ function bench(run) {
   const { q, style, options, facts, verified, qb } = run;
   const label = `Question ${Number(q.id.replace(/\D/g, ''))}`;
   const source = { text: q.text, options: q.options, constants: run.constants };
-  const twin = practiceProblem(run.solved, style, options);
-  if (twin && twin !== 'none') source.twin = twin;
   const result = { boards: 0, repairBoards: 0, classes: {}, fixes: {}, repairTokens: [], skipped: 0, notes: [] };
   const writer = live.lessonStream({ label, style, options, qb, verified, source, facts, log: (m) => { if (/skipped/.test(m)) result.skipped++; } });
   const req = live.plannerRequest({ q, solved: run.solved, facts, verified, style, options, qb });

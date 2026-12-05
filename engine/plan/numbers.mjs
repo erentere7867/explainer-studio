@@ -75,7 +75,7 @@ export const derivedEntries = (plan) => [...(plan.derived || []), ...(plan.board
 
 /**
  * Values the plan may show: facts, derived values (the lesson's and its boards'), and every number in the problems
- * the student is given: the question, and the practice problem (source.twin), whose givens the solver wrote and solved.
+ * the student is given: the question.
  * Errors are the lesson's own derived entries'; a board's are reported with that board (validateBoard), which may be
  * repaired on its own, so here a broken board entry is only left out.
  */
@@ -90,7 +90,6 @@ export function knownValues(plan) {
   const src = plan.source || {};
   for (const t of numbersIn([src.text || '', src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
   for (const t of numbersIn((src.options || []).join(' '))) values.push({ name: 'question option', value: Number(t), source: true, option: true });
-  for (const t of numbersIn(src.twin || '')) values.push({ name: 'practice problem', value: Number(t), source: true });
   return { values, errors, scope };
 }
 
@@ -181,18 +180,6 @@ export function checkBoardNumbers(board, bi, values) {
     (beat.show || []).forEach((b, si) => {
       const blocks = b.type === 'figure' ? b.items : [b];
       for (const x of blocks) {
-        // The options of a twin problem are wrong on purpose (distractors): they need no trace, provided the
-        // computed twin answer is one of them.
-        if (x.type === 'options' && ['your_turn', 'drill'].includes(board.role)) {
-          const nums = x.items.flatMap((s) => numbersIn(s));
-          const twin = values.filter((v) => /^twin_?answer/i.test(v.name));
-          if (twin.length && !nums.some((t) => twin.some((v) => matchNumber(t, [v]).by))) {
-            errors.push({ path: `boards[${bi}].beats[${ki}] show[${si}] (options)`, message: 'none of the twin options is the computed twin answer',
-              fix: `include the twin answer (${twin.map((v) => `${v.name} = ${+v.value.toPrecision(7)}`).join(', ')}) at the precision of the options` });
-          }
-          checked += nums.length;
-          continue;
-        }
         where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s)), x.type === 'options']);
       }
     });

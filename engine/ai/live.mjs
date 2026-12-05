@@ -24,7 +24,7 @@ import { formatReport, lessonContext, validateBoard, validateHeader, validateLes
 import { closeLists, normalize, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
 import { questionBoard } from './question-board.mjs';
-import { BOARD_REPAIR, BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
+import { BOARD_REPAIR, BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plannerPrompt, plannerSystem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
 import { capHit, complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 
@@ -66,7 +66,6 @@ function writeNote(role, { verified, entry, label }) {
     : 'Show the computed answer in an answer box (no options block); one sense check; the likely trap.';
   if (role === 'step') return entry?.answers ? `It answers: ${entry.answers}` : '';
   if (role === 'question') return `Start "${label}." and read the question itself in full; show it as text and the options in an "options" block (id "o"), not read out.`;
-  if (role === 'your_turn') return 'State the TWIN PROBLEM, give the recipe as a scaffold, pause 8 s, then solve it compactly with the twin facts.';
   if (role === 'recap') return 'Two or three questions, one pause of 6 s, short answers, and the key sentence word for word.';
   return '';
 }
@@ -245,7 +244,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   try {
     // 1. The question board and 2. the solution, at the same time.
     emit('stage', { stage: 'solving', label: 'Solving it with code' });
-    // style and options decide whether the solution needs a practice (twin) problem: only for a "your turn" board.
     const solving = generate({ q, constants, llm, solverLlm, files, style, options, cacheDir, sharedDir, solveOnly: true, outDir, log });
     solving.catch(() => {}); // awaited below
     // The question board: compiled from the reader's spoken form and quantities when it has them (no model call, photos
@@ -263,8 +261,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     if (q.key && verified.option !== q.key) throw new Error(`solver answered ${verified.option}, key says ${q.key}; no lesson written`);
     source.text = sol.q.text;
     source.options = sol.q.options || [];
-    const twin = practiceProblem(sol.solved, style, options);
-    if (twin) source.twin = twin; // its givens are numbers the lesson may show
 
     // 3. The rest of the lesson, streamed board by board.
     // learner: the student's profile, for this prompt only (the plan, shared by students, never keeps it).

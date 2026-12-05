@@ -336,27 +336,6 @@
       ]
     },
     {
-      "role": "your_turn", "title": "Your turn",
-      "beats": [
-        {
-          "say": "Your turn. A bomb calorimeter with heat capacity 3.00 kilojoules per kelvin warms by 15 degrees Celsius. The same reaction at one atmosphere releases 44.00 kilojoules of heat. Find the volume change. Pause and solve it.",
-          "show": [
-            { "type": "text", "text": "Bomb: {blue|$C = 3.00$ kJ K$^{-1}$}, warms by {blue|$15\\ ^\\circ$C}. Same reaction at {grey|1 atm} releases {orange|$44.00$ kJ} of heat. **Find $\\Delta V$.**" },
-            { "type": "text", "text": "Recipe: ① $C\\Delta T$ → $\\Delta U$ ② heat → $\\Delta H$ ③ $\\Delta H - \\Delta U = P\\Delta V$ ④ ÷ Pa, × 1000" }
-          ],
-          "pause": 9
-        },
-        {
-          "say": "[[ΔU|Delta U]] is minus 45.00 kilojoules. [[ΔH|Delta H]] is minus 44.00. So P [[ΔV|delta V]] is plus 1.00 kilojoule, which is 1000 joules. Divided by 101 thousand 325 pascals: 0.00987 cubic metres, or 9.87 litres. About 10, just as the rule of thumb says.",
-          "show": [
-            { "type": "math", "tex": "\\blue{\\Delta U = -(3.00 \\times 15) = -45.00\\ \\text{kJ}} \\qquad \\orange{\\Delta H = -44.00\\ \\text{kJ}}" },
-            { "type": "math", "tex": "\\green{P\\Delta V = -44.00 - (-45.00) = +1.00\\ \\text{kJ} = 1000\\ \\text{J}}" },
-            { "type": "math", "tex": "\\purple{\\Delta V = 1000 \\div 101\\,325 = 0.00987\\ \\text{m}^3 = 9.87\\ \\text{L}} \\ ✓ \\approx 10" }
-          ]
-        }
-      ]
-    },
-    {
       "role": "recap", "title": "Recap: say it back",
       "beats": [
         {

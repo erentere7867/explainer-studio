@@ -213,7 +213,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       if (t.kind === 'broken') return;
       if (['answer', 'pick', 'strike'].includes(cue.do)) {
         if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
-        // Only the answer board decides the question's answer; a twin problem has options of its own.
+        // Only the answer board decides the question's answer.
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
         if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
@@ -241,13 +241,12 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     if (ctx.key && norm(spokenText(beat.say)).includes(ctx.key)) res.keyCount++;
     if (beat.pause) {
       res.pauses++; boardPause += beat.pause;
-      if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 8–10 s for the twin problem');
+      if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 6–7 s for recap questions');
     }
   });
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
-  if (board.role === 'your_turn' && style?.pauses[1] > 0 && !board.beats.some((b) => (b.pause || 0) >= 6)) err(bpath, 'the twin problem needs a long pause (6 s or more) before the solution', 'add "pause": 8 to the beat that states it');
   if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
   if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix);
   // Every number must trace back to the question or to the solver's computation. The board's own derived values are
@@ -322,7 +321,7 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   const answerCue = boards.map((b) => b.answerCue).filter(Boolean).at(-1) || null;
   if (pauses < style.pauses[0] || pauses > style.pauses[1]) {
     err('boards', `${pauses} pauses; the ${style.name} style uses ${style.pauses[0]}–${style.pauses[1]}`,
-      pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate, the twin problem or the recap questions' : 'remove some pauses');
+      pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate or the recap questions' : 'remove some pauses');
   }
   const needKey = style.keyRepeats;
   if (keyCount < needKey) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${needKey}`,

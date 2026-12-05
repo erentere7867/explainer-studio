@@ -7,18 +7,16 @@
 //      their verified answers agree. A disagreement, a solve that fails twice, or an answer the key refutes goes to one
 //      high-effort solve (then $SOLVER_FALLBACK), which decides. With a key, one low solve and the key check suffice.
 //      Two derivations that agree are stronger evidence than one long one, and take the time of one quick solve.
-// A practice ("twin") problem is solved only for lessons that have a "your turn" board; a solution kept without one
-// gets it from a small twin-only call when such a lesson asks for it. Solutions are kept per upload (cacheDir) and
-// shared by every upload (sharedDir), found by a fingerprint that survives OCR noise (questionFingerprint).
+// Solutions are kept per upload (cacheDir) and shared by every upload (sharedDir), found by a fingerprint that
+// survives OCR noise (questionFingerprint).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
-import { effectiveStyle } from '../plan/schema.mjs';
 import { dollars } from './prices.mjs';
 import { capHit, complete, filesFor, mergeUsage, parseJsonAnswer } from './provider.mjs';
-import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, TWIN_SYSTEM, solverPrompt, twinPrompt, wrapSolver } from './prompts.mjs';
+import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, solverPrompt, wrapSolver } from './prompts.mjs';
 import { runPythonAsync } from './python.mjs';
 
 /**
@@ -29,10 +27,9 @@ import { runPythonAsync } from './python.mjs';
  *             was wrong or failed. Gemini 4 Hydrogen at low: 8–9 s and $0.017 a solve, against 18–40 s and $0.04–0.08.
  *   escalate  the solve that decides when the pair disagrees, a solve fails twice or the key refutes it: high.
  *   single    APP_SOLVER_MODE=single (one solve, as before agreement): high.
- *   twin      a practice problem added to a solution kept without one: low (the recipe is solved already).
  * APP_SOLVER_EFFORT overrides pair and single, APP_SOLVER_ESCALATE the escalation.
  */
-export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'high', twin: 'low' };
+export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'high' };
 
 /** Output cap per solver call, thinking included; a call that hits it is asked again with twice the room. DeepSeek at
  * high effort can think past 8k on a hard question. */
@@ -101,20 +98,14 @@ export function sameAnswer(a, b) {
     unitKey(a.verified.unit) === unitKey(b.verified.unit);
 }
 
-/** Whether a lesson of this type and these settings has a "your turn" board, so its solution needs a twin problem. */
-export const needsTwin = (style, options = {}) => Boolean(effectiveStyle(style, options)?.ranks.your_turn);
-
-const isTwinAnswer = (name) => /^twin_?answer/i.test(name);
-const hasTwin = (solved, facts) => Boolean(solved?.twin) && Object.keys(facts || {}).some(isTwinAnswer);
 /** A spec at a given effort, whatever it had ("deepseek:deepseek-flash#low" -> "...#high"). */
 const atEffort = (spec, effort) => `${spec.split('#')[0]}#${effort}`;
 
 /**
  * One run_python call: the program's result and what the solver is told (printed lines, facts, answer, the option it
- * matches, and anything the later checks would refuse). The answer key is never shown. twin: the solve was asked for a
- * twin problem, so a missing twin_answer is pointed out.
+ * matches, and anything the later checks would refuse). The answer key is never shown.
  */
-export async function runTool(q, code, { twin = true } = {}) {
+export async function runTool(q, code) {
   const run = await runPythonAsync(wrapSolver(code));
   if (!run.ok) return { text: `the program failed:\n${String(run.error).slice(0, 2000)}` };
   const lines = run.stdout.trim().split('\n');
@@ -125,7 +116,7 @@ export async function runTool(q, code, { twin = true } = {}) {
   const check = verifyAnswer({ options: q.options }, out.answer);
   // What the harness would refuse later, said now, while the program is in front of the solver.
   const missing = [!names.length && 'no facts recorded: call fact() for every number the lesson shows',
-    twin && !names.some(isTwinAnswer) && 'no twin_answer fact: solve the twin problem too and record its answer'].filter(Boolean);
+    ].filter(Boolean);
   return { run, ok: !check.problem && !missing.length, text: [lines.length ? `printed:\n${lines.join('\n').slice(0, 1500)}` : '',
     `facts (${facts.length}):\n${facts.join('\n').slice(0, 4000)}`, `answer: ${JSON.stringify(out.answer)}`,
     check.problem ? `check: ${check.problem}` : check.option ? `check: matches option ${check.option}. Wrong options are built from common mistakes, so a match ` +
@@ -282,7 +273,7 @@ export async function solveLock(file, { log = () => {}, wait = 10 * 60e3 } = {})
  * Solves one question. llm: the solver model (its effort is set per role: SOLVER_EFFORT); fallbackLlm: a stronger model
  * for when escalation is not enough (high effort unless its spec says otherwise); tools:
  * the run_python tool (not with Gemini); mode: "agree" (two solves that must agree, the default) or "single" (one high
- * solve, as before); needTwin: the lesson has a "your turn" board (needsTwin); cacheDir: this upload's solutions;
+ * solve, as before); cacheDir: this upload's solutions;
  * sharedDir: every upload's; outDir: prompts and answers go to outDir/ai (one file per call, <track>-<n>.txt).
  * Returns { q (as solved, maybe corrected from the original), solved, run: { facts, answer }, verified, calls, summary:
  * { solver, corrected?, question } }. Throws when no answer passes (error.solve carries the calls and the summary):
@@ -300,8 +291,19 @@ const cacheKey = (q, constants, llm, files) => createHash('sha1')
   .update(JSON.stringify([q.text, q.options, q.key, constants, llm,
     files.map((f) => [f.mimeType, createHash('sha256').update(f.data || '').digest('hex')])])).digest('hex').slice(0, 12);
 
+/** Old cached solutions may carry the removed practice ("twin") problem. Strip it before reuse or storage: those
+ * numbers are no longer legitimate evidence for a new lesson. */
+function stripTwin(r) {
+  if (!r?.run) return r;
+  const solved = { ...(r.solved || {}) };
+  delete solved.twin;
+  delete solved.twin_python;
+  const facts = Object.fromEntries(Object.entries(r.run.facts || {}).filter(([k]) => !/^twin_?/i.test(k)));
+  return { ...r, solved, run: { ...r.run, facts } };
+}
+
 async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
-  tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'agree', needTwin = true,
+  tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'agree',
   cacheDir = null, sharedDir = null, outDir, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
@@ -325,7 +327,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
   };
 
   // 0. A solution kept from before: this upload's, or another upload's of the same question (unless this upload's
-  // answer key disagrees with it). One without a twin gets one when this lesson needs it.
+  // answer key disagrees with it). Old twin/practice fields are ignored and stripped: lessons no longer use them.
   let found = cacheFile && existsSync(cacheFile) ? { record: readJson(cacheFile), cached: true } : null;
   if (!found && sharedDir) {
     const s = findShared(sharedDir, fp);
@@ -335,20 +337,14 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
   }
   if (found?.record) {
     const c = found.record;
-    const r = { q: found.cached === true ? c.q : { ...c.q, id: q.id, key: q.key }, solved: c.solved, run: c.run, verified: c.verified };
-    const had = c.hasTwin ?? Boolean(c.solved?.twin); // solutions kept before this field always solved a twin
-    const added = needTwin && !had && await addTwin(ctx, llm, r);
-    if (!needTwin || had || added) {
-      if (c.corrected) summary.corrected = c.corrected;
-      summary.solver = { cached: found.cached, ...(found.match === 'fuzzy' && { match: 'fuzzy' }), agreement: 'cached', answer: r.run.answer,
-        facts: Object.keys(r.run.facts).length, hasTwin: had || added };
-      log(found.cached === true ? `${q.id}: reusing the solution from before (no solver call)`
-        : `${q.id}: reusing a solution another upload of this question got${found.match === 'fuzzy' ? ' (the same numbers and options, near-identical words)' : ''} (no solver call)`);
-      // A twin added is shared too; a near match is shared under this copy's own key as well, so the next is exact.
-      if (found.cached !== true || added) keep({ ...c, ...r, hasTwin: had || added }, added || found.match === 'fuzzy' ? [fp] : [], c.q);
-      return finish(r, 'cached');
-    }
-    log(`${q.id}: the kept solution has no practice problem and none could be added; solving again`);
+    const r = stripTwin({ q: found.cached === true ? c.q : { ...c.q, id: q.id, key: q.key }, solved: c.solved, run: c.run, verified: c.verified });
+    if (c.corrected) summary.corrected = c.corrected;
+    summary.solver = { cached: found.cached, ...(found.match === 'fuzzy' && { match: 'fuzzy' }), agreement: 'cached', answer: r.run.answer,
+      facts: Object.keys(r.run.facts).length };
+    log(found.cached === true ? `${q.id}: reusing the solution from before (no solver call)`
+      : `${q.id}: reusing a solution another upload of this question got${found.match === 'fuzzy' ? ' (the same numbers and options, near-identical words)' : ''} (no solver call)`);
+    if (found.cached !== true) keep({ ...c, ...r }, found.match === 'fuzzy' ? [fp] : [], c.q);
+    return finish(r, 'cached');
   }
 
   // 1–3. Solve, verify, agree (or escalate).
@@ -361,7 +357,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     // A call that fails (an API error, a runaway tool loop) fails this solve, not the question; an agent's request for
     // an answer stops the run.
     const slot = tried.push(null) - 1, t0 = Date.now(); // in the order they started, whichever ends first
-    const r = await solveOnce(ctx, track, model, { twin: needTwin, ...opts })
+    const r = await solveOnce(ctx, track, model, opts)
       .catch((e) => { if (e.needResponse) throw e; return { track, model, q, problem: e.message }; });
     tried[slot] = Object.assign(r, { ms: Date.now() - t0 });
     if (r.problem) log(`${q.id}: ${track} failed: ${r.problem}`);
@@ -394,8 +390,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
       chosen = await escalate(chosen.problem ? 'the solve failed' : `solver answered ${chosen.verified.option}, key says ${q.key}`);
     }
   } else {
-    // The second opinion skips the twin problem: the first one's is kept, and it is a check, not a lesson.
-    const [a, b] = await Promise.all([attempt('solver', firstLlm), attempt('solver-b', firstLlm, { second: true, twin: false })]);
+    const [a, b] = await Promise.all([attempt('solver', firstLlm), attempt('solver-b', firstLlm, { second: true })]);
     chosen = a;
     agreement = 'agree';
     if (a.problem || b.problem || !sameAnswer(a, b)) {
@@ -418,12 +413,10 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     summary.verdict = `solver answered ${chosen.verified.option}, key says ${q.key}`;
     throw fail(`${q.id}: ${summary.verdict}; no lesson written`);
   }
-  let twinned = hasTwin(chosen.solved, chosen.run.facts);
-  if (needTwin && !twinned) twinned = await addTwin(ctx, llm, chosen);
-  summary.solver.hasTwin = Boolean(twinned);
-  keep({ q: chosen.q, solved: chosen.solved, run: { facts: chosen.run.facts, answer: chosen.run.answer }, verified: chosen.verified, corrected: chosen.corrected,
-    hasTwin: Boolean(twinned), agreement }, [fp, questionFingerprint(chosen.q, constants)].filter((x, i, all) => all.findIndex((y) => y.exact === x.exact) === i));
-  return finish(chosen, agreement);
+  const clean = stripTwin(chosen);
+  keep({ q: clean.q, solved: clean.solved, run: { facts: clean.run.facts, answer: clean.run.answer }, verified: clean.verified, corrected: clean.corrected,
+    agreement }, [fp, questionFingerprint(clean.q, constants)].filter((x, i, all) => all.findIndex((y) => y.exact === x.exact) === i));
+  return finish(clean, agreement);
 }
 
 /** One model call of a solve: prompt and answer written to ai/<track>-<n>, usage recorded, a cost event emitted; a call
@@ -457,9 +450,9 @@ async function ask(ctx, track, model, system, messages, extra = {}) {
  * the harness. Returns { track, model, q, solved, run, verified, corrected, problem }; problem is null when the answer
  * passed every check, else what failed the second time.
  */
-async function solveOnce(ctx, track, model, { twin = true, second = false } = {}) {
+async function solveOnce(ctx, track, model, { second = false } = {}) {
   const sent = filesFor(model, ctx.files); // the files this model can read (a PDF may need to be page images)
-  const msgs = [{ role: 'user', content: solverPrompt(ctx.q, ctx.constants, { attached: sent.length > 0, twin, second }), files: sent }];
+  const msgs = [{ role: 'user', content: solverPrompt(ctx.q, ctx.constants, { attached: sent.length > 0, second }), files: sent }];
   const withTools = ctx.tools && !/^gemini:/.test(model);
   let lastRun = null; // the last program run with the tool, and its result: the final answer may point at it
   const result = { track, model, q: ctx.q, problem: null };
@@ -482,7 +475,7 @@ async function solveOnce(ctx, track, model, { twin = true, second = false } = {}
           if (runs > TOOL_RUNS) content = `not run: all ${TOOL_RUNS} runs are used. Reply now with the final JSON object.`;
           else if (!code) content = 'run_python needs {"code": "..."}';
           else {
-            const t = await runTool(result.q, code, { twin });
+            const t = await runTool(result.q, code);
             if (t.run) lastRun = { code, run: t.run };
             content = t.text;
           }
@@ -524,41 +517,4 @@ async function solveOnce(ctx, track, model, { twin = true, second = false } = {}
     }
   }
   return result;
-}
-
-/**
- * A practice problem for a solution that has none (it was solved for a lesson without a "your turn" board): one small
- * call writes the twin and its program, the harness runs it and adds its twin_... facts to the solution (r, changed in
- * place). Returns true, or false when no usable twin came back (the caller solves the question again or goes without).
- */
-async function addTwin(ctx, llm, r) {
-  const model = atEffort(llm, SOLVER_EFFORT.twin);
-  const msgs = [{ role: 'user', content: twinPrompt(r.q, ctx.constants, r.solved) }];
-  for (let round = 1; round <= 2; round++) {
-    let text, problem;
-    try {
-      text = (await ask(ctx, 'twin', model, TWIN_SYSTEM, msgs)).text;
-      const t = parseJsonAnswer(text);
-      if (!t.twin || !t.python) throw new Error('missing "twin" or "python"');
-      const run = await runPythonAsync(wrapSolver(t.python));
-      if (!run.ok) problem = `your Python failed:\n${run.error}`;
-      else {
-        const twinFacts = Object.entries(JSON.parse(run.stdout.trim().split('\n').pop()).facts).filter(([k]) => /^twin_/i.test(k));
-        if (!twinFacts.some(([k]) => isTwinAnswer(k))) problem = 'your Python recorded no twin_answer fact';
-        else {
-          const own = Object.entries(r.run.facts).filter(([k]) => !/^twin_/i.test(k));
-          r.run = { ...r.run, facts: Object.fromEntries([...own, ...twinFacts]) };
-          r.solved = { ...r.solved, twin: String(t.twin), twin_python: t.python };
-          ctx.log(`${r.q.id}: added a practice problem (${twinFacts.length} twin facts)`);
-          return true;
-        }
-      }
-    } catch (e) {
-      if (!text) { ctx.log(`${r.q.id}: no practice problem: ${e.message}`); return false; } // the call itself failed
-      problem = `your answer could not be used: ${e.message}`;
-    }
-    ctx.log(`${r.q.id}: practice problem: ${problem}`);
-    msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}\nReturn the complete corrected JSON.` });
-  }
-  return false;
 }
