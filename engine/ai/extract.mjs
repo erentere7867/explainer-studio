@@ -112,5 +112,6 @@ export async function extractQuestions({ file, text, llm, log = () => {} }) {
     return { id: `q${String(i + 1).padStart(2, '0')}`, text, options: Array.isArray(q.options) ? q.options.map(String) : [],
       key: /^[A-H]$/.test(q.key || '') ? q.key : null, ...(text && readingFields(text, q)) };
   }).filter((q) => q.text);
+  if (!set.questions.length) throw new Error('no questions found in the upload');
   return { subject: set.subject || '', constants: set.constants || '', questions: set.questions, usage: r.usage };
 }

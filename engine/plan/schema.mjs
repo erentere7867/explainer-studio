@@ -173,7 +173,8 @@ export function fullSchema() {
   for (const [t, c] of Object.entries(COMPONENTS)) definitions[t] = withCommon(t, c.params, ['id']);
   for (const [t, b] of Object.entries(BLOCKS)) if (t !== 'figure') definitions[t] = withCommon(t, b.schema, t === 'options' ? ['id'] : []);
   const ref = (t) => ({ $ref: `#/definitions/${t}` });
-  definitions.figure = withCommon('figure', obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { anyOf: Object.keys(COMPONENTS).map(ref) } } }, ['items']));
+  const figureItem = (t) => { const x = structuredClone(definitions[t]); delete x.properties.side; delete x.properties.at; return x; };
+  definitions.figure = withCommon('figure', obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { anyOf: Object.keys(COMPONENTS).map(figureItem) } } }, ['items']));
   const s = structuredClone(planSchema);
   s.properties.boards.items.properties.beats.items.properties.show = { type: 'array', items: { anyOf: Object.keys(definitions).map(ref) } };
   return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Explainer Studio lesson plan', ...s, definitions };

@@ -60,6 +60,7 @@ export function verifyAnswer(q, ans) {
   if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
   const vals = (q.options || []).map(optionValue);
   let option = ans.option;
+  if (vals.length && vals.every((v) => v !== null) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
   if (ans.value != null && vals.length && vals.every((v) => v !== null)) {
     const rel = vals.map((v) => Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12));
     const k = rel.indexOf(Math.min(...rel));
@@ -88,7 +89,13 @@ export function unitKey(u) {
  * the same unit. */
 export function sameAnswer(a, b) {
   if (JSON.stringify(a.q.options || []) !== JSON.stringify(b.q.options || [])) return false;
-  if (a.verified.option || b.verified.option) return a.verified.option === b.verified.option;
+  if (a.verified.option || b.verified.option) {
+    if (a.verified.option !== b.verified.option) return false;
+    const x = a.verified.value, y = b.verified.value;
+    if (x == null && y == null) return unitKey(a.verified.unit) === unitKey(b.verified.unit);
+    return typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) <= 0.005 * Math.max(Math.abs(x), Math.abs(y)) &&
+      unitKey(a.verified.unit) === unitKey(b.verified.unit);
+  }
   const x = a.verified.value, y = b.verified.value;
   return typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) <= 0.005 * Math.max(Math.abs(x), Math.abs(y)) &&
     unitKey(a.verified.unit) === unitKey(b.verified.unit);
@@ -170,8 +177,8 @@ const MEANING = new Set(('not no none never except only all false true incorrect
   'increase increases increased decrease decreases decreased higher lower greater smaller larger largest smallest ' +
   'strongest weakest stronger weaker more less fewer before after initial final first last total net average molar molal').split(' '));
 /** The content words of a text, without its numbers and units (those are compared as written). */
-const wordsOf = (text) => [...new Set((scan(text).rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
-  .filter((w) => !/^\d+$/.test(w) && !STOP.has(w)))].sort();
+const wordsOf = (text) => (scan(text).rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
+  .filter((w) => !/^\d+$/.test(w) && !STOP.has(w));
 
 /**
  * A question's fingerprint for sharing solutions: { exact, loose, words }. exact is solutionKey; loose names the
@@ -197,12 +204,21 @@ const misread = (w) => w.replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/[i1|]/
  * them a word that changes the question ("not", "least", "molar"...).
  */
 function nearWords(a, b) {
-  const A = new Set(a), B = new Set(b), onlyA = a.filter((w) => !B.has(w)), onlyB = b.filter((w) => !A.has(w));
-  const readA = new Set(onlyA.map(misread)), readB = new Set(onlyB.map(misread));
-  const droppedA = onlyA.filter((w) => !readB.has(misread(w))), droppedB = onlyB.filter((w) => !readA.has(misread(w)));
-  const changed = [...onlyA, ...onlyB], union = new Set([...a, ...b]).size;
-  return union > 0 && (union - changed.length) / union >= 0.85 && changed.length <= 3 && !(droppedA.length && droppedB.length) &&
-    !changed.some((w) => MEANING.has(w));
+  // Ordered LCS: a dropped OCR word may be missing, but reordered or replaced words never mean the same question.
+  const same = (x, y) => x === y || misread(x) === misread(y);
+  const W = b.length + 1, dp = new Uint16Array((a.length + 1) * W);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+    dp[i * W + j] = same(a[i], b[j]) ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+  }
+  const onlyA = [], onlyB = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && j < b.length && same(a[i], b[j])) { i++; j++; }
+    else if (j >= b.length || (i < a.length && dp[(i + 1) * W + j] >= dp[i * W + j + 1])) onlyA.push(a[i++]);
+    else onlyB.push(b[j++]);
+  }
+  const matched = dp[0], changed = onlyA.length + onlyB.length;
+  return a.length && b.length && matched / Math.max(a.length, b.length) >= 0.85 && changed <= 3 && !(onlyA.length && onlyB.length) &&
+    ![...onlyA, ...onlyB].some((w) => MEANING.has(w));
 }
 
 /** The same question by fingerprint: the exact key, or the same numbers, units, options and constants and near-identical words. */
@@ -220,7 +236,7 @@ function findShared(dir, fp) {
   const exact = readJson(join(dir, `${fp.exact}.json`));
   if (exact) return { record: exact, match: 'exact' };
   for (const e of readJson(join(dir, 'index', `${fp.loose}.json`)) || []) {
-    if (!nearWords(e.words, fp.words)) continue;
+    if (e.v !== 2 || !nearWords(e.words, fp.words)) continue;
     const record = readJson(join(dir, `${e.key}.json`));
     if (record) return { record, match: 'fuzzy' };
   }
@@ -233,7 +249,7 @@ function storeShared(dir, fps, text) {
   for (const fp of fps) {
     writeAtomic(join(dir, `${fp.exact}.json`), text);
     const file = join(dir, 'index', `${fp.loose}.json`), list = readJson(file) || [];
-    if (!list.some((e) => e.key === fp.exact)) writeAtomic(file, JSON.stringify([...list, { key: fp.exact, words: fp.words }]));
+    if (!list.some((e) => e.key === fp.exact)) writeAtomic(file, JSON.stringify([...list, { v: 2, key: fp.exact, words: fp.words }]));
   }
 }
 

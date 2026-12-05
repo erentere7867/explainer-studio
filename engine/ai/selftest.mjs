@@ -591,7 +591,7 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
     lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
   assert.deepEqual(r.calls.map((c) => c.stage), ['change', 'change-repair']);
   const repair = readFileSync(join(dir, 'out', 'ai', 'change-1-repair-1.prompt.txt'), 'utf8');
-  assert.match(repair, /FIX board 14 \(after "Step 1 of 4[^"]*"\)[\s\S]*8\.24 is not a computed value/); // where it plays: after the student's board
+  assert.match(repair, /FIX board 6 \(after "Step 1 of 4[\s\S]*8\.24 is not a computed value/); // where it plays: after the student's board
   assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
   assert.deepEqual(r.derived.map((d) => d.name), ['q_2K']);
   assert.equal(r.segs.length, 1);
@@ -896,6 +896,7 @@ await test('fingerprint: OCR noise still finds a shared solution; other numbers,
     'a number changed': base.text.replace('2.16 g', '2.61 g'),
     'a number written otherwise': base.text.replace('0.55 M', '0.550 M'),
     'two numbers swapped': base.text.replace('2.16 g', '29.58 g').replace('29.58 mL', '2.16 mL'),
+    'content words reordered': base.text.replace('composed of oxalic', 'oxalic of composed'),
     'a sign': base.text.replace('2.16 g', '-2.16 g'),
     'molal for molar': base.text.replace('0.55 M', '0.55 m'),
     'grams for milligrams': base.text.replace('2.16 g', '2.16 mg'),

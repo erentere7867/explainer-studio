@@ -24,8 +24,10 @@ import { jsonrepair } from 'jsonrepair';
 import { EnvHttpProxyAgent, FormData, fetch } from 'undici';
 import { costOf } from './prices.mjs';
 
-process.removeAllListeners('warning'); // undici marks EnvHttpProxyAgent experimental on every start
+const emitWarning = process.emitWarning; // suppress only the warning constructing this agent emits, then restore the hook
+process.emitWarning = (warning, ...args) => String(warning).includes('EnvHttpProxyAgent') ? undefined : emitWarning.call(process, warning, ...args);
 const dispatcher = new EnvHttpProxyAgent({ headersTimeout: 20 * 60e3, bodyTimeout: 20 * 60e3 });
+process.emitWarning = emitWarning;
 
 export function parseModel(spec) {
   const i = spec.indexOf(':');
@@ -43,7 +45,8 @@ export const capHit = (finish) => Boolean(finish && /length|max_tokens/i.test(fi
 /** Adds a discarded capped retry's metered usage to the answer finally used. */
 export function mergeUsage(r, first) {
   for (const k of ['input', 'output', 'thinking', 'cached', 'cost']) {
-    if (r.usage?.[k] != null || first.usage?.[k] != null) r.usage[k] = (r.usage[k] || 0) + (first.usage[k] || 0);
+    if (k === 'cost' && (r.usage?.cost === null || first.usage?.cost === null)) r.usage.cost = null;
+    else if (r.usage?.[k] != null || first.usage?.[k] != null) r.usage[k] = (r.usage[k] || 0) + (first.usage[k] || 0);
   }
   r.ms = (r.ms || 0) + (first.ms || 0);
   return r;
@@ -185,9 +188,15 @@ export async function complete(spec, req) {
   const { url, key, extra: effort } = openaiTarget(m);
   // Files go before the text, so requests about the same upload share a prefix (cache hits). DeepSeek reads documents
   // it parsed itself (uploaded once, referenced by file_id); images go inline everywhere.
-  const part = async (f) => (m.provider === 'deepseek' && !f.mimeType.startsWith('image/')
-    ? { type: 'file', file_id: await deepseekFile(f, key, log) }
-    : { type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } });
+  const parsed = { charged: false, pages: 0, cost: 0, unknown: false };
+  const part = async (f) => {
+    if (m.provider === 'deepseek' && !f.mimeType.startsWith('image/')) {
+      const up = await deepseekFile(f, key, log);
+      if (up.charged) { parsed.charged = true; parsed.pages += up.pages || 0; parsed.cost += up.cost || 0; parsed.unknown ||= up.cost == null; }
+      return { type: 'file', file_id: up.id };
+    }
+    return { type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } };
+  };
   const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
   // Tool use (OpenAI-compatible APIs): an assistant turn may carry tool_calls (and, with thinking on, the reasoning that
   // led to them, which DeepSeek wants back within the same question), answered by role "tool" messages.
@@ -197,19 +206,24 @@ export async function complete(spec, req) {
   const body = { model: m.model, max_tokens: maxTokens, ...(json && !tools && { response_format: { type: 'json_object' } }), ...effort,
     ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }),
     messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(message))] };
+  const withParsingCost = (usage) => {
+    if (!parsed.charged) return usage;
+    const fileCost = parsed.unknown ? null : parsed.cost;
+    return { ...usage, filePages: parsed.pages || null, fileCost, cost: usage.cost == null || fileCost == null ? null : usage.cost + fileCost };
+  };
   // DeepSeek's JSON mode can return empty content now and then; one more try is the documented remedy.
   for (let attempt = 1; ; attempt++) {
     const { json: data, ms } = await post(url, { Authorization: `Bearer ${key}` }, body, { log });
     const c = data.choices?.[0];
     if (c?.message?.tool_calls?.length) {
       return { text: c.message.content || '', toolCalls: c.message.tool_calls, reasoning: c.message.reasoning_content || null,
-        finish: c.finish_reason, usage: openaiUsage(spec, data.usage), ms };
+        finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage)), ms };
     }
     if (!c?.message?.content?.trim()) {
       if (attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
       throw noText(m, c?.finish_reason);
     }
-    return { text: c.message.content, finish: c.finish_reason, usage: openaiUsage(spec, data.usage), ms };
+    return { text: c.message.content, finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage)), ms };
   }
 }
 
@@ -363,7 +377,7 @@ const DS_FILES = new URL('../../cache/deepseek-files.json', import.meta.url).pat
 async function deepseekFile(f, key, log) {
   const hash = createHash('sha1').update(f.data).digest('hex');
   const known = existsSync(DS_FILES) ? JSON.parse(readFileSync(DS_FILES, 'utf8')) : {};
-  if (known[hash] && known[hash].expires > Date.now() / 1000 + 3600) return known[hash].id;
+  if (known[hash] && known[hash].expires > Date.now() / 1000 + 3600) return { id: known[hash].id, charged: false, pages: 0, cost: 0 };
   const form = new FormData();
   form.append('purpose', 'rich_layout_recognition'); // purpose must come before the file
   form.append('expires_after[anchor]', 'created_at');
@@ -374,10 +388,12 @@ async function deepseekFile(f, key, log) {
   const text = await res.text();
   if (!res.ok) throw new Error(`DeepSeek file upload failed: HTTP ${res.status} ${text.slice(0, 300)}`);
   const file = JSON.parse(text);
-  known[hash] = { id: file.id, expires: file.expires_at || Date.now() / 1000 + 30 * 24 * 3600 };
+  const pages = Number.isFinite(file.page_count) ? file.page_count : null;
+  const cost = pages == null ? null : pages * 0.225 / 1000;
+  known[hash] = { id: file.id, expires: file.expires_at || Date.now() / 1000 + 30 * 24 * 3600, pages, cost };
   mkdirSync(join(DS_FILES, '..'), { recursive: true });
   writeFileSync(DS_FILES, JSON.stringify(known, null, 1));
-  return file.id;
+  return { id: file.id, charged: true, pages, cost };
 }
 
 /** The attachments a model can read: Gemini takes PDFs and images; other models get images, and a PDF's pages as

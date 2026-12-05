@@ -94,11 +94,12 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
   }
   if (!boards.length) throw new Error('the change was not written');
   // 2. Each board in turn, checked where it will play (after the board the student is on, and the change's boards before it).
-  const accepted = [], base = plan.boards.length, after = plan.boards[bi]?.title;
+  const accepted = [], base = plan.boards.length, insertion = Math.min(bi + 1, plan.boards.length), after = plan.boards[bi]?.title;
   let repairs = 0;
   for (const first of boards) {
-    const at = base + accepted.length;
-    const work = { ...plan, colors: { ...plan.colors }, boards: [...plan.boards, ...accepted.map((x) => x.board), noPauses({ ...first, role: role(first) })] };
+    const at = insertion + accepted.length;
+    const work = { ...plan, colors: { ...plan.colors }, boards: [...plan.boards.slice(0, insertion), ...accepted.map((x) => x.board),
+      noPauses({ ...first, role: role(first) }), ...plan.boards.slice(insertion)] };
     const ctx = lessonContext({ ...work, boards: work.boards.slice(0, at) });
     const prepare = (b) => { speakSymbols({ boards: [b] }); normalize({ boards: [b], colors: work.colors }); };
     prepare(work.boards[at]);
@@ -118,7 +119,7 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
   if (!accepted.length) throw new Error('the new board did not pass the checks');
   const segs = [];
   for (const [i, { board, held }] of accepted.entries()) {
-    const scene = compileBoard(board, base + i, held, `x${n}_${i}_`);
+    const scene = compileBoard(board, insertion + i, held, `x${n}_${i}_`);
     segs.push(await buildSegment(lesson, scene, 1000 + 10 * n + i, outDir, { log, align }));
   }
   return { boards: accepted.map((x) => x.board), derived: accepted.flatMap((x) => x.board.derived || []), segs, calls };

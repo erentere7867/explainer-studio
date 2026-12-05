@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { verifyAnswer } from './pipeline.mjs';
 import { wrapSolver } from './prompts.mjs';
-import { complete, parseJsonAnswer } from './provider.mjs';
+import { capHit, complete, mergeUsage, parseJsonAnswer } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
 
 const QUIZ_SYSTEM = `You write practice questions for a student who has studied one exam question with a tutor. The questions
@@ -146,13 +146,11 @@ export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'm
   // inside the JSON; the repair in parseJsonAnswer would close it silently, keeping questions whose programs are cut.
   // It is asked again with twice the room instead, and never parsed when still capped: a cut program that still runs
   // could compute a wrong answer, and verification cannot tell.
-  const capped = (x) => x.finish && /length|max_tokens/i.test(x.finish);
+  const capped = (x) => capHit(x.finish);
   if (capped(r)) {
     log(`${stage}: hit its 16000-token cap${r.text ? '' : ' with no answer'} (the thinking used the room), asking again with 32000`);
     const first = r;
-    r = await ask(32000);
-    for (const k of ['input', 'output', 'thinking', 'cached', 'cost']) if (r.usage[k] != null || first.usage[k] != null) r.usage[k] = (r.usage[k] || 0) + (first.usage[k] || 0);
-    r.ms += first.ms;
+    r = mergeUsage(await ask(32000), first);
     if (capped(r)) throw new Error(`${stage}: capped twice, not using a cut answer`);
   }
   const { questions = [] } = parseJsonAnswer(r.text);

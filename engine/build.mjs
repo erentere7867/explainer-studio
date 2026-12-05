@@ -52,6 +52,24 @@ function chunk(text) {
   return [...chunk(text.slice(0, best).trim()), ...chunk(text.slice(best).trim())];
 }
 
+
+/** Character positions in the shown side of [[shown|spoken]] mapped onto the spoken side (both without markup). */
+function shownToSpokenMap(say) {
+  const re = /\[\[([^|\]]*)\|([^\]]*)\]\]/g;
+  let at = 0, m, shown = '', spoken = '';
+  const map = [];
+  const copy = (x) => { for (let i = 0; i <= x.length; i++) map[shown.length + i] = spoken.length + i; shown += x; spoken += x; };
+  while ((m = re.exec(say))) {
+    copy(say.slice(at, m.index));
+    const sh = m[1], sp = m[2];
+    for (let i = 0; i <= sh.length; i++) map[shown.length + i] = spoken.length + Math.round((i / Math.max(1, sh.length)) * sp.length);
+    shown += sh; spoken += sp;
+    at = m.index + m[0].length;
+  }
+  copy(say.slice(at));
+  return { shown, spoken, map };
+}
+
 function countUnits(rev, html) {
   if (rev === 'rows') return (html.match(/class="(row|opt)"/g) || []).length || 1;
   if (rev === 'words') return (html.match(/class="w[ "]/g) || []).length || 1;
@@ -276,8 +294,8 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
       const shift = offset;
       // Cue phrases are found in the narration as the validator finds them (before formulas get their sub- and
       // superscripts, which keep every position), so a phrase it accepted is always found here.
-      const text = unwrap(beat.say);
-      // Time at a fraction of the beat's text, following the narrator's actual pace word by word.
+      const text = unwrap(beat.say), speech = shownToSpokenMap(beat.say);
+      // Time at a fraction of the spoken text, following the narrator's actual pace word by word.
       const when = (f) => {
         const c = f * beat.chars.at(-1);
         let i = beat.chars.findIndex((x) => x > c) - 1;
@@ -292,7 +310,7 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
         if (typeof a === 'number') return when(a);
         const i = text.toLowerCase().indexOf(a.toLowerCase());
         if (i < 0) throw new Error(`at: "${a}" is not in the narration "${text}"`);
-        return when(i / text.length);
+        return when((speech.map[i] ?? speech.spoken.length) / speech.spoken.length);
       };
       const blocks = beat.items.filter((x) => x.kind === 'block');
       blocks.forEach((b, i) => {
@@ -314,9 +332,9 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
       const len = pieces.reduce((x, p) => x + p.length + 1, 0);
       let c = 0;
       for (const p of pieces) {
-        const a = c ? when(c / len) : t0;
+        const a = c ? when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length) : t0;
         c += p.length + 1;
-        tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when(c / len)).toFixed(3), text: p });
+        tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length)).toFixed(3), text: p });
       }
       const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
       if (hold) {

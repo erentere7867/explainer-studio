@@ -128,16 +128,20 @@ const solvedDirs = () => ({ cacheDir: lesson.solved ? resolve(ROOT, lesson.solve
 // Events (events.mjs) for whoever runs a command, such as the web app. The engine's libraries send what they see as it
 // happens (live.mjs: boards and costs); the commands add the coarse ones (a stage starting, done or failed, matching
 // the exit status) and, after the fact, any type a library did not send itself, so none is counted twice.
-const sentByLibraries = new Set();
+const sentByLibraries = new Set(), sentCosts = new Set();
 let ours = false;
-const forward = setEventSink((line) => { if (!ours) sentByLibraries.add(parseEvent(line)?.type); forward(line); });
+const costKey = (c) => JSON.stringify([c.stage, c.model, c.input ?? null, c.cached ?? null, c.output ?? null, c.thinking ?? null, c.usd ?? c.cost ?? null, c.ms ?? null]);
+const forward = setEventSink((line) => { if (!ours) { const e = parseEvent(line); sentByLibraries.add(e?.type); if (e?.type === 'cost') sentCosts.add(costKey(e)); } forward(line); });
 const say = (type, data) => { ours = true; try { emit(type, data); } finally { ours = false; } };
 const sayUnlessSent = (type, data) => { if (!sentByLibraries.has(type)) say(type, data); };
-/** The model calls of a summary as cost events, and the narration as one more (stage "tts"). */
+/** The model calls of a summary as cost events, and the narration as one more (stage "tts"). Calls a library already
+ * emitted (the solver does) are not repeated; planner and repair calls of the same run still are. */
 function sayCosts(calls, tts = null, ttsModel = null) {
-  if (sentByLibraries.has('cost')) return;
-  for (const c of calls) say('cost', { stage: c.stage, model: c.model, input: c.input ?? 0, cached: c.cached ?? 0, output: c.output ?? 0,
-    thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms ?? null });
+  for (const c of calls) {
+    const event = { stage: c.stage, model: c.model, input: c.input ?? 0, cached: c.cached ?? 0, output: c.output ?? 0,
+      thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms ?? null };
+    if (!sentCosts.has(costKey(event))) say('cost', event);
+  }
   if (tts?.clips) say('cost', { stage: 'tts', model: ttsModel, input: 0, cached: 0, output: 0, thinking: 0, usd: tts.cost ?? null, ms: null });
 }
 /** The verified answer; agreement: from the cache, checked against the answer key, or one solve. */

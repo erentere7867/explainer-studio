@@ -362,7 +362,7 @@ const SHORT_TEXT_FIELDS = ['caption', 'subtitle', 'note', 'title', 'label', 'tex
  * the computed answer ({ option }); `options` the question's options. Returns the list of changes.
  */
 export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [] } = {}) {
-  const board = plan.boards[bi], fixes = [], dropped = new Set();
+  const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   const fix = (path, what) => fixes.push(`${path}: ${what}`);
   const beatOf = (path) => { const m = /^boards\[\d+\]\.beats\[(\d+)\]/.exec(path); return m ? board.beats[Number(m[1])] : null; };
   const ids = boardIds(board);
@@ -411,10 +411,11 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const done = answerCue(board, m[1] || m[2], options);
       if (done) fix(path, done);
     } else if (path === `boards[${bi}]` && message === 'has an unknown field "cues"' && Array.isArray(board.cues)) {
+      if (!Array.isArray(board.beats) || !board.beats.length) continue;
       for (const cue of board.cues) {
-        const k = board.beats.findIndex((b) => cue?.at && typeof b.say === 'string' && shownText(b.say).toLowerCase().includes(String(cue.at).toLowerCase()));
+        const k = board.beats.findIndex((b) => cue?.at && typeof b?.say === 'string' && shownText(b.say).toLowerCase().includes(String(cue.at).toLowerCase()));
         const into = board.beats[k >= 0 ? k : board.beats.length - 1];
-        (into.cues ||= []).push(cue);
+        if (into && typeof into === 'object') (into.cues ||= []).push(cue);
       }
       fix(path, `${board.cues.length} cue(s) moved into the beats`);
       delete board.cues;
@@ -427,7 +428,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const item = /^(boards\[\d+\]\.beats\[\d+\])\.show\[(\d+)\] \(\w+\)(?:\.items\[\d+\] \(\w+\))?$/.exec(path);
       if (item && COMPONENTS[o.type] && typeof value === 'string' && value.trim() && SHORT_TEXT_FIELDS.includes(m[1])) {
         const show = objectAt(plan, item[1]).show, top = show[Number(item[2])];
-        show.splice(Number(item[2]) + 1, 0, { type: 'text', text: value, ...(top.side && { side: top.side }) });
+        insertions.push({ show, at: Number(item[2]) + 1, block: { type: 'text', text: value, ...(top.side && { side: top.side }) } });
         fix(path, `"${m[1]}" shown as a text block under it`);
       } else fix(path, `unknown field "${m[1]}" dropped`);
       delete o[m[1]];
@@ -451,6 +452,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       fix(path, `${e.number} written as the computed ${snapped}`);
     }
   }
+  for (const x of insertions.sort((a, b) => b.at - a.at)) x.show.splice(x.at, 0, x.block); // later indices first: earlier fixes stay valid
   if (dropped.size) for (const k of board.beats) if (Array.isArray(k.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
   return fixes;
 }

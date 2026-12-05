@@ -26,7 +26,7 @@ import { EFFORT, MAX_TOKENS, generate } from './pipeline.mjs';
 import { questionBoard } from './question-board.mjs';
 import { BOARD_REPAIR, BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plannerPrompt, plannerSystem, practiceProblem, questionBoardPrompt, questionBoardSystem } from './prompts.mjs';
 import { dollars, totals } from './prices.mjs';
-import { complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
+import { capHit, complete, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 
 /** At most n tasks at once. */
 function limiter(n) {
@@ -160,8 +160,8 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     events.push({ board: boards.push(obj) - 1, fixes });
     return events;
   }
-  /** The end of the stream: an object still open is read as it is. */
-  out.end = () => { if (held === null) return []; const text = held; held = null; return whole(text); };
+  /** The end of the stream: an object still open is incomplete, whatever bracket repair could make of it. */
+  out.end = () => { if (held === null) return []; held = null; log(`${id}: an incomplete streamed object was skipped`); return []; };
   return out;
 }
 
@@ -357,10 +357,11 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
       maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
       (d) => split.push(d).forEach(onLine));
-    split.end().forEach(onLine);
-    for (const ev of writer.end()) handle(ev);
     writeFileSync(join(ai, 'planner-1.txt'), r.text);
     record('planner', 1, llm, r);
+    if (capHit(r.finish)) throw new Error('the lesson writer hit its token cap; not publishing a cut lesson');
+    split.end().forEach(onLine);
+    for (const ev of writer.end()) handle(ev);
     mark('lesson written');
     if (!plan) throw new Error('the lesson writer returned no lesson');
     emit('stage', { stage: 'recording', label: 'Recording the last boards' });

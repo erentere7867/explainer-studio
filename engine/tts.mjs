@@ -68,6 +68,12 @@ async function request(text, voice) {
 
 /** Libra-TTS styles for the tone presets (settings.mjs TONES). */
 const LIBRA_STYLES = { warm: 'warm', lively: 'cheerful', calm: 'calm', energetic: 'excited' };
+const LIBRA_VOICES = ['nina', 'sofia', 'aliya', 'maya', 'omar', 'jon', 'bob', 'sam'];
+// Gemini's voice names mean nothing to Libra. Keep the user's choice meaningful by assigning each one a fixed Libra voice;
+// a Libra voice name itself always wins, and LIBRA_VOICE remains an operator override.
+const LIBRA_VOICE_MAP = Object.fromEntries(Object.keys(VOICES).map((name, i) => [name, LIBRA_VOICES[i % LIBRA_VOICES.length]]));
+export const libraVoice = (name) => LIBRA_VOICES.includes(String(name || '').toLowerCase()) ? String(name).toLowerCase() : LIBRA_VOICE_MAP[name] || 'nina';
+
 export const isWorkerModel = (model) => /^libra/i.test(model || '');
 
 /** One board from the TTS worker: { pcm, words }. TTS_WORKER_URL is the deployed base URL, TTS_WORKER_TOKEN its key. */
@@ -76,7 +82,7 @@ async function requestWorker(text, voice) {
   if (!url || !token) throw new Error('Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
   const body = { boardId: createHash('sha1').update(text).digest('hex').slice(0, 12),
     beats: text.split(/\n\s*\n/).map((t, i) => ({ id: `b${i}`, text: t.trim() })).filter((b) => b.text),
-    voice: process.env.LIBRA_VOICE || voice.name, style: LIBRA_STYLES[voice.tone] || voice.tone, lang: voice.lang || 'en' };
+    voice: process.env.LIBRA_VOICE || libraVoice(voice.name), style: LIBRA_STYLES[voice.tone] || voice.tone, lang: voice.lang || 'en' };
   for (let attempt = 1; ; attempt++) {
     let res, err;
     try {
@@ -100,14 +106,16 @@ export const ttsUsage = { clips: 0, seconds: 0, chars: 0, gpuMs: 0, cost: 0 };
 function count(voice, text, pcm, gpuMs = 0) {
   const seconds = pcm.length / 2 / RATE;
   Object.assign(ttsUsage, { clips: ttsUsage.clips + 1, seconds: ttsUsage.seconds + seconds, chars: ttsUsage.chars + text.length,
-    gpuMs: ttsUsage.gpuMs + gpuMs, cost: ttsUsage.cost + (ttsCostOf(voice.model, { seconds, chars: text.length, gpuMs }) || 0) });
+    gpuMs: ttsUsage.gpuMs + gpuMs });
+  const usd = ttsCostOf(voice.model, { seconds, chars: text.length, gpuMs });
+  ttsUsage.cost = usd == null || ttsUsage.cost === null ? null : ttsUsage.cost + usd;
 }
 
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
   const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model,
-    isWorkerModel(voice.model) ? process.env.LIBRA_VOICE || voice.name : voice.name,
+    isWorkerModel(voice.model) ? process.env.LIBRA_VOICE || libraVoice(voice.name) : voice.name,
     isWorkerModel(voice.model) ? LIBRA_STYLES[voice.tone] || voice.tone : voice.style, voice.lang || 'en', t]))
     .digest('hex') + '.pcm');
   const todo = [...new Set(texts)].filter((t) => !existsSync(file(t)));

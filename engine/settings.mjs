@@ -93,7 +93,8 @@ export function resolveSettings(lesson = {}, overrides = {}) {
   const base = resolveBase(lesson);
   const suffix = [values.voice !== base.voice && values.voice.toLowerCase(), values.tone !== base.tone && `tone-${slug(values.tone)}`,
     values.speed !== base.speed && `x${values.speed}`, values.gaps !== base.gaps && `gaps-${values.gaps}`,
-    values.pauseLength !== base.pauseLength && `pauses-x${values.pauseLength}`, values.subtitles !== base.subtitles && 'nosubs']
+    values.pauseLength !== base.pauseLength && `pauses-x${values.pauseLength}`, values.subtitles !== base.subtitles && 'nosubs',
+    values.ttsModel !== base.ttsModel && `tts-${slug(values.ttsModel)}`]
     .filter(Boolean).map((x) => `-${x}`).join('');
   return { values, voice: { model: values.ttsModel, name: values.voice, style: tone, tone: values.tone }, pace,
     options: { practice: values.practice, recap: values.recap, pauses: values.pauses },
