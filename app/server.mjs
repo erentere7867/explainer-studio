@@ -558,7 +558,7 @@ async function prefetch(job, qid) {
     const ok = r.code === 0 && run.end?.ok === true;
     Object.assign(entry, { status: ok ? 'done' : 'failed', took: +((Date.now() - entry.started) / 1000).toFixed(1), solved: run.solved, usage: run.usage,
       ...(!ok && { error: failure(r, run) }) });
-    if (run.solved?.agreement === 'cached') ledger.refund(ref); // nothing was spent after all
+    if (!ok || run.solved?.agreement === 'cached') ledger.refund(ref); // failed, or nothing was spent after all
     console.log(`solved ahead ${job.id}/${qid}: ${entry.status} in ${entry.took} s${entry.error ? ` (${entry.error})` : ''}`);
   })().catch((e) => Object.assign(entry, { status: 'failed', error: e.message })).finally(() => { prefetching.delete(key); if (jobs.has(job.id)) changed(job); });
   prefetching.set(key, { done, stop: () => stop.abort() });
@@ -987,9 +987,11 @@ function serially(key, fn) {
 const INK_COLORS = new Set(['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8']);
 function cleanStroke(s) {
   if (!Array.isArray(s?.pts) || !s.pts.length) return null;
+  const pts = s.pts.filter((q) => Array.isArray(q)).slice(0, 4000)
+    .map((q) => [Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100]);
+  if (!pts.length) return null;
   return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: INK_COLORS.has(s.color) ? s.color : '#ffffff',
-    w: Math.min(40, Math.max(1, Number(s.w) || 3)), pen: !!s.pen,
-    pts: s.pts.slice(0, 4000).map((q) => [Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100]) };
+    w: Math.min(40, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts };
 }
 async function inkRoute(req, res, jobId, part) {
   const job = jobs.get(jobId);
@@ -1000,7 +1002,7 @@ async function inkRoute(req, res, jobId, part) {
   if (req.method !== 'PUT') return send(res, 405, { error: 'GET or PUT' });
   const body = JSON.parse(await readBody(req, 4e6) || '{}');
   if (!/^s\d{1,4}$/.test(body.board || '') || !Array.isArray(body.strokes)) return send(res, 400, { error: 'board and strokes' });
-  const strokes = body.strokes.map(cleanStroke).filter(Boolean);
+  const strokes = body.strokes.slice(0, 1000).map(cleanStroke).filter(Boolean);
   await serially(file, async () => {
     const all = await load();
     if (strokes.length) all[body.board] = strokes; else delete all[body.board];

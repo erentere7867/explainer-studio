@@ -35,7 +35,7 @@ def load(device=None):
     return _model
 
 
-def align(audio, text, rate=24000):
+def align(audio, text, rate=24000, lang="en"):
     """audio: float32 mono samples at `rate`; text: the exact script. Returns [[word, start, end], ...]."""
     words = text.split()
     pieces = [(i, p) for i, w in enumerate(words) for p in romanize(w)]
@@ -47,7 +47,7 @@ def align(audio, text, rate=24000):
 
     model = load()
     inputs, word_lists = _processor.prepare_forced_aligner_inputs(
-        audio=wav, transcript=spoken, language="English")
+        audio=wav, transcript=spoken, language=LANGS.get(lang, "English"))
     inputs = inputs.to(_device, model.dtype)
     with torch.inference_mode():
         outputs = model(**inputs)

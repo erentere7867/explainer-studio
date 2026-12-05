@@ -70,7 +70,7 @@ export function lessonView(root, jobId, part) {
   // The layer over the board (ink, circle to ask, the tutor's marks) and the tutor beside it.
   const current = () => Math.max(0, boards.findLastIndex((b) => st.t >= b.t - 0.05));
   const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`;
-  const saving = new Map(); // board id -> timer: a board's ink is saved once the student pauses writing
+  const saving = new Map(); // board id -> { timer, sending, latest }: one save at a time, latest snapshot wins
   const board = createBoard({
     host: screen,
     getFrame: () => boardContent.querySelector('iframe'),
@@ -79,11 +79,21 @@ export function lessonView(root, jobId, part) {
     // A loop the student wrote stays as ink and offers to ask; a loop from "Circle to ask" asks at once.
     onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
     onInk: (id, strokes) => {
-      clearTimeout(saving.get(id));
-      const save = () => fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes }) })
-        .then((r) => { if (!r.ok) throw new Error(`ink save: ${r.status}`); document.querySelector('.toast.ink')?.remove(); })
-        .catch(() => { toast('Your writing is not saved yet. Check the connection.', 0, { label: 'Try again', onclick: save }); document.querySelector('.toast')?.classList.add('ink'); });
-      saving.set(id, setTimeout(() => { saving.delete(id); save(); }, 600));
+      const state = saving.get(id) || {};
+      clearTimeout(state.timer);
+      state.latest = strokes;
+      const send = () => {
+        if (state.sending) return;
+        state.sending = true;
+        const snapshot = state.latest;
+        fetch(inkUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board: id, strokes: snapshot }) })
+          .then((r) => { if (!r.ok) throw new Error(`ink save: ${r.status}`); document.querySelector('.toast.ink')?.remove(); })
+          .catch(() => { toast('Your writing is not saved yet. Check the connection.', 0, { label: 'Try again', onclick: send }); document.querySelector('.toast')?.classList.add('ink'); })
+          .finally(() => { state.sending = false; if (state.latest !== snapshot) send(); });
+      };
+      const save = () => { saving.delete(id); send(); };
+      state.timer = setTimeout(save, 600);
+      saving.set(id, state);
     },
     // The finished board's picture (taken by the board check), for the crops the tutor gets.
     pictureUrl: (id) => (lesson()?.status === 'done' ? `/lesson/${jobId}/${part}/board/${id}.jpg` : null),

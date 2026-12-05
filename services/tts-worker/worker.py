@@ -53,7 +53,9 @@ class Worker:
             spans = []
             at = 0
             for b in beats:
-                a = self.tts.synthesize(b["text"], voice=voice, lang=lang, style=style)
+                a = np.asarray(self.tts.synthesize(b["text"], voice=voice, lang=lang, style=style), dtype=np.float32)
+                if a.ndim != 1:
+                    raise ValueError(f"Libra returned audio of shape {a.shape}, not mono samples")
                 spans.append((b.get("id"), at / self.tts.sample_rate, (at + len(a)) / self.tts.sample_rate))
                 parts += [a, gap]
                 at += len(a) + len(gap)
@@ -64,12 +66,14 @@ class Worker:
             try:
                 if lang not in qalign.LANGS:
                     raise ValueError(f"{lang}: outside Qwen3-ForcedAligner languages")
-                words = qalign.align(audio, text, self.tts.sample_rate)
+                words = qalign.align(audio, text, self.tts.sample_rate, lang)
                 used = "qwen3-fa"
             except Exception as e:
                 print(f"qwen alignment failed ({e}); falling back to MMS_FA", flush=True)
                 words = align.align(audio, text, self.tts.sample_rate)
                 used = "mms-fa"
+            if not words:
+                raise ValueError("alignment returned no words")
             aligned = time.time() - t1
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
         return {"boardId": req.get("boardId"), "voice": voice, "style": style, "sampleRate": self.tts.sample_rate,
