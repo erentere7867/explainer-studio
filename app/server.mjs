@@ -691,7 +691,7 @@ const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'te
   '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
   '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8' };
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
-const APP_FILE = /^\/(js\/[\w.-]+\.js|vendor\/[\w.-]+\.(?:js|css))$/;
+const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const FONT = /^\/fonts\/inter-([1-9]00)\.woff2$/;
 /** A file, streamed (pages are not cached: a lesson's page changes when it is rebuilt). */
 async function sendFile(res, file, maxAge = 300) {
@@ -916,7 +916,7 @@ const server = createServer(async (req, res) => {
       return await streamFile(req, res, file, l[3].endsWith('.m4a') ? 'audio/mp4' : 'audio/wav');
     }
     // What a lesson page loads: the engine's runtime and style, KaTeX, three.js and the fonts (nothing else).
-    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
+    const asset = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/.exec(p);
     if (asset && !p.includes('..')) return await sendFile(res, join(ROOT, asset[1]), 3600);
     const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
     if (f) return await streamFile(req, res, join(partDir(f[1], f[2]), f[3]), f[3].endsWith('.mp4') ? 'video/mp4' : 'text/plain; charset=utf-8');

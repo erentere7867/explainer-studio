@@ -1,5 +1,4 @@
 // Tiny DOM helpers: h() builds elements (text is always text, never HTML), icon() draws one of our own fixed SVGs.
-export const $ = (s, el = document) => el.querySelector(s);
 
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);

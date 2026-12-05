@@ -15,7 +15,7 @@ const fieldsOf = (type) => {
 };
 
 /** Words per second of the narration, measured on the reference lesson (q01). */
-export const WORDS_PER_SECOND = 2.6;
+const WORDS_PER_SECOND = 2.6;
 const SCENE_GAP = 1.2;
 
 export const shownText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1');

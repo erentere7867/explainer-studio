@@ -11,7 +11,7 @@ export const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image
   '.heic': 'image/heic', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/plain' };
 
 /** At most this many questions are kept from one upload. */
-export const MAX_QUESTIONS = 15;
+const MAX_QUESTIONS = 15;
 
 /** Reading thinks little or not at all: it copies, and the solver checks every copied number against the original.
  * Pasted text needs no thinking; a photo, scan or PDF gets low effort for handwriting and layout (on Gemini 4 Hydrogen

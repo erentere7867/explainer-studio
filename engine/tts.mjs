@@ -74,7 +74,7 @@ const LIBRA_VOICES = ['nina', 'sofia', 'aliya', 'maya', 'omar', 'jon', 'bob', 's
 const LIBRA_VOICE_MAP = Object.fromEntries(Object.keys(VOICES).map((name, i) => [name, LIBRA_VOICES[i % LIBRA_VOICES.length]]));
 export const libraVoice = (name) => LIBRA_VOICES.includes(String(name || '').toLowerCase()) ? String(name).toLowerCase() : LIBRA_VOICE_MAP[name] || 'nina';
 
-export const isWorkerModel = (model) => /^libra/i.test(model || '');
+const isWorkerModel = (model) => /^libra/i.test(model || '');
 
 /** One board from the TTS worker: { pcm, words }. TTS_WORKER_URL is the deployed base URL, TTS_WORKER_TOKEN its key. */
 async function requestWorker(text, voice) {

@@ -15,7 +15,7 @@ const col = (c, dflt = 'ink') => VAR[c] || VAR[dflt];
 const tint = (c, a) => `rgba(${RGB[c] || RGB.ink},${a})`;
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** Rough width of a label in drawing units (Inter averages about 0.56 em per character). */
-export const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
+const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
 const r1 = (x) => Math.round(x * 10) / 10;
 
 function text(x, y, s, { size = 24, color = 'ink', weight = 400, anchor = 'middle', fill } = {}) {
