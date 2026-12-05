@@ -16,7 +16,7 @@ step, understand why it works, and solve the next similar question alone**. Ever
 
 1. **Solve and verify first.** Solve every question yourself before writing a word of script. Check every number with
    a short script (Python or node), compare with any answer key, and note anything ambiguous or any key you disagree
-   with (tell the user; never silently "fix" the question). Also solve the twin "your turn" problem you will invent.
+   with (tell the user; never silently "fix" the question).
 2. **Write one lesson file per question** in `lessons/<lesson>/qNN.mjs` (format below), following the lesson template
    and the teaching principles. `lessons/kim101e-midterm-2026/q01.mjs` is the reference lesson: read it first.
 3. **Check:** `node engine/cli.mjs check lessons/<lesson> --only q02`. It generates the narration (cached), aligns it
@@ -50,11 +50,10 @@ Each row is a board (a full-screen scene). Aim for 6–10 minutes for a hard que
 | **Where the formula comes from** | The textbook equation emerges from the concrete case. | Plain-amount version → signed/symbolic version → word labels under each term (`\underbrace`). |
 | **Answer and sense check** | Pick the option and convince. | Options with the answer picked and the rest struck; checks: sign/direction, estimate vs exact, an everyday comparison; one named trap. |
 | **Spot it next time** | Recognition and transfer. | The clues that identify this type; the general recipe in 3–5 coloured steps; one variant (sign flipped, asked backwards). |
-| **Your turn** | Near transfer. | A twin problem with different numbers (verified!), the recipe visible as a scaffold, a long pause, then a compact solution one line per recipe step. |
 | **Recap: say it back** | Retrieval, not re-reading. | 2–3 questions, a pause, then short answers; end with the key sentence. |
 
 For conceptual (non-calculation) questions keep the same spine: question → picture → big idea → apply it to each
-option or case → answer and trap → spot it next time → your turn (a twin case) → recap.
+option or case → answer and trap → spot it next time → recap.
 
 ## Teaching principles (why viewers get lost, and what fixes it)
 
@@ -76,9 +75,9 @@ option or case → answer and trap → spot it next time → your turn (a twin c
    re-shown later when it is needed. Decorative drawings are cut.
 7. **Rich boards with one focal area.** One idea or step per board, 30–70 s, at most about six items. On-screen text
    is keywords, equations and labels, not the narrated sentence (the subtitles carry that). Box the board's result.
-8. **Make the viewer think.** About five pauses per video (`pause(5)`; `pause(8)` for the twin problem): a
-   prediction, a one-step calculation right after the method, an estimate before the exact value, the twin problem,
-   the recall recap. Reveal immediately after; never pause on something they cannot yet do.
+8. **Make the viewer think.** Use a few pauses per video (`pause(5)`; longer for recall): a prediction, a one-step
+   calculation right after the method, an estimate before the exact value, and the recall recap. Reveal immediately
+   after; never pause on something they cannot yet do.
 9. **Estimate and sense-check every answer.** A rule of thumb before the exact number; after it, check direction or
    sign, size against the estimate, and an everyday comparison. Name the most likely slip.
 10. **Sign and convention rules as a viewpoint**, not a rule list ("we keep the books from the reaction's side: out is
@@ -86,7 +85,7 @@ option or case → answer and trap → spot it next time → your turn (a twin c
 11. **Write for the ear.** Short sentences, one idea each; units always spoken; the key sentence phrased identically
     three times; no filler ("now let's go ahead and"); spell out what the voice might misread
     (`[[ΔH|delta H]]`, "4.12 kilojoules per kelvin", "101 thousand 325").
-12. **Teach recognition and the recipe, then test transfer** (spot it next time + your turn). This is what makes
+12. **Teach recognition and the recipe** (spot it next time). This is what makes
     "after one example I can do the next one alone" true.
 
 Mistakes to avoid: background before a question exists for it; defining jargon with more jargon; equations handed
@@ -144,5 +143,5 @@ them across `M` blocks. Always run `check` and read the sheet before rendering.
 - Whisper heard most of the script (`"heard"` in the page, usually 0.9 or more; the build warns below 0.8). Numbers
   ("28.72" vs "2872") and spellings ("litres" vs "liters") count as misses, so a number-heavy lesson can sit near
   0.87 with nothing wrong. If a whole sentence is missing, the TTS skipped or garbled it: rephrase and rebuild.
-- Every number on screen and in the narration was computed, not typed from memory; the twin problem's answer too.
+- Every number on screen and in the narration was computed, not typed from memory.
 - Sampled frames show each drawing part appearing as it is named and subtitles matching the voice.
