@@ -120,7 +120,7 @@ export default {
   the right column of split/half/model layouts): `T` paragraph, `H` heading, `M` display TeX (`\ce{}` for
   chemistry, `\blue{}`... colours, `\cancel{}` for cancelling units), `List`, `Box(kind, title, text)` with kind
   `idea | rule | warn | answer`, `Table(rows)` (first row is the header), `Opts(items, { id, cols })` (options get
-  ids `${id}-A`...), `Svg(w, h, inner, { scale })`, `Mol({ atoms, bonds, lonePairs })` (3D, rotates), `Html`.
+  ids `${id}-A`...), `Svg(w, h, inner, { scale })`, `Mol({ atoms, bonds, lonePairs })` (3D, rotates).
 - **Ops**: `hl(id, { at, hold })` (fades after 3 s; `hold: Infinity` keeps it), `show(id, { at })` for SVG parts
   marked `class="later d"` (stroke drawn) or `"later f"` (faded), `strike(id)`, `pick(id)`, `dim(id)`, and
   `pause(secs)` (silent hold with a "Pause and try" badge after the beat).

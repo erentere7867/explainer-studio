@@ -3,7 +3,7 @@
 // then the answer. A wrong reply that is what a computed mistake gives is told which mistake that is.
 import { fill, h, icon, scribble } from './dom.js';
 import { friendly } from './store.js';
-import { renderReply } from './tutor.js';
+import { renderReply } from './reply.js';
 
 const L = 'ABCDEFGH';
 const inline = (text) => { const [p] = renderReply([{ text }]); return p ? [...p.childNodes] : [text]; };

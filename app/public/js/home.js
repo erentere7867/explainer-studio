@@ -194,5 +194,3 @@ function questionCard(j, q, opened) {
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
     h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, hint, err, start)));
 }
-
-export { typePicker };

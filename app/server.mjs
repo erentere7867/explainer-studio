@@ -337,7 +337,7 @@ const openLog = async (id, name) => {
 /** Why a run failed, in the words the student sees. */
 const failure = (r, state) => (r.stalled ? `stopped: nothing happened for ${WATCHDOG_MS / 60e3} minutes`
   : state.end?.ok === false ? state.end.error : r.lastError || `stopped (exit ${r.code})`);
-const MAX_UPLOAD = 5 * 1024 * 1024;
+const MAX_UPLOAD = 20 * 1024 * 1024;
 /** Photos larger than 1500 px on the longest side are scaled down in place (smaller model input, same legibility). */
 async function downscale(file) {
   if (!/\.(png|jpe?g|webp)$/i.test(file)) return;
@@ -764,7 +764,8 @@ const server = createServer(async (req, res) => {
       const file = form.get('file'), text = (form.get('text') || '').trim();
       if ((!file || !file.size) && !text) return send(res, 400, { error: 'add a file or paste the question' });
       if (file && file.size > MAX_UPLOAD) return send(res, 400, { error: `the file is larger than ${MAX_UPLOAD >> 20} MB` });
-      if (!ledger.upload(USER, Number(process.env.APP_UPLOADS_PER_HOUR || 5))) return send(res, 429, { error: 'five uploads an hour at most; try again later' });
+      const uploadLimit = Number(process.env.APP_UPLOADS_PER_HOUR || 5);
+      if (!ledger.upload(USER, uploadLimit)) return send(res, 429, { error: `${uploadLimit} upload${uploadLimit === 1 ? '' : 's'} an hour at most; try again later` });
       const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
       await mkdir(dir, { recursive: true });
       const job = { id, created: Date.now(), settings: cleanSettings(JSON.parse(form.get('settings') || '{}')), lessons: {} };

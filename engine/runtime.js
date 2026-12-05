@@ -282,7 +282,6 @@ window.seek = (t) => {
     const hold = o.op === 'hl' && o.hold !== null ? (o.hold ?? 3) : Infinity;
     el.style.setProperty('--p', ease(q) * (1 - ease(clamp((t - o.t - hold) / 0.5))));
     if (o.op === 'show') { const us = later.get(o.id); us.forEach((u, i) => setUnit(u, clamp(q * us.length - i))); }
-    else if (o.op === 'unhl') el.classList.remove('hl');
     else el.classList.add({ hl: 'hl', strike: 'struck', pick: 'picked', dim: 'dimmed' }[o.op]);
   }
   for (const b of blocks) if (b.render && t >= b.t0 && scenes.find((s) => s.el.contains(b.el)).visible) b.render(t);

@@ -7,7 +7,7 @@ import { errorBoards, generate, optionValue, verifyAnswer } from './pipeline.mjs
 import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
 import { spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
-import { runPython, screenPython } from './python.mjs';
+import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
 import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
 import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
@@ -52,11 +52,11 @@ await test('answer check: closest option, disagreement and distance', () => {
   assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
   assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');
 });
-await test('python: runs allowed code, refuses dangerous code', () => {
-  assert.equal(runPython('import math\nprint(math.sqrt(16))').stdout.trim(), '4.0');
+await test('python: runs allowed code, refuses dangerous code', async () => {
+  assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);
   assert.match(screenPython('open("x")'), /open/);
-  assert.match(runPython('while True: pass', { timeout: 1000 }).error, /timed out/);
+  assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 await test('pipeline: solve, verify, plan, repair (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
@@ -593,7 +593,7 @@ await test('change: new boards pass the lesson checks, are repaired, narrated an
   const repair = readFileSync(join(dir, 'out', 'ai', 'change-1-repair-1.prompt.txt'), 'utf8');
   assert.match(repair, /FIX board 6 \(after "Step 1 of 4[\s\S]*8\.24 is not a computed value/); // where it plays: after the student's board
   assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
-  assert.deepEqual(r.derived.map((d) => d.name), ['q_2K']);
+  assert.deepEqual((r.boards[0].derived || []).map((d) => d.name), ['q_2K']);
   assert.equal(r.segs.length, 1);
   assert.equal(r.segs[0].k, 1010);
   assert.match(r.segs[0].html, /id="s1010"/);

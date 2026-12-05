@@ -393,9 +393,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     summary.finished = new Date().toISOString();
     summary.totals = totals(summary.calls);
     // What the narration cost (clips taken from the cache are free), and the whole lesson.
-    summary.tts = Object.fromEntries(Object.keys(ttsUsage).map((k) => [k, +(ttsUsage[k] - tts0[k]).toFixed(k === 'cost' ? 5 : 1)]));
+    const clips = ttsUsage.clips - tts0.clips;
+    summary.tts = Object.fromEntries(Object.keys(ttsUsage).map((k) => [k, k === 'cost'
+      ? (clips ? (ttsUsage.cost == null || tts0.cost == null ? null : +(ttsUsage.cost - tts0.cost).toFixed(5)) : 0)
+      : +(ttsUsage[k] - tts0[k]).toFixed(1)]));
     summary.cost = { model: summary.totals.cost, tts: summary.tts.cost,
-      total: summary.totals.cost == null ? null : +(summary.totals.cost + summary.tts.cost).toFixed(5) };
+      total: summary.totals.cost == null || summary.tts.cost == null ? null : +(summary.totals.cost + summary.tts.cost).toFixed(5) };
     summary.ttsChars = segs.reduce((a, s) => a + s.tl.subs.reduce((x, y) => x + y.text.length + 1, 0), 0);
     saveSummary();
     emit('cost', { stage: 'tts', model: lesson.voice?.model ?? null, input: summary.ttsChars, cached: null, output: null, thinking: null,

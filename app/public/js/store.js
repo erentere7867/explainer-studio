@@ -1,7 +1,7 @@
 // The app's state: the library (uploads, their questions and lessons) as the server pushes it, the student's settings
 // (kept on this device), and the theme. Views subscribe and redraw only what changed.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {}, credits: null };
+export const store = { jobs: [], loaded: false, settings: [], styles: {} };
 
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
@@ -87,10 +87,9 @@ export function listen() {
     const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(poll, 45e3); };
     const on = (type, f) => es.addEventListener(type, (m) => { seen(); f(JSON.parse(m.data)); });
     seen(false);
-    on('library', (d) => { store.credits = d.credits; setLibrary(d.jobs); });
+    on('library', (d) => setLibrary(d.jobs));
     on('job', upsert);
     on('removed', (d) => remove(d.id));
-    on('status', (d) => { store.credits = d.credits; });
     on('ping', () => {});
     // The browser reconnects by itself (and gets the whole library again); a stream refused, failing before it ever
     // worked, or failing again and again gives way to polling until the tab is next shown.

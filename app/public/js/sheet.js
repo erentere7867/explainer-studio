@@ -6,7 +6,7 @@ import { strokeOpacity, strokePath } from './ink.js';
 import { go } from './main.js';
 import { qLabel } from './sheets.js';
 import { LONG, job as jobOf, store, subscribe } from './store.js';
-import { renderReply } from './tutor.js';
+import { renderReply } from './reply.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 

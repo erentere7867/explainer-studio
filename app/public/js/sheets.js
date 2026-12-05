@@ -1,6 +1,6 @@
 // Sheets (a centred card on iPad, a bottom sheet on a phone) and the library drawer.
-import { $, h, icon, toast } from './dom.js';
-import { LABEL, LONG, api, currentSettings, friendly, getSetting, job as jobOf, refresh, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { h, icon } from './dom.js';
+import { LABEL, LONG, api, currentSettings, friendly, getSetting, refresh, setSetting, setTheme, store, theme, titleOf } from './store.js';
 import { go } from './main.js';
 
 const layer = () => document.getElementById('layer');
@@ -198,4 +198,3 @@ export function openLibrary(current = {}) {
 }
 
 export const qLabel = (qid) => `Q${Number(String(qid).replace(/\D/g, '')) || qid}`;
-export { jobOf, toast, $ };

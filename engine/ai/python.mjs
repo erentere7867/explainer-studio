@@ -6,7 +6,7 @@
 //   unset    a plain subprocess with a timeout and an import list: standalone CLI runs on trusted inputs only.
 // Every mode: 15 s, at most 1 MB of output.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,24 +79,6 @@ const failure = (e, timeout) => {
   if (e.killed || e.code === 'ETIMEDOUT' || e.status === 137 || e.signal === 'SIGXCPU') return { ok: false, error: `timed out after ${timeout / 1000} s` };
   return { ok: false, error: e.stderr?.toString().trim().split('\n').slice(-6).join('\n') || e.message };
 };
-
-/** { ok, stdout, error }. Blocks the event loop while the program runs: use runPythonAsync on any shared path. */
-export function runPython(code, { timeout = 15e3 } = {}) {
-  const reason = screenPython(code);
-  if (reason) return { ok: false, error: reason };
-  const dir = mkdtempSync(join(tmpdir(), 'solve-'));
-  try {
-    const run = invocation(code, timeout);
-    if (run.error) return { ok: false, error: run.error };
-    const stdout = execFileSync(run.cmd, run.args, { cwd: dir, timeout: run.timeout, killSignal: 'SIGKILL', maxBuffer: MAX_STDOUT,
-      input: run.input ?? undefined, env: { PATH: process.env.PATH, HOME: dir }, stdio: [run.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] }).toString();
-    return { ok: true, stdout };
-  } catch (e) {
-    return failure(e, timeout);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 /** runPython without blocking: a Promise of { ok, stdout, error }, the same sandbox, limits and messages. */
 export async function runPythonAsync(code, { timeout = 15e3 } = {}) {

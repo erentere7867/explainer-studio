@@ -90,16 +90,12 @@ export const Opts = (items, o = {}) => {
   }).join('')}</div>`;
   return block('rows', html, { ...o, id });
 };
-/** Free HTML, faded in. */
-export const Html = (html, o = {}) => block('fade', html, o);
-
 // Ops. `at` is a fraction of the beat (0..1) or a phrase from the narration: the op fires when that phrase is said.
 // A highlight fades after `hold` seconds (default 3) so the board never ends up all yellow; hold: Infinity keeps it.
 const op = (kind, id, o = {}) => ({ kind: 'op', op: kind, id, at: o.at, dur: o.dur, hold: o.hold });
 /** "Pause and try": after this beat's narration the board holds silently for `secs`, with a pause badge. */
 export const pause = (secs = 4) => ({ kind: 'pause', secs });
 export const hl = (id, o) => op('hl', id, o);
-export const unhl = (id, o) => op('unhl', id, o);
 export const show = (id, o) => op('show', id, o);
 export const strike = (id, o) => op('strike', id, o);
 export const pick = (id, o) => op('pick', id, o);

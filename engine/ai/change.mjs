@@ -122,5 +122,5 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
     const scene = compileBoard(board, insertion + i, held, `x${n}_${i}_`);
     segs.push(await buildSegment(lesson, scene, 1000 + 10 * n + i, outDir, { log, align }));
   }
-  return { boards: accepted.map((x) => x.board), derived: accepted.flatMap((x) => x.board.derived || []), segs, calls };
+  return { boards: accepted.map((x) => x.board), segs, calls };
 }

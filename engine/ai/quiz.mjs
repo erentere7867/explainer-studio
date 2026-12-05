@@ -124,7 +124,6 @@ export async function verifyQuestions(raw) {
     } catch { return dropped.push({ q, why: 'no output' }); }
     const v = verifyAnswer({ options }, out.answer);
     if (v.problem) return dropped.push({ q, why: v.problem });
-    if (options.length && v.value == null && !out.answer.option) return dropped.push({ q, why: 'no option chosen' });
     if (q.unit && out.answer.unit && !sameUnit(q.unit, out.answer.unit)) return dropped.push({ q, why: `unit is ${q.unit}, the program computes ${out.answer.unit}` });
     const unit = String(out.answer.unit || q.unit || '').slice(0, 20);
     const kept1 = { id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit,
