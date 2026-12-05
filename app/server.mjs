@@ -354,7 +354,7 @@ const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
 async function writeLessonFile(dir, job, settings, extra = {}) {
   await mkdir(dir, { recursive: true });
   const { explanation: _, ...rest } = settings;
-  await writeFile(join(dir, 'lesson.mjs'), `export default ${JSON.stringify({
+  await writeAtomic(join(dir, 'lesson.mjs'), `export default ${JSON.stringify({
     title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio', questions: join(DATA, 'jobs', job.id, 'questions.json'),
     settings: { ...rest, solver: SOLVER, planner: PLANNER, boardModel: BOARD_LLM, ...(TTS_MODEL && { ttsModel: TTS_MODEL }) },
     solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED, ...extra,
@@ -558,7 +558,7 @@ async function prefetch(job, qid) {
     const ok = r.code === 0 && run.end?.ok === true;
     Object.assign(entry, { status: ok ? 'done' : 'failed', took: +((Date.now() - entry.started) / 1000).toFixed(1), solved: run.solved, usage: run.usage,
       ...(!ok && { error: failure(r, run) }) });
-    if (!ok || run.solved?.agreement === 'cached') ledger.refund(ref); // failed, or nothing was spent after all
+    if (run.solved?.agreement === 'cached') ledger.refund(ref); // nothing was spent after all
     console.log(`solved ahead ${job.id}/${qid}: ${entry.status} in ${entry.took} s${entry.error ? ` (${entry.error})` : ''}`);
   })().catch((e) => Object.assign(entry, { status: 'failed', error: e.message })).finally(() => { prefetching.delete(key); if (jobs.has(job.id)) changed(job); });
   prefetching.set(key, { done, stop: () => stop.abort() });
@@ -984,14 +984,13 @@ function serially(key, fn) {
 }
 // Ink is stored per lesson: app-data/jobs/<id>/ink/<part>.json = { [board]: strokes }. A stroke is kept only in the
 // shape the app draws: integers for coordinates, a known colour, and up to 4000 points per stroke.
-const INK_COLORS = new Set(['#ffffff', '#ffd166', '#5ab8ff', '#ff7aa8']);
 function cleanStroke(s) {
   if (!Array.isArray(s?.pts) || !s.pts.length) return null;
   const pts = s.pts.filter((q) => Array.isArray(q)).slice(0, 4000)
     .map((q) => [Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100]);
   if (!pts.length) return null;
-  return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: INK_COLORS.has(s.color) ? s.color : '#ffffff',
-    w: Math.min(40, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts };
+  return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color).toLowerCase() : '#ffffff',
+    w: Math.min(60, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts };
 }
 async function inkRoute(req, res, jobId, part) {
   const job = jobs.get(jobId);

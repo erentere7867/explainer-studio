@@ -377,12 +377,12 @@ const { openLedger } = await import('./ledger.mjs');
   assert.ok(led.spend('prefetch:a', 3));
   assert.equal(led.balance('owner'), 10); // the student pays nothing for it
   assert.equal(led.debit('owner', 4, 'lesson:x').status, 503); // but it counts against the day
-  assert.ok(led.refund('prefetch:a'));
-  assert.ok(led.debit('owner', 4, 'lesson:x').ok);
-  assert.equal(led.spend('prefetch:b', 2), false);
+  assert.ok(led.refund('prefetch:a')); // a student-facing refund never pretends the spend did not happen
+  assert.equal(led.debit('owner', 4, 'lesson:x').status, 503);
+  assert.equal(led.spend('prefetch:b', 3), false);
   led.close();
   rmSync(join(lf, '..'), { recursive: true, force: true });
-  console.log("ok ledger: a server's own spend counts against the daily cap only, and can be undone");
+  console.log("ok ledger: a server's own spend counts against the daily cap; refunds do not unspend it");
 }
 
 // The engine's command line says how a command went in events: a solve from the shared cache, and failures.

@@ -49,7 +49,10 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     ctx ||= context(job, part);
     const qid = job.lessons?.[part]?.qid;
     const list = lessonConcepts({ plan: ctx?.plan, question: job.questions?.find((x) => x.id === qid) });
-    if (ctx) known.set(key, list); // a lesson still being written has no plan yet: asked again next time
+    if (ctx) {
+      known.set(key, list); // a lesson still being written has no plan yet: asked again next time
+      if (known.size > 500) known.delete(known.keys().next().value);
+    }
     return list;
   }
   const signal = (job, part, kind, concepts, extra = {}) => (concepts.length ? learner.record(user, { kind, job: job.id, part, concepts, ...extra }) : null);
@@ -205,7 +208,10 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     }),
     quizAnswer: guard((job, part, ctx, q, result, done) => {
       const ref = `${job.id}/${part}/${q.id}`;
-      if (result.mistake && !firstMistake.has(ref)) firstMistake.set(ref, result.mistake.says);
+      if (result.mistake && !firstMistake.has(ref)) {
+        firstMistake.set(ref, result.mistake.says);
+        if (firstMistake.size > 500) firstMistake.delete(firstMistake.keys().next().value);
+      }
       if (!done) return;
       const mistake = firstMistake.get(ref);
       firstMistake.delete(ref);

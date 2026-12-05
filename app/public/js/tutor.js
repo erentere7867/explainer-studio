@@ -91,7 +91,7 @@ const aboutLine = (items) => {
  */
 export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange }) {
   const url = `/api/tutor/${jobId}/${part}`;
-  let busy = false, circled = null, loaded = false;
+  let busy = false, circled = null, loaded = false, loading = null;
 
   const ctxText = h('span');
   const chat = h('div', { class: 'tutor-body', 'aria-live': 'polite' });
@@ -174,16 +174,21 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
    * plan to work from, and a later call tries again. */
   async function load() {
     if (loaded) return;
-    try {
-      const r = await fetch(url);
-      if (!r.ok) return;
-      loaded = true;
-      for (const t of (await r.json()).turns) {
-        if (t.role === 'user') userMessage(t.text, t.where, t.about);
-        else { const msg = tutorMessage(); (t.shown || []).forEach((e) => msg.add(e)); msg.end(); }
-      }
-      scroll();
-    } catch { /* offline: the next call tries again */ }
+    loading ||= (async () => {
+      try {
+        const r = await fetch(url);
+        if (!r.ok) return;
+        const turns = (await r.json()).turns;
+        if (loaded) return;
+        loaded = true;
+        for (const t of turns) {
+          if (t.role === 'user') userMessage(t.text, t.where, t.about);
+          else { const msg = tutorMessage(); (t.shown || []).forEach((e) => msg.add(e)); msg.end(); }
+        }
+        scroll();
+      } catch { /* offline: the next call tries again */ } finally { loading = null; }
+    })();
+    return loading;
   }
 
   /** "Check my work": the tutor reads the student's ink on this board and marks it. */

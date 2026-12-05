@@ -444,8 +444,9 @@ export function lessonView(root, jobId, part) {
     clearTimeout(calmTimer);
     if (playing && !main.classList.contains('writing')) calmTimer = setTimeout(() => root.classList.add('calm'), 4000);
   };
-  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.addEventListener(ev, () => wake(), { passive: true });
-  cleanups.push(() => { clearTimeout(calmTimer); root.classList.remove('calm'); });
+  const wakeInput = () => wake();
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.addEventListener(ev, wakeInput, { passive: true });
+  cleanups.push(() => { clearTimeout(calmTimer); root.classList.remove('calm'); for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.removeEventListener(ev, wakeInput); });
 
   // ── the end: what to do next ────────────────────────────────────────────────────────────────────────────────
   let ending = null;

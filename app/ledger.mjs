@@ -28,9 +28,8 @@ export function openLedger(file, { startCredits = 100, dailyCap = Infinity, enfo
   const q = (sql) => db.prepare(sql);
   const sums = { balance: q('SELECT COALESCE(SUM(delta), 0) AS b FROM entries WHERE user = ?'),
     count: q('SELECT COUNT(*) AS n FROM entries WHERE user = ?'),
-    // Debits made since then and not refunded (a refund after midnight gives back an earlier day's credits).
-    spentSince: q(`SELECT COALESCE(-SUM(delta), 0) AS s FROM entries WHERE kind IN ('debit', 'spend') AND at >= ?
-      AND ref NOT IN (SELECT ref FROM entries WHERE kind = 'refund')`),
+    // Debits made since then. A refund gives the student credits back; it does not unspend the model/GPU money.
+    spentSince: q("SELECT COALESCE(-SUM(delta), 0) AS s FROM entries WHERE kind IN ('debit', 'spend') AND at >= ?"),
     debit: q(`SELECT delta, user FROM entries WHERE ref = ? AND kind IN ('debit', 'spend')`) };
   const add = q('INSERT INTO entries (user, delta, ref, kind, at) VALUES (?, ?, ?, ?, ?)');
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
