@@ -9,26 +9,43 @@ const ROUND_OK = (t) => { // one significant digit (20, 100, 0.5, 3000): estimat
 };
 const decimals = (t) => (t.includes('.') ? t.split('.')[1].length : 0);
 
-/** Numbers written in a piece of text, as strings (so their shown precision is known). */
+/** Numbers written in a piece of text, as strings (so their shown precision is known). Scientific notation stays one
+ * token in e-form ("1.986e-25"), sign included: both are part of the value and matched exactly, never as notation. */
 export function numbersIn(text, { spoken = false } = {}) {
-  let s = String(text);
+  let s = String(text).replace(/−/g, '-');
   s = s.replace(/\{[a-z]*#[\w-]+\|/g, '{|'); // highlight ids
   s = s.replace(/\\ce\{(?:[^{}]|\{[^{}]*\})*\}/g, ' '); // chemical equations: subscripts and coefficients
   s = s.replace(/\\(?:frac|tfrac|dfrac)/g, ' ');
-  s = s.replace(/(?:10|e)\s*\^\s*\{?\s*[-−+]?\d+\s*\}?/g, ' '); // powers of ten: the exponent is notation
-  s = s.replace(/[\^_]\{?[-−]?\d+\}?/g, ' '); // other superscripts and subscripts (units like m^3, K^{-1})
-  s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
-  s = s.replace(/(\d{1,3}) (\d{3})(?![\d.])/g, '$1$2');
+  // Scientific notation is a value, not notation: "1.986 \\times 10^{-25}", "1.986e-25" and the spoken form all
+  // become the single token 1.986e-25 before any stripping, so a wrong written exponent is a wrong number.
+  const sci = (_, m, e) => `${m}e${e}`;
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|×|x)\s*10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?/g, sci);
+  s = s.replace(/(\d+(?:\.\d+)?)e([-+]?\d+)/g, sci);
   if (spoken) {
-    // A spoken power of ten is notation too ("6.626 times 10 to the minus 34"), as it is in TeX.
+    s = s.replace(/(\d+(?:\.\d+)?)\s+times\s+(?:10|ten)\s+to\s+the\s+(?:power\s+of\s+)?(?:(minus|negative|plus)\s+)?(\d+)(?:st|nd|rd|th)?(?:\s+power)?/gi,
+      (_, m, sign, e) => `${m}e${!sign || sign === 'plus' ? '' : '-'}${e}`);
+    // "negative x" is unary; "minus x" is unary unless it follows a digit ("five minus two" is subtraction).
+    s = s.replace(/negative\s+(\d)/gi, '-$1');
+    s = s.replace(/(^|[^\d\w])\s*minus\s+(\d)/gi, '$1-$2');
     s = s.replace(/\b(?:10|ten) to the (?:power of )?(?:(?:minus|negative|plus) )?\d+(?:st|nd|rd|th)?(?: power)?/gi, ' ');
     s = s.replace(/(\d+) (?:million) (\d+) thousand (\d+)/gi, (_, a, b, c) => String(a * 1e6 + b * 1e3 + +c));
     s = s.replace(/(\d+) thousand (\d+)/gi, (_, a, b) => String(a * 1000 + +b));
     s = s.replace(/(\d+(?:\.\d+)?) thousand/gi, (_, a) => String(a * 1000));
     s = s.replace(/(\d+(?:\.\d+)?) million/gi, (_, a) => String(a * 1e6));
   }
-  s = s.replace(/([A-Za-z)\]])\d+/g, '$1 '); // digits glued to letters: formulas (CO2, C4H10), ids, 1st
-  return [...s.matchAll(/\d+(?:\.\d+)?/g)].map((m) => m[0]);
+  s = s.replace(/(?:10|e)\s*\^\s*\{?\s*[-+]?\d+\s*\}?/g, ' '); // powers of ten with no mantissa: notation
+  s = s.replace(/[\^_]\{?[-+]?\d+\}?/g, ' '); // other superscripts and subscripts (units like m^3, K^{-1})
+  s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
+  s = s.replace(/(\d{1,3}) (\d{3})(?![\d.])/g, '$1$2');
+  s = s.replace(/([A-Za-z)\]\]])\d+/g, '$1 '); // digits glued to letters: formulas (CO2, C4H10), ids, 1st
+  // A sign counts when it is glued to the digits and what precedes it is not a digit, dot or operand end — so
+  // "x = -2" yields -2 but "5 - 2" and "5-2" keep 2 positive (binary subtraction is not a sign).
+  return [...s.matchAll(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/g)].map((m) => {
+    const t = m[0];
+    if (!t.startsWith('-')) return t;
+    const before = s.slice(0, m.index).replace(/\s+$/, '');
+    return before === '' || /[=(:,;+\-×*/^[{]$/.test(before) ? t : t.slice(1);
+  });
 }
 
 /**
@@ -80,22 +97,31 @@ const place = (t) => (t.includes('.') ? decimals(t) : -(/0*$/.exec(t)[0].length)
 /** Is the written number t one of the known values, at the precision it is written with (any power of ten)? */
 export function matchNumber(t, values) {
   const n = Number(t);
-  if (n === 0 || (Number.isInteger(n) && n <= 12) || ROUND_OK(t)) return { ok: true };
-  const tol = 0.5 * 10 ** -place(t) * 1.0001;
+  // Small integers and round numbers are free (counts, coefficients, estimates) — but only unsigned: a written
+  // negative number is never trivially right. (Positive smalls stay free even against negative facts: "2" is
+  // inherently ambiguous with counts; a negative written number never is.)
+  if (n === 0 || (Number.isInteger(n) && n >= 0 && n <= 12) || ROUND_OK(t)) return { ok: true };
+  // A number written in e-notation pinned its own magnitude: it matches at face value only, never rescaled —
+  // unit-prefix scaling (2.5 mmol for 0.0025 mol) is for bare numbers, which carry no exponent of their own.
+  const sci = t.split('e');
+  const exact = sci.length === 2;
+  const tol = (exact ? 0.5 * 10 ** (-place(sci[0]) + +sci[1]) : 0.5 * 10 ** -place(t)) * 1.0001;
   let best = null;
   for (const v of values) {
+    if ((v.value < 0) !== (n < 0)) continue; // signs are part of the value: -2 kJ is not 2 kJ
     const a = Math.abs(v.value);
     if (!a || !Number.isFinite(a)) continue;
     // Any power of ten: the exponent is notation (1.986475 written with "× 10^{-25}" is hc = 1.9864748e-25). The power
     // that brings the value nearest the written number, and its neighbours; a fixed range of powers (±12) once missed
     // every physical constant (Planck, Avogadro, Rydberg) and refused correct boards.
-    const k0 = Math.round(Math.log10(n / a));
-    for (const k of [k0 - 1, k0, k0 + 1]) {
+    const m = Math.abs(n);
+    const k0 = exact ? 0 : Math.round(Math.log10(m / a));
+    for (const k of exact ? [0] : [k0 - 1, k0, k0 + 1]) {
       const w = a * 10 ** k;
-      if (Math.abs(n - w) <= tol + 1e-12 * w) return { ok: true, by: v };
+      if (Math.abs(m - w) <= tol + 1e-12 * w) return { ok: true, by: v };
     }
     // Nearest candidate at the same order of magnitude, for the error message.
-    const k = k0, w = a * 10 ** k, rel = Math.abs(n - w) / n;
+    const k = k0, w = a * 10 ** k, rel = Math.abs(m - w) / m;
     if (!best || rel < best.rel) best = { rel, v, w };
   }
   return { ok: false, nearest: best };
