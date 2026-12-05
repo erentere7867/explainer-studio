@@ -1,7 +1,7 @@
 // Lesson part -> out/<lesson>/<part>/{index.html, audio.m4a, subs.srt}. Narration is generated first, and the board
 // follows it: Whisper's word timestamps decide when each line is written.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { RATE, synthAll } from './tts.mjs';
@@ -65,7 +65,8 @@ function heard(pcmFile, text) {
   const cache = `${pcmFile}.words.json`;
   if (!existsSync(cache)) {
     const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { input: text, maxBuffer: 1 << 26 });
-    writeFileSync(cache, out);
+    writeFileSync(`${cache}.${process.pid}.tmp`, out);
+    renameSync(`${cache}.${process.pid}.tmp`, cache);
   }
   return JSON.parse(readFileSync(cache, 'utf8'));
 }

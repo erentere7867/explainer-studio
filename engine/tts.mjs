@@ -43,23 +43,26 @@ async function request(text, voice) {
   };
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${voice.model}:generateContent`;
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, { method: 'POST', body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key } });
-    if (res.ok) {
+    let res, net;
+    try {
+      res = await fetch(url, { method: 'POST', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key } });
+    } catch (e) { net = e.message; }
+    if (res?.ok) {
       const data = (await res.json()).candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (data) {
         const buf = Buffer.from(data, 'base64');
         return buf.toString('ascii', 0, 4) === 'RIFF' ? pcmOf(buf) : buf;
       }
     }
-    const err = res.ok ? 'no audio in response' : await res.text();
-    // 429 (per-minute quota) and 5xx are transient; 402 (no credit) and 400 are not. A per-minute quota needs a wait
-    // of up to a minute, which the API states in RetryInfo.retryDelay ("37s").
-    if (attempt >= 12 || (!res.ok && ![429, 500, 502, 503, 504].includes(res.status))) {
-      throw new Error(`TTS failed for "${text.slice(0, 60)}...": HTTP ${res.status} ${err.slice(0, 400)}`);
+    const err = net || (res.ok ? 'no audio in response' : await res.text());
+    // Network failures, 429 (per-minute quota) and 5xx are transient; 402 (no credit) and 400 are not. A per-minute
+    // quota needs a wait of up to a minute, which the API states in RetryInfo.retryDelay ("37s").
+    if (attempt >= 12 || (res && !res.ok && ![429, 500, 502, 503, 504].includes(res.status))) {
+      throw new Error(`TTS failed for "${text.slice(0, 60)}...": ${res ? `HTTP ${res.status} ` : ''}${err.slice(0, 400)}`);
     }
     const hinted = Number(/"retryDelay":\s*"(\d+)/.exec(err)?.[1]);
-    await new Promise((r) => setTimeout(r, 1000 * (hinted ? hinted + 1 : res.status === 429 ? 20 : 3 * attempt)));
+    await new Promise((r) => setTimeout(r, 1000 * (hinted ? hinted + 1 : res?.status === 429 ? 20 : 3 * attempt)));
   }
 }
 
@@ -144,7 +147,9 @@ export function pruneTtsCache(days = 14) {
   const before = Date.now() - days * 86400e3;
   let freed = 0;
   for (const f of readdirSync(CACHE)) {
-    const file = join(CACHE, f), st = statSync(file);
+    const file = join(CACHE, f);
+    let st;
+    try { st = statSync(file); } catch (e) { if (e.code === 'ENOENT') continue; throw e; } // another build may prune it first
     // Paced copies are no longer cached at all (build.mjs applyPace): left over from before, they go now.
     if (st.mtimeMs < before || f.includes('.pace-')) { freed += st.size; rmSync(file, { force: true }); }
   }
