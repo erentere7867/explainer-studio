@@ -88,7 +88,8 @@ export function knownValues(plan) {
   const errors = addDerived(plan.derived, scope, values, (i, d) => `derived[${i}] (${d.name})`);
   for (const b of plan.boards || []) addDerived(b?.derived, scope, values, () => '');
   const src = plan.source || {};
-  for (const t of numbersIn([src.text || '', ...(src.options || []), src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
+  for (const t of numbersIn([src.text || '', src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
+  for (const t of numbersIn((src.options || []).join(' '))) values.push({ name: 'question option', value: Number(t), source: true, option: true });
   for (const t of numbersIn(src.twin || '')) values.push({ name: 'practice problem', value: Number(t), source: true });
   return { values, errors, scope };
 }
@@ -100,10 +101,6 @@ const place = (t) => (t.includes('.') ? decimals(t) : -(/0*$/.exec(t)[0].length)
 /** Is the written number t one of the known values, at the precision it is written with (any power of ten)? */
 export function matchNumber(t, values) {
   const n = Number(t);
-  // Small integers and round numbers are free (counts, coefficients, estimates) — but only unsigned: a written
-  // negative number is never trivially right. (Positive smalls stay free even against negative facts: "2" is
-  // inherently ambiguous with counts; a negative written number never is.)
-  if (n === 0 || (Number.isInteger(n) && n >= 0 && n <= 12) || ROUND_OK(t)) return { ok: true };
   // A number written in e-notation pinned its own magnitude: it matches at face value only, never rescaled —
   // unit-prefix scaling (2.5 mmol for 0.0025 mol) is for bare numbers, which carry no exponent of their own.
   const sci = t.split('e');
@@ -127,6 +124,10 @@ export function matchNumber(t, values) {
     const k = k0, w = a * 10 ** k, rel = Math.abs(m - w) / m;
     if (!best || rel < best.rel) best = { rel, v, w };
   }
+  // Small integers and round numbers are free (counts, coefficients, estimates) — but only unsigned: a written
+  // negative number is never trivially right. (Positive smalls stay free even against negative facts: "2" is
+  // inherently ambiguous with counts; a negative written number never is.) A real match is reported first.
+  if (n === 0 || (Number.isInteger(n) && n >= 0 && n <= 12) || ROUND_OK(t)) return { ok: true };
   return { ok: false, nearest: best };
 }
 
@@ -164,9 +165,8 @@ function boardStrings(b) {
     else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, k);
   };
   walk(b);
-  // Numeric component parameters that are drawn as text (number line and graph ticks are generated, not typed).
+  // Numeric component parameters the drawing quantitatively encodes (axis ticks themselves are generated, not typed).
   if (COMPONENTS[b.type]?.shownNumbers) out.push(...COMPONENTS[b.type].shownNumbers(b).map(String));
-  if (COMPONENTS[b.type] && b.type === 'bars') for (const r of b.rows || []) for (const s of r.segments || []) if (!s.label) out.push(String(s.value));
   return out;
 }
 
@@ -174,9 +174,10 @@ function boardStrings(b) {
 export function checkBoardNumbers(board, bi, values) {
   const errors = [];
   let checked = 0;
+  const traced = values.filter((v) => !v.option); // answer distractors are evidence inside their options block only
   const say = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
   board.beats.forEach((beat, ki) => {
-    const where = [['narration', numbersIn(say(beat.say), { spoken: true })]];
+    const where = [['narration', numbersIn(say(beat.say), { spoken: true }), false]];
     (beat.show || []).forEach((b, si) => {
       const blocks = b.type === 'figure' ? b.items : [b];
       for (const x of blocks) {
@@ -185,20 +186,20 @@ export function checkBoardNumbers(board, bi, values) {
         if (x.type === 'options' && ['your_turn', 'drill'].includes(board.role)) {
           const nums = x.items.flatMap((s) => numbersIn(s));
           const twin = values.filter((v) => /^twin_?answer/i.test(v.name));
-          if (twin.length && !nums.some((t) => twin.some((v) => matchNumber(t, [v]).ok && !matchNumber(t, []).ok))) {
+          if (twin.length && !nums.some((t) => twin.some((v) => matchNumber(t, [v]).by))) {
             errors.push({ path: `boards[${bi}].beats[${ki}] show[${si}] (options)`, message: 'none of the twin options is the computed twin answer',
               fix: `include the twin answer (${twin.map((v) => `${v.name} = ${+v.value.toPrecision(7)}`).join(', ')}) at the precision of the options` });
           }
           checked += nums.length;
           continue;
         }
-        where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s))]);
+        where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s)), x.type === 'options']);
       }
     });
-    for (const [what, nums] of where) {
+    for (const [what, nums, options] of where) {
       for (const t of new Set(nums)) {
         checked++;
-        const m = matchNumber(t, values);
+        const m = matchNumber(t, options ? values : traced);
         if (m.ok) continue;
         errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m), number: t });
       }

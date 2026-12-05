@@ -183,6 +183,7 @@ export const COMPONENTS = {
     example: { rows: [{ label: 'Bomb', segments: [{ value: 74.16, label: 'heat 74.16 kJ', color: 'orange' }] },
       { label: 'Cylinder', segments: [{ value: 72.16, label: 'heat 72.16 kJ', color: 'orange' }, { id: 'work', value: 2, label: 'work 2.00 kJ', color: 'green' }] }],
     total: { label: 'total energy lost: 74.16 kJ', color: 'blue' }, guide: true },
+    shownNumbers: (p) => (p.rows || []).flatMap((r) => (r.segments || []).map((s) => s.value)),
     render(p) {
       const labelW = Math.max(...p.rows.map((r) => textWidth(r.label, 28, true))) + 40, W = 620, top = p.total ? 60 : 10, pitch = 120;
       const sums = p.rows.map((r) => r.segments.reduce((a, s) => a + s.value, 0)), max = Math.max(...sums);
@@ -233,6 +234,7 @@ export const COMPONENTS = {
     ['scales', 'steps']),
     example: { scales: [{ unit: '°C', start: 0 }, { unit: 'K', start: 273 }], steps: 20, label_every: 10,
       span: { from: 0, to: 18, label: '18 steps', color: 'blue' }, caption: 'same step size, different zero' },
+    shownNumbers: (p) => [...(p.scales || []).flatMap((x) => [x.start, x.per_step]), ...(p.span ? [p.span.from, p.span.to] : [])].filter((x) => x !== undefined),
     render(p) {
       const n = p.steps, every = p.label_every || Math.max(1, Math.round(n / 4)), pitch = 340 / n, y = (i) => 400 - i * pitch;
       const fmt = (s, i) => `${+(s.start + i * (s.per_step ?? 1)).toFixed(4)} ${s.unit}`;
@@ -287,6 +289,7 @@ export const COMPONENTS = {
       hops: { type: 'array', items: obj({ id, from: num, to: num, label: str, color }, ['id', 'from', 'to']) } }, ['min', 'max', 'step']),
     example: { min: -5, max: 5, step: 1, points: [{ id: 'a', value: -2, label: 'start', color: 'blue' }],
       hops: [{ id: 'h', from: -2, to: 3, label: '+5', color: 'green' }] },
+    shownNumbers: (p) => [...(p.points || []).map((x) => x.value), ...(p.intervals || []).flatMap((x) => [x.from, x.to]), ...(p.hops || []).flatMap((x) => [x.from, x.to])],
     render(p) {
       // 700 units wide: at 1.1–1.5 px per unit its labels stay 28–40 px in a split column or a wide board.
       const W = 700, x0 = 40, X = (v) => x0 + ((v - p.min) / (p.max - p.min)) * W, y = 160, n = Math.round((p.max - p.min) / p.step);
@@ -339,6 +342,7 @@ export const COMPONENTS = {
       points: { type: 'array', items: obj({ id, x: num, y: num, label: str, color, guides: { type: 'boolean' } }, ['id', 'x', 'y']) } }, ['x', 'y']),
     example: { x: [-1, 4], y: [-4, 6], x_label: 'x', y_label: 'y', curves: [{ id: 'f', expr: 'x^2 - 2*x - 3', label: 'y = x² − 2x − 3', color: 'blue' }],
       points: [{ id: 'root', x: 3, y: 0, label: 'root x = 3', color: 'yellow' }] },
+    shownNumbers: (p) => [...(p.points || []).flatMap((x) => [x.x, x.y]), ...(p.curves || []).flatMap((x) => (x.data || []).flat())],
     render(p) {
       const W = 680, H = 420, L = 70, T = 30, [xa, xb] = p.x, [ya, yb] = p.y;
       const X = (v) => L + ((v - xa) / (xb - xa)) * W, Y = (v) => T + H - ((v - ya) / (yb - ya)) * H;
@@ -402,6 +406,7 @@ export const COMPONENTS = {
       forces: { type: 'array', minItems: 1, maxItems: 6, items: obj({ id, angle: num, magnitude: { type: 'number', exclusiveMinimum: 0 }, label: str, color }, ['id', 'angle', 'label']) } }, ['forces']),
     example: { surface: 'incline', incline_deg: 30, body: 'm', forces: [{ id: 'W', angle: -90, magnitude: 1, label: 'weight mg', color: 'orange' },
       { id: 'N', angle: 60, magnitude: 0.87, label: 'normal N', color: 'blue' }, { id: 'f', angle: 30, magnitude: 0.5, label: 'friction', color: 'green' }] },
+    shownNumbers: (p) => (p.forces || []).map((x) => x.magnitude).filter((x) => x !== undefined),
     render(p) {
       const cx = 380, cy = 270, a = p.surface === 'incline' ? (p.incline_deg || 30) : 0, max = Math.max(...p.forces.map((f) => f.magnitude ?? 1));
       const parts = [];
@@ -622,6 +627,7 @@ export const COMPONENTS = {
     params: obj({ reactants: str, products: str, dh: num, ea: { type: 'number', exclusiveMinimum: 0 }, ea_label: str, dh_label: str,
       catalyst_ea: { type: 'number', exclusiveMinimum: 0 }, color, caption: str }, ['dh', 'ea']),
     example: { reactants: 'A + B', products: 'C', dh: -40, ea: 60, ea_label: 'Eₐ', dh_label: 'ΔH < 0 (exothermic)', catalyst_ea: 30, color: 'orange', caption: 'a catalyst lowers the hump, not ΔH' },
+    shownNumbers: (p) => [p.dh, p.ea, p.catalyst_ea].filter((x) => x !== undefined),
     render(p) {
       const c = p.color || 'orange', X0 = 90, X1 = 700, Ytop = 60, Ybot = 420;
       const hi = Math.max(p.ea, p.dh, 0), lo = Math.min(0, p.dh), span = Math.max(1e-9, hi - lo);

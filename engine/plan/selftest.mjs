@@ -6,7 +6,7 @@ import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { fullSchema } from './schema.mjs';
 import { partId, resolveSettings } from '../settings.mjs';
-import { checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
 import { boardTex, closeLists, findPhrase, normalize, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 
@@ -132,6 +132,20 @@ test('twin problem: its own answer cue and distractor options are allowed', () =
   assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
   turn.beats[0].show.at(-1).items = ['4.93 L', '9.12 L', '14.81 L'];
   assert.match(checkNumbers(plan).errors[0].message, /none of the twin options is the computed twin answer/);
+  const simple = { role: 'your_turn', beats: [{ say: 'Try it.', show: [{ type: 'options', id: 'tw', items: ['5', '10', '20'] }] }] };
+  assert.deepEqual(checkBoardNumbers(simple, 0, [{ name: 'twin_answer', value: 10 }]).errors, []);
+});
+test('number check: distractors trace only inside their options block; quantitative component parameters are checked', () => {
+  const plan = withFacts();
+  plan.boards[8].beats[2].say += ' The wrong option was 48.35 litres.';
+  assert.ok(checkNumbers(plan).errors.some((e) => /48\.35 is not a computed value/.test(e.message)));
+  const board = { role: 'step', beats: [{ say: 'Look.', show: [
+    { type: 'reaction_profile', id: 'rp', reactants: 'A', products: 'B', dh: 42, ea: 55 },
+    { type: 'bars', id: 'bars', rows: [{ label: 'x', segments: [{ value: 74.61, label: 'heat' }] }] },
+    { type: 'graph', id: 'g', x: [0, 10], y: [0, 10], points: [{ id: 'p', x: 4.2, y: 5.1, label: 'point' }] },
+    { type: 'forces', id: 'f', forces: [{ id: 'W', angle: -90, magnitude: 7.7, label: 'weight' }] }] }] };
+  const errors = checkBoardNumbers(board, 0, [{ name: 'dh', value: -40 }, { name: 'ea', value: 60 }, { name: 'q', value: 74.16 }]).errors.map((e) => e.message);
+  for (const t of ['42', '55', '74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
 });
 // The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
 const example = (style) => {
