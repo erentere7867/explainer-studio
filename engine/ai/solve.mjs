@@ -49,8 +49,8 @@ const LETTERS = 'ABCDEFGH';
 
 /** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
 export function optionValue(s) {
-  const m = String(s).replace(/−/g, '-').match(/^\s*(-?\d+(?:\.\d+)?)(?:\s*[×x*]\s*10\^?\s*\(?(-?\d+)\)?)?/);
-  return m ? Number(m[1]) * 10 ** Number(m[2] || 0) : null;
+  const m = String(s).replace(/−/g, '-').match(/^\s*(-?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?(-?\d+)\)?)?/);
+  return m ? Number(m[1].replace(',', '.')) * 10 ** Number(m[2] || 0) : null;
 }
 
 /** Checks the solver's answer against the options and the key. Returns { option, value, problem? }. */

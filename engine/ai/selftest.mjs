@@ -42,6 +42,7 @@ flawed.boards[1].beats[1].cues[3].at = 'air presses down hard'; // a cue phrase 
 await test('options are read as numbers', () => {
   assert.equal(optionValue('86.9084 amu'), 86.9084);
   assert.equal(optionValue('3.1 × 10^3 L'), 3100);
+  assert.equal(optionValue('3,1e3 L'), 3100);
   assert.equal(optionValue('Silver'), null);
 });
 await test('answer check: closest option, disagreement and distance', () => {

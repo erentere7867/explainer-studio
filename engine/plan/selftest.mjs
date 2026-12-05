@@ -21,6 +21,19 @@ test('reference plan is valid and compiles', () => {
   assert.equal(part.scenes.length, ref.boards.length);
 });
 
+test('compiled boards: eight options keep their letters, molecule JSON keeps apostrophes inside its attribute', () => {
+  const plan = structuredClone(ref);
+  const items = ['1', '2', '3', '4', '5', '6', '7', '8'];
+  plan.boards[0].beats[0].show.push({ type: 'options', id: 'opts', items },
+    { type: 'molecule', id: 'mol', atoms: [{ el: 'O', p: [0, 0, 0], label: "water's oxygen" }] });
+  const { part } = compilePlan(plan);
+  const html = part.scenes[0].beats[0].items.find((x) => x.id === 'p0_opts').html;
+  assert.match(html, /id="p0_opts-H"/);
+  const mol = part.scenes[0].beats[0].items.find((x) => x.id === 'p0_mol').html;
+  assert.match(mol, /water&#39;s oxygen/);
+  assert.doesNotMatch(mol, /water's oxygen/);
+});
+
 test('exported schema is current', () => {
   const file = JSON.parse(readFileSync(new URL('./plan.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(file, JSON.parse(JSON.stringify(fullSchema())), 'run: node engine/plan/schema.mjs');

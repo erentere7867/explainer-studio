@@ -4,7 +4,7 @@
 import katex from 'katex';
 import 'katex/contrib/mhchem';
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;');
 
 // One colour per quantity, the same in text, formulas and drawings, so a viewer links "the green bit of the bar" to
 // "the green term of the equation" without words. In TeX: \blue{...}; in text: {blue|...}.
@@ -85,7 +85,7 @@ export const Opts = (items, o = {}) => {
   const id = o.id || `b${++auto}`;
   const cols = o.cols || (items.every((s) => s.length < 18) ? 5 : 1);
   const html = `<div class="opts" style="grid-template-columns:repeat(${cols},1fr)">${items.map((s, i) => {
-    const L = 'ABCDE'[i];
+    const L = 'ABCDEFGH'[i];
     return `<div class="opt" id="${id}-${L}"><span class="opt-l">${L}</span><span>${words(s)}</span></div>`;
   }).join('')}</div>`;
   return block('rows', html, { ...o, id });
