@@ -103,7 +103,9 @@ function count(voice, text, pcm, gpuMs = 0) {
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
-  const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model, voice.name, voice.style, t]))
+  const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model,
+    isWorkerModel(voice.model) ? process.env.LIBRA_VOICE || voice.name : voice.name,
+    isWorkerModel(voice.model) ? LIBRA_STYLES[voice.tone] || voice.tone : voice.style, voice.lang || 'en', t]))
     .digest('hex') + '.pcm');
   const todo = [...new Set(texts)].filter((t) => !existsSync(file(t)));
   // A clip in use stays in the cache (pruneTtsCache removes clips by age).

@@ -279,9 +279,10 @@ export async function solve(args) {
   try { return await solveUnlocked(args); } finally { release(); }
 }
 
-/** The key of this upload's copy of a solution: the question as copied, the model and the attached files. */
+/** The key of this upload's copy of a solution: the question as copied, its key, the model and the attached files. */
 const cacheKey = (q, constants, llm, files) => createHash('sha1')
-  .update(JSON.stringify([q.text, q.options, constants, llm, files.map((f) => [f.mimeType, f.data.length])])).digest('hex').slice(0, 12);
+  .update(JSON.stringify([q.text, q.options, q.key, constants, llm,
+    files.map((f) => [f.mimeType, createHash('sha256').update(f.data || '').digest('hex')])])).digest('hex').slice(0, 12);
 
 async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
   tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'agree', needTwin = true,
