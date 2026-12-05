@@ -147,6 +147,9 @@
     },
     {
       "role": "answer", "title": "Answer and check", "layout": "split",
+      "derived": [
+        { "name": "wrong_way_work", "expr": "dU - dH", "unit": "kJ", "means": "subtracting the wrong way round" }
+      ],
       "beats": [
         {
           "say": "19.74 litres: option E. The work is positive, so the volume grew, as “expansion” says, and 20 litres is about one water-cooler bottle of gas.",

@@ -297,7 +297,7 @@ await test('live: a streamed board brings a derived value; later boards may show
   assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
   assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8'), /FIX board 7 [\s\S]*3\.591 is not a computed value/);
   const { derivedEntries } = await import('../plan/numbers.mjs');
-  assert.deepEqual(derivedEntries(r2.plan), []); // the finished lesson has only the values its boards brought
+  assert.deepEqual(derivedEntries(r2.plan).map((d) => d.name), ['wrong_way_work']); // the dropped board's "parts" is gone
 });
 await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
   const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');

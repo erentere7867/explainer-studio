@@ -66,7 +66,7 @@ const withFacts = () => {
   const plan = structuredClone(ref);
   plan.facts = JSON.parse(readFileSync(new URL('../ai/fixtures/q01-2026-facts.json', import.meta.url), 'utf8')).facts;
   plan.source = { text: 'A reaction occurs in a bomb calorimeter with a heat capacity of 4.12 kJ K^-1, resulting in an observed temperature increase of 18 °C. The identical reaction is then performed in an expandable container under constant pressure of 1 atm, releasing 72.16 kJ of heat to the surroundings. Calculate the volume expansion in the cylinder.',
-    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
+    options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa', twin: 'C = 3.00 kJ/K, 15 °C, 44.00 kJ at 1 atm: find ΔV' };
   return plan;
 };
 test('number check: every number of the gold lesson traces to a fact or the question', () => {
@@ -183,9 +183,16 @@ test('settings: defaults, lesson, command line, output folder, bad values', () =
   assert.equal(partId('q01', 'quick'), 'q01-quick');
 });
 test('number reading: separators, spoken thousands, formulas and exponents', () => {
-  assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626']);
+  assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626e-34']);
   assert.deepEqual(numbersIn('101 thousand 325 pascals', { spoken: true }), ['101325']);
   assert.deepEqual(numbersIn('$\\ce{C4H10}$ and CO2 from 2.5 g'), ['2.5']);
+});
+test('number reading: signs are part of the value, binary subtraction is not a sign', () => {
+  assert.deepEqual(numbersIn('x = -2; is -2; x-2; 5-2; 5 - 2'), ['-2', '-2', '2', '5', '2', '5', '2']);
+  assert.deepEqual(numbersIn('Delta U is minus 45.00; five minus 2 is subtraction.', { spoken: true }), ['-45.00', '2']);
+  const v = [{ name: 'dU', value: -45 }];
+  assert.ok(matchNumber('-45.00', v).ok);
+  assert.ok(!matchNumber('45.00', v).ok);
 });
 
 test('every component draws its example, with unique part names', () => {
@@ -224,12 +231,11 @@ test('expression evaluator', () => {
   assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
   assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
 });
-test('number check: physical constants match at any power of ten, at the precision they are written', () => {
+test('number check: physical constants match at the precision they are written; a written exponent is exact', () => {
   const v = [{ name: 'hc', value: 1.9864748e-25 }, { name: 'h', value: 6.626e-34 }, { name: 'NA', value: 6.02214076e23 }];
-  // Written in TeX as "1.986475 \times 10^{-25}": the exponent is notation, the mantissa is checked.
-  assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475', '6.626']);
-  for (const t of ['1.986475', '1.9864748', '1.99', '6.626', '6.022', '6.63']) assert.ok(matchNumber(t, v).ok, t);
-  for (const t of ['1.987', '1.975', '6.70', '6.03']) assert.ok(!matchNumber(t, v).ok, t);
+  assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475e-25', '6.626e-34']);
+  for (const t of ['1.986475', '1.9864748', '1.99', '6.626', '6.022', '6.63', '1.986475e-25', '1.986e-25', '6.626e-34']) assert.ok(matchNumber(t, v).ok, t);
+  for (const t of ['1.987', '1.975', '6.70', '6.03', '1.986475e-22', '6.626e-32']) assert.ok(!matchNumber(t, v).ok, t);
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
@@ -311,8 +317,8 @@ test('fixes: a number with made-up digits or a wrong last digit is written as th
   assert.ok(fixes.some((f) => /74\.1616 written as the computed 74\.16/.test(f)), fixes.join('\n'));
   assert.deepEqual(report.errors.map((e) => e.message), ['74.61 is not a computed value']);
 });
-test('numbers: a spoken power of ten is notation; an integer\'s trailing zeros are its rounding', () => {
-  assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626']);
+test('numbers: a spoken power of ten is part of the value; an integer\'s trailing zeros are its rounding', () => {
+  assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626e-34']);
   const v = [{ name: 'ie', value: 737.7 }];
   assert.ok(matchNumber('740', v).ok); // 737.7 at two significant digits
   assert.ok(!matchNumber('730', v).ok && !matchNumber('738.1', v).ok);

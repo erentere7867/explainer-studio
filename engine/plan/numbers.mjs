@@ -24,10 +24,13 @@ export function numbersIn(text, { spoken = false } = {}) {
   if (spoken) {
     s = s.replace(/(\d+(?:\.\d+)?)\s+times\s+(?:10|ten)\s+to\s+the\s+(?:power\s+of\s+)?(?:(minus|negative|plus)\s+)?(\d+)(?:st|nd|rd|th)?(?:\s+power)?/gi,
       (_, m, sign, e) => `${m}e${!sign || sign === 'plus' ? '' : '-'}${e}`);
-    // "negative x" is unary; "minus x" is unary unless it follows a digit ("five minus two" is subtraction).
-    s = s.replace(/negative\s+(\d)/gi, '-$1');
-    s = s.replace(/(^|[^\d\w])\s*minus\s+(\d)/gi, '$1-$2');
     s = s.replace(/\b(?:10|ten) to the (?:power of )?(?:(?:minus|negative|plus) )?\d+(?:st|nd|rd|th)?(?: power)?/gi, ' ');
+    // "negative x" is unary; "minus x" is unary unless it follows a number ("five minus two" is subtraction).
+    s = s.replace(/negative\s+(\d)/gi, '-$1');
+    s = s.replace(/\bminus\s+(\d)/gi, (m, d, offset) => {
+      const before = s.slice(0, offset).trimEnd().toLowerCase();
+      return /(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/.test(before) ? m : `-${d}`;
+    });
     s = s.replace(/(\d+) (?:million) (\d+) thousand (\d+)/gi, (_, a, b, c) => String(a * 1e6 + b * 1e3 + +c));
     s = s.replace(/(\d+) thousand (\d+)/gi, (_, a, b) => String(a * 1000 + +b));
     s = s.replace(/(\d+(?:\.\d+)?) thousand/gi, (_, a) => String(a * 1000));
@@ -35,16 +38,16 @@ export function numbersIn(text, { spoken = false } = {}) {
   }
   s = s.replace(/(?:10|e)\s*\^\s*\{?\s*[-+]?\d+\s*\}?/g, ' '); // powers of ten with no mantissa: notation
   s = s.replace(/[\^_]\{?[-+]?\d+\}?/g, ' '); // other superscripts and subscripts (units like m^3, K^{-1})
-  s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
+  s = s.replace(/(\d)(?:\\[,;:! ]|\{,\}|[  ])\s*(?=\d{3}(?!\d))/g, '$1'); // thousands separators
   s = s.replace(/(\d{1,3}) (\d{3})(?![\d.])/g, '$1$2');
   s = s.replace(/([A-Za-z)\]\]])\d+/g, '$1 '); // digits glued to letters: formulas (CO2, C4H10), ids, 1st
-  // A sign counts when it is glued to the digits and what precedes it is not a digit, dot or operand end — so
-  // "x = -2" yields -2 but "5 - 2" and "5-2" keep 2 positive (binary subtraction is not a sign).
+  // A sign counts when it is glued to the digits after whitespace, an operator or an opening bracket — so
+  // "x = -2" and "is -2" yield -2 but "x-2" and "5-2" keep 2 positive (binary subtraction is not a sign).
   return [...s.matchAll(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/g)].map((m) => {
     const t = m[0];
     if (!t.startsWith('-')) return t;
-    const before = s.slice(0, m.index).replace(/\s+$/, '');
-    return before === '' || /[=(:,;+\-×*/^[{]$/.test(before) ? t : t.slice(1);
+    const before = s.slice(0, m.index);
+    return before === '' || /\s$/.test(before) || /[=(:,;+\-×*/^[{]$/.test(before) ? t : t.slice(1);
   });
 }
 
