@@ -58,7 +58,9 @@ export async function generate({ q, constants, llm, solverLlm = llm, fallbackLlm
     let r = await complete(model, { stage, system, messages, json: true, log, ...opts }).catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
     if (capped(r.finish)) {
       log(`${q.id}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${opts.maxTokens * 2}`);
-      r = await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 });
+      const first = r;
+      r = mergeUsage(await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 }), first);
+      if (capped(r.finish)) throw new Error(`${q.id}: ${stage} capped twice, not using a cut answer`);
     }
     writeFileSync(join(ai, `${stage}-${n}.txt`), r.text);
     calls.push({ stage, n, model, ...r.usage, ms: r.ms, finish: r.finish });

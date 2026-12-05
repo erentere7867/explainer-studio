@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { effectiveStyle } from '../plan/schema.mjs';
 import { dollars } from './prices.mjs';
-import { complete, filesFor, parseJsonAnswer } from './provider.mjs';
+import { capHit, complete, filesFor, mergeUsage, parseJsonAnswer } from './provider.mjs';
 import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, TWIN_SYSTEM, solverPrompt, twinPrompt, wrapSolver } from './prompts.mjs';
 import { runPythonAsync } from './python.mjs';
 
@@ -422,7 +422,9 @@ async function ask(ctx, track, model, system, messages, extra = {}) {
   let r = await complete(model, req).catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
   if (capped(r.finish)) {
     ctx.log(`${ctx.q.id}: solver call ${n} (${track}) hit its ${CAP}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${CAP * 2}`);
-    r = await complete(model, { ...req, maxTokens: CAP * 2 });
+    const first = r;
+    r = mergeUsage(await complete(model, { ...req, maxTokens: CAP * 2 }), first);
+    if (capHit(r.finish)) throw new Error(`${ctx.q.id}: solver capped twice, not using a cut answer`);
   }
   writeFileSync(join(ctx.ai, `${track}-${n}.txt`), r.toolCalls?.length ? JSON.stringify({ tool_calls: r.toolCalls }, null, 1) : r.text);
   const c = { stage: 'solver', track, n, model, ...r.usage, ms: r.ms, finish: r.finish, ...(extra.tools && { toolCalls: r.toolCalls?.length || 0 }) };

@@ -39,6 +39,16 @@ export function parseModel(spec) {
 
 /** An answer with no text. `finish` says why: "length" (or MAX_TOKENS) means the thinking used all the room, and the
  * caller may ask again with more (pipeline.mjs does). */
+export const capHit = (finish) => Boolean(finish && /length|max_tokens/i.test(finish));
+/** Adds a discarded capped retry's metered usage to the answer finally used. */
+export function mergeUsage(r, first) {
+  for (const k of ['input', 'output', 'thinking', 'cached', 'cost']) {
+    if (r.usage?.[k] != null || first.usage?.[k] != null) r.usage[k] = (r.usage[k] || 0) + (first.usage[k] || 0);
+  }
+  r.ms = (r.ms || 0) + (first.ms || 0);
+  return r;
+}
+
 function noText(m, finish, detail = `finish ${finish}`) {
   const e = new Error(`no text from ${m.model} (${detail})`);
   e.finish = finish;

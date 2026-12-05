@@ -17,7 +17,7 @@ import { formatReport, lessonContext } from '../plan/validate.mjs';
 import { normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { MAX_TOKENS } from './pipeline.mjs';
 import { BOARD_SYSTEM, FORMAT, PRINCIPLES, boardRepairPrompt, factTable } from './prompts.mjs';
-import { complete, parseJsonAnswer } from './provider.mjs';
+import { capHit, complete, parseJsonAnswer } from './provider.mjs';
 
 const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
 explains. The student asked for something the lesson does not give them yet; you write it in the lesson's own format,
@@ -68,6 +68,7 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
   const ask = async (name, stage, system, messages, opts) => {
     writeFileSync(join(ai, `${name}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
     const r = await complete(llm, { stage, system, messages, json: true, log, wait: 10 * 60e3, ...opts });
+    if (capHit(r.finish)) throw new Error(`${stage}: capped, not using a cut answer`);
     writeFileSync(join(ai, `${name}.txt`), r.text);
     calls.push({ stage, ...r.usage, ms: r.ms });
     log(`change ${n}: ${stage}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
