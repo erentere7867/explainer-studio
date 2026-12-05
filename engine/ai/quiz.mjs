@@ -126,8 +126,10 @@ export async function verifyQuestions(raw) {
     const v = verifyAnswer({ options }, out.answer);
     if (v.problem) return dropped.push({ q, why: v.problem });
     if (options.length && v.value == null && !out.answer.option) return dropped.push({ q, why: 'no option chosen' });
-    const kept1 = { id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit: String(q.unit || out.answer.unit || '').slice(0, 20),
-      explain: String(q.explain || '').slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || out.answer.unit || q.unit || '' } };
+    if (q.unit && out.answer.unit && !sameUnit(q.unit, out.answer.unit)) return dropped.push({ q, why: `unit is ${q.unit}, the program computes ${out.answer.unit}` });
+    const unit = String(out.answer.unit || q.unit || '').slice(0, 20);
+    const kept1 = { id: randomBytes(4).toString('hex'), text: String(q.text).slice(0, 1200), options, unit,
+      explain: String(q.explain || '').slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || unit } };
     proposed += Array.isArray(made) ? made.length : 0;
     kept.push({ ...kept1, mistakes: vetMistakes(made, kept1, { refused }) });
   });
@@ -160,17 +162,45 @@ export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'm
   return { questions: kept, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
 }
 
-// Units as students type them: spacing, "litre" and the degree sign do not matter; an SI prefix more or less on the
-// question's unit converts ("2.5 mmol" for an answer in mol), any other unit does not.
+// Units as students type them: spacing, "litre" and the degree sign do not matter; SI prefixes convert factor by
+// factor, powers included ("1000 cm^3" is 0.001 m^3). Single letters keep their case (M molar, m metre).
 const PREFIX = { G: 1e9, M: 1e6, k: 1e3, d: 1e-1, c: 1e-2, m: 1e-3, µ: 1e-6, μ: 1e-6, u: 1e-6, n: 1e-9, p: 1e-12 };
-const unitKey = (u) => String(u || '').replace(/\s+/g, '').replace(/litres?|liters?/i, 'L').replace(/^\^?°/, '').replace(/[·*]/g, '');
+function unitFactors(u) {
+  const s = String(u || '').normalize('NFKC').replace(/[−–]/g, '-').replace(/litres?|liters?/gi, 'L').replace(/^\^?°/, '')
+    .replace(/[·*×]/g, ' ').replace(/\s*\/\s*/g, ' /').trim();
+  const f = {};
+  for (const tok of s.split(/\s+/).filter(Boolean)) {
+    const m = /^(\/?)([A-Za-zµμ]+)(?:\^?(-?\d+))?$/.exec(tok);
+    if (!m) return null;
+    const name = m[2];
+    f[name] = (f[name] || 0) + (m[1] ? -1 : 1) * Number(m[3] ?? 1);
+  }
+  return Object.fromEntries(Object.entries(f).filter(([, p]) => p));
+}
+const unitKey = (u) => {
+  const f = unitFactors(u);
+  return f && Object.keys(f).sort().map((k) => `${k}^${f[k]}`).join(' ');
+};
+const sameUnit = (a, b) => unitKey(a) === unitKey(b);
 /** A reply's value in the question's unit, or null when it is written in another unit. */
 function inUnit(r, unit) {
-  const a = unitKey(r.unit), b = unitKey(unit);
-  if (!a || !b || a.toLowerCase() === b.toLowerCase()) return r.value;
-  if (a.length === b.length + 1 && PREFIX[a[0]] && a.slice(1).toLowerCase() === b.toLowerCase()) return r.value * PREFIX[a[0]];
-  if (b.length === a.length + 1 && PREFIX[b[0]] && b.slice(1).toLowerCase() === a.toLowerCase()) return r.value / PREFIX[b[0]];
-  return null;
+  const a = unitFactors(r.unit), b = unitFactors(unit);
+  if (!a || !b) return null;
+  if (!Object.keys(a).length || !Object.keys(b).length) return r.value; // a unitless reply is read in the question's unit
+  if (unitKey(r.unit) === unitKey(unit)) return r.value;
+  if (Object.keys(a).length !== Object.keys(b).length) return null;
+  let factor = 1;
+  const left = new Map(Object.entries(b));
+  for (const [an, ap] of Object.entries(a)) {
+    if (left.get(an) === ap) { left.delete(an); continue; }
+    const found = [...left].find(([bn, bp]) => bp === ap && ((an.length === bn.length + 1 && an.slice(1) === bn) || (bn.length === an.length + 1 && bn.slice(1) === an)));
+    if (!found) return null;
+    const [bn] = found, prefixed = an.length > bn.length ? an : bn, base = an.length > bn.length ? bn : an, p = PREFIX[prefixed[0]];
+    if (!p || prefixed.slice(1) !== base) return null;
+    factor *= (an.length > bn.length ? p : 1 / p) ** ap;
+    left.delete(bn);
+  }
+  return left.size ? null : r.value * factor;
 }
 
 /** Reads the student's reply: an option letter, or a number with an optional unit ("19.7 L", "1.97e1", "19,7"). */

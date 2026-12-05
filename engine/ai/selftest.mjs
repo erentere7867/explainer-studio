@@ -484,9 +484,11 @@ await test('quiz: answers come from code; a question whose program fails or disa
     { text: 'Wrong option picked', options: ['30 kJ', '45 kJ'], python: prog('q', 'A') },
     { text: 'Broken', options: [], python: 'answer(1/0)' },
     { text: 'No option near', options: ['1 kJ', '2 kJ'], python: prog('q') },
+    { text: 'Unit clash', options: [], python: prog('q'), unit: 'J' },
   ]);
   assert.equal(kept.length, 2);
-  assert.equal(dropped.length, 3);
+  assert.equal(dropped.length, 4);
+  assert.match(dropped.at(-1).why, /unit is J, the program computes kJ/);
   assert.equal(kept[0].answer.option, 'B');
   assert.equal(kept[1].answer.value, 45);
   assert.deepEqual(parseReply('1.97e1 L'), { value: 19.7, unit: 'L' });
@@ -495,6 +497,8 @@ await test('quiz: answers come from code; a question whose program fails or disa
   assert.equal(checkReply(kept[0], '45').correct, true); // the number of the right option
   assert.equal(checkReply(kept[1], '45.4 kJ').correct, true); // within 2%
   assert.equal(checkReply(kept[1], '45 J').why, 'unit');
+  assert.equal(checkReply({ options: [], unit: 'm^3', answer: { value: 0.001 } }, '1000 cm^3').correct, true); // prefixes obey powers
+  assert.equal(checkReply({ options: [], unit: 'M', answer: { value: 1 } }, '1 m').correct, false); // m is not M
   assert.equal(checkReply(kept[1], '4.5').why, 'power of ten');
   assert.equal(checkReply(kept[1], '50').correct, false);
 });
