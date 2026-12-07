@@ -122,6 +122,9 @@
      },
      "means": {
       "type": "string"
+     },
+     "trap": {
+      "type": "boolean"
      }
     },
     "required": [

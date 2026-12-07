@@ -74,9 +74,12 @@ await test('live pipeline: solve, verify, stream, repair single board (offline r
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
   const { compilePlan } = await import('../plan/compile.mjs');
   const rebuilt = structuredClone(r.plan);
+  rebuilt.facts.trap_example = { value: 7, trap: true };
   rebuilt.boards[4].beats[4].show.push({ type: 'math', tex: '987654.321' });
   assert.throws(() => compilePlan(rebuilt), /987654\.321 is not a computed value/);
   assert.ok(compilePlan(rebuilt, { live: true }).report.warnings.some((w) => w.code === 'UNTRACED_NUMBER'));
+  rebuilt.boards[4].beats[4].show.push({ type: 'list', items: 'not an array' });
+  assert.throws(() => compilePlan(rebuilt, { live: true }), /must be array/);
   assert.deepEqual(r.summary.lesson.errors, []);
   assert.ok(r.report.stats.numbersChecked > 100);
   assert.equal(Object.keys(r.plan.facts).length, 12);
@@ -351,6 +354,21 @@ await test('live: a cue for an existing wrong option is repaired before publishi
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /answer cue picks A, but the verified answer is E/);
   assert.equal(cue(r.plan.boards[bi]).target, cue(good.boards[bi]).target);
+});
+
+await test('live: a non-array show on an answer beat goes to repair', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-answer-show-'));
+  const plan = structuredClone(good);
+  const bi = plan.boards.findIndex((b) => b.role === 'answer');
+  const beat = plan.boards[bi].beats.find((b) => b.show?.length);
+  beat.show = beat.show[0];
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
+  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[bi]));
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Test', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8'), /show: must be array/);
+  assert.deepEqual(r.plan.boards[bi].beats.find((b) => b.show?.length).show, good.boards[bi].beats.find((b) => b.show?.length).show);
 });
 
 await test('live: attached questions use the verified transcription on the opening board', async () => {

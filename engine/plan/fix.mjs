@@ -212,6 +212,11 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
 }
 
 function answerCue(board, letter, options) {
+  if (!Array.isArray(board.beats) || !board.beats.length || board.beats.some((beat) =>
+    !beat || typeof beat.say !== 'string' ||
+    (beat.show !== undefined && !Array.isArray(beat.show)) ||
+    (beat.cues !== undefined && !Array.isArray(beat.cues)) ||
+    beat.cues?.some((cue) => cue?.do === 'answer' && typeof cue.target !== 'string'))) return null;
   const cues = board.beats.flatMap((k) => (k.cues || []).filter((c) => c?.do === 'answer'));
   const named = (L) => board.beats.findIndex((k) => typeof k.say === 'string' && new RegExp(`\\b(?:option|answer is|answer|choice)\\s+${L}\\b`, 'i').test(shownText(k.say)));
   const blocks = board.beats.flatMap((k, ki) => (k.show || []).filter((b) => b?.type === 'options' && b.id).map((b) => [ki, b]));
