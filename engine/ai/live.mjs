@@ -224,7 +224,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
           const text = buf.slice(candidate.offset);
           candidate = null;
           let board;
-          try { board = JSON.parse(text); } catch {}
+          try { board = read(text); } catch {}
           if (typeof board?.role === 'string' && typeof board.title === 'string' && Array.isArray(board.beats)) {
             depth = 0;
             buf = '';

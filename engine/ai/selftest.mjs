@@ -1414,6 +1414,22 @@ await test('live: one-line headers do not break multiline board framing', async 
   assert.deepEqual(stream.boards, [idea, JSON.parse(nestedIdea)]);
 });
 
+await test('live: recovery repairs a missing list bracket in a later board', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = '{"role":"step","title":"Count pairs","beats":[{"say":"Count.","show":[{"type":"text","text":"Pair"},"cues":[]}]}';
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const payload = [header, broken, step, JSON.stringify(answer)].join('\n');
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards, [
+    { role: 'step', title: 'Count pairs', beats: [{ say: 'Count.', show: [{ type: 'text', text: 'Pair' }], cues: [] }] },
+    answer,
+  ]);
+});
+
 await test('live: factory-alarm boards nested inside beats are not promoted', async () => {
   const { lessonStream } = await import('./live.mjs');
   const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
