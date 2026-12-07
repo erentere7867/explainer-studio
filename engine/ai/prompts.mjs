@@ -17,6 +17,7 @@ const EXAMPLES = {
 };
 
 /** Rules every board is checked against: voice narration and number provenance. */
+const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
 export const SAY_RULE = '"say" is read verbatim: no math, markup or stage directions. Spell symbols or use [[ΔV|delta V]]. Do not read question options.';
 export const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":[{"name":"x","expr":"..."}] after "beats" (optional unit, means). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: {"name":"depth","expr":"1.2","unit":"m"}.';
 
@@ -38,6 +39,7 @@ export const FORMAT = `FORMAT: Board keys: role, title, layout (wide|split|half|
 Beat keys only: "say", "show", "cues", "pause". Require "say"; show/cues are arrays.
 - ${SAY_RULE}
 - ${NUMBER_RULE}
+- ${CURRENCY_RULE}
 - "side" on show entries only; "at" is an exact phrase from this beat's "say". IDs unique per board ([A-Za-z][A-Za-z0-9_]*). Pauses: 4–6 s (6–7 s recap), answer next beat.`;
 
 /** Shared cached prefix across all planner styles and mid-lesson changes. */
@@ -221,6 +223,7 @@ Reply with the board alone, as one JSON object on one line:
 - Beat keys only: "say", "show", "cues", "pause". "side" on show entries only. Blocks/cues fire at beat start or "at": exact phrase from this beat's "say".
 - Ids: [A-Za-z][A-Za-z0-9_]*, unique within the board. One colour per quantity: {blue|...} in text, \\blue{...} in TeX, "color":"blue" in drawings.
 - ${NUMBER_RULE}
+- ${CURRENCY_RULE}
 - Keep math blocks short; ≤ ~6 blocks per board. FIX: change only what errors name. WRITE: match neighbouring boards without repeating them.
 
 ${catalogue({ components: [], compact: true })}`;
