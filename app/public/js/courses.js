@@ -72,12 +72,14 @@ export function courseView(root, id) {
     const s = courseStats(id, overview), d = daysTo(c.exam);
     fill(title, h('b', {}, c.name));
     if (document.activeElement !== date) date.value = c.exam || '';
+    const editing = document.activeElement === date;
     fill(head,
       h('h1', {}, c.name),
       h('p', { class: 'muted' }, id === 'none' ? 'Uploads that fit none of your courses. Open one to move it.'
         : [plural(s.jobs.length, 'upload'), plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
       id === 'none' ? null : h('label', { class: 'exam-row' }, h('span', {}, 'Exam'), date,
         d == null ? null : h('b', { class: 'mono' }, d < 0 ? 'passed' : countdown(d))));
+    if (editing) date.focus(); // redrawing the header takes the date field out and puts it back
     if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, lessons, ideas, uploads);
     const recent = recentLessons().filter((r) => inCourse(id)(r.job) && r.lesson.status !== 'failed');
     const key = `${recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|')}#${s.jobs.map((j) => `${j.id}:${j.rev || 0}`).join('|')}#${s.ideas.length}`;
