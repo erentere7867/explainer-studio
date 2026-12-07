@@ -5,6 +5,8 @@ const SUP = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5
 const normUnit = (u) => String(u ?? '').trim()
   .replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r) => `^${[...r].map((c) => SUP[c]).join('')}`)
   .normalize('NFKC').replace(/[−–]/g, '-').replace(/\blitres?\b|\bliters?\b/gi, 'L')
+  .replace(/\b(square|cubic)\s+(?:(kilo|centi|milli))?met(?:er|re)s?\b/gi,
+    (_, power, prefix) => `${prefix?.[0].toLowerCase() ?? ''}m^${power.toLowerCase() === 'square' ? 2 : 3}`)
   .replace(/\bkilomet(?:er|re)s?\b/gi, 'km').replace(/\bmet(?:er|re)s?\b/gi, 'm')
   .replace(/\bjoules?\b/gi, 'J').replace(/\bseconds?\b/gi, 's').replace(/\bminutes?\b/gi, 'min').replace(/\bhours?\b/gi, 'h')
   .replace(/\bdeg\s*([CF])\b/gi, '°$1').replace(/\^\s*°/g, '°').replace(/[·×⋅]/g, '*').trim();

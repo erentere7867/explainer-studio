@@ -92,6 +92,15 @@ await test('answer check: spelled-out option units match solver abbreviations', 
     [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
   ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
 });
+await test('answer check: spelled-out metric area and volume retain the exponent and prefix', () => {
+  const q = { options: ['26.16 cubic meters', '27.84 cubic meters', '29.52 cubic meters', '34.80 cubic meters'] };
+  const answer = { value: 26.16, option: 'A', unit: 'm^3' };
+  assert.deepEqual(verifyAnswer(q, answer), answer);
+  assert.match(verifyAnswer(q, { ...answer, value: 27.84 }).problem, /closest option.*is B/);
+  assert.match(verifyAnswer(q, { ...answer, unit: 'm^2' }).problem, /no numeric option is compatible/);
+  const area = { value: 0.0002, unit: 'm²', option: 'B' };
+  assert.deepEqual(verifyAnswer({ options: ['1 square centimetre', '2 square centimetres'] }, area), area);
+});
 await test('answer check: per scopes a compound denominator', () => {
   const q = { options: ['5 J/(g K)', '5 J K/g', '6 J/(g K)'] };
   const answer = { value: 5, unit: 'joules per g K', option: 'A' };
