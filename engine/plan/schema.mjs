@@ -239,14 +239,14 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
   const lines = [];
   if (blocks) {
     if (compact) {
-      lines.push('BLOCKS(id?,side?:"right",at?): text/heading/note(text), math(tex), list(items), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items[2..3])');
+      lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
     } else {
       lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
       for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
       lines.push('');
     }
   }
-  if (components.length) lines.push(compact ? 'COMPONENTS(id;str default;n=num,i=int,b=bool;L={label?,color?};LN={label?,note?,color?};cue="<id>.<part>"):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
+  if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings, e.g. "stack":"12 layers"; n=num,i=int,b=bool; L={label?,color?}; LN={label?,note?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
   for (const t of components) {
     const c = COMPONENTS[t];
     if (compact) {
@@ -258,7 +258,7 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
   }
   if (blocks) {
     if (compact) {
-      lines.push('CUES(at? in say): highlight(target,hold?), reveal(<comp>.<part>), answer|pick|strike(<opts>.<A-H>), dim(target)');
+      lines.push('CUES (do+target; same board): highlight|dim: <id> or <id>.<part>; reveal: <component>.<part>; answer|pick|strike: <options>.<letter>. Optional at (in say), hold (positive seconds or "forever"). {"do":"reveal","target":"cir.r6"}; verified B: {"do":"answer","target":"opts.B"}.');
       lines.push('Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
     } else {
       lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');

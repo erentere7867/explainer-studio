@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { liveLesson } from './live.mjs';
+import { callStage, liveLesson } from './live.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
-import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
-import { spokenText } from '../plan/validate.mjs';
+import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
@@ -37,6 +37,7 @@ const solverAnswer = JSON.stringify({ asked: 'the volume the gas pushes out at 1
 const good = JSON.parse(read('../../lessons/kim101e-plan/q01.json'));
 const flawed = structuredClone(good);
 flawed.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number
+flawed.boards[4].beats[4].show.push({ type: 'text', id: 'temp', text: 'The temperature rose.' });
 flawed.boards[4].beats[1].say = 'Here C is 4.12 kJ K⁻¹.'; // symbols the voice would read
 flawed.boards[1].beats[1].cues[3].at = 'air presses down hard'; // a cue phrase that is never spoken
 
@@ -46,12 +47,83 @@ await test('options are read as numbers', () => {
   assert.equal(optionValue('3,1e3 L'), 3100);
   assert.equal(optionValue('Silver'), null);
 });
+await test('fraction options are compared by their value, not their numerator', () => {
+  assert.equal(optionValue('198/17 minutes'), 198 / 17);
+  assert.equal(optionValue('−2 / 9'), -2 / 9);
+  assert.equal(optionValue('1/0'), null);
+  const q = { options: ['3/10', '7/29', '10/29', '12/29'] };
+  assert.deepEqual(verifyAnswer(q, { value: 12 / 29, option: 'D' }), { value: 12 / 29, option: 'D', unit: undefined });
+  assert.match(verifyAnswer(q, { value: 12 / 29, option: 'B' }).problem, /closest option.*is D/);
+});
 await test('answer check: closest option, disagreement and distance', () => {
   assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E', unit: 'L' }), { option: 'E', value: 19.738, unit: 'L' });
   assert.deepEqual(verifyAnswer({ options: [] }, { value: 2.5, unit: 'M' }), { option: null, value: 2.5, unit: 'M' }); // open question
   assert.match(verifyAnswer(q, { value: 19.738, option: 'D' }).problem, /closest option to 19.738 is E/);
   assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
   assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');
+});
+await test('fraction options must not parse the beginning of an expression as its value', () => {
+  assert.equal(optionValue('1/2 + ln 2'), null);
+  assert.equal(optionValue('1/2e3'), null);
+  assert.equal(optionValue('1/2 kg/m²'), 0.5);
+  assert.deepEqual(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
+await test('answer check: a selected option tied for closest is not rejected', () => {
+  assert.deepEqual(verifyAnswer({ options: ['1/2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
+await test('answer check: an equal numeral in another unit is not tied', () => {
+  const q = { options: ['1/2 m', '0.5 cm', '50 cm'] };
+  assert.match(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'C' }).option, 'C');
+});
+await test('answer check: grouped units and unparsed distractors do not bypass numeric checks', () => {
+  assert.equal(optionValue('1/2 (m/s)'), 0.5);
+  assert.match(verifyAnswer({ options: ['1/2 (m/s)', '0.75 m/s', 'none of these'] },
+    { value: 0.5, unit: 'm/s', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }).option, 'B');
+});
+await test('answer check: spelled-out option units match solver abbreviations', () => {
+  for (const [options, value, unit, option] of [
+    [['96 kilometers per hour', '100 kilometers per hour', '104 kilometers per hour'], 100, 'km/h', 'B'],
+    [['7.15 meters', '14.65 meters', '18.40 meters'], 14.65, 'm', 'B'],
+    [['1800 joules', '2700 joules', '3600 joules'], 3600, 'J', 'C'],
+    [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
+  ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
+});
+await test('answer check: per scopes a compound denominator', () => {
+  const q = { options: ['5 J/(g K)', '5 J K/g', '6 J/(g K)'] };
+  const answer = { value: 5, unit: 'joules per g K', option: 'A' };
+  assert.deepEqual(verifyAnswer(q, answer), answer);
+  assert.match(verifyAnswer(q, { ...answer, option: 'B' }).problem, /closest option.*is A/);
+});
+await test('units: a dotted denominator matches a spelled-out denominator', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('J/g·K', 'joules per g K'));
+  assert.ok(sameUnit('J/(g·K)', 'J/g·K'));
+  assert.ok(!sameUnit('J K/g', 'J/g·K'));
+});
+await test('units: repeated and leading per form denominators', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('joules per g per K', 'J/(g K)'));
+  assert.ok(sameUnit('per second', 's^-1'));
+});
+await test('units: a slash after a grouped denominator divides again', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('m per (s) / s', 'm/s^2'));
+  assert.ok(!sameUnit('m per (s) / s', 'm'));
+});
+await test('quiz grading: an explicit cancelled unit is not an omitted unit', async () => {
+  const { checkReply } = await import('./quiz.mjs');
+  const q = { options: [], unit: 'm', answer: { value: 5 } };
+  assert.deepEqual(checkReply(q, '5 meters per meter'), { correct: false, why: 'unit' });
+  assert.deepEqual(checkReply(q, '5'), { correct: true });
+  assert.deepEqual(checkReply({ ...q, unit: 'm/m' }, '5 meters per meter'), { correct: true });
+});
+await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
+  const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
+  assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');
 });
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
@@ -60,16 +132,104 @@ await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 const fakeLesson = { short: 'Test', voice: { model: 'fake' }, pace: false };
-await test('live pipeline: solve, verify, stream, repair single board (offline replay)', async () => {
+await test('live: open answer boxes must match the verified value', () => {
+  const plan = structuredClone(good);
+  const box = { type: 'box', kind: 'answer', title: 'Result', text: 'Volume = 74.61 L' };
+  plan.boards = [{ role: 'answer', title: 'Answer', beats: [{ say: 'Here is the volume.', show: [box] }] }];
+  const check = () => settleBoard(plan, 0, lessonContext(plan), { option: null, value: 19.738, unit: 'L' }).report.errors;
+  assert.ok(check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'wrong box value must be a blocking answer error');
+  box.text = 'Volume = 19.74 L';
+  assert.ok(!check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'rounding to the displayed precision is allowed');
+  box.text = '74.61';
+  assert.ok(check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'a plain number can be checked without a unit');
+});
+
+await test('live: open-answer boxes warn when the value cannot be compared confidently', () => {
+  for (const [text, value, unit] of [
+    ['x_1 ≈ 2', 2, ''],
+    [String.raw`Angle = 20^\circ`, 20, '°'],
+    [String.raw`Energy = 5 N\cdot m`, 5, 'N m'],
+    ['Force = 5 kg m/s²', 5, 'N'],
+    ['Volume = 19.74 mL', 19.738, 'L'],
+    ['Volume = 19,738 mL', 19.738, 'L'],
+    [String.raw`$\Delta V = 1.974 \times 10^4\ \text{mL}$`, 19.738, 'L'],
+    [String.raw`{purple|$\Delta V = 0.01974$ m³ $= 19.74$ L} ✓ ≈ 20 L`, 19.738, 'L'],
+    ['Volume = 74.61 L (compare with 19.74 L)', 19.738, 'L'],
+    ['Volume = 74.61 L ≈ 19.74 L', 19.738, 'L'],
+    ['Volume ≈ 19.74 L', 19.738, 'L'],
+  ]) {
+    const plan = { ...good, boards: [{ role: 'answer', title: 'Answer', beats: [{
+      say: 'Here is the result.', show: [{ type: 'box', kind: 'answer', title: 'Result', text }],
+    }] }] };
+    const { errors, warnings } = settleBoard(plan, 0, lessonContext(plan), { value, unit }).report;
+    assert.ok(!errors.some((e) => e.code === 'ANSWER_VALUE_WRONG'), text);
+    assert.ok(warnings.some((e) => e.code === 'ANSWER_VALUE_UNVERIFIED'), text);
+  }
+});
+
+await test('live: an empty capped repair makes one DeepSeek request', async () => {
+  const { EnvHttpProxyAgent, MockAgent } = await import('undici');
+  const mock = new MockAgent();
+  mock.disableNetConnect();
+  const dispatch = EnvHttpProxyAgent.prototype.dispatch, key = process.env.DEEPSEEK_API_KEY;
+  EnvHttpProxyAgent.prototype.dispatch = mock.dispatch.bind(mock);
+  process.env.DEEPSEEK_API_KEY = 'test';
+  let calls = 0;
+  mock.get('https://api.deepseek.com').intercept({ method: 'POST', path: '/chat/completions' }).reply(200, () => ({
+    choices: [{ finish_reason: ++calls === 1 ? 'length' : 'stop', message: { content: calls === 1 ? '' : '{}' } }],
+  })).persist();
+  try {
+    const req = { qid: 'test', ai: mkdtempSync(join(tmpdir(), 'repair-cap-')), model: 'deepseek:deepseek-flash',
+      system: '', messages: [], count: {}, opts: { maxTokens: 10 }, log: () => {} };
+    const attempt = async () => {
+      const result = await callStage({ ...req, stage: 'board-repair' }).catch((e) => e);
+      assert.equal(calls, 1);
+      assert.match(result.message, /capped/);
+    };
+    await attempt();
+    calls = 0;
+    assert.equal((await callStage({ ...req, stage: 'board-write' })).text, '{}');
+    assert.equal(calls, 2);
+  } finally {
+    EnvHttpProxyAgent.prototype.dispatch = dispatch;
+    await mock.close();
+    if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = key;
+  }
+});
+await test('live: untraced numbers and pacing are logged without repairs or replacements', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-warnings-'));
+  const plan = structuredClone(good);
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}';
+  for (const board of plan.boards) for (const beat of board.beats) delete beat.pause;
+  plan.boards[4].beats[4].pause = 2;
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.equal(r.plan.boards.length, plan.boards.length);
+  assert.equal(r.plan.boards[4].beats[4].show[0].tex, plan.boards[4].beats[4].show[0].tex);
+  assert.ok(logs.some((m) => /74\.61 is not a computed value/.test(m)));
+  assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
+  assert.ok(logs.some((m) => /pauses; the Teach/.test(m)));
+});
+await test('live pipeline: solve, verify, stream, and repair boards individually (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[1]));
+  const repaired = structuredClone(good.boards[4]);
+  repaired.beats[4].show[0].tex = flawed.boards[4].beats[4].show[0].tex;
+  writeFileSync(join(dir, 'board-repair-2.txt'), JSON.stringify(repaired));
   const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
   assert.equal(r.summary.solver.problem, null);
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair', 'board-repair']);
   const repair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  const structuralRepair = readFileSync(join(dir, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8');
   assert.match(repair, /FIX board 2 [\s\S]*air presses down hard/);
+  assert.match(structuralRepair, /FIX board 5 [\s\S]*id "temp" is used twice/);
+  assert.doesNotMatch(structuralRepair, /74\.61 is not a computed value/);
   assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
   const { compilePlan } = await import('../plan/compile.mjs');
@@ -211,14 +371,17 @@ await test('player: streams use the same gesture-authorized audio element across
   assert.equal(window.player.state().playing, true);
 });
 
-await test('live: the question board plays first, boards stream in, a bad board is repaired on its own', async () => {
+for (const [badBlock, error] of [
+  [{ type: 'list', items: 'not an array' }, /FIX board 5 [\s\S]*items: must be array/],
+  [{ type: 'unknown_block' }, /FIX board 5 [\s\S]*\.type: must be one of:/],
+]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is repaired on its own`, async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
   const { lineSplitter } = await import('./provider.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   const { boards, ...header } = good;
   const bad = structuredClone(boards[4]);
-  bad.beats[4].show.push({ type: 'list', items: 'not an array' });
+  bad.beats[4].show.push(badBlock);
   const lines = [header, ...boards.slice(1, 4), bad, ...boards.slice(5)].map((x) => JSON.stringify(x));
   writeFileSync(join(dir, 'planner-1.txt'), lines.join('\n'));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
@@ -244,8 +407,8 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
   assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
   const repair = readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  assert.match(repair, /FIX board 5 [\s\S]*items: must be array/);
-  assert.match(repair, /"items":"not an array"/);
+  assert.match(repair, error);
+  if (badBlock.type === 'list') assert.match(repair, /"items":"not an array"/);
   assert.ok(repair.length < 3 * 3500, `${repair.length} characters`); // one board and the lesson's brief, not the planner's conversation
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
@@ -273,7 +436,7 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
   assert.deepEqual(sp.end(), []);
 });
-await test('live: a streamed board brings a derived value; later boards may show it, a dropped board\'s never count', async () => {
+await test('live: a dropped board gets bounded structural repairs; later untraced values only warn', async () => {
   const { liveLesson } = await import('./live.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-derived-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
@@ -298,11 +461,13 @@ await test('live: a streamed board brings a derived value; later boards may show
   writeFileSync(join(dir2, 'planner-1.txt'), [header, ...broken.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
   writeFileSync(join(dir2, 'board-repair-1.txt'), JSON.stringify(broken[4]));
   writeFileSync(join(dir2, 'board-repair-2.txt'), JSON.stringify(broken[4]));
+  const logs = [];
   const r2 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
-    llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: () => {} });
+    llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: (m) => logs.push(m) });
   assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
   assert.equal(r2.summary.calls.filter((c) => c.stage === 'board-repair').length, 2);
   assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-7.report.txt'), 'utf8'), /3\.591 is not a computed value/);
+  assert.ok(logs.some((m) => /board 7 warning: .*3\.591 is not a computed value/.test(m)));
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan).map((d) => d.name), ['wrong_way_work']); // the dropped board's "parts" is gone
 });
@@ -1403,6 +1568,80 @@ await test('libra-tts voice/style mapping and printed Question N propagation int
   });
   stream.push(JSON.stringify({ version: 1, label: 'Question 1', topic: 'Integrals', key_sentence: 'Sub u.', answer: { option: 'D', text: '32' } }));
   assert.equal(stream.plan.label, 'Question 9');
+});
+
+await test('live: malformed token-draw JSONL record does not consume subsequent boards', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const brokenIdea = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  const payload = [header, brokenIdea, JSON.stringify(step), JSON.stringify(answer)].join('\r\n');
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards, [step, answer]);
+});
+
+await test('live: recovery finds the next complete board after indented or wrapped JSON Lines damage', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  for (const [bad, next] of [
+    [broken, '  \t' + JSON.stringify(step)],
+    [broken.slice(0, -1), JSON.stringify(step)],
+    [broken.replace('[{', '[\n  {'), JSON.stringify(step, null, 2)],
+    [broken, '{"say":"Not a board."}\n' + JSON.stringify(step)],
+  ]) {
+    const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+    const payload = [header, bad, next, JSON.stringify(answer)].join('\r\n');
+    for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+    stream.end();
+    assert.deepEqual(stream.boards, [step, answer]);
+  }
+});
+
+await test('live: one-line headers do not break multiline board framing', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const idea = { role: 'idea', title: 'Explain pairs', beats: [{ say: 'Count pairs.' }] };
+  const nested = { role: 'step', title: 'Nested board', beats: [{ say: 'Do not promote this.' }] };
+  const nestedIdea = '{"role":"idea","title":"Outer board","beats":[{"say":"Start here."},\n' + JSON.stringify(nested) + '\n]}';
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const payload = [header, JSON.stringify(idea, null, 2), nestedIdea].join('\n');
+  for (const ch of payload) stream.pushDelta(ch);
+  stream.end();
+  assert.deepEqual(stream.boards, [idea, JSON.parse(nestedIdea)]);
+});
+
+await test('live: recovery repairs a missing list bracket in a later board', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = '{"role":"step","title":"Count pairs","beats":[{"say":"Count.","show":[{"type":"text","text":"Pair"},"cues":[]}]}';
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const payload = [header, broken, step, JSON.stringify(answer)].join('\n');
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards, [
+    { role: 'step', title: 'Count pairs', beats: [{ say: 'Count.', show: [{ type: 'text', text: 'Pair' }], cues: [] }] },
+    answer,
+  ]);
+});
+
+await test('live: factory-alarm boards nested inside beats are not promoted', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const nested = { role: 'step', title: 'Calculate a rate', beats: [{ say: 'Use the conditional rate.' }] };
+  const payload = '{"topic":"Alarms","boards":[{"role":"idea","title":"The big idea","beats":[{"say":"Start here."},' +
+    JSON.stringify(nested) + ']}]}';
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards.map((b) => b.role), ['idea']);
+  assert.deepEqual(stream.boards[0].beats[1], nested);
 });
 
 await test('live: lessonStream.pushDelta streams header and boards incrementally inside one JSON object', async () => {

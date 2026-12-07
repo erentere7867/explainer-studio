@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
 import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
-import { LETTERS } from '../shared/text.mjs';
+import { LETTERS, splitMath } from '../shared/text.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -80,6 +80,7 @@ const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫π
 
 const boardSchema = planSchema.properties.boards.items;
 const checkBoardShape = ajv.compile(boardSchema);
+export const isDerivedList = ajv.compile(boardSchema.properties.derived);
 const headerSchema = { ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')) };
 const checkHeaderShape = ajv.compile(headerSchema);
@@ -125,6 +126,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       `add "${c}": "<what it stands for>" to "colors", or use a colour that is already in the key (${ctx.colors.join(', ')})`);
   };
   const checkMarkup = (path, s) => {
+    if (/\{\{[^{}]+\}\}/.test(s.replace(/\$[^$]*\$/g, ''))) {
+      err(path, 'unresolved inline calculation', 'use a known expression in the placeholder or write the computed value');
+    }
     for (const m of s.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|/g)) checkColor(path, m[1]);
     for (const m of s.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(path, m[1]);
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }
@@ -153,7 +157,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
           return;
         }
-        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id');
+        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id', { code: 'MISSING_ID' });
         if (id !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(id)) err(p, `id "${id}" must be letters, digits and _ starting with a letter`);
         if (isComponent) {
           let parts = [];
@@ -188,7 +192,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
             checkMarkup(p, t);
             for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
             // Outside $...$ a TeX command is shown as typed ("\ce{CaC2O4" on the board).
-            const raw = t.split(/\$[^$]*\$/).join(' ').match(/\\[A-Za-z]+/);
+            const raw = splitMath(t).filter((_, i) => i % 2 === 0).join(' ').match(/\\[A-Za-z]+/);
             if (raw) err(p, `"${raw[0]}" outside $...$ is shown as typed`, 'write maths and chemistry inside $...$, e.g. $\\ce{CO2}$ or $\\Delta H$');
           }
           if (type === 'math') {
@@ -222,7 +226,11 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     (beat.cues || []).forEach((cue, ci) => {
       const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
       if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at: cue.at });
-      const [head, part] = cue.target.split('.');
+      const [head, part, ...extra] = cue.target.split('.');
+      if (!head || part === '' || extra.length) {
+        err(path, `invalid cue target "${cue.target}"`, 'use an id or a single part, like "tank.target"');
+        return;
+      }
       const t = ids.get(head);
       if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`, { code: 'UNKNOWN_ID', head }); return; }
       if (t.kind === 'broken') return;
@@ -285,7 +293,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
 function optionsReadAloud(plan, bi) {
   const b = plan.boards[bi];
   const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
-  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  const loose = (x) => splitMath(String(x)).filter((_, i) => i % 2 === 0).join(' ').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
   const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
   // An option counts as read when all of its numbers (or, for a text option, its words) are spoken,
   // avoiding false positives from single shared digits already in the question stem.

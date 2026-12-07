@@ -9,7 +9,7 @@ import { normalize } from '../plan/fix.mjs';
 import { QUANTITY_COLORS, effectiveStyle } from '../plan/schema.mjs';
 import { validateBoard } from '../plan/validate.mjs';
 import { inWords, speakFormulas, speakSymbols } from '../shared/speech.mjs';
-import { LEADING_OPT_LABEL, LEADING_Q_NUM } from '../shared/text.mjs';
+import { LEADING_OPT_LABEL, LEADING_Q_NUM, mathSpans, splitMath } from '../shared/text.mjs';
 
 const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
 /** "Question 16" is said "Question sixteen": a number in the narration is a number to trace, and this one is not data. */
@@ -22,7 +22,7 @@ const spokenNumber = inWords;
  * "K^-1" -> "K⁻¹", "C2O4^2-" -> "C₂O₄²⁻"), as subtitles show them.
  */
 export function boardText(s, { tex = true } = {}) {
-  const parts = tex ? s.split(/(\$[^$]+\$)/) : [s];
+  const parts = tex ? splitMath(s) : [s];
   return parts.map((part, i) => {
     if (i % 2) return part; // TeX the reader kept
     const plain = part.replace(/\$/g, '＄').replace(/\{/g, '(').replace(/\}/g, ')').replace(/([*=_~^])(?=\1)/g, '$1\u200b')
@@ -192,7 +192,7 @@ export function cleanQuestionText(text) {
 /** Spans of `$...$` / `$$...$$` maths blocks so quantity highlights never slice inside TeX. */
 function texSpans(s) {
   const out = [];
-  for (const m of s.matchAll(/\$\$[^$]+\$\$|\$[^$\n]+\$/g)) out.push([m.index, m.index + m[0].length]);
+  for (const { start, end } of mathSpans(s)) out.push([start, end]);
   return out;
 }
 

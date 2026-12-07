@@ -4,7 +4,7 @@
 import katex from 'katex';
 import 'katex/contrib/mhchem';
 import { createLruCache } from './shared/fs.mjs';
-import { LETTERS, escapeHtml } from './shared/text.mjs';
+import { LETTERS, escapeHtml, splitMath } from './shared/text.mjs';
 
 const esc = escapeHtml;
 const texCache = createLruCache(2048);
@@ -32,11 +32,14 @@ export function words(src) {
   return wordsCache.getOrSet(key, () => {
     const out = [];
     const style = { b: false, y: false, c: false, p: false, g: false };
-    const re = /\$([^$]+)\$|\{([a-z]*)(?:#([\w-]+))?\||\}|\*\*|==|__|~~|\^\^|\n|[^\s$*=_~^{}|]+|[*=_~^{}|]|\s+/g;
-    let m;
-    while ((m = re.exec(key))) {
+    const re = /\{([a-z]*)(?:#([\w-]+))?\||\}|\*\*|==|__|~~|\^\^|\n|[^\s*=_~^{}|]+|[*=_~^{}|]|\s+/g;
+    const word = (html) => {
+      const cls = ['w', style.b && 'b', style.y && 'y', style.c && 'c', style.p && 'p', style.g && 'g'].filter(Boolean).join(' ');
+      out.push('<span class="' + cls + '">' + html + '</span>');
+    };
+    const plain = (m) => {
       const t = m[0];
-      if (t.startsWith('{') && t.endsWith('|')) out.push(`<span class="seg ${m[2] || ''}"${m[3] ? ` id="${m[3]}"` : ''}>`);
+      if (t.startsWith('{') && t.endsWith('|')) out.push('<span class="seg ' + (m[1] || '') + '"' + (m[2] ? ' id="' + m[2] + '"' : '') + '>');
       else if (t === '}') out.push('</span>');
       else if (t === '**') style.b = !style.b;
       else if (t === '==') style.y = !style.y;
@@ -45,13 +48,14 @@ export function words(src) {
       else if (t === '^^') style.g = !style.g;
       else if (t === '\n') out.push('<br>');
       else if (/^\s+$/.test(t)) out.push(' ');
-      else {
-        const cls = ['w', style.b && 'b', style.y && 'y', style.c && 'c', style.p && 'p', style.g && 'g'].filter(Boolean).join(' ');
-        // Glue punctuation-only tokens to the previous word so they never start a line on their own.
-        const html = m[1] !== undefined ? tex(m[1]) : esc(t);
-        out.push(`<span class="${cls}">${html}</span>`);
-      }
-    }
+      else word(esc(t.replace(/\\\$/g, '$')));
+    };
+    splitMath(key).forEach((part, i) => {
+      if (i % 2) {
+        const delim = part.startsWith('$$') ? 2 : 1;
+        word(tex(part.slice(delim, -delim)));
+      } else for (const m of part.matchAll(re)) plain(m);
+    });
     return out.join('').replace(/ (<span class="w[^"]*">[.,;:!?)]<\/span>)/g, '$1');
   });
 }

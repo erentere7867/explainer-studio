@@ -2,6 +2,7 @@
 // inline `{{expr}}` calculation resolution, narration speech/symbol normalization, and field renaming.
 import { COLORS } from '../dsl.mjs';
 import { SPOKEN_SYMBOL, STAGE_DIRECTION, sayMarkup, speakFormulas, spokenSymbol } from '../shared/speech.mjs';
+import { mathSpans, splitMath } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames } from './components.mjs';
 import { QUANTITY_COLORS } from './schema.mjs';
 import { STAGE_DIRECTION as VOICE_DIRECTION } from './validate.mjs';
@@ -38,7 +39,7 @@ export function eachString(x, fn, key) {
 
 /** Puts complete \ce{...} outside $...$ inside maths delimiters so braces are not parsed as colour markup. */
 export function chemInMaths(s) {
-  return s.split(/(\$[^$]*\$)/).map((part, i) => {
+  return splitMath(s).map((part, i) => {
     if (i % 2) return part;
     let out = '', at = 0;
     for (let k = part.indexOf('\\ce{'); k >= 0; k = part.indexOf('\\ce{', at)) {
@@ -59,22 +60,19 @@ export function boardTex(s) {
   const words = out.replace(/\\text\{[^}]*\}|\\[A-Za-z]+/g, ' ');
   if (!out.includes('$') && /\\[A-Za-z]+/.test(out) && /=|\\frac/.test(out) && !/\\ce\{|\{[a-z]+(?:#[\w-]+)?\|/.test(out) && !/[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(words)) return `$${out}$`;
   for (let i = 0; ;) {
-    const insideMath = (pos) => {
-      let inM = false;
-      for (let k = 0; k < pos; k++) if (out[k] === '$' && out[k - 1] !== '\\') inM = !inM;
-      return inM;
-    };
     const re = /\\(blue|orange|green|purple|grey|yellow|pink)\{/g;
     re.lastIndex = i;
     const m = re.exec(out);
     if (!m) break;
-    if (insideMath(m.index)) { i = m.index + m[0].length; continue; }
+    if ([...mathSpans(out)].some(({ start, end }) => m.index > start && m.index < end)) {
+      i = m.index + m[0].length; continue;
+    }
     const end = closing(out, m.index + m[0].length - 1);
     if (end < 0) break;
     out = `${out.slice(0, m.index)}{${m[1]}|${out.slice(m.index + m[0].length, end - 1)}}${out.slice(end)}`;
     i = m.index + m[1].length + 2;
   }
-  return out.split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$)/).map((part, i) => {
+  return splitMath(out).map((part, i) => {
     if (i % 2) {
       const q = part.startsWith('$$') ? 2 : 1;
       return `${'$'.repeat(q)}${texColours(part.slice(q, -q))}${'$'.repeat(q)}`;
@@ -96,9 +94,13 @@ export function texColours(tex) {
 
 function mathTex(tex) {
   let t = String(tex).trim();
-  const dm = /^\$\$([\s\S]*)\$\$$/.exec(t) || /^\\\[([\s\S]*)\\\]$/.exec(t) || /^\\\(([\s\S]*)\\\)$/.exec(t);
+  const dm = /^\$\$((?:\\[\s\S]|[^\\])*?)\$\$$/.exec(t) || /^\\\[([\s\S]*)\\\]$/.exec(t) || /^\\\(([\s\S]*)\\\)$/.exec(t);
   if (dm) t = dm[1].trim();
-  else if (/^\$[^$]*\$$/.test(t)) t = t.slice(1, -1).trim();
+  else if (/^\$(?:\\[\s\S]|[^\\$])*\$$/.test(t)) t = t.slice(1, -1).trim();
+  else {
+    const wrapped = /^\$\s*(\\[A-Za-z]+(?:\\[\s\S]|[^\\$])*?)(?:\$\s+([A-Za-z]+(?:[ -][A-Za-z]+)*))?$/.exec(t);
+    if (wrapped) t = wrapped[1].trim() + (wrapped[2] ? `\\ \\text{${wrapped[2]}}` : '');
+  }
   return texColours(t);
 }
 
@@ -138,7 +140,7 @@ export function resolveInlineCalc(board, scope = {}) {
     added.set(expr, name);
     return name;
   };
-  const replaceCalc = (s, opts) => {
+  const replaceCalc = (s, { timing = false, ...format }) => {
     if (typeof s !== 'string' || !s.includes('{{')) return s;
     return s.replace(/\{\{([^}:]+?)(?::(\d+))?\}\}/g, (full, rawExpr, sfStr) => {
       const expr = rawExpr.trim();
@@ -149,24 +151,33 @@ export function resolveInlineCalc(board, scope = {}) {
         val = evalExpr(expr, scope);
         if (!Number.isFinite(val)) return full;
       } catch { return full; }
-      ensureDerived(expr, val);
-      const out = formatCalcValue(val, sf, opts);
+      if (!timing) ensureDerived(expr, val);
+      const out = formatCalcValue(val, sf, format);
       fixes.push(`{{${rawExpr}${sfStr !== undefined ? `:${sfStr}` : ''}}} -> ${out}`);
       return out;
     });
   };
+  const resolveBlock = (blk) => {
+    if (!blk || typeof blk !== 'object') return;
+    if (blk.type === 'math' && typeof blk.tex === 'string') {
+      blk.tex = replaceCalc(blk.tex, { inMath: true });
+    } else if (blk.type === 'figure' && Array.isArray(blk.items)) {
+      blk.items.forEach(resolveBlock);
+    } else {
+      eachString(blk, (x) => (typeof x === 'string' && x.includes('{{')
+        ? splitMath(x).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
+        : undefined));
+    }
+  };
   for (const beat of board.beats || []) {
     if (!beat || typeof beat !== 'object') continue;
     if (typeof beat.say === 'string' && beat.say.includes('{{')) beat.say = replaceCalc(beat.say, { spoken: true });
-    for (const blk of beat.show || []) {
-      if (!blk || typeof blk !== 'object') continue;
-      if (blk.type === 'math' && typeof blk.tex === 'string') {
-        blk.tex = replaceCalc(blk.tex, { inMath: true });
-      } else {
-        eachString(blk, (x) => (typeof x === 'string' && x.includes('{{')
-          ? x.split(/(\$[^$]*\$)/).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
-          : undefined));
-      }
+    for (const cue of Array.isArray(beat.cues) ? beat.cues : []) {
+      if (typeof cue?.at === 'string') cue.at = replaceCalc(cue.at, { spoken: true, timing: true });
+    }
+    for (const blk of Array.isArray(beat.show) ? beat.show : []) {
+      if (typeof blk?.at === 'string') blk.at = replaceCalc(blk.at, { spoken: true, timing: true });
+      resolveBlock(blk);
     }
   }
   return fixes;

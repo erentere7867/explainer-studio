@@ -40,9 +40,10 @@ export async function callStage({ qid, ai, stage, model, system, messages, opts 
   writeFileSync(join(ai, `${stage}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
   log(`${qid}: ${stage} call ${n} (${model})...`);
   const capped = (finish) => Boolean(capHit(finish) && opts.maxTokens);
-  let r = await complete(model, { stage, system, messages, json: true, log, ...opts })
+  let r = await complete(model, { stage, system, messages, json: true, log, ...opts, retry: stage !== 'board-repair' })
     .catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
   if (capped(r.finish)) {
+    if (stage === 'board-repair') throw new Error(`${qid}: ${stage} capped, not using a cut answer`);
     log(`${qid}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${opts.maxTokens * 2}`);
     const first = r;
     r = mergeUsage(await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 }), first);
@@ -159,6 +160,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   let held = null, heldDepth = 0; // push(line) compatibility for a writer that pretty-prints its JSON across lines
   let scanInStr = false, scanEsc = false, depth = 0, buf = '';
   let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false;
+  let firstLine = '', jsonLines = false, lineStart = true, candidate = null;
   const read = (text) => {
     try { return JSON.parse(text); } catch {}
     const closed = closeLists(text);
@@ -183,6 +185,23 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     const events = [];
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
+      if (firstLine !== null) {
+        if (ch !== '\n') firstLine += ch;
+        else if (firstLine.trim() && !/^```(?:jsonl?)?$/i.test(firstLine.trim())) {
+          try {
+            const hdr = JSON.parse(firstLine);
+            jsonLines = Boolean(out.plan && hdr && !hdr.role && !Object.hasOwn(hdr, 'boards'));
+          } catch {}
+          firstLine = null;
+        } else firstLine = '';
+      }
+      if (jsonLines && lineStart && ch === '{' && depth > 0 && !scanInStr) {
+        // Do not split off an object where the preceding JSON can legally contain one.
+        const prev = buf.trimEnd().at(-1);
+        if (prev && !'[:,'.includes(prev)) candidate = { offset: buf.length, depth };
+      }
+      if (ch === '\n') lineStart = true;
+      else if (ch !== ' ' && ch !== '\t' && ch !== '\r') lineStart = false;
       const activeDepth = inBoards ? boardDepth : depth;
       if (activeDepth === 0) {
         if (ch === '{') {
@@ -204,15 +223,32 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
         if (ch === '{') boardDepth++;
         else if (ch === '}' && --boardDepth === 0) { const text = boardBuf; boardBuf = ''; events.push(...whole(text)); }
       } else if (ch === '{') depth++;
-      else if (ch === '}' && --depth === 0) {
-        const text = buf; buf = '';
-        if (!streamedOuter) events.push(...whole(text));
-        streamedOuter = false;
-      } else if (ch === '[' && depth === 1 && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
+      else if (ch === '}') {
+        depth--;
+        if (candidate && depth === candidate.depth) {
+          const text = buf.slice(candidate.offset);
+          candidate = null;
+          let board;
+          try { board = read(text); } catch {}
+          if (typeof board?.role === 'string' && typeof board.title === 'string' && Array.isArray(board.beats)) {
+            depth = 0;
+            buf = '';
+            log(`${id}: an incomplete JSON Lines record was skipped`);
+            events.push(...take(board));
+            continue;
+          }
+        }
+        if (depth === 0) {
+          const text = buf; buf = '';
+          if (!streamedOuter) events.push(...whole(text));
+          streamedOuter = false;
+        }
+      } else if (ch === '[' && depth === 1 && !jsonLines && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
         try {
           const hdr = read(`${buf.replace(/,?\s*"boards"\s*:\s*\[$/, '')}}`);
           if (hdr && typeof hdr === 'object' && !hdr.role) {
             inBoards = true; boardDepth = 0; boardBuf = ''; streamedOuter = true; buf = '';
+            firstLine = null;
             events.push(...take(hdr));
           }
         } catch {}
@@ -256,7 +292,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   /** The end of the stream: an object still open is incomplete, whatever bracket repair could make of it. */
   out.end = () => {
     if (held === null && depth === 0 && boardDepth === 0) return [];
-    held = null; heldDepth = 0; depth = 0; boardDepth = 0; inBoards = false; buf = ''; boardBuf = ''; streamedOuter = false;
+    held = null; heldDepth = 0; depth = 0; boardDepth = 0; inBoards = false; buf = ''; boardBuf = ''; streamedOuter = false; candidate = null;
     log(`${id}: an incomplete streamed object was skipped`);
     return [];
   };
@@ -264,7 +300,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
 }
 
 export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, learner = null, lesson, label, llm, solverLlm = llm,
-  cacheDir, sharedDir = null, outDir, maxBoardRepairs = 2, parallel = 3, check = null, log = console.log }) {
+  cacheDir, sharedDir = null, outDir, maxBoardRepairs = 1, parallel = 3, check = null, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const t0 = Date.now(), tts0 = { ...ttsUsage };
@@ -379,11 +415,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null;
     const settle = (bi) => {
-      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { preserve: true });
+      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted, preserve: true });
       if (fixes.length) (summary.fixed ||= []).push(...fixes);
       return report;
     };
     const acceptBoard = async (bi) => {
+      if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
       let r = settle(bi);
       if (r.errors.some(isUntraced) && r.errors.every(isBoardWarning)) {
         const earlier = settled.slice(0, bi).filter(Boolean);
@@ -409,6 +446,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
           if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
           boards[bi] = fixed;
         } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
+        if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
         r = liveBoardReport(settle(bi));
       }
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
@@ -493,7 +531,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const final = { ...plan, boards: shown };
     const fctx = lessonContext(final);
     const report = validateLesson(final, final.boards.map((_, i) => validateBoard(final, i, fctx)), fctx);
-    // By now the student has watched these boards, each checked on its own (numbers traced, answer verified). What only
+    // By now the student has watched these boards, each checked on its own. What only
     // the whole lesson shows splits two ways: a wrong or missing answer still fails it; its shape (a dropped "spot"
     // board, the number of steps or pauses, how often the key sentence is said) is kept as a warning, so a correct lesson
     // that is a board short is not thrown away after it played.
