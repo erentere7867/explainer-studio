@@ -403,6 +403,24 @@ test('price markers do not pair with padded or display math or other prices', ()
     for (const price of prices) assert.ok(html.includes('>' + price + '</span>'), html);
   }
 });
+test('explicit math pairs take precedence; escaped and legacy prices stay literal', () => {
+  for (const [text, count, price] of [
+    ['Compare $2 - 1 $ and $x$.', 2],
+    ['Solve $2x=6$ 3 different ways.', 1],
+    ['Pay $20 for tax/fees + shipping, then $x$.', 1, '$20'],
+    ['Pay $20 $x$.', 1, '$20'],
+    ['Pay \\$12.50 for tax/fees + shipping or \\$20, then $x$.', 1, '$12.50'],
+  ]) {
+    const normalized = boardTex(text);
+    const board = { role: 'concept', title: 'Prices and math', beats: [
+      { say: 'Read this example.', show: [{ type: 'text', text: normalized }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    const html = words(normalized);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, count, text);
+    if (price) assert.ok(html.includes('>' + price + '</span>'), text);
+  }
+});
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));
