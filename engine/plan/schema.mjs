@@ -258,7 +258,7 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
   }
   if (blocks) {
     if (compact) {
-      lines.push(`CUES (do+target required): ${Object.keys(CUES).join('|')}; optional at (in say), hold (positive seconds or "forever"). Target own <id> or <id>.<part>: {"do":"reveal","target":"cir.r6"}. Verified B on options id opts: {"do":"answer","target":"opts.B"}.`);
+      lines.push('CUES (do+target required; own board): highlight|dim: <id> or <id>.<part>; reveal: <component>.<part>; answer|pick|strike: <options>.<letter>. Optional at (in say), hold (positive seconds or "forever"). {"do":"reveal","target":"cir.r6"}; verified B: {"do":"answer","target":"opts.B"}.');
       lines.push('Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
     } else {
       lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');

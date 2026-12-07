@@ -391,6 +391,7 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     assert.match(system, /"side" on show entries only/);
     assert.match(system, /\{"do":"reveal","target":"cir\.r6"\}/);
     assert.match(system, /\{"do":"answer","target":"opts\.B"\}/);
+    assert.match(system, /highlight\|dim: <id> or <id>\.<part>; reveal: <component>\.<part>; answer\|pick\|strike: <options>\.<letter>/);
     assert.match(system, /"stack":"12 layers"/);
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
