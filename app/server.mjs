@@ -12,12 +12,14 @@ import { openAppDb } from './db.mjs';
 import { securityHeaders, send, sendHtml } from './http.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLedger } from './ledger.mjs';
+import { openMemory } from './memory.mjs';
 import { createAccountRoutes } from './routes/account.mjs';
 import { createAuthRoutes } from './routes/auth.mjs';
 import { createJobsRoutes } from './routes/jobs.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { createLessonsRoutes } from './routes/lessons.mjs';
 import { createMediaRoutes } from './routes/media.mjs';
+import { createMemoryRoutes } from './routes/memory.mjs';
 import { createTutorRoutes } from './routes/tutor.mjs';
 import { createSseHub } from './sse.mjs';
 
@@ -71,7 +73,8 @@ const pruneTts = () => {
 };
 
 const sse = createSseHub();
-const jobs = createJobManager({ config, db: appDb, ledger, sse });
+const memory = openMemory(appDb.db);
+const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });
 const learning = createLearning({
   data: config.DATA,
   user: 'owner',
@@ -98,7 +101,8 @@ const handleAuth = createAuthRoutes({ auth, db: appDb });
 const handleAccount = createAccountRoutes({ db: appDb, ledger, config, sse });
 const handleJobs = createJobsRoutes({ config, db: appDb, ledger, sse, jobs, learning });
 const handleLessons = createLessonsRoutes({ config, db: appDb, jobs, learning });
-const handleTutor = createTutorRoutes({ config, db: appDb, ledger, jobs, learning });
+const handleTutor = createTutorRoutes({ config, db: appDb, ledger, jobs, learning, memory });
+const handleMemory = createMemoryRoutes({ memory });
 const handleMedia = createMediaRoutes({ config, jobs });
 
 const server = createServer(async (req, res) => {
@@ -124,6 +128,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (await handleAccount(req, res, url, user)) return;
+    if (await handleMemory(req, res, url, user)) return;
     if (p.startsWith('/api/review') || p.startsWith('/api/learning/')) {
       await learning.route(req, res, url, user);
       return;

@@ -615,6 +615,60 @@ try {
   rmSync(pdata, { recursive: true, force: true });
 }
 
+// ── the student's memory (app/memory.mjs) ────────────────────────────────────────────────────────────────────────
+{
+  const { openMemory, lessonVariant, lessonText, tutorText } = await import('./memory.mjs');
+  const { lessonKeys } = await import('./ledger.mjs');
+  const mem = openMemory(new DatabaseSync(':memory:'));
+  assert.deepEqual(mem.get('a'), { profile: { level: '', year: null, major: '', pace: 'normal', order: '', language: 'en', onboarded: false }, courses: [], preferences: [] });
+  assert.equal(mem.lessonVariant('a'), '');
+  assert.equal(lessonText(''), '');
+  assert.equal(mem.tutorText('a'), '');
+  mem.setProfile('a', { level: 'university', year: 2, major: '  Mechanical   engineering ', pace: 'slower', order: 'examples', language: 'tr', onboarded: true });
+  assert.equal(mem.get('a').profile.major, 'Mechanical engineering');
+  assert.equal(mem.setProfile('a', { year: 3 }).profile.onboarded, true); // a later change keeps the rest
+  assert.equal(mem.get('a').profile.pace, 'slower');
+  assert.equal(mem.setProfile('b', { level: 'high-school', year: 11 }).profile.year, 11);
+  assert.equal(mem.setProfile('b', { level: 'university' }).profile.year, null); // the year belongs to the level it was given for
+  assert.equal(mem.setProfile('b', { level: '' }).profile.level, '');
+  for (const bad of [{ level: 'phd' }, { year: 0 }, { year: 2.5 }, { pace: 'warp' }, { language: 'xx' }]) assert.throws(() => mem.setProfile('a', bad), (e) => e.status === 400);
+  const calc = mem.addCourse('a', { name: 'Calculus II', exam: '2026-12-16' }), phys = mem.addCourse('a', { name: 'Physics I' });
+  assert.throws(() => mem.addCourse('a', { name: 'calculus ii' }), (e) => e.status === 409);
+  assert.throws(() => mem.addCourse('a', { name: 'Chem', exam: '2026-02-30' }), (e) => e.status === 400);
+  assert.throws(() => mem.updateCourse('a', phys.id, { name: 'Calculus II' }), (e) => e.status === 409);
+  assert.equal(mem.updateCourse('a', phys.id, { exam: '2026-12-14' }).exam, '2026-12-14');
+  assert.equal(mem.updateCourse('b', phys.id, { exam: '' }), null); // another student's course
+  assert.equal(mem.removeCourse('b', calc.id), false);
+  const pref = mem.addPreference('a', 'More worked examples');
+  assert.equal(mem.lessonVariant('a'), 'university|slower|examples');
+  assert.equal(lessonText(mem.lessonVariant('a')), 'University student. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it.');
+  assert.equal(tutorText(mem.get('a'), '2026-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2026-12-16), Physics I (exam 2026-12-14). ' +
+    'Today is 2026-12-07. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it. ' +
+    'Answer in Turkish, keeping technical terms in English as well. They asked: More worked examples.');
+  // "Today" is the student's day: a clock 14 hours ahead of UTC and one 12 hours behind are never on the same date.
+  const todayAt = (tz) => /Today is (\d{4}-\d{2}-\d{2})/.exec(mem.tutorText('a', tz))[1];
+  assert.ok(todayAt(-840) > todayAt(720));
+  {
+    // A folder that is written again (the student changed how they are taught) stops answering for the old lesson.
+    const led = openLedger(':memory:', {});
+    led.remember('plan:old', '/x/part'); led.remember('plan:other', '/x/elsewhere');
+    led.forget('/x/part');
+    assert.equal(led.cached('plan:old'), null);
+    assert.equal(led.cached('plan:other'), '/x/elsewhere');
+    led.close();
+  }
+  assert.equal(mem.removePreference('a', pref.id), true);
+  assert.equal(mem.removeCourse('a', calc.id), true);
+  assert.equal(mem.get('a').courses.length, 1);
+  assert.equal(mem.get('b').courses.length, 0);
+  // Written lessons are shared: the lesson's cache key holds the part of the profile the writer is told, and nothing else.
+  const q = { text: 'What is 2 + 2?', options: ['3', '4'] };
+  assert.equal(lessonKeys(q, {}, '').plan, lessonKeys(q, {}, '', null, '').plan);
+  assert.notEqual(lessonKeys(q, {}, '').plan, lessonKeys(q, {}, '', null, 'university|slower').plan);
+  assert.equal(lessonVariant({ level: 'self', pace: 'normal', order: '', major: 'Law', language: 'tr' }), 'self');
+  console.log('ok app: student memory validates, stays per student, and keys shared lessons by what the writer is told');
+}
+
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
   const { createHash } = await import('node:crypto');
@@ -798,6 +852,33 @@ try {
     assert.equal((await callAs(bobCk, `/api/jobs/${legId}/cheatsheet`)).status, 404);
     assert.equal((await callAs(bobCk, `/api/tutor/${legId}/q01-quick`)).status, 404);
     assert.equal((await callAs(bobCk, `/lesson/${legId}/q01-quick/index.html`)).status, 404);
+
+    // The student's memory over HTTP: each student's own, validated, and not readable signed out
+    const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await fetch(v2Base + '/api/memory')).status, 401);
+    const empty = await (await callAs(aliceCk, '/api/memory')).json();
+    assert.equal(empty.profile.onboarded, false);
+    assert.deepEqual(Object.keys(empty.choices.levels), ['high-school', 'university', 'self']);
+    const setP = await (await callAs(aliceCk, '/api/memory/profile', json('PATCH', { level: 'university', year: 2, major: 'Mechanical engineering', pace: 'slower', onboarded: true }))).json();
+    assert.equal(setP.profile.onboarded, true);
+    assert.equal((await callAs(aliceCk, '/api/memory/profile', json('PATCH', { pace: 'warp' }))).status, 400);
+    const made = await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'Thermodynamics', exam: '2026-12-21' }));
+    assert.equal(made.status, 201);
+    const thermo = (await made.json()).course;
+    assert.equal((await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'thermodynamics' }))).status, 409);
+    assert.equal((await callAs(bobCk, `/api/memory/courses/${thermo.id}`, json('PATCH', { exam: '' }))).status, 404);
+    assert.equal((await callAs(bobCk, `/api/memory/courses/${thermo.id}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await (await callAs(aliceCk, `/api/memory/courses/${thermo.id}`, json('PATCH', { exam: '2026-12-14' }))).json()).course.exam, '2026-12-14');
+    const prefMade = (await (await callAs(aliceCk, '/api/memory/preferences', json('POST', { text: 'More worked examples' }))).json()).preference;
+    assert.equal((await callAs(aliceCk, '/api/memory/preferences', json('POST', { text: '  ' }))).status, 400);
+    const aliceMem = await (await callAs(aliceCk, '/api/memory')).json();
+    assert.deepEqual(aliceMem.courses, [{ id: thermo.id, name: 'Thermodynamics', exam: '2026-12-14' }]);
+    assert.deepEqual(aliceMem.preferences, [prefMade]);
+    assert.equal(aliceMem.profile.pace, 'slower');
+    const bobMem = await (await callAs(bobCk, '/api/memory')).json();
+    assert.deepEqual([bobMem.profile.level, bobMem.courses, bobMem.preferences], ['', [], []]);
+    assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 404);
     assert.equal((await callAs(bobCk, '/api/jobs')).json ? (await (await callAs(bobCk, '/api/jobs')).json()).jobs.length : -1, 0);
 
     // Owner quiz instant instantiation from question_bank ($0.00, 0 LLM calls)

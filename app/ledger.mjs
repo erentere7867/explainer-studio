@@ -46,6 +46,7 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     insertUpload: q('INSERT INTO uploads (user, at) VALUES (?, ?)'),
     getCached: q('SELECT dir FROM lessons WHERE key = ?'),
     putCached: q('INSERT OR REPLACE INTO lessons (key, dir, at) VALUES (?, ?, ?)'),
+    dropCached: q('DELETE FROM lessons WHERE dir = ?'),
   };
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const dayStart = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
@@ -134,6 +135,8 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     },
     cached(key) { return st.getCached.get(key)?.dir || null; },
     remember(key, dir) { st.putCached.run(key, dir, Date.now()); },
+    /** A folder about to hold another lesson (other settings, another profile) no longer answers for the old one. */
+    forget(dir) { st.dropCached.run(dir); },
     checkpoint() { if (ownsDb) try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch {} },
     close() { if (ownsDb) db.close(); },
   };
@@ -154,10 +157,11 @@ const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.
  *          the written lesson: only the narration and the page are made again (no model call).
  *   full   the plan key, the voice settings, the build and render settings and the narration model. A hit copies the
  *          finished lesson.
- * Settings not in the list count as plan settings (the safe side).
+ * Settings not in the list count as plan settings (the safe side). `variant` is the part of the student's profile the
+ * lesson is written for (app/memory.mjs lessonVariant): '' leaves the key as it was before profiles existed.
  */
-export function lessonKeys(q, settings = {}, constants = '', narrator = null) {
+export function lessonKeys(q, settings = {}, constants = '', narrator = null, variant = '') {
   const pick = (stages) => sorted(Object.fromEntries(Object.entries(settings || {}).filter(([k]) => stages.includes(STAGE[k] || 'plan'))));
-  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan'])]);
+  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan']), ...(variant ? [variant] : [])]);
   return { plan, full: hash([plan, pick(['narration', 'build', 'render']), narrator]) };
 }

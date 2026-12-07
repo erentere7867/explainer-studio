@@ -1,0 +1,28 @@
+import { readJson, send } from '../http.mjs';
+import { LANGUAGES, LEVELS, ORDERS, PACES } from '../memory.mjs';
+
+const reply = (res, status, body) => (send(res, status, body), true);
+const CHOICES = { levels: LEVELS, paces: PACES, orders: ORDERS, languages: LANGUAGES };
+
+/** The student's memory (app/memory.mjs): read it, change the profile, and add, change or remove courses and preferences. */
+export function createMemoryRoutes({ memory }) {
+  return async function handleMemoryRoute(req, res, url, user) {
+    const p = url.pathname, uid = user.id;
+    if (!p.startsWith('/api/memory')) return false;
+    const body = () => readJson(req, 16 * 1024);
+    const gone = () => reply(res, 404, { error: 'not found' });
+
+    if (p === '/api/memory' && req.method === 'GET') return reply(res, 200, { ...memory.get(uid), choices: CHOICES });
+    if (p === '/api/memory/profile' && req.method === 'PATCH') return reply(res, 200, memory.setProfile(uid, await body()));
+    if (p === '/api/memory/courses' && req.method === 'POST') return reply(res, 201, { course: memory.addCourse(uid, await body()) });
+    if (p === '/api/memory/preferences' && req.method === 'POST') return reply(res, 201, { preference: memory.addPreference(uid, (await body()).text) });
+
+    const [, kind, id] = /^\/api\/memory\/(courses|preferences)\/([a-f0-9]{12})$/.exec(p) || [];
+    if (kind === 'courses' && req.method === 'PATCH') {
+      const course = memory.updateCourse(uid, id, await body());
+      return course ? reply(res, 200, { course }) : gone();
+    }
+    if (kind && req.method === 'DELETE') return (kind === 'courses' ? memory.removeCourse(uid, id) : memory.removePreference(uid, id)) ? reply(res, 200, { ok: true }) : gone();
+    return gone();
+  };
+}
