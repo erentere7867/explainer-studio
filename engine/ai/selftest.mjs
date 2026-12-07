@@ -1381,6 +1381,26 @@ await test('live: malformed token-draw JSONL record does not consume subsequent 
   assert.deepEqual(stream.boards, [step, answer]);
 });
 
+await test('live: recovery finds the next complete board after indented or wrapped JSON Lines damage', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  for (const [bad, next] of [
+    [broken, '  \t' + JSON.stringify(step)],
+    [broken.slice(0, -1), JSON.stringify(step)],
+    [broken.replace('[{', '[\n  {'), JSON.stringify(step, null, 2)],
+    [broken, '{"say":"Not a board."}\n' + JSON.stringify(step)],
+  ]) {
+    const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+    const payload = [header, bad, next, JSON.stringify(answer)].join('\r\n');
+    for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+    stream.end();
+    assert.deepEqual(stream.boards, [step, answer]);
+  }
+});
+
 await test('live: one-line headers do not break multiline board framing', async () => {
   const { lessonStream } = await import('./live.mjs');
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
