@@ -617,13 +617,13 @@ try {
 
 // ── the student's memory (app/memory.mjs) ────────────────────────────────────────────────────────────────────────
 {
-  const { openMemory, lessonVariant } = await import('./memory.mjs');
+  const { openMemory, lessonVariant, lessonText, tutorText } = await import('./memory.mjs');
   const { lessonKeys } = await import('./ledger.mjs');
   const mem = openMemory(new DatabaseSync(':memory:'));
   assert.deepEqual(mem.get('a'), { profile: { level: '', year: null, major: '', pace: 'normal', order: '', language: 'en', onboarded: false }, courses: [], preferences: [] });
   assert.equal(mem.lessonVariant('a'), '');
-  assert.equal(mem.lessonText('a'), '');
-  assert.equal(mem.tutorText('a', '2026-12-07'), '');
+  assert.equal(lessonText(''), '');
+  assert.equal(mem.tutorText('a'), '');
   mem.setProfile('a', { level: 'university', year: 2, major: '  Mechanical   engineering ', pace: 'slower', order: 'examples', language: 'tr', onboarded: true });
   assert.equal(mem.get('a').profile.major, 'Mechanical engineering');
   assert.equal(mem.setProfile('a', { year: 3 }).profile.onboarded, true); // a later change keeps the rest
@@ -638,10 +638,22 @@ try {
   assert.equal(mem.removeCourse('b', calc.id), false);
   const pref = mem.addPreference('a', 'More worked examples');
   assert.equal(mem.lessonVariant('a'), 'university|slower|examples');
-  assert.equal(mem.lessonText('a'), 'University student. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it.');
-  assert.equal(mem.tutorText('a', '2026-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2026-12-16), Physics I (exam 2026-12-14). ' +
+  assert.equal(lessonText(mem.lessonVariant('a')), 'University student. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it.');
+  assert.equal(tutorText(mem.get('a'), '2026-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2026-12-16), Physics I (exam 2026-12-14). ' +
     'Today is 2026-12-07. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it. ' +
     'Answer in Turkish, keeping technical terms in English as well. They asked: More worked examples.');
+  // "Today" is the student's day: a clock 14 hours ahead of UTC and one 12 hours behind are never on the same date.
+  const todayAt = (tz) => /Today is (\d{4}-\d{2}-\d{2})/.exec(mem.tutorText('a', tz))[1];
+  assert.ok(todayAt(-840) > todayAt(720));
+  {
+    // A folder that is written again (the student changed how they are taught) stops answering for the old lesson.
+    const led = openLedger(':memory:', {});
+    led.remember('plan:old', '/x/part'); led.remember('plan:other', '/x/elsewhere');
+    led.forget('/x/part');
+    assert.equal(led.cached('plan:old'), null);
+    assert.equal(led.cached('plan:other'), '/x/elsewhere');
+    led.close();
+  }
   assert.equal(mem.removePreference('a', pref.id), true);
   assert.equal(mem.removeCourse('a', calc.id), true);
   assert.equal(mem.get('a').courses.length, 1);

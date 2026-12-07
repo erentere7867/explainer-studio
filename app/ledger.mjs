@@ -46,6 +46,7 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     insertUpload: q('INSERT INTO uploads (user, at) VALUES (?, ?)'),
     getCached: q('SELECT dir FROM lessons WHERE key = ?'),
     putCached: q('INSERT OR REPLACE INTO lessons (key, dir, at) VALUES (?, ?, ?)'),
+    dropCached: q('DELETE FROM lessons WHERE dir = ?'),
   };
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const dayStart = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
@@ -134,6 +135,8 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     },
     cached(key) { return st.getCached.get(key)?.dir || null; },
     remember(key, dir) { st.putCached.run(key, dir, Date.now()); },
+    /** A folder about to hold another lesson (other settings, another profile) no longer answers for the old one. */
+    forget(dir) { st.dropCached.run(dir); },
     checkpoint() { if (ownsDb) try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch {} },
     close() { if (ownsDb) db.close(); },
   };

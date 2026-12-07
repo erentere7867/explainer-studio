@@ -44,6 +44,7 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
       const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null;
       const source = body.source === 'photo' ? 'photo' : (body.source === 'ink' ? 'ink' : null);
       const mode = body.mode === 'guided' ? 'guided' : 'direct';
+      const tz = Math.max(-840, Math.min(840, Number(body.tz) || 0));
       const message = String(body.message || '').slice(0, 2000), screen = String(body.screen || '').slice(0, 9000);
       const where = String(body.where || '').slice(0, 160), about = String(body.about || '').slice(0, 300);
       const imageMime = ['image/jpeg', 'image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg';
@@ -60,7 +61,7 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
         const snapshot = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
         const messages = tutorMessages({
           record: questionRecord(ctx), turns: snapshot.turns || [], screen, message, intent, image, imageMime, source,
-          learner: [memory?.tutorText(job.userId || 'owner'), learning.profile(job, part)].filter(Boolean).join(' '), mode,
+          learner: [memory?.tutorText(job.userId || 'owner', tz), learning.profile(job, part)].filter(Boolean).join(' '), mode,
         });
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
         const shown = [];

@@ -28,17 +28,17 @@ const who = (p) => {
   const level = { 'high-school': 'High-school student', university: 'University student', self: 'Studies on their own' }[p.level] || '';
   return [[level, year].filter(Boolean).join(', '), p.major && `field: ${p.major}`].filter(Boolean).join('; ');
 };
-const teaching = (p) => [
-  p.pace === 'slower' && 'Go slower: smaller steps, nothing skipped.',
-  p.pace === 'faster' && 'Go faster: skip what is routine at their level.',
-  p.order === 'examples' && 'Start from a worked example, then the idea behind it.',
-  p.order === 'theory' && 'Give the idea first, then the worked example.',
-].filter(Boolean).join(' ');
+const SAYS = {
+  'high-school': 'High-school student.', university: 'University student.', self: 'Studies on their own.',
+  slower: 'Go slower: smaller steps, nothing skipped.', faster: 'Go faster: skip what is routine at their level.',
+  examples: 'Start from a worked example, then the idea behind it.', theory: 'Give the idea first, then the worked example.',
+};
+const teaching = (p) => [SAYS[p.pace], SAYS[p.order]].filter(Boolean).join(' ');
 
 /** The part of the profile a written lesson depends on: '' for a student who set nothing (the lesson everyone shares). */
 export const lessonVariant = (p) => [p?.level, p?.pace !== 'normal' && p?.pace, p?.order].filter(Boolean).join('|');
-/** What the lesson writer is told: exactly what `lessonVariant` holds, so a cached lesson fits whoever it is served to. */
-export const lessonText = (p) => [{ 'high-school': 'High-school student.', university: 'University student.', self: 'Studies on their own.' }[p?.level], teaching(p || {})].filter(Boolean).join(' ');
+/** What the lesson writer is told, from the variant alone: a lesson is cached under exactly what it was written for. */
+export const lessonText = (variant) => String(variant || '').split('|').map((k) => SAYS[k]).filter(Boolean).join(' ');
 
 /** What the tutor is told about the student (`today` "YYYY-MM-DD" gives the exam dates their meaning). */
 export function tutorText({ profile: p, courses, preferences }, today = '') {
@@ -142,7 +142,7 @@ export function openMemory(db) {
     },
     removePreference: (uid, prefId) => st.dropPreference.run(uid, prefId).changes > 0,
     lessonVariant: (uid) => lessonVariant(profile(uid)),
-    lessonText: (uid) => lessonText(profile(uid)),
-    tutorText: (uid, today = new Date().toISOString().slice(0, 10)) => tutorText(get(uid), today),
+    /** `tz`: the student's clock, in minutes behind UTC (Date#getTimezoneOffset), so "today" is their day. */
+    tutorText: (uid, tz = 0) => tutorText(get(uid), new Date(Date.now() - tz * 60e3).toISOString().slice(0, 10)),
   };
 }

@@ -12,6 +12,7 @@ import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
 import { CACHE_VERSION, COSTS, lessonKeys } from './ledger.mjs';
+import { lessonText } from './memory.mjs';
 import { accountSummary, quotaCheck } from './plans.mjs';
 import { applyEvent, coalesce, writeAtomic, writeAtomicSync } from './state.mjs';
 
@@ -275,7 +276,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const dir = partDir(job.id, part);
       job.lessons[part] = { qid, explanation, settings: s, status: 'running', stage: 'Copying the lesson', progress: 50 };
       try {
-        if (resolve(srcDir) !== resolve(dir)) { await rm(dir, { recursive: true, force: true }); await cp(srcDir, dir, { recursive: true }); }
+        if (resolve(srcDir) !== resolve(dir)) { ledger.forget(dir); await rm(dir, { recursive: true, force: true }); await cp(srcDir, dir, { recursive: true }); }
         const planCopy = join(dir, 'ai', 'plan.json');
         if (planPathFallback && !existsSync(planCopy) && existsSync(planPathFallback)) {
           await mkdir(join(planCopy, '..'), { recursive: true }); await cp(planPathFallback, planCopy);
@@ -322,6 +323,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       qid, explanation, settings: s, status: 'queued', progress: 0, ref, ...(reusePlan && { reused: true }), ...(variant && { variant }),
       stage: reusePlan ? 'Waiting to record the narration' : 'Waiting for the previous lesson',
     };
+    ledger.forget(partDir(job.id, part));
     changed(job, { now: true });
 
     const runEngine = async (lesson, args) => {
@@ -364,7 +366,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       changed(job, { now: true });
       const ahead = prefetching.get(`${job.id}:${qid}`);
       if (ahead) ahead.done.then(() => { (lesson.timeline ||= {})['solved ahead'] = +((Date.now() - lesson.started) / 1000).toFixed(1); }).catch(() => {});
-      await writeLessonFile(lessonDir, job, s, { learner: [memory?.lessonText(uid), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
+      await writeLessonFile(lessonDir, job, s, { learner: [lessonText(lesson.variant), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
       const syncCheck = process.env.APP_LIVE_CHECK === 'sync';
       const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, '--explanation', explanation, ...(syncCheck ? ['--check'] : [])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));

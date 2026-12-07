@@ -365,7 +365,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
       const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
       const payload = {
         message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
-        intent, source, mode, screen, where, about, image,
+        intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(),
         ...(p && { imageMime: p.mime }),
       };
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
