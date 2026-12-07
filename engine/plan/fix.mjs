@@ -98,11 +98,24 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   const fix = (path, what) => fixes.push(`${path}: ${what}`);
   const beatOf = (path) => { const m = /^boards\[\d+\]\.beats\[(\d+)\]/.exec(path); return m ? board.beats[Number(m[1])] : null; };
   const ids = boardIds(board);
+  const reserved = new Set(ids.keys());
+  for (const beat of board.beats || []) {
+    for (const block of beat.show || []) if (block.id) reserved.add(block.id);
+    for (const cue of beat.cues || []) if (typeof cue?.target === 'string') reserved.add(cue.target.split('.')[0]);
+  }
   const optionBlocks = [...ids].filter(([, t]) => t.kind === 'options').map(([id]) => id);
 
   for (const e of report.errors) {
     const { path, code } = e;
-    if (code === 'AT_NOT_IN_SAY') {
+    if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
+      const block = objectAt(plan, path);
+      if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
+      let n = 1;
+      while (reserved.has(`${block.type}${n}`)) n++;
+      block.id = `${block.type}${n}`;
+      reserved.add(block.id);
+      fix(path, `assigned id "${block.id}"`);
+    } else if (code === 'AT_NOT_IN_SAY') {
       const o = objectAt(plan, path), beat = beatOf(path);
       if (!o || !beat || typeof beat.say !== 'string') continue;
       const phrase = findPhrase(o.at, beat.say);
