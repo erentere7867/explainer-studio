@@ -77,6 +77,12 @@ await test('answer check: an equal numeral in another unit is not tied', () => {
   assert.match(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'B' }).problem, /closest option.*is A/);
   assert.equal(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'C' }).option, 'C');
 });
+await test('answer check: grouped units and unparsed distractors do not bypass numeric checks', () => {
+  assert.equal(optionValue('1/2 (m/s)'), 0.5);
+  assert.match(verifyAnswer({ options: ['1/2 (m/s)', '0.75 m/s', 'none of these'] },
+    { value: 0.5, unit: 'm/s', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }).option, 'B');
+});
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);

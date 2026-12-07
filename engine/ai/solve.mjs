@@ -53,7 +53,7 @@ function optionQuantity(s) {
   const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(.*)$/s.exec(text);
   if (fraction) {
     const unit = fraction[3].trim();
-    if (unit && (!/^[\p{L}°%]/u.test(unit) || /\p{L}\s+\d/u.test(unit)
+    if (unit && (!/^[\p{L}(°%]/u.test(unit) || /\p{L}\s+\d/u.test(unit)
       || /^(?:e[+-]?\d|(?:x|times|plus|minus|ln|log|sin|cos|tan)\b)/i.test(unit) || unitKey(unit) === null)) return null;
     const value = Number(fraction[1]) / Number(fraction[2]);
     return Number.isFinite(value) ? { value, unit } : null;
@@ -75,17 +75,21 @@ export function verifyAnswer(q, ans) {
   const quantities = q.options.map(optionQuantity);
   let option = ans.option;
   if (quantities.every(Boolean) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
-  if (ans.value != null && quantities.every(Boolean)) {
+  if (ans.value != null && quantities.some(Boolean)) {
+    const picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
     const rel = quantities.map((q) => {
+      if (!q) return Infinity;
       const v = ans.unit && q.unit ? inUnit(q, ans.unit) : q.value;
       return Number.isFinite(v) ? Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12) : Infinity;
     });
-    if (rel.every((r) => r === Infinity)) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}` };
-    const closest = Math.min(...rel), picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
-    const k = rel[picked] === closest ? picked : rel.indexOf(closest);
-    if (rel[k] > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
-    if (option && option !== LETTERS[k]) return { problem: `the program picked ${option}, but the closest option to ${ans.value} is ${LETTERS[k]}` };
-    option = LETTERS[k];
+    const closest = Math.min(...rel);
+    if (closest <= 0.015 || !option || quantities[picked]) {
+      if (closest === Infinity) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}` };
+      const k = rel[picked] === closest ? picked : rel.indexOf(closest);
+      if (closest > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
+      if (option && option !== LETTERS[k]) return { problem: `the program picked ${option}, but the closest option to ${ans.value} is ${LETTERS[k]}` };
+      option = LETTERS[k];
+    }
   }
   if (!option || !LETTERS.slice(0, (q.options || []).length || 8).includes(option)) return { problem: `no valid option chosen (${option})` };
   return { option, value: ans.value, unit: ans.unit };
