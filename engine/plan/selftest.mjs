@@ -295,6 +295,26 @@ test('validation rejects an unresolved inline calculation in board text', () => 
   ] };
   assert.match(validateBoard({ ...ref, boards: [board] }, 0).errors[0]?.message ?? '', /unresolved inline calculation/);
 });
+test('fixes: inline calculations keep reveal timing phrases in sync with narration', () => {
+  const piston = structuredClone(ref.boards[1].beats.flatMap((b) => b.show ?? [])
+    .flatMap((block) => block.type === 'figure' ? block.items : [block]).find((block) => block.id === 'cyl'));
+  for (const hoisted of [true, false]) {
+    const derived = [{ name: 'branch', expr: '4+2' }];
+    const beat = {
+      say: 'The branch value is {{branch}}.',
+      show: [{ type: 'text', id: 'value', text: 'Branch value: {{branch}}', at: 'branch value is {{branch}}' }, piston],
+      cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'branch value is {{branch}}' }],
+      ...(hoisted && { derived }),
+    };
+    const board = { role: 'concept', title: 'Timed reveal', beats: [beat], ...(!hoisted && { derived }) };
+    const plan = { ...ref, boards: [board] };
+    normalize(plan);
+    const { report } = settled(plan, 0);
+    assert.deepEqual(report.errors, []);
+    assert.equal(beat.cues[0].at, 'branch value is 6');
+    assert.equal(beat.show[0].at, 'branch value is 6');
+  }
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair

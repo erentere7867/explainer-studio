@@ -155,8 +155,12 @@ export function resolveInlineCalc(board, scope = {}) {
   for (const beat of board.beats || []) {
     if (!beat || typeof beat !== 'object') continue;
     if (typeof beat.say === 'string' && beat.say.includes('{{')) beat.say = replaceCalc(beat.say, { spoken: true });
+    for (const cue of Array.isArray(beat.cues) ? beat.cues : []) {
+      if (typeof cue?.at === 'string') cue.at = replaceCalc(cue.at, { spoken: true });
+    }
     for (const blk of Array.isArray(beat.show) ? beat.show : []) {
       if (!blk || typeof blk !== 'object') continue;
+      if (typeof blk.at === 'string') blk.at = replaceCalc(blk.at, { spoken: true });
       if (blk.type === 'math' && typeof blk.tex === 'string') {
         blk.tex = replaceCalc(blk.tex, { inMath: true });
       } else {
