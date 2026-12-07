@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
 import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
-import { LETTERS } from '../shared/text.mjs';
+import { LETTERS, splitMath } from '../shared/text.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -188,7 +188,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
             checkMarkup(p, t);
             for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
             // Outside $...$ a TeX command is shown as typed ("\ce{CaC2O4" on the board).
-            const raw = t.split(/\$[^$]*\$/).join(' ').match(/\\[A-Za-z]+/);
+            const raw = splitMath(t).filter((_, i) => i % 2 === 0).join(' ').match(/\\[A-Za-z]+/);
             if (raw) err(p, `"${raw[0]}" outside $...$ is shown as typed`, 'write maths and chemistry inside $...$, e.g. $\\ce{CO2}$ or $\\Delta H$');
           }
           if (type === 'math') {
@@ -285,7 +285,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
 function optionsReadAloud(plan, bi) {
   const b = plan.boards[bi];
   const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
-  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  const loose = (x) => splitMath(String(x)).filter((_, i) => i % 2 === 0).join(' ').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
   const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
   // An option counts as read when all of its numbers (or, for a text option, its words) are spoken,
   // avoiding false positives from single shared digits already in the question stem.

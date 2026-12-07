@@ -3,6 +3,21 @@ export const LETTERS = 'ABCDEFGH';
 export const LEADING_Q_NUM = /^\s*(?:(?:Q(?:uestion)?|Problem)\s*#?\s*)?(\d{1,3})\s*(?:[.)\]:]|-(?=\s))\s*/i;
 export const LEADING_OPT_LABEL = /^\s*(?:\(?[A-Ha-h]\)|[A-Ha-h][.):])\s*/;
 
+// A dollar immediately before a price can't close an inline math span.
+const BOARD_MATH = /(?<![\\$])(?:\$\$(?:\\[\s\S]|[^\\$])+?\$\$|\$(?![\s$])(?:\\[\s\S]|[^\\$])+?(?<!\s)\$(?![\d$]))/g;
+export const mathSpans = (text) => text.matchAll(BOARD_MATH);
+
+export function splitMath(text) {
+  const parts = [];
+  let end = 0;
+  for (const m of mathSpans(text)) {
+    parts.push(text.slice(end, m.index), m[0]);
+    end = m.index + m[0].length;
+  }
+  parts.push(text.slice(end));
+  return parts;
+}
+
 export function questionNumberOf(text) {
   const m = LEADING_Q_NUM.exec(String(text || ''));
   const n = m ? Number(m[1]) : 0;

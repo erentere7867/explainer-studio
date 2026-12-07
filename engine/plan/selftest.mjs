@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { effectiveStyle, fullSchema } from './schema.mjs';
-import { tex } from '../dsl.mjs';
+import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
 import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
@@ -359,6 +359,23 @@ test('fixes: maths markup the board would show as typed goes into $...$', () => 
   assert.equal(boardTex('weight \\times share, \\green{fast}, $\\green{x}$'), 'weight $\\times$ share, {green|fast}, $\\green{x}$');
   assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
   assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
+});
+test('currency dollar signs survive normalization, validation and rendering', () => {
+  for (const text of [
+    '{purple|$214.83} ÷ {green|1.085} = {orange|$198.00}',
+    '{orange|$198} ÷ {orange|0.825} = {blue|$240.00}',
+  ]) {
+    const box = { type: 'box', kind: 'answer', title: 'Price', text };
+    const plan = { ...ref, boards: [{ role: 'concept', title: 'Price', beats: [{ say: 'Work backwards.', show: [box] }] }] };
+    normalize(plan);
+    assert.equal(box.text, text);
+    assert.deepEqual(validateBoard(plan, 0).errors, []);
+    const html = words(box.text);
+    for (const price of text.match(/\$[\d.]+/g)) assert.ok(html.includes(price), html);
+    assert.ok(!html.includes('katex'));
+  }
+  const mixed = words('From $198 to $240, with $6 \\times 40$ as a check.');
+  assert.ok(mixed.includes('$198') && mixed.includes('$240') && mixed.includes('class="katex"'), mixed);
 });
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
