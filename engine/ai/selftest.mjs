@@ -72,6 +72,11 @@ await test('answer check: a selected option tied for closest is not rejected', (
   assert.deepEqual(verifyAnswer({ options: ['1/2', '0.5'] }, { value: 0.5, option: 'B' }),
     { value: 0.5, option: 'B', unit: undefined });
 });
+await test('answer check: an equal numeral in another unit is not tied', () => {
+  const q = { options: ['1/2 m', '0.5 cm', '50 cm'] };
+  assert.match(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'C' }).option, 'C');
+});
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);

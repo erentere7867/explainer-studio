@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { LETTERS } from '../shared/text.mjs';
-import { unitKey } from '../shared/units.mjs';
+import { inUnit, unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
 import { capHit, complete, filesForAsync, mergeUsage, parseJsonAnswer, parseModel } from './provider.mjs';
 import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
@@ -48,8 +48,7 @@ const TOOL_RUNS = 4;
 /** What the solver writes for "python" when its final program is the one it ran last (so it is not written twice). */
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
 
-/** Numeric value of an option such as "198/17 minutes", "86.9084 amu", or "3.1 × 10^3 L"; null if not numeric. */
-export function optionValue(s) {
+function optionQuantity(s) {
   const text = String(s).replace(/−/g, '-');
   const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(.*)$/s.exec(text);
   if (fraction) {
@@ -57,22 +56,31 @@ export function optionValue(s) {
     if (unit && (!/^[\p{L}°%]/u.test(unit) || /\p{L}\s+\d/u.test(unit)
       || /^(?:e[+-]?\d|(?:x|times|plus|minus|ln|log|sin|cos|tan)\b)/i.test(unit) || unitKey(unit) === null)) return null;
     const value = Number(fraction[1]) / Number(fraction[2]);
-    return Number.isFinite(value) ? value : null;
+    return Number.isFinite(value) ? { value, unit } : null;
   }
   const m = text.match(/^\s*(-?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?(-?\d+)\)?)?/);
-  return m ? Number(m[1].replace(',', '.')) * 10 ** Number(m[2] || 0) : null;
+  if (!m) return null;
+  const value = Number(m[1].replace(',', '.')) * 10 ** Number(m[2] || 0);
+  return Number.isFinite(value) ? { value, unit: text.slice(m[0].length).trim() } : null;
 }
+
+/** Numeric value of an option such as "198/17 minutes", "86.9084 amu", or "3.1 × 10^3 L"; null if not numeric. */
+export const optionValue = (s) => optionQuantity(s)?.value ?? null;
 
 /** Checks the solver's answer against the options and the key. Returns { option, value, problem? }. */
 export function verifyAnswer(q, ans) {
   if (!ans || (!ans.option && ans.value == null)) return { problem: 'the program did not call answer()' };
   // An open question (no options): the computed value is the answer.
   if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
-  const vals = (q.options || []).map(optionValue);
+  const quantities = q.options.map(optionQuantity);
   let option = ans.option;
-  if (vals.length && vals.every((v) => v !== null) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
-  if (ans.value != null && vals.length && vals.every((v) => v !== null)) {
-    const rel = vals.map((v) => Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12));
+  if (quantities.every(Boolean) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
+  if (ans.value != null && quantities.every(Boolean)) {
+    const rel = quantities.map((q) => {
+      const v = ans.unit && q.unit ? inUnit(q, ans.unit) : q.value;
+      return Number.isFinite(v) ? Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12) : Infinity;
+    });
+    if (rel.every((r) => r === Infinity)) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}` };
     const closest = Math.min(...rel), picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
     const k = rel[picked] === closest ? picked : rel.indexOf(closest);
     if (rel[k] > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
