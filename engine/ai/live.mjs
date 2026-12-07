@@ -39,7 +39,7 @@ export async function callStage({ qid, ai, stage, model, system, messages, opts 
   writeFileSync(join(ai, `${stage}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
   log(`${qid}: ${stage} call ${n} (${model})...`);
   const capped = (finish) => Boolean(capHit(finish) && opts.maxTokens);
-  let r = await complete(model, { stage, system, messages, json: true, log, ...opts })
+  let r = await complete(model, { stage, system, messages, json: true, log, ...opts, retry: stage !== 'board-repair' })
     .catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
   if (capped(r.finish)) {
     if (stage === 'board-repair') throw new Error(`${qid}: ${stage} capped, not using a cut answer`);

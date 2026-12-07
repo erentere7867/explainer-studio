@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { liveLesson } from './live.mjs';
+import { callStage, liveLesson } from './live.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
 import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
@@ -73,6 +73,36 @@ await test('live: open answer boxes must match the verified value', () => {
   assert.ok(check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'an incidental number cannot stand in for the answer');
 });
 
+await test('live: an empty capped repair makes one DeepSeek request', async () => {
+  const { EnvHttpProxyAgent, MockAgent } = await import('undici');
+  const mock = new MockAgent();
+  mock.disableNetConnect();
+  const dispatch = EnvHttpProxyAgent.prototype.dispatch, key = process.env.DEEPSEEK_API_KEY;
+  EnvHttpProxyAgent.prototype.dispatch = mock.dispatch.bind(mock);
+  process.env.DEEPSEEK_API_KEY = 'test';
+  let calls = 0;
+  mock.get('https://api.deepseek.com').intercept({ method: 'POST', path: '/chat/completions' }).reply(200, () => ({
+    choices: [{ finish_reason: ++calls === 1 ? 'length' : 'stop', message: { content: calls === 1 ? '' : '{}' } }],
+  })).persist();
+  try {
+    const req = { qid: 'test', ai: mkdtempSync(join(tmpdir(), 'repair-cap-')), model: 'deepseek:deepseek-flash',
+      system: '', messages: [], count: {}, opts: { maxTokens: 10 }, log: () => {} };
+    const attempt = async () => {
+      const result = await callStage({ ...req, stage: 'board-repair' }).catch((e) => e);
+      assert.equal(calls, 1);
+      assert.match(result.message, /capped/);
+    };
+    await attempt();
+    calls = 0;
+    assert.equal((await callStage({ ...req, stage: 'board-write' })).text, '{}');
+    assert.equal(calls, 2);
+  } finally {
+    EnvHttpProxyAgent.prototype.dispatch = dispatch;
+    await mock.close();
+    if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = key;
+  }
+});
 await test('live: untraced numbers and pacing are logged without repairs or replacements', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-warnings-'));
   const plan = structuredClone(good);
