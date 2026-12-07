@@ -77,7 +77,7 @@ export function homeView(root) {
   const cardCache = new Map(); // jobId -> { rev, el }
   let lastRecentKey = null;
   const drawUploads = () => {
-    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`.toLowerCase().includes(filter));
+    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''} ${courseOf(j)?.name || ''}`.toLowerCase().includes(filter));
     findRow.hidden = store.jobs.length <= 8;
     uploadsHead.textContent = store.jobs.length ? `${store.jobs.length}` : '';
     uploads.hidden = !list.length;
