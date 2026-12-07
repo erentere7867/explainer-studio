@@ -155,7 +155,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   let held = null, heldDepth = 0; // push(line) compatibility for a writer that pretty-prints its JSON across lines
   let scanInStr = false, scanEsc = false, depth = 0, buf = '';
   let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false;
-  let firstLine = '', jsonLines = false;
+  let firstLine = '', jsonLines = false, recoverNext = false;
   const read = (text) => {
     try { return JSON.parse(text); } catch {}
     const closed = closeLists(text);
@@ -190,12 +190,14 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
           firstLine = null;
         } else firstLine = '';
       }
-      if (jsonLines && ch === '\n' && depth) {
+      if (recoverNext && ch === '{') {
         depth = 0;
         buf = '';
         log(`${id}: an incomplete JSON Lines record was skipped`);
-        continue;
       }
+      // A new object cannot follow a closed value without a separator in a multiline board.
+      recoverNext = jsonLines && ch === '\n' && depth > 0 && !scanInStr &&
+        !buf.includes('\n') && /[}\]]\s*$/.test(buf);
       const activeDepth = inBoards ? boardDepth : depth;
       if (activeDepth === 0) {
         if (ch === '{') {

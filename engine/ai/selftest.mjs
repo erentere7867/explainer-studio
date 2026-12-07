@@ -1381,6 +1381,19 @@ await test('live: malformed token-draw JSONL record does not consume subsequent 
   assert.deepEqual(stream.boards, [step, answer]);
 });
 
+await test('live: one-line headers do not break multiline board framing', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const idea = { role: 'idea', title: 'Explain pairs', beats: [{ say: 'Count pairs.' }] };
+  const nested = { role: 'step', title: 'Nested board', beats: [{ say: 'Do not promote this.' }] };
+  const nestedIdea = '{"role":"idea","title":"Outer board","beats":[{"say":"Start here."},\n' + JSON.stringify(nested) + '\n]}';
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const payload = [header, JSON.stringify(idea, null, 2), nestedIdea].join('\n');
+  for (const ch of payload) stream.pushDelta(ch);
+  stream.end();
+  assert.deepEqual(stream.boards, [idea, JSON.parse(nestedIdea)]);
+});
+
 await test('live: factory-alarm boards nested inside beats are not promoted', async () => {
   const { lessonStream } = await import('./live.mjs');
   const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
