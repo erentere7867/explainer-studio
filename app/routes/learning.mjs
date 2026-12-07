@@ -227,6 +227,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       status: statusOf(s, t),
       due: s.due ?? null,
       lessons: lessonsOf(uid, s.concept, sourcesMap),
+      jobs: [...new Set((sourcesMap.get(normalizeConcept(s.concept)) || []).map((x) => x.job))], // every upload that taught it (lessons holds the newest three)
     }));
     const due = concepts.filter((c) => c.due && c.due <= t && c.lessons.length).sort((a, b) => a.due - b.due);
     const later = concepts.filter((c) => c.due > t && c.lessons.length).map((c) => c.due);

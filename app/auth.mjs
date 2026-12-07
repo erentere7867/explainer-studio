@@ -163,7 +163,7 @@ export function createAuth({ db, password = '', allowSignup = true, trustProxy =
 try { const t = localStorage.getItem('es-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
 </script>
 <style>
-  .auth-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg, #f6f7fb); color: var(--fg, #111827); font-family: system-ui, -apple-system, sans-serif; }
+  .auth-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg, #f4f3ee); color: var(--fg, #1a1b19); font-family: var(--sans, system-ui, sans-serif); }
   .auth-card { width: min(420px, 100%); display: grid; gap: 16px; padding: 28px; border-radius: 18px; background: var(--surface, #fff); border: 1px solid var(--border, rgba(128,128,128,.2)); box-shadow: 0 12px 32px rgba(0,0,0,.08); }
   .auth-head { display: grid; gap: 6px; }
   .auth-head img { width: 48px; height: 48px; border-radius: 12px; }
@@ -175,13 +175,13 @@ try { const t = localStorage.getItem('es-theme'); if (t === 'light' || t === 'da
   .auth-panel[hidden] { display: none; }
   .auth-field { display: grid; gap: 6px; font-size: .9rem; }
   .auth-input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border, rgba(128,128,128,.3)); background: transparent; color: inherit; font: inherit; }
-  .auth-btn { width: 100%; padding: 11px 16px; border: 0; border-radius: 10px; background: var(--accent, #2563eb); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .auth-btn { width: 100%; padding: 11px 16px; border: 0; border-radius: 10px; background: var(--accent, #3d5f45); color: var(--on-accent, #fff); font: inherit; font-weight: 600; cursor: pointer; }
   .auth-err { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(220,38,38,.12); color: #dc2626; font-size: .88rem; }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .auth-wrap { --bg: #0c1324; --fg: #f3f4f6; --surface: #131c33; --border: rgba(255,255,255,.12); }
+    :root:not([data-theme="light"]) .auth-wrap { --bg: #161716; --fg: #f3f4f6; --surface: #1f201f; --border: rgba(255,255,255,.12); }
     :root:not([data-theme="light"]) .auth-err { color: #fca5a5; }
   }
-  [data-theme="dark"] .auth-wrap { --bg: #0c1324; --fg: #f3f4f6; --surface: #131c33; --border: rgba(255,255,255,.12); }
+  [data-theme="dark"] .auth-wrap { --bg: #161716; --fg: #f3f4f6; --surface: #1f201f; --border: rgba(255,255,255,.12); }
   [data-theme="dark"] .auth-err { color: #fca5a5; }
 </style>
 </head>

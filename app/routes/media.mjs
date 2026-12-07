@@ -5,7 +5,7 @@ import { send, serveFile } from '../http.mjs';
 
 const fileExists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
-const FONT = /^\/fonts\/inter-([1-9]00)\.woff2$/;
+const FONT = /^\/fonts\/(host-grotesk|jetbrains-mono)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
 
@@ -23,7 +23,7 @@ export function createMediaRoutes({ config, jobs }) {
     if (pub) { await serveFile(req, res, join(ROOT, 'app', 'public', pub[1])); return true; }
     const font = FONT.exec(url.pathname);
     if (font) {
-      await serveFile(req, res, join(ROOT, 'node_modules', '@fontsource/inter/files', `inter-latin-${font[1]}-normal.woff2`), { cacheControl: 'public, max-age=604800, immutable' });
+      await serveFile(req, res, join(ROOT, 'node_modules', '@fontsource', font[1], 'files', `${font[1]}-${font[2]}-${font[3]}-normal.woff2`), { cacheControl: 'public, max-age=604800, immutable' });
       return true;
     }
     return false;
