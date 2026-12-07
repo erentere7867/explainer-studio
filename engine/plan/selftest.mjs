@@ -255,6 +255,16 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: normalize the recorded display math wrappers without changing the equations', () => {
+  const beats = [{"say":"Easier to count the pairs we throw out: no gold at all. Four silver plus three bronze is seven tokens, and seven choose two is seven times six halved, twenty-one.","show":[{"type":"math","tex":"$\\binom{7}{2}=\\dfrac{7\\times 6}{2}=21\\ \\text{no-gold pairs}"}]},{"say":"Same-colour inside the blue world means both gold, since both silver or both bronze pair would carry no gold and was thrown away. Five choose two is ten.","show":[{"type":"math","tex":"$\\orange{\\binom{5}{2}}=\\dfrac{5\\times 4}{2}=\\orange{10}$ both-gold pairs"}],"cues":[]}];
+  const equations = beats.map((b) => b.show[0].tex);
+  const board = { role: 'step', title: 'Step 1 · Count the pairs', beats };
+  const plan = { ...ref, boards: [board] };
+  normalize(plan);
+  assert.deepEqual(validateBoard(plan, 0).errors, []);
+  assert.equal(beats[0].show[0].tex, equations[0].slice(1));
+  assert.equal(beats[1].show[0].tex, equations[1].slice(1).replace('$ both-gold pairs', String.raw`\ \text{both-gold pairs}`));
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
