@@ -21,6 +21,7 @@ export function numbersIn(text, { spoken = false } = {}) {
   const sci = (_, m, e) => `${m}e${e}`;
   s = s.replace(/(\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|×|x)\s*10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?/g, sci);
   s = s.replace(/(\d+(?:\.\d+)?)e([-+]?\d+)/g, sci);
+  s = s.replace(/\\(?:times|cdot)(?![A-Za-z])/g, ' ');
   if (spoken) {
     s = s.replace(/(\d+(?:\.\d+)?)\s+times\s+(?:10|ten)\s+to\s+the\s+(?:power\s+of\s+)?(?:(minus|negative|plus)\s+)?(\d+)(?:st|nd|rd|th)?(?:\s+power)?/gi,
       (_, m, sign, e) => `${m}e${!sign || sign === 'plus' ? '' : '-'}${e}`);
