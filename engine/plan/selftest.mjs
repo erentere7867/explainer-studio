@@ -12,6 +12,7 @@ import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } 
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
+import { prepareBoard } from '../ai/live.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { questionBoard, questionNumberOf, synthesizeReading } from '../ai/question-board.mjs';
 
@@ -278,6 +279,36 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: the recorded elevator repair with figures missing items returns structural errors', () => {
+  const raw = JSON.parse(readFileSync(new URL('./figure-without-items.fixture.json', import.meta.url), 'utf8'));
+  for (const items of [undefined, null, { type: 'graph' }]) {
+    const board = structuredClone(raw);
+    if (items !== undefined) board.beats[1].show[0].items = items;
+    const plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    const { report } = settleBoard(plan, 0, lessonContext(plan), { option: 'B' }, { streaming: true, preserve: true });
+    assert.ok(report.errors.some((e) => e.path.startsWith('boards[0].beats[1].show[0] (figure)') &&
+      (e.field === 'items' || e.message === 'must be array')));
+  }
+});
+
+test('fixes: malformed array fields stay repairable after preparation and settlement', () => {
+  const invalid = [
+    { beats: null },
+    { beats: [{ say: 'Start here.', show: null }] },
+    { beats: [{ say: 'Start here.', cues: {}, show: [] }], cues: [{ do: 'highlight', target: 'missing' }] },
+    { beats: [{ say: 'Start here.' }], derived: {} },
+    { beats: [{ say: 'Start here.' }], derived: [null] },
+    { beats: [{ say: 'Start here.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 2, step: 1, points: {} }] }] },
+    { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] },
+  ];
+  for (const fields of invalid) {
+    const board = { role: 'idea', title: 'The idea', ...fields };
+    const plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    assert.ok(settled(plan, 0, null).report.errors.length, JSON.stringify(fields));
+  }
+});
 test('fixes: do not relocate a pause onto the closing narration', () => {
   for (const [style, options, role, streaming] of [['teach', {}, 'recap', true], ['teach', { recap: false }, 'spot', true],
     ['explain', {}, 'spot', true], ['teach', {}, 'answer', false]]) {
