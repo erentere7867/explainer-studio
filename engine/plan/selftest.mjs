@@ -278,6 +278,53 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: do not relocate a pause onto the closing narration', () => {
+  for (const [style, options, role, streaming] of [['teach', {}, 'recap', true], ['teach', { recap: false }, 'spot', true],
+    ['explain', {}, 'spot', true], ['teach', {}, 'answer', false]]) {
+    const board = { role, title: 'Remember the method', pause: 5, beats: [{ say: 'That is how you solve it.' }] };
+    const plan = { ...ref, style, options, boards: [board] };
+    const { report } = settleBoard(plan, 0, lessonContext(plan), null, { streaming });
+    assert.ok(report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'), `${style} ${role}`);
+    assert.equal(board.beats[0].pause, undefined);
+  }
+});
+test('fixes: do not relocate a pause that exceeds the lesson pause budget', () => {
+  for (const [style, options, priorPauses, expected] of [
+    ['quick', {}, 0, undefined], ['teach', { pauses: false }, 0, undefined], ['explain', {}, 2, undefined], ['explain', {}, 1, 5],
+  ]) {
+    const board = { role: 'step', title: 'Step 1 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
+    const earlier = { role: 'idea', title: 'The idea', beats: Array.from({ length: priorPauses }, () => ({ say: 'Try it first.', pause: 4 })) };
+    const plan = { ...ref, style, options, boards: [earlier, board] };
+    const { report } = settleBoard(plan, 1, lessonContext(plan), null, { streaming: true });
+    assert.equal(report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'), expected === undefined, style);
+    assert.equal(board.beats[0].pause, expected);
+  }
+});
+test('fixes: dropped streamed boards do not spend the pause budget', () => {
+  const dropped = { role: 'idea', title: 'A broken board', beats: [{ say: 'Think.', pause: 4, show: [null] }] };
+  const earlier = { role: 'step', title: 'Step 1 · Find the first result', beats: [{ say: 'Try it first.', pause: 4 }] };
+  const board = { role: 'step', title: 'Step 2 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
+  const plan = { ...ref, style: 'explain', boards: [dropped, earlier, board] };
+  assert.ok(validateBoard(plan, 0).errors.length);
+  const { report } = settleBoard(plan, 2, lessonContext(plan), null, { streaming: true, acceptedBoards: [earlier] });
+  assert.deepEqual(report.errors, []);
+  assert.equal(board.beats[0].pause, 5);
+});
+test('fixes: a board-level pause belongs at the end of the last beat', () => {
+  const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"circuit","id":"circ","source":{"label":"24 V","color":"grey"},"elements":[{"id":"r4","kind":"resistor","label":"4 Ω","value":"4 Ω","branch":"main","color":"blue"},{"id":"r6","kind":"resistor","label":"6 Ω","value":"6 Ω","branch":"parallel","color":"purple"},{"id":"r12","kind":"resistor","label":"12 Ω","value":"12 Ω","branch":"parallel","color":"green"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
+  const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(board.pause, undefined);
+  assert.equal(board.beats[0].pause, undefined);
+  assert.equal(board.beats[1].pause, 5);
+  assert.equal(board.beats[0].cues[0].target, 'circ.r6');
+
+  board.pause = 3;
+  const conflict = settled(plan, 0);
+  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'));
+  assert.equal(board.beats[1].pause, 5);
+});
 test('fixes: an escaped dollar is never a display math delimiter', () => {
   const equation = String.raw`\cos x \$ total`;
   for (const [raw, expected] of [

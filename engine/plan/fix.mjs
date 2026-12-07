@@ -5,7 +5,7 @@ import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
-import { BLOCKS } from './schema.mjs';
+import { BLOCKS, effectiveStyle } from './schema.mjs';
 import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
@@ -85,7 +85,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
 /**
  * Deterministic board repairs keyed on validator error codes (`e.code`), applied before any LLM repair call.
  */
-export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null } = {}) {
+export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, streaming = false, acceptedBoards } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   for (const [ki, beat] of (board.beats || []).entries()) {
     for (let si = (beat.show || []).length - 1; si >= 0; si--) {
@@ -194,6 +194,22 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     } else if (code === 'ANSWER_CUE_WRONG') {
       const done = answerCue(board, e.expected, options);
       if (done) fix(path, done);
+    } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'pause') {
+      const last = board.beats?.at(-1);
+      if (!last || typeof last !== 'object' || last.pause !== undefined
+        || !Number.isFinite(board.pause) || board.pause < 0 || board.pause > 15) continue;
+      const style = effectiveStyle(plan.style, plan.options);
+      const laterRequiredRole = Object.keys(style?.required || {}).some((role) => style.ranks[role][0] > style.ranks[board.role]?.[0]);
+      if (board.pause && (streaming ? !laterRequiredRole : bi === plan.boards.length - 1)) continue;
+      if (board.pause) {
+        const pauseBoards = acceptedBoards ? [...acceptedBoards, board] : plan.boards;
+        const used = pauseBoards.reduce((sum, b) => sum + (Array.isArray(b?.beats) ?
+          b.beats.filter((beat) => typeof beat?.pause === 'number' && beat.pause > 0).length : 0), 0);
+        if (used >= (style?.pauses[1] ?? 0)) continue;
+      }
+      last.pause = board.pause;
+      delete board.pause;
+      fix(path, 'pause moved to the end of the last beat');
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'cues' && Array.isArray(board.cues)) {
       if (!Array.isArray(board.beats) || !board.beats.length) continue;
       for (const cue of board.cues) {
@@ -312,14 +328,14 @@ export function checkBoard(plan, bi, ctx, verified) {
 }
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
-export function settleBoard(plan, bi, ctx, verified) {
+export function settleBoard(plan, bi, ctx, verified, { streaming = false, acceptedBoards } = {}) {
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
     if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
-    const done = fixBoard(plan, bi, report, { values, verified, scope });
+    const done = fixBoard(plan, bi, report, { values, verified, scope, streaming, acceptedBoards });
     if (!done.length) break;
     fixes.push(...done);
     report = checkBoard(plan, bi, ctx, verified);
