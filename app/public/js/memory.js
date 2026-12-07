@@ -2,11 +2,11 @@
 // where all of it can be read and changed later (#/memory). Every answer is saved as it is given.
 import { fill, h, icon, toast } from './dom.js';
 import { go } from './main.js';
-import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store, subscribe } from './store.js';
+import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
   'high-school': [[9, 'Grade 9'], [10, 'Grade 10'], [11, 'Grade 11'], [12, 'Grade 12']],
-  university: [[1, '1st year'], [2, '2nd year'], [3, '3rd year'], [4, '4th year or later']],
+  university: [[1, '1st year'], [2, '2nd year'], [3, '3rd year'], [4, '4th year +']],
 };
 const SUBS = { slower: 'Every step shown', faster: 'Skip the obvious', examples: 'Then the rule', theory: 'Then examples', tr: 'Terms stay in English' };
 const FIELDS = ['Mechanical engineering', 'Medicine', 'Computer science', 'Economics'];
@@ -18,7 +18,7 @@ const attempt = async (f) => { try { await f(); return true; } catch (e) { const
 
 /** A choice of a few, one tap each: `items` are [value, label, sub]; tapping the chosen one again clears it when `clearable`. */
 function choices(label, key, items, { clearable = false, onChange } = {}) {
-  const box = h('div', { class: 'opts', role: 'group', 'aria-label': label });
+  const box = h('div', { class: `opts n${items.length}`, role: 'group', 'aria-label': label });
   const draw = () => fill(box, items.map(([v, text, sub]) => h('button', { class: 'opt', type: 'button', 'aria-pressed': String(profile()[key] === v),
     onclick: async () => {
       const next = clearable && profile()[key] === v ? (key === 'year' ? null : '') : v;
@@ -61,9 +61,11 @@ const removeBtn = (what, onclick) => h('button', { class: 'icon-btn', type: 'but
 function courseList({ dates = false, remove = true, empty }) {
   const list = h('div', { class: 'rows' });
   const draw = () => fill(list, store.memory.courses.length ? store.memory.courses.map((c) => h('div', { class: `row${dates ? ' dated' : ''}` },
-    h('span', { class: 'row-name' }, c.name),
-    dates ? h('input', { class: 'input tabular', type: 'date', min: today(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
-      onchange: async (e) => { if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam; } }) : null,
+    h('input', { class: 'row-name', value: c.name, maxlength: 80, autocomplete: 'off', 'aria-label': `Name of ${c.name}`,
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } },
+      onchange: async (e) => { if (!e.target.value.trim() || !(await attempt(() => setCourse(c.id, { name: e.target.value })))) e.target.value = c.name; else draw(); } }),
+    dates ? h('label', { class: 'row-date' }, h('span', {}, 'Exam'), h('input', { class: 'input tabular', type: 'date', min: today(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
+      onchange: async (e) => { if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam; } })) : null,
     remove ? removeBtn(c.name, async () => { if (await attempt(() => dropCourse(c.id))) draw(); }) : null))
     : h('div', { class: 'row none' }, empty));
   draw();
@@ -74,74 +76,63 @@ function courseAdder(draw) {
     add: async (name) => { await addCourse(name); draw(); } });
 }
 
+/** The courses to add, rename, date and remove: used where they are edited outside this page too. */
+export function coursesEditor() { const c = courseList({ dates: true, empty: 'No courses yet.' }); return [courseAdder(c.draw), c.list]; }
+
 // ── first run ────────────────────────────────────────────────────────────────────────────────────────────────────
 const STEPS = [
-  { title: 'Where are you studying?', lead: 'This sets how deep explanations go and what you are expected to know already.', body: levelFields },
-  { title: 'What are you studying?', lead: 'Your tutor picks examples from your field. A buffer is explained differently to a medic and to a chemical engineer.',
+  { title: 'Where are you in your studies?', lead: 'Sets how deep explanations go and which field the examples come from.',
     body: () => {
       const field = fieldInput(), input = field.querySelector('input');
-      return [field, h('div', { class: 'tries' }, FIELDS.map((f) => h('button', { class: 'chip try', type: 'button',
+      return [levelFields(), field, h('div', { class: 'tries' }, FIELDS.map((f) => h('button', { class: 'chip try', type: 'button',
         onclick: () => { input.value = f; attempt(() => saveProfile({ major: f })); } }, f)))];
     } },
-  { title: 'Which courses are you taking?', lead: 'Type them the way your school names them. Your questions and lessons will be filed under them.',
-    body: () => { const c = courseList({ empty: 'No courses yet. You can add them later too.' }); return [courseAdder(c.draw), c.list]; } },
-  { title: 'Any exams coming up?', lead: 'Add the dates you know. Your tutor knows how long you have and can plan around them.',
-    body: () => courseList({ dates: true, remove: false, empty: 'Add a course first, or skip this step.' }).list },
-  { title: 'How do you like to be taught?', lead: 'You can change any of this later.', body: teachingFields },
+  { title: 'Which courses are you taking?', lead: 'Name them the way your school does. Add an exam date if you know it.',
+    body: () => { const c = courseList({ dates: true, empty: 'No courses yet. You can add them later.' }); return [courseAdder(c.draw), c.list]; } },
+  { title: 'How do you like to be taught?', lead: 'You can change this at any time.', body: teachingFields },
 ];
-
-function knowCard(step) {
-  const { profile: p, courses, choices: ch } = store.memory;
-  const exams = courses.filter((c) => c.exam);
-  const year = YEARS[p.level]?.find(([v]) => v === p.year)?.[1];
-  const row = (k, v, set) => h('div', {}, h('dt', {}, k), h('dd', { class: set ? '' : 'unset' }, v));
-  return [
-    h('header', {}, h('span', {}, 'What your tutor knows'), h('span', { class: 'tabular' }, `${step + 1} of ${STEPS.length}`)),
-    h('dl', {},
-      row('Level', p.level ? [ch.levels[p.level], year].filter(Boolean).join(', ') : 'Not set', p.level),
-      row('Field', p.major || 'Not set', p.major),
-      row('Courses', courses.map((c) => c.name).join(', ') || 'None yet', courses.length),
-      row('Exams', exams.map((c) => `${c.name} ${day(c.exam)}`).join(', ') || 'None yet', exams.length),
-      row('Teaching', [ch.paces[p.pace], ch.orders[p.order], ch.languages[p.language]].filter(Boolean).join(', '), step === STEPS.length - 1)),
-    h('p', {}, 'Used by your lessons and your tutor. You can read and change it any time.'),
-  ];
-}
 
 export function welcomeView(root) {
   let step = 0, busy = false;
   const dots = h('span', { class: 'steps', role: 'img' });
-  const main = h('div', { class: 'onb-step' }), know = h('aside', { class: 'know' });
+  const main = h('div', { class: 'onb-step' }), foot = h('div', { class: 'onb-foot' });
   const finish = async () => {
     if (busy) return;
     busy = true;
     if (await attempt(() => saveProfile({ onboarded: true }))) go('/', { replace: true });
     busy = false;
   };
+  // A field still being typed in saves on leaving it; the step waits for that.
+  const forward = () => { document.activeElement?.blur?.(); return step === STEPS.length - 1 ? finish() : show(step + 1); };
   const show = (n) => {
     step = n;
     const s = STEPS[step], last = step === STEPS.length - 1;
     dots.setAttribute('aria-label', `Step ${step + 1} of ${STEPS.length}`);
     fill(dots, STEPS.map((_, i) => h('i', { class: i <= step ? 'on' : '' })));
-    const next = h('button', { class: 'btn primary', type: 'button', onclick: () => {
-      // A field still being typed in saves on leaving it; the step waits for that.
-      document.activeElement?.blur?.();
-      return last ? finish() : show(step + 1);
-    } }, last ? 'Open my study space' : 'Continue', icon('chevron'));
-    fill(main, h('h1', {}, s.title), h('p', { class: 'lead' }, s.lead), s.body(),
-      h('div', { class: 'onb-foot' }, next, step ? h('button', { class: 'btn quiet', type: 'button', onclick: () => show(step - 1) }, 'Back') : null));
+    fill(main, h('h1', { tabindex: -1 }, s.title), h('p', { class: 'lead' }, s.lead), s.body());
+    fill(foot, step ? h('button', { class: 'btn quiet', type: 'button', onclick: () => show(step - 1) }, 'Back') : null,
+      h('button', { class: 'btn primary', type: 'button', onclick: forward }, last ? 'Start' : 'Continue', icon('chevron')));
     main.classList.remove('in');
     void main.offsetWidth; // restarts the entrance
     main.classList.add('in');
-    fill(know, knowCard(step));
     main.closest('.scroll')?.scrollTo(0, 0);
+    main.querySelector('h1').focus({ preventScroll: true });
   };
+  // Enter goes on, except in a line that still has something to add and on a button, where it does that instead.
+  main.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT' || e.target.type === 'date') return;
+    if (e.target.closest('.add-row') && e.target.value.trim()) return;
+    e.preventDefault();
+    forward();
+  });
   root.replaceChildren(
     h('header', { class: 'topbar onb-bar' },
       h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio')),
-      dots, h('button', { class: 'btn quiet sm', type: 'button', onclick: finish }, 'Skip setup')),
-    h('div', { class: 'scroll' }, h('main', { class: 'page onb' }, main, know)));
+      dots, h('button', { class: 'btn quiet sm', type: 'button', onclick: finish }, 'Skip')),
+    h('div', { class: 'scroll' }, h('main', { class: 'page onb' }, main)),
+    foot);
   show(0);
-  return subscribe(() => fill(know, knowCard(step)));
+  return null;
 }
 
 // ── the memory page ──────────────────────────────────────────────────────────────────────────────────────────────

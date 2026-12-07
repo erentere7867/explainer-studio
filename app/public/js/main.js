@@ -41,6 +41,12 @@ function route() {
 }
 
 addEventListener('popstate', route);
+// "/" puts the cursor in the ask box, from anywhere that is not already a place to type.
+addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], dialog')) return;
+  const box = document.querySelector('.ask textarea');
+  if (box) { e.preventDefault(); box.focus(); }
+});
 
 // iOS home-screen apps with a see-through status bar (WebKit bug 236445): the page can come out shorter than the
 // screen by about the status bar's height, so everything sits that much too high with a strip left at the bottom.

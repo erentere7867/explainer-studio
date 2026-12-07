@@ -30,7 +30,11 @@ export async function api(path, opts = {}) {
 export function titleOf(j) {
   if (j.title) return j.title;
   const first = j.questions?.[0]?.text?.split('\n')[0]?.replace(/\s+/g, ' ').trim();
-  return first ? (first.length > 70 ? `${first.slice(0, 68)}…` : first) : j.name || 'Question';
+  if (!first) return j.name || 'Question';
+  if (first.length <= 70) return first;
+  let cut = first.slice(0, 68);
+  if ((cut.match(/\$/g) || []).length % 2) cut = cut.slice(0, cut.lastIndexOf('$')).trimEnd(); // never half a formula
+  return `${cut}…`;
 }
 export const renameJob = async (id, title) => { upsert((await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })).job); };
 /** Files an upload under one of the student's courses ('' for none). */

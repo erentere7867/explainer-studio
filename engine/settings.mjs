@@ -35,8 +35,7 @@ const COMMON_START = [
 ];
 
 const COMMON_END = [
-  { key: 'speed', group: 'Voice', label: 'Speed', stage: 'build', type: 'number', default: 1.1, min: 0.9, max: 1.25, step: 0.05,
-    hint: 'pitch is kept; above 1.25 the words themselves get hard to follow' },
+  { key: 'speed', group: 'Voice', label: 'Speed', stage: 'build', type: 'number', default: 1.1, min: 0.9, max: 1.25, step: 0.05 },
   { key: 'gaps', group: 'Voice', label: 'Silence between sentences', stage: 'build', type: 'choice', default: 'tight',
     choices: { natural: { label: 'natural', hint: 'as the voice read it' }, tight: { label: 'tight', hint: 'short breaths (default)' },
       brisk: { label: 'brisk', hint: 'very short breaths' } } },
