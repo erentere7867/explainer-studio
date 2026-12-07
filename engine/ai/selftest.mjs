@@ -97,6 +97,13 @@ await test('answer check: per scopes a compound denominator', () => {
   assert.deepEqual(verifyAnswer(q, answer), answer);
   assert.match(verifyAnswer(q, { ...answer, option: 'B' }).problem, /closest option.*is A/);
 });
+await test('quiz grading: an explicit cancelled unit is not an omitted unit', async () => {
+  const { checkReply } = await import('./quiz.mjs');
+  const q = { options: [], unit: 'm', answer: { value: 5 } };
+  assert.deepEqual(checkReply(q, '5 meters per meter'), { correct: false, why: 'unit' });
+  assert.deepEqual(checkReply(q, '5'), { correct: true });
+  assert.deepEqual(checkReply({ ...q, unit: 'm/m' }, '5 meters per meter'), { correct: true });
+});
 await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
   const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
   assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');

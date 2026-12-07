@@ -76,7 +76,7 @@ export function inUnit(reply, targetUnit) {
   const a = unitFactors(reply.unit), b = unitFactors(targetUnit);
   if (!a || !b) return null;
   const ak = Object.keys(a), bk = Object.keys(b);
-  if (!ak.length || !bk.length || unitKey(reply.unit) === unitKey(targetUnit)) return reply.value;
+  if (!String(reply.unit ?? '').trim() || !String(targetUnit ?? '').trim() || unitKey(reply.unit) === unitKey(targetUnit)) return reply.value;
   if (ak.length !== bk.length) return null;
   let factor = 1;
   const left = new Map(Object.entries(b));
