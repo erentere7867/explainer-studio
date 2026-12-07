@@ -155,6 +155,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   let held = null, heldDepth = 0; // push(line) compatibility for a writer that pretty-prints its JSON across lines
   let scanInStr = false, scanEsc = false, depth = 0, buf = '';
   let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false;
+  let firstLine = '', jsonLines = false;
   const read = (text) => {
     try { return JSON.parse(text); } catch {}
     const closed = closeLists(text);
@@ -179,6 +180,22 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     const events = [];
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
+      if (firstLine !== null) {
+        if (ch !== '\n') firstLine += ch;
+        else if (firstLine.trim() && !/^```(?:jsonl?)?$/i.test(firstLine.trim())) {
+          try {
+            const hdr = JSON.parse(firstLine);
+            jsonLines = Boolean(out.plan && hdr && !hdr.role && !Object.hasOwn(hdr, 'boards'));
+          } catch {}
+          firstLine = null;
+        } else firstLine = '';
+      }
+      if (jsonLines && ch === '\n' && depth) {
+        depth = 0;
+        buf = '';
+        log(`${id}: an incomplete JSON Lines record was skipped`);
+        continue;
+      }
       const activeDepth = inBoards ? boardDepth : depth;
       if (activeDepth === 0) {
         if (ch === '{') {
@@ -204,11 +221,12 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
         const text = buf; buf = '';
         if (!streamedOuter) events.push(...whole(text));
         streamedOuter = false;
-      } else if (ch === '[' && depth === 1 && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
+      } else if (ch === '[' && depth === 1 && !jsonLines && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
         try {
           const hdr = read(`${buf.replace(/,?\s*"boards"\s*:\s*\[$/, '')}}`);
           if (hdr && typeof hdr === 'object' && !hdr.role) {
             inBoards = true; boardDepth = 0; boardBuf = ''; streamedOuter = true; buf = '';
+            firstLine = null;
             events.push(...take(hdr));
           }
         } catch {}

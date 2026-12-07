@@ -1368,6 +1368,31 @@ await test('libra-tts voice/style mapping and printed Question N propagation int
   assert.equal(stream.plan.label, 'Question 9');
 });
 
+await test('live: malformed token-draw JSONL record does not consume subsequent boards', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
+  const brokenIdea = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
+  const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
+  const payload = [header, brokenIdea, JSON.stringify(step), JSON.stringify(answer)].join('\r\n');
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards, [step, answer]);
+});
+
+await test('live: factory-alarm boards nested inside beats are not promoted', async () => {
+  const { lessonStream } = await import('./live.mjs');
+  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+  const nested = { role: 'step', title: 'Calculate a rate', beats: [{ say: 'Use the conditional rate.' }] };
+  const payload = '{"topic":"Alarms","boards":[{"role":"idea","title":"The big idea","beats":[{"say":"Start here."},' +
+    JSON.stringify(nested) + ']}]}';
+  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+  stream.end();
+  assert.deepEqual(stream.boards.map((b) => b.role), ['idea']);
+  assert.deepEqual(stream.boards[0].beats[1], nested);
+});
+
 await test('live: lessonStream.pushDelta streams header and boards incrementally inside one JSON object', async () => {
   const { lessonStream } = await import('./live.mjs');
   const stream = lessonStream({
