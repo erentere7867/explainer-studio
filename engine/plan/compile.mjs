@@ -10,8 +10,8 @@ const COLUMN = { wide: { L: 1776 }, split: { L: 916, R: 796 }, half: { L: 856, R
 const MAX_SCALE = 1.5; // drawing units -> px; labels are drawn at 22–30 units, so 1.2–1.5 keeps them 30–40 px
 const MAX_HEIGHT = { wide: 560, R: 600 };
 
-export function compilePlan(plan) {
-  const report = validatePlan(plan);
+export function compilePlan(plan, options) {
+  const report = validatePlan(plan, options);
   if (!report.ok) throw new Error(`invalid lesson plan:\n${formatReport(report)}`);
   const scenes = plan.boards.map((board, bi) => compileBoard(board, bi, report.held));
   return { part: { label: plan.label, topic: plan.topic, scenes }, report };
