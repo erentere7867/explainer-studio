@@ -102,7 +102,7 @@ const handleAccount = createAccountRoutes({ db: appDb, ledger, config, sse });
 const handleJobs = createJobsRoutes({ config, db: appDb, ledger, sse, jobs, learning });
 const handleLessons = createLessonsRoutes({ config, db: appDb, jobs, learning });
 const handleTutor = createTutorRoutes({ config, db: appDb, ledger, jobs, learning, memory });
-const handleMemory = createMemoryRoutes({ memory });
+const handleMemory = createMemoryRoutes({ memory, jobs });
 const handleMedia = createMediaRoutes({ config, jobs });
 
 const server = createServer(async (req, res) => {

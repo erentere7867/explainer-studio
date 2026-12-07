@@ -105,6 +105,8 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
         job.name = text.slice(0, 60).replace(/\s+/g, ' ');
       }
       jobs.set(id, job);
+      // A course chosen with the upload ('' for none on purpose); left out, the app files it once it is read.
+      if (form.has('course') && !jobs.setCourse(job, String(form.get('course')))) delete job.courseId;
       jobs.enqueue(jobs.readJob(job, user));
       return reply(res, 200, { id, job: jobs.publicJob(job) });
     }
@@ -113,8 +115,12 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
       const job = jobs.get(one[1]);
       if (!jobs.canAccess(user, job)) return reply(res, 404, { error: 'no such upload' });
       if (req.method === 'PATCH') {
-        const title = String((await readJson(req, 1e4)).title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
-        if (title) job.title = title; else delete job.title;
+        const patch = await readJson(req, 1e4);
+        if (Object.hasOwn(patch, 'courseId') && !jobs.setCourse(job, String(patch.courseId ?? ''))) return reply(res, 400, { error: 'no such course' });
+        if (Object.hasOwn(patch, 'title') || !Object.hasOwn(patch, 'courseId')) {
+          const title = String(patch.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          if (title) job.title = title; else delete job.title;
+        }
         jobs.changed(job, { now: true });
         return reply(res, 200, { ok: true, job: jobs.publicJob(job) });
       }
