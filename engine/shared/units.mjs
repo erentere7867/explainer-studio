@@ -6,8 +6,8 @@ const normUnit = (u) => String(u ?? '').trim()
   .replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r) => `^${[...r].map((c) => SUP[c]).join('')}`)
   .normalize('NFKC').replace(/[−–]/g, '-').replace(/\blitres?\b|\bliters?\b/gi, 'L')
   .replace(/\bkilomet(?:er|re)s?\b/gi, 'km').replace(/\bmet(?:er|re)s?\b/gi, 'm')
-  .replace(/\bjoules?\b/gi, 'J').replace(/\bminutes?\b/gi, 'min').replace(/\bhours?\b/gi, 'h')
-  .replace(/\bdeg\s*([CF])\b/gi, '°$1').replace(/\^\s*°/g, '°').replace(/[·*×⋅]/g, ' ').trim();
+  .replace(/\bjoules?\b/gi, 'J').replace(/\bseconds?\b/gi, 's').replace(/\bminutes?\b/gi, 'min').replace(/\bhours?\b/gi, 'h')
+  .replace(/\bdeg\s*([CF])\b/gi, '°$1').replace(/\^\s*°/g, '°').replace(/[·×⋅]/g, '*').trim();
 
 const canonAtom = (r) => (/^°[CF]$/i.test(r) ? `°${r[1].toUpperCase()}` : r === 'l' ? 'L'
   : /^[GMkdcmµμunp]l$/.test(r) ? `${r[0]}L` : r.replace(/μ/g, 'µ'));
@@ -19,7 +19,7 @@ export function unitFactors(u) {
   const toks = [];
   for (let i = 0; i < s.length;) {
     if (/\s/.test(s[i])) { i++; continue; }
-    if ('()/^'.includes(s[i])) { toks.push([s[i], s[i++]]); continue; }
+    if ('()/^*'.includes(s[i])) { toks.push([s[i], s[i++]]); continue; }
     const m = /^([+-]?\d+)|^(°[CFcf]?|[A-Za-zµμΩÅ%]+)/.exec(s.slice(i));
     if (!m) return null;
     toks.push(m[1] ? ['n', Number(m[1])] : /^per$/i.test(m[2]) ? ['per'] : ['a', canonAtom(m[2])]);
@@ -45,20 +45,31 @@ export function unitFactors(u) {
     const exp = readExp();
     return exp == null ? null : { [t[1]]: exp };
   };
-  const parseSeq = (inParen) => {
-    const out = {};
-    let saw = false, denominator = false;
-    while (pos < toks.length) {
-      if (toks[pos][0] === ')') return inParen && saw ? (pos++, out) : null;
-      if (toks[pos][0] === 'per') {
-        if (!saw || denominator || !['a', '('].includes(toks[++pos]?.[0])) return null;
-        denominator = true;
-      }
-      const neg = toks[pos][0] === '/';
-      if (neg && (!saw || ++pos >= toks.length)) return null;
+  const parseProduct = (op) => {
+    const grouped = toks[pos]?.[0] === '(';
+    const product = parseItem();
+    if (!product) return null;
+    // Explicit products bind to a solidus; "per" also binds whitespace-separated factors.
+    while (toks[pos]?.[0] === '*' || (op === 'per' && !grouped && ['a', '('].includes(toks[pos]?.[0]))) {
+      if (toks[pos][0] === '*') pos++;
       const item = parseItem();
       if (!item) return null;
-      add(out, item, neg === denominator ? 1 : -1);
+      add(product, item, 1);
+    }
+    return product;
+  };
+  const parseSeq = (inParen) => {
+    const out = {};
+    let saw = false;
+    while (pos < toks.length) {
+      const op = toks[pos][0];
+      if (op === ')') return inParen && saw ? (pos++, out) : null;
+      if (op === '/' && !saw) return null;
+      const divides = op === '/' || op === 'per';
+      if (divides) pos++;
+      const product = parseProduct(op);
+      if (!product) return null;
+      add(out, product, divides ? -1 : 1);
       saw = true;
     }
     return inParen ? null : out;

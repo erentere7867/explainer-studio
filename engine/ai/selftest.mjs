@@ -97,6 +97,22 @@ await test('answer check: per scopes a compound denominator', () => {
   assert.deepEqual(verifyAnswer(q, answer), answer);
   assert.match(verifyAnswer(q, { ...answer, option: 'B' }).problem, /closest option.*is A/);
 });
+await test('units: a dotted denominator matches a spelled-out denominator', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('J/g·K', 'joules per g K'));
+  assert.ok(sameUnit('J/(g·K)', 'J/g·K'));
+  assert.ok(!sameUnit('J K/g', 'J/g·K'));
+});
+await test('units: repeated and leading per form denominators', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('joules per g per K', 'J/(g K)'));
+  assert.ok(sameUnit('per second', 's^-1'));
+});
+await test('units: a slash after a grouped denominator divides again', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('m per (s) / s', 'm/s^2'));
+  assert.ok(!sameUnit('m per (s) / s', 'm'));
+});
 await test('quiz grading: an explicit cancelled unit is not an omitted unit', async () => {
   const { checkReply } = await import('./quiz.mjs');
   const q = { options: [], unit: 'm', answer: { value: 5 } };
