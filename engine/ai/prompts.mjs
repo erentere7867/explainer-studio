@@ -17,9 +17,9 @@ const EXAMPLES = {
 };
 
 /** Rules every board is checked against: voice narration and number provenance. */
-export const SAY_RULE = '"say" is TTS verbatim: plain English, no $, markup, stage directions, or symbols (Δ×÷°⁻²₂); spell ("18 degrees Celsius") or [[shown|spoken]]: [[ΔV|delta V]], [[Rb-85|rubidium 85]], [[CO2|carbon dioxide]]. Never read options on question board.';
-export const NUMBER_RULE = 'NUMBERS: only from FACTS, question, 0–12, or 1-sf estimate (20,100,0.5). Never compute mentally: write {{expr}} or {{expr:sf}} inline (1–10 sf, default 4; e.g. {{dH-dU}},{{work/P:3}}) over fact/derived names, or add {"name","expr","unit","means"} to board "derived" (AFTER "beats").';
 const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
+export const SAY_RULE = '"say" is read verbatim: no math, markup or stage directions. Spell symbols or use [[ΔV|delta V]]. Do not read question options.';
+export const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":[{"name":"x","expr":"..."}] after "beats" (optional unit, means). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: {"name":"depth","expr":"1.2","unit":"m"}.';
 
 export const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards):
 1. Puzzle first, tools just in time.
@@ -35,12 +35,12 @@ export const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept 
 11. Write for ear: short sentences, units in words, digits ("101 thousand 325"), exact key_sentence, no filler.
 12. Teach recognition clues and ordered recipe.`;
 
-export const FORMAT = `FORMAT: JSON {"version":1,"style":"<style>","label":"Question N","topic":"<topic>","colors":{"<col>":"<meaning>"},"key_sentence":"<1-line big idea; verbatim in say>","answer":{"option":"<A-H>","text":"<answer+units>"},"boards":[{"role":"...","title":"...","layout":"wide|split","beats":[...],"derived":[...]}]}
-Beat: {"say":"<1–3 sentences>","show":[blocks],"cues":[cues],"pause":<s,opt>} ("derived" AFTER "beats").
+export const FORMAT = `FORMAT: Board keys: role, title, layout (wide|split|half|model), beats, derived. Require role, title, beats.
+Beat keys only: "say", "show", "cues", "pause". Require "say"; show/cues are arrays.
 - ${SAY_RULE}
 - ${NUMBER_RULE}
 - ${CURRENCY_RULE}
-- Show/cues fire at beat start or "at" (exact phrase in beat's "say"). "side":"right" = right col of "split". Unique ids ([A-Za-z][A-Za-z0-9_]*) per board; cues target own board. "pause": 4–6 s (6–7 s recap), revealed next beat. Short math.`;
+- "side" on show entries only; "at" is an exact phrase from this beat's "say". IDs unique per board ([A-Za-z][A-Za-z0-9_]*). Pauses: 4–6 s (6–7 s recap), answer next beat.`;
 
 /** Shared cached prefix across all planner styles and mid-lesson changes. */
 export const SHARED_CORE_SYSTEM = `Write narrated-video lesson plans in JSON (engine draws layout; no coordinates/code).
@@ -86,8 +86,8 @@ export function plannerSystem(style) {
   const st = effectiveStyle(style);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
   const required = requiredText(st);
-  const example = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
-  delete example.facts; delete example.source;
+  const { facts, source, boards, ...header } = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
+  const example = [header, ...boards.map(({ derived, ...board }) => derived ? { ...board, derived } : board)];
   const guide = GUIDES[style];
   return `${SHARED_CORE_SYSTEM}
 
@@ -95,8 +95,9 @@ ${guide.text(st)}${guide.includesRoleList ? '' : `
 Boards in order: ${roles.map((r) => `${r}: ${st.roleText(r)}`).join(' | ')}`}
 Required: ${required}.${st.max ? ` Max: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 
+JSON Lines only: header without "boards", then one complete board object per line, no fences or extra text.
 EXAMPLE (${st.name}; match depth, markup, style):
-${JSON.stringify(example)}`;
+${example.map((line) => JSON.stringify(line)).join('\n')}`;
 }
 
 /** A computed value as a board writes it: full precision, and very large or small values as a × 10^n (as the tutor
@@ -183,10 +184,7 @@ ${outlineText(lessonOutline(style, options, solved, { label }), st, { qboard: !!
 FACTS (computed by code; the only numbers you may use, besides the question's own, small integers and round estimates):
 ${factTable(facts)}
 
-Before each number you write that is not in FACTS or the question (a difference, a share, a conversion, a rounded
-value, an estimate of two digits or more), put it in that board's "derived" first, as an expression over fact names.
-
-Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'} Return only the JSON lesson plan.${stream ? STREAM_FORMAT(stream.qboard ?? null, stream.colors ?? {}, stream.corrected) : ''}${studentSection(options.learner)}`;
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts?.length ? '' : ' In the header, add "concepts": the 2–5 lower-case names of the concepts this lesson teaches (e.g. "limiting reagent").'}${STREAM_FORMAT(stream?.qboard ?? null, stream?.colors ?? {}, stream?.corrected)}${studentSection(options.learner)}`;
 }
 
 // ───────────────────────────────────────── streamed lessons ─────────────────────────────────────────
@@ -197,15 +195,8 @@ Length: about ${st.words[0]}–${st.words[1]} spoken words in total.${q.concepts
  * correction of a question the playing board shows as it was misread ({ before, after }).
  */
 export const STREAM_FORMAT = (qboard, colors, corrected = null) => `
-STREAMED OUTPUT (this replaces "one JSON object" above). ${qboard ? 'The student is already watching the question board below, so' : 'The student watches each board as soon as it is ready, so'}
-write the lesson as JSON Lines: one complete JSON object per line, nothing else (no code fences, no blank lines, no
-text around them). Every line is shown to the student as soon as it is complete.
-Line 1, the header: {"version":1,"style":"...","label":"...","topic":"...","colors":{...},"key_sentence":"...","answer":{...}}
-${qboard ? `  Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
-` : ''}Then one line per board, in order, starting with ${qboard ? 'the board AFTER the question board' : 'the question board'}:
-  {"role":"...","title":"...","layout":"...","derived":[...],"beats":[...]}   ("derived" only when the board needs it)
-Each board is checked on its own as it arrives (the rules above: its own ids, "at" phrases from its own beats, every
-number a fact, a question's number or a "derived" value of this or an earlier board).${qboard ? `
+STREAMED OUTPUT: header first, then boards in order${qboard ? ', starting AFTER the question board' : ', starting with the question board'}.${qboard ? `
+Keep the question board's colours with the same meanings (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
 THE QUESTION BOARD (already written and playing; do not write it again):
 ${JSON.stringify(qboard)}` : ''}${qboard && corrected ? `
 It shows the question as a quick reader copied it from the photo, and the solver, reading the original, corrected it:
@@ -229,8 +220,7 @@ Reply with the board alone, as one JSON object on one line:
 ("derived" only when needed, placed after "beats"; "pause": <seconds> only where allowed.)
 
 - ${SAY_RULE}
-- Blocks appear at beat start (or at "at": exact phrase from this beat's "say"). "side":"right" puts a block in the right column of "layout":"split".
-- Cues fire at "at" (from this beat's "say") and target only ids on this board: "<id>", "<comp>.<part>", "<opts>.B".
+- Beat keys only: "say", "show", "cues", "pause". "side" on show entries only. Blocks/cues fire at beat start or "at": exact phrase from this beat's "say".
 - Ids: [A-Za-z][A-Za-z0-9_]*, unique within the board. One colour per quantity: {blue|...} in text, \\blue{...} in TeX, "color":"blue" in drawings.
 - ${NUMBER_RULE}
 - ${CURRENCY_RULE}

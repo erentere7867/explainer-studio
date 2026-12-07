@@ -682,6 +682,26 @@ test('v2 prompts: shared prefix across styles and changes, compact exemplars val
   }
 });
 
+test('planner format uses the validated beat and cue fields and demonstrates JSON Lines', () => {
+  for (const style of ['quick', 'explain', 'teach']) {
+    const system = plannerSystem(style);
+    assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
+    assert.match(system, /"side" on show entries only/);
+    assert.match(system, /\{"do":"reveal","target":"cir\.r6"\}/);
+    assert.match(system, /\{"do":"answer","target":"opts\.B"\}/);
+    assert.match(system, /highlight\|dim: <id> or <id>\.<part>; reveal: <component>\.<part>; answer\|pick\|strike: <options>\.<letter>/);
+    assert.match(system, /"stack":"12 layers"/);
+    assert.match(system, /exact FACTS names or earlier "derived" names/);
+    const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
+    assert.ok(!Object.hasOwn(header, 'boards'));
+    assert.equal(boards[0].role, 'question');
+    assert.equal(validatePlan({ ...header, boards }).ok, true);
+    for (const board of boards.filter((b) => b.derived)) {
+      assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
+    }
+  }
+});
+
 test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {
   const plan = withFacts();
   plan.computed = { secret_intermediate: 42.375, nan_val: NaN };
