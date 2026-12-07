@@ -391,6 +391,18 @@ test('board math recognizes spaced, attached and adjacent spans from boardTex', 
     assert.equal([...words(text).matchAll(/class="katex"/g)].length, spans, text);
   }
 });
+test('price markers do not pair with padded or display math or other prices', () => {
+  for (const equation of ['$$x^2$$', '$ \\frac{a}{b} $']) {
+    const html = words(boardTex('Pay $20, then read ' + equation));
+    assert.ok(html.includes('$20'), html);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, 1, html);
+  }
+  for (const [text, prices] of [['$.50 or $1.25', ['$.50', '$1.25']], ['$ 20 or $30', ['$', '20', '$30']]]) {
+    const html = words(boardTex(text));
+    assert.ok(!html.includes('katex'), html);
+    for (const price of prices) assert.ok(html.includes('>' + price + '</span>'), html);
+  }
+});
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));

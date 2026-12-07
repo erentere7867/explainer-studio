@@ -61,7 +61,7 @@ export function boardTex(s) {
     re.lastIndex = i;
     const m = re.exec(out);
     if (!m) break;
-    if ([...mathSpans(out)].some((span) => m.index > span.index && m.index < span.index + span[0].length)) {
+    if ([...mathSpans(out)].some(({ start, end }) => m.index > start && m.index < end)) {
       i = m.index + m[0].length; continue;
     }
     const end = closing(out, m.index + m[0].length - 1);

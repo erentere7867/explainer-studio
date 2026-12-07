@@ -192,7 +192,7 @@ export function cleanQuestionText(text) {
 /** Spans of `$...$` / `$$...$$` maths blocks so quantity highlights never slice inside TeX. */
 function texSpans(s) {
   const out = [];
-  for (const m of mathSpans(s)) out.push([m.index, m.index + m[0].length]);
+  for (const { start, end } of mathSpans(s)) out.push([start, end]);
   return out;
 }
 
