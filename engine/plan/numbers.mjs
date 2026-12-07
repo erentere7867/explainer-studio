@@ -155,31 +155,6 @@ export function matchNumber(t, values) {
   return { ok: false, nearest: best };
 }
 
-/** A known value as the shortest decimal it is (float noise dropped: 0.1 * 3 is "0.3"). */
-const plain = (w) => String(+w.toPrecision(12));
-
-/**
- * The verified spelling of a written number that is not a known value but is one of them written carelessly, or null:
- * written with more digits than the value has ("0.27847" for a value of exactly 0.2785: the extra digits were made up,
- * so they go), or rounded wrongly in its last digit ("24.2017" for 24.20178: it becomes "24.2018"). Only numbers with
- * four or more significant digits, and only when exactly one known value is that close, so no other number can be
- * meant; the value itself never changes, only how many of its digits are shown.
- */
-export function snapNumber(t, values) {
-  const n = Number(t), sig = t.replace('.', '').replace(/^0+/, '').length;
-  if (!n || sig < 4 || matchNumber(t, values).ok) return null;
-  const ulp = 10 ** -place(t);
-  const found = new Set();
-  for (const v of values) {
-    const a = Math.abs(v.value);
-    if (!a || !Number.isFinite(a)) continue;
-    const k = Math.round(Math.log10(n / a)), w = a * 10 ** k, shown = plain(w);
-    if (decimals(shown) < decimals(t) && Number(n.toFixed(decimals(shown))) === Number(shown)) found.add(shown); // extra digits
-    else if (Math.abs(n - w) <= 2 * ulp) found.add(Math.abs(n - w) <= ulp * 1.0001 ? w.toFixed(Math.max(0, place(t))) : '?'); // last digit
-  }
-  return found.size === 1 && !found.has('?') ? [...found][0] : null;
-}
-
 /** Texts of a block that are drawn on the board (labels of components included). */
 function boardStrings(b) {
   const out = [];

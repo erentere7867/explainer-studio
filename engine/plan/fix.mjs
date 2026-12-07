@@ -3,7 +3,7 @@
 import { LETTERS } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
-import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
 import { shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
@@ -172,31 +172,18 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const value = typeof o?.[key] === 'string' ? o[key].toLowerCase() : null;
       const hits = value ? allowed.filter((a) => value.includes(String(a).toLowerCase())) : [];
       if (hits.length === 1) { fix(path, `"${o[key]}" -> "${hits[0]}"`); o[key] = hits[0]; }
-    } else if (code === 'UNTRACED_NUMBER' || e.number) {
-      const snapped = snapNumber(e.number, values);
-      const beat = beatOf(path);
-      if (snapped && beat) {
-        const re = new RegExp(`(?<![\\d.])${e.number.replace('.', '\\.')}(?![\\d]|\\.\\d)`, 'g');
-        const si = /show\[(\d+)\]/.exec(path.slice(path.indexOf(' ')))?.[1];
-        if (si === undefined) {
-          beat.say = beat.say.replace(re, snapped);
-          for (const o of [...(beat.cues || []), ...(beat.show || [])]) if (typeof o?.at === 'string') o.at = o.at.replace(re, snapped);
-        } else eachString(beat.show[Number(si)], (x, key) => (typeof x === 'number' ? (x === Number(e.number) ? Number(snapped) : undefined)
-          : key === 'at' ? undefined : x.replace(re, snapped)));
-        fix(path, `${e.number} written as the computed ${snapped}`);
-      } else if (!matchNumber(e.number, nonOptionValues).ok) {
-        const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);
-        if (verifiedLHS) {
-          let vk = 0;
-          while (`_v${vk}` in evalScope) vk++;
-          const name = `_v${vk}`;
-          (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
-          evalScope[name] = verifiedLHS.value;
-          const entry = { name, value: verifiedLHS.value };
-          values.push(entry);
-          nonOptionValues.push(entry);
-          fix(path, `${e.number} verified from ${verifiedLHS.expr}`);
-        }
+    } else if (e.number && !matchNumber(e.number, nonOptionValues).ok) {
+      const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);
+      if (verifiedLHS) {
+        let vk = 0;
+        while (`_v${vk}` in evalScope) vk++;
+        const name = `_v${vk}`;
+        (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
+        evalScope[name] = verifiedLHS.value;
+        const entry = { name, value: verifiedLHS.value };
+        values.push(entry);
+        nonOptionValues.push(entry);
+        fix(path, `${e.number} verified from ${verifiedLHS.expr}`);
       }
     }
   }
