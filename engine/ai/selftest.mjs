@@ -83,6 +83,10 @@ await test('answer check: grouped units and unparsed distractors do not bypass n
     { value: 0.5, unit: 'm/s', option: 'B' }).problem, /closest option.*is A/);
   assert.equal(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }).option, 'B');
 });
+await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
+  const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
+  assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');
+});
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);

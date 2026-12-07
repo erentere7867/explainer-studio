@@ -83,7 +83,7 @@ export function verifyAnswer(q, ans) {
       return Number.isFinite(v) ? Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12) : Infinity;
     });
     const closest = Math.min(...rel);
-    if (closest <= 0.015 || !option || quantities[picked]) {
+    if (!option || quantities[picked]) {
       if (closest === Infinity) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}` };
       const k = rel[picked] === closest ? picked : rel.indexOf(closest);
       if (closest > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
