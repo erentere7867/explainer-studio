@@ -251,6 +251,12 @@ test('number check: TeX multiplication preserves the decimal and scientific valu
   assert.deepEqual(numbersIn(String.raw`\xrightarrow{\times0.825} \cdot1.085`), ['0.825', '1.085']);
   assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot0.825`), ['2e-3', '0.825']);
 });
+test('number check: TeX multipliers cannot act as thousands separators', () => {
+  assert.deepEqual(numbersIn(String.raw`2\times825`), ['2', '825']);
+  assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot825`), ['2e-3', '825']);
+  assert.deepEqual(numbersIn(String.raw`2\cdot-825`), ['2', '-825']);
+  assert.deepEqual(numbersIn('2 825'), ['2825']);
+});
 test('number check: physical constants match at the precision they are written; a written exponent is exact', () => {
   const v = [{ name: 'hc', value: 1.9864748e-25 }, { name: 'h', value: 6.626e-34 }, { name: 'NA', value: 6.02214076e23 }];
   assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475e-25', '6.626e-34']);
