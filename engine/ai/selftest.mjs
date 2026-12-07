@@ -83,6 +83,14 @@ await test('answer check: grouped units and unparsed distractors do not bypass n
     { value: 0.5, unit: 'm/s', option: 'B' }).problem, /closest option.*is A/);
   assert.equal(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }).option, 'B');
 });
+await test('answer check: spelled-out option units match solver abbreviations', () => {
+  for (const [options, value, unit, option] of [
+    [['96 kilometers per hour', '100 kilometers per hour', '104 kilometers per hour'], 100, 'km/h', 'B'],
+    [['7.15 meters', '14.65 meters', '18.40 meters'], 14.65, 'm', 'B'],
+    [['1800 joules', '2700 joules', '3600 joules'], 3600, 'J', 'C'],
+    [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
+  ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
+});
 await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
   const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
   assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');
