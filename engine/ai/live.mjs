@@ -22,6 +22,7 @@ import { ttsUsage } from '../tts.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { effectiveStyle } from '../plan/schema.mjs';
 import { formatReport, isBlockingLessonError, isBoardWarning, isUntraced, lessonContext, liveBoardReport, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
+import { coerceBoardText } from '../plan/coerce-text.mjs';
 import { closeLists, normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { questionBoard } from './question-board.mjs';
@@ -118,8 +119,11 @@ function writeNote(role, { verified, entry, label }) {
  * and formulas the voice would misread given a spoken form, markup and stage directions dropped from the narration, box
  * headings, maths markup put in maths, colours declared. What the board's check then finds is fixed by settleBoard. */
 export function prepareBoard(plan, board) {
+  const coerced = coerceBoardText(board);
+  if (!Array.isArray(board.beats) || board.beats.some((beat) => !beat || typeof beat !== 'object' ||
+      (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return coerced;
   const derived = [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => (b && b !== board ? b.derived || [] : []))];
-  return [...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors })];
+  return [...coerced, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true })];
 }
 
 /** The planner's request for a streamed lesson: the style's fixed system prompt, and the lesson's own text. */
@@ -411,7 +415,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null;
     const settle = (bi) => {
-      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted });
+      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted, preserve: true });
       if (fixes.length) (summary.fixed ||= []).push(...fixes);
       return report;
     };
@@ -427,25 +431,23 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         }
       }
       r = liveBoardReport(r);
-      if (maxBoardRepairs > 0 && r.errors.length) {
+      for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
         const req = repairRequest({ plan, bi, report: r, style, options });
         let text;
         try { text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' }); }
-        catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); }
-        if (text !== undefined) {
-          try {
-            const fixed = parseJsonAnswer(text);
-            fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
-            if (!fixed.title || boards[bi].role === 'step') fixed.title = originalTitle[bi] || boards[bi].title;
-            const fixes = prepareBoard(plan, fixed);
-            if (fixes.length) (summary.normalized ||= []).push(...fixes);
-            if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
-            boards[bi] = fixed;
-          } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
-          if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
-          r = liveBoardReport(settle(bi));
-        }
+        catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); break; } // dropped (and written again if needed)
+        try {
+          const fixed = parseJsonAnswer(text);
+          fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
+          if (!fixed.title || boards[bi].role === 'step') fixed.title = originalTitle[bi] || boards[bi].title;
+          const fixes = prepareBoard(plan, fixed);
+          if (fixes.length) (summary.normalized ||= []).push(...fixes);
+          if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
+          boards[bi] = fixed;
+        } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
+        if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
+        r = liveBoardReport(settle(bi));
       }
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
       for (const w of r.warnings) log(`${q.id}: board ${bi + 1} warning: ${w.path}: ${w.message}`);

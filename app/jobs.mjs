@@ -33,6 +33,7 @@ export function createJobManager({ config, db, ledger, sse }) {
 
   const jobFile = (id) => join(DATA, 'jobs', id, 'job.json');
   const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
+  const savedLessonArgs = (command, dir, part) => [command, dir, '--only', part, '--live-plan'];
   const indexJob = (job) => {
     if (!job?.id) return;
     const uid = job.userId || 'owner';
@@ -387,7 +388,7 @@ export function createJobManager({ config, db, ledger, sse }) {
       if (existsSync(solution) && !(await readdir(mine).catch(() => [])).some((n) => n.startsWith(`${qid}-`))) {
         await mkdir(mine, { recursive: true }); await cp(solution, join(mine, `${qid}-shared.json`));
       }
-      const r = await runEngine(lesson, ['check', lessonDir, '--only', part, '--rebuild', '--live-plan']);
+      const r = await runEngine(lesson, [...savedLessonArgs('check', lessonDir, part), '--rebuild']);
       if (!succeeded(r, lesson) || !(await stat(join(dir, 'index.html')).then((st) => st.mtimeMs >= lesson.started, () => false))) return fail(lesson, r);
       await completeLesson(lesson, dir, { summaryName: 'summary.json', isReused: true, extra: { page: `/lesson/${job.id}/${part}/`, video: null, mp4: null } });
     };
@@ -453,7 +454,7 @@ export function createJobManager({ config, db, ledger, sse }) {
       const started = Date.now();
       lesson.mp4.status = 'running'; changed(job);
       const log = await openLog(job.id, `${part}-mp4`), run = {};
-      const r = await runCli(['render', join(DATA, 'lessons', lessonFolder(job.id, part)), '--only', part], { log, onEvent: (e) => applyEvent(run, e) });
+      const r = await runCli(savedLessonArgs('render', join(DATA, 'lessons', lessonFolder(job.id, part)), part), { log, onEvent: (e) => applyEvent(run, e) });
       log.end();
       const fresh = await stat(join(partDir(job.id, part), 'video.mp4')).then((st) => st.mtimeMs > started, () => false);
       lesson.mp4 = r.code === 0 && run.end?.ok && fresh ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };

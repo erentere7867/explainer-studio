@@ -658,6 +658,18 @@ test('explicit math pairs take precedence; escaped and legacy prices stay litera
     if (price) assert.ok(html.includes('>' + price + '</span>'), text);
   }
 });
+
+await test('live coercion preserves authored values and leaves malformed blocks for repair', async () => {
+  const { coerceBoardText } = await import('./coerce-text.mjs');
+  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bulbs.', show: [
+    { type: 'two_bulbs', id: 'tank', bulbs: [{ gas: 'reservoir', volume: 210 }, { gas: 'target', volume: 360 }] },
+    { type: 'list', items: 'invalid array' },
+  ], side: 'right' }] };
+  const expected = structuredClone(board);
+  expected.beats[0].show[0].bulbs.forEach((b) => { b.volume = String(b.volume); });
+  assert.equal(coerceBoardText(board).length, 2);
+  assert.deepEqual(board, expected);
+});
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));
