@@ -222,7 +222,11 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     (beat.cues || []).forEach((cue, ci) => {
       const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
       if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at: cue.at });
-      const [head, part] = cue.target.split('.');
+      const [head, part, ...extra] = cue.target.split('.');
+      if (!head || part === '' || extra.length) {
+        err(path, `invalid cue target "${cue.target}"`, 'use an id or a single part, like "tank.target"');
+        return;
+      }
       const t = ids.get(head);
       if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`, { code: 'UNKNOWN_ID', head }); return; }
       if (t.kind === 'broken') return;
