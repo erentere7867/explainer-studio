@@ -24,7 +24,7 @@ const inCourse = (id) => (j) => (id === 'none' ? !courseOf(j) : j.courseId === i
 /** What a course holds: its uploads, lessons, and the ideas (from the review overview) met in those lessons. */
 export function courseStats(id, overview) {
   const jobs = store.jobs.filter(inCourse(id)), ids = new Set(jobs.map((j) => j.id));
-  const ideas = (overview?.concepts || []).filter((c) => c.lessons?.some((l) => ids.has(l.job)));
+  const ideas = (overview?.concepts || []).filter((c) => (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
   return { jobs, lessons: jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status !== 'failed').length, 0), ideas, secure: ideas.filter((c) => c.status === 'secure').length };
 }
 
