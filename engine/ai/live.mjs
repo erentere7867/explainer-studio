@@ -156,6 +156,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   let held = null, heldDepth = 0; // push(line) compatibility for a writer that pretty-prints its JSON across lines
   let scanInStr = false, scanEsc = false, depth = 0, buf = '';
   let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false;
+  let firstLine = '', jsonLines = false, lineStart = true, candidate = null;
   const read = (text) => {
     try { return JSON.parse(text); } catch {}
     const closed = closeLists(text);
@@ -180,6 +181,23 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     const events = [];
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
+      if (firstLine !== null) {
+        if (ch !== '\n') firstLine += ch;
+        else if (firstLine.trim() && !/^```(?:jsonl?)?$/i.test(firstLine.trim())) {
+          try {
+            const hdr = JSON.parse(firstLine);
+            jsonLines = Boolean(out.plan && hdr && !hdr.role && !Object.hasOwn(hdr, 'boards'));
+          } catch {}
+          firstLine = null;
+        } else firstLine = '';
+      }
+      if (jsonLines && lineStart && ch === '{' && depth > 0 && !scanInStr) {
+        // Do not split off an object where the preceding JSON can legally contain one.
+        const prev = buf.trimEnd().at(-1);
+        if (prev && !'[:,'.includes(prev)) candidate = { offset: buf.length, depth };
+      }
+      if (ch === '\n') lineStart = true;
+      else if (ch !== ' ' && ch !== '\t' && ch !== '\r') lineStart = false;
       const activeDepth = inBoards ? boardDepth : depth;
       if (activeDepth === 0) {
         if (ch === '{') {
@@ -201,15 +219,32 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
         if (ch === '{') boardDepth++;
         else if (ch === '}' && --boardDepth === 0) { const text = boardBuf; boardBuf = ''; events.push(...whole(text)); }
       } else if (ch === '{') depth++;
-      else if (ch === '}' && --depth === 0) {
-        const text = buf; buf = '';
-        if (!streamedOuter) events.push(...whole(text));
-        streamedOuter = false;
-      } else if (ch === '[' && depth === 1 && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
+      else if (ch === '}') {
+        depth--;
+        if (candidate && depth === candidate.depth) {
+          const text = buf.slice(candidate.offset);
+          candidate = null;
+          let board;
+          try { board = read(text); } catch {}
+          if (typeof board?.role === 'string' && typeof board.title === 'string' && Array.isArray(board.beats)) {
+            depth = 0;
+            buf = '';
+            log(`${id}: an incomplete JSON Lines record was skipped`);
+            events.push(...take(board));
+            continue;
+          }
+        }
+        if (depth === 0) {
+          const text = buf; buf = '';
+          if (!streamedOuter) events.push(...whole(text));
+          streamedOuter = false;
+        }
+      } else if (ch === '[' && depth === 1 && !jsonLines && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
         try {
           const hdr = read(`${buf.replace(/,?\s*"boards"\s*:\s*\[$/, '')}}`);
           if (hdr && typeof hdr === 'object' && !hdr.role) {
             inBoards = true; boardDepth = 0; boardBuf = ''; streamedOuter = true; buf = '';
+            firstLine = null;
             events.push(...take(hdr));
           }
         } catch {}
@@ -253,7 +288,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   /** The end of the stream: an object still open is incomplete, whatever bracket repair could make of it. */
   out.end = () => {
     if (held === null && depth === 0 && boardDepth === 0) return [];
-    held = null; heldDepth = 0; depth = 0; boardDepth = 0; inBoards = false; buf = ''; boardBuf = ''; streamedOuter = false;
+    held = null; heldDepth = 0; depth = 0; boardDepth = 0; inBoards = false; buf = ''; boardBuf = ''; streamedOuter = false; candidate = null;
     log(`${id}: an incomplete streamed object was skipped`);
     return [];
   };
