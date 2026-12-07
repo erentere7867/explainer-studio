@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveLesson } from './live.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
-import { normalize, objectAt, renameFields, speakSymbols } from '../plan/fix.mjs';
-import { spokenText } from '../plan/validate.mjs';
+import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { lessonKeys, openLedger } from '../../app/ledger.mjs';
 import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
@@ -61,6 +61,18 @@ await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 const fakeLesson = { short: 'Test', voice: { model: 'fake' }, pace: false };
+await test('live: open answer boxes must match the verified value', () => {
+  const plan = structuredClone(good);
+  const box = { type: 'box', kind: 'answer', title: 'Result', text: 'Volume = 74.61 L' };
+  plan.boards = [{ role: 'answer', title: 'Answer', beats: [{ say: 'Here is the volume.', show: [box] }] }];
+  const check = () => settleBoard(plan, 0, lessonContext(plan), { option: null, value: 19.738, unit: 'L' }).report.errors;
+  assert.ok(check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'wrong box value must be a blocking answer error');
+  box.text = 'Volume = 19.74 L';
+  assert.ok(!check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'rounding to the displayed precision is allowed');
+  box.text = 'Volume = 74.61 L (compare with 19.74 L)';
+  assert.ok(check().some((e) => e.code === 'ANSWER_VALUE_WRONG'), 'an incidental number cannot stand in for the answer');
+});
+
 await test('live: untraced numbers and pacing are logged without repairs or replacements', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-warnings-'));
   const plan = structuredClone(good);

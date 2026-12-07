@@ -227,7 +227,22 @@ function answerCue(board, letter, options) {
   return `${wrong ? `the answer cue picked ${wrong}; ` : ''}answer cue on ${id}.${letter}${blocks.length ? '' : ' (the options shown first)'}`;
 }
 
-/** Validates a board and checks that an answer board selects the verified option. */
+function matchesOpenAnswer(text, value) {
+  const result = text.split(/(?<![<>=])=(?![=])|\\approx|≈/).at(-1);
+  const fraction = /^(?:[^\d-]*?)\\(?:[dt]?frac)\{\s*(-?\d+)\s*\}\{\s*(-?\d+)\s*\}|^[^\d-]*?(-?\d+)\s*\/\s*(-?\d+)/.exec(result);
+  if (fraction) {
+    const actual = Number(fraction[1] ?? fraction[3]) / Number(fraction[2] ?? fraction[4]);
+    return Number.isFinite(actual) && Math.abs(actual - value) <= Math.abs(value) * 1e-12;
+  }
+  const [token] = numbersIn(result);
+  if (token === undefined) return false;
+  const [mantissa, exponent = '0'] = token.split('e');
+  const decimals = (mantissa.split('.')[1] || '').length;
+  const tolerance = 0.5 * 10 ** (Number(exponent) - decimals);
+  return Math.abs(Number(token) - value) <= tolerance * 1.0001;
+}
+
+/** Validates a board and checks its answer against the solver's result. */
 export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
@@ -240,6 +255,15 @@ export function checkBoard(plan, bi, ctx, verified) {
         : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`,
       fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }`,
     });
+  }
+  if (plan.boards[bi].role === 'answer' && !verified?.option && Number.isFinite(verified?.value)) {
+    const boxes = plan.boards[bi].beats.flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
+      .filter((b) => b?.type === 'box' && b.kind === 'answer');
+    const expected = `${verified.value}${verified.unit ? ` ${verified.unit}` : ''}`;
+    if (!boxes.length || boxes.some((box) => typeof box.text !== 'string' || !matchesOpenAnswer(box.text, verified.value))) {
+      r.errors.push({ code: 'ANSWER_VALUE_WRONG', path: `boards[${bi}]`,
+        message: `the answer box must show the verified answer ${expected}`, fix: 'show the verified result in a box with kind "answer"' });
+    }
   }
   return r;
 }
