@@ -1,6 +1,7 @@
 // Post-validation deterministic board repairs (keyed on validator error codes), board settlement,
 // and JSON unclosed-list repair. Re-exports normalization and speech helpers for existing callers.
 import { LETTERS } from '../shared/text.mjs';
+import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
@@ -214,7 +215,19 @@ function answerCue(board, letter, options) {
   return `${wrong ? `the answer cue picked ${wrong}; ` : ''}answer cue on ${id}.${letter}${blocks.length ? '' : ' (the options shown first)'}`;
 }
 
-/** Validates a board and checks that an answer board selects the verified option. */
+function compareOpenAnswer(text, verified) {
+  const match = /^(?:[\p{L} ]+=\s*)?([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[eE]([+-]?\d+))?(?:\s*([\p{L}°%][\p{L}°% /·^²³-]*))?$/u
+    .exec(text.replace(/−/g, '-').trim());
+  if (!match) return null;
+  const [, mantissa, power, unit] = match;
+  if (unit && !sameUnit(unit, verified.unit)) return null;
+  const exponent = Number(power || 0), places = (mantissa.split('.')[1] || '').length;
+  const value = Number(mantissa.replace(/,/g, '')) * 10 ** exponent;
+  const tolerance = 0.5 * 10 ** (exponent - places);
+  return Number.isFinite(value) && tolerance > 0 ? Math.abs(value - verified.value) <= tolerance * 1.0001 : null;
+}
+
+/** Validates a board and checks its answer against the solver's result. */
 export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
@@ -227,6 +240,22 @@ export function checkBoard(plan, bi, ctx, verified) {
         : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`,
       fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }`,
     });
+  }
+  if (plan.boards[bi].role === 'answer' && !verified?.option && Number.isFinite(verified?.value)) {
+    const beats = plan.boards[bi].beats;
+    if (!Array.isArray(beats)) return r;
+    const boxes = beats.flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
+      .filter((b) => b?.type === 'box' && b.kind === 'answer');
+    const expected = `${verified.value}${verified.unit ? ` ${verified.unit}` : ''}`;
+    const comparisons = boxes.map((box) => typeof box.text === 'string' ? compareOpenAnswer(box.text, verified) : null);
+    if (!boxes.length || comparisons.includes(false)) {
+      r.errors.push({ code: 'ANSWER_VALUE_WRONG', path: `boards[${bi}]`,
+        message: `the answer box must show the verified answer ${expected}`, fix: 'show the verified result in a box with kind "answer"' });
+    }
+    if (comparisons.includes(null)) {
+      r.warnings.push({ code: 'ANSWER_VALUE_UNVERIFIED', path: `boards[${bi}]`,
+        message: `could not compare the answer box with the verified answer ${expected}` });
+    }
   }
   return r;
 }

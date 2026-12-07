@@ -98,6 +98,16 @@ const withFacts = () => {
     options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
   return plan;
 };
+test('live rebuild accepts provenance warnings but still rejects broken cues', () => {
+  const plan = withFacts();
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61';
+  assert.throws(() => compilePlan(plan), /74\.61 is not a computed value/);
+  const { part, report } = compilePlan(plan, { live: true });
+  assert.equal(part.scenes.length, plan.boards.length);
+  assert.ok(report.warnings.some((w) => /74\.61 is not a computed value/.test(w.message)));
+  plan.boards[1].beats[2].cues[0].target = 'missing.expansion';
+  assert.throws(() => compilePlan(plan, { live: true }), /with id "missing"/);
+});
 test('number check: every number of the gold lesson traces to a fact or the question', () => {
   const r = checkNumbers(withFacts());
   assert.equal(r.errors.length, 0, JSON.stringify(r.errors, null, 1));
