@@ -11,7 +11,6 @@ const TRIES = ['Find the derivative of x² sin x', 'Why does a buffer resist a c
 
 function accountPillText(acc) {
   if (!acc?.plan) return null;
-  if (acc.plan.id === 'owner') return null; // never changes, so there is nothing to tell
   const detail = typeof acc.credits === 'number' ? `${acc.credits} left` : '';
   return { plan: acc.plan.name, detail };
 }
@@ -97,7 +96,7 @@ export function homeView(root) {
   const ask = askBox(), askText = ask.querySelector('textarea');
   // A new student has nothing to open yet: three questions to try, one tap each.
   const tries = h('div', { class: 'tries ask-tries', hidden: true }, TRIES.map((t) => h('button', { class: 'chip try', type: 'button',
-    onclick: () => { askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));
+    onclick: () => { ask.querySelector('.ask-file:not([hidden]) button')?.click(); askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));
   const continueSec = h('section', { class: 'section', hidden: true });
   const uploadsSec = h('section', { class: 'section' },
     h('div', { class: 'section-head' }, h('h2', {}, 'All uploads'), uploadsHead),
