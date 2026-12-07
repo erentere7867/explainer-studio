@@ -58,7 +58,7 @@ const outOf = (id) => join(ROOT, 'out', name, id);
 async function loadPart(id) {
   const json = join(lessonDir, `${id}.json`);
   if (!existsSync(json)) return (await import(pathToFileURL(join(lessonDir, `${id}.mjs`)))).default;
-  const { part, report } = compilePlan(JSON.parse(readFileSync(json, 'utf8')));
+  const { part, report } = compilePlan(JSON.parse(readFileSync(json, 'utf8')), { live: argv.includes('--live-plan') });
   if (report.warnings.length) console.log(`${id}: ${formatReport({ errors: [], warnings: report.warnings })}`);
   return part;
 }
