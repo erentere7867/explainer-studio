@@ -1,6 +1,7 @@
 // Post-validation deterministic board repairs (keyed on validator error codes), board settlement,
 // and JSON unclosed-list repair. Re-exports normalization and speech helpers for existing callers.
 import { LETTERS } from '../shared/text.mjs';
+import { inUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
@@ -227,19 +228,33 @@ function answerCue(board, letter, options) {
   return `${wrong ? `the answer cue picked ${wrong}; ` : ''}answer cue on ${id}.${letter}${blocks.length ? '' : ' (the options shown first)'}`;
 }
 
-function matchesOpenAnswer(text, value) {
-  const result = text.split(/(?<![<>=])=(?![=])|\\approx|≈/).at(-1);
-  const fraction = /^(?:[^\d-]*?)\\(?:[dt]?frac)\{\s*(-?\d+)\s*\}\{\s*(-?\d+)\s*\}|^[^\d-]*?(-?\d+)\s*\/\s*(-?\d+)/.exec(result);
-  if (fraction) {
-    const actual = Number(fraction[1] ?? fraction[3]) / Number(fraction[2] ?? fraction[4]);
-    return Number.isFinite(actual) && Math.abs(actual - value) <= Math.abs(value) * 1e-12;
+function readBoxQuantity(result) {
+  const text = result.replace(/−/g, '-').replace(/\{[a-z]+(?:#[\w-]+)?\|/g, '')
+    .replace(/\\(?:text|mathrm|blue|orange|green|purple|grey|yellow)\{([^{}]*)\}/g, '$1')
+    .replace(/\\,\s*(?=\d{3}(?!\d))/g, ',')
+    .replace(/\\(?:[,;:! ]|quad\b|qquad\b)/g, ' ').replace(/\$/g, '').trim();
+  const fraction = /(?:([+-]?)\\(?:[dt]?frac)\{\s*([+-]?\d+)\s*\}\{\s*([+-]?\d+)\s*\}|([+-]?\d+)\s*\/\s*([+-]?\d+))/.exec(text);
+  const decimal = /[+-]?(?:\d{1,3}(?:[, \u2009\u202f]\d{3})+(?!\d)|\d+)(?:\.\d+)?(?:(?:e|\s*(?:\\times|\\cdot|×)\s*10\s*\^\s*\{?)([+-]?\d+)\}?)?/i.exec(text);
+  const useFraction = fraction && (!decimal || fraction.index <= decimal.index);
+  const match = useFraction ? fraction : decimal;
+  if (!match) return null;
+  const unit = text.slice(match.index + match[0].length).split(/[✓✔]/, 1)[0].trim()
+    .replace(/\^\{([+-]?\d+)\}/g, '^$1').replace(/\s*\(\s*(?:compare|check|about)\b.*$/i, '').replace(/[}\s.]+$/, '');
+  if (useFraction) {
+    const value = (fraction[1] === '-' ? -1 : 1) * Number(fraction[2] ?? fraction[4]) / Number(fraction[3] ?? fraction[5]);
+    return { value, unit, tolerance: Math.abs(value) * 1e-12 };
   }
-  const [token] = numbersIn(result);
-  if (token === undefined) return false;
-  const [mantissa, exponent = '0'] = token.split('e');
-  const decimals = (mantissa.split('.')[1] || '').length;
-  const tolerance = 0.5 * 10 ** (Number(exponent) - decimals);
-  return Math.abs(Number(token) - value) <= tolerance * 1.0001;
+  const mantissa = match[0].match(/^[+-]?[\d, \u2009\u202f]+(?:\.\d+)?/)[0].replace(/[, \u2009\u202f]/g, '');
+  const exponent = Number(decimal[1] || 0), places = (mantissa.split('.')[1] || '').length;
+  return { value: Number(mantissa) * 10 ** exponent, unit, tolerance: 0.5 * 10 ** (exponent - places) };
+}
+
+function matchesOpenAnswer(text, verified) {
+  const result = text.split(/(?<![<>=])=(?![=])|\\approx|≈/).at(-1);
+  const shown = readBoxQuantity(result);
+  if (!shown || !Number.isFinite(shown.value)) return false;
+  const expected = shown.unit ? inUnit(verified, shown.unit) : verified.value;
+  return expected !== null && Math.abs(shown.value - expected) <= shown.tolerance * 1.0001;
 }
 
 /** Validates a board and checks its answer against the solver's result. */
@@ -260,7 +275,7 @@ export function checkBoard(plan, bi, ctx, verified) {
     const boxes = plan.boards[bi].beats.flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
       .filter((b) => b?.type === 'box' && b.kind === 'answer');
     const expected = `${verified.value}${verified.unit ? ` ${verified.unit}` : ''}`;
-    if (!boxes.length || boxes.some((box) => typeof box.text !== 'string' || !matchesOpenAnswer(box.text, verified.value))) {
+    if (!boxes.length || boxes.some((box) => typeof box.text !== 'string' || !matchesOpenAnswer(box.text, verified))) {
       r.errors.push({ code: 'ANSWER_VALUE_WRONG', path: `boards[${bi}]`,
         message: `the answer box must show the verified answer ${expected}`, fix: 'show the verified result in a box with kind "answer"' });
     }
