@@ -150,6 +150,18 @@ export function resolveInlineCalc(board, scope = {}) {
       return out;
     });
   };
+  const resolveBlock = (blk) => {
+    if (!blk || typeof blk !== 'object') return;
+    if (blk.type === 'math' && typeof blk.tex === 'string') {
+      blk.tex = replaceCalc(blk.tex, { inMath: true });
+    } else if (blk.type === 'figure' && Array.isArray(blk.items)) {
+      blk.items.forEach(resolveBlock);
+    } else {
+      eachString(blk, (x) => (typeof x === 'string' && x.includes('{{')
+        ? splitMath(x).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
+        : undefined));
+    }
+  };
   for (const beat of board.beats || []) {
     if (!beat || typeof beat !== 'object') continue;
     if (typeof beat.say === 'string' && beat.say.includes('{{')) beat.say = replaceCalc(beat.say, { spoken: true });
@@ -157,15 +169,8 @@ export function resolveInlineCalc(board, scope = {}) {
       if (typeof cue?.at === 'string') cue.at = replaceCalc(cue.at, { spoken: true, timing: true });
     }
     for (const blk of Array.isArray(beat.show) ? beat.show : []) {
-      if (!blk || typeof blk !== 'object') continue;
-      if (typeof blk.at === 'string') blk.at = replaceCalc(blk.at, { spoken: true, timing: true });
-      if (blk.type === 'math' && typeof blk.tex === 'string') {
-        blk.tex = replaceCalc(blk.tex, { inMath: true });
-      } else {
-        eachString(blk, (x) => (typeof x === 'string' && x.includes('{{')
-          ? splitMath(x).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
-          : undefined));
-      }
+      if (typeof blk?.at === 'string') blk.at = replaceCalc(blk.at, { spoken: true, timing: true });
+      resolveBlock(blk);
     }
   }
   return fixes;

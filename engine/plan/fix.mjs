@@ -5,6 +5,7 @@ import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
+import { BLOCKS } from './schema.mjs';
 import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
@@ -86,6 +87,26 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
  */
 export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
+  for (const [ki, beat] of (board.beats || []).entries()) {
+    for (let si = (beat.show || []).length - 1; si >= 0; si--) {
+      const figure = beat.show[si];
+      const path = `boards[${bi}].beats[${ki}].show[${si}] (figure)`;
+      if (figure?.type !== 'figure' || !Array.isArray(figure.items) || !figure.items.length
+        || Object.keys(figure).some((key) => !['type', 'id', 'side', 'at', 'items'].includes(key))
+        || !report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.`))) continue;
+      const { items, id, side, at } = figure;
+      if (at !== undefined && typeof at !== 'string') continue;
+      if (!items.every((item) => item && !Array.isArray(item) && !item.side && !item.at)) continue;
+      if (items.length === 1 && (Object.hasOwn(COMPONENTS, items[0].type) || Object.hasOwn(BLOCKS, items[0].type) && items[0].type !== 'figure')) {
+        if (id && items[0].id && id !== items[0].id) continue;
+      } else if (items.length > 1 && !id && items.every((item) => Object.hasOwn(BLOCKS, item.type) && item.type !== 'figure')) {
+        // Standalone display blocks cannot be rendered as components.
+      } else continue;
+      beat.show.splice(si, 1, ...items.map((item) => ({ ...(id && { id }), ...item, ...(side && { side }), ...(at && { at }) })));
+      fixes.push(`${path}: moved existing blocks out of the figure`);
+    }
+  }
+  if (fixes.length) return fixes;
   const evalScope = scope ? { ...scope } : (() => {
     const s = {};
     for (const [k, f] of Object.entries(plan.facts || {})) if (typeof f?.value === 'number') s[k] = f.value;
