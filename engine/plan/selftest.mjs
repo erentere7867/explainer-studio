@@ -315,6 +315,24 @@ test('fixes: inline calculations keep reveal timing phrases in sync with narrati
     assert.equal(beat.show[0].at, 'branch value is 6');
   }
 });
+test('fixes: timing-only calculations do not establish number provenance', () => {
+  for (const timingField of ['block', 'cue']) {
+    const at = 'the value is {{1400+39}}';
+    const block = { type: 'text', id: 'value', text: 'The value is 1439.' };
+    const cue = { do: 'highlight', target: 'value' };
+    const timed = timingField === 'block' ? block : cue;
+    timed.at = at;
+    const board = { role: 'concept', title: 'Timed value', beats: [
+      { say: 'Notice that the value is 1439.', show: [block], cues: [cue] },
+    ] };
+    const plan = { ...ref, facts: {}, boards: [board] };
+    normalize(plan);
+    assert.equal(timed.at, 'the value is 1439');
+    const { errors } = validateBoard(plan, 0);
+    assert.ok(errors.some((e) => e.code === 'UNTRACED_NUMBER' && e.number === '1439'), JSON.stringify(errors));
+    assert.equal(board.derived, undefined);
+  }
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
