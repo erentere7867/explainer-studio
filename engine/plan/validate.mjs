@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
 import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
-import { LETTERS } from '../shared/text.mjs';
+import { LETTERS, splitMath } from '../shared/text.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -80,6 +80,7 @@ const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫π
 
 const boardSchema = planSchema.properties.boards.items;
 const checkBoardShape = ajv.compile(boardSchema);
+export const isDerivedList = ajv.compile(boardSchema.properties.derived);
 const headerSchema = { ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')) };
 const checkHeaderShape = ajv.compile(headerSchema);
@@ -125,6 +126,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       `add "${c}": "<what it stands for>" to "colors", or use a colour that is already in the key (${ctx.colors.join(', ')})`);
   };
   const checkMarkup = (path, s) => {
+    if (/\{\{[^{}]+\}\}/.test(s.replace(/\$[^$]*\$/g, ''))) {
+      err(path, 'unresolved inline calculation', 'use a known expression in the placeholder or write the computed value');
+    }
     for (const m of s.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|/g)) checkColor(path, m[1]);
     for (const m of s.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(path, m[1]);
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }
@@ -153,7 +157,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
           return;
         }
-        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id');
+        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id', { code: 'MISSING_ID' });
         if (id !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(id)) err(p, `id "${id}" must be letters, digits and _ starting with a letter`);
         if (isComponent) {
           let parts = [];
@@ -188,7 +192,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
             checkMarkup(p, t);
             for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
             // Outside $...$ a TeX command is shown as typed ("\ce{CaC2O4" on the board).
-            const raw = t.split(/\$[^$]*\$/).join(' ').match(/\\[A-Za-z]+/);
+            const raw = splitMath(t).filter((_, i) => i % 2 === 0).join(' ').match(/\\[A-Za-z]+/);
             if (raw) err(p, `"${raw[0]}" outside $...$ is shown as typed`, 'write maths and chemistry inside $...$, e.g. $\\ce{CO2}$ or $\\Delta H$');
           }
           if (type === 'math') {
@@ -222,7 +226,11 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     (beat.cues || []).forEach((cue, ci) => {
       const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
       if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at: cue.at });
-      const [head, part] = cue.target.split('.');
+      const [head, part, ...extra] = cue.target.split('.');
+      if (!head || part === '' || extra.length) {
+        err(path, `invalid cue target "${cue.target}"`, 'use an id or a single part, like "tank.target"');
+        return;
+      }
       const t = ids.get(head);
       if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`, { code: 'UNKNOWN_ID', head }); return; }
       if (t.kind === 'broken') return;
@@ -248,7 +256,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
     const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
     if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
-    if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
+    if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text', { code: 'NARRATION_STYLE' });
     if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
     const n = countWords(spokenText(beat.say));
     if (n > 70) warn(kpath, `${n} words in one beat`, 'split it into two beats so the board can change in between');
@@ -263,7 +271,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
   if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
-  if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix);
+  if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix, { code: 'NARRATION_STYLE' });
   // Every number must trace back to the question or to the solver's computation. The board's own derived values are
   // computed first (over the lesson's), so a board can bring a value it needs and be repaired on its own.
   if (ctx.known) {
@@ -274,7 +282,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     }
     const nums = checkBoardNumbers(board, bi, values);
     errors.push(...nums.errors.slice(0, 12)); // with the number, for the harness's own fixes
-    if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`);
+    if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`, undefined, { code: 'UNTRACED_NUMBER_OVERFLOW' });
     res.numbersChecked = nums.checked;
   }
   res.words = boardWords; res.pauseSecs = boardPause;
@@ -285,7 +293,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
 function optionsReadAloud(plan, bi) {
   const b = plan.boards[bi];
   const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
-  const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
+  const loose = (x) => splitMath(String(x)).filter((_, i) => i % 2 === 0).join(' ').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
   const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
   // An option counts as read when all of its numbers (or, for a text option, its words) are spoken,
   // avoiding false positives from single shared digits already in the question stem.
@@ -378,14 +386,30 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
     numbersChecked: ctx.known ? boards.reduce((a, b) => a + (b.numbersChecked || 0), 0) : 0 } };
 }
 
-/** The whole plan at once (non-streaming use, tests, evaluation): the header, every board, then the lesson. */
-export function validatePlan(plan) {
+export const isBlockingLessonError = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
+export const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
+export const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
+
+export function liveBoardReport(report) {
+  return { ...report, errors: report.errors.filter((e) => !isBoardWarning(e)),
+    warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] };
+}
+
+/** The whole plan at once: the header, every board, then the lesson. */
+export function validatePlan(plan, { live = false } = {}) {
   if (!checkPlan(plan)) {
     return { ok: false, errors: ajvMessages(checkPlan.errors, '').map((e) => ({ path: e.path, message: e.message })), warnings: [], stats: null };
   }
   const ctx = lessonContext(plan);
-  const boards = plan.boards.map((_, bi) => validateBoard(plan, bi, ctx));
+  const boards = plan.boards.map((_, bi) => {
+    const report = validateBoard(plan, bi, ctx);
+    return live ? liveBoardReport(report) : report;
+  });
   const lesson = validateLesson(plan, boards, ctx);
+  if (live) {
+    lesson.warnings.push(...lesson.errors.filter((e) => !isBlockingLessonError(e)));
+    lesson.errors = lesson.errors.filter(isBlockingLessonError);
+  }
   // Board errors first, in board order, then the lesson's (the order a model reads them in).
   const errors = [...boards.flatMap((b) => b.errors), ...lesson.errors];
   const warnings = [...boards.flatMap((b) => b.warnings), ...lesson.warnings];

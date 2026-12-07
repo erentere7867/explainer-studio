@@ -5,10 +5,10 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { effectiveStyle, fullSchema } from './schema.mjs';
-import { tex } from '../dsl.mjs';
+import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
-import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
@@ -76,6 +76,9 @@ const refuses = (name, mutate, expect) => test(`refuses: ${name}`, () => {
 });
 refuses('cue phrase not in the narration', (p) => { p.boards[1].beats[1].cues[3].at = 'air pushes'; }, /"air pushes" is not in this beat's narration/);
 refuses('unknown component part', (p) => { p.boards[1].beats[2].cues[0].target = 'cyl.volume'; }, /has no part "volume".*its parts: cylinder/s);
+refuses('extra component cue path', (p) => {
+  p.boards[1].beats[2].cues[0].target = 'cyl.expansion.extra';
+}, /invalid cue target "cyl\.expansion\.extra"/);
 refuses('symbols in the narration', (p) => { p.boards[4].beats[1].say = 'C is 4.12 kJ K⁻¹.'; }, /"⁻" outside \[\[shown\|spoken\]\]/);
 refuses('markup in the narration', (p) => { p.boards[4].beats[1].say = 'C is $4.12$ kilojoules.'; }, /board markup/);
 refuses('stage direction in the narration', (p) => { p.boards[0].beats[0].say = 'Say warmly: ' + p.boards[0].beats[0].say; }, /stage direction/);
@@ -98,6 +101,16 @@ const withFacts = () => {
     options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
   return plan;
 };
+test('live rebuild accepts provenance warnings but still rejects broken cues', () => {
+  const plan = withFacts();
+  plan.boards[4].beats[4].show[0].tex = 'q = 74.61';
+  assert.throws(() => compilePlan(plan), /74\.61 is not a computed value/);
+  const { part, report } = compilePlan(plan, { live: true });
+  assert.equal(part.scenes.length, plan.boards.length);
+  assert.ok(report.warnings.some((w) => /74\.61 is not a computed value/.test(w.message)));
+  plan.boards[1].beats[2].cues[0].target = 'missing.expansion';
+  assert.throws(() => compilePlan(plan, { live: true }), /with id "missing"/);
+});
 test('number check: every number of the gold lesson traces to a fact or the question', () => {
   const r = checkNumbers(withFacts());
   assert.equal(r.errors.length, 0, JSON.stringify(r.errors, null, 1));
@@ -247,6 +260,16 @@ test('expression evaluator', () => {
   assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
   assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
 });
+test('number check: TeX multiplication preserves the decimal and scientific values', () => {
+  assert.deepEqual(numbersIn(String.raw`\xrightarrow{\times0.825} \cdot1.085`), ['0.825', '1.085']);
+  assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot0.825`), ['2e-3', '0.825']);
+});
+test('number check: TeX multipliers cannot act as thousands separators', () => {
+  assert.deepEqual(numbersIn(String.raw`2\times825`), ['2', '825']);
+  assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot825`), ['2e-3', '825']);
+  assert.deepEqual(numbersIn(String.raw`2\cdot-825`), ['2', '-825']);
+  assert.deepEqual(numbersIn('2 825'), ['2825']);
+});
 test('number check: physical constants match at the precision they are written; a written exponent is exact', () => {
   const v = [{ name: 'hc', value: 1.9864748e-25 }, { name: 'h', value: 6.626e-34 }, { name: 'NA', value: 6.02214076e23 }];
   assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475e-25', '6.626e-34']);
@@ -301,6 +324,168 @@ test('fixes: a board-level pause belongs at the end of the last beat', () => {
   const conflict = settled(plan, 0);
   assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'));
   assert.equal(board.beats[1].pause, 5);
+});
+test('fixes: an escaped dollar is never a display math delimiter', () => {
+  const equation = String.raw`\cos x \$ total`;
+  for (const [raw, expected] of [
+    ['$' + equation, equation],
+    ['$' + equation + '$', equation],
+    ['$' + equation + '$ amount', equation + String.raw`\ \text{amount}`],
+  ]) {
+    const block = { type: 'math', tex: raw };
+    const plan = { ...ref, boards: [{ role: 'step', title: 'Step 1 · Show the result', beats: [{ say: 'Here is the result.', show: [block] }] }] };
+    normalize(plan);
+    assert.equal(block.tex, expected);
+    assert.deepEqual(validateBoard(plan, 0).errors, []);
+  }
+});
+test('fixes: normalize the recorded display math wrappers without changing the equations', () => {
+  const beats = [{"say":"Easier to count the pairs we throw out: no gold at all. Four silver plus three bronze is seven tokens, and seven choose two is seven times six halved, twenty-one.","show":[{"type":"math","tex":"$\\binom{7}{2}=\\dfrac{7\\times 6}{2}=21\\ \\text{no-gold pairs}"}]},{"say":"Same-colour inside the blue world means both gold, since both silver or both bronze pair would carry no gold and was thrown away. Five choose two is ten.","show":[{"type":"math","tex":"$\\orange{\\binom{5}{2}}=\\dfrac{5\\times 4}{2}=\\orange{10}$ both-gold pairs"}],"cues":[]}];
+  const equations = beats.map((b) => b.show[0].tex);
+  const board = { role: 'step', title: 'Step 1 · Count the pairs', beats };
+  const plan = { ...ref, boards: [board] };
+  normalize(plan);
+  assert.deepEqual(validateBoard(plan, 0).errors, []);
+  assert.equal(beats[0].show[0].tex, equations[0].slice(1));
+  assert.equal(beats[1].show[0].tex, equations[1].slice(1).replace('$ both-gold pairs', String.raw`\ \text{both-gold pairs}`));
+});
+test('fixes: a null show entry stays a repairable validation error', () => {
+  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
+  assert.equal(board.beats[0].show[0], null);
+});
+test('fixes: leave a figure with malformed reveal timing for repair', () => {
+  const figure = { type: 'figure', at: 42, items: [{ type: 'text', text: 'Show a label.' }] };
+  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [figure] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.ok(report.errors.some((e) => e.path.endsWith('.items') && /fewer than 2/.test(e.message)));
+  assert.equal(board.beats[0].show[0], figure);
+});
+test('fixes: lifted inline calculations retain their TeX exponent', () => {
+  const blocks = [{ type: 'math', tex: '{{1e-6}}' }, { type: 'figure', items: [{ type: 'math', tex: '{{1e-6}}' }] }];
+  const board = { role: 'picture', title: 'Compare the values', beats: [{ say: 'These values match.', show: blocks }] };
+  const plan = { ...ref, boards: [board] };
+  normalize(plan);
+  assert.deepEqual(settled(plan, 0).report.errors, []);
+  for (const block of board.beats[0].show) assert.equal(block.tex, String.raw`1 \times 10^{-6}`);
+});
+test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
+  const wrappers = [{"type":"figure","items":[{"type":"text","text":"Cross-section: bottom {grey|2 m}, height {grey|1.2 m}, sides lean {grey|0.75 m} out per {grey|1 m} up. Length {grey|8 m}."},{"type":"math","tex":"\\text{bottom } 2\\ \\text{m},\\quad \\text{rise } 1.2\\ \\text{m},\\quad \\text{length } 8\\ \\text{m}"}]},{"type":"figure","items":[{"type":"text","text":"Drone →    {grey|←←← wind}    target"}]}];
+  for (const figure of wrappers) {
+    figure.side = 'right';
+    const beats = [{ say: 'Picture the problem.', show: [figure] }];
+    const plan = { ...ref, boards: [{ role: 'picture', title: 'Picture the problem', beats }] };
+    const { report } = settled(plan, 0);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(beats[0].show, figure.items.map((block) => ({ ...block, side: 'right' })));
+  }
+  const child = { type: 'piston', id: 'cyl', ...COMPONENTS.piston.example };
+  const beats = [{ say: 'Watch it expand.', show: [{ type: 'figure', items: [child] }],
+    cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'expand' }] }];
+  const plan = { ...ref, boards: [{ role: 'picture', title: 'One component', beats }] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beats[0].show, [child]);
+  assert.equal(beats[0].cues[0].target, 'cyl.expansion');
+});
+test('fixes: move beat-derived entries to the board without rewriting them', () => {
+  const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
+  const second = { name: 'rp_calc', expr: 'r_parallel', unit: 'ohm', means: 'equivalent resistance of the pair' };
+  const third = { name: 'two_branches', expr: '2*rp_calc' };
+  const board = { role: 'concept', title: 'A parallel fork', derived: [first], beats: [
+    { say: 'Start at the fork.', derived: [second] },
+    { say: 'Then combine the two branches.', derived: [third] },
+  ] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  const { report, fixes } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(fixes.length, 2);
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.ok(board.beats.every((beat) => !Object.hasOwn(beat, 'derived')));
+
+  board.beats[0].derived = [{ ...second, expr: '10' }];
+  const conflict = settled(plan, 0);
+  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.equal(board.beats[0].derived[0].expr, '10');
+});
+test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [{
+    say: 'The branch value is {{branch}}.',
+    show: [{ type: 'text', text: 'Branch value: {{branch}}' }],
+    derived: [{ name: 'branch', expr: '4+2' }],
+  }] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  normalize(plan);
+  const { report } = settled(plan, 0);
+  assert.equal(board.beats[0].show[0].text, 'Branch value: 6');
+  assert.equal(board.beats[0].say, 'The branch value is 6.');
+  assert.deepEqual(report.errors, []);
+});
+test('validation rejects an unresolved inline calculation in board text', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [
+    { say: 'Read the branch value.', show: [{ type: 'text', text: 'Branch value: {{missing}}' }] },
+  ] };
+  assert.match(validateBoard({ ...ref, boards: [board] }, 0).errors[0]?.message ?? '', /unresolved inline calculation/);
+});
+test('fixes: inline calculations keep reveal timing phrases in sync with narration', () => {
+  const piston = structuredClone(ref.boards[1].beats.flatMap((b) => b.show ?? [])
+    .flatMap((block) => block.type === 'figure' ? block.items : [block]).find((block) => block.id === 'cyl'));
+  for (const hoisted of [true, false]) {
+    const derived = [{ name: 'branch', expr: '4+2' }];
+    const beat = {
+      say: 'The branch value is {{branch}}.',
+      show: [{ type: 'text', id: 'value', text: 'Branch value: {{branch}}', at: 'branch value is {{branch}}' }, piston],
+      cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'branch value is {{branch}}' }],
+      ...(hoisted && { derived }),
+    };
+    const board = { role: 'concept', title: 'Timed reveal', beats: [beat], ...(!hoisted && { derived }) };
+    const plan = { ...ref, boards: [board] };
+    normalize(plan);
+    const { report } = settled(plan, 0);
+    assert.deepEqual(report.errors, []);
+    assert.equal(beat.cues[0].at, 'branch value is 6');
+    assert.equal(beat.show[0].at, 'branch value is 6');
+  }
+});
+test('fixes: timing-only calculations do not establish number provenance', () => {
+  for (const timingField of ['block', 'cue']) {
+    const at = 'the value is {{1400+39}}';
+    const block = { type: 'text', id: 'value', text: 'The value is 1439.' };
+    const cue = { do: 'highlight', target: 'value' };
+    const timed = timingField === 'block' ? block : cue;
+    timed.at = at;
+    const board = { role: 'concept', title: 'Timed value', beats: [
+      { say: 'Notice that the value is 1439.', show: [block], cues: [cue] },
+    ] };
+    const plan = { ...ref, facts: {}, boards: [board] };
+    normalize(plan);
+    assert.equal(timed.at, 'the value is 1439');
+    const { errors } = validateBoard(plan, 0);
+    assert.ok(errors.some((e) => e.code === 'UNTRACED_NUMBER' && e.number === '1439'), JSON.stringify(errors));
+    assert.equal(board.derived, undefined);
+  }
+});
+test('fixes: a null display block stays a repairable validation error', () => {
+  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
+  assert.equal(board.beats[0].show[0], null);
+});
+test('fixes: uncued bars get distinct stable IDs without changing their data', () => {
+  const beats = [{"say":"Picture a rooftop tank. It is partly full to start, and it needs to reach three quarters full. For the first stretch, the pump pushes water in while the leak pulls water out. After that, the leak is sealed, and only the pump is running.","show":[{"type":"bars","rows":[{"label":"Tank volume","segments":[{"id":"startseg","value":210,"label":"start 210 L","color":"orange"},{"id":"gap","value":150,"label":"need 150 L","color":"grey"}]}],"total":{"label":"75% = 360 L","color":"grey"}}],"cues":[]},{"say":"Three piles: five gold, four silver, three bronze. Twelve tokens in all. We scoop out two with one hand, so order never matters.","show":[{"type":"bars","rows":[{"label":"gold","segments":[{"value":5,"label":"5","color":"orange"}]},{"label":"silver","segments":[{"value":4,"label":"4"}]},{"label":"bronze","segments":[{"value":3,"label":"3","color":"purple"}]}],"total":{"label":"12 tokens","color":"green"}}],"cues":[]}];
+  const original = beats.map((b) => structuredClone(b.show[0]));
+  beats[0].show.push({ type: 'text', id: 'bars1', text: 'Compare the bars.' });
+  const plan = { ...ref, boards: [{ role: 'picture', title: 'Compare the bars', beats }] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  const ids = beats.map((b) => b.show[0].id);
+  assert.equal(new Set([...ids, 'bars1']).size, 3);
+  assert.deepEqual(beats.map(({ show: [{ id, ...block }] }) => block), original);
 });
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
@@ -366,19 +551,24 @@ test('fixes: cues written on the board go into their beats; a caption a drawing 
   assert.deepEqual(b.beats[1].cues.map((c) => c.target), ['bars.work', 'bars.guide']);
   assert.deepEqual(b.beats[0].show[1], { type: 'text', text: 'where the energy went' });
 });
-test('fixes: a number with made-up digits or a wrong last digit is written as the computed value; others stay refused', () => {
-  const v = [{ name: 'a', value: 24.20178 }, { name: 'b', value: 0.2785 }, { name: 'q', value: 86.9084 }, { name: 'r', value: 86.9086551 }];
-  assert.equal(snapNumber('24.2017', v), '24.2018'); // rounded down instead of to nearest
-  assert.equal(snapNumber('0.27847', v), '0.2785'); // more digits than the value has
-  assert.equal(snapNumber('86.9085', v), null); // between two values: not guessed
-  assert.equal(snapNumber('24.2081', v), null); // a swapped digit is a different number
-  assert.equal(snapNumber('24.3', v), null); // too few digits to be sure
+test('fixes: numbers with extra or swapped digits are reported, not rewritten', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].say = plan.boards[4].beats[4].say.replace(/74\.16/, '74.1616'); // q_bomb = 74.16 exactly
   plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: still refused
-  const { report, fixes } = settled(plan, 4);
-  assert.ok(fixes.some((f) => /74\.1616 written as the computed 74\.16/.test(f)), fixes.join('\n'));
-  assert.deepEqual(report.errors.map((e) => e.message), ['74.61 is not a computed value']);
+  const { report } = settled(plan, 4);
+  assert.match(plan.boards[4].beats[4].say, /74\.1616/);
+  assert.deepEqual(report.errors.map((e) => e.message), ['74.1616 is not a computed value', '74.61 is not a computed value']);
+});
+test('fixes: leave a literal tax multiplier unchanged even if it could be rounded to a known value', () => {
+  const plan = withFacts();
+  plan.facts.one = { value: 1 };
+  const beat = plan.boards[4].beats[4];
+  beat.say = 'Multiply by 1.085.';
+  beat.show[0].tex = 'x = 1.085';
+  const { report } = settled(plan, 4);
+  assert.equal(beat.say, 'Multiply by 1.085.');
+  assert.equal(beat.show[0].tex, 'x = 1.085');
+  assert.ok(report.errors.some((e) => e.number === '1.085'));
 });
 test('numbers: a spoken power of ten is part of the value; an integer\'s trailing zeros are its rounding', () => {
   assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626e-34']);
@@ -406,6 +596,67 @@ test('fixes: maths markup the board would show as typed goes into $...$', () => 
   assert.equal(boardTex('weight \\times share, \\green{fast}, $\\green{x}$'), 'weight $\\times$ share, {green|fast}, $\\green{x}$');
   assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
   assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
+});
+test('currency dollar signs survive normalization, validation and rendering', () => {
+  for (const text of [
+    '{purple|$214.83} ÷ {green|1.085} = {orange|$198.00}',
+    '{orange|$198} ÷ {orange|0.825} = {blue|$240.00}',
+  ]) {
+    const box = { type: 'box', kind: 'answer', title: 'Price', text };
+    const plan = { ...ref, boards: [{ role: 'concept', title: 'Price', beats: [{ say: 'Work backwards.', show: [box] }] }] };
+    normalize(plan);
+    assert.equal(box.text, text);
+    assert.deepEqual(validateBoard(plan, 0).errors, []);
+    const html = words(box.text);
+    for (const price of text.match(/\$[\d.]+/g)) assert.ok(html.includes(price), html);
+    assert.ok(!html.includes('katex'));
+  }
+  const mixed = words('From $198 to $240, with $6 \\times 40$ as a check.');
+  assert.ok(mixed.includes('$198') && mixed.includes('$240') && mixed.includes('class="katex"'), mixed);
+});
+test('board math recognizes spaced, attached and adjacent spans from boardTex', () => {
+  for (const [source, spans] of [
+    ['\\( \\frac{a}{b} \\)', 1],
+    ['2\\times3', 1],
+    ['\\(x^{2}\\)\\(y^{2}\\)', 2],
+  ]) {
+    const text = boardTex(source);
+    const board = { role: 'concept', title: 'Inline math', beats: [
+      { say: 'Read the equation.', show: [{ type: 'text', text }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    assert.equal([...words(text).matchAll(/class="katex"/g)].length, spans, text);
+  }
+});
+test('price markers do not pair with padded or display math or other prices', () => {
+  for (const equation of ['$$x^2$$', '$ \\frac{a}{b} $']) {
+    const html = words(boardTex('Pay $20, then read ' + equation));
+    assert.ok(html.includes('$20'), html);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, 1, html);
+  }
+  for (const [text, prices] of [['$.50 or $1.25', ['$.50', '$1.25']], ['$ 20 or $30', ['$', '20', '$30']]]) {
+    const html = words(boardTex(text));
+    assert.ok(!html.includes('katex'), html);
+    for (const price of prices) assert.ok(html.includes('>' + price + '</span>'), html);
+  }
+});
+test('explicit math pairs take precedence; escaped and legacy prices stay literal', () => {
+  for (const [text, count, price] of [
+    ['Compare $2 - 1 $ and $x$.', 2],
+    ['Solve $2x=6$ 3 different ways.', 1],
+    ['Pay $20 for tax/fees + shipping, then $x$.', 1, '$20'],
+    ['Pay $20 $x$.', 1, '$20'],
+    ['Pay \\$12.50 for tax/fees + shipping or \\$20, then $x$.', 1, '$12.50'],
+  ]) {
+    const normalized = boardTex(text);
+    const board = { role: 'concept', title: 'Prices and math', beats: [
+      { say: 'Read this example.', show: [{ type: 'text', text: normalized }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    const html = words(normalized);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, count, text);
+    if (price) assert.ok(html.includes('>' + price + '</span>'), text);
+  }
 });
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';

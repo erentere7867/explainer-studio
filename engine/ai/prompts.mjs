@@ -19,6 +19,7 @@ const EXAMPLES = {
 /** Rules every board is checked against: voice narration and number provenance. */
 export const SAY_RULE = '"say" is TTS verbatim: plain English, no $, markup, stage directions, or symbols (Δ×÷°⁻²₂); spell ("18 degrees Celsius") or [[shown|spoken]]: [[ΔV|delta V]], [[Rb-85|rubidium 85]], [[CO2|carbon dioxide]]. Never read options on question board.';
 export const NUMBER_RULE = 'NUMBERS: only from FACTS, question, 0–12, or 1-sf estimate (20,100,0.5). Never compute mentally: write {{expr}} or {{expr:sf}} inline (1–10 sf, default 4; e.g. {{dH-dU}},{{work/P:3}}) over fact/derived names, or add {"name","expr","unit","means"} to board "derived" (AFTER "beats").';
+const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
 
 export const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards):
 1. Puzzle first, tools just in time.
@@ -38,6 +39,7 @@ export const FORMAT = `FORMAT: JSON {"version":1,"style":"<style>","label":"Ques
 Beat: {"say":"<1–3 sentences>","show":[blocks],"cues":[cues],"pause":<s,opt>} ("derived" AFTER "beats").
 - ${SAY_RULE}
 - ${NUMBER_RULE}
+- ${CURRENCY_RULE}
 - Show/cues fire at beat start or "at" (exact phrase in beat's "say"). "side":"right" = right col of "split". Unique ids ([A-Za-z][A-Za-z0-9_]*) per board; cues target own board. "pause": 4–6 s (6–7 s recap), revealed next beat. Short math.`;
 
 /** Shared cached prefix across all planner styles and mid-lesson changes. */
@@ -231,6 +233,7 @@ Reply with the board alone, as one JSON object on one line:
 - Cues fire at "at" (from this beat's "say") and target only ids on this board: "<id>", "<comp>.<part>", "<opts>.B".
 - Ids: [A-Za-z][A-Za-z0-9_]*, unique within the board. One colour per quantity: {blue|...} in text, \\blue{...} in TeX, "color":"blue" in drawings.
 - ${NUMBER_RULE}
+- ${CURRENCY_RULE}
 - Keep math blocks short; ≤ ~6 blocks per board. FIX: change only what errors name. WRITE: match neighbouring boards without repeating them.
 
 ${catalogue({ components: [], compact: true })}`;

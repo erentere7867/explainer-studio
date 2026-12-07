@@ -238,7 +238,7 @@ function withParsingCost(usage, parsed) {
 export async function complete(spec, req) {
   const m = parseModel(spec);
   m.effort ??= req.effort;
-  const { system, messages, json, maxTokens = 32768, log } = req;
+  const { system, messages, json, maxTokens = 32768, log, retry = true } = req;
   if (m.provider === 'replay' || m.provider === 'agent') {
     const counts = req.replayState || replayCount;
     const key = `${m.model}|${req.stage}`, n = (counts.get(key) || 0) + 1;
@@ -298,14 +298,14 @@ export async function complete(spec, req) {
     messages: built };
   // DeepSeek's JSON mode can return empty content now and then; one more try is the documented remedy.
   for (let attempt = 1; ; attempt++) {
-    const { json: data, ms } = await withHeartbeat(() => post(url, { Authorization: `Bearer ${key}` }, body, { log }), { stage: req.stage || 'llm' });
+    const { json: data, ms } = await withHeartbeat(() => post(url, { Authorization: `Bearer ${key}` }, body, { log, ...(retry ? {} : { retries: 0 }) }), { stage: req.stage || 'llm' });
     const c = data.choices?.[0];
     if (c?.message?.tool_calls?.length) {
       return { text: c.message.content || '', toolCalls: c.message.tool_calls, reasoning: c.message.reasoning_content || null,
         finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage), parsed), ms };
     }
     if (!c?.message?.content?.trim()) {
-      if (attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
+      if (retry && attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
       throw noText(m, c?.finish_reason);
     }
     return { text: c.message.content, finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage), parsed), ms };

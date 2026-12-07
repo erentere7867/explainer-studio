@@ -1,11 +1,12 @@
 // Post-validation deterministic board repairs (keyed on validator error codes), board settlement,
 // and JSON unclosed-list repair. Re-exports normalization and speech helpers for existing callers.
 import { LETTERS } from '../shared/text.mjs';
+import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
-import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
-import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
-import { effectiveStyle } from './schema.mjs';
-import { shownText, validateBoard } from './validate.mjs';
+import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
+import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
+import { BLOCKS, effectiveStyle } from './schema.mjs';
+import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
 export { boardTex, chemInMaths, findPhrase, normalize, objectAt, renameFields, resolveInlineCalc, texColours } from './normalize.mjs';
@@ -86,6 +87,26 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
  */
 export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, streaming = false, acceptedBoards } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
+  for (const [ki, beat] of (board.beats || []).entries()) {
+    for (let si = (beat.show || []).length - 1; si >= 0; si--) {
+      const figure = beat.show[si];
+      const path = `boards[${bi}].beats[${ki}].show[${si}] (figure)`;
+      if (figure?.type !== 'figure' || !Array.isArray(figure.items) || !figure.items.length
+        || Object.keys(figure).some((key) => !['type', 'id', 'side', 'at', 'items'].includes(key))
+        || !report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.`))) continue;
+      const { items, id, side, at } = figure;
+      if (at !== undefined && typeof at !== 'string') continue;
+      if (!items.every((item) => item && !Array.isArray(item) && !item.side && !item.at)) continue;
+      if (items.length === 1 && (Object.hasOwn(COMPONENTS, items[0].type) || Object.hasOwn(BLOCKS, items[0].type) && items[0].type !== 'figure')) {
+        if (id && items[0].id && id !== items[0].id) continue;
+      } else if (items.length > 1 && !id && items.every((item) => Object.hasOwn(BLOCKS, item.type) && item.type !== 'figure')) {
+        // Standalone display blocks cannot be rendered as components.
+      } else continue;
+      beat.show.splice(si, 1, ...items.map((item) => ({ ...(id && { id }), ...item, ...(side && { side }), ...(at && { at }) })));
+      fixes.push(`${path}: moved existing blocks out of the figure`);
+    }
+  }
+  if (fixes.length) return fixes;
   const evalScope = scope ? { ...scope } : (() => {
     const s = {};
     for (const [k, f] of Object.entries(plan.facts || {})) if (typeof f?.value === 'number') s[k] = f.value;
@@ -99,11 +120,38 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   const fix = (path, what) => fixes.push(`${path}: ${what}`);
   const beatOf = (path) => { const m = /^boards\[\d+\]\.beats\[(\d+)\]/.exec(path); return m ? board.beats[Number(m[1])] : null; };
   const ids = boardIds(board);
+  const reserved = new Set(ids.keys());
+  for (const beat of board.beats || []) {
+    for (const block of beat.show || []) if (block?.id) reserved.add(block.id);
+    for (const cue of beat.cues || []) if (typeof cue?.target === 'string') reserved.add(cue.target.split('.')[0]);
+  }
   const optionBlocks = [...ids].filter(([, t]) => t.kind === 'options').map(([id]) => id);
+  let movedDerived = false;
 
   for (const e of report.errors) {
     const { path, code } = e;
-    if (code === 'AT_NOT_IN_SAY') {
+    if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
+      const beat = beatOf(path);
+      const entries = beat?.derived;
+      if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
+      const names = new Set([...Object.keys(evalScope), ...(board.derived || []).map((entry) => entry.name)]);
+      if (entries.some(({ name }) => { if (names.has(name)) return true; names.add(name); return false; })) continue;
+      const derivedScope = { ...evalScope };
+      if (addDerived(entries, derivedScope, [], () => path).length) continue;
+      if (entries.length) (board.derived ||= []).push(...entries);
+      Object.assign(evalScope, derivedScope);
+      delete beat.derived;
+      movedDerived ||= entries.length > 0;
+      fix(path, 'moved derived entries to the board');
+    } else if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
+      const block = objectAt(plan, path);
+      if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
+      let n = 1;
+      while (reserved.has(`${block.type}${n}`)) n++;
+      block.id = `${block.type}${n}`;
+      reserved.add(block.id);
+      fix(path, `assigned id "${block.id}"`);
+    } else if (code === 'AT_NOT_IN_SAY') {
       const o = objectAt(plan, path), beat = beatOf(path);
       if (!o || !beat || typeof beat.say !== 'string') continue;
       const phrase = findPhrase(o.at, beat.say);
@@ -189,36 +237,26 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const value = typeof o?.[key] === 'string' ? o[key].toLowerCase() : null;
       const hits = value ? allowed.filter((a) => value.includes(String(a).toLowerCase())) : [];
       if (hits.length === 1) { fix(path, `"${o[key]}" -> "${hits[0]}"`); o[key] = hits[0]; }
-    } else if (code === 'UNTRACED_NUMBER' || e.number) {
-      const snapped = snapNumber(e.number, values);
-      const beat = beatOf(path);
-      if (snapped && beat) {
-        const re = new RegExp(`(?<![\\d.])${e.number.replace('.', '\\.')}(?![\\d]|\\.\\d)`, 'g');
-        const si = /show\[(\d+)\]/.exec(path.slice(path.indexOf(' ')))?.[1];
-        if (si === undefined) {
-          beat.say = beat.say.replace(re, snapped);
-          for (const o of [...(beat.cues || []), ...(beat.show || [])]) if (typeof o?.at === 'string') o.at = o.at.replace(re, snapped);
-        } else eachString(beat.show[Number(si)], (x, key) => (typeof x === 'number' ? (x === Number(e.number) ? Number(snapped) : undefined)
-          : key === 'at' ? undefined : x.replace(re, snapped)));
-        fix(path, `${e.number} written as the computed ${snapped}`);
-      } else if (!matchNumber(e.number, nonOptionValues).ok) {
-        const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);
-        if (verifiedLHS) {
-          let vk = 0;
-          while (`_v${vk}` in evalScope) vk++;
-          const name = `_v${vk}`;
-          (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
-          evalScope[name] = verifiedLHS.value;
-          const entry = { name, value: verifiedLHS.value };
-          values.push(entry);
-          nonOptionValues.push(entry);
-          fix(path, `${e.number} verified from ${verifiedLHS.expr}`);
-        }
+    } else if (e.number && !matchNumber(e.number, nonOptionValues).ok) {
+      const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);
+      if (verifiedLHS) {
+        let vk = 0;
+        while (`_v${vk}` in evalScope) vk++;
+        const name = `_v${vk}`;
+        (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
+        evalScope[name] = verifiedLHS.value;
+        const entry = { name, value: verifiedLHS.value };
+        values.push(entry);
+        nonOptionValues.push(entry);
+        fix(path, `${e.number} verified from ${verifiedLHS.expr}`);
       }
     }
   }
   for (const x of insertions.sort((a, b) => b.at - a.at)) x.show.splice(x.at, 0, x.block);
   if (dropped.size) for (const k of board.beats) if (Array.isArray(k.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
+  if (movedDerived) {
+    for (const change of resolveInlineCalc(board, evalScope)) fix('boards[' + bi + ']', 'inline calc: ' + change);
+  }
   return fixes;
 }
 
@@ -244,7 +282,19 @@ function answerCue(board, letter, options) {
   return `${wrong ? `the answer cue picked ${wrong}; ` : ''}answer cue on ${id}.${letter}${blocks.length ? '' : ' (the options shown first)'}`;
 }
 
-/** Validates a board and checks that an answer board selects the verified option. */
+function compareOpenAnswer(text, verified) {
+  const match = /^(?:[\p{L} ]+=\s*)?([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[eE]([+-]?\d+))?(?:\s*([\p{L}°%][\p{L}°% /·^²³-]*))?$/u
+    .exec(text.replace(/−/g, '-').trim());
+  if (!match) return null;
+  const [, mantissa, power, unit] = match;
+  if (unit && !sameUnit(unit, verified.unit)) return null;
+  const exponent = Number(power || 0), places = (mantissa.split('.')[1] || '').length;
+  const value = Number(mantissa.replace(/,/g, '')) * 10 ** exponent;
+  const tolerance = 0.5 * 10 ** (exponent - places);
+  return Number.isFinite(value) && tolerance > 0 ? Math.abs(value - verified.value) <= tolerance * 1.0001 : null;
+}
+
+/** Validates a board and checks its answer against the solver's result. */
 export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
@@ -257,6 +307,22 @@ export function checkBoard(plan, bi, ctx, verified) {
         : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`,
       fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }`,
     });
+  }
+  if (plan.boards[bi].role === 'answer' && !verified?.option && Number.isFinite(verified?.value)) {
+    const beats = plan.boards[bi].beats;
+    if (!Array.isArray(beats)) return r;
+    const boxes = beats.flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
+      .filter((b) => b?.type === 'box' && b.kind === 'answer');
+    const expected = `${verified.value}${verified.unit ? ` ${verified.unit}` : ''}`;
+    const comparisons = boxes.map((box) => typeof box.text === 'string' ? compareOpenAnswer(box.text, verified) : null);
+    if (!boxes.length || comparisons.includes(false)) {
+      r.errors.push({ code: 'ANSWER_VALUE_WRONG', path: `boards[${bi}]`,
+        message: `the answer box must show the verified answer ${expected}`, fix: 'show the verified result in a box with kind "answer"' });
+    }
+    if (comparisons.includes(null)) {
+      r.warnings.push({ code: 'ANSWER_VALUE_UNVERIFIED', path: `boards[${bi}]`,
+        message: `could not compare the answer box with the verified answer ${expected}` });
+    }
   }
   return r;
 }
