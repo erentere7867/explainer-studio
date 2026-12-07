@@ -84,7 +84,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
 /**
  * Deterministic board repairs keyed on validator error codes (`e.code`), applied before any LLM repair call.
  */
-export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, streaming = false } = {}) {
+export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, streaming = false, acceptedBoards } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   const evalScope = scope ? { ...scope } : (() => {
     const s = {};
@@ -154,7 +154,8 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const laterRequiredRole = Object.keys(style?.required || {}).some((role) => style.ranks[role][0] > style.ranks[board.role]?.[0]);
       if (board.pause && (streaming ? !laterRequiredRole : bi === plan.boards.length - 1)) continue;
       if (board.pause) {
-        const used = plan.boards.reduce((sum, b) => sum + (Array.isArray(b?.beats) ?
+        const pauseBoards = acceptedBoards ? [...acceptedBoards, board] : plan.boards;
+        const used = pauseBoards.reduce((sum, b) => sum + (Array.isArray(b?.beats) ?
           b.beats.filter((beat) => typeof beat?.pause === 'number' && beat.pause > 0).length : 0), 0);
         if (used >= (style?.pauses[1] ?? 0)) continue;
       }
@@ -261,14 +262,14 @@ export function checkBoard(plan, bi, ctx, verified) {
 }
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
-export function settleBoard(plan, bi, ctx, verified, { streaming = false } = {}) {
+export function settleBoard(plan, bi, ctx, verified, { streaming = false, acceptedBoards } = {}) {
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
     if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
-    const done = fixBoard(plan, bi, report, { values, verified, scope, streaming });
+    const done = fixBoard(plan, bi, report, { values, verified, scope, streaming, acceptedBoards });
     if (!done.length) break;
     fixes.push(...done);
     report = checkBoard(plan, bi, ctx, verified);

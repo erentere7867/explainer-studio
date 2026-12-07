@@ -277,6 +277,16 @@ test('fixes: do not relocate a pause that exceeds the lesson pause budget', () =
     assert.equal(board.beats[0].pause, expected);
   }
 });
+test('fixes: dropped streamed boards do not spend the pause budget', () => {
+  const dropped = { role: 'idea', title: 'A broken board', beats: [{ say: 'Think.', pause: 4, show: [null] }] };
+  const earlier = { role: 'step', title: 'Step 1 · Find the first result', beats: [{ say: 'Try it first.', pause: 4 }] };
+  const board = { role: 'step', title: 'Step 2 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
+  const plan = { ...ref, style: 'explain', boards: [dropped, earlier, board] };
+  assert.ok(validateBoard(plan, 0).errors.length);
+  const { report } = settleBoard(plan, 2, lessonContext(plan), null, { streaming: true, acceptedBoards: [earlier] });
+  assert.deepEqual(report.errors, []);
+  assert.equal(board.beats[0].pause, 5);
+});
 test('fixes: a board-level pause belongs at the end of the last beat', () => {
   const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"circuit","id":"circ","source":{"label":"24 V","color":"grey"},"elements":[{"id":"r4","kind":"resistor","label":"4 Ω","value":"4 Ω","branch":"main","color":"blue"},{"id":"r6","kind":"resistor","label":"6 Ω","value":"6 Ω","branch":"parallel","color":"purple"},{"id":"r12","kind":"resistor","label":"12 Ω","value":"12 Ω","branch":"parallel","color":"green"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
   const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };

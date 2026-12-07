@@ -375,11 +375,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null;
     const settle = (bi) => {
-      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true });
+      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted });
       if (fixes.length) (summary.fixed ||= []).push(...fixes);
       return report;
     };
     const acceptBoard = async (bi) => {
+      if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
       let r = settle(bi);
       if (r.errors.length > 0 && r.errors.every((e) => e.number)) {
         const earlier = settled.slice(0, bi).filter(Boolean);
@@ -404,6 +405,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
           if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
           boards[bi] = fixed;
         } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
+        if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
         r = settle(bi);
       }
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
