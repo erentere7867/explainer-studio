@@ -2,7 +2,7 @@
 // roles, styles and catalogue the validator enforces, so instructions and checks cannot drift apart.
 import { readFileSync } from 'node:fs';
 import { COMPONENTS } from '../plan/components.mjs';
-import { QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
+import { BOX_KINDS, QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
 import { questionNumberOf } from './question-board.mjs';
 
 export { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
@@ -28,7 +28,7 @@ export const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept 
 4. Concrete numbers + picture before symbolic equations.
 5. One colour/quantity: {blue|..}, \\blue{..}, "color":"blue"; declare in "colors" (${QUANTITY_COLORS.join(',')}; yellow/pink=emphasis/warn).
 6. One reusable picture doing the reasoning, revealed part by part.
-7. One focal area/board: 30–70 s, ≤ ~6 blocks, keywords/equations only ("say" holds sentences); box result.
+7. One focus: 30–70 s, ~6 blocks max. Keywords/equations on board, sentences in "say".
 8. Pause on predictions, 1-step calcs, estimates, recap; reveal next beat.
 9. Estimate before exact; sense-check sign, size, comparison, trap.
 10. Signs as viewpoint ("reaction's side: out is minus"), not rule list.
@@ -224,7 +224,7 @@ Reply with the board alone, as one JSON object on one line:
 - Ids: [A-Za-z][A-Za-z0-9_]*, unique within the board. One colour per quantity: {blue|...} in text, \\blue{...} in TeX, "color":"blue" in drawings.
 - ${NUMBER_RULE}
 - ${CURRENCY_RULE}
-- Keep math blocks short; ≤ ~6 blocks per board. FIX: change only what errors name. WRITE: match neighbouring boards without repeating them.
+- box.kind: ${BOX_KINDS.join('|')}. Keep math short; ≤ ~6 blocks/board. FIX only named errors. WRITE without repeating neighbours.
 
 ${catalogue({ components: [], compact: true })}`;
 

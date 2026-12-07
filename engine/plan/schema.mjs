@@ -99,6 +99,8 @@ const common = { id, side: { enum: ['left', 'right'] }, at: str };
 export const MARKUP = 'Board text markup: $TeX$ inline (\\ce{} for chemistry), **bold**, {colour|phrase} for a coloured phrase, ' +
   '{colour#id|phrase} to make it highlightable by a cue, ==yellow== emphasis. In TeX: \\blue{...} \\orange{...} etc.';
 
+export const BOX_KINDS = ['idea', 'rule', 'warn', 'answer'];
+
 export const BLOCKS = {
   text: { doc: 'A short paragraph: keywords and labels, not the narrated sentence.', schema: obj({ text: str }, ['text']) },
   heading: { doc: 'A heading on the board.', schema: obj({ text: str }, ['text']) },
@@ -106,7 +108,7 @@ export const BLOCKS = {
   math: { doc: 'One display equation (KaTeX). Long equations: split across several math blocks.', schema: obj({ tex: str }, ['tex']) },
   list: { doc: 'Bulleted list of short items.', schema: obj({ items: { type: 'array', minItems: 1, maxItems: 6, items: str } }, ['items']) },
   box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
-    schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'title', 'text']) },
+    schema: obj({ kind: { enum: BOX_KINDS }, title: str, text: str }, ['kind', 'title', 'text']) },
   table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 2, maxItems: 8, items: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } } } }, ['rows']) },
   options: { doc: 'Answer options A, B, C... Cue targets are "<id>.A" etc. Needs an id.',
     schema: obj({ items: { type: 'array', minItems: 2, maxItems: 8, items: str }, cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']) },
@@ -239,7 +241,7 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
   const lines = [];
   if (blocks) {
     if (compact) {
-      lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
+      lines.push(`BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), box(kind:${BOX_KINDS.join('|')},title,text) (not note), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)`);
     } else {
       lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
       for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);

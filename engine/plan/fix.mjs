@@ -12,6 +12,10 @@ export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs
 export { boardTex, chemInMaths, findPhrase, normalize, objectAt, renameFields, resolveInlineCalc, texColours } from './normalize.mjs';
 
 const SHORT_TEXT_FIELDS = ['caption', 'subtitle', 'note', 'title', 'label', 'text'];
+const BOX_KIND_ALIASES = new Map([
+  ['key idea', 'idea'], ['definition', 'rule'], ['rule of thumb', 'rule'],
+  ['warning', 'warn'], ['final answer', 'answer'], ['final result', 'answer'],
+]);
 
 function boardIds(board) {
   const ids = new Map();
@@ -243,7 +247,11 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const key = /\.(\w+)$/.exec(path)?.[1], o = key && objectAt(plan, path.slice(0, -key.length - 1));
       const allowed = Array.isArray(e.allowed) ? e.allowed : [];
       const value = typeof o?.[key] === 'string' ? o[key].toLowerCase() : null;
-      const hits = value ? allowed.filter((a) => value.includes(String(a).toLowerCase())) : [];
+      const boxKind = o?.type === 'box' && key === 'kind';
+      const name = value?.trim();
+      const alias = BOX_KIND_ALIASES.get(name) ?? name;
+      const hits = boxKind ? allowed.filter((a) => a === alias)
+        : value ? allowed.filter((a) => value.includes(String(a).toLowerCase())) : [];
       if (hits.length === 1) { fix(path, `"${o[key]}" -> "${hits[0]}"`); o[key] = hits[0]; }
     } else if (e.number && !matchNumber(e.number, nonOptionValues).ok) {
       const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);

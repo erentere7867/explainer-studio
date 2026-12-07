@@ -278,6 +278,21 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: only exact, unambiguous box kind aliases bypass repair', () => {
+  assert.match(plannerSystem('teach'), /box\(kind:idea\|rule\|warn\|answer,title,text\)/);
+  assert.match(BOARD_SYSTEM, /box\.kind: idea\|rule\|warn\|answer\./);
+  for (const [kind, expected] of [
+    ['warning', 'warn'], [' KEY IDEA ', 'idea'], ['definition', 'rule'], ['final result', 'answer'],
+    [' WARN ', 'warn'], ['note', null], ['result', null], ['warning or idea', null], ['not an answer', null],
+  ]) {
+    const box = { type: 'box', kind, title: 'Keep this title', text: 'Keep this text' };
+    const board = { role: 'idea', title: 'The idea', beats: [{ say: 'Think it through.', show: [box] }] };
+    const plan = { ...ref, boards: [board] };
+    const { report } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true });
+    assert.equal(report.errors.some((e) => e.code === 'BAD_ENUM'), expected === null, kind);
+    assert.deepEqual(box, { type: 'box', kind: expected ?? kind, title: 'Keep this title', text: 'Keep this text' });
+  }
+});
 test('fixes: do not relocate a pause onto the closing narration', () => {
   for (const [style, options, role, streaming] of [['teach', {}, 'recap', true], ['teach', { recap: false }, 'spot', true],
     ['explain', {}, 'spot', true], ['teach', {}, 'answer', false]]) {
