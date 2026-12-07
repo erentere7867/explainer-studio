@@ -3,8 +3,10 @@ export const LETTERS = 'ABCDEFGH';
 export const LEADING_Q_NUM = /^\s*(?:(?:Q(?:uestion)?|Problem)\s*#?\s*)?(\d{1,3})\s*(?:[.)\]:]|-(?=\s))\s*/i;
 export const LEADING_OPT_LABEL = /^\s*(?:\(?[A-Ha-h]\)|[A-Ha-h][.):])\s*/;
 
-// A dollar immediately before a price can't close an inline math span.
-const BOARD_MATH = /(?<![\\$])(?:\$\$(?:\\[\s\S]|[^\\$])+?\$\$|\$(?![\s$])(?:\\[\s\S]|[^\\$])+?(?<!\s)\$(?![\d$]))/g;
+// Only a digit-led opener can be a price. Don't pair it with another price
+// or with a delimiter starting a separate math span after whitespace.
+const MATH_BODY = String.raw`(?:\\[\s\S]|[^\\$])+?`;
+const BOARD_MATH = new RegExp(String.raw`(?<!\\)(?:\$\$${MATH_BODY}\$\$|\$(?![\d$])${MATH_BODY}\$|\$(?=\d)${MATH_BODY}(?:(?<!\s)\$(?!\d)|\$(?=[\s$)}.,;:!?]|$)))`, 'g');
 export const mathSpans = (text) => text.matchAll(BOARD_MATH);
 
 export function splitMath(text) {

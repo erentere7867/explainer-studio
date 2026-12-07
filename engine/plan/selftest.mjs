@@ -377,6 +377,20 @@ test('currency dollar signs survive normalization, validation and rendering', ()
   const mixed = words('From $198 to $240, with $6 \\times 40$ as a check.');
   assert.ok(mixed.includes('$198') && mixed.includes('$240') && mixed.includes('class="katex"'), mixed);
 });
+test('board math recognizes spaced, attached and adjacent spans from boardTex', () => {
+  for (const [source, spans] of [
+    ['\\( \\frac{a}{b} \\)', 1],
+    ['2\\times3', 1],
+    ['\\(x^{2}\\)\\(y^{2}\\)', 2],
+  ]) {
+    const text = boardTex(source);
+    const board = { role: 'concept', title: 'Inline math', beats: [
+      { say: 'Read the equation.', show: [{ type: 'text', text }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    assert.equal([...words(text).matchAll(/class="katex"/g)].length, spans, text);
+  }
+});
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));
