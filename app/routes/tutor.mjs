@@ -14,7 +14,7 @@ import { quotaCheck } from '../plans.mjs';
 const serially = createSerial();
 const reply = (res, status, body) => (send(res, status, body), true);
 
-export function createTutorRoutes({ config, db, ledger, jobs, learning }) {
+export function createTutorRoutes({ config, db, ledger, jobs, learning, memory = null }) {
   const tutorBusy = new Set();
 
   return async function handleTutorRoute(req, res, url, user) {
@@ -60,7 +60,7 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning }) {
         const snapshot = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
         const messages = tutorMessages({
           record: questionRecord(ctx), turns: snapshot.turns || [], screen, message, intent, image, imageMime, source,
-          learner: learning.profile(job, part), mode,
+          learner: [memory?.tutorText(job.userId || 'owner'), learning.profile(job, part)].filter(Boolean).join(' '), mode,
         });
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
         const shown = [];

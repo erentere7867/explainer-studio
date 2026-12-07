@@ -20,7 +20,7 @@ const PUB_CACHE_MAX = 500;
 export const MAX_UPLOAD = 20 * 1024 * 1024;
 export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) => s.group !== 'Models');
 
-export function createJobManager({ config, db, ledger, sse }) {
+export function createJobManager({ config, db, ledger, sse, memory = null }) {
   const { ROOT, DATA, SHARED_SOLVED, OUT_PREFIX, WATCHDOG_MS } = config;
   const ENGINE = resolve(ROOT, config.ENGINE);
   const activeUserSettings = userSettingsFor(config.NARRATOR);
@@ -244,7 +244,7 @@ export function createJobManager({ config, db, ledger, sse }) {
     });
     if (db?.putLessonCache && q0 && planPath && existsSync(planPath)) {
       db.putLessonCache({
-        key: `${job.id}:${part}`, fp: questionFingerprint(q0, job.constants), style: lesson.explanation || 'teach',
+        key: `${job.id}:${part}`, fp: questionFingerprint(q0, job.constants), style: [lesson.explanation || 'teach', lesson.variant].filter(Boolean).join('|'),
         cacheVersion: CACHE_VERSION, sourceJob: job.id, sourcePart: part, planPath,
         audioPath: existsSync(join(dir, 'audio.m4a')) ? join(dir, 'audio.m4a') : null, audioSig: audioSig(lesson.settings || {}),
       });
@@ -266,7 +266,8 @@ export function createJobManager({ config, db, ledger, sse }) {
 
     const uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
     const q0 = job.questions?.find((x) => x.id === qid);
-    const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR);
+    const variant = memory?.lessonVariant(uid) || '', cacheStyle = variant ? `${explanation}|${variant}` : explanation;
+    const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR, variant);
     const remember = (dir) => { if (keys) { ledger.remember(`full:${keys.full}`, dir); ledger.remember(`plan:${keys.plan}`, dir); } };
 
     const finishFromCachedDir = async (srcDir, { fromFuzzyCache = false, planPathFallback = null } = {}) => {
@@ -296,7 +297,7 @@ export function createJobManager({ config, db, ledger, sse }) {
 
     const curAudioSig = audioSig(s);
     const fp = q0 && db?.findLessonCache ? questionFingerprint(q0, job.constants) : null;
-    const fuzzyHit = fp ? db.findLessonCache({ fp, style: explanation, cacheVersion: CACHE_VERSION, audioSig: curAudioSig }) : null;
+    const fuzzyHit = fp ? db.findLessonCache({ fp, style: cacheStyle, cacheVersion: CACHE_VERSION, audioSig: curAudioSig }) : null;
     const fuzzyValid = fuzzyHit?.plan_path && existsSync(fuzzyHit.plan_path) ? fuzzyHit : null;
     if (fuzzyValid) {
       const srcSig = fuzzyValid.audio_sig ?? audioSig(jobs.get(fuzzyValid.source_job)?.lessons?.[fuzzyValid.source_part]?.settings || {});
@@ -318,7 +319,7 @@ export function createJobManager({ config, db, ledger, sse }) {
     if (!charged.ok) { ledger.finish(ref); return charged; }
 
     job.lessons[part] = {
-      qid, explanation, settings: s, status: 'queued', progress: 0, ref, ...(reusePlan && { reused: true }),
+      qid, explanation, settings: s, status: 'queued', progress: 0, ref, ...(reusePlan && { reused: true }), ...(variant && { variant }),
       stage: reusePlan ? 'Waiting to record the narration' : 'Waiting for the previous lesson',
     };
     changed(job, { now: true });
@@ -363,7 +364,7 @@ export function createJobManager({ config, db, ledger, sse }) {
       changed(job, { now: true });
       const ahead = prefetching.get(`${job.id}:${qid}`);
       if (ahead) ahead.done.then(() => { (lesson.timeline ||= {})['solved ahead'] = +((Date.now() - lesson.started) / 1000).toFixed(1); }).catch(() => {});
-      await writeLessonFile(lessonDir, job, s, { learner: learning?.profile?.(job, part) || undefined });
+      await writeLessonFile(lessonDir, job, s, { learner: [memory?.lessonText(uid), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
       const syncCheck = process.env.APP_LIVE_CHECK === 'sync';
       const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, '--explanation', explanation, ...(syncCheck ? ['--check'] : [])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));

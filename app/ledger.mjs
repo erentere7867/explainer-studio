@@ -154,10 +154,11 @@ const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.
  *          the written lesson: only the narration and the page are made again (no model call).
  *   full   the plan key, the voice settings, the build and render settings and the narration model. A hit copies the
  *          finished lesson.
- * Settings not in the list count as plan settings (the safe side).
+ * Settings not in the list count as plan settings (the safe side). `variant` is the part of the student's profile the
+ * lesson is written for (app/memory.mjs lessonVariant): '' leaves the key as it was before profiles existed.
  */
-export function lessonKeys(q, settings = {}, constants = '', narrator = null) {
+export function lessonKeys(q, settings = {}, constants = '', narrator = null, variant = '') {
   const pick = (stages) => sorted(Object.fromEntries(Object.entries(settings || {}).filter(([k]) => stages.includes(STAGE[k] || 'plan'))));
-  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan'])]);
+  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan']), ...(variant ? [variant] : [])]);
   return { plan, full: hash([plan, pick(['narration', 'build', 'render']), narrator]) };
 }
