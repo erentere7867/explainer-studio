@@ -7,7 +7,6 @@ const normUnit = (u) => String(u ?? '').trim()
   .normalize('NFKC').replace(/[−–]/g, '-').replace(/\blitres?\b|\bliters?\b/gi, 'L')
   .replace(/\bkilomet(?:er|re)s?\b/gi, 'km').replace(/\bmet(?:er|re)s?\b/gi, 'm')
   .replace(/\bjoules?\b/gi, 'J').replace(/\bminutes?\b/gi, 'min').replace(/\bhours?\b/gi, 'h')
-  .replace(/\s+per\s+/gi, '/')
   .replace(/\bdeg\s*([CF])\b/gi, '°$1').replace(/\^\s*°/g, '°').replace(/[·*×⋅]/g, ' ').trim();
 
 const canonAtom = (r) => (/^°[CF]$/i.test(r) ? `°${r[1].toUpperCase()}` : r === 'l' ? 'L'
@@ -23,7 +22,7 @@ export function unitFactors(u) {
     if ('()/^'.includes(s[i])) { toks.push([s[i], s[i++]]); continue; }
     const m = /^([+-]?\d+)|^(°[CFcf]?|[A-Za-zµμΩÅ%]+)/.exec(s.slice(i));
     if (!m) return null;
-    toks.push(m[1] ? ['n', Number(m[1])] : ['a', canonAtom(m[2])]);
+    toks.push(m[1] ? ['n', Number(m[1])] : /^per$/i.test(m[2]) ? ['per'] : ['a', canonAtom(m[2])]);
     i += m[0].length;
   }
   let pos = 0;
@@ -48,14 +47,18 @@ export function unitFactors(u) {
   };
   const parseSeq = (inParen) => {
     const out = {};
-    let saw = false;
+    let saw = false, denominator = false;
     while (pos < toks.length) {
       if (toks[pos][0] === ')') return inParen && saw ? (pos++, out) : null;
+      if (toks[pos][0] === 'per') {
+        if (!saw || denominator || !['a', '('].includes(toks[++pos]?.[0])) return null;
+        denominator = true;
+      }
       const neg = toks[pos][0] === '/';
       if (neg && (!saw || ++pos >= toks.length)) return null;
       const item = parseItem();
       if (!item) return null;
-      add(out, item, neg ? -1 : 1);
+      add(out, item, neg === denominator ? 1 : -1);
       saw = true;
     }
     return inParen ? null : out;

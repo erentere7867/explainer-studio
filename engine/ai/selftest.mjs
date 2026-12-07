@@ -91,6 +91,12 @@ await test('answer check: spelled-out option units match solver abbreviations', 
     [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
   ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
 });
+await test('answer check: per scopes a compound denominator', () => {
+  const q = { options: ['5 J/(g K)', '5 J K/g', '6 J/(g K)'] };
+  const answer = { value: 5, unit: 'joules per g K', option: 'A' };
+  assert.deepEqual(verifyAnswer(q, answer), answer);
+  assert.match(verifyAnswer(q, { ...answer, option: 'B' }).problem, /closest option.*is A/);
+});
 await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
   const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
   assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');
