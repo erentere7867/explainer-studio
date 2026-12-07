@@ -1022,3 +1022,19 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
   .row.dated .input { grid-column: 1; grid-row: 2; margin-bottom: var(--s2); }
   .row.dated .row-name { padding-top: var(--s2); }
 }
+
+/* which course an upload is filed under (js/home.js) */
+.chip.filed { height: 36px; padding: 0 var(--s3); margin-bottom: var(--s4); border: 1px solid var(--line-2); background: var(--surface); color: var(--ink);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; max-width: 100%; transition: border-color var(--fast); }
+.chip.filed span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.filed:hover { border-color: var(--muted); }
+.chip.filed svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.chip.filed small { font-weight: 400; color: var(--muted); padding-left: 6px; border-left: 1px solid var(--line-2); white-space: nowrap; }
+.picks { display: grid; border-top: 1px solid var(--line-2); }
+.pick { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 52px; padding: var(--s2) 0; border: 0;
+  border-bottom: 1px solid var(--line-2); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.pick span { overflow-wrap: anywhere; }
+.pick.on { font-weight: 600; }
+.pick svg { width: 20px; height: 20px; flex: none; color: var(--accent); }
+.pick:hover span { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
+@media (pointer: coarse) { .chip.filed { height: var(--touch); } }

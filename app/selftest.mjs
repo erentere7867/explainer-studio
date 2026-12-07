@@ -615,6 +615,19 @@ try {
   rmSync(pdata, { recursive: true, force: true });
 }
 
+// ── which course an upload belongs to (engine/ai/course.mjs) ─────────────────────────────────────────────────────
+{
+  const { pickCourse } = await import('../engine/ai/course.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'course-'));
+  const courses = [{ id: 'a', name: 'MAK 203' }, { id: 'b', name: 'Calc II' }], questions = [{ text: 'Evaluate $\\int_0^1 x e^x\\,dx$.' }];
+  ['{"course": 2}', 'Sure: {"course":1}', '{"course": 0}', '{"course": 7}', 'no idea'].forEach((t, i) => writeFileSync(join(dir, `course-${i + 1}.txt`), t));
+  const pick = async () => (await pickCourse({ subject: 'maths', questions, courses, llm: `replay:${dir}` })).course?.id ?? null;
+  assert.deepEqual([await pick(), await pick(), await pick(), await pick(), await pick()], ['b', 'a', null, null, null]);
+  assert.equal((await pickCourse({ questions, courses: [], llm: `replay:${dir}` })).course, null); // no courses: no model call
+  await assert.rejects(pick(), /no recorded response/);
+  console.log('ok app: an upload is filed under the course the reader names, or under none');
+}
+
 // ── the student's memory (app/memory.mjs) ────────────────────────────────────────────────────────────────────────
 {
   const { openMemory, lessonVariant, lessonText, tutorText } = await import('./memory.mjs');
@@ -880,6 +893,21 @@ try {
     assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 200);
     assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 404);
     assert.equal((await callAs(bobCk, '/api/jobs')).json ? (await (await callAs(bobCk, '/api/jobs')).json()).jobs.length : -1, 0);
+
+    // An upload is filed under one of its owner's courses, moved, and unfiled again when the course is removed.
+    const chem = (await (await callAs(ownerCk, '/api/memory/courses', json('POST', { name: 'CHEM 101' }))).json()).course;
+    const courseOf = async () => (await (await callAs(ownerCk, '/api/jobs')).json()).jobs.find((j) => j.id === legId).courseId;
+    assert.equal(await courseOf(), undefined);
+    assert.equal((await callAs(ownerCk, `/api/jobs/${legId}`, json('PATCH', { courseId: thermo.id }))).status, 400); // Alice's course
+    assert.equal((await callAs(aliceCk, `/api/jobs/${legId}`, json('PATCH', { courseId: thermo.id }))).status, 404); // the owner's upload
+    await callAs(ownerCk, `/api/jobs/${legId}`, json('PATCH', { title: 'Legacy Chemistry' }));
+    const filed = await (await callAs(ownerCk, `/api/jobs/${legId}`, json('PATCH', { courseId: chem.id }))).json();
+    assert.equal(filed.job.courseId, chem.id);
+    assert.equal(filed.job.title, 'Legacy Chemistry'); // moving it does not rename it
+    assert.equal((await (await callAs(ownerCk, `/api/jobs/${legId}`, json('PATCH', { courseId: '' }))).json()).job.courseId, '');
+    await callAs(ownerCk, `/api/jobs/${legId}`, json('PATCH', { courseId: chem.id }));
+    assert.equal((await callAs(ownerCk, `/api/memory/courses/${chem.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal(await courseOf(), undefined);
 
     // Owner quiz instant instantiation from question_bank ($0.00, 0 LLM calls)
     const bankQuiz = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz`, {

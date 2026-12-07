@@ -33,6 +33,10 @@ export function titleOf(j) {
   return first ? (first.length > 70 ? `${first.slice(0, 68)}…` : first) : j.name || 'Question';
 }
 export const renameJob = async (id, title) => { upsert((await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })).job); };
+/** Files an upload under one of the student's courses ('' for none). */
+export const moveJob = async (id, courseId) => { upsert((await api(`/api/jobs/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseId }) })).job); };
+/** The course an upload is filed under, or null. */
+export const courseOf = (j) => (j?.courseId && store.memory?.courses.find((c) => c.id === j.courseId)) || null;
 export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 'DELETE' }); remove(id); };
 
 // ── the library, kept up to date ──────────────────────────────────────────────────────────────────────────────

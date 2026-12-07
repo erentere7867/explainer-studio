@@ -5,7 +5,7 @@ const reply = (res, status, body) => (send(res, status, body), true);
 const CHOICES = { levels: LEVELS, paces: PACES, orders: ORDERS, languages: LANGUAGES };
 
 /** The student's memory (app/memory.mjs): read it, change the profile, and add, change or remove courses and preferences. */
-export function createMemoryRoutes({ memory }) {
+export function createMemoryRoutes({ memory, jobs = null }) {
   return async function handleMemoryRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id;
     if (!p.startsWith('/api/memory')) return false;
@@ -22,7 +22,11 @@ export function createMemoryRoutes({ memory }) {
       const course = memory.updateCourse(uid, id, await body());
       return course ? reply(res, 200, { course }) : gone();
     }
-    if (kind && req.method === 'DELETE') return (kind === 'courses' ? memory.removeCourse(uid, id) : memory.removePreference(uid, id)) ? reply(res, 200, { ok: true }) : gone();
+    if (kind && req.method === 'DELETE') {
+      if (!(kind === 'courses' ? memory.removeCourse(uid, id) : memory.removePreference(uid, id))) return gone();
+      if (kind === 'courses') jobs?.dropCourse(uid, id);
+      return reply(res, 200, { ok: true });
+    }
     return gone();
   };
 }

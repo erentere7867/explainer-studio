@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { pickCourse } from '../engine/ai/course.mjs';
 import { extractQuestions } from '../engine/ai/extract.mjs';
 import { questionFingerprint, solutionKey } from '../engine/ai/solve.mjs';
 import { lessonContextFiles } from '../engine/ai/tutor.mjs';
@@ -469,6 +470,40 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     return null;
   }
 
+  /** Files a read upload under one of the student's courses, unless they chose one (or none) themselves. Not waited
+   * for: the lesson starts meanwhile, and an upload that could not be filed simply stays unfiled. */
+  async function fileUnderCourse(job, uid) {
+    const courses = memory?.get(uid).courses || [];
+    if (!courses.length || 'courseId' in job) return;
+    const t0 = Date.now();
+    try {
+      const { course, usage } = await pickCourse({ subject: job.subject, questions: job.questions, courses, llm: config.EXTRACT_MODEL });
+      db?.recordUsage?.({ userId: uid, kind: 'file', jobId: job.id, model: config.EXTRACT_MODEL, usage, fromCache: 0, ms: Date.now() - t0 });
+      // The student may have moved the upload, or removed the course, while the model was reading.
+      if (!course || 'courseId' in job || job.deleting || !memory.get(uid).courses.some((c) => c.id === course.id)) return;
+      Object.assign(job, { courseId: course.id, filed: 'auto' });
+      changed(job, { now: true });
+    } catch (e) { console.warn(`could not file upload ${job.id} under a course: ${e.message}`); }
+  }
+  /** The student's own choice: a course of theirs, or '' for none (which also stops automatic filing). */
+  function setCourse(job, courseId) {
+    const uid = job.userId || 'owner';
+    if (courseId && !memory?.get(uid).courses.some((c) => c.id === courseId)) return false;
+    job.courseId = courseId || '';
+    delete job.filed;
+    changed(job, { now: true });
+    return true;
+  }
+  /** A removed course leaves its uploads unfiled, and open to being filed again. */
+  function dropCourse(uid, courseId) {
+    for (const id of jobsByUser.get(uid) || []) {
+      const job = jobs.get(id);
+      if (job?.courseId !== courseId) continue;
+      delete job.courseId; delete job.filed;
+      changed(job, { now: true });
+    }
+  }
+
   function readJob(job, user = null) {
     job.status = 'reading'; job.questions ||= [];
     changed(job, { now: true });
@@ -491,6 +526,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
         await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, file: job.file ? join(dir, job.file) : undefined, constants: set.constants, questions: set.questions }, null, 1));
         db?.recordUsage?.({ userId: uid, kind: 'extract', jobId: job.id, model: config.EXTRACT_MODEL, usage: set.usage, fromCache: 0, ms: Date.now() - t0 });
         changed(job, { now: true });
+        fileUnderCourse(job, uid);
         if (set.questions.length === 1) await startLesson(job, set.questions[0].id, job.settings, { user });
       } catch (e) { Object.assign(job, { status: 'failed', error: e.message }); changed(job, { now: true }); }
     };
@@ -571,7 +607,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     map: jobs, get: (id) => jobs.get(id) || null, set: (id, job) => { jobs.set(id, job); indexJob(job); },
     setLearning: (l) => { learning = l; },
     canAccess: (user, job) => Boolean(job && user && (user.role === 'owner' || job.userId === user.id)),
-    cleanSettings, partDir, lessonFolder, publicJob, listForUser, statusForUser, libraryPayload,
+    cleanSettings, partDir, lessonFolder, publicJob, listForUser, statusForUser, libraryPayload, setCourse, dropCourse,
     changed, updateResume, enqueue, readJob, startLesson, prefetch, startVideo, deleteJob, downscale,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd),
     ensureCoverBackground: (job) => ensureCoverBg(DATA, job, runCmd),

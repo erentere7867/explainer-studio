@@ -3,7 +3,7 @@ import { ago, cleanOptText, cleanQText, edgeFade, fill, fmt, h, icon, menu, rich
 import { go } from './main.js';
 import { reviewHome } from './review.js';
 import { openAccountSheet, openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
-import { LABEL, friendly, getSetting, job as jobOf, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
+import { LABEL, courseOf, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 function accountPillText(acc) {
   if (!acc?.plan) return null;
@@ -77,7 +77,7 @@ export function homeView(root) {
   const cardCache = new Map(); // jobId -> { rev, el }
   let lastRecentKey = null;
   const drawUploads = () => {
-    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`.toLowerCase().includes(filter));
+    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''} ${courseOf(j)?.name || ''}`.toLowerCase().includes(filter));
     findRow.hidden = store.jobs.length <= 8;
     uploadsHead.textContent = store.jobs.length ? `${store.jobs.length}` : '';
     uploads.hidden = !list.length;
@@ -137,6 +137,7 @@ function uploadCard(j) {
   const n = j.questions?.length || 0, title = titleOf(j);
   const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More for ${title}`, onclick: () => menu(more, [
     { label: 'Rename', icon: 'edit', onclick: () => renameSheet(j) },
+    ...(store.memory?.courses.length ? [{ label: 'Move to a course', icon: 'library', onclick: () => courseSheet(j) }] : []),
     { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: 'Upload' }) }, icon('more'));
   return h('div', { class: 'upload-wrap' },
     h('button', { class: 'upload', type: 'button', onclick: () => go(`/u/${j.id}`) },
@@ -144,11 +145,31 @@ function uploadCard(j) {
       h('div', { class: 'info' }, h('b', {}, title),
         h('div', { class: 'line' },
           j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading') :
-            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [j.subject, `${n} question${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [courseOf(j)?.name || j.subject, `${n} question${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
           lessons.length ? h('span', {}, `· ${lessons.length} lesson${lessons.length === 1 ? '' : 's'}`) : null,
           building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
           h('span', {}, `· ${ago(j.opened || j.created)}`)))),
     more);
+}
+
+/** Where an upload is filed: the student's courses, the one it is under marked, and "no course". */
+function courseSheet(j) {
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const move = async (courseId) => {
+    try { await moveJob(j.id, courseId); close(); toast(courseId ? `Moved to ${courseOf(jobOf(j.id))?.name}.` : 'Not filed under a course.'); } catch (e) { err.textContent = friendly(e); err.hidden = false; }
+  };
+  const row = (id, name) => {
+    const on = (courseOf(j)?.id || '') === id;
+    return h('button', { class: `pick${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), onclick: () => (on && (id || j.courseId === '') ? close() : move(id)) }, h('span', {}, name), on ? icon('check') : null);
+  };
+  const close = sheet({ title: 'Move to a course', body: [h('div', { class: 'picks' }, store.memory.courses.map((c) => row(c.id, c.name)), row('', 'No course')), err] });
+}
+/** On the upload's page: the course it is filed under, one tap from changing it. Nothing for a student without courses. */
+function courseChip(j) {
+  if (!store.memory?.courses.length) return null;
+  const c = courseOf(j);
+  return h('button', { class: 'chip filed', type: 'button', 'aria-label': c ? `Filed under ${c.name}. Change` : 'File under a course', onclick: () => courseSheet(j) },
+    icon('library'), h('span', {}, c ? c.name : 'File under a course'), j.filed === 'auto' && c ? h('small', {}, 'filed for you') : null);
 }
 
 function renameSheet(j) {
@@ -216,6 +237,7 @@ export function uploadView(root, id, params) {
       return;
     }
     if (j.status === 'failed' && !hasQ) { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, 'Could not read this upload'), h('p', { class: 'muted' }, j.error))); return; }
+    const filed = j.status === 'ready' ? courseChip(j) : null;
     const actions = hasLessonsOrSolved(j) ? h('div', { class: 'upload-actions' },
       h('span', { class: 'muted small' }, 'Formulas, verified answers & common traps'),
       h('button', { class: 'btn soft sm', type: 'button', onclick: () => go(`/cheat/${j.id}`) }, icon('notes'), 'Exam Cheat Sheet')) : null;
@@ -223,7 +245,7 @@ export function uploadView(root, id, params) {
       h('i', { class: 'dot pulse' }),
       h('span', {}, 'Reading more questions…'),
       h('div', { class: 'progress busy' }, h('i'))) : null;
-    fill(body, actions, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened)), streamBanner));
+    fill(body, filed, actions, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened)), streamBanner));
   };
   draw();
   return subscribe(draw);
