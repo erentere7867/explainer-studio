@@ -48,9 +48,15 @@ const TOOL_RUNS = 4;
 /** What the solver writes for "python" when its final program is the one it ran last (so it is not written twice). */
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
 
-/** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
+/** Numeric value of an option such as "198/17 minutes", "86.9084 amu", or "3.1 × 10^3 L"; null if not numeric. */
 export function optionValue(s) {
-  const m = String(s).replace(/−/g, '-').match(/^\s*(-?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?(-?\d+)\)?)?/);
+  const text = String(s).replace(/−/g, '-');
+  const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(?![\d.,])/.exec(text);
+  if (fraction) {
+    const value = Number(fraction[1]) / Number(fraction[2]);
+    return Number.isFinite(value) ? value : null;
+  }
+  const m = text.match(/^\s*(-?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?(-?\d+)\)?)?/);
   return m ? Number(m[1].replace(',', '.')) * 10 ** Number(m[2] || 0) : null;
 }
 

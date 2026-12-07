@@ -46,6 +46,14 @@ await test('options are read as numbers', () => {
   assert.equal(optionValue('3,1e3 L'), 3100);
   assert.equal(optionValue('Silver'), null);
 });
+await test('fraction options are compared by their value, not their numerator', () => {
+  assert.equal(optionValue('198/17 minutes'), 198 / 17);
+  assert.equal(optionValue('−2 / 9'), -2 / 9);
+  assert.equal(optionValue('1/0'), null);
+  const q = { options: ['3/10', '7/29', '10/29', '12/29'] };
+  assert.deepEqual(verifyAnswer(q, { value: 12 / 29, option: 'D' }), { value: 12 / 29, option: 'D', unit: undefined });
+  assert.match(verifyAnswer(q, { value: 12 / 29, option: 'B' }).problem, /closest option.*is D/);
+});
 await test('answer check: closest option, disagreement and distance', () => {
   assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E', unit: 'L' }), { option: 'E', value: 19.738, unit: 'L' });
   assert.deepEqual(verifyAnswer({ options: [] }, { value: 2.5, unit: 'M' }), { option: null, value: 2.5, unit: 'M' }); // open question
