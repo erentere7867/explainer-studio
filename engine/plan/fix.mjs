@@ -94,6 +94,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         || Object.keys(figure).some((key) => !['type', 'id', 'side', 'at', 'items'].includes(key))
         || !report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.`))) continue;
       const { items, id, side, at } = figure;
+      if (at !== undefined && typeof at !== 'string') continue;
       if (!items.every((item) => item && !Array.isArray(item) && !item.side && !item.at)) continue;
       if (items.length === 1 && (Object.hasOwn(COMPONENTS, items[0].type) || Object.hasOwn(BLOCKS, items[0].type) && items[0].type !== 'figure')) {
         if (id && items[0].id && id !== items[0].id) continue;
