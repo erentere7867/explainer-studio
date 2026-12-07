@@ -103,7 +103,9 @@ export function openMemory(db) {
     /** Changes the given fields of the profile; `onboarded: true` marks the first-run questions as answered or skipped. */
     setProfile(uid, patch = {}) {
       const p = profile(uid), r = st.profile.get(uid), has = (k) => Object.hasOwn(patch, k);
+      const before = p.level;
       if (has('level')) p.level = oneOf(patch.level, LEVELS, 'level');
+      if (p.level !== before) p.year = null; // grade 11 is not year 11 of university
       if (has('year')) {
         const y = patch.year === '' || patch.year == null ? null : Number(patch.year);
         if (y !== null && !(Number.isInteger(y) && y >= 1 && y <= 12)) throw fail('the year must be a whole number from 1 to 12');

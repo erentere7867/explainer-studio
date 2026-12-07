@@ -628,6 +628,9 @@ try {
   assert.equal(mem.get('a').profile.major, 'Mechanical engineering');
   assert.equal(mem.setProfile('a', { year: 3 }).profile.onboarded, true); // a later change keeps the rest
   assert.equal(mem.get('a').profile.pace, 'slower');
+  assert.equal(mem.setProfile('b', { level: 'high-school', year: 11 }).profile.year, 11);
+  assert.equal(mem.setProfile('b', { level: 'university' }).profile.year, null); // the year belongs to the level it was given for
+  assert.equal(mem.setProfile('b', { level: '' }).profile.level, '');
   for (const bad of [{ level: 'phd' }, { year: 0 }, { year: 2.5 }, { pace: 'warp' }, { language: 'xx' }]) assert.throws(() => mem.setProfile('a', bad), (e) => e.status === 400);
   const calc = mem.addCourse('a', { name: 'Calculus II', exam: '2026-12-16' }), phys = mem.addCourse('a', { name: 'Physics I' });
   assert.throws(() => mem.addCourse('a', { name: 'calculus ii' }), (e) => e.status === 409);
