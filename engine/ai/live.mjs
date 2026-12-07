@@ -375,7 +375,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     let ctx = null;
     const settle = (bi) => {
-      const { report, fixes } = settleBoard(plan, bi, ctx, verified);
+      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true });
       if (fixes.length) (summary.fixed ||= []).push(...fixes);
       return report;
     };

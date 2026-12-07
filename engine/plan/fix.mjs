@@ -4,6 +4,7 @@ import { LETTERS } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { effectiveStyle } from './schema.mjs';
 import { shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
@@ -83,7 +84,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
 /**
  * Deterministic board repairs keyed on validator error codes (`e.code`), applied before any LLM repair call.
  */
-export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null } = {}) {
+export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, streaming = false } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   const evalScope = scope ? { ...scope } : (() => {
     const s = {};
@@ -149,6 +150,9 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const last = board.beats?.at(-1);
       if (!last || typeof last !== 'object' || last.pause !== undefined
         || !Number.isFinite(board.pause) || board.pause < 0 || board.pause > 15) continue;
+      const style = effectiveStyle(plan.style, plan.options);
+      const laterRequiredRole = Object.keys(style?.required || {}).some((role) => style.ranks[role][0] > style.ranks[board.role]?.[0]);
+      if (board.pause && (streaming ? !laterRequiredRole : bi === plan.boards.length - 1)) continue;
       last.pause = board.pause;
       delete board.pause;
       fix(path, 'pause moved to the end of the last beat');
@@ -252,14 +256,14 @@ export function checkBoard(plan, bi, ctx, verified) {
 }
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
-export function settleBoard(plan, bi, ctx, verified) {
+export function settleBoard(plan, bi, ctx, verified, { streaming = false } = {}) {
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
     if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
-    const done = fixBoard(plan, bi, report, { values, verified, scope });
+    const done = fixBoard(plan, bi, report, { values, verified, scope, streaming });
     if (!done.length) break;
     fixes.push(...done);
     report = checkBoard(plan, bi, ctx, verified);
