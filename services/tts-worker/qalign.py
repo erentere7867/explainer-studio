@@ -22,6 +22,17 @@ MODEL_ID = "Qwen/Qwen3-ForcedAligner-0.6B-hf"
 RATE = 16000
 _model = _processor = None
 _device = "cpu"
+_resamplers = {}
+
+
+def _resample(wav, rate):
+    if rate == RATE:
+        return wav
+    rs = _resamplers.get(rate)
+    if rs is None:
+        rs = torchaudio.transforms.Resample(orig_freq=rate, new_freq=RATE)
+        _resamplers[rate] = rs
+    return rs(wav)
 
 
 def load(device=None):
@@ -43,7 +54,7 @@ def align(audio, text, rate=24000, lang="en"):
         return []
     spoken = " ".join(p for _, p in pieces)
     wav = torch.from_numpy(np.ascontiguousarray(audio, dtype=np.float32)).unsqueeze(0)
-    wav = torchaudio.functional.resample(wav, rate, RATE).squeeze(0).numpy()
+    wav = _resample(wav, rate).squeeze(0).numpy()
 
     model = load()
     inputs, word_lists = _processor.prepare_forced_aligner_inputs(

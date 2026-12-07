@@ -10,14 +10,19 @@
 // Solutions are kept per upload (cacheDir) and shared by every upload (sharedDir), found by a fingerprint that
 // survives OCR noise (questionFingerprint).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
+import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
+import { LETTERS } from '../shared/text.mjs';
+import { unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
-import { capHit, complete, filesFor, mergeUsage, parseJsonAnswer } from './provider.mjs';
-import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, solverPrompt, wrapSolver } from './prompts.mjs';
+import { capHit, complete, filesForAsync, mergeUsage, parseJsonAnswer, parseModel } from './provider.mjs';
+import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
 import { runPythonAsync } from './python.mjs';
+
+export { unitKey };
 
 /**
  * Thinking effort per solver role, measured (docs/upgrade/reports/ws2-solver.md). A model spec's own "#effort" wins
@@ -42,7 +47,6 @@ const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 80000);
 const TOOL_RUNS = 4;
 /** What the solver writes for "python" when its final program is the one it ran last (so it is not written twice). */
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
-const LETTERS = 'ABCDEFGH';
 
 /** Numeric value of an option such as "86.9084 amu", "3.1 × 10^3 L", "36.4%"; null if it is not a number. */
 export function optionValue(s) {
@@ -69,23 +73,13 @@ export function verifyAnswer(q, ans) {
   return { option, value: ans.value, unit: ans.unit };
 }
 
-/** A unit as its factors and powers, so "kJ/mol", "kJ mol^-1" and "kJ·mol⁻¹" are one unit. Single letters keep their
- * case (M molar, m metre); longer names do not (mL, ml). */
-export function unitKey(u) {
-  const s = String(u ?? '').normalize('NFKC').replace(/[−–]/g, '-').replace(/\s*\/\s*/g, ' /').replace(/[·*×]/g, ' ').trim();
-  const f = {};
-  for (const tok of s.split(/\s+/).filter(Boolean)) {
-    const m = /^(\/?)(.+?)\^?(-?\d+)?$/.exec(tok);
-    const name = m[2].length > 1 ? m[2].toLowerCase() : m[2];
-    f[name] = (f[name] || 0) + (m[1] ? -1 : 1) * Number(m[3] ?? 1);
-  }
-  return Object.keys(f).sort().filter((k) => f[k]).map((k) => `${k}^${f[k]}`).join(' ');
-}
-
 /** Two verified answers agree: the same option (of the same options), or for an open question values within 0.5% in
  * the same unit. */
 export function sameAnswer(a, b) {
-  if (JSON.stringify(a.q.options || []) !== JSON.stringify(b.q.options || [])) return false;
+  const sameOptions = JSON.stringify(a.q.options || []) === JSON.stringify(b.q.options || []);
+  const verifierOnly = (a.track === 'solver-b' && !a.corrected) || (b.track === 'solver-b' && !b.corrected);
+  const sameCount = (a.q.options || []).length === (b.q.options || []).length;
+  if (!sameOptions && !(verifierOnly && sameCount)) return false;
   if (a.verified.option || b.verified.option) {
     if (a.verified.option !== b.verified.option) return false;
     const x = a.verified.value, y = b.verified.value;
@@ -101,6 +95,22 @@ export function sameAnswer(a, b) {
 /** A spec at a given effort, whatever it had ("deepseek:deepseek-flash#low" -> "...#high"). */
 const atEffort = (spec, effort) => `${spec.split('#')[0]}#${effort}`;
 
+function formatRunFeedback(q, stdout, out, check, { requireFacts = true } = {}) {
+  const lines = stdout.trim().split('\n');
+  lines.pop(); // drop final JSON summary line
+  const names = Object.keys(out.facts || {});
+  const facts = Object.entries(out.facts || {}).map(([k, f]) => `${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(8) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}`);
+  const missing = [requireFacts && !names.length && 'no facts recorded: call fact() for every number the lesson shows'].filter(Boolean);
+  return {
+    missing,
+    text: [lines.length ? `printed:\n${lines.join('\n').slice(0, 1500)}` : '',
+      `facts (${facts.length}):\n${facts.join('\n').slice(0, 4000)}`, `answer: ${JSON.stringify(out.answer)}`,
+      check.problem ? `check: ${check.problem}` : check.option ? `check: matches option ${check.option}. Wrong options are built from common mistakes, so a match ` +
+        'does not show the method is right: make sure the program computes exactly the quantity the question asks for.' : 'check: an open question: the value is the answer',
+      ...missing.map((m) => `missing: ${m}`)].filter(Boolean).join('\n\n'),
+  };
+}
+
 /**
  * One run_python call: the program's result and what the solver is told (printed lines, facts, answer, the option it
  * matches, and anything the later checks would refuse). The answer key is never shown.
@@ -111,17 +121,12 @@ export async function runTool(q, code) {
   const lines = run.stdout.trim().split('\n');
   let out;
   try { out = JSON.parse(lines.pop()); } catch { return { text: 'the program printed no result (do not print after the last line)' }; }
-  const names = Object.keys(out.facts || {});
-  const facts = Object.entries(out.facts || {}).map(([k, f]) => `${k} = ${typeof f.value === 'number' ? +f.value.toPrecision(8) : JSON.stringify(f.value)}${f.unit ? ` ${f.unit}` : ''}`);
+  run.facts = out.facts || {};
+  run.computed = out.computed || {};
+  run.answer = out.answer;
   const check = verifyAnswer({ options: q.options }, out.answer);
-  // What the harness would refuse later, said now, while the program is in front of the solver.
-  const missing = [!names.length && 'no facts recorded: call fact() for every number the lesson shows',
-    ].filter(Boolean);
-  return { run, ok: !check.problem && !missing.length, text: [lines.length ? `printed:\n${lines.join('\n').slice(0, 1500)}` : '',
-    `facts (${facts.length}):\n${facts.join('\n').slice(0, 4000)}`, `answer: ${JSON.stringify(out.answer)}`,
-    check.problem ? `check: ${check.problem}` : check.option ? `check: matches option ${check.option}. Wrong options are built from common mistakes, so a match ` +
-      'does not show the method is right: make sure the program computes exactly the quantity the question asks for.' : 'check: an open question: the value is the answer',
-    ...missing.map((m) => `missing: ${m}`)].filter(Boolean).join('\n\n') };
+  const { missing, text } = formatRunFeedback(q, run.stdout, out, check);
+  return { run, ok: !check.problem && !missing.length, text };
 }
 export const toolResult = async (q, code, opts) => (await runTool(q, code, opts)).text;
 
@@ -215,11 +220,8 @@ function nearWords(a, b) {
 /** The same question by fingerprint: the exact key, or the same numbers, units, options and constants and near-identical words. */
 export const sameQuestion = (x, y) => x.exact === y.exact || (x.loose === y.loose && nearWords(x.words, y.words));
 
-function writeAtomic(file, text) {
-  writeFileSync(`${file}.${process.pid}.tmp`, text);
-  renameSync(`${file}.${process.pid}.tmp`, file);
-}
-const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+const writeAtomic = writeAtomicSync;
+const readJson = readJsonSafeSync;
 
 /** A shared solution of this question: by its exact key, else from the index of questions with its numbers and options
  * (one small file per such group, so a lookup reads two files whatever the number of solutions). */
@@ -235,12 +237,18 @@ function findShared(dir, fp) {
 }
 
 /** Shares a solution under each of these fingerprints (the student's copy, and the solver's corrected text). */
-function storeShared(dir, fps, text) {
+async function storeShared(dir, fps, text) {
   mkdirSync(join(dir, 'index'), { recursive: true });
   for (const fp of fps) {
     writeAtomic(join(dir, `${fp.exact}.json`), text);
-    const file = join(dir, 'index', `${fp.loose}.json`), list = readJson(file) || [];
-    if (!list.some((e) => e.key === fp.exact)) writeAtomic(file, JSON.stringify([...list, { v: 2, key: fp.exact, words: fp.words }]));
+    const file = join(dir, 'index', `${fp.loose}.json`);
+    const release = await solveLock(`${file}.lock`, { poll: 20 });
+    try {
+      const list = readJson(file) || [];
+      if (!list.some((e) => e.key === fp.exact)) writeAtomic(file, JSON.stringify([...list, { v: 2, key: fp.exact, words: fp.words }]));
+    } finally {
+      release();
+    }
   }
 }
 
@@ -250,7 +258,7 @@ function storeShared(dir, fps, text) {
  * while its question board plays. The lock file names its process; one whose process has gone is taken over. Returns
  * the function that releases it; after `wait` it stops waiting and solves anyway.
  */
-export async function solveLock(file, { log = () => {}, wait = 10 * 60e3 } = {}) {
+export async function solveLock(file, { log = () => {}, wait = 10 * 60e3, poll = 250 } = {}) {
   mkdirSync(join(file, '..'), { recursive: true });
   for (let told = false, end = Date.now() + wait; ;) {
     try {
@@ -263,7 +271,7 @@ export async function solveLock(file, { log = () => {}, wait = 10 * 60e3 } = {})
     if (!alive) { rmSync(file, { force: true }); continue; }
     if (Date.now() > end) return () => {};
     if (!told) { log('this question is being solved already (solving ahead); waiting for that solution'); told = true; }
-    await sleep(250);
+    await sleep(poll);
   }
 }
 
@@ -299,31 +307,34 @@ function stripTwin(r) {
   delete solved.twin;
   delete solved.twin_python;
   const facts = Object.fromEntries(Object.entries(r.run.facts || {}).filter(([k]) => !/^twin_?/i.test(k)));
-  return { ...r, solved, run: { ...r.run, facts } };
+  const computed = r.run.computed
+    ? Object.fromEntries(Object.entries(r.run.computed).filter(([k]) => !/^twin_?/i.test(k)))
+    : undefined;
+  return { ...r, solved, run: { ...r.run, facts, ...(computed && { computed }) } };
 }
 
 async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
-  tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'agree',
-  cacheDir = null, sharedDir = null, outDir, log = console.log }) {
+  tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'adaptive',
+  cacheDir = null, sharedDir = null, outDir, log = console.log, replayState = null }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
-  const ctx = { q, constants, files, tools, ai, calls: [], count: {}, spent: 0, log };
+  const ctx = { q, constants, files, tools, ai, calls: [], count: {}, spent: 0, log, replayState };
   const summary = {};
   const fp = questionFingerprint(q, constants);
   const cacheFile = cacheDir && join(cacheDir, `${q.id}-${cacheKey(q, constants, llm, files)}.json`);
   // This upload's copy (the tutor reads it here) and the shared one, under each fingerprint in fps.
-  const keep = (record, fps, sharedQ = record.q) => {
+  const keep = async (record, fps, sharedQ = record.q) => {
     if (cacheFile) { mkdirSync(cacheDir, { recursive: true }); writeAtomic(cacheFile, JSON.stringify(record)); } // read by other processes
-    if (sharedDir && fps.length) storeShared(sharedDir, fps, JSON.stringify({ ...record, q: sharedQ }));
+    if (sharedDir && fps.length) await storeShared(sharedDir, fps, JSON.stringify({ ...record, q: sharedQ }));
   };
   const finish = (r, agreement) => {
     summary.question = { id: r.q.id, text: r.q.text, options: r.q.options || [] };
-    writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: r.run.facts, answer: r.run.answer }, null, 1));
+    writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, null, 1));
     const v = r.verified;
     emit('solved', { option: v.option ?? null, value: v.value ?? null, unit: v.unit || '', agreement });
     log(`${r.q.id}: answer ${v.option ?? ''}${v.value != null ? ` (${+v.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ` +
       `${Object.keys(r.run.facts).length} facts; ${agreement}`);
-    return { q: r.q, solved: r.solved, run: r.run, verified: v, calls: ctx.calls, summary };
+    return { q: r.q, solved: r.solved, run: { facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, verified: v, calls: ctx.calls, summary };
   };
 
   // 0. A solution kept from before: this upload's, or another upload's of the same question (unless this upload's
@@ -343,7 +354,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
       facts: Object.keys(r.run.facts).length };
     log(found.cached === true ? `${q.id}: reusing the solution from before (no solver call)`
       : `${q.id}: reusing a solution another upload of this question got${found.match === 'fuzzy' ? ' (the same numbers and options, near-identical words)' : ''} (no solver call)`);
-    if (found.cached !== true) keep({ ...c, ...r }, found.match === 'fuzzy' ? [fp] : [], c.q);
+    if (found.cached !== true) await keep({ ...c, ...r }, found.match === 'fuzzy' ? [fp] : [], c.q);
     return finish(r, 'cached');
   }
 
@@ -389,6 +400,22 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
       agreement = 'escalated';
       chosen = await escalate(chosen.problem ? 'the solve failed' : `solver answered ${chosen.verified.option}, key says ${q.key}`);
     }
+  } else if (mode === 'adaptive') {
+    chosen = await attempt('solver', firstLlm);
+    // Clean round-1 MC solve (even if run_python tool calls ran inside round 1): Python + option check suffice.
+    if (passes(chosen) && chosen.rounds === 1 && chosen.verified.option != null && !chosen.corrected) {
+      agreement = 'verified-single';
+    } else if (!passes(chosen)) {
+      agreement = 'escalated';
+      chosen = await escalate('the solve failed');
+    } else {
+      const b = await attempt('solver-b', firstLlm, { second: true });
+      agreement = 'agree';
+      if (!passes(b) || !sameAnswer(chosen, b)) {
+        agreement = 'escalated';
+        chosen = await escalate(!passes(b) ? 'the verification solve failed' : `the two solves disagree (${said(chosen)} and ${said(b)})`);
+      }
+    }
   } else {
     const [a, b] = await Promise.all([attempt('solver', firstLlm), attempt('solver-b', firstLlm, { second: true })]);
     chosen = a;
@@ -414,7 +441,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     throw fail(`${q.id}: ${summary.verdict}; no lesson written`);
   }
   const clean = stripTwin(chosen);
-  keep({ q: clean.q, solved: clean.solved, run: { facts: clean.run.facts, answer: clean.run.answer }, verified: clean.verified, corrected: clean.corrected,
+  await keep({ q: clean.q, solved: clean.solved, run: { facts: clean.run.facts, computed: clean.run.computed || {}, answer: clean.run.answer }, verified: clean.verified, corrected: clean.corrected,
     agreement }, [fp, questionFingerprint(clean.q, constants)].filter((x, i, all) => all.findIndex((y) => y.exact === x.exact) === i));
   return finish(clean, agreement);
 }
@@ -426,10 +453,9 @@ async function ask(ctx, track, model, system, messages, extra = {}) {
   const n = (ctx.count[track] = (ctx.count[track] || 0) + 1);
   writeFileSync(join(ctx.ai, `${track}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content || ''}${m.tool_calls ? `\n${JSON.stringify(m.tool_calls)}` : ''}`).join('\n\n')}`);
   ctx.log(`${ctx.q.id}: solver call ${n} (${track}, ${model}${extra.tools ? ', with run_python' : ''})...`);
-  const req = { stage: track, system, messages, json: true, maxTokens: CAP, log: ctx.log, ...extra };
-  const capped = (finish) => finish && /length|max_tokens/i.test(finish);
-  let r = await complete(model, req).catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
-  if (capped(r.finish)) {
+  const req = { stage: track, system, messages, json: true, maxTokens: CAP, log: ctx.log, ...(ctx.replayState && { replayState: ctx.replayState }), ...extra };
+  let r = await complete(model, req).catch((e) => { if (capHit(e.finish)) return { finish: e.finish, empty: true }; throw e; });
+  if (capHit(r.finish)) {
     ctx.log(`${ctx.q.id}: solver call ${n} (${track}) hit its ${CAP}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${CAP * 2}`);
     const first = r;
     r = mergeUsage(await complete(model, { ...req, maxTokens: CAP * 2 }), first);
@@ -451,19 +477,24 @@ async function ask(ctx, track, model, system, messages, extra = {}) {
  * passed every check, else what failed the second time.
  */
 async function solveOnce(ctx, track, model, { second = false } = {}) {
-  const sent = filesFor(model, ctx.files); // the files this model can read (a PDF may need to be page images)
+  const sent = await filesForAsync(model, ctx.files); // the files this model can read (a PDF may need to be page images)
   const msgs = [{ role: 'user', content: solverPrompt(ctx.q, ctx.constants, { attached: sent.length > 0, second }), files: sent }];
-  const withTools = ctx.tools && !/^gemini:/.test(model);
+  const isVerifier = second;
+  const alwaysTools = process.env.APP_SOLVER_TOOLS === 'always';
+  const isLowPrimary = track === 'solver' && !['high', 'max'].includes(parseModel(model).effort || 'low');
   let lastRun = null; // the last program run with the tool, and its result: the final answer may point at it
-  const result = { track, model, q: ctx.q, problem: null };
+  const result = { track, model, q: ctx.q, problem: null, rounds: 0 };
   for (let round = 1; round <= 2; round++) {
+    result.rounds = round;
+    const useTools = !isVerifier && ctx.tools && (track === 'solver-high' || track === 'solver-fallback' || round === 2 || alwaysTools || !isLowPrimary);
+    const sys = isVerifier ? VERIFIER_SYSTEM : (useTools ? SOLVER_SYSTEM + SOLVER_TOOLS : SOLVER_SYSTEM);
     let text;
-    if (withTools) {
+    if (useTools) {
       // The tool stays offered throughout: told it may not call tools, DeepSeek writes the call as markup in its answer
       // instead. Runs past the limit are refused with a reason, and the model then answers.
       const convo = [...msgs];
       for (let runs = 0; ;) {
-        const r = await ask(ctx, track, model, SOLVER_SYSTEM + SOLVER_TOOLS, convo, { tools: [RUN_PYTHON] });
+        const r = await ask(ctx, track, model, sys, convo, { tools: [RUN_PYTHON] });
         if (!r.toolCalls?.length) { text = r.text; break; }
         if (runs >= TOOL_RUNS + 2) throw new Error(`the solver kept running programs after ${TOOL_RUNS} runs and was told to answer`);
         convo.push({ role: 'assistant', content: r.text || '', tool_calls: r.toolCalls, ...(r.reasoning && { reasoning_content: r.reasoning }) });
@@ -479,14 +510,18 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
             if (t.run) lastRun = { code, run: t.run };
             content = t.text;
           }
-          convo.push({ role: 'tool', tool_call_id: tc.id, content });
+          convo.push({ role: 'tool', tool_call_id: tc.id, name: tc.function?.name, content });
         }
       }
-    } else text = (await ask(ctx, track, model, SOLVER_SYSTEM, msgs)).text;
-    let problem = null;
+    } else text = (await ask(ctx, track, model, sys, msgs)).text;
+    let problem = null, feedback = '';
     try {
       const solved = parseJsonAnswer(text);
-      for (const k of ['asked', 'big_idea', 'steps', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
+      if (isVerifier) {
+        if (!solved?.python) throw new Error('missing "python"');
+      } else {
+        for (const k of ['asked', 'big_idea', 'steps', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
+      }
       // The solver read the original: its version of the question wins over the quick copy.
       const fixed = solved.question, q = ctx.q;
       if (sent.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
@@ -503,9 +538,14 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
       if (!run.ok) problem = `your Python failed:\n${run.error}`;
       else {
         const out = JSON.parse(run.stdout.trim().split('\n').pop());
-        run.facts = out.facts; run.answer = out.answer;
-        if (!Object.keys(run.facts).length) problem = 'your Python recorded no facts';
+        run.facts = out.facts || {};
+        run.computed = out.computed || {};
+        run.answer = out.answer;
+        if (!isVerifier && !Object.keys(run.facts).length) problem = 'your Python recorded no facts';
         else { result.verified = verifyAnswer(result.q, run.answer); problem = result.verified.problem ?? null; }
+        if (problem) {
+          feedback = formatRunFeedback(result.q, run.stdout, out, result.verified || verifyAnswer({ options: result.q.options }, run.answer), { requireFacts: !isVerifier }).text;
+        }
       }
       Object.assign(result, { solved, run });
     } catch (e) { problem = `your answer could not be used: ${e.message}`; }
@@ -513,7 +553,7 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
     if (!problem) break;
     if (round === 1) {
       ctx.log(`${ctx.q.id}: ${track} problem: ${problem}`);
-      msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}\nReturn the complete corrected JSON.` });
+      msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}${feedback ? `\n\n${feedback}` : ''}\nReturn the complete corrected JSON.` });
     }
   }
   return result;

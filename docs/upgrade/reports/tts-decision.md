@@ -26,3 +26,11 @@
 - commit a28894a: quiz/review cap-truncation fix (never parse capped JSON, retry 2x cap, effort low for quiz/review/change gen)
 - .env unpinned: APP_SOLVER/PLANNER/READ_LLM/TUTOR gemini no-effort-suffix, BOARD_LLM keeps #none
 - cold lesson job: /tmp/e2e-cold ab5ba32164ac, server pid on port 8822 (APP_DATA=/tmp/e2e-cold)
+
+## 2026-12-04 UPDATE — worker LIVE and wired
+- Colab L4 worker running: URL+TOKEN now in .env (TTS_PROVIDER=modal, TTS_WORKER_URL, TTS_WORKER_TOKEN). Colab session is the user's — it WILL die within hours; for a new session re-run the notebook and update the 2 env vars.
+- Probe measured end-to-end through tunnel: synth 3527ms + align 192ms (qwen3-fa!) for a 10.86s two-beat board, words correct. vs MMS_FA 15-20s CPU. ALIGNMENT BOTTLENECK DELETED, confirmed in production conditions.
+- CPU correctness test also passed: 50 words monotonic, plausible boundaries, 6.2s per 15.9s clip even on 4-core CPU (3x faster than MMS already, GPU is ~100x).
+- qalign word-mapping logic verified offline (multi-piece numbers span correctly).
+- Commits: 5361bb6 qwen aligner integration + notebook; follow-up fix for tunnel DNS race (gaierror retry).
+- NEXT: cold-lesson measurement with libra narration. Server: port 8823, APP_DATA=/tmp/e2e-libra (started fresh). Drive a novel question through UI or playwright harness (earlier harness in repo tests — search "playwright" or measure scripts), extract board-ready times vs baseline 44.4s/178s. ALSO VERIFY: voice quality by ear vs gemini; synth 3.5s/board x 9 boards is now the critical path — consider parallelizing board synth or streaming.

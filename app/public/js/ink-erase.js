@@ -45,14 +45,34 @@ function cutter([x, y], [ex, ey], radius, widthAt) {
 }
 
 export function sweepTouchesPath(path, from, to, radius) {
+  if (typeof path.getBBox === 'function') {
+    const bb = path.getBBox();
+    const left = Math.min(from[0], to[0]) - radius, right = Math.max(from[0], to[0]) + radius;
+    const top = Math.min(from[1], to[1]) - radius, bottom = Math.max(from[1], to[1]) + radius;
+    if (bb.x + bb.width < left || bb.x > right || bb.y + bb.height < top || bb.y > bottom) return false;
+  }
   if (path.isPointInFill({ x: from[0], y: from[1] }) || path.isPointInFill({ x: to[0], y: to[1] })) return true;
   const hit = cutter(from, to, radius);
   const length = path.getTotalLength();
+  // Adaptive two-level sampling: coarse pass skips distant sections, fine 2px pass verifies near hits.
+  const coarse = Math.max(2, Math.min(12, Math.floor(radius * 0.6)));
+  const broad = coarse > 2 ? cutter(from, to, radius + coarse * 0.6) : hit;
   let a = path.getPointAtLength(0);
-  for (let d = 2; d < length + 2; d += 2) {
-    const b = path.getPointAtLength(Math.min(d, length));
-    if (hit([a.x, a.y], [b.x, b.y])) return true;
+  let prevD = 0;
+  for (let d = coarse; prevD < length; d = Math.min(length, prevD + coarse)) {
+    const b = path.getPointAtLength(d);
+    if (broad([a.x, a.y], [b.x, b.y])) {
+      if (coarse <= 2 || hit([a.x, a.y], [b.x, b.y])) return true;
+      let fa = a;
+      for (let fd = prevD + 2; fd < d; fd += 2) {
+        const fb = path.getPointAtLength(fd);
+        if (hit([fa.x, fa.y], [fb.x, fb.y])) return true;
+        fa = fb;
+      }
+      if (hit([fa.x, fa.y], [b.x, b.y])) return true;
+    }
     a = b;
+    prevD = d;
   }
   return false;
 }

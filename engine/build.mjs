@@ -1,13 +1,16 @@
-// Lesson part -> out/<lesson>/<part>/{index.html, audio.m4a, subs.srt}. Narration is generated first, and the board
-// follows it: Whisper's word timestamps decide when each line is written.
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+// Lesson part -> out/<lesson>/<part>/{index.html, audio.m4a, subs.srt}. Narration is generated first (with word
+// timestamps from the Modal Qwen3-ForcedAligner worker), and the board follows it.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { endianness } from 'node:os';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
+import { ffmpegPipe, readJsonSafeSync } from './shared/fs.mjs';
+import { escapeHtml, escapeInlineJson } from './shared/text.mjs';
 import { RATE, synthAll } from './tts.mjs';
-import { PYTHON } from './python-path.mjs';
 
-const ENGINE = new URL('.', import.meta.url).pathname;
+const IS_LE = endianness() === 'LE';
 const SCENE_IN = 0.7; // board change before the first beat of a scene
 const SCENE_OUT = 0.5; // pause at the end of a scene, so the last line can be read
 const SUB_MAX = 88; // characters per subtitle line pair
@@ -78,17 +81,6 @@ function countUnits(rev, html) {
 
 const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Word timestamps (forced alignment of the script, engine/align.py), cached next to the narration. */
-function heard(pcmFile, text) {
-  const cache = `${pcmFile}.words.json`;
-  if (!existsSync(cache)) {
-    const out = execFileSync(PYTHON, ['-I', join(ENGINE, 'align.py'), pcmFile], { input: text, maxBuffer: 1 << 26 });
-    writeFileSync(`${cache}.${process.pid}.tmp`, out);
-    renameSync(`${cache}.${process.pid}.tmp`, cache);
-  }
-  return JSON.parse(readFileSync(cache, 'utf8'));
-}
-
 // Gives every script word a start and end time: words Whisper heard as written take its times (longest common
 // subsequence); the rest (numbers read out, formulas spelled letter by letter) share the time between their matched
 // neighbours by length.
@@ -131,35 +123,79 @@ function timeTokens(tokens, heardWords, total) {
 // tempo then speeds the voice with its pitch kept. Word times move with the audio, so no new alignment is needed.
 const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
 const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
+const FRAME_SAMPLES = Math.round(RATE * 0.01); // 10 ms frames
+const QUIET_SQ_SUM = QUIET * QUIET * FRAME_SAMPLES;
+
+const pcmInt16View = (pcm) => (IS_LE && (pcm.byteOffset & 1) === 0 ? new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length >> 1) : null);
+
+function frameSqSum(pcm, view, start, count) {
+  let q = 0;
+  if (view) { for (let k = start, end = start + count; k < end; k++) { const v = view[k]; q += v * v; } }
+  else { for (let k = start, end = start + count; k < end; k++) { const v = pcm.readInt16LE(k << 1); q += v * v; } }
+  return q;
+}
+
+const cutsCumCache = new WeakMap();
+function cumulativeRemoved(cuts) {
+  let cum = cutsCumCache.get(cuts);
+  if (cum && cum.length === cuts.length + 1) return cum;
+  cum = new Float64Array(cuts.length + 1);
+  for (let i = 0; i < cuts.length; i++) cum[i + 1] = cum[i] + (cuts[i][1] - cuts[i][0]);
+  cutsCumCache.set(cuts, cum);
+  return cum;
+}
 
 /** Time t (seconds) in the original audio -> time after the sample ranges `cuts` ([from, to), sorted) are removed.
- * Every removed range is measured in the original's coordinates (an earlier version subtracted as it went and then
- * compared shifted times with unshifted ranges, so the boards drifted later than the voice through a lesson). */
+ * Uses binary search over precomputed prefix sums for O(log C) mapping. */
 export function mapTime(cuts, t) {
+  const n = cuts.length;
+  if (!n) return t;
   const x = t * RATE;
-  let removed = 0;
-  for (const [a, b] of cuts) {
-    if (a >= x) break;
-    removed += Math.min(x, b) - a;
+  if (n < 8) {
+    let removed = 0;
+    for (let i = 0; i < n; i++) {
+      const [a, b] = cuts[i];
+      if (a >= x) break;
+      removed += Math.min(x, b) - a;
+    }
+    return (x - removed) / RATE;
   }
+  const cum = cumulativeRemoved(cuts);
+  let lo = 0, hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cuts[mid][0] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return t;
+  const idx = lo - 1;
+  const removed = cum[idx] + Math.min(x, cuts[idx][1]) - cuts[idx][0];
   return (x - removed) / RATE;
 }
 
-// Not cached: it takes milliseconds, and a cached copy of every clip at every pace doubled the narration cache.
-function applyPace(pcmFile, pcm, words, pace) {
-  const file = `${pcmFile}.pace-${process.pid}-${Date.now()}`;
-  const F = Math.round(RATE * 0.01); // 10 ms frames
-  const loud = (f) => { let q = 0; for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; } return Math.sqrt(q / F) >= QUIET; };
+// Not cached: single-pass O(N) frame energy + O(1) prefix-sum quiet window; piped tempo avoids disk I/O.
+async function applyPace(_pcmFile, pcm, words, pace) {
+  const F = FRAME_SAMPLES;
+  const nSamples = pcm.length >> 1;
+  const nFrames = Math.floor(nSamples / F);
+  const loudPrefix = new Int32Array(nFrames + 1);
+  const view = pcmInt16View(pcm);
+  for (let fi = 0; fi < nFrames; fi++) {
+    loudPrefix[fi + 1] = loudPrefix[fi] + (frameSqSum(pcm, view, fi * F, F) >= QUIET_SQ_SUM ? 1 : 0);
+  }
   const cuts = []; // [from, to) in samples
   for (let i = 0; i + 1 < words.length; i++) {
     const a = words[i][2], b = words[i + 1][1], w = words[i][0].trim();
     const cap = /[.?!]["”’)]?$/.test(w) ? pace.sentence : /[,;:]$/.test(w) ? pace.comma : pace.other;
     if (b - a <= cap) continue;
-    for (let f = Math.round((a + cap / 2) * RATE); f + F <= Math.round((b - cap / 2) * RATE) && (f + F) * 2 <= pcm.length; f += F) {
+    const fiStart = Math.max(0, Math.ceil(((a + cap / 2) * RATE) / F));
+    const fiEnd = Math.min(nFrames, Math.floor(((b - cap / 2) * RATE) / F));
+    for (let fi = fiStart; fi < fiEnd; fi++) {
       // Only audio that is quiet for 60 ms on either side: a word's soft start or end is never cut.
-      let near = false;
-      for (let k = -6; k <= 6 && !near; k++) { const g = f + k * F; near = g >= 0 && (g + F) * 2 <= pcm.length && loud(g); }
-      if (near) continue;
+      const winLo = Math.max(0, fi - 6);
+      const winHi = Math.min(nFrames, fi + 7);
+      if (loudPrefix[winHi] - loudPrefix[winLo] > 0) continue;
+      const f = fi * F;
       if (cuts.length && cuts.at(-1)[1] === f) cuts.at(-1)[1] = f + F; else cuts.push([f, f + F]);
     }
   }
@@ -167,60 +203,31 @@ function applyPace(pcmFile, pcm, words, pace) {
   let at = 0;
   for (const [a, b] of cuts) { kept.push(pcm.subarray(at * 2, a * 2)); at = b; }
   kept.push(pcm.subarray(at * 2));
-  let out = Buffer.concat(kept);
+  let out = cuts.length ? Buffer.concat(kept) : pcm;
   let moved = words.map(([w, s, e, ...r]) => [w, mapTime(cuts, s), mapTime(cuts, e), ...r]);
-  if (pace.tempo && pace.tempo !== 1) {
-    try {
-      writeFileSync(`${file}.in.pcm`, out);
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', `${file}.in.pcm`,
-        '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', `${file}.pcm`]);
-      out = readFileSync(`${file}.pcm`);
-    } finally { rmSync(`${file}.in.pcm`, { force: true }); rmSync(`${file}.pcm`, { force: true }); }
+  if (pace.tempo && pace.tempo !== 1 && out.length) {
+    out = await ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
+      '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], out, { stdout: true });
     moved = moved.map(([w, s, e, ...r]) => [w, s / pace.tempo, e / pace.tempo, ...r]);
   }
   return { pcm: out, words: moved };
 }
 
 const SILENT = 32768 * 10 ** (-50 / 20); // -50 dBFS: silence for choosing a cut, stricter than QUIET
+const SILENT_SQ_SUM = SILENT * SILENT * FRAME_SAMPLES;
 
 /** Middle of the longest silent stretch between times a and b (seconds); before b's likely real start otherwise. */
 function quietCut(pcm, a, b) {
-  const F = Math.round(RATE * 0.01), n = pcm.length / 2;
+  const F = FRAME_SAMPLES, n = pcm.length >> 1;
+  const view = pcmInt16View(pcm);
   let best = null, run = null;
-  for (let f = Math.round(a * RATE); f + F <= Math.min(Math.round(b * RATE), n); f += F) {
-    let q = 0;
-    for (let k = f; k < f + F; k++) { const v = pcm.readInt16LE(k * 2); q += v * v; }
-    if (Math.sqrt(q / F) < SILENT) {
+  for (let f = Math.round(a * RATE), lim = Math.min(Math.round(b * RATE), n); f + F <= lim; f += F) {
+    if (frameSqSum(pcm, view, f, F) < SILENT_SQ_SUM) {
       run = run ? [run[0], f + F] : [f, f + F];
       if (!best || run[1] - run[0] > best[1] - best[0]) best = run;
     } else run = null;
   }
   return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
-}
-
-/** Word timestamps from a process that keeps the aligner loaded (a streamed lesson aligns board by board). */
-export function aligner() {
-  let child = null, buf = '';
-  const waiting = [];
-  const start = () => {
-    child = spawn(PYTHON, ['-I', join(ENGINE, 'align.py'), '--serve'], { stdio: ['pipe', 'pipe', 'inherit'] });
-    child.stdout.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); waiting.shift()?.(line); }
-    });
-  };
-  return {
-    async align(pcmFile, text) {
-      const cache = `${pcmFile}.words.json`;
-      if (existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8'));
-      if (!child) start();
-      const line = await new Promise((ok) => { waiting.push(ok); child.stdin.write(`${JSON.stringify({ pcm: pcmFile, text })}\n`); });
-      writeFileSync(cache, line);
-      return JSON.parse(line);
-    },
-    close() { child?.stdin.end(); child = null; },
-  };
 }
 
 // Narration for development and tests without credits (ttsModel "fake"): silence as long as the words would take,
@@ -235,23 +242,23 @@ function fakeNarration(script) {
   return { pcm: Buffer.alloc(Math.ceil((t + 0.3) * RATE) * 2), words };
 }
 
-/** The voice for some beats: one TTS request, word times, pacing. Sets each beat's word times; returns the audio. */
-async function narrate(lesson, beats, { log, align }) {
+/** The voice for some beats: one TTS request, word times (from Modal Qwen3-ForcedAligner), pacing. */
+async function narrate(lesson, beats, { log }) {
   const script = beats.map((b) => spoken(b.say));
   let pcm, heardWords;
   if (lesson.voice?.model === 'fake') ({ pcm, words: heardWords } = fakeNarration(script));
   else {
-    // One request for the beats together: one voice performance, natural flow between sentences, and one request
-    // instead of one per sentence (the per-minute quota stopped a sentence-per-request build after 10).
     const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
     pcm = readFileSync(pcmFile);
-    const text = script.join('\n\n');
-    heardWords = align ? await align(pcmFile, text) : heard(pcmFile, text);
+    heardWords = readJsonSafeSync(`${pcmFile}.words.json`, []);
     const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
-    if (pace) {
+    if (pace && heardWords.length) {
       const before = pcm.length / 2 / RATE;
-      ({ pcm, words: heardWords } = applyPace(pcmFile, pcm, heardWords, pace));
+      ({ pcm, words: heardWords } = await applyPace(pcmFile, pcm, heardWords, pace));
       log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
+    } else if (pace && pace.tempo && pace.tempo !== 1 && pcm.length) {
+      pcm = await ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
+        '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], pcm, { stdout: true });
     }
   }
   const total = pcm.length / 2 / RATE;
@@ -363,19 +370,27 @@ function assemble(pcm, audio, dur) {
   return out;
 }
 
-function writeLesson(lesson, part, outDir, tl, sceneHtml, out) {
-  mkdirSync(outDir, { recursive: true });
-  // Only the compressed audio is kept: the player streams it and the MP4 renderer muxes it (a 10-minute WAV is about
-  // 29 MB; this is about 5). A WAV left by an earlier build would go stale, so it goes too.
-  const wav = join(outDir, `audio.${process.pid}.wav`);
-  try {
-    writeFileSync(wav, Buffer.concat([wavHeader(out.length), out]));
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', wav, '-c:a', 'aac', '-b:a', '64k', '-ac', '1',
-      '-movflags', '+faststart', join(outDir, 'audio.m4a')]);
-  } finally { rmSync(wav, { force: true }); rmSync(join(outDir, 'audio.wav'), { force: true }); }
+const aacArgs = (outFile) => ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
+  '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', outFile];
+
+function finishLessonFiles(lesson, part, outDir, tl, sceneHtml) {
   tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
+}
+
+function writeLesson(lesson, part, outDir, tl, sceneHtml, out) {
+  mkdirSync(outDir, { recursive: true });
+  execFileSync('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { input: out, maxBuffer: 1024 * 1024 });
+  rmSync(join(outDir, 'audio.wav'), { force: true });
+  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
+}
+
+async function writeLessonAsync(lesson, part, outDir, tl, sceneHtml, out) {
+  mkdirSync(outDir, { recursive: true });
+  await ffmpegPipe(aacArgs(join(outDir, 'audio.m4a')), out);
+  rmSync(join(outDir, 'audio.wav'), { force: true });
+  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
 }
 
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
@@ -384,7 +399,7 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
   const { pcm, cut, matched } = await narrate(lesson, beats, { log });
   const { tl, sceneHtml, audio } = layout(lesson, part.scenes, cut);
   tl.heard = +matched.toFixed(3);
-  writeLesson(lesson, part, outDir, tl, sceneHtml, assemble(pcm, audio, tl.dur));
+  await writeLessonAsync(lesson, part, outDir, tl, sceneHtml, assemble(pcm, audio, tl.dur));
   return tl;
 }
 
@@ -393,21 +408,18 @@ export async function buildPart(lesson, part, outDir, { log = console.log } = {}
  * times, timeline (starting at 0) and HTML, in <outDir>/seg/<k>.{json,m4a,pcm}. The player appends it; joinSegments
  * makes the usual single page at the end.
  */
-export async function buildSegment(lesson, scene, k, outDir, { log = console.log, align, keepPcm = false } = {}) {
-  const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log, align });
+export async function buildSegment(lesson, scene, k, outDir, { log = console.log, keepPcm = false } = {}) {
+  const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log });
   const { tl, sceneHtml, audio } = layout(lesson, [scene], cut, { first: k, offset: k ? SCENE_IN : 0.2 });
   tl.heard = +matched.toFixed(3);
   const out = assemble(pcm, audio, tl.dur);
   const dir = join(outDir, 'seg');
   mkdirSync(dir, { recursive: true });
-  // The raw audio is kept only until joinSegments needs it (keepPcm, a streamed lesson); the player streams the AAC.
-  writeFileSync(join(dir, `${k}.pcm`), out);
-  try {
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', join(dir, `${k}.pcm`),
-      '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', join(dir, `${k}.m4a`)]);
-  } finally { if (!keepPcm) rmSync(join(dir, `${k}.pcm`), { force: true }); }
+  // Encode directly via piped stdin (no temp PCM write/delete when !keepPcm); keepPcm writes in parallel for joinSegments.
+  const enc = ffmpegPipe(aacArgs(join(dir, `${k}.m4a`)), out);
+  await (keepPcm ? Promise.all([writeFile(join(dir, `${k}.pcm`), out), enc]) : enc);
   const seg = { k, id: `s${k}`, title: shown(scene.title).replace(/\*\*|==|\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
-  writeFileSync(join(dir, `${k}.json`), JSON.stringify(seg));
+  await writeFile(join(dir, `${k}.json`), JSON.stringify(seg));
   return seg;
 }
 
@@ -465,21 +477,13 @@ export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
   return bad;
 }
 
-export function wavHeader(n) {
-  const h = Buffer.alloc(44);
-  h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8); h.write('fmt ', 12);
-  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24);
-  h.writeUInt32LE(RATE * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
-  return h;
-}
-
 const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',');
 export const srt = (subs, offset = 0) =>
   subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
 
 function page(lesson, part, scenes, tl, live = null) {
   // Paths are relative to the project root, which the renderer serves over HTTP (ES modules do not load from file://).
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${part.label}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(part.label)}</title>
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/400.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/600.css">
@@ -493,7 +497,7 @@ function page(lesson, part, scenes, tl, live = null) {
 <main>${scenes}</main>
 <div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
 <div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
-${tl ? `<script>window.TL = ${JSON.stringify(tl)};</script>` : `<script>window.LIVE = ${JSON.stringify({ src: live })};</script>`}
+${tl ? `<script>window.TL = ${escapeInlineJson(tl)};</script>` : `<script>window.LIVE = ${escapeInlineJson({ src: live })};</script>`}
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;
 }

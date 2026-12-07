@@ -3,8 +3,12 @@
 // onto the board in step with the voice; ops (hl, show, strike, pick) change what is already there.
 import katex from 'katex';
 import 'katex/contrib/mhchem';
+import { createLruCache } from './shared/fs.mjs';
+import { LETTERS, escapeHtml } from './shared/text.mjs';
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;');
+const esc = escapeHtml;
+const texCache = createLruCache(2048);
+const wordsCache = createLruCache(2048);
 
 // One colour per quantity, the same in text, formulas and drawings, so a viewer links "the green bit of the bar" to
 // "the green term of the equation" without words. In TeX: \blue{...}; in text: {blue|...}.
@@ -14,36 +18,42 @@ export const COLORS = { blue: '#5ab8ff', orange: '#ff8a4c', green: '#4fd6a6', pu
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{${v.replace('#', '##')}}{#1}`]));
 
 export function tex(src, display = false) {
-  return katex.renderToString(src, { displayMode: display, throwOnError: true, strict: false, trust: true, macros: { ...macros } });
+  const key = `${display ? '1' : '0'}:${src}`;
+  return texCache.getOrSet(key, () => katex.renderToString(src, {
+    displayMode: display, throwOnError: true, strict: false, trust: false, macros: { ...macros },
+  }));
 }
 
 // Inline markup for board text: $tex$ (KaTeX, \ce{} for chemistry), **bold**, ==yellow==, __cyan__, ~~pink~~, ^^green^^,
 // and {colour#id|words} for a coloured phrase (colour and #id both optional) that ops such as hl(id) can point at.
 // Each word becomes a span.
 export function words(src) {
-  const out = [];
-  const style = { b: false, y: false, c: false, p: false, g: false };
-  const re = /\$([^$]+)\$|\{([a-z]*)(?:#([\w-]+))?\||\}|\*\*|==|__|~~|\^\^|\n|[^\s$*=_~^{}|]+|[*=_~^{}|]|\s+/g;
-  let m;
-  while ((m = re.exec(src))) {
-    const t = m[0];
-    if (t.startsWith('{') && t.endsWith('|')) out.push(`<span class="seg ${m[2] || ''}"${m[3] ? ` id="${m[3]}"` : ''}>`);
-    else if (t === '}') out.push('</span>');
-    else if (t === '**') style.b = !style.b;
-    else if (t === '==') style.y = !style.y;
-    else if (t === '__') style.c = !style.c;
-    else if (t === '~~') style.p = !style.p;
-    else if (t === '^^') style.g = !style.g;
-    else if (t === '\n') out.push('<br>');
-    else if (/^\s+$/.test(t)) out.push(' ');
-    else {
-      const cls = ['w', style.b && 'b', style.y && 'y', style.c && 'c', style.p && 'p', style.g && 'g'].filter(Boolean).join(' ');
-      // Glue punctuation-only tokens to the previous word so they never start a line on their own.
-      const html = m[1] !== undefined ? tex(m[1]) : esc(t);
-      out.push(`<span class="${cls}">${html}</span>`);
+  const key = String(src ?? '');
+  return wordsCache.getOrSet(key, () => {
+    const out = [];
+    const style = { b: false, y: false, c: false, p: false, g: false };
+    const re = /\$([^$]+)\$|\{([a-z]*)(?:#([\w-]+))?\||\}|\*\*|==|__|~~|\^\^|\n|[^\s$*=_~^{}|]+|[*=_~^{}|]|\s+/g;
+    let m;
+    while ((m = re.exec(key))) {
+      const t = m[0];
+      if (t.startsWith('{') && t.endsWith('|')) out.push(`<span class="seg ${m[2] || ''}"${m[3] ? ` id="${m[3]}"` : ''}>`);
+      else if (t === '}') out.push('</span>');
+      else if (t === '**') style.b = !style.b;
+      else if (t === '==') style.y = !style.y;
+      else if (t === '__') style.c = !style.c;
+      else if (t === '~~') style.p = !style.p;
+      else if (t === '^^') style.g = !style.g;
+      else if (t === '\n') out.push('<br>');
+      else if (/^\s+$/.test(t)) out.push(' ');
+      else {
+        const cls = ['w', style.b && 'b', style.y && 'y', style.c && 'c', style.p && 'p', style.g && 'g'].filter(Boolean).join(' ');
+        // Glue punctuation-only tokens to the previous word so they never start a line on their own.
+        const html = m[1] !== undefined ? tex(m[1]) : esc(t);
+        out.push(`<span class="${cls}">${html}</span>`);
+      }
     }
-  }
-  return out.join('').replace(/ (<span class="w[^"]*">[.,;:!?)]<\/span>)/g, '$1');
+    return out.join('').replace(/ (<span class="w[^"]*">[.,;:!?)]<\/span>)/g, '$1');
+  });
 }
 
 let auto = 0;
@@ -85,7 +95,7 @@ export const Opts = (items, o = {}) => {
   const id = o.id || `b${++auto}`;
   const cols = o.cols || (items.every((s) => s.length < 18) ? 5 : 1);
   const html = `<div class="opts" style="grid-template-columns:repeat(${cols},1fr)">${items.map((s, i) => {
-    const L = 'ABCDEFGH'[i];
+    const L = LETTERS[i];
     return `<div class="opt" id="${id}-${L}"><span class="opt-l">${L}</span><span>${words(s)}</span></div>`;
   }).join('')}</div>`;
   return block('rows', html, { ...o, id });

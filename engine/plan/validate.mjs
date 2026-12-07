@@ -4,6 +4,7 @@ import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
 import { COMPONENTS, exprNames, parseExpr, partNames } from './components.mjs';
 import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
+import { LETTERS } from '../shared/text.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, ROLES, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -20,18 +21,31 @@ const SCENE_GAP = 1.2;
 
 export const shownText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1');
 export const spokenText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
-const norm = (s) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9.' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const norm = (s) => s.toLowerCase().replace(/[’']/g, "'").replace(/[—–-]+/g, ' ').replace(/[^a-z0-9.' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const countWords = (s) => s.split(/\s+/).filter(Boolean).length;
 
 function ajvMessages(errors, base) {
   return errors.map((e) => {
     const at = base + e.instancePath.replace(/\/(\d+)/g, '[$1]').replace(/\//g, '.');
     let msg = e.message;
-    if (e.keyword === 'additionalProperties') msg = `has an unknown field "${e.params.additionalProperty}"`;
-    if (e.keyword === 'enum') msg = `must be one of: ${e.params.allowedValues.join(', ')}`;
-    if (e.keyword === 'propertyNames') msg = `colour key names must be ${QUANTITY_COLORS.join(', ')}`;
-    if (e.keyword === 'required') msg = `is missing the required field "${e.params.missingProperty}"`;
-    return { path: at || '(plan)', message: msg };
+    let code, meta;
+    if (e.keyword === 'additionalProperties') {
+      msg = `has an unknown field "${e.params.additionalProperty}"`;
+      code = 'UNKNOWN_FIELD';
+      meta = { field: e.params.additionalProperty };
+    } else if (e.keyword === 'enum') {
+      msg = `must be one of: ${e.params.allowedValues.join(', ')}`;
+      code = 'BAD_ENUM';
+      meta = { allowed: e.params.allowedValues };
+    } else if (e.keyword === 'propertyNames') {
+      msg = `colour key names must be ${QUANTITY_COLORS.join(', ')}`;
+      code = 'BAD_COLOR_KEY';
+    } else if (e.keyword === 'required') {
+      msg = `is missing the required field "${e.params.missingProperty}"`;
+      code = 'MISSING_FIELD';
+      meta = { field: e.params.missingProperty };
+    }
+    return { path: at || '(plan)', message: msg, ...(code && { code }), ...meta };
   });
 }
 
@@ -77,7 +91,7 @@ const checkHeaderShape = ajv.compile(headerSchema);
 export function lessonContext(plan) {
   const style = effectiveStyle(plan.style, plan.options);
   const declared = new Set([...Object.keys(plan.colors || {}), ...EMPHASIS_COLORS]);
-  const known = plan.facts ? knownValues(plan) : null;
+  const known = (plan.facts || plan.computed) ? knownValues(plan) : null;
   return { style, declared, key: norm(plan.key_sentence || ''), known, colors: Object.keys(plan.colors || {}) };
 }
 
@@ -95,13 +109,14 @@ export function validateHeader(header) {
  */
 export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const errors = [], warnings = [];
-  const err = (path, message, fix) => errors.push({ path, message, fix });
+  const err = (path, message, fix, extra) => errors.push({ path, message, fix, ...extra });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
   const board = plan.boards[bi];
   const bpath = `boards[${bi}]`;
   const res = { errors, warnings, held: new Set(), words: 0, pauses: 0, pauseSecs: 0, keyCount: 0, answerCue: null };
-  if (!checkBoardShape(board)) {
-    for (const e of ajvMessages(checkBoardShape.errors, bpath)) err(e.path, e.message);
+  if (!checkBoardShape(board) || !board.beats.every((b) => b && typeof b === 'object')) {
+    if (checkBoardShape.errors) for (const e of ajvMessages(checkBoardShape.errors, bpath)) errors.push(e);
+    else err(bpath, 'malformed beats');
     return res;
   }
   const { style, declared } = ctx;
@@ -133,7 +148,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (inFigure && (side || at)) err(p, 'items inside a figure cannot have side or at', 'put side/at on the figure block itself');
         const check = fieldsOf(type);
         if (!check(fields)) {
-          for (const e of ajvMessages(check.errors, p)) err(e.path, e.message, isComponent ? `see the ${type} example in the catalogue` : undefined);
+          for (const e of ajvMessages(check.errors, p)) errors.push({ ...e, ...(isComponent && { fix: `see the ${type} example in the catalogue` }) });
           // Register the id anyway, so cues pointing at it do not produce follow-on errors.
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
           return;
@@ -168,7 +183,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
             if (/\$|\\/.test(s)) err(p, `drawing labels are plain text: ${s}`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
           }
         } else {
-          if (id) addId(p, id, type === 'options' ? { kind: 'options', letters: (fields.items || []).map((_, k) => 'ABCDEFGH'[k]) } : { kind: 'block' });
+          if (id) addId(p, id, type === 'options' ? { kind: 'options', letters: (fields.items || []).map((_, k) => LETTERS[k]) } : { kind: 'block' });
           for (const t of blockTexts(b)) {
             checkMarkup(p, t);
             for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) addId(p, m[1], { kind: 'phrase' });
@@ -189,14 +204,14 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           }
         }
         if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) {
-          err(p, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+          err(p, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at });
         }
       };
       if (blk.type === 'figure') {
         const { type, side, at, id, ...fields } = blk;
         const check = fieldsOf('figure');
-        if (!check(fields)) { for (const e of ajvMessages(check.errors, path)) err(e.path, e.message); return; }
-        if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) err(path, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+        if (!check(fields)) { for (const e of ajvMessages(check.errors, path)) errors.push(e); return; }
+        if (at && !shownText(beat.say).toLowerCase().includes(at.toLowerCase())) err(path, `"at": "${at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at });
         fields.items.forEach((it, k) => checkBlock(it, `${path}.items[${k}] (${it.type})`, true));
       } else checkBlock(blk, path, false);
     });
@@ -206,23 +221,23 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     const kpath = `${bpath}.beats[${ki}]`, shown = shownText(beat.say);
     (beat.cues || []).forEach((cue, ci) => {
       const path = `${kpath}.cues[${ci}] (${cue.do} ${cue.target})`;
-      if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"');
+      if (cue.at && !shown.toLowerCase().includes(cue.at.toLowerCase())) err(path, `"at": "${cue.at}" is not in this beat's narration`, 'use words copied exactly from "say"', { code: 'AT_NOT_IN_SAY', at: cue.at });
       const [head, part] = cue.target.split('.');
       const t = ids.get(head);
-      if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`); return; }
+      if (!t) { err(path, `no block, component or {colour#id|phrase} with id "${head}" on this board`, `ids on this board: ${[...ids.keys()].join(', ') || 'none'}`, { code: 'UNKNOWN_ID', head }); return; }
       if (t.kind === 'broken') return;
       if (['answer', 'pick', 'strike'].includes(cue.do)) {
-        if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`); return; }
+        if (t.kind !== 'options' || !t.letters.includes(part)) { err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`, undefined, { code: 'OPTION_CUE_INVALID', head, part }); return; }
         // Only the answer board decides the question's answer.
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
-        if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined); return; }
-        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`); return; }
+        if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head }); return; }
+        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {
-        if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`);
-        if (t.kind === 'options' && !t.letters.includes(part)) err(path, `${head} has no option ${part}`);
-        if (t.kind === 'block' || t.kind === 'phrase') err(path, `"${head}" has no parts`, `target "${head}" itself`);
+        if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
+        if (t.kind === 'options' && !t.letters.includes(part)) err(path, `${head} has no option ${part}`, undefined, { code: 'OPTION_CUE_INVALID', head, part });
+        if (t.kind === 'block' || t.kind === 'phrase') err(path, `"${head}" has no parts`, `target "${head}" itself`, { code: 'NO_PARTS', head });
       }
     });
     // Narration: the voice reads "say" literally.
@@ -272,14 +287,30 @@ function optionsReadAloud(plan, bi) {
   const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
   const loose = (x) => String(x).toLowerCase().replace(/\$[^$]*\$/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim();
   const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
-  // An option counts as read when its number (or, for a text option, its words) is spoken.
+  // An option counts as read when all of its numbers (or, for a text option, its words) are spoken,
+  // avoiding false positives from single shared digits already in the question stem.
   const numberPattern = /\d*\.?\d+/g, numbers = new Set(said.match(numberPattern));
-  const read = options.filter((o) => {
-    const number = String(o).match(numberPattern)?.[0];
+  const qText = plan.source?.text || '';
+  const qNums = new Set(String(qText).match(numberPattern) || []);
+  const qLoose = loose(qText);
+  const matched = new Set(), novel = new Set();
+  for (const o of options) {
+    const nums = String(o).match(numberPattern) || [];
     const words = loose(o);
-    return number ? numbers.has(number) : words && said.includes(words);
-  }).length;
-  if (read >= 3 || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
+    if (nums.length) {
+      if (nums.every((n) => numbers.has(n))) {
+        const key = `num:${nums.join('/')}`;
+        matched.add(key);
+        if (nums.some((n) => !qNums.has(n))) novel.add(key);
+      }
+    } else if (words && said.includes(words)) {
+      const key = `txt:${words}`;
+      matched.add(key);
+      if (!qLoose || !qLoose.includes(words)) novel.add(key);
+    }
+  }
+  const read = matched.size;
+  if ((read >= 3 && (novel.size >= 2 || !qText)) || /\b(the )?(answer )?options are\b|\bchoices are\b/.test(said)) {
     return [{ path: `boards[${bi}]`, message: `the narration reads the answer options aloud (${read} of ${options.length})`, fix: 'read the question itself; the options are on the board and are not read out' }];
   }
   return [];

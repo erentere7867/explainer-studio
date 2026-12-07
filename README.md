@@ -13,30 +13,23 @@ and ask for a question, a problem set or an exam to be explained.
 
 ```bash
 npm install                     # KaTeX, three.js, fonts
-pip install faster-whisper      # word timing for the narration
-# also needed: ffmpeg, and Playwright with Chromium (npm i -g playwright && npx playwright install chromium)
+# For Modal narration (recommended): TTS_PROVIDER=modal TTS_WORKER_URL=... TTS_WORKER_TOKEN=...
+#   (runs Libra-TTS + Qwen3-ForcedAligner-0.6B on Modal GPU; VPS only needs sympy + numpy)
+# For Gemini TTS fallback: export GEMINI_API_KEY=...
+# Also needed: ffmpeg, poppler-utils (pdftoppm), and Playwright with Chromium
 export DEEPSEEK_API_KEY=...     # the models (DeepSeek V4.1 Flash: solving, lessons, tutor)
-export GEMINI_API_KEY=...       # narration with Gemini TTS, or the Libra-TTS worker instead (services/tts-worker):
-                                # TTS_PROVIDER=modal TTS_WORKER_URL=... TTS_WORKER_TOKEN=...
 ```
 
 ## Use
 
 ```bash
-node engine/cli.mjs check   lessons/<lesson> --only q01   # narration + boards, screenshots in out/<lesson>/q01/check/
-node engine/cli.mjs render  lessons/<lesson> --only q01   # out/<lesson>/q01/video.mp4
-node engine/cli.mjs render  lessons/<lesson>              # every part, then out/<lesson>/<lesson>.mp4 with chapters
-node engine/cli.mjs preview lessons/<lesson>              # watch built pages in a browser with sound
-node engine/cli.mjs join    lessons/<lesson>              # join rendered parts into one MP4 with chapters and subtitles
-node engine/cli.mjs voices                                 # the 30 prebuilt voices
-node engine/cli.mjs voices --sample "Hi!" --only Kore,Puck   # record samples to compare, in out/voices/
-node engine/cli.mjs render lessons/<lesson> --voice Kore --style "calm, friendly"   # another voice or tone
-node engine/cli.mjs validate lessons/<lesson>             # check JSON lesson plans (qNN.json), no API calls
-node engine/cli.mjs live lessons/<lesson> --only q01 --check   # a lesson that plays while it is written (live.html)
-node engine/cli.mjs solve lessons/<lesson> --only q01      # solve and verify one question, no lesson (the same caches as live)
-node engine/cli.mjs eval lessons/<lesson> --explanation teach --tag low --llm deepseek:deepseek-flash#low --only q01,q04
-                                                          # measure a model and effort: answers, repairs, length, $ per lesson
-npm test                                                  # lesson-plan harness self-test
+node engine/cli.mjs live    lessons/<lesson> --only q01 --check   # streamed lesson (live.html) + board screenshots
+node engine/cli.mjs solve   lessons/<lesson> --only q01           # solve and verify one question (shared cache)
+node engine/cli.mjs check   lessons/<lesson> --only q01           # narration + boards, screenshots in out/<lesson>/q01/check/
+node engine/cli.mjs render  lessons/<lesson> --only q01           # out/<lesson>/q01/video.mp4
+node engine/cli.mjs preview lessons/<lesson>                      # watch built pages in a browser with sound
+node engine/cli.mjs validate lessons/<lesson>                     # check JSON lesson plans (qNN.json), no API calls
+npm test                                                          # full plan, AI, and app self-test suite
 ```
 
 A part is either a hand-written `qNN.mjs` or a **JSON lesson plan** `qNN.json`: the format a low-cost model fills
@@ -53,8 +46,8 @@ Screen installs it as a full-screen app.
 - **Lessons play while they are written** (`engine/ai/live.mjs`). For text-only questions, a fast call can write the
   question board while the solver works. For an attached image or PDF, the writer uses the solver's transcription
   for the opening board. The lesson writer streams JSON Lines (a header, one board per line); each
-  board is checked on its own (`validateBoard`), repaired on its own if needed, narrated with one TTS request, aligned
-  by a Whisper process that stays loaded, and appended to the playing page (`window.addSegment`). At the end the
+  board is checked on its own (`validateBoard`), repaired on its own if needed, narrated and aligned on the
+  Modal Libra-TTS + Qwen3-ForcedAligner worker, and appended to the playing page (`window.addSegment`). At the end the
   lesson-wide checks run (`validateLesson`) and the boards are joined into the usual page for the board check,
   thumbnails and MP4.
 - **Progress without polling.** The server runs each lesson as an engine process and keeps its state from the typed
@@ -106,10 +99,12 @@ Client: `app/public/` (plain ES modules, no framework): `js/main.js` routes, `js
 screen as text), `js/ink.js` strokes, `js/tutor.js` the tutor panel, `js/quiz.js` quiz cards, `js/sheet.js` the study sheet, `js/sheets.js` sheets and the library drawer, `css/app.css` the design tokens.
 
 Models (environment): every stage uses DeepSeek V4.1 Flash by default (`DEEPSEEK_API_KEY`): `APP_SOLVER` and
-`APP_PLANNER` (`deepseek:deepseek-flash`, effort per explanation type from `EFFORT` in `engine/ai/pipeline.mjs`),
-`APP_TUTOR` (also changes and quizzes), `APP_READ_LLM` and `APP_BOARD_LLM`; thinking is high for solving, low for explain and teach lessons, the tutor checking written work and reading uploads, and off for quick lessons, the question board and the tutor's other turns (`EFFORT` in `engine/ai/pipeline.mjs`, measured with `eval --live`). The solver runs its
-program with a `run_python` tool before it answers (it sees the facts, the answer and the option it matches, and what
-the later checks would refuse); `APP_SOLVER_TOOLS=0` turns that off. Any stage can use
+`APP_PLANNER` (`deepseek:deepseek-flash`, effort per explanation type from `EFFORT` in `engine/ai/live.mjs`),
+`APP_TUTOR` (also changes and quizzes), and `APP_EXTRACT`. The solver defaults to `APP_SOLVER_MODE=adaptive` (one
+low-effort Python-verified solve on clean multiple-choice questions; independent second solve + high-effort escalation
+on open questions, OCR corrections, or repairs; set `APP_SOLVER_MODE=agree` or `single` to override). `APP_SOLVER_TOOLS=0`
+turns off the `run_python` tool. Plan switching via `/api/account/plan` is disabled by default (`APP_ALLOW_PLAN_SWITCH=1`
+to enable for dev/testing); set `TRUST_PROXY=1` only when deployed behind a trusted reverse proxy. Any stage can use
 another model: `openrouter:<model>@<host>` (`OPENROUTER_API_KEY`; the host is pinned, with no fallback to another),
 `gemini:<model>`, `openai:<model>@<url>`. For development without credits: `replay:<dir>` / `agent:<dir>` for any of
 them (`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
@@ -132,7 +127,7 @@ thinking tokens); the question board takes 4.6 s with Flash at low thinking; a t
 (2.2k cached from the second turn), 160 output and 400–530 thinking tokens, first text after about 3.8 s.
 
 ```bash
-APP_PASSWORD='...' DEEPSEEK_API_KEY='...' GEMINI_API_KEY='...' node app/server.mjs   # here, on the first free port from 8787
+APP_PASSWORD='...' DEEPSEEK_API_KEY='...' TTS_PROVIDER=modal TTS_WORKER_URL='...' TTS_WORKER_TOKEN='...' node app/server.mjs   # first free port from 8788
 APP_PASSWORD='...' DEEPSEEK_API_KEY='...' bash deploy/vps.sh        # on a Debian/Ubuntu server (see the script for narration)
 ```
 
@@ -145,11 +140,11 @@ The server will not run generated Python outside the sandbox. Standalone CLI gen
 | File | Role |
 |---|---|
 | `engine/dsl.mjs` | Authoring vocabulary: scenes, beats, blocks (text, maths, tables, options, SVG, 3D) and ops (highlight, show, strike, pick, pause). |
-| `engine/tts.mjs` | Gemini TTS, one request per question, cached on disk; tone set with `speech_metadata.style`. |
-| `engine/align.py` | Whisper word timestamps, so every block appears when its sentence is actually spoken. |
+| `engine/tts.mjs` | Narration with on-disk cache: Libra-TTS + Qwen3-ForcedAligner on Modal (`services/tts-worker`), or Gemini TTS fallback. |
 | `engine/build.mjs` | Lays out the timeline: cuts the narration between beats, inserts board changes and pauses, writes the page, audio and subtitles. |
 | `engine/runtime.js` | Runs in the page: `seek(t)` sets the board exactly as it is at time t, so frames are reproducible. |
 | `engine/render.mjs` | Headless Chromium captures only frames that change; ffmpeg holds still frames and adds the audio. |
 | `engine/plan/` | JSON lesson plans: schema and teaching styles, component library (parameterised drawings), validator with fix messages (per board and per lesson), compiler to scenes. |
-| `engine/ai/` | The model stages: reading uploads, solving with code, writing lessons (whole or streamed), the tutor, changes and quizzes; one provider layer for every model. |
+| `engine/ai/` | The model stages: reading uploads, solving with code, streaming lessons, the tutor, changes and quizzes; one provider layer for every model. |
+| `app/db.mjs` | Single unified SQLite WAL database (`app-data/app.sqlite`) storing users, sessions, jobs, resumes, lesson cache, question bank, usage rollups, credits/ledger, and learner mastery. |
 | `lessons/` | One folder per lesson; `lesson.mjs` sets the title and voice, `qNN.mjs` or `qNN.json` are the parts. |

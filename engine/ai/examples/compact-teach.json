@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "style": "teach",
+  "label": "Question 1",
+  "topic": "Heat, work, ΔU and ΔH",
+  "colors": { "blue": "total ΔU", "orange": "heat ΔH", "green": "work PΔV", "purple": "volume ΔV", "grey": "pressure" },
+  "key_sentence": "Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+  "answer": { "option": "E", "text": "ΔV = 19.74 L" },
+  "boards": [
+    {
+      "role": "question",
+      "title": "Question 1",
+      "beats": [
+        {
+          "say": "Question one. A reaction in a bomb calorimeter with heat capacity 4.12 kilojoules per kelvin warms it by 18 degrees Celsius. At one atmosphere it releases 72.16 kilojoules. Calculate the volume expansion.",
+          "show": [
+            { "type": "text", "text": "{blue#q1|**Bomb**} ($C=4.12$ kJ K$^{-1}$), $\\Delta T=18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**ΔV**}." },
+            { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "type": "box", "kind": "rule", "title": "In one line", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
+          ],
+          "cues": [
+            { "do": "highlight", "target": "q1", "at": "bomb" },
+            { "do": "highlight", "target": "q2", "at": "72.16" },
+            { "do": "highlight", "target": "q3", "at": "volume expansion" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "picture",
+      "title": "Picture it: two containers",
+      "beats": [
+        {
+          "say": "Rigid bomb versus sliding piston under 1 atmosphere. Which releases less heat? Pause.",
+          "show": [{ "type": "figure", "items": [
+            { "type": "calorimeter", "id": "bomb", "rise": { "label": "+18 °C", "color": "blue" } },
+            { "type": "piston", "id": "cyl", "pressure": { "label": "1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "color": "orange" }, "expansion": { "label": "ΔV=?", "color": "purple" } }
+          ] }],
+          "cues": [{ "do": "reveal", "target": "cyl.expansion", "at": "sliding piston" }],
+          "pause": 5
+        },
+        { "say": "The cylinder, because pushing takes energy.", "show": [{ "type": "text", "text": "Pushing costs energy" }] }
+      ]
+    },
+    {
+      "role": "idea",
+      "title": "The big idea",
+      "beats": [
+        {
+          "say": "Bomb heat is everything. Cylinder heat is everything minus the pushing. Plan: bomb gives total, difference gives work, divide by pressure.",
+          "show": [
+            { "type": "box", "kind": "idea", "title": "Big idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
+            { "type": "text", "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "step",
+      "title": "Step 1 of 2 · Total energy and work",
+      "beats": [
+        { "say": "C is energy per kelvin: 4.12 times 18 kelvin. Pause and multiply.", "show": [{ "type": "math", "tex": "q = 4.12 \\times 18 =\\ ?" }], "pause": 5 },
+        {
+          "say": "74.16 kilojoules out, so [[ΔU|delta U]] is minus 74.16. Constant-pressure [[ΔH|delta H]] is minus 72.16, so work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
+          "show": [{ "type": "math", "tex": "\\blue{\\Delta U=-74.16},\\ \\green{P\\Delta V}=\\orange{-72.16}-(\\blue{-74.16})=\\green{+2.00\\ \\text{kJ}}" }]
+        }
+      ]
+    },
+    {
+      "role": "step",
+      "title": "Step 2 of 2 · Work to volume",
+      "beats": [
+        { "say": "1 litre costs about 100 joules. Pause and estimate 2000 joules.", "show": [{ "type": "box", "kind": "rule", "title": "Estimate", "text": "2000 J ÷ 100 J/L ≈ ?" }], "pause": 5 },
+        {
+          "say": "About 20 litres. 2000 joules over 101 thousand 325 pascals is 0.01974 cubic metres, or 19.74 litres.",
+          "show": [{ "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = 19.74$ L}" }]
+        }
+      ]
+    },
+    {
+      "role": "answer",
+      "title": "Answer and check",
+      "beats": [
+        {
+          "say": "Option E. Positive work matches expansion. Subtracting backwards gives minus 2.00 kilojoules.",
+          "show": [{ "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }],
+          "cues": [{ "do": "answer", "target": "c.E", "at": "Option E" }]
+        }
+      ],
+      "derived": [{ "name": "wrong_work", "expr": "dU - dH", "unit": "kJ" }]
+    },
+    {
+      "role": "spot",
+      "title": "Spot it",
+      "beats": [
+        {
+          "say": "Rigid bomb plus constant pressure: bomb gives [[ΔU|delta U]], subtract from [[ΔH|delta H]] for work, divide by pascals.",
+          "show": [{ "type": "box", "kind": "rule", "title": "Recipe", "text": "① {blue|ΔU} ② {orange|ΔH} ③ {green|PΔV} ④ {purple|÷ Pa}" }]
+        }
+      ]
+    },
+    {
+      "role": "recap",
+      "title": "Recap: say it back",
+      "beats": [
+        { "say": "Why does the cylinder release less heat? Pause.", "show": [{ "type": "list", "items": ["Why does the cylinder give less heat?"] }], "pause": 6 },
+        { "say": "Bomb heat is everything. Cylinder heat is everything minus the pushing.", "show": [{ "type": "box", "kind": "idea", "title": "In one line", "text": "**Bomb = everything. Cylinder = everything − pushing.**" }] }
+      ]
+    }
+  ]
+}

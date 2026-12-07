@@ -1,11 +1,29 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
-import { ago, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
+import { ago, cleanOptText, cleanQText, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { reviewHome } from './review.js';
-import { openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
+import { openAccountSheet, openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
 import { LABEL, friendly, getSetting, job as jobOf, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
-const topbar = (...middle) => h('header', { class: 'topbar' }, ...middle,
+function accountPillText(acc) {
+  if (!acc?.plan) return null;
+  if (acc.plan.id === 'owner') return { plan: 'Owner', detail: '' };
+  const detail = typeof acc.credits === 'number' ? `${acc.credits} left` : '';
+  return { plan: acc.plan.name, detail };
+}
+
+function makeAccountPill() {
+  const pill = h('button', { class: 'account-pill', type: 'button', hidden: true, 'aria-label': 'Account and plan', onclick: openAccountSheet });
+  const sync = () => {
+    const info = accountPillText(store.account);
+    pill.hidden = !info;
+    if (info) fill(pill, h('span', { class: 'plan-name' }, info.plan), info.detail ? h('span', { class: 'plan-usage tabular' }, info.detail) : null);
+  };
+  sync();
+  return { pill, sync };
+}
+
+const topbar = (accountBtn, ...middle) => h('header', { class: 'topbar' }, ...middle, accountBtn,
   h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')));
 
 function statusChip(l) {
@@ -29,8 +47,9 @@ function installHint() {
 
 export function homeView(root) {
   const body = h('main', { class: 'page' });
+  const acct = makeAccountPill();
   root.replaceChildren(
-    topbar(h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio'))),
+    topbar(acct.pill, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio'))),
     h('div', { class: 'scroll' }, body));
   let filter = '';
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Find an upload', 'aria-label': 'Find an upload', oninput: (e) => { filter = e.target.value.toLowerCase(); drawUploads(); } });
@@ -39,30 +58,58 @@ export function homeView(root) {
   const findRow = h('div', { class: 'field', hidden: true }, find);
   const uploadsHead = h('span', { class: 'muted small' });
   const review = reviewHome(); // the daily review and the strengths strip (review.js), kept across redraws
+  const helloSub = h('p', {}, 'Bring a question. You get a lesson that builds itself, step by step.');
+  const hour = new Date().getHours();
+  const continueSec = h('section', { class: 'section', hidden: true });
+  const uploadsSec = h('section', { class: 'section' },
+    h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), uploadsHead),
+    findRow, uploads, empty);
+  fill(body,
+    h('div', { class: 'hello' }, h('h1', {}, hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'), helloSub),
+    installHint(),
+    h('button', { class: 'start', type: 'button', onclick: openNewQuestion },
+      h('span', { class: 'plus' }, icon('plus')), h('span', {}, h('b', {}, 'New question'), h('span', { class: 'sub' }, 'Photo, scan, PDF or text')), icon('chevron')),
+    review,
+    continueSec,
+    uploadsSec);
+
+  const cardCache = new Map(); // jobId -> { rev, el }
+  let lastRecentKey = null;
   const drawUploads = () => {
     const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`.toLowerCase().includes(filter));
     findRow.hidden = store.jobs.length <= 8;
     uploadsHead.textContent = store.jobs.length ? `${store.jobs.length}` : '';
     uploads.hidden = !list.length;
     empty.hidden = !!list.length || !store.loaded;
-    if (!list.length) empty.replaceChildren(...(store.jobs.length ? [h('b', {}, 'No match'), 'Try another word.'] : [h('b', {}, 'Nothing here yet'), 'Your uploads and lessons will be kept here.']));
-    fill(uploads, list.map(uploadCard));
+    if (!list.length) {
+      empty.replaceChildren(...(store.jobs.length ? [h('b', {}, 'No match'), 'Try another word.'] : [h('b', {}, 'Nothing here yet'), 'Your uploads and lessons will be kept here.']));
+      uploads.replaceChildren();
+      return;
+    }
+    const activeIds = new Set(store.jobs.map((j) => j.id));
+    for (const id of cardCache.keys()) if (!activeIds.has(id)) cardCache.delete(id);
+    const nodes = list.map((j) => {
+      const rev = `${j.rev || 0}:${j.opened || 0}`;
+      const hit = cardCache.get(j.id);
+      if (hit && hit.rev === rev) return hit.el;
+      const el = uploadCard(j);
+      cardCache.set(j.id, { rev, el });
+      return el;
+    });
+    uploads.replaceChildren(...nodes);
   };
   const draw = () => {
+    acct.sync();
     const recent = recentLessons().filter((r) => r.lesson.status !== 'failed').slice(0, 10);
-    const hour = new Date().getHours();
-    const rail = recent.length ? edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))) : null;
-    fill(body,
-      h('div', { class: 'hello' }, h('h1', {}, hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'),
-        recent.length ? null : h('p', {}, 'Bring a question. You get a lesson that builds itself, step by step.')),
-      installHint(),
-      h('button', { class: 'start', type: 'button', onclick: openNewQuestion },
-        h('span', { class: 'plus' }, icon('plus')), h('span', {}, h('b', {}, 'New question'), h('span', { class: 'sub' }, 'Photo, scan, PDF or text')), icon('chevron')),
-      review,
-      rail ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Continue')), rail) : null,
-      h('section', { class: 'section' },
-        h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), uploadsHead),
-        findRow, uploads, empty));
+    helloSub.hidden = recent.length > 0;
+    const recentKey = recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|');
+    if (recentKey !== lastRecentKey) {
+      lastRecentKey = recentKey;
+      continueSec.hidden = !recent.length;
+      if (recent.length) {
+        fill(continueSec, h('div', { class: 'section-head' }, h('h2', {}, 'Continue')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
+      } else continueSec.replaceChildren();
+    }
     drawUploads();
   };
   draw();
@@ -79,7 +126,7 @@ function resumeCard({ job, part, lesson: l, question: q }) {
       h('div', { class: 'progress' }, h('i', { style: { width: `${pct}%` } })),
       h('span', { class: 'play' }, icon('play'))),
     h('div', { class: 'meta' },
-      h('b', {}, `${qLabel(l.qid)} · `, rich(q?.text?.split('\n')[0] || job.name)),
+      h('b', {}, `${qLabel(l.qid, q)} · `, rich(cleanQText(q?.text?.split('\n')[0] || job.name))),
       h('span', {}, done ? `${LABEL[l.explanation]} · ${l.resume?.t ? `${fmt(l.resume.t)} of ${fmt(l.seconds)}` : fmt(l.seconds)}` : `${LABEL[l.explanation]} · ${l.stage || 'Building'}`)));
 }
 
@@ -124,22 +171,30 @@ function removeSheet(j, building) {
   } }, 'Remove');
   const close = sheet({ title: 'Remove this upload?',
     body: [h('p', { style: { margin: 0 } }, building ? 'A lesson is still being made for it. Remove it once that is done.'
-      : `“${titleOf(j)}” and its ${n} lesson${n === 1 ? '' : 's'}, your writing on the boards and your tutor conversations will be deleted. This cannot be undone.`), err],
+      : `“${titleOf(j)}” and its ${n} lesson${n === 1 ? '' : 's'}, your writing on the boards, your tutor conversations and learning history for this upload will be deleted. Aggregate usage totals remain. This cannot be undone.`), err],
     foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'), go_] });
 }
+
+const hasLessonsOrSolved = (j) => Boolean(
+  Object.values(j.lessons || {}).some((l) => l.status === 'done') ||
+  (j.questions || []).some((q) => q.solved || q.summary || q.answer)
+);
 
 // ── an upload: its questions, each with the three explanation types ───────────────────────────────────────────
 export function uploadView(root, id, params) {
   const body = h('main', { class: 'page' });
   const title = h('div', { class: 'stack' });
+  const acct = makeAccountPill();
   root.replaceChildren(
-    topbar(h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
+    topbar(acct.pill,
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
       h('div', { class: 'title' }, title),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({}) }, icon('library'))),
     h('div', { class: 'scroll' }, body));
   const opened = new Set();
   let seen = null; // lessons already there when the page opened: a new one (auto-started) opens by itself
   const draw = () => {
+    acct.sync();
     const j = jobOf(id);
     if (!j) { fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This upload is not in your library.') : null); return; }
     fill(title, h('b', {}, titleOf(j)), h('span', { class: 'sub' }, j.subject ? `${j.subject} · ${j.questions?.length || 0} questions` : ''));
@@ -147,18 +202,27 @@ export function uploadView(root, id, params) {
     // before this page first saw the upload).
     seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
     // A single question starts its lesson straight after reading: go there (only when this upload was just made).
-    if (params.get('new') && j.questions?.length === 1) {
+    if (j.status !== 'reading' && j.status !== 'queued' && params.get('new') && j.questions?.length === 1) {
       const part = Object.keys(j.lessons || {}).find((p) => !seen.has(p));
       if (part) return go(`/l/${id}/${part}`, { replace: true });
     }
-    if (j.status === 'reading' || j.status === 'queued') {
+    const reading = j.status === 'reading' || j.status === 'queued';
+    const hasQ = (j.questions?.length || 0) > 0;
+    if (reading && !hasQ) {
       fill(body, h('div', { class: 'card reading' }, h('b', {}, 'Reading the questions…'),
         h('p', { class: 'muted', style: { margin: 0 } }, 'Listing every question in your upload. This takes a few seconds.'),
         h('div', { class: 'progress busy' }, h('i'))));
       return;
     }
-    if (j.status === 'failed') { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, 'Could not read this upload'), h('p', { class: 'muted' }, j.error))); return; }
-    fill(body, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened))));
+    if (j.status === 'failed' && !hasQ) { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, 'Could not read this upload'), h('p', { class: 'muted' }, j.error))); return; }
+    const actions = hasLessonsOrSolved(j) ? h('div', { class: 'upload-actions' },
+      h('span', { class: 'muted small' }, 'Formulas, verified answers & common traps'),
+      h('button', { class: 'btn soft sm', type: 'button', onclick: () => go(`/cheat/${j.id}`) }, icon('notes'), 'Exam Cheat Sheet')) : null;
+    const streamBanner = reading ? h('div', { class: 'card reading-banner', role: 'status' },
+      h('i', { class: 'dot pulse' }),
+      h('span', {}, 'Reading more questions…'),
+      h('div', { class: 'progress busy' }, h('i'))) : null;
+    fill(body, actions, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened)), streamBanner));
   };
   draw();
   return subscribe(draw);
@@ -167,11 +231,21 @@ export function uploadView(root, id, params) {
 function questionCard(j, q, opened) {
   let type = getSetting('explanation') || 'teach';
   const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === q.id);
-  const text = h('div', { class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`, onclick: (e) => { e.currentTarget.classList.toggle('clamp'); opened.has(q.id) ? opened.delete(q.id) : opened.add(q.id); } }, rich(q.text),
-    q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(o)))) : null);
+  const triggerPrefetch = () => {
+    if (!lessons.some(([, l]) => l.status !== 'failed') && !j.prefetch?.[q.id]) prefetch(j.id, q.id);
+  };
+  const text = h('div', {
+    class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`,
+    onclick: (e) => {
+      e.currentTarget.classList.toggle('clamp');
+      if (opened.has(q.id)) opened.delete(q.id);
+      else { opened.add(q.id); triggerPrefetch(); }
+    },
+  }, rich(cleanQText(q.text)),
+  q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(cleanOptText(o))))) : null);
   const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
   const picker = h('div', {});
-  const drawPicker = () => picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); }));
+  const drawPicker = () => picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); triggerPrefetch(); }));
   const err = h('span', { class: 'error small', role: 'alert', hidden: true });
   const start = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     const have = exists();
@@ -184,11 +258,8 @@ function questionCard(j, q, opened) {
   const drawStart = () => { start.lastChild.textContent = exists() ? 'Open' : 'Start'; hint.textContent = exists() ? 'Already made: it opens at once.' : 'Starts playing within seconds; the rest is written while you watch.'; };
   drawPicker();
   drawStart();
-  // Touching a question (reading it in full, choosing how to explain it) starts solving it on the server, so the lesson
-  // that follows starts with its answer worked out. Not the start button itself: that lesson solves it at once.
-  const ahead = (e) => { if (!e.target.closest('.go')) prefetch(j.id, q.id); };
-  return h('article', { class: 'card q', onpointerdown: ahead, onfocusin: ahead },
-    h('div', { class: 'q-top' }, h('span', { class: 'qn' }, qLabel(q.id)), text),
+  return h('article', { class: 'card q' },
+    h('div', { class: 'q-top' }, h('span', { class: 'qn' }, qLabel(q.id, q)), text),
     lessons.length ? h('div', { class: 'made' }, lessons.map(([part, l]) => h('button', { type: 'button', onclick: () => go(`/l/${j.id}/${part}`) },
       icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,

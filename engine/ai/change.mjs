@@ -12,21 +12,13 @@ import { join } from 'node:path';
 import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
-import { catalogue } from '../plan/schema.mjs';
 import { formatReport, lessonContext } from '../plan/validate.mjs';
 import { normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
-import { MAX_TOKENS } from './pipeline.mjs';
-import { BOARD_SYSTEM, FORMAT, PRINCIPLES, boardRepairPrompt, factTable } from './prompts.mjs';
+import { MAX_TOKENS } from './live.mjs';
+import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
 import { capHit, complete, parseJsonAnswer } from './provider.mjs';
 
-const CHANGE_SYSTEM = `You add to a narrated lesson that a student is watching: boards that build up on a screen while a voice
-explains. The student asked for something the lesson does not give them yet; you write it in the lesson's own format,
-colours and voice, so it fits in seamlessly.
-${PRINCIPLES}
-${FORMAT}
-
-CATALOGUE
-${catalogue()}
+export const CHANGE_SYSTEM = `${SHARED_CORE_SYSTEM}
 
 YOUR TASK (the request says which):
 - detour: 1–3 new boards that make the point the student is stuck on clear another way: a concrete picture or
@@ -61,7 +53,7 @@ ${request ? `What the student said or accepted: "${request}"` : ''}`;
  * that board, its errors and the lesson's brief), as boards of a lesson do. A board that cannot be accepted is left
  * out; a change with no board left fails.
  */
-export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir, n, log = console.log, align, maxRepairs = 2 }) {
+export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir, n, log = console.log, maxRepairs = 2 }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -101,7 +93,11 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
     const work = { ...plan, colors: { ...plan.colors }, boards: [...plan.boards.slice(0, insertion), ...accepted.map((x) => x.board),
       noPauses({ ...first, role: role(first) }), ...plan.boards.slice(insertion)] };
     const ctx = lessonContext({ ...work, boards: work.boards.slice(0, at) });
-    const prepare = (b) => { speakSymbols({ boards: [b] }); normalize({ boards: [b], colors: work.colors }); };
+    const prepare = (b) => {
+      speakSymbols({ boards: [b] });
+      const derived = [...(work.derived || []), ...work.boards.slice(0, at).flatMap((x) => x?.derived || [])];
+      normalize({ facts: work.facts, computed: work.computed, derived, boards: [b], colors: work.colors });
+    };
     prepare(work.boards[at]);
     let r = settleBoard(work, at, ctx, null).report;
     for (let attempt = 1; attempt <= maxRepairs && r.errors.length; attempt++) {
@@ -120,7 +116,7 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
   const segs = [];
   for (const [i, { board, held }] of accepted.entries()) {
     const scene = compileBoard(board, insertion + i, held, `x${n}_${i}_`);
-    segs.push(await buildSegment(lesson, scene, 1000 + 10 * n + i, outDir, { log, align }));
+    segs.push(await buildSegment(lesson, scene, 1000 + 10 * n + i, outDir, { log }));
   }
   return { boards: accepted.map((x) => x.board), segs, calls };
 }

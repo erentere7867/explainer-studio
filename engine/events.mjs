@@ -23,3 +23,10 @@ export function parseEvent(line) {
   if (!line.startsWith(EVENT_PREFIX)) return null;
   try { return JSON.parse(line.slice(EVENT_PREFIX.length)); } catch { return null; }
 }
+
+/** Emits periodic heartbeat events while a long async operation (model thinking, retry, TTS cold start) is running. */
+export async function withHeartbeat(fn, { intervalMs = 30_000, stage } = {}) {
+  const timer = setInterval(() => emit('heartbeat', stage ? { stage } : {}), intervalMs);
+  timer.unref?.();
+  try { return await fn(); } finally { clearInterval(timer); }
+}

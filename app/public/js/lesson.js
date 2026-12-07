@@ -3,17 +3,18 @@
 // still being written its live page, which takes boards as they are ready; its window.player is driven from here
 // (same origin).
 import { createBoard, createInkBar } from './board.js';
-import { edgeFade, fmt, h, icon, menu, rich, scribble, toast } from './dom.js';
+import { cleanQText, edgeFade, fmt, h, icon, menu, rich, scribble, toast } from './dom.js';
 import { go } from './main.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
 import { LONG, friendly, getSetting, job as jobOf, saveResume, store, subscribe } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-const STEPS = [ // what the student sees while a lesson is made: the engine's stages (lesson.step), in order
-  ['reading', 'Reading your question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'],
+const FALLBACK_STEPS = [
+  ['reading', 'Reading the question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'],
   ['recording', 'Recording the narration'], ['checking', 'Checking the boards'],
 ];
+const lessonSteps = () => (store.steps ? Object.entries(store.steps).map(([k, [label]]) => [k, label]) : FALLBACK_STEPS);
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: not kept */ } };
 /** A tip shown once, until the student says "Got it" (kept on this device). */
@@ -123,6 +124,8 @@ export function lessonView(root, jobId, part) {
     onOpen: () => setTutor(true),
     onClose: () => setTutor(false),
     onChange: (kind, request) => change(kind, request),
+    onSeek: (idx) => { const b = boards[idx]; if (!b || !P) return false; P.seek(b.t + 0.01); P.play(); return true; },
+    boardTitle: (idx) => boards[idx]?.title || '',
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
@@ -267,6 +270,8 @@ export function lessonView(root, jobId, part) {
   cleanups.push(() => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); document.body.classList.remove('focus'); });
 
   // ── the lesson, or how far it is ────────────────────────────────────────────────────────────────────────────
+  let lastTitleKey = '';
+  let lastDrawRev = -1;
   function draw() {
     const j = jobOf(jobId), l = lesson();
     if (!l) {
@@ -277,9 +282,20 @@ export function lessonView(root, jobId, part) {
       }
       return;
     }
+    const revKey = `${j.rev || 0}:${l.status}:${l.built || 0}:${l.step || ''}:${l.progress || 0}`;
+    if (revKey === lastDrawRev && shown === 'page') return;
+    lastDrawRev = revKey;
     const q = j.questions?.find((x) => x.id === l.qid);
-    titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid)} · `, rich(q?.text?.split('\n')[0] || j.name)),
-      h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, j.name].filter(Boolean).join(' · ')));
+    const cached = Boolean(l.fromCache || l.cached);
+    const jobLabel = (!j.name || /\.(?:png|jpe?g|webp|gif|pdf)$/i.test(j.name) || /^(?:screenshot|ekran)/i.test(j.name)) && q?.topic ? q.topic : j.name;
+    const titleKey = `${qLabel(l.qid, q)}|${q?.text?.split('\n')[0] || j.name}|${l.explanation}|${l.seconds || 0}|${jobLabel || ''}|${cached}`;
+    if (titleKey !== lastTitleKey) {
+      lastTitleKey = titleKey;
+      titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid, q)} · `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
+        h('span', { class: 'sub' },
+          [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, jobLabel].filter(Boolean).join(' · '),
+          cached ? h('span', { class: 'chip cache-pill' }, 'Instant cache') : null));
+    }
     // A streamed lesson plays from its first board, while the rest is written.
     const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));
     controls.classList.toggle('off', !playable);
@@ -302,15 +318,17 @@ export function lessonView(root, jobId, part) {
         h('p', {}, l.error || 'Something went wrong.'),
         h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to the questions'))));
     }
-    const p = l.progress || 0, now = Math.max(0, STEPS.findIndex(([step]) => step === l.step));
+    const steps = lessonSteps();
+    const p = l.progress || 0, now = Math.max(0, steps.findIndex(([step]) => step === l.step));
     const ticked = stepsTicked ?? now; // steps done before this page opened show finished
     stepsTicked = Math.max(ticked, now);
+    const boardNote = l.built > 0 ? ` (${l.built}${l.total ? ` of ${l.total}` : ''} boards ready)` : '';
     return h('div', { class: 'building' }, h('div', { class: 'inner' },
-      h('h3', {}, l.status === 'queued' ? 'Waiting for the lesson before it' : 'Building your lesson'),
+      h('h3', {}, l.status === 'queued' ? 'Waiting for the lesson before it' : `Building your lesson${boardNote}`),
       h('p', {}, 'Every number is computed by code and checked before it reaches the board.'),
       l.status === 'running' ? h('p', {}, 'It keeps going if you leave. The lesson starts playing as soon as its first board is ready.') : null,
       h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, p)}%` } })),
-      h('div', { class: 'steps' }, STEPS.map(([, label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' },
+      h('div', { class: 'steps' }, steps.map(([, label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' },
         i < now ? scribble('tick', { draw: i >= ticked }) : icon(i === now ? 'spinner' : 'clock'), label)))));
   }
 
@@ -318,7 +336,7 @@ export function lessonView(root, jobId, part) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
     boardContent.replaceChildren(frame, board.layer);
     screen.replaceChildren(boardContent, coming);
-    boards = l.boards || [];
+    boards = Array.isArray(l.boards) ? l.boards : [];
     drawThumbs(boards);
     fit();
     frame.addEventListener('load', async () => {
@@ -425,7 +443,8 @@ export function lessonView(root, jobId, part) {
 
   /** The board strip: the boards that are ready; placeholders for those still being written (more: the type). */
   function drawThumbs(list, more = null) {
-    const pending = list.length ? (more ? 2 : 0) : { teach: 9, explain: 6, quick: 4 }[more] || 0;
+    const expected = store.expectedBoards || { teach: 9, explain: 6, quick: 4 };
+    const pending = list.length ? (more ? 2 : 0) : expected[more] || 0;
     const pictures = lesson()?.status === 'done';
     thumbs.replaceChildren(
       ...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, type: 'button', 'aria-current': i === lastBoard ? 'true' : null,
@@ -455,6 +474,7 @@ export function lessonView(root, jobId, part) {
     if (!finished) { ending?.remove(); ending = null; return; }
     if (ending) return;
     const j = jobOf(jobId), l = lesson();
+    const cached = Boolean(l?.fromCache || l?.plan?.fromCache);
     const next = j?.questions?.find((q, i, all) => all[i - 1]?.id === l.qid);
     // The boards just watched, laid down one after another, and ticked off at the end.
     const watched = boards.filter((b) => Number(b.id.slice(1)) < 1000);
@@ -464,7 +484,8 @@ export function lessonView(root, jobId, part) {
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' },
       trail,
       h('h3', {}, 'That is the lesson'),
-      h('p', { class: 'covered' }, `${boards.length} board${boards.length === 1 ? '' : 's'} · ${fmt(s.dur)}`),
+      h('p', { class: 'covered' }, `${boards.length} board${boards.length === 1 ? '' : 's'} · ${fmt(s.dur)}`,
+        cached ? h('span', { class: 'chip cache-pill' }, 'Instant cache') : null),
       h('p', {}, 'Try it yourself while it is fresh: the quiz asks a few questions like this one.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', type: 'button', onclick: () => { ending?.remove(); ending = null; setTutor(true); tutor.quiz(); } }, icon('quiz'), 'Quiz me'),

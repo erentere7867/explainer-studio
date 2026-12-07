@@ -130,6 +130,12 @@
     "additionalProperties": false
    }
   },
+  "computed": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "number"
+   }
+  },
   "derived": {
    "type": "array",
    "items": {
@@ -282,6 +288,15 @@
            },
            {
             "$ref": "#/definitions/titration_curve"
+           },
+           {
+            "$ref": "#/definitions/vectors"
+           },
+           {
+            "$ref": "#/definitions/circuit"
+           },
+           {
+            "$ref": "#/definitions/triangle"
            },
            {
             "$ref": "#/definitions/text"
@@ -1346,6 +1361,48 @@
       ],
       "additionalProperties": false
      }
+    },
+    "shade": {
+     "type": "object",
+     "properties": {
+      "from": {
+       "type": "number"
+      },
+      "to": {
+       "type": "number"
+      },
+      "curve": {
+       "type": "string",
+       "minLength": 1
+      },
+      "rectangles": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 40
+      },
+      "color": {
+       "enum": [
+        "blue",
+        "orange",
+        "green",
+        "purple",
+        "grey",
+        "yellow",
+        "pink",
+        "ink",
+        "muted"
+       ]
+      },
+      "label": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "required": [
+      "from",
+      "to"
+     ],
+     "additionalProperties": false
     }
    },
    "required": [
@@ -2212,6 +2269,355 @@
     "analyte_conc",
     "analyte_ml",
     "titrant_conc"
+   ],
+   "additionalProperties": false
+  },
+  "vectors": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "vectors"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "vectors": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 6,
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+       },
+       "dx": {
+        "type": "number"
+       },
+       "dy": {
+        "type": "number"
+       },
+       "from": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+       },
+       "label": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       },
+       "components": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "id",
+       "dx",
+       "dy",
+       "label"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "axes": {
+     "type": "boolean"
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "vectors"
+   ],
+   "additionalProperties": false
+  },
+  "circuit": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "circuit"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "source": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string",
+       "minLength": 1
+      },
+      "color": {
+       "enum": [
+        "blue",
+        "orange",
+        "green",
+        "purple",
+        "grey",
+        "yellow",
+        "pink",
+        "ink",
+        "muted"
+       ]
+      }
+     },
+     "required": [
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "elements": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 6,
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+       },
+       "kind": {
+        "enum": [
+         "resistor",
+         "capacitor",
+         "lamp",
+         "switch"
+        ]
+       },
+       "label": {
+        "type": "string",
+        "minLength": 1
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1
+       },
+       "branch": {
+        "enum": [
+         "main",
+         "parallel"
+        ]
+       },
+       "color": {
+        "enum": [
+         "blue",
+         "orange",
+         "green",
+         "purple",
+         "grey",
+         "yellow",
+         "pink",
+         "ink",
+         "muted"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "kind",
+       "label"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "current": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string",
+       "minLength": 1
+      },
+      "color": {
+       "enum": [
+        "blue",
+        "orange",
+        "green",
+        "purple",
+        "grey",
+        "yellow",
+        "pink",
+        "ink",
+        "muted"
+       ]
+      }
+     },
+     "required": [
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "elements"
+   ],
+   "additionalProperties": false
+  },
+  "triangle": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "triangle"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "minLength": 1
+    },
+    "sides": {
+     "type": "array",
+     "items": {
+      "type": "number",
+      "exclusiveMinimum": 0
+     },
+     "minItems": 3,
+     "maxItems": 3
+    },
+    "labels": {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string",
+       "minLength": 1
+      },
+      "b": {
+       "type": "string",
+       "minLength": 1
+      },
+      "c": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    },
+    "right": {
+     "type": "boolean"
+    },
+    "angles": {
+     "type": "object",
+     "properties": {
+      "A": {
+       "type": "string",
+       "minLength": 1
+      },
+      "B": {
+       "type": "string",
+       "minLength": 1
+      },
+      "C": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    },
+    "altitude": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string",
+       "minLength": 1
+      },
+      "color": {
+       "enum": [
+        "blue",
+        "orange",
+        "green",
+        "purple",
+        "grey",
+        "yellow",
+        "pink",
+        "ink",
+        "muted"
+       ]
+      }
+     },
+     "required": [
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "color": {
+     "enum": [
+      "blue",
+      "orange",
+      "green",
+      "purple",
+      "grey",
+      "yellow",
+      "pink",
+      "ink",
+      "muted"
+     ]
+    },
+    "caption": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "type",
+    "id"
    ],
    "additionalProperties": false
   },
@@ -3505,6 +3911,48 @@
            ],
            "additionalProperties": false
           }
+         },
+         "shade": {
+          "type": "object",
+          "properties": {
+           "from": {
+            "type": "number"
+           },
+           "to": {
+            "type": "number"
+           },
+           "curve": {
+            "type": "string",
+            "minLength": 1
+           },
+           "rectangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 40
+           },
+           "color": {
+            "enum": [
+             "blue",
+             "orange",
+             "green",
+             "purple",
+             "grey",
+             "yellow",
+             "pink",
+             "ink",
+             "muted"
+            ]
+           },
+           "label": {
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "from",
+           "to"
+          ],
+          "additionalProperties": false
          }
         },
         "required": [
@@ -4271,6 +4719,325 @@
          "analyte_conc",
          "analyte_ml",
          "titrant_conc"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "type": {
+          "const": "vectors"
+         },
+         "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+         },
+         "vectors": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+            },
+            "dx": {
+             "type": "number"
+            },
+            "dy": {
+             "type": "number"
+            },
+            "from": {
+             "type": "array",
+             "items": {
+              "type": "number"
+             },
+             "minItems": 2,
+             "maxItems": 2
+            },
+            "label": {
+             "type": "string",
+             "minLength": 1
+            },
+            "color": {
+             "enum": [
+              "blue",
+              "orange",
+              "green",
+              "purple",
+              "grey",
+              "yellow",
+              "pink",
+              "ink",
+              "muted"
+             ]
+            },
+            "components": {
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "id",
+            "dx",
+            "dy",
+            "label"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "axes": {
+          "type": "boolean"
+         },
+         "caption": {
+          "type": "string",
+          "minLength": 1
+         }
+        },
+        "required": [
+         "type",
+         "id",
+         "vectors"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "type": {
+          "const": "circuit"
+         },
+         "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+         },
+         "source": {
+          "type": "object",
+          "properties": {
+           "label": {
+            "type": "string",
+            "minLength": 1
+           },
+           "color": {
+            "enum": [
+             "blue",
+             "orange",
+             "green",
+             "purple",
+             "grey",
+             "yellow",
+             "pink",
+             "ink",
+             "muted"
+            ]
+           }
+          },
+          "required": [
+           "label"
+          ],
+          "additionalProperties": false
+         },
+         "elements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+            },
+            "kind": {
+             "enum": [
+              "resistor",
+              "capacitor",
+              "lamp",
+              "switch"
+             ]
+            },
+            "label": {
+             "type": "string",
+             "minLength": 1
+            },
+            "value": {
+             "type": "string",
+             "minLength": 1
+            },
+            "branch": {
+             "enum": [
+              "main",
+              "parallel"
+             ]
+            },
+            "color": {
+             "enum": [
+              "blue",
+              "orange",
+              "green",
+              "purple",
+              "grey",
+              "yellow",
+              "pink",
+              "ink",
+              "muted"
+             ]
+            }
+           },
+           "required": [
+            "id",
+            "kind",
+            "label"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "current": {
+          "type": "object",
+          "properties": {
+           "label": {
+            "type": "string",
+            "minLength": 1
+           },
+           "color": {
+            "enum": [
+             "blue",
+             "orange",
+             "green",
+             "purple",
+             "grey",
+             "yellow",
+             "pink",
+             "ink",
+             "muted"
+            ]
+           }
+          },
+          "required": [
+           "label"
+          ],
+          "additionalProperties": false
+         },
+         "caption": {
+          "type": "string",
+          "minLength": 1
+         }
+        },
+        "required": [
+         "type",
+         "id",
+         "elements"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "type": {
+          "const": "triangle"
+         },
+         "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+         },
+         "sides": {
+          "type": "array",
+          "items": {
+           "type": "number",
+           "exclusiveMinimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3
+         },
+         "labels": {
+          "type": "object",
+          "properties": {
+           "a": {
+            "type": "string",
+            "minLength": 1
+           },
+           "b": {
+            "type": "string",
+            "minLength": 1
+           },
+           "c": {
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [],
+          "additionalProperties": false
+         },
+         "right": {
+          "type": "boolean"
+         },
+         "angles": {
+          "type": "object",
+          "properties": {
+           "A": {
+            "type": "string",
+            "minLength": 1
+           },
+           "B": {
+            "type": "string",
+            "minLength": 1
+           },
+           "C": {
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [],
+          "additionalProperties": false
+         },
+         "altitude": {
+          "type": "object",
+          "properties": {
+           "label": {
+            "type": "string",
+            "minLength": 1
+           },
+           "color": {
+            "enum": [
+             "blue",
+             "orange",
+             "green",
+             "purple",
+             "grey",
+             "yellow",
+             "pink",
+             "ink",
+             "muted"
+            ]
+           }
+          },
+          "required": [
+           "label"
+          ],
+          "additionalProperties": false
+         },
+         "color": {
+          "enum": [
+           "blue",
+           "orange",
+           "green",
+           "purple",
+           "grey",
+           "yellow",
+           "pink",
+           "ink",
+           "muted"
+          ]
+         },
+         "caption": {
+          "type": "string",
+          "minLength": 1
+         }
+        },
+        "required": [
+         "type",
+         "id"
         ],
         "additionalProperties": false
        }

@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "style": "quick",
+  "label": "Question 1",
+  "topic": "Heat, work, ΔU and ΔH",
+  "colors": { "blue": "total energy ΔU", "orange": "heat ΔH", "green": "work PΔV", "purple": "volume ΔV" },
+  "key_sentence": "Bomb heat is everything; cylinder heat is everything minus the pushing.",
+  "answer": { "option": "E", "text": "ΔV = 19.74 L" },
+  "boards": [
+    {
+      "role": "question",
+      "title": "Question 1",
+      "beats": [
+        {
+          "say": "Question one. A reaction in a bomb calorimeter with heat capacity 4.12 kilojoules per kelvin warms it by 18 degrees Celsius. At constant pressure of one atmosphere it releases 72.16 kilojoules. Calculate the volume expansion.",
+          "show": [
+            { "type": "text", "text": "{blue#q1|**Bomb**} ($C=4.12$ kJ K$^{-1}$), $\\Delta T=18\\ ^\\circ$C. At **1 atm**, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**volume expansion**}." },
+            { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }
+          ],
+          "cues": [
+            { "do": "highlight", "target": "q1", "at": "bomb" },
+            { "do": "highlight", "target": "q2", "at": "72.16" },
+            { "do": "highlight", "target": "q3", "at": "volume expansion" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "idea",
+      "title": "Key idea",
+      "layout": "split",
+      "beats": [
+        {
+          "say": "Bomb heat is everything; cylinder heat is everything minus the pushing. Plan: bomb gives total, difference gives work, divide by pressure.",
+          "show": [
+            { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb = {blue|everything}; cylinder = everything − {green|pushing}.**" },
+            { "type": "bars", "id": "b", "side": "right", "rows": [{ "label": "Bomb", "segments": [{ "value": 74.16, "label": "74.16", "color": "blue" }] }, { "label": "Cyl", "segments": [{ "value": 72.16, "label": "72.16", "color": "orange" }, { "id": "w", "value": 2, "label": "2.00", "color": "green" }] }] }
+          ],
+          "cues": [{ "do": "reveal", "target": "b.w", "at": "difference gives work" }]
+        }
+      ]
+    },
+    {
+      "role": "step",
+      "title": "Step 1 of 1 · Energy, work and volume",
+      "beats": [
+        {
+          "say": "Heat capacity is energy per kelvin: 4.12 times 18 is 74.16 kilojoules out, so [[ΔU|delta U]] is minus 74.16 kilojoules. Constant-pressure [[ΔH|delta H]] is minus 72.16, so work P [[ΔV|delta V]] is plus 2.00 kilojoules. Divide 2000 joules by 101 thousand 325 pascals: 0.01974 cubic metres, or 19.74 litres.",
+          "show": [
+            { "type": "math", "tex": "q = 4.12 \\times 18 = 74.16\\ \\text{kJ} \\Rightarrow \\blue{\\Delta U = -74.16\\ \\text{kJ}}" },
+            { "type": "math", "tex": "\\green{P\\Delta V} = \\orange{-72.16} - (\\blue{-74.16}) = \\green{+2.00\\ \\text{kJ}}" },
+            { "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = \\frac{2000}{101\\,325} = 0.01974$ m³ $= 19.74$ L}" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "answer",
+      "title": "Answer",
+      "beats": [
+        {
+          "say": "Option E. Positive work means expansion, and 2000 joules is about 20 litres. Subtracting backwards gives minus 2 kilojoules, contradicting expansion.",
+          "show": [{ "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }],
+          "cues": [{ "do": "answer", "target": "c.E", "at": "Option E" }]
+        }
+      ],
+      "derived": [{ "name": "wrong_work", "expr": "dU - dH", "unit": "kJ" }]
+    },
+    {
+      "role": "spot",
+      "title": "Takeaway",
+      "beats": [
+        {
+          "say": "Bomb plus constant pressure: find [[ΔU|delta U]], subtract from [[ΔH|delta H]] for work, divide by pascals.",
+          "show": [{ "type": "box", "kind": "rule", "title": "Spot it", "text": "bomb + 1 atm → {green|$P\\Delta V = \\Delta H - \\Delta U$}, $\\Delta V = P\\Delta V \\div P$" }]
+        }
+      ]
+    }
+  ]
+}

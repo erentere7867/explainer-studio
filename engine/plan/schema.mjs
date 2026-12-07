@@ -66,14 +66,26 @@ export const STYLES = {
   },
 };
 
-/** The type a plan is checked against, after the options the user chose (recap board, pauses). */
+const styleCache = new Map();
+
+/** The type a plan is checked against, after the options the user chose (recap board, pauses). Memoized and frozen. */
 export function effectiveStyle(name, options = {}) {
-  const st = structuredClone(STYLES[name]);
-  if (!st) return null;
+  if (!STYLES[name]) return null;
+  const recap = options?.recap === false ? 0 : 1;
+  const pauses = options?.pauses === false ? 0 : 1;
+  const key = `${name}:${recap}:${pauses}`;
+  let st = styleCache.get(key);
+  if (st) return st;
+  st = structuredClone(STYLES[name]);
   const drop = (role) => { delete st.required[role]; delete st.ranks[role]; };
-  if (options.recap === false) drop('recap');
-  if (options.pauses === false) st.pauses = [0, 0];
+  if (!recap) drop('recap');
+  if (!pauses) st.pauses = [0, 0];
   st.roleText = (r) => st.roles[r] || ROLES[r];
+  Object.freeze(st.required);
+  Object.freeze(st.ranks);
+  Object.freeze(st.pauses);
+  Object.freeze(st);
+  styleCache.set(key, st);
   return st;
 }
 
@@ -147,6 +159,7 @@ export const planSchema = obj({
   // computed. With facts present, every number in the lesson must trace back to them (numbers.mjs).
   source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' } }, ['value']) },
+  computed: { type: 'object', additionalProperties: { type: 'number' } },
   // Numbers the lesson needs beyond the facts, as expressions over facts ("1 + ratio"), so they are computed too.
   derived,
   boards: { type: 'array', minItems: 1, items: obj({
@@ -177,24 +190,81 @@ export function fullSchema() {
   return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Explainer Studio lesson plan', ...s, definitions };
 }
 
+function compactType(s) {
+  if (!s) return '';
+  if (s.enum) return s.enum[0] === 'blue' && s.enum.includes('muted') ? '' : `:${s.enum.join('|')}`;
+  if (s.type === 'boolean') return ':b';
+  if (s.type === 'integer') return ':i';
+  if (s.type === 'number') return ':n';
+  if (s.type === 'string') return '';
+  if (s.type === 'array') {
+    const inner = compactType(s.items);
+    return `[${inner.startsWith(':') ? inner.slice(1) : inner || 'str'}]`;
+  }
+  if (s.type === 'object' && s.properties) {
+    const keys = Object.keys(s.properties), req = s.required || [];
+    if (!req.length && keys.join(',') === 'label,color') return 'L';
+    if (!req.length && keys.join(',') === 'label,note,color') return 'LN';
+    return `{${compactObj(s)}}`;
+  }
+  return ':o';
+}
+function compactObj(s) {
+  const req = new Set(s.required || []);
+  return Object.entries(s.properties || {}).map(([k, v]) => {
+    const t = compactType(v);
+    const sep = t && !t.startsWith(':') && !t.startsWith('{') && !t.startsWith('[') ? ':' : '';
+    return `${k}${req.has(k) ? '' : '?'}${sep}${t}`;
+  }).join(',');
+}
+function compactParts(doc) {
+  const raw = (/Parts:\s*([^\n]+)/.exec(doc)?.[1] || '').replace(/\s*\([^)]*\)/g, '').replace(/\.$/, '').trim();
+  return raw
+    .replace(/then each (\w+) and (\w+) by its id/g, '$1/$2 ids')
+    .replace(/then each (\w+), (\w+) and (\w+) by its id/g, '$1/$2/$3 ids')
+    .replace(/then each (\w+) by its id/g, '$1 ids')
+    .replace(/each (\w+) by its id/g, '$1 ids')
+    .replace(/each (\w+) with an id/g, '$1 ids')
+    .replace(/one per subshell, by its id/g, 'subshell ids')
+    .replace(/then el_<Symbol> for each element, then each trend by its id/g, 'el_<Sym>,trend ids')
+    .replace(/then mix if mixed is given/g, 'mix')
+    .replace(/(\w+0), (\w+1)\.\.\.(?: and (\w+1), (\w+2)\.\.\.)?/g, (_, a, _b, c) => (c ? `${a}..,${c}..` : `${a}..`))
+    .replace(/,\s*/g, ',');
+}
+
 /** Plain-text catalogue of blocks, components and cues for the planner prompt. `components` picks the drawings (a
- * board written on its own sees only its own); `blocks: false` leaves out the blocks, cues and markup. */
-export function catalogue({ components = Object.keys(COMPONENTS), blocks = true } = {}) {
+ * board written on its own sees only its own); `blocks: false` leaves out the blocks, cues and markup; `compact: true`
+ * emits dense one-line typed signatures instead of full JSON examples. */
+export function catalogue({ components = Object.keys(COMPONENTS), blocks = true, compact = false } = {}) {
   const lines = [];
   if (blocks) {
-    lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
-    for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
-    lines.push('');
+    if (compact) {
+      lines.push('BLOCKS(id?,side?:"right",at?): text/heading/note(text), math(tex), list(items), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items[2..3])');
+    } else {
+      lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")');
+      for (const [t, b] of Object.entries(BLOCKS)) lines.push(`- ${t}: ${b.doc}`);
+      lines.push('');
+    }
   }
-  if (components.length) lines.push('COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
+  if (components.length) lines.push(compact ? 'COMPONENTS(id;str default;n=num,i=int,b=bool;L={label?,color?};LN={label?,note?,color?};cue="<id>.<part>"):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
   for (const t of components) {
     const c = COMPONENTS[t];
-    lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
+    if (compact) {
+      const parts = compactParts(c.doc);
+      lines.push(`${t}{${compactObj(c.params)}}${parts ? `|${parts}` : ''}`);
+    } else {
+      lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
+    }
   }
   if (blocks) {
-    lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
-    for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
-    lines.push('', MARKUP);
+    if (compact) {
+      lines.push('CUES(at? in say): highlight(target,hold?), reveal(<comp>.<part>), answer|pick|strike(<opts>.<A-H>), dim(target)');
+      lines.push('Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
+    } else {
+      lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)');
+      for (const [k, d] of Object.entries(CUES)) lines.push(`- ${k}: ${d}`);
+      lines.push('', MARKUP);
+    }
   }
   return lines.join('\n');
 }

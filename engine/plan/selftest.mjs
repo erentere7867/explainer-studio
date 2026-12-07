@@ -4,11 +4,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
-import { fullSchema } from './schema.mjs';
-import { partId, resolveSettings } from '../settings.mjs';
+import { effectiveStyle, fullSchema } from './schema.mjs';
+import { tex } from '../dsl.mjs';
+import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
+import { partId, resolveSettings, settingsFor } from '../settings.mjs';
 import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
-import { boardTex, closeLists, findPhrase, normalize, settleBoard, spokenFormula } from './fix.mjs';
+import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
+import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
+import { CHANGE_SYSTEM } from '../ai/change.mjs';
+import { questionBoard, questionNumberOf, synthesizeReading } from '../ai/question-board.mjs';
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
 let n = 0;
@@ -45,6 +50,18 @@ test('numbers inside question givens do not count as read-aloud answer options',
   plan.boards[0].beats[0].say = 'Use 4.12 kilojoules and 101 pascals.';
   assert.ok(!validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
   plan.boards[0].beats[0].say = 'Pick four liters: 4 liters, 12 liters, or 1 liter.';
+  assert.ok(validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
+});
+
+test('shared digit across fractional/signed options does not trigger read-aloud check', () => {
+  const plan = structuredClone(ref);
+  plan.source = {
+    text: '$\\lim_{x\\to\\infty}[x^2(\\ln(x+1)-\\ln(x-\\frac{1}{x}))]=?$',
+    options: ['$-1$', '$-\\frac{1}{2}$', '$\\frac{1}{2}$', '$1$', '$\\infty$'],
+  };
+  plan.boards[0].beats[0].say = 'Question 11. The limit as x approaches infinity of x squared times the natural log of x plus 1 minus the natural log of x minus 1 over x equals what?';
+  assert.ok(!validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
+  plan.boards[0].beats[0].say = 'The options are minus 1, minus one half, one half, 1, or infinity.';
   assert.ok(validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
 });
 
@@ -348,5 +365,280 @@ test('fixes: a list left open before the next key is closed', () => {
   assert.throws(() => JSON.parse(line));
   assert.deepEqual(JSON.parse(closeLists(line)).beats[0], { say: 'A.', show: [{ type: 'text', text: 'x' }], cues: [] });
   assert.equal(closeLists('{"a":[1,2],"b":"c"}'), null);
+});
+
+test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
+  const tok = (s) => s.length / 3.5;
+  assert.ok(tok(SHARED_CORE_SYSTEM) >= 1400 && tok(SHARED_CORE_SYSTEM) <= 1750, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
+  assert.ok(tok(BOARD_SYSTEM) <= 1600, `BOARD_SYSTEM: ${Math.round(tok(BOARD_SYSTEM))} tok`);
+  assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
+  for (const [style, maxTok] of [['quick', 2800], ['explain', 3100], ['teach', 3400]]) {
+    const sys = plannerSystem(style);
+    assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
+    assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
+    const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    const r1 = validatePlan(ex);
+    assert.equal(r1.ok, true, `compact-${style}: ${JSON.stringify(r1.errors)}`);
+    const r2 = validatePlan({ ...ex, facts: withFacts().facts, source: withFacts().source });
+    assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
+  }
+});
+
+test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {
+  const plan = withFacts();
+  plan.computed = { secret_intermediate: 42.375, nan_val: NaN };
+  const kv = knownValues(plan);
+  assert.equal(kv.scope.secret_intermediate, 42.375);
+  assert.ok(kv.values.some((v) => v.name === 'secret_intermediate' && v.value === 42.375 && v.computed === true));
+  assert.ok(!kv.values.some((v) => v.name === 'nan_val'));
+  assert.ok(matchNumber('42.38', kv.values).ok);
+  assert.ok(!factTable(plan.facts).includes('secret_intermediate'));
+});
+
+test('v2 numbers: unit-gated conversion constants only apply when matching unit/term appears', () => {
+  const bare = { facts: { m: { value: 12.5, unit: 'g' } }, source: { text: 'Find moles in 12.5 g.' } };
+  assert.ok(!matchNumber('273.15', knownValues(bare).values).ok);
+  assert.ok(!matchNumber('760', knownValues(bare).values).ok);
+  assert.ok(!matchNumber('101.325', knownValues(bare).values).ok);
+  assert.ok(!matchNumber('22.414', knownValues(bare).values).ok);
+  assert.ok(!matchNumber('180', knownValues(bare).values).ok);
+  const temp = { facts: { t: { value: 25, unit: '°C' } }, source: { text: 'Gas at 25 °C.' } };
+  assert.ok(matchNumber('273.15', knownValues(temp).values).ok);
+  assert.ok(matchNumber('273', knownValues(temp).values).ok);
+  const press = { facts: { p: { value: 1.5, unit: 'atm' } }, source: { text: 'Pressure 1.5 atm.' } };
+  assert.ok(matchNumber('760', knownValues(press).values).ok);
+  assert.ok(matchNumber('101.325', knownValues(press).values).ok);
+  assert.ok(matchNumber('101325', knownValues(press).values).ok);
+  const geom = { facts: { a: { value: 35, unit: '°' } }, source: { text: 'A triangle has angle 35°.' } };
+  assert.ok(matchNumber('180', knownValues(geom).values).ok);
+  const stp = { facts: {}, source: { text: 'Volume at STP.' } };
+  assert.ok(matchNumber('22.4', knownValues(stp).values).ok);
+  assert.ok(matchNumber('22.414', knownValues(stp).values).ok);
+});
+
+test('v2 fixes: inline {{expr}} and {{expr:sf}} evaluate strictly and format scientific notation for TTS', () => {
+  const plan = withFacts();
+  plan.computed = { hc: 1.9864748e-25 };
+  plan.boards[2].beats[0].say = 'The work is {{dH - dU:3}} kilojoules and energy is {{hc:4}} joules.';
+  plan.boards[2].beats[0].show = [
+    { type: 'math', tex: 'W = {{dH - dU:3}}\\ \\text{kJ},\\quad E = {{hc:4}}\\ \\text{J}' },
+    { type: 'text', text: 'Ratio {{work / C:3}} and bad {{missing_var + 1}}.' },
+  ];
+  const fixes = normalize(plan);
+  assert.ok(fixes.some((f) => f.includes('inline calc')), fixes.join('\n'));
+  assert.equal(plan.boards[2].beats[0].say, 'The work is 2 kilojoules and energy is 1.986 times 10 to the minus 25 joules.');
+  assert.equal(plan.boards[2].beats[0].show[0].tex, 'W = 2\\ \\text{kJ},\\quad E = 1.986 \\times 10^{-25}\\ \\text{J}');
+  assert.match(plan.boards[2].beats[0].show[1].text, /Ratio 0\.485 and bad \{\{missing_var \+ 1\}\}\./);
+  assert.ok(plan.boards[2].derived.some((d) => d.name.startsWith('_c') && d.expr === 'dH - dU'));
+  // Invalid {{...}} was left untouched, so validateBoard rejects it rather than passing.
+  const b2 = { role: 'step', title: 'Step 1 of 1 · Calc', beats: [{ say: 'Value is {{unknown_x}}.', show: [{ type: 'text', text: 'x' }] }] };
+  const p2 = { ...withFacts(), boards: [plan.boards[0], b2] };
+  normalize(p2);
+  assert.match(p2.boards[1].beats[0].say, /\{\{unknown_x\}\}/);
+  assert.ok(validateBoard(p2, 1).errors.length > 0);
+  // Direct resolveInlineCalc call test with positive exponent.
+  const b3 = { beats: [{ say: 'Big {{1.5e7:2}}.', show: [] }] };
+  resolveInlineCalc(b3, {});
+  assert.equal(b3.beats[0].say, 'Big 1.5 times 10 to the 7.');
+});
+
+test('v2 fixes: strict LHS equation verification accepts traced arithmetic and rejects wrong math', () => {
+  const base = {
+    version: 1, style: 'quick', label: 'Q1', topic: 'Test', colors: { blue: 'mass' },
+    key_sentence: 'Check.', answer: { text: '32.00' },
+    source: { text: 'Oxygen is 16.00 g/mol; water pressure 645.5 mmHg and 15.0 mmHg; 32 °C; 35.4% Cl.', options: ['35.00', '999.9'] },
+    facts: { mO: { value: 16.0, unit: 'g/mol' }, p1: { value: 645.5, unit: 'mmHg' }, p2: { value: 15.0, unit: 'mmHg' }, tC: { value: 32, unit: '°C' }, cl: { value: 35.4, unit: '%' } },
+  };
+  const goodBoard = {
+    role: 'step', title: 'Step 1 of 1 · Check',
+    beats: [{
+      say: 'We get 32.00, 660.5, 305, and 64.6.',
+      show: [
+        { type: 'math', tex: 'M = 16.00 \\times 2 = 32.00' },
+        { type: 'math', tex: 'P = 645.5 + 15.0 = 660.5' },
+        { type: 'math', tex: 'T = 32 + 273 = 305' },
+        { type: 'text', text: 'Remainder: $100 - 35.4 = 64.6$%' },
+      ],
+    }],
+  };
+  const goodPlan = { ...structuredClone(base), boards: [ref.boards[0], goodBoard] };
+  const rGood = settleBoard(goodPlan, 1, lessonContext(goodPlan), null);
+  assert.deepEqual(rGood.report.errors, []);
+  assert.ok(rGood.fixes.some((f) => f.includes('verified from')));
+
+  // Wrong math (2 * 16.00 = 35.00) and untraced LHS literal (21.5 * 2 = 43.0) MUST be rejected!
+  const badBoard = {
+    role: 'step', title: 'Step 1 of 1 · Bad',
+    beats: [{
+      say: 'Wrong 35.00 and untraced 43.0.',
+      show: [
+        { type: 'math', tex: 'M = 2 \\times 16.00 = 35.00' },
+        { type: 'math', tex: 'X = 21.5 \\times 2 = 43.0' },
+      ],
+    }],
+  };
+  const badPlan = { ...structuredClone(base), boards: [ref.boards[0], badBoard] };
+  const rBad = settleBoard(badPlan, 1, lessonContext(badPlan), null);
+  const errs = rBad.report.errors.map((e) => e.message);
+  assert.ok(errs.some((m) => m.includes('35.00 is not a computed value')), errs.join('\n'));
+  assert.ok(errs.some((m) => m.includes('43.0 is not a computed value')), errs.join('\n'));
+});
+
+test('v2 question-board: deterministic synthesis succeeds across all 20 kim101e questions and all 3 styles', () => {
+  const exam = JSON.parse(readFileSync(new URL('../../evals/kim101e-2023-mt1.json', import.meta.url), 'utf8'));
+  for (const q of exam.questions) {
+    for (const style of ['teach', 'explain', 'quick']) {
+      const qb = questionBoard(q, { style });
+      assert.ok(qb && qb.board?.beats?.length >= 1, `${q.id} (${style}) returned null`);
+    }
+  }
+});
+
+test('v2 components: graph.shade, vectors, circuit, triangle render cleanly and enforce checks', () => {
+  // graph.shade (smooth + Riemann rectangles)
+  const gSmooth = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, label: 'Area' } });
+  assert.ok(gSmooth.parts.some(([k]) => k === 'shade'));
+  const gRect = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, rectangles: 5 } });
+  assert.ok(gRect.parts.find(([k]) => k === 'shade')[1].includes('<rect'));
+  assert.ok(COMPONENTS.graph.check({ x: [0, 4], y: [0, 10], shade: { from: 3, to: 1 } }).length > 0);
+  // vectors, circuit, triangle via composeFigure + shownNumbers
+  for (const [name, params] of [
+    ['vectors', COMPONENTS.vectors.example],
+    ['circuit', COMPONENTS.circuit.example],
+    ['triangle', COMPONENTS.triangle.example],
+    ['graph', { x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2' }], shade: { from: 1, to: 3, rectangles: 4 } }],
+  ]) {
+    const f = composeFigure([{ component: name, id: 'c1', params }], new Set());
+    assert.ok(f.w > 0 && f.h > 0 && !/NaN|undefined/.test(f.inner), `${name} composeFigure failed`);
+  }
+  assert.ok(COMPONENTS.triangle.check({ sides: [1, 2, 10] }).length > 0);
+  const b = { role: 'step', beats: [{ say: 'Look.', show: [{ type: 'triangle', id: 'tri', sides: [13.5, 14.2, 19.6], right: true }] }] };
+  assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
+});
+
+test('fixes: spoken minus fractions, derived :sf suffixes, text-fact derived, and cues missing "do"', () => {
+  assert.deepEqual(numbersIn('minus ln x over 2 gives minus 1 over 2x and x minus 2', { spoken: true }), ['2', '1', '2', '2']);
+  assert.deepEqual(numbersIn('Delta U is minus 45.00', { spoken: true }), ['-45.00']);
+
+  const plan = {
+    facts: { arc_length_exact: { value: 'log(2)/2 + 3/4' }, arc_length_decimal: { value: 1.09657359 } },
+    boards: [{
+      role: 'step',
+      title: 'Step',
+      beats: [{
+        say: 'The top is a perfect square, giving 1.097.',
+        show: [{ type: 'math', id: 'sqrtline', tex: 'L = 1.097' }],
+        cues: [{ at: 'perfect square', target: 'sqrtline' }],
+      }],
+      derived: [
+        { name: 'L_total', expr: 'arc_length_exact', unit: '' },
+        { name: 'L_value', expr: 'arc_length_decimal:4', unit: '' },
+        { name: 'bad_ref', expr: 'made_up_name + 1', unit: '' },
+      ],
+    }],
+  };
+  const fixes = normalize(plan);
+  assert.ok(fixes.some((f) => f.includes('dropped non-numeric fact reference')), fixes.join('\n'));
+  assert.ok(fixes.some((f) => f.includes('precision suffix stripped')), fixes.join('\n'));
+  assert.ok(fixes.some((f) => f.includes('missing "do" defaulted to "highlight"')), fixes.join('\n'));
+  assert.equal(plan.boards[0].beats[0].cues[0].do, 'highlight');
+  assert.deepEqual(plan.boards[0].derived.map((d) => [d.name, d.expr]), [['L_value', 'arc_length_decimal'], ['bad_ref', 'made_up_name + 1']]);
+});
+
+test('question-board: preserves printed question number, keeps $...$ KaTeX intact, and reads calculus naturally', () => {
+  const qCalc = {
+    id: 'q01',
+    text: '3. If $F(x) = \\int_1^{\\sin(x^2)} \\sqrt{1 + t^4}\\,dt$, then $F\'(x) = ?$',
+    options: ['(a) $2\\sin^3(x^2)$', '(b) $2x\\cos(x^2)\\sqrt{1 + \\sin^4(x^2)}$'],
+  };
+  assert.equal(questionNumberOf(qCalc), 3);
+  const qb = questionBoard(qCalc, { style: 'quick' });
+  assert.ok(qb && qb.board.title === 'Question 3');
+  assert.match(qb.board.beats[0].say, /^Question three\./);
+  assert.doesNotMatch(qb.board.beats[0].say, /sqrt|integral_|lim_/i);
+  assert.ok(!/^3\./.test(qb.board.beats[0].show[0].text), qb.board.beats[0].show[0].text);
+  assert.match(qb.board.beats[0].show[0].text, /\\int_1\^\{\\sin\(x\^2\)\}/);
+  assert.deepEqual(qb.board.beats[0].show[1].items, ['$2\\sin^3(x^2)$', '$2x\\cos(x^2)\\sqrt{1 + \\sin^4(x^2)}$']);
+
+  const riemann = synthesizeReading({ text: '2. \\lim_{n\\to\\infty} \\sum_{k=1}^{n} \\frac{n}{n^2+k^2} = ?' });
+  assert.match(riemann.spoken, /limit as n approaches infinity/);
+  assert.match(riemann.spoken, /sum from k equals 1 to n/);
+  assert.doesNotMatch(riemann.spoken, /[_^\\{}]/);
+});
+
+test('libra-tts settings expose Libra voices/tones cleanly and normalize legacy Gemini choices', () => {
+  const libraList = settingsFor('libra-tts');
+  const voice = libraList.find((s) => s.key === 'voice');
+  const tone = libraList.find((s) => s.key === 'tone');
+  assert.equal(voice.default, 'nina');
+  assert.deepEqual(Object.keys(voice.choices), ['nina', 'sofia', 'aliya', 'maya', 'omar', 'jon', 'bob', 'sam']);
+  assert.equal(tone.default, 'warm');
+  assert.equal(tone.allowText, undefined);
+  assert.ok('documentary' in tone.choices && !('lively' in tone.choices));
+
+  const s1 = resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { voice: 'Omar', tone: 'documentary' });
+  assert.deepEqual(s1.voice, { model: 'libra-tts', name: 'omar', style: 'documentary', tone: 'documentary' });
+
+  const s2 = resolveSettings({ voice: { model: 'libra-tts', name: 'Charon', style: 'warm, lively teacher' } });
+  assert.equal(s2.voice.name, 'aliya');
+  assert.equal(s2.voice.style, 'cheerful');
+  assert.equal(s2.suffix, '');
+
+  const s3 = resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { tone: 'lively' });
+  assert.equal(s3.voice.style, 'cheerful');
+
+  assert.throws(() => resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { voice: 'invalid-voice' }), /not one of/);
+});
+
+test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, colours inside math, and hoists stray/empty beats', () => {
+  const plan = structuredClone(ref);
+  plan.colors.green = 'result';
+  plan.boards[1] = {
+    role: 'idea',
+    title: 'Key trick',
+    beats: [
+      { say: 'Use π and ∞ when x ≤ 3.' },
+      { say: '' , show: [{ type: 'text', text: '$\\dfrac{{green|2}}{{blue|3}}$ and \\green{f = $\\ln 3$}' }] },
+      { type: 'math', tex: '$$\\green{y} = x^2$$' },
+      { say: 'Highlight the heat.', show: [{ type: 'math', tex: '$a = 1$' }], cues: [{ action: 'highlight', target: 'id', at: 'heat' }] },
+    ],
+  };
+  const fixes = normalize(plan);
+  const b = plan.boards[1];
+  assert.equal(b.beats.length, 2);
+  assert.equal(b.beats[0].say, 'Use [[π|pi]] and [[∞|infinity]] when x [[≤|less than or equal to]] 3.');
+  assert.equal(b.beats[0].show.length, 2);
+  assert.equal(b.beats[0].show[0].text, '$\\dfrac{\\green{2}}{\\blue{3}}$ and {green|f = $\\ln 3$}');
+  assert.equal(b.beats[0].show[1].tex, '\\green{y} = x^2');
+  assert.equal(b.beats[1].show[0].tex, 'a = 1');
+  assert.equal(b.beats[1].cues[0].do, 'highlight');
+  assert.equal(b.beats[1].cues[0].action, undefined);
+  assert.ok(fixes.some((f) => f.includes('hoisted stray "math"')), fixes.join('\n'));
+  assert.ok(fixes.some((f) => f.includes('folded empty-narration beat')), fixes.join('\n'));
+  assert.ok(fixes.some((f) => f.includes('"action" -> "do"')), fixes.join('\n'));
+});
+
+test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInlineJson neutralizes </script>, effectiveStyle memoized, validator emits structured codes', () => {
+  // H1: KaTeX trust:false blocks \href / \htmlClass links while allowing \textcolor / \ce macros.
+  assert.doesNotMatch(tex('\\href{javascript:alert(1)}{click}'), /<a\b|\bhref=/i);
+  assert.doesNotMatch(tex('\\htmlClass{evil}{x}'), /class="[^"]*\bevil\b/);
+  assert.match(tex('\\blue{x} + \\ce{H2O}'), /#5ab8ff/);
+  assert.equal(escapeHtml('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
+  const inline = escapeInlineJson({ text: '</script><img onerror=alert(1)>' });
+  assert.doesNotMatch(inline, /<\/script>/i);
+  assert.deepEqual(JSON.parse(inline), { text: '</script><img onerror=alert(1)>' });
+
+  // P4: effectiveStyle memoizes & freezes its return value.
+  const s1 = effectiveStyle('quick', { recap: false });
+  const s2 = effectiveStyle('quick', { recap: false });
+  assert.equal(s1, s2);
+  assert.ok(Object.isFrozen(s1));
+
+  // R9: validator attaches stable error codes for deterministic fixing.
+  const bad = structuredClone(ref);
+  bad.boards[1].beats[0].cues = [{ do: 'highlight', target: 'no_such_id', at: 'phrase not spoken' }];
+  const rep = validateBoard(bad, 1);
+  assert.ok(rep.errors.some((e) => e.code === 'AT_NOT_IN_SAY'));
+  assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
 console.log(`${n} passed`);

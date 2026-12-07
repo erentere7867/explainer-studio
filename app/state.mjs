@@ -1,13 +1,14 @@
 // What the server keeps about a lesson being made, from the engine's events alone (engine/events.mjs; the types are in
 // docs/upgrade/PLAN.md, section 4), and job files written without holding up a request.
-import { renameSync, writeFileSync } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { writeAtomic, writeAtomicSync } from '../engine/shared/fs.mjs';
+
+export { writeAtomic, writeAtomicSync };
 
 /** What the student sees at each stage, and where the progress bar is when it starts. */
 export const STEPS = { reading: ['Reading the question', 2], solving: ['Solving it with code', 10], writing: ['Writing the lesson', 30],
   recording: ['Recording the narration', 75], checking: ['Checking the boards', 92] };
 /** Boards a lesson of each type usually has: the progress bar's guess until the writer says how many there will be. */
-const EXPECTED = { teach: 9, explain: 6, quick: 4 };
+export const EXPECTED = { teach: 9, explain: 6, quick: 4 };
 const round = (x) => +x.toFixed(6);
 
 /**
@@ -43,28 +44,21 @@ export function applyEvent(l, e, now = Date.now()) {
   } else if (e.type === 'done') {
     // Not 100: the command may be one step of several (generate, then check), and the server says when it is ready;
     // the timeline keeps the last step's end.
-    l.end = { ok: true, boards: e.boards ?? null, seconds: e.seconds ?? null, usd: e.usd ?? null };
+    l.end = {
+      ok: true,
+      boards: e.boards ?? null,
+      seconds: e.seconds ?? null,
+      usd: e.usd ?? null,
+      ...(e.firstBoard != null && { firstBoard: e.firstBoard }),
+      ...(e.stall != null && { stall: e.stall }),
+    };
     timeline.done = at;
+    if (e.stall != null) timeline['mid-lesson stall'] = e.stall;
   } else if (e.type === 'failed') {
     l.end = { ok: false, error: e.error || 'the lesson could not be made', published: e.published ?? null };
     if (e.published) l.built = Math.max(l.built || 0, e.published);
   }
   return l;
-}
-
-let tmpN = 0;
-// A temp name of its own per write (process and count), so two writes of one file never share a temp file.
-const tmpOf = (file) => `${file}.${process.pid}.${++tmpN}.tmp`;
-/** Writes a file so a reader, or a crash halfway, never sees half of it: a temp file renamed over the old one. */
-export async function writeAtomic(file, text) {
-  const tmp = tmpOf(file);
-  await writeFile(tmp, text);
-  await rename(tmp, file);
-}
-export function writeAtomicSync(file, text) {
-  const tmp = tmpOf(file);
-  writeFileSync(tmp, text);
-  renameSync(tmp, file);
 }
 
 /**

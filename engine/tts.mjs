@@ -4,9 +4,12 @@
 // Gemini 3.8 TTS reads the `text` field verbatim; tone goes in speech_metadata.style (an inline "Say cheerfully:"
 // is spoken aloud). Unary responses are 24 kHz mono 16-bit WAV.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ttsCostOf } from './ai/prices.mjs';
+import { withHeartbeat } from './events.mjs';
+import { ffmpegPipe, writeAtomicSync } from './shared/fs.mjs';
 
 export const RATE = 24000;
 
@@ -18,7 +21,7 @@ export const VOICES = { Zephyr: 'bright', Puck: 'upbeat', Charon: 'informative',
   Rasalgethi: 'informative', Laomedeia: 'upbeat', Achernar: 'soft', Alnilam: 'firm', Schedar: 'even', Gacrux: 'mature',
   Pulcherrima: 'forward', Achird: 'friendly', Zubenelgenubi: 'casual', Vindemiatrix: 'gentle', Sadachbia: 'lively',
   Sadaltager: 'knowledgeable', Sulafat: 'warm' };
-const CACHE = new URL('../cache/tts/', import.meta.url).pathname;
+const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url));
 
 function pcmOf(wav) {
   // Find the "data" chunk instead of assuming a 44-byte header.
@@ -66,38 +69,143 @@ async function request(text, voice) {
   }
 }
 
-/** Libra-TTS styles for the tone presets (settings.mjs TONES). */
-const LIBRA_STYLES = { warm: 'warm', lively: 'cheerful', calm: 'calm', energetic: 'excited' };
-const LIBRA_VOICES = ['nina', 'sofia', 'aliya', 'maya', 'omar', 'jon', 'bob', 'sam'];
-// Gemini's voice names mean nothing to Libra. Keep the user's choice meaningful by assigning each one a fixed Libra voice;
+/** Libra-TTS built-in voices and styles (services/tts-worker /health). */
+export const LIBRA_VOICES = {
+  nina: 'warm female (default)',
+  sofia: 'clear female',
+  aliya: 'expressive female',
+  maya: 'bright female',
+  omar: 'steady male',
+  jon: 'natural male',
+  bob: 'deep male',
+  sam: 'friendly male',
+};
+export const LIBRA_STYLES = {
+  warm: 'warm, natural teacher (default)',
+  documentary: 'clear, informative explainer',
+  calm: 'calm, steady pace',
+  cheerful: 'bright, upbeat delivery',
+  serious: 'focused, direct tone',
+  excited: 'energetic, enthusiastic',
+  tender: 'gentle, patient',
+  wry: 'dry, conversational wit',
+};
+export const LIBRA_ALL_STYLES = {
+  ...LIBRA_STYLES,
+  dramatic: 'dramatic emphasis',
+  whispering: 'soft, quiet delivery',
+  sad: 'somber tone',
+  frightened: 'tense tone',
+};
+const LIBRA_VOICE_LIST = Object.keys(LIBRA_VOICES);
+// Gemini's voice names mean nothing to Libra. Keep legacy choices meaningful by assigning each one a fixed Libra voice;
 // a Libra voice name itself always wins, and LIBRA_VOICE remains an operator override.
-const LIBRA_VOICE_MAP = Object.fromEntries(Object.keys(VOICES).map((name, i) => [name, LIBRA_VOICES[i % LIBRA_VOICES.length]]));
-export const libraVoice = (name) => LIBRA_VOICES.includes(String(name || '').toLowerCase()) ? String(name).toLowerCase() : LIBRA_VOICE_MAP[name] || 'nina';
+const LIBRA_VOICE_MAP = Object.fromEntries(Object.keys(VOICES).map((name, i) => [name, LIBRA_VOICE_LIST[i % LIBRA_VOICE_LIST.length]]));
+export const libraVoice = (name) => {
+  const low = String(name || '').trim().toLowerCase();
+  if (low in LIBRA_VOICES) return low;
+  const ci = Object.keys(VOICES).find((k) => k.toLowerCase() === low);
+  return LIBRA_VOICE_MAP[name] || (ci && LIBRA_VOICE_MAP[ci]) || 'nina';
+};
+const GEMINI_TO_LIBRA_STYLE = { lively: 'cheerful', energetic: 'excited' };
+export function libraStyle(tone) {
+  const raw = String(tone || '').trim().toLowerCase();
+  if (raw in LIBRA_ALL_STYLES) return raw;
+  if (raw in GEMINI_TO_LIBRA_STYLE) return GEMINI_TO_LIBRA_STYLE[raw];
+  if (/calm|steady|unhurried/.test(raw)) return 'calm';
+  if (/energetic|enthusiastic|excited/.test(raw)) return 'excited';
+  if (/lively|cheerful|upbeat/.test(raw)) return 'cheerful';
+  if (/documentary|informative/.test(raw)) return 'documentary';
+  if (/serious|focused/.test(raw)) return 'serious';
+  if (/tender|gentle/.test(raw)) return 'tender';
+  if (/\bwry\b/.test(raw)) return 'wry';
+  return 'warm';
+}
 
-const isWorkerModel = (model) => /^libra/i.test(model || '');
+export const isLibraModel = (model) => /^libra/i.test(model || '');
+const resolveLibra = (voice) => ({
+  voice: process.env.LIBRA_VOICE ? libraVoice(process.env.LIBRA_VOICE) : libraVoice(voice.name),
+  style: libraStyle(voice.tone || voice.style),
+  lang: voice.lang || 'en',
+});
 
-/** One board from the TTS worker: { pcm, words }. TTS_WORKER_URL is the deployed base URL, TTS_WORKER_TOKEN its key. */
-async function requestWorker(text, voice) {
+/** Decode compressed worker audio (e.g. ogg/flac) into raw 24 kHz 16-bit mono PCM via ffmpeg. */
+export const decodeToPcm = (buf, format = '') => ffmpegPipe(
+  ['-v', 'error', ...(format ? ['-f', String(format)] : []), '-i', 'pipe:0',
+    '-f', 's16le', '-acodec', 'pcm_s16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'],
+  buf,
+  { stdout: true },
+);
+
+function workerBody(text, voice) {
+  const libra = resolveLibra(voice);
+  return {
+    libra,
+    body: {
+      boardId: createHash('sha1').update(text).digest('hex').slice(0, 12),
+      beats: text.split(/\n\s*\n/).map((t, i) => ({ id: `b${i}`, text: t.trim() })).filter((b) => b.text),
+      voice: libra.voice, style: libra.style, lang: libra.lang,
+      format: process.env.TTS_WORKER_FORMAT || 'ogg',
+    },
+  };
+}
+
+async function postWorker(endpoint, payload, { maxAttempts = 4, allowNotFound = false, label = endpoint } = {}) {
   const url = process.env.TTS_WORKER_URL, token = process.env.TTS_WORKER_TOKEN;
   if (!url || !token) throw new Error('Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
-  const body = { boardId: createHash('sha1').update(text).digest('hex').slice(0, 12),
-    beats: text.split(/\n\s*\n/).map((t, i) => ({ id: `b${i}`, text: t.trim() })).filter((b) => b.text),
-    voice: process.env.LIBRA_VOICE || libraVoice(voice.name), style: LIBRA_STYLES[voice.tone] || voice.tone, lang: voice.lang || 'en' };
-  for (let attempt = 1; ; attempt++) {
-    let res, err;
-    try {
-      res = await fetch(`${url.replace(/\/$/, '')}/synth-board`, { method: 'POST', body: JSON.stringify(body),
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300_000) });
-      if (res.ok) {
-        const r = await res.json();
-        return { pcm: Buffer.from(r.audioBase64, 'base64'), words: r.words, gpuMs: r.ms?.total || 0 };
+  return withHeartbeat(async () => {
+    for (let attempt = 1; ; attempt++) {
+      let res, err;
+      try {
+        res = await fetch(`${url.replace(/\/$/, '')}${endpoint}`, {
+          method: 'POST', body: JSON.stringify(payload),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(300_000),
+        });
+        if (res.ok) return await res.json();
+        if (allowNotFound && (res.status === 404 || res.status === 405)) return null;
+        err = `HTTP ${res.status} ${(await res.text()).slice(0, 400)}`;
+      } catch (e) { err = e.message; }
+      if (attempt >= maxAttempts || (res && res.status < 500 && res.status !== 429)) {
+        throw new Error(`TTS worker failed (${label}): ${err}`);
       }
-      err = `HTTP ${res.status} ${(await res.text()).slice(0, 400)}`;
-    } catch (e) { err = e.message; }
-    // A cold container or a busy GPU answers 5xx/timeouts for a moment; 4xx (bad token, unsupported language) is final.
-    if (attempt >= 4 || (res && res.status < 500 && res.status !== 429)) throw new Error(`TTS worker failed for "${text.slice(0, 60)}...": ${err}`);
-    await new Promise((r) => setTimeout(r, 2000 * attempt));
+      await new Promise((r) => setTimeout(r, 2000 * attempt));
+    }
+  }, { stage: 'tts' });
+}
+
+async function decodeWorkerResult(r, voiceModel, libra, log) {
+  const raw = Buffer.from(r.audioBase64, 'base64');
+  const fmt = r.audioFormat && r.audioFormat !== 'pcm' ? String(r.audioFormat).toLowerCase() : '';
+  const pcm = fmt ? await decodeToPcm(raw, fmt) : raw;
+  if (log && r.ms) {
+    const s = (k) => ((r.ms[k] || 0) / 1000).toFixed(2);
+    log(`TTS: ${voiceModel}/${libra.voice} (${libra.style}) -> ${(pcm.length / 2 / RATE).toFixed(1)}s in ${s('total')}s (synth ${s('synth')}s, align ${s('align')}s ${r.ms.aligner || '?'}, ${r.audioFormat || 'pcm'} ${Math.round(raw.length / 1024)}KB)`);
   }
+  return { pcm, words: r.words, gpuMs: r.ms?.total || 0 };
+}
+
+async function requestWorker(text, voice, { log } = {}) {
+  const { libra, body } = workerBody(text, voice);
+  const res = await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60) });
+  return decodeWorkerResult(res, voice.model, libra, log);
+}
+
+async function requestWorkerBatch(texts, voice, { log, chunkSize = 6 } = {}) {
+  const out = [];
+  for (let off = 0; off < texts.length; off += chunkSize) {
+    const slice = texts.slice(off, off + chunkSize);
+    const prepared = slice.map((t) => workerBody(t, voice));
+    const batchRes = await postWorker('/synth-batch', { boards: prepared.map((p) => p.body) }, { maxAttempts: 3, allowNotFound: true, label: 'batch' });
+    if (!batchRes) {
+      for (const t of slice) out.push(await requestWorker(t, voice, { log }));
+      continue;
+    }
+    const items = batchRes.boards || [];
+    if (items.length !== slice.length) throw new Error(`TTS worker batch returned ${items.length}/${slice.length} boards`);
+    out.push(...await Promise.all(items.map((item, i) => decodeWorkerResult(item, voice.model, prepared[i].libra, log))));
+  }
+  return out;
 }
 
 /** What this process has paid for narration: clips generated (cache hits are free), seconds of audio, characters
@@ -114,31 +222,32 @@ function count(voice, text, pcm, gpuMs = 0) {
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
+  const libra = isLibraModel(voice.model) ? resolveLibra(voice) : null;
   const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model,
-    isWorkerModel(voice.model) ? process.env.LIBRA_VOICE || libraVoice(voice.name) : voice.name,
-    isWorkerModel(voice.model) ? LIBRA_STYLES[voice.tone] || voice.tone : voice.style, voice.lang || 'en', t]))
+    libra ? libra.voice : voice.name,
+    libra ? libra.style : voice.style, libra ? libra.lang : (voice.lang || 'en'), t]))
     .digest('hex') + '.pcm');
   const todo = [...new Set(texts)].filter((t) => !existsSync(file(t)));
   // A clip in use stays in the cache (pruneTtsCache removes clips by age).
   const now = new Date();
   for (const t of new Set(texts)) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) if (existsSync(f)) utimesSync(f, now, now);
-  if (todo.length) log(`TTS: generating ${todo.length} of ${new Set(texts).size} clips with ${voice.model}/${voice.name}`);
-  // Written whole (a temp file renamed over it): lessons made at the same time share clips, and must never read half of one.
-  const put = (f, data) => { writeFileSync(`${f}.${process.pid}.tmp`, data); renameSync(`${f}.${process.pid}.tmp`, f); };
+  const who = libra ? `${voice.model}/${libra.voice} (${libra.style})` : `${voice.model}/${voice.name}`;
+  if (todo.length) log(`TTS: generating ${todo.length} of ${new Set(texts).size} clips with ${who}`);
+  const saveClip = (t, { pcm, words, gpuMs = 0 }) => {
+    if (words) writeAtomicSync(`${file(t)}.words.json`, JSON.stringify(words));
+    writeAtomicSync(file(t), pcm);
+    count(voice, t, pcm, gpuMs);
+  };
+  if (libra && todo.length > 1) {
+    const res = await requestWorkerBatch(todo, voice, { log });
+    todo.forEach((t, i) => saveClip(t, res[i]));
+    return texts.map(file);
+  }
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: parallel }, async () => {
     while (next < todo.length) {
       const t = todo[next++];
-      if (isWorkerModel(voice.model)) {
-        const { pcm, words, gpuMs } = await requestWorker(t, voice);
-        put(`${file(t)}.words.json`, JSON.stringify(words));
-        put(file(t), pcm);
-        count(voice, t, pcm, gpuMs);
-      } else {
-        const pcm = await request(t, voice);
-        put(file(t), pcm);
-        count(voice, t, pcm);
-      }
+      saveClip(t, libra ? await requestWorker(t, voice, { log }) : { pcm: await request(t, voice) });
       if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);
     }
   }));
@@ -146,20 +255,46 @@ export async function synthAll(texts, voice, { parallel = 3, log = console.log }
 }
 
 /**
- * Deletes narration clips not used for `days` (and their word times). The cache only saves paying again for a lesson
- * rebuilt soon after it was made (another speed or gap setting); finished lessons keep their own compressed audio.
- * A clip is "used" when it is read, so its time is refreshed on every build (synthAll touches it). Returns the bytes freed.
+ * Deletes narration clips not used for `days` (and their word times), then enforces `maxBytes` LRU cap.
+ * The cache only saves paying again for a lesson rebuilt soon after it was made (another speed or gap setting);
+ * finished lessons keep their own compressed audio. A clip is "used" when it is read, so its time is refreshed on
+ * every build (synthAll touches it). Returns the bytes freed.
  */
-export function pruneTtsCache(days = 14) {
+export function pruneTtsCache(days = 14, maxBytes = Infinity) {
   if (!existsSync(CACHE)) return 0;
   const before = Date.now() - days * 86400e3;
   let freed = 0;
+  const kept = new Map();
+  let total = 0;
   for (const f of readdirSync(CACHE)) {
     const file = join(CACHE, f);
     let st;
     try { st = statSync(file); } catch (e) { if (e.code === 'ENOENT') continue; throw e; } // another build may prune it first
     // Paced copies are no longer cached at all (build.mjs applyPace): left over from before, they go now.
-    if (st.mtimeMs < before || f.includes('.pace-')) { freed += st.size; rmSync(file, { force: true }); }
+    if (st.mtimeMs < before || f.includes('.pace-')) {
+      freed += st.size;
+      rmSync(file, { force: true });
+    } else if (Number.isFinite(maxBytes) && maxBytes > 0) {
+      kept.set(f, { file, size: st.size, mtimeMs: st.mtimeMs });
+      total += st.size;
+    }
+  }
+  if (Number.isFinite(maxBytes) && maxBytes > 0 && total > maxBytes) {
+    const pcms = [...kept.entries()]
+      .filter(([name]) => name.endsWith('.pcm'))
+      .sort((a, b) => a[1].mtimeMs - b[1].mtimeMs);
+    for (const [name, entry] of pcms) {
+      if (total <= maxBytes) break;
+      rmSync(entry.file, { force: true });
+      freed += entry.size;
+      total -= entry.size;
+      const words = kept.get(`${name}.words.json`);
+      if (words) {
+        rmSync(words.file, { force: true });
+        freed += words.size;
+        total -= words.size;
+      }
+    }
   }
   return freed;
 }

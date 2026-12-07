@@ -6,6 +6,9 @@
 // Every component has: doc (one line for the model), params (JSON Schema), example, render(params) -> { w, h, parts }.
 // Colours are quantity-colour names from the plan's colour key; they map to the same CSS variables as text and TeX.
 
+import { createLruCache } from '../shared/fs.mjs';
+import { escapeHtml } from '../shared/text.mjs';
+
 const COLOR_NAMES = ['blue', 'orange', 'green', 'purple', 'grey', 'yellow', 'pink', 'ink', 'muted'];
 const VAR = { blue: 'var(--q-blue)', orange: 'var(--q-orange)', green: 'var(--q-green)', purple: 'var(--q-purple)',
   grey: 'var(--q-grey)', yellow: 'var(--yellow)', pink: 'var(--pink)', ink: 'var(--ink)', muted: 'var(--muted)' };
@@ -13,7 +16,7 @@ const RGB = { blue: '90,184,255', orange: '255,138,76', green: '79,214,166', pur
   yellow: '255,209,102', pink: '255,122,168', ink: '234,240,248', muted: '147,161,184' };
 const col = (c, dflt = 'ink') => VAR[c] || VAR[dflt];
 const tint = (c, a) => `rgba(${RGB[c] || RGB.ink},${a})`;
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = escapeHtml;
 /** Rough width of a label in drawing units (Inter averages about 0.56 em per character). */
 const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -335,14 +338,23 @@ export const COMPONENTS = {
   },
 
   graph: {
-    doc: 'Axes with function curves (expressions in x, e.g. "2*x^2 - 3", "sin(x)", "exp(-x/2)", or data points) and marked points with dashed guides to the axes. Parts: axes, then each curve and point by its id.',
+    doc: 'Axes with function curves (expressions in x, e.g. "2*x^2 - 3", "sin(x)", "exp(-x/2)", or data points), optional shaded area or Riemann rectangles under a curve, and marked points with dashed guides to the axes. Parts: axes, shade (if shade), then each curve and point by its id.',
     params: obj({ x: { type: 'array', items: num, minItems: 2, maxItems: 2 }, y: { type: 'array', items: num, minItems: 2, maxItems: 2 },
       x_label: str, y_label: str,
       curves: { type: 'array', items: obj({ id, expr: str, data: { type: 'array', items: { type: 'array', items: num, minItems: 2, maxItems: 2 } }, label: str, color, dashed: { type: 'boolean' } }, ['id']) },
-      points: { type: 'array', items: obj({ id, x: num, y: num, label: str, color, guides: { type: 'boolean' } }, ['id', 'x', 'y']) } }, ['x', 'y']),
+      points: { type: 'array', items: obj({ id, x: num, y: num, label: str, color, guides: { type: 'boolean' } }, ['id', 'x', 'y']) },
+      shade: obj({ from: num, to: num, curve: str, rectangles: { type: 'integer', minimum: 1, maximum: 40 }, color, label: str }, ['from', 'to']) }, ['x', 'y']),
     example: { x: [-1, 4], y: [-4, 6], x_label: 'x', y_label: 'y', curves: [{ id: 'f', expr: 'x^2 - 2*x - 3', label: 'y = x² − 2x − 3', color: 'blue' }],
       points: [{ id: 'root', x: 3, y: 0, label: 'root x = 3', color: 'yellow' }] },
-    shownNumbers: (p) => [...(p.points || []).flatMap((x) => [x.x, x.y]), ...(p.curves || []).flatMap((x) => (x.data || []).flat())],
+    check: (p) => {
+      const errs = [];
+      if (p.shade) {
+        if (!(p.shade.to > p.shade.from)) errs.push({ message: 'shade.to must be greater than shade.from' });
+        if (p.shade.curve && !(p.curves || []).some((c) => c.id === p.shade.curve)) errs.push({ message: `shade references unknown curve "${p.shade.curve}"` });
+      }
+      return errs;
+    },
+    shownNumbers: (p) => [...(p.points || []).flatMap((x) => [x.x, x.y]), ...(p.curves || []).flatMap((x) => (x.data || []).flat()), ...(p.shade ? [p.shade.from, p.shade.to] : [])],
     render(p) {
       const W = 680, H = 420, L = 70, T = 30, [xa, xb] = p.x, [ya, yb] = p.y;
       const X = (v) => L + ((v - xa) / (xb - xa)) * W, Y = (v) => T + H - ((v - ya) / (yb - ya)) * H;
@@ -355,6 +367,46 @@ export const COMPONENTS = {
       for (let v = Math.ceil(ya / sy) * sy; v <= yb + 1e-9; v += sy) if (Math.abs(v - ax) > 1e-9) axes += text(X(ay) - 10, Y(v) + 7, +v.toFixed(6), { size: 20, color: 'muted', anchor: 'end' });
       axes += text(L + W + 18, Y(ax) + 8, p.x_label, { size: 24, anchor: 'start', weight: 700 }) + text(X(ay) + 12, T + 6, p.y_label, { size: 24, anchor: 'start', weight: 700 });
       const parts = [['axes', axes]];
+      if (p.shade) {
+        const tc = p.shade.curve ? (p.curves || []).find((c) => c.id === p.shade.curve) : (p.curves || [])[0];
+        const sc = p.shade.color || tc?.color || 'blue';
+        const f0 = Math.max(xa, Math.min(p.shade.from, p.shade.to)), f1 = Math.min(xb, Math.max(p.shade.from, p.shade.to));
+        const clampY = (v) => Math.min(yb, Math.max(ya, Number.isFinite(v) ? v : ax));
+        const sorted = tc?.data ? [...tc.data].sort((a, b) => a[0] - b[0]) : null;
+        const yAt = (x) => {
+          if (tc?.expr) return evalExpr(tc.expr, x);
+          if (sorted?.length) {
+            if (x <= sorted[0][0]) return sorted[0][1];
+            if (x >= sorted.at(-1)[0]) return sorted.at(-1)[1];
+            for (let i = 1; i < sorted.length; i++) {
+              if (x <= sorted[i][0]) {
+                const [x0, y0] = sorted[i - 1], [x1, y1] = sorted[i];
+                return y0 + ((x - x0) / Math.max(1e-9, x1 - x0)) * (y1 - y0);
+              }
+            }
+          }
+          return ax;
+        };
+        let shadeSvg = '';
+        if (p.shade.rectangles) {
+          const n = p.shade.rectangles, step = (f1 - f0) / n;
+          for (let i = 0; i < n; i++) {
+            const rx0 = f0 + i * step, rx1 = rx0 + step, yv = clampY(yAt((rx0 + rx1) / 2));
+            const pyTop = Math.min(Y(yv), Y(ax)), pyH = Math.abs(Y(yv) - Y(ax));
+            shadeSvg += `<rect class="f" x="${r1(X(rx0))}" y="${r1(pyTop)}" width="${r1(Math.max(1, X(rx1) - X(rx0)))}" height="${r1(pyH)}" fill="${tint(sc, 0.28)}" stroke="${col(sc)}" stroke-width="2"/>`;
+          }
+        } else {
+          let d = `M${r1(X(f0))} ${r1(Y(ax))}`;
+          for (let i = 0; i <= 80; i++) { const x = f0 + ((f1 - f0) * i) / 80; d += ` L${r1(X(x))} ${r1(Y(clampY(yAt(x))))}`; }
+          d += ` L${r1(X(f1))} ${r1(Y(ax))} Z`;
+          shadeSvg += `<path class="f" d="${d}" fill="${tint(sc, 0.25)}" stroke="none"/>`;
+        }
+        if (p.shade.label) {
+          const xm = (f0 + f1) / 2, ym = (ax + clampY(yAt(xm))) / 2;
+          shadeSvg += text(X(xm), Y(ym) + 8, p.shade.label, { size: 22, weight: 700, color: sc });
+        }
+        parts.push(['shade', shadeSvg]);
+      }
       for (const c of p.curves || []) {
         const color = c.color || 'blue', pts = c.data || Array.from({ length: 241 }, (_, i) => { const x = xa + ((xb - xa) * i) / 240; return [x, evalExpr(c.expr, x)]; });
         let d = '', pen = false, last = null;
@@ -670,7 +722,7 @@ export const COMPONENTS = {
       const pH = (v) => {
         const V = (p.analyte_ml + v) / 1000, A = n0 / V, T = p.titrant_conc * (v / 1000) / V;
         let lo = -1, hi = 15;
-        for (let i = 0; i < 80; i++) {
+        for (let i = 0; i < 54; i++) {
           const m = (lo + hi) / 2, H = 10 ** -m, OH = Kw / H;
           // charge balance: acid  H⁺ + Na⁺ = OH⁻ + A⁻;  base  H⁺ + BH⁺ = OH⁻ + Cl⁻
           const f = acid ? H + T - OH - (weak ? A * Ka / (Ka + H) : A) : H + (weak ? A * (H / (H + Kw / Ka)) : A) - OH - T;
@@ -703,16 +755,254 @@ export const COMPONENTS = {
     },
   },
 
+  vectors: {
+    doc: '2D vector diagram: arrows from the origin or a tail point (dx, dy), optional dashed x/y components and axes. Parts: axes (if axes), each vector by its id, caption.',
+    params: obj({
+      vectors: { type: 'array', minItems: 1, maxItems: 6, items: obj({
+        id, dx: num, dy: num, from: { type: 'array', items: num, minItems: 2, maxItems: 2 },
+        label: str, color, components: { type: 'boolean' },
+      }, ['id', 'dx', 'dy', 'label']) },
+      axes: { type: 'boolean' },
+      caption: str,
+    }, ['vectors']),
+    example: {
+      axes: true,
+      vectors: [
+        { id: 'v', dx: 4, dy: 3, label: 'v = 5 m/s', color: 'blue', components: true },
+        { id: 'u', dx: 4, dy: 0, label: 'vₓ = 4', color: 'orange' },
+      ],
+      caption: 'vector resolved into x and y components',
+    },
+    shownNumbers: (p) => (p.vectors || []).flatMap((v) => [v.dx, v.dy, ...(v.from || [])]),
+    render(p) {
+      const xs = [0], ys = [0];
+      for (const v of p.vectors) {
+        const [x0, y0] = v.from || [0, 0];
+        xs.push(x0, x0 + v.dx);
+        ys.push(y0, y0 + v.dy);
+      }
+      const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
+      const spanX = Math.max(1, xMax - xMin), spanY = Math.max(1, yMax - yMin);
+      const padX = spanX * 0.2, padY = spanY * 0.2;
+      const xa = xMin - padX, xb = xMax + padX, ya = yMin - padY, yb = yMax + padY;
+      const L = 60, T = 40, W = 540, H = 360;
+      const X = (x) => L + ((x - xa) / (xb - xa)) * W;
+      const Y = (y) => T + H - ((y - ya) / (yb - ya)) * H;
+      const parts = [];
+      if (p.axes) {
+        const ox = X(Math.min(Math.max(0, xa), xb)), oy = Y(Math.min(Math.max(0, ya), yb));
+        parts.push(['axes', `<g class="d"><line x1="${L - 20}" y1="${r1(oy)}" x2="${L + W + 20}" y2="${r1(oy)}" stroke="${col('muted')}" stroke-width="2.5"/>` +
+          `<line x1="${r1(ox)}" y1="${T + H + 15}" x2="${r1(ox)}" y2="${T - 15}" stroke="${col('muted')}" stroke-width="2.5"/></g>` +
+          text(L + W + 28, oy + 8, 'x', { size: 22, color: 'muted', anchor: 'start' }) +
+          text(ox, T - 22, 'y', { size: 22, color: 'muted' })]);
+      }
+      let maxRight = L + W + 60;
+      for (const v of p.vectors) {
+        const [fx, fy] = v.from || [0, 0], c = v.color || 'blue';
+        const x1 = X(fx), y1 = Y(fy), x2 = X(fx + v.dx), y2 = Y(fy + v.dy);
+        let svg = '';
+        if (v.components) {
+          svg += `<path class="d" d="M${r1(x1)} ${r1(y1)} H${r1(x2)} V${r1(y2)}" fill="none" stroke="${col(c)}" stroke-width="2.5" stroke-dasharray="8 6" opacity="0.7"/>`;
+        }
+        svg += arrow(x1, y1, x2, y2, c, 5, 16);
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const anchor = v.dx >= 0 ? 'start' : 'end';
+        const lx = x2 + (v.dx >= 0 ? 12 : -12), ly = y2 + (v.dy >= 0 ? -10 : 26);
+        svg += text(lx, ly, v.label, { size: 24, weight: 700, color: c, anchor });
+        if (v.dx >= 0) maxRight = Math.max(maxRight, lx + textWidth(v.label, 24, true) + 20);
+        else if (Math.abs(v.dx) < 1e-6 && Math.abs(v.dy) < 1e-6) svg += text(mx, my - 12, v.label, { size: 24, weight: 700, color: c });
+        parts.push([v.id, svg]);
+      }
+      const w = Math.max(maxRight, textWidth(p.caption, 24) + 40);
+      if (p.caption) parts.push(['caption', text(w / 2, T + H + 56, p.caption, { size: 24, color: 'yellow' })]);
+      return { w, h: T + H + (p.caption ? 76 : 36), parts };
+    },
+  },
+
+  circuit: {
+    doc: 'DC circuit diagram: optional source, elements (resistor, capacitor, lamp, switch) on main or parallel branch, and optional current arrow. Parts: wires, source (if source), each element by its id, current (if current), caption.',
+    params: obj({
+      source: obj({ label: str, color }, ['label']),
+      elements: { type: 'array', minItems: 1, maxItems: 6, items: obj({
+        id, kind: { enum: ['resistor', 'capacitor', 'lamp', 'switch'] },
+        label: str, value: str, branch: { enum: ['main', 'parallel'] }, color,
+      }, ['id', 'kind', 'label']) },
+      current: obj({ label: str, color }, ['label']),
+      caption: str,
+    }, ['elements']),
+    example: {
+      source: { label: '12 V', color: 'blue' },
+      elements: [
+        { id: 'R1', kind: 'resistor', label: 'R₁', value: '4 Ω', color: 'orange' },
+        { id: 'R2', kind: 'resistor', label: 'R₂', value: '6 Ω', branch: 'parallel', color: 'green' },
+        { id: 'sw', kind: 'switch', label: 'S', color: 'yellow' },
+      ],
+      current: { label: 'I = ?', color: 'purple' },
+      caption: 'series and parallel branches',
+    },
+    render(p) {
+      const mainEls = p.elements.filter((e) => e.branch !== 'parallel');
+      const parEls = p.elements.filter((e) => e.branch === 'parallel');
+      const xL = 120, yTop = 90;
+      const topSlots = Math.max(1, mainEls.length);
+      const W = Math.max(460, topSlots * 170 + 80), xR = xL + W;
+      const rungGap = 115;
+      const yBot = yTop + (parEls.length ? (parEls.length + 1) * rungGap : 210);
+      const parL = xL + 90, parR = xR - 90;
+      let wires = `<path class="d" d="M${xL} ${yTop} H${xR} V${yBot} H${xL} Z" fill="none" stroke="${col('ink')}" stroke-width="4"/>`;
+      if (parEls.length) {
+        const yLast = yTop + parEls.length * rungGap;
+        wires += `<path class="d" d="M${parL} ${yTop} V${yLast} M${parR} ${yTop} V${yLast}" fill="none" stroke="${col('muted')}" stroke-width="3.5"/>`;
+        for (let i = 0; i < parEls.length; i++) {
+          const yp = yTop + (i + 1) * rungGap;
+          wires += `<line class="d" x1="${parL}" y1="${yp}" x2="${parR}" y2="${yp}" stroke="${col('ink')}" stroke-width="4"/>`;
+          wires += `<circle class="f" cx="${parL}" cy="${yTop}" r="5" fill="${col('ink')}"/><circle class="f" cx="${parR}" cy="${yTop}" r="5" fill="${col('ink')}"/>`;
+        }
+      }
+      const parts = [['wires', wires]];
+      if (p.source) {
+        const sc = p.source.color || 'blue', sy = (yTop + yBot) / 2;
+        parts.push(['source', `<rect class="f" x="${xL - 30}" y="${sy - 24}" width="60" height="48" fill="#0d1322" stroke="none"/>` +
+          `<g class="d"><line x1="${xL - 26}" y1="${sy - 10}" x2="${xL + 26}" y2="${sy - 10}" stroke="${col(sc)}" stroke-width="5"/>` +
+          `<line x1="${xL - 14}" y1="${sy + 10}" x2="${xL + 14}" y2="${sy + 10}" stroke="${col(sc)}" stroke-width="7"/></g>` +
+          text(xL - 36, sy - 16, '+', { size: 22, weight: 700, color: sc, anchor: 'end' }) +
+          text(xL - 36, sy + 8, p.source.label, { size: 24, weight: 700, color: sc, anchor: 'end' })]);
+      }
+      const drawEl = (el, cx, cy) => {
+        const c = el.color || 'orange';
+        let sym = `<rect class="f" x="${cx - 46}" y="${cy - 26}" width="92" height="52" fill="#0d1322" stroke="none"/>`;
+        if (el.kind === 'resistor') {
+          sym += `<path class="d" d="M${cx - 46} ${cy} L${cx - 36} ${cy} L${cx - 28} ${cy - 16} L${cx - 14} ${cy + 16} L${cx} ${cy - 16} L${cx + 14} ${cy + 16} L${cx + 28} ${cy - 16} L${cx + 36} ${cy} L${cx + 46} ${cy}" fill="none" stroke="${col(c)}" stroke-width="4.5"/>`;
+        } else if (el.kind === 'capacitor') {
+          sym += `<g class="d"><line x1="${cx - 46}" y1="${cy}" x2="${cx - 8}" y2="${cy}" stroke="${col('ink')}" stroke-width="4"/>` +
+            `<line x1="${cx + 8}" y1="${cy}" x2="${cx + 46}" y2="${cy}" stroke="${col('ink')}" stroke-width="4"/>` +
+            `<line x1="${cx - 8}" y1="${cy - 22}" x2="${cx - 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/>` +
+            `<line x1="${cx + 8}" y1="${cy - 22}" x2="${cx + 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/></g>`;
+        } else if (el.kind === 'lamp') {
+          sym += `<g class="d"><circle cx="${cx}" cy="${cy}" r="22" fill="#0d1322" stroke="${col(c)}" stroke-width="4"/>` +
+            `<line x1="${cx - 14}" y1="${cy - 14}" x2="${cx + 14}" y2="${cy + 14}" stroke="${col(c)}" stroke-width="3.5"/>` +
+            `<line x1="${cx - 14}" y1="${cy + 14}" x2="${cx + 14}" y2="${cy - 14}" stroke="${col(c)}" stroke-width="3.5"/></g>`;
+        } else if (el.kind === 'switch') {
+          sym += `<g class="d"><circle cx="${cx - 28}" cy="${cy}" r="5" fill="${col(c)}" stroke="${col(c)}" stroke-width="2"/>` +
+            `<circle cx="${cx + 28}" cy="${cy}" r="5" fill="${col(c)}" stroke="${col(c)}" stroke-width="2"/>` +
+            `<line x1="${cx - 24}" y1="${cy - 2}" x2="${cx + 22}" y2="${cy - 22}" stroke="${col(c)}" stroke-width="4.5"/></g>`;
+        }
+        sym += text(cx, cy - 32, el.label, { size: 23, weight: 700, color: c });
+        if (el.value) sym += text(cx, cy + 44, el.value, { size: 22, color: c });
+        parts.push([el.id, sym]);
+      };
+      mainEls.forEach((el, i) => {
+        const cx = xL + ((i + 1) * W) / (mainEls.length + 1);
+        drawEl(el, cx, yTop);
+      });
+      parEls.forEach((el, i) => {
+        const cx = (parL + parR) / 2, yp = yTop + (i + 1) * rungGap;
+        drawEl(el, cx, yp);
+      });
+      if (p.current) {
+        const cc = p.current.color || 'purple', cx = (xL + xR) / 2;
+        parts.push(['current', arrow(cx + 45, yBot + 24, cx - 45, yBot + 24, cc, 4.5, 14) +
+          text(cx, yBot + 56, p.current.label, { size: 24, weight: 700, color: cc })]);
+      }
+      const totalW = Math.max(xR + 50, textWidth(p.caption, 24) + 40);
+      const capY = yBot + (p.current ? 96 : 52);
+      if (p.caption) parts.push(['caption', text(totalW / 2, capY, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: totalW, h: capY + (p.caption ? 24 : 0), parts };
+    },
+  },
+
+  triangle: {
+    doc: 'Geometry or trigonometry triangle from side lengths [a, b, c] or labels {a, b, c}, optional right-angle marker, angles {A, B, C}, and altitude. Parts: shape, labels, angles (if angles), altitude (if altitude), caption.',
+    params: obj({
+      sides: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 3, maxItems: 3 },
+      labels: obj({ a: str, b: str, c: str }),
+      right: { type: 'boolean' },
+      angles: obj({ A: str, B: str, C: str }),
+      altitude: obj({ label: str, color }, ['label']),
+      color,
+      caption: str,
+    }),
+    example: {
+      sides: [3, 4, 5],
+      labels: { a: '3', b: '4', c: '5' },
+      right: true,
+      angles: { A: 'θ', C: '90°' },
+      color: 'blue',
+      caption: '3-4-5 right triangle',
+    },
+    check: (p) => {
+      if (p.sides) {
+        const [a, b, c] = p.sides;
+        if (a + b <= c || a + c <= b || b + c <= a) return [{ message: `sides [${a}, ${b}, ${c}] do not satisfy the triangle inequality` }];
+      }
+      return [];
+    },
+    shownNumbers: (p) => p.sides || [],
+    render(p) {
+      const colMain = p.color || 'blue';
+      const [a, b, c] = p.sides || (p.right ? [3, 4, 5] : [5, 5, 6]);
+      // Place A at bottom-left, B at bottom-right along base c, and C above using law of cosines.
+      const xC = (b * b + c * c - a * a) / (2 * c);
+      const yC = Math.sqrt(Math.max(1e-6, b * b - xC * xC));
+      const minX = Math.min(0, xC), maxX = Math.max(c, xC), spanX = maxX - minX;
+      const maxW = 460, maxH = 290, scale = Math.min(maxW / spanX, maxH / yC);
+      const padL = 90, padT = 50, baseY = padT + yC * scale;
+      const Ax = padL + (0 - minX) * scale, Ay = baseY;
+      const Bx = padL + (c - minX) * scale, By = baseY;
+      const Cx = padL + (xC - minX) * scale, Cy = baseY - yC * scale;
+      let shapeSvg = `<polygon class="d" points="${r1(Ax)},${r1(Ay)} ${r1(Bx)},${r1(By)} ${r1(Cx)},${r1(Cy)}" fill="${tint(colMain, 0.14)}" stroke="${col(colMain)}" stroke-width="5"/>`;
+      if (p.right) {
+        // Pick the vertex closest to 90° (default C).
+        const dot = (P, Q, R) => (Q[0] - P[0]) * (R[0] - P[0]) + (Q[1] - P[1]) * (R[1] - P[1]);
+        const len = (P, Q) => Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+        const A = [Ax, Ay], B = [Bx, By], C = [Cx, Cy];
+        const cosA = Math.abs(dot(A, B, C) / (len(A, B) * len(A, C)));
+        const cosB = Math.abs(dot(B, A, C) / (len(B, A) * len(B, C)));
+        const cosC = Math.abs(dot(C, A, B) / (len(C, A) * len(C, B)));
+        const [V, P1, P2] = cosA <= cosB && cosA <= cosC ? [A, B, C] : cosB <= cosC ? [B, A, C] : [C, A, B];
+        const r = 22;
+        const u1x = ((P1[0] - V[0]) / len(V, P1)) * r, u1y = ((P1[1] - V[1]) / len(V, P1)) * r;
+        const u2x = ((P2[0] - V[0]) / len(V, P2)) * r, u2y = ((P2[1] - V[1]) / len(V, P2)) * r;
+        shapeSvg += `<path class="d" d="M${r1(V[0] + u1x)} ${r1(V[1] + u1y)} L${r1(V[0] + u1x + u2x)} ${r1(V[1] + u1y + u2y)} L${r1(V[0] + u2x)} ${r1(V[1] + u2y)}" fill="none" stroke="${col('yellow')}" stroke-width="3.5"/>`;
+      }
+      const parts = [['shape', shapeSvg]];
+      const lblA = p.labels?.a ?? (p.sides ? String(a) : '');
+      const lblB = p.labels?.b ?? (p.sides ? String(b) : '');
+      const lblC = p.labels?.c ?? (p.sides ? String(c) : '');
+      // Side a opposite A (BC, right), side b opposite B (AC, left), side c opposite C (AB, bottom).
+      let lblSvg = '';
+      if (lblA) lblSvg += text((Bx + Cx) / 2 + 24, (By + Cy) / 2, lblA, { size: 25, weight: 700, color: colMain, anchor: 'start' });
+      if (lblB) lblSvg += text((Ax + Cx) / 2 - 24, (Ay + Cy) / 2, lblB, { size: 25, weight: 700, color: colMain, anchor: 'end' });
+      if (lblC) lblSvg += text((Ax + Bx) / 2, Ay + 36, lblC, { size: 25, weight: 700, color: colMain });
+      parts.push(['labels', lblSvg]);
+      if (p.angles) {
+        let angSvg = '';
+        if (p.angles.A) angSvg += text(Ax + 38, Ay - 14, p.angles.A, { size: 22, weight: 700, color: 'yellow', anchor: 'start' });
+        if (p.angles.B) angSvg += text(Bx - 38, By - 14, p.angles.B, { size: 22, weight: 700, color: 'yellow', anchor: 'end' });
+        if (p.angles.C) angSvg += text(Cx, Cy + 44, p.angles.C, { size: 22, weight: 700, color: 'yellow' });
+        if (angSvg) parts.push(['angles', angSvg]);
+      }
+      if (p.altitude) {
+        const ac = p.altitude.color || 'green';
+        parts.push(['altitude', `<line class="d" x1="${r1(Cx)}" y1="${r1(Cy)}" x2="${r1(Cx)}" y2="${r1(Ay)}" stroke="${col(ac)}" stroke-width="3.5" stroke-dasharray="8 6"/>` +
+          text(Cx + 12, (Cy + Ay) / 2 + 8, p.altitude.label, { size: 24, weight: 700, color: ac, anchor: 'start' })]);
+      }
+      const w = Math.max(padL + spanX * scale + 110 + textWidth(lblA, 25, true), textWidth(p.caption, 24) + 40);
+      if (p.caption) parts.push(['caption', text(w / 2, baseY + 82, p.caption, { size: 24, color: 'yellow' })]);
+      return { w, h: baseY + (p.caption ? 104 : 56), parts };
+    },
+  },
+
 };
 
 // A small, safe expression evaluator (no eval): numbers, variables, + - * / ^, parentheses, pi, e and common
 // functions. Graph curves use the variable x; lesson plans use it for derived numbers over computed facts.
 const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, ln: Math.log, log: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
-const compiled = new Map();
+const compiled = createLruCache(512);
 /** Evaluates expr with x (a number) or a scope object of named values. */
 export function evalExpr(src, scope) {
-  if (!compiled.has(src)) compiled.set(src, parseExpr(src));
-  return compiled.get(src)(typeof scope === 'number' ? { x: scope } : scope);
+  const fn = compiled.getOrSet(src, () => parseExpr(src));
+  return fn(typeof scope === 'number' ? { x: scope } : scope);
 }
 /** Names an expression uses (other than functions and constants). */
 export function exprNames(src) {
@@ -754,12 +1044,19 @@ export function parseExpr(src) {
   return e;
 }
 
+const renderCache = createLruCache(256);
+function renderComponent(component, params) {
+  const p = params || {};
+  const key = `${component}:${JSON.stringify(p)}`;
+  return renderCache.getOrSet(key, () => COMPONENTS[component].render(p));
+}
+
 /**
  * Lays out one or more components side by side (bottom-aligned) as one SVG. `held` is the set of part targets
  * ("cyl.heat") that wait for a reveal cue. Returns { w, h, inner } with each part wrapped in <g id="<prefix><id>-<part>">.
  */
 export function composeFigure(items, held, prefix = '') {
-  const rendered = items.map((it) => ({ it, r: COMPONENTS[it.component].render(it.params || {}) }));
+  const rendered = items.map((it) => ({ it, r: renderComponent(it.component, it.params) }));
   const gap = 80, H = Math.max(...rendered.map(({ r }) => r.h));
   let x = 0, inner = '';
   for (const { it, r } of rendered) {
@@ -771,4 +1068,4 @@ export function composeFigure(items, held, prefix = '') {
 }
 
 /** Part names a component instance has, for validating cue targets. */
-export const partNames = (component, params) => COMPONENTS[component].render(params || {}).parts.map(([n]) => n);
+export const partNames = (component, params) => renderComponent(component, params).parts.map(([n]) => n);

@@ -208,13 +208,24 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   const listeners = new Set(); // tool state, for the tool bar
 
   const sceneEl = () => (boardId && getFrame()?.contentDocument?.getElementById(boardId)) || null;
-  const targets = () => boardTargets(sceneEl());
+  let targetCache = null; // { boardId, scene, at, map }
+  const invalidateTargets = () => { targetCache = null; };
+  const targets = ({ fresh = false } = {}) => {
+    const sc = sceneEl();
+    const now = performance.now();
+    if (!fresh && targetCache && targetCache.boardId === boardId && targetCache.scene === sc && now - targetCache.at < 300) {
+      return targetCache.map;
+    }
+    const map = boardTargets(sc);
+    targetCache = { boardId, scene: sc, at: now, map };
+    return map;
+  };
   const strokes = () => ink[boardId] || [];
-  const toBoard = (e) => {
-    const m = layer.getScreenCTM();
-    const p = m ? new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()) : { x: 0, y: 0 };
+  const toBoardWith = (e, inv) => {
+    const p = inv ? new DOMPoint(e.clientX, e.clientY).matrixTransform(inv) : { x: 0, y: 0 };
     return [Math.round(p.x), Math.round(p.y)];
   };
+  const toBoard = (e) => toBoardWith(e, cur?.invCtm || layer.getScreenCTM()?.inverse());
   const changed = () => listeners.forEach((f) => f());
   function drawInk(list = strokes()) {
     const paths = document.createDocumentFragment();
@@ -269,7 +280,8 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (cur) discardStroke();
     down = null;
     const kind = armed ? 'loop' : tool;
-    cur = { id: e.pointerId, kind, pen, pts: [[...toBoard(e), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
+    const invCtm = layer.getScreenCTM()?.inverse() || null;
+    cur = { id: e.pointerId, kind, pen, invCtm, raf: 0, pts: [[...toBoardWith(e, invCtm), pen ? e.pressure || 0.5 : 0.5]], el: svg('path') };
     if (kind === 'eraser') {
       cur.erased = new Map();
       cur.precise = precise;
@@ -279,8 +291,19 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       return;
     }
     cur.width = kind === 'hl' ? 26 * (getSetting('hlSize') ?? 1) : 3.2 * (getSetting('penSize') ?? 1);
+    if (kind === 'loop') cur.el.setAttribute('class', 'lasso');
+    else {
+      const s = asStroke(cur);
+      cur.el.setAttribute('fill', s.color);
+      cur.el.setAttribute('fill-opacity', strokeOpacity(s));
+    }
     liveG.replaceChildren(cur.el);
   });
+  const renderLiveStroke = (c) => {
+    if (!c) return;
+    if (c.kind === 'loop') c.el.setAttribute('d', path(c.pts));
+    else c.el.setAttribute('d', strokePath(asStroke(c)));
+  };
   layer.addEventListener('pointermove', (e) => {
     if (fingers.has(e.pointerId)) {
       fingers.set(e.pointerId, e);
@@ -290,10 +313,16 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     // Safari may not coalesce Pencil events; where it does, every sample is used.
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
     const start = cur.pts.length;
-    for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoard(x), cur.pen ? x.pressure || 0.5 : 0.5]);
+    const inv = cur.invCtm;
+    for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoardWith(x, inv), cur.pen ? x.pressure || 0.5 : 0.5]);
     if (cur.kind === 'eraser') erase(start);
-    else if (cur.kind === 'loop') { cur.el.setAttribute('class', 'lasso'); cur.el.setAttribute('d', path(cur.pts)); }
-    else { const s = asStroke(cur); for (const [k, v] of Object.entries({ d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) })) cur.el.setAttribute(k, v); }
+    else if (!cur.raf) {
+      const active = cur;
+      active.raf = requestAnimationFrame(() => {
+        active.raf = 0;
+        if (cur === active) renderLiveStroke(active);
+      });
+    }
   });
   layer.addEventListener('pointerup', (e) => {
     if (endFinger(e.pointerId)) return;
@@ -306,20 +335,22 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       return;
     }
     if (c.id !== e.pointerId) return;
+    if (c.raf) { cancelAnimationFrame(c.raf); c.raf = 0; }
     if (c.precise) {
-      const p = toBoard(e), last = c.pts.at(-1);
+      const p = toBoardWith(e, c.invCtm), last = c.pts.at(-1);
       if (p[0] !== last[0] || p[1] !== last[1]) erase(c.pts.push(p) - 1);
     }
     cur = null;
     if (c.kind === 'eraser') { finishErase(c.erased); return; }
     if (c.kind === 'loop') {
+      renderLiveStroke(c);
       c.el.classList.add('fade');
       setTimeout(() => c.el.remove(), 2500);
       armed = false;
       layer.classList.remove('armed');
       changed();
       // Asked for, so it need not close neatly: the loop is read as closed from its last point to its first.
-      onLoop?.(c.pts.length > 4 ? enclosed(targets(), c.pts) : [], c.pts, false);
+      onLoop?.(c.pts.length > 4 ? enclosed(targets({ fresh: true }), c.pts) : [], c.pts, false);
       return;
     }
     liveG.replaceChildren();
@@ -327,12 +358,13 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const s = { ...asStroke(c), n: strokes().reduce((a, x) => Math.max(a, x.n), 0) + 1 };
     setStrokes([...strokes(), s]);
     if (c.kind === 'pen' && isLoop(c.pts)) {
-      const items = enclosed(targets(), c.pts);
+      const items = enclosed(targets({ fresh: true }), c.pts);
       if (items.length) onLoop?.(items, c.pts, true);
     }
   });
   function discardStroke() {
-    if (cur.kind === 'eraser') drawInk();
+    if (cur?.raf) cancelAnimationFrame(cur.raf);
+    if (cur?.kind === 'eraser') drawInk();
     cur = null;
     liveG.replaceChildren();
   }
@@ -509,6 +541,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
         cur = null;
       }
       boardId = id;
+      invalidateTargets();
       drawInk();
       marksG.replaceChildren();
       liveG.replaceChildren();

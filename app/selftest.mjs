@@ -8,10 +8,12 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonConcepts, mastery, normalizeConcept, openLearner, profileText,
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { verifyQuestions } from '../engine/ai/quiz.mjs';
+import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
@@ -135,14 +137,20 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   learning.changed(job1, 'q01', ctx, 'slower', 0);
   learning.tutorTurn(job1, 'q01', ctx, { intent: 'nonsense' }); // a hook never fails its route: it logs
   assert.deepEqual(logged, ['learning: unknown signal "nonsense"']);
-  const store = openLearner(join(dir0, 'learner.sqlite'));
+  const store = openLearner(join(dir0, 'app.sqlite'));
   const tit = store.state('u', 'Titration'), mf = store.state('u', 'mole fraction');
   assert.ok(tit.lost === 1 && tit.attempts === 1 && tit.correct === 1 && tit.mistake === 'the 25.0 mL is not converted to litres');
   assert.ok(mf.attempts === 2 && mf.lost === 0); // the check on board 2 and the quiz
   assert.ok(mastery(tit, Date.now()) < mastery(mf, Date.now()));
-  const kinds = new DatabaseSync(join(dir0, 'learner.sqlite')).prepare('SELECT kind, concepts FROM events ORDER BY id').all().map((e) => `${e.kind}:${JSON.parse(e.concepts).join('+')}`);
+  const kinds = new DatabaseSync(join(dir0, 'app.sqlite')).prepare('SELECT kind, concepts FROM events ORDER BY id').all().map((e) => `${e.kind}:${JSON.parse(e.concepts).join('+')}`);
   assert.deepEqual(kinds, ['seen:titration+mole fraction', 'lost:titration', 'check:mole fraction', 'quiz:titration+mole fraction', 'slower:titration']);
   assert.deepEqual(store.sources('u', 'titration').map((s) => `${s.job}/${s.part}`), ['j1/q01']);
+  // Handwritten photo check (<verdict>) records graded attempt + mistake for Mistake Radar.
+  learning.tutorTurn(job1, 'q01', ctx, { intent: 'check', where: 'board 2 "Mole fraction of NaCl" at 1:05',
+    shown: [{ type: 'tag', name: 'verdict', attrs: { status: 'wrong', mistake: 'forgot to divide by total moles' } }] });
+  const mfAfter = store.state('u', 'mole fraction');
+  assert.ok(mfAfter.attempts === 3 && mfAfter.wrong === 1 && mfAfter.mistake === 'forgot to divide by total moles');
+  assert.ok(store.mistakeRadar('u').some((b) => b.example === 'forgot to divide by total moles'));
   // A practice round (nothing is due yet), through the route itself: one replayed call for the lesson that taught both
   // concepts, the weakest first; the question whose program fails is dropped.
   writeFileSync(join(dir0, 'review-1.txt'), JSON.stringify({ questions: [sticks, { text: 'Broken', options: [], python: 'answer(1/0)' }] }));
@@ -169,8 +177,9 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   const dir2 = mkdtempSync(join(tmpdir(), 'learner-'));
   const two = new Map(['j1', 'j2'].map((id) => [id, { id, lessons: { q01: { qid: 'q01' } }, questions: [{ id: 'q01', text: `Question of ${id}` }] }]));
   const plans = { j1: { topic: 'Unit conversion', boards: [] }, j2: { topic: 'Mole fraction', boards: [] } };
-  const pre = openLearner(join(dir2, 'learner.sqlite'));
-  for (const id of ['j1', 'j2']) pre.record('u', { kind: 'finished', at: Date.now() - 2 * DAY, job: id, part: 'q01', concepts: [plans[id].topic], ref: id });
+  const pre = openLearner(join(dir2, 'app.sqlite'));
+  const twoDaysAgo = Date.now() - 2 * DAY;
+  ['j1', 'j2'].forEach((id, i) => pre.record('u', { kind: 'finished', at: twoDaysAgo + i, job: id, part: 'q01', concepts: [plans[id].topic], ref: id }));
   pre.close();
   for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), JSON.stringify({ questions: [sticks, { ...sticks, text: `${sticks.text} Again.` }] }));
   const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
@@ -197,7 +206,7 @@ writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: []
     explain: 'Count its two ends.', answer: { value: 2 } }] }] }));
 // The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the lesson's review questions
 // are written ahead (checked by their programs here, as the server would: `sticks`, above).
-const seed = openLearner(join(data, 'learner.sqlite'));
+const seed = openLearner(join(data, 'app.sqlite'));
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
 const ahead = { id: 'set1', at: Date.now(), concepts: ['arithmetic'], usage: {},
   questions: (await verifyQuestions([sticks])).kept.map((x) => ({ ...x, concepts: ['arithmetic'], job, part: qid })) };
@@ -209,7 +218,7 @@ const tutor = `/api/tutor/${job}/${qid}`;
 let app, base, stopped, cookie;
 let output = '';
 async function start(password, env = {}) {
-  app = spawn(process.execPath, [new URL('./server.mjs', import.meta.url).pathname], {
+  app = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
     env: { ...process.env, APP_DATA: data, APP_PASSWORD: password, APP_TUTOR: `agent:${data}`, PORT: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -253,6 +262,11 @@ try {
   partial.req.destroy();
   await assert.rejects(partial.completed);
   assert.equal((await api('/api/settings')).status, 200);
+  const libraSettings = userSettingsFor('libra-tts');
+  assert.equal(libraSettings.find((s) => s.key === 'voice').default, 'nina');
+  assert.ok('sam' in libraSettings.find((s) => s.key === 'voice').choices);
+  assert.ok('documentary' in libraSettings.find((s) => s.key === 'tone').choices);
+  assert.equal(libraSettings.find((s) => s.key === 'tone').allowText, undefined);
   console.log('ok app: legacy tutor context and request errors');
 
   const due = await (await api('/api/review?tz=0')).json();
@@ -313,7 +327,7 @@ try {
   await start('selftest-new-password');
   assert.equal((await api('/api/settings')).status, 401);
   console.log('ok app: password rotation revokes persisted sessions');
-  const kinds = new DatabaseSync(join(data, 'learner.sqlite')).prepare('SELECT kind, ref FROM events ORDER BY id').all().map((e) => `${e.kind} ${e.ref}`);
+  const kinds = new DatabaseSync(join(data, 'app.sqlite')).prepare('SELECT kind, ref FROM events ORDER BY id').all().map((e) => `${e.kind} ${e.ref}`);
   assert.deepEqual(kinds, ['finished seed', `review ${round.round}/${rq.id}`, `quiz ${job}/${qid}/a`, `finished ${job}/${qid}`]);
   console.log('ok app: the server signals the learner model: lesson finished, quiz and review answers');
 } finally {
@@ -350,6 +364,8 @@ const { openLedger } = await import('./ledger.mjs');
   assert.deepEqual(l.usage, { calls: 3, input: 5900, cached: 4100, output: 1100, thinking: 50, usd: 0.0035, stages: { solver: 0.0021, planner: 0.0009, tts: 0.0005 } });
   assert.deepEqual(l.timeline, { solving: 0.5, 'first board': 1, solved: 2, writing: 2.5, reading: 4.5, done: 5.5 });
   assert.deepEqual(l.end, { ok: true, boards: 3, seconds: 41.5, usd: 0.0035 });
+  applyEvent(l, { type: 'done', boards: 3, seconds: 41.5, usd: 0.0035, firstBoard: 6.2, stall: 4.5 }, 7000);
+  assert.deepEqual([l.end.firstBoard, l.end.stall, l.timeline['mid-lesson stall']], [6.2, 4.5, 4.5]);
   applyEvent(l, { type: 'failed', error: 'no answer', published: 4 });
   assert.deepEqual([l.end.ok, l.end.error, l.built], [false, 'no answer', 4]);
   console.log('ok app: engine events become the lesson state (stage, progress, boards, answer, cost, timeline, end)');
@@ -387,7 +403,7 @@ const { openLedger } = await import('./ledger.mjs');
 
 // The engine's command line says how a command went in events: a solve from the shared cache, and failures.
 {
-  const { solutionKey } = await import('../engine/ai/pipeline.mjs');
+  const { solutionKey } = await import('../engine/ai/solve.mjs');
   const tmp = mkdtempSync(join(tmpdir(), 'explainer-cli-'));
   const q = { id: 'q01', text: 'What is 6 times 7?', options: ['42', '24'] };
   writeFileSync(join(tmp, 'questions.json'), JSON.stringify({ questions: [q, { id: 'q02', text: 'What is 5 plus 5?', options: [] }] }));
@@ -397,7 +413,7 @@ const { openLedger } = await import('./ledger.mjs');
   writeFileSync(join(tmp, 'lesson.mjs'), `export default ${JSON.stringify({ title: 'T', questions: join(tmp, 'questions.json'), solved: join(tmp, 'solved'),
     sharedSolved: join(tmp, 'shared'), settings: { solver: `replay:${join(tmp, 'none')}`, planner: `replay:${join(tmp, 'none')}` } })};\n`);
   const cli = async (...args) => {
-    const child = spawn(process.execPath, [new URL('../engine/cli.mjs', import.meta.url).pathname, ...args], { stdio: ['ignore', 'pipe', 'pipe'],
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../engine/cli.mjs', import.meta.url)), ...args], { stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, EXPLAINER_OUT_PREFIX: 'selftest-' } });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
@@ -417,7 +433,7 @@ const { openLedger } = await import('./ledger.mjs');
   assert.notEqual(nothing.code, 0);
   assert.deepEqual(nothing.events.map((e) => e.type), ['failed']);
   rmSync(tmp, { recursive: true, force: true });
-  rmSync(new URL(`../out/selftest-${tmp.split('/').pop()}`, import.meta.url).pathname, { recursive: true, force: true });
+  rmSync(fileURLToPath(new URL(`../out/selftest-${tmp.split('/').pop()}`, import.meta.url)), { recursive: true, force: true });
   console.log('ok cli: solve and check say how they went in events (stage, solved, done; failed with the exit status)');
 }
 
@@ -593,8 +609,358 @@ try {
   throw e;
 } finally {
   if (app) await stop();
-  for (const d of readdirSync(new URL('../out', import.meta.url).pathname)) {
-    if (d.includes(pjob)) rmSync(new URL(`../out/${d}`, import.meta.url).pathname, { recursive: true, force: true });
+  for (const d of readdirSync(fileURLToPath(new URL('../out', import.meta.url)))) {
+    if (d.includes(pjob)) rmSync(fileURLToPath(new URL(`../out/${d}`, import.meta.url)), { recursive: true, force: true });
   }
   rmSync(pdata, { recursive: true, force: true });
+}
+
+// ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
+{
+  const { createHash } = await import('node:crypto');
+  const { openAppDb } = await import('./db.mjs');
+  const { CACHE_VERSION } = await import('./ledger.mjs');
+  const { questionFingerprint } = await import('../engine/ai/solve.mjs');
+  const v2Data = mkdtempSync(join(tmpdir(), 'explainer-v2-test-'));
+  const legId = '111122223333';
+  const outPrefix = `${createHash('sha256').update(v2Data).digest('hex').slice(0, 8)}-`;
+  const legDir = join(v2Data, 'jobs', legId);
+  const legOut = fileURLToPath(new URL(`../out/${outPrefix}job-${legId}-q01-quick/q01-quick`, import.meta.url));
+  const legPlanDir = join(v2Data, 'lessons', `job-${legId}`);
+  const tplDir = join(v2Data, 'replay');
+  mkdirSync(legDir, { recursive: true });
+  mkdirSync(join(legDir, 'solved'), { recursive: true });
+  mkdirSync(join(legOut, 'ai'), { recursive: true });
+  mkdirSync(legPlanDir, { recursive: true });
+  mkdirSync(tplDir, { recursive: true });
+
+  const origQuestion = {
+    id: 'q01',
+    text: 'A 2.00 mol sample of an ideal gas is dissolved at 300 K in a 2.00 L rigid flask. Calculate the pressure.',
+    options: ['12.31 atm', '24.62 atm', '6.15 atm', '1.00 atm'],
+    topic: 'ideal gas law',
+    concepts: ['ideal gas law', 'stoichiometry'],
+  };
+  const planObj = {
+    version: 1,
+    style: 'quick',
+    label: 'Q1',
+    topic: 'ideal gas law',
+    concepts: ['ideal gas law', 'stoichiometry'],
+    source: origQuestion,
+    facts: { n: { value: 2, unit: 'mol', means: 'moles' }, P: { value: 24.62, unit: 'atm', means: 'pressure' } },
+    answer: { option: 'B', text: '24.62 atm' },
+    key_sentence: 'PV equals nRT for any ideal gas.',
+    boards: [{ role: 'answer', title: 'Result', beats: [{ say: 'PV equals nRT.', show: [{ type: 'box', kind: 'answer', title: 'Result', text: 'P = 24.62 atm' }] }] }],
+  };
+  writeFileSync(join(legPlanDir, 'q01-quick.json'), JSON.stringify(planObj));
+  writeFileSync(join(legOut, 'ai', 'plan.json'), JSON.stringify(planObj));
+  writeFileSync(join(legOut, 'index.html'), '<!doctype html><title>Lesson</title>');
+  writeFileSync(join(legOut, 'ai', 'summary.json'), JSON.stringify({ question: origQuestion, solved: { big_idea: 'Use PV=nRT', trap: 'Convert mL to L and °C to K' } }));
+  writeFileSync(join(legDir, 'solved', 'q01-seed.json'), JSON.stringify({
+    solved: { big_idea: 'Use PV = nRT', trap: 'Forgot Kelvin conversion' },
+    verified: { option: 'B', value: 24.62, unit: 'atm' },
+  }));
+  writeFileSync(join(legDir, 'job.json'), JSON.stringify({
+    id: legId,
+    created: Date.now() - 1000,
+    name: 'Gas Midterm',
+    subject: 'chemistry',
+    constants: 'R = 0.08206 L atm mol^-1 K^-1',
+    status: 'ready',
+    settings: { explanation: 'quick' },
+    questions: [origQuestion],
+    lessons: {
+      'q01-quick': { qid: 'q01', explanation: 'quick', status: 'done', progress: 100, seconds: 25, boards: 3, page: `/lesson/${legId}/q01-quick/` },
+    },
+  }));
+
+  // Seed a lesson cache entry and parameterized question template in app.sqlite + legacy learner mistakes
+  const seedDb = openAppDb(join(v2Data, 'app.sqlite'));
+  const journalMode = new DatabaseSync(join(v2Data, 'app.sqlite')).prepare('PRAGMA journal_mode').get().journal_mode;
+  assert.equal(journalMode.toLowerCase(), 'wal');
+  seedDb.putLessonCache({
+    key: 'cache-gas-q01-quick',
+    fp: questionFingerprint(origQuestion, 'R = 0.08206 L atm mol^-1 K^-1'),
+    style: 'quick',
+    cacheVersion: CACHE_VERSION,
+    sourceJob: legId,
+    sourcePart: 'q01-quick',
+    planPath: join(legOut, 'ai', 'plan.json'),
+  });
+  const tpl = {
+    text_tpl: 'A {n} mol sample of ideal gas at {T} K occupies 2.00 L. Find P.',
+    explain_tpl: 'Use PV=nRT with n={n} mol and T={T} K.',
+    sample_options: ['12.31 atm', '24.62 atm', '6.15 atm', '1.00 atm'],
+    unit: 'atm',
+    kind: 'mc',
+    params: { n: { choices: [1.0, 2.0, 3.0, 4.0] }, T: { min: 250, max: 350, decimals: 0 } },
+    python: [
+      'n = fact("n", P["n"], "mol", "moles")',
+      'T = fact("T", P["T"], "K", "temperature")',
+      'ans = fact("pressure", n * 0.08206 * T / 2.0, "atm", "pressure")',
+      'mistake("forgot_V", n * 0.08206 * T, "forgot to divide by 2.00 L")',
+      'answer(ans, unit="atm")',
+    ].join('\n'),
+  };
+  seedDb.putQuestionTemplate({
+    id: 'tpl-gas-1',
+    sourceKey: `${legId}/q01-quick`,
+    concepts: ['ideal gas law', 'stoichiometry'],
+    level: 1,
+    kind: 'mc',
+    template: tpl,
+  });
+  seedDb.close();
+
+  const seedLearn = openLearner(join(v2Data, 'app.sqlite'));
+  seedLearn.record('owner', { kind: 'finished', job: legId, part: 'q01-quick', concepts: ['ideal gas law', 'stoichiometry'], ref: 'v2-fin' });
+  seedLearn.record('owner', { kind: 'quiz', job: legId, part: 'q01-quick', concepts: ['ideal gas law'], o: 0, ref: 'v2-q1', data: { mistake: 'Forgot to convert 25 °C to Kelvin' } });
+  seedLearn.record('owner', { kind: 'quiz', job: legId, part: 'q01-quick', concepts: ['stoichiometry'], o: 0, ref: 'v2-q2', data: { mistake: 'Forgot to convert C to Kelvin' } });
+  seedLearn.close();
+
+  let v2Proc, v2Base, v2Stop;
+  let v2Out = '';
+  const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
+  const startV2 = async () => {
+    v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
+      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_ALLOW_PLAN_SWITCH: '1', APP_TUTOR: `replay:${tplDir}`, PORT: '',
+        ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    v2Stop = once(v2Proc, 'exit');
+    v2Out = '';
+    v2Proc.stderr.on('data', (d) => { v2Out += d; });
+    const rl = createInterface({ input: v2Proc.stdout });
+    for await (const line of rl) {
+      const port = /Explainer Studio on port (\d+)/.exec(line)?.[1];
+      if (port) { v2Base = `http://127.0.0.1:${port}`; v2Proc.stdout.on('data', (d) => { v2Out += d; }).resume(); return; }
+    }
+    throw new Error(v2Out || 'v2 server exited before listening');
+  };
+  const stopV2 = async () => { if (v2Proc) { v2Proc.kill(); await v2Stop; v2Proc = null; } };
+
+  try {
+    await startV2();
+    const callAs = (ck, path, opts = {}) => fetch(v2Base + path, { ...opts, headers: { Cookie: ck, ...opts.headers }, redirect: 'manual' });
+
+    // Owner login sees migrated legacy job + readiness + mistakeRadar + cheatsheet + concept detail without any LLM call
+    const ownerLogin = await fetch(v2Base + '/login', { method: 'POST', body: new URLSearchParams({ password: 'v2-owner-pw' }), redirect: 'manual' });
+    const ownerCk = ownerLogin.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(ownerCk);
+    const ownerJobs = await (await callAs(ownerCk, '/api/jobs')).json();
+    assert.ok(ownerJobs.jobs.some((j) => j.id === legId));
+
+    const rev = await (await callAs(ownerCk, '/api/review?tz=0')).json();
+    assert.ok(rev.readiness && typeof rev.readiness.pct === 'number');
+    assert.ok(Array.isArray(rev.mistakeRadar) && rev.mistakeRadar.length >= 1);
+    assert.ok(rev.recommendedNext && rev.recommendedNext.title);
+
+    const conceptRes = await (await callAs(ownerCk, '/api/learning/concepts/' + encodeURIComponent('ideal gas law'))).json();
+    assert.equal(conceptRes.concept, 'ideal gas law');
+    assert.ok(conceptRes.mistakes.some((m) => /Kelvin/i.test(m.mistake || m)));
+
+    const cheatRes = await (await callAs(ownerCk, `/api/jobs/${legId}/cheatsheet`)).json();
+    assert.equal(cheatRes.jobId, legId);
+    assert.equal(cheatRes.questions.length, 1);
+    assert.match(cheatRes.questions[0].keySentence, /PV equals nRT/);
+    assert.match(cheatRes.questions[0].trap, /Kelvin/);
+
+    // Multi-user signup, plan switching, owner escalation block, and cross-user isolation
+    const regA = await fetch(v2Base + '/api/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@example.com', name: 'Alice', password: 'password123' }),
+    });
+    assert.equal(regA.status, 201);
+    const aliceCk = regA.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(aliceCk);
+
+    const regB = await fetch(v2Base + '/api/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bob@example.com', name: 'Bob', password: 'password123' }),
+    });
+    assert.equal(regB.status, 201);
+    const bobCk = regB.headers.get('set-cookie')?.split(';')[0];
+
+    const aliceAcc = await (await callAs(aliceCk, '/api/account')).json();
+    assert.equal(aliceAcc.plan.id, 'free');
+    const esc = await callAs(aliceCk, '/api/account/plan', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'owner' }),
+    });
+    assert.equal(esc.status, 403);
+    const upgraded = await callAs(aliceCk, '/api/account/plan', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'plus' }),
+    });
+    assert.equal(upgraded.status, 200);
+    assert.equal((await upgraded.json()).plan.id, 'plus');
+
+    // Bob cannot access Owner's legacy job, tutor, lesson, or cheatsheet
+    assert.equal((await callAs(bobCk, `/api/jobs/${legId}/cheatsheet`)).status, 404);
+    assert.equal((await callAs(bobCk, `/api/tutor/${legId}/q01-quick`)).status, 404);
+    assert.equal((await callAs(bobCk, `/lesson/${legId}/q01-quick/index.html`)).status, 404);
+    assert.equal((await callAs(bobCk, '/api/jobs')).json ? (await (await callAs(bobCk, '/api/jobs')).json()).jobs.length : -1, 0);
+
+    // Owner quiz instant instantiation from question_bank ($0.00, 0 LLM calls)
+    const bankQuiz = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh: true }),
+    });
+    assert.equal(bankQuiz.status, 200);
+    const qzData = await bankQuiz.json();
+    assert.equal(qzData.fromBank, true);
+    assert.ok(qzData.questions.length >= 1 && qzData.questions[0].text && Array.isArray(qzData.questions[0].options));
+    assert.ok(!existsSync(join(tplDir, 'quiz-1.txt')));
+
+    // Bob seeds a job with an OCR-typo variant of origQuestion ("dissoIved" instead of "dissolved") and starts a lesson -> hits Owner's fuzzy lesson cache!
+    const bobJobId = '222233334444';
+    const ocrQuestion = {
+      ...origQuestion,
+      text: 'A 2.00 mol sample of an ideal gas is dissoIved at 300 K in a 2.00 L rigid flask. Calculate the pressure.',
+    };
+    const bobJobDir = join(v2Data, 'jobs', bobJobId);
+    mkdirSync(bobJobDir, { recursive: true });
+    writeFileSync(join(bobJobDir, 'job.json'), JSON.stringify({
+      id: bobJobId, userId: (await (await callAs(bobCk, '/api/account')).json()).user.id,
+      created: Date.now(), name: 'OCR Copy', constants: 'R = 0.08206 L atm mol^-1 K^-1',
+      status: 'ready', settings: { explanation: 'quick' }, questions: [ocrQuestion], lessons: {},
+    }));
+    await stopV2();
+    // Restart so Bob's new job.json is loaded into memory cleanly, or wait: register Bob's job via SQLite migration!
+    // Remove bobJobId from disk migration? No, server migrates jobs/*/job.json on startup — wait: upsert sets owner for legacy disk jobs unless userId is already set! Let's check:
+    const fixDb = openAppDb(join(v2Data, 'app.sqlite'));
+    const bobUser = fixDb.getUserByEmail('bob@example.com');
+    fixDb.upsertJob(bobUser.id, JSON.parse(readFileSync(join(bobJobDir, 'job.json'), 'utf8')));
+    fixDb.close();
+    await startV2();
+
+    const bobLogin2 = await fetch(v2Base + '/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bob@example.com', password: 'password123' }),
+    });
+    const bobCk2 = bobLogin2.headers.get('set-cookie')?.split(';')[0];
+    const startCached = await callAs(bobCk2, `/api/jobs/${bobJobId}/lessons`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qid: 'q01', settings: { explanation: 'quick' } }),
+    });
+    assert.equal(startCached.status, 200);
+    const cachedBody = await startCached.json();
+    assert.equal(cachedBody.job.lessons['q01-quick'].status, 'done');
+    assert.equal(cachedBody.job.lessons['q01-quick'].fromCache, true);
+    const bobUsage = await (await callAs(bobCk2, '/api/account/usage')).json();
+    assert.ok(bobUsage.events.some((e) => e.from_cache === 1 && e.kind === 'lesson'));
+
+    // Also test instant $0.00 review round from question_bank for owner
+    const ownerLogin2 = await fetch(v2Base + '/login', { method: 'POST', body: new URLSearchParams({ password: 'v2-owner-pw' }), redirect: 'manual' });
+    const ownerCk2 = ownerLogin2.headers.get('set-cookie')?.split(';')[0];
+    const bankRev = await callAs(ownerCk2, '/api/review/round', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ practice: true, focus: ['ideal gas law'] }),
+    });
+    assert.equal(bankRev.status, 200);
+    const revData = await bankRev.json();
+    assert.equal(revData.fromBank, true);
+    assert.ok(revData.questions.length >= 1);
+
+    console.log('ok v2: SQLite WAL, multi-user auth/plans, isolation, fuzzy lesson cache, $0.00 question_bank, readiness/radar/cheatsheet');
+
+    // Audit security, data lifecycle, and performance regressions
+    // H1: CSP header present on responses
+    const cspRes = await callAs(ownerCk2, '/api/settings');
+    assert.ok(cspRes.headers.get('content-security-policy')?.includes("default-src 'self'"));
+    const settingsPayload = await cspRes.json();
+    assert.ok(settingsPayload.steps && settingsPayload.expectedBoards);
+
+    // M8: invalid upload extension returns 400 without consuming upload quota or creating job dir
+    const jobsDirBefore = readdirSync(join(v2Data, 'jobs')).length;
+    const badForm = new FormData();
+    badForm.append('file', new Blob(['hello'], { type: 'application/octet-stream' }), 'evil.exe');
+    const badUpload = await callAs(bobCk2, '/api/jobs', { method: 'POST', body: badForm });
+    assert.equal(badUpload.status, 400);
+    assert.equal(readdirSync(join(v2Data, 'jobs')).length, jobsDirBefore);
+
+    // P7: resume writes directly to lesson_resume table
+    const resPost = await callAs(bobCk2, `/api/jobs/${bobJobId}/lessons/q01-quick/resume`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: 12.4, done: false }),
+    });
+    assert.equal(resPost.status, 200);
+    const dbCheck = openAppDb(join(v2Data, 'app.sqlite'));
+    assert.equal(dbCheck.getAllResumes().get(bobJobId)?.['q01-quick']?.t, 12.4);
+
+    // C4: question_bank deduplicates identical templates deterministically
+    const tpl1 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/1', concepts: ['enthalpy'], level: 1, kind: 'mc', template: { text_tpl: 'Find {x}', python: 'answer(1)' } });
+    const tpl2 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/2', concepts: ['enthalpy'], level: 1, kind: 'mc', template: { text_tpl: 'Find {x}', python: 'answer(1)' } });
+    assert.equal(tpl1, tpl2);
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 1 }).length, 1);
+
+    // M3: lesson_cache stores audio_sig and prefers matching voice/speed signatures
+    const m3Fp = { exact: 'ex-m3', loose: 'lo-m3', words: ['ideal', 'gas'] };
+    dbCheck.putLessonCache({ key: 'm3:nina', fp: m3Fp, style: 'quick', cacheVersion: 1, sourceJob: 'j1', sourcePart: 'q01-quick', planPath: '/tmp/p.json', audioSig: 'sig-nina' });
+    dbCheck.putLessonCache({ key: 'm3:omar', fp: m3Fp, style: 'quick', cacheVersion: 1, sourceJob: 'j2', sourcePart: 'q01-quick', planPath: '/tmp/p.json', audioSig: 'sig-omar' });
+    assert.equal(dbCheck.findLessonCache({ fp: m3Fp, style: 'quick', cacheVersion: 1, audioSig: 'sig-nina' })?.audio_sig, 'sig-nina');
+    assert.equal(dbCheck.findLessonCache({ fp: m3Fp, style: 'quick', cacheVersion: 1, audioSig: 'sig-omar' })?.audio_sig, 'sig-omar');
+    assert.notEqual(dbCheck.findLessonCache({ fp: m3Fp, style: 'quick', cacheVersion: 1, audioSig: 'sig-other' })?.audio_sig, 'sig-other');
+    dbCheck.close();
+
+    // H2 + single unified DB: deleting a job purges jobs, lesson_resume, lesson_cache, question_bank, learner tables, and anonymizes usage_events
+    assert.equal(existsSync(join(v2Data, 'ledger.sqlite')), false);
+    assert.equal(existsSync(join(v2Data, 'learner.sqlite')), false);
+    const delOwnerJob = await callAs(ownerCk2, `/api/jobs/${legId}`, { method: 'DELETE' });
+    assert.equal(delOwnerJob.status, 200);
+    const dbAfter = openAppDb(join(v2Data, 'app.sqlite'));
+    assert.equal(dbAfter.getJob(legId), null);
+    assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM lesson_cache WHERE source_job = ?').get(legId).n, 0);
+    assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM usage_events WHERE job_id = ?').get(legId).n, 0);
+    const learnerAfter = openLearner(dbAfter.db);
+    assert.equal(learnerAfter.sources('owner', 'ideal gas law').length, 0);
+    dbAfter.close();
+
+    // M2 + M7: default config disables plan switching (403) and ignores spoofed X-Forwarded-For without TRUST_PROXY=1
+    const { loadConfig } = await import('./config.mjs');
+    const { createAuth } = await import('./auth.mjs');
+    const defCfg = loadConfig({});
+    assert.equal(defCfg.ALLOW_PLAN_SWITCH, false);
+    assert.equal(defCfg.TRUST_PROXY, false);
+    assert.equal(defCfg.WATCHDOG_MS, 10 * 60e3);
+
+    const authDb = openAppDb(join(v2Data, 'auth-test.sqlite'));
+    const strictAuth = createAuth({ db: authDb, password: 'secret-password', trustProxy: false });
+    const fakeReq = (fwd) => ({ headers: { 'x-forwarded-for': fwd }, socket: { remoteAddress: '127.0.0.1' } });
+    for (let i = 0; i < 25; i++) assert.equal(strictAuth.checkRateLimit(fakeReq(`10.0.0.${i}`)).ok, true);
+    assert.equal(strictAuth.checkRateLimit(fakeReq('10.0.0.99')).ok, false); // spoofed header didn't bypass limit!
+    authDb.close();
+
+    // M4 + M10 + C5: server-wide dailyCap enforced for non-owners across lesson, narrate, and video
+    const { openLedger } = await import('./ledger.mjs');
+    const { quotaCheck } = await import('./plans.mjs');
+    const capDb = openAppDb(join(v2Data, 'cap-test.sqlite'));
+    const capLedger = openLedger(':memory:', { startCredits: 100, dailyCap: 2, enforce: true });
+    capLedger.spend('prior', 2);
+    const student = { id: 'u1', role: 'student', plan: 'pro' };
+    assert.equal(quotaCheck(capDb, capLedger, student, 'lesson', 1).status, 503);
+    assert.equal(quotaCheck(capDb, capLedger, student, 'narrate', 1).status, 503);
+    assert.equal(quotaCheck(capDb, capLedger, student, 'video', 2).status, 503);
+    capLedger.close();
+    capDb.close();
+
+    // M1: corrupt tutor session JSON releases tutorBusy instead of wedging in 409
+    const bobTutorDir = join(v2Data, 'jobs', bobJobId, 'tutor');
+    mkdirSync(bobTutorDir, { recursive: true });
+    writeFileSync(join(bobTutorDir, 'q01.json'), '{corrupt json');
+    const badTutor1 = await callAs(bobCk2, `/api/tutor/${bobJobId}/q01-quick`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'hi', screen: 'B1' }),
+    });
+    assert.equal(badTutor1.status, 500);
+    const badTutor2 = await callAs(bobCk2, `/api/tutor/${bobJobId}/q01-quick`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'hi again', screen: 'B1' }),
+    });
+    assert.equal(badTutor2.status, 500); // NOT 409: tutorBusy was cleanly released!
+
+    console.log('ok audit: CSP, M1 tutorBusy, M2 plan switch default off, M4/M10/C5 dailyCap, M7 trustProxy, M8 ext validation, H2 full deletion, C4 bank dedup, P7 resume table');
+  } catch (e) {
+    console.error(v2Out);
+    throw e;
+  } finally {
+    await stopV2();
+    for (const d of readdirSync(fileURLToPath(new URL('../out', import.meta.url)))) {
+      if (d.startsWith(outPrefix)) rmSync(fileURLToPath(new URL(`../out/${d}`, import.meta.url)), { recursive: true, force: true });
+    }
+    rmSync(v2Data, { recursive: true, force: true });
+  }
 }

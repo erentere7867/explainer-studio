@@ -12,20 +12,24 @@
 // that the app draws on the board as the words arrive. Numbers keep the lessons' guarantee: a number in the reply
 // must be a computed fact, a number from the question or on the screen, or a <calc expr="..."/> the server computes
 // from the facts; any other number is marked as not verified, and a note with one is not drawn.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evalExpr, exprNames } from '../plan/components.mjs';
 import { derivedEntries, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
+import { createLruCache, writeAtomic } from '../shared/fs.mjs';
 
 /** The tags a reply may contain, with the attributes each needs. */
 const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
   tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'],
+  seek: ['board'], verdict: ['status'],
 };
 /** What an offer can lead to: new boards after this one, this board more slowly, or practice questions. */
 const OFFERS = ['detour', 'slower', 'quiz'];
+const VERDICTS = ['right', 'partial', 'wrong'];
 const WITH_BODY = new Set(['note', 'offer']);
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated lesson that builds itself on a board (1920×1080). The student is
@@ -47,14 +51,16 @@ How to answer
     <note at="id or x,y">ΔV = 0.0197 m³</note>   (a short label written on the board: at most 5 words or one short
       equation, plain text with ² ³ ⁻ Δ, no $)
     <clear/>   (removes your earlier marks)
+    <seek board="N"/>   (button jumping straight to board N in THE LESSON board index, e.g. where a step is explained)
   Write notes on empty parts of the board (SCREEN lists where things are), never over the student's ink.
 - NUMBERS: every number you write (in words or in a note) must be a FACT, a number from the question, or a number on
   the board. For anything else write <calc expr="..." unit="..."/> with an expression over fact names
   (+ - * / ^ ( ), numbers allowed), e.g. <calc expr="q_bomb - q_cyl" unit="kJ"/>; the app computes and shows the
   value. Never work a number out in your head.
-- CHECK MY WORK: read the student's ink in the picture; mark each line or step with <tick at="ink:N"/> or
-  <cross at="ink:N"/>; for each mistake say in one sentence what is wrong and give a hint, not the full solution,
-  unless the student asks for it. If you cannot read something, say so.
+  For "what if" questions with changed values, add vars="name=value; ...": <calc expr="n*R*T/V" vars="T=300; V=2.5" unit="atm"/>.
+- CHECK MY WORK:
+  - On board ink: mark steps with <tick at="ink:N"/> or <cross at="ink:N"/>; give one sentence per error plus a hint, not the full solution unless asked.
+  - On an uploaded photo of handwritten paper work: check every line step by step against the verified solution and FACTS; mark steps in text with ✓ / ✗; pinpoint the first line where anything goes wrong with one clear sentence and a hint; include <seek board="N"/> for the matching lesson board; and end with <verdict status="right|partial|wrong" mistake="3–8 word slip"/> (omit mistake when status="right"). If handwriting is unreadable, say so.
 - When something bigger would help, offer it at the end, once: a board that shows this another way, this board
   again more slowly, or practice questions:
     <offer kind="detour">Want me to add a board that shows this with a picture?</offer>   (kind: detour, slower or quiz)
@@ -64,6 +70,34 @@ How to answer
 - Format: plain text with **bold** and short lists; maths in $...$ (TeX). No HTML, no headings, no code blocks.`;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
+const plainText = (s) => String(s || '').replace(/\{[a-z]*#?[\w-]*\|([^}]*)\}/g, '$1').replace(/\^\^|\*\*/g, '').replace(/\s+/g, ' ').trim();
+
+function summarizeBoard(b) {
+  const boxes = [], rest = [];
+  for (const beat of b.beats || []) {
+    for (const blk of beat.show || []) {
+      if (blk.type === 'box') {
+        const msg = [blk.title ? `${plainText(blk.title)}:` : '', plainText(blk.text)].filter(Boolean).join(' ');
+        if (msg) boxes.push(msg);
+      } else if (blk.type === 'text' && blk.text) {
+        rest.push(plainText(blk.text));
+      } else if (blk.type === 'math' && blk.tex) {
+        rest.push(plainText(blk.tex));
+      } else if (blk.type === 'list' && blk.items?.length) {
+        rest.push(blk.items.slice(0, 3).map(plainText).join('; '));
+      } else if (blk.type === 'figure' && blk.items?.length) {
+        const fig = blk.items.map((it) => plainText(it.title || it.caption || it.type)).filter(Boolean).join(', ');
+        if (fig) rest.push(fig);
+      } else if (blk.title || blk.caption) {
+        rest.push(plainText(blk.title || blk.caption));
+      }
+    }
+  }
+  const parts = boxes.length ? boxes : rest;
+  let line = parts.join(' | ');
+  if (!line && b.beats?.length) line = plainText(spokenText(b.beats[0].say || ''));
+  return line.length > 160 ? `${line.slice(0, 157)}...` : line;
+}
 
 /**
  * The question record: everything about this question and lesson that stays the same across turns, so it is sent
@@ -77,7 +111,10 @@ export function questionRecord({ plan, solved, verified }) {
     const v = values.find((x) => x.name === d.name);
     return `  ${d.name} = ${d.expr}${v ? ` = ${fmtNum(v.value)}` : ''}${d.unit ? ` ${d.unit}` : ''}`;
   });
-  const boards = plan.boards.map((b, i) => `Board ${i + 1} · ${b.role} · "${b.title}"\n  ${b.beats.map((k) => spokenText(k.say)).join(' ')}`);
+  const boards = plan.boards.map((b, i) => {
+    const summary = summarizeBoard(b);
+    return `Board ${i + 1} · ${b.role} · "${b.title}"${summary ? ` — ${summary}` : ''}`;
+  });
   return [
     `QUESTION ${plan.label || ''}`.trim(), q.text || '',
     q.options?.length ? `Options: ${q.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : '(open question)',
@@ -87,7 +124,7 @@ export function questionRecord({ plan, solved, verified }) {
     `FACTS (computed by code; the numbers you may use)\n${facts.join('\n')}`,
     derived.length ? `DERIVED (computed from the facts)\n${derived.join('\n')}` : '',
     `KEY SENTENCE: ${plan.key_sentence || ''}`,
-    `THE LESSON (${STYLES[plan.style]?.name || plan.style}, ${plan.boards.length} boards; what the voice says on each)\n${boards.join('\n')}`,
+    `THE LESSON (${STYLES[plan.style]?.name || plan.style}, ${plan.boards.length} boards — board index)\n${boards.join('\n')}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -166,12 +203,33 @@ export function tagStream() {
   return { push(d) { buf += d; return take(false); }, end() { return take(true); } };
 }
 
+function parseCalcVars(raw) {
+  const s = String(raw).trim();
+  if (!s) throw new Error('empty vars');
+  const parts = s.split(/[;,]/).map((p) => p.trim());
+  if (parts.length > 1 && parts[parts.length - 1] === '') parts.pop();
+  if (!parts.length || parts.some((p) => !p)) throw new Error('invalid vars');
+  const overrides = {};
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq < 1 || part.indexOf('=', eq + 1) >= 0) throw new Error(`invalid var "${part}"`);
+    const name = part.slice(0, eq).trim();
+    const valStr = part.slice(eq + 1).trim();
+    if (!/^[A-Za-z_]\w*$/.test(name)) throw new Error(`invalid var name "${name}"`);
+    if (!valStr) throw new Error(`missing value for "${name}"`);
+    const num = Number(valStr);
+    if (!Number.isFinite(num)) throw new Error(`non-finite value for "${name}"`);
+    overrides[name] = num;
+  }
+  return overrides;
+}
+
 /**
  * Checks and completes the events of a reply: computes <calc>, checks every number in the text and in notes against
  * the values the turn allows (facts, derived, the question, the screen, the student's own message), and validates
  * tag attributes. Returns the events to send to the app.
  */
-export function vetEvents(events, { scope, values }) {
+export function vetEvents(events, { scope, values, boardCount = 0 }) {
   const out = [];
   for (const e of events) {
     if (e.type === 'text') {
@@ -193,9 +251,11 @@ export function vetEvents(events, { scope, values }) {
       const expr = attrs.expr || '';
       let text, flag = 'computed';
       try {
-        const unknown = exprNames(expr).filter((n) => !(n in scope));
+        const localScope = attrs.vars !== undefined ? { ...scope, ...parseCalcVars(attrs.vars) } : scope;
+        const unknown = exprNames(expr).filter((n) => !(n in localScope));
         if (unknown.length) throw new Error(`unknown ${unknown.join(', ')}`);
-        const v = evalExpr(expr, scope);
+        const v = evalExpr(expr, localScope);
+        if (!Number.isFinite(v)) throw new Error('non-finite result');
         text = formatValue(v, Number(attrs.digits) || 4) + (attrs.unit ? ` ${attrs.unit}` : '');
         values.push({ name: 'calc', value: v }); // a later note may show it
       } catch (err) { text = '?'; flag = 'unverified'; }
@@ -205,6 +265,17 @@ export function vetEvents(events, { scope, values }) {
     const need = TAGS[name];
     if (!need || need.some((k) => !attrs[k])) continue; // an unknown tag, or a mark without its target, is dropped
     if (name === 'offer' && !OFFERS.includes(attrs.kind)) continue;
+    if (name === 'seek') {
+      const n = Number(attrs.board);
+      if (!Number.isInteger(n) || n < 1 || (boardCount && n > boardCount)) continue;
+      out.push({ type: 'tag', name, attrs: { board: String(n) }, body: '' });
+      continue;
+    }
+    if (name === 'verdict') {
+      if (!VERDICTS.includes(attrs.status)) continue;
+      out.push({ type: 'tag', name, attrs: { status: attrs.status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }) }, body: '' });
+      continue;
+    }
     if (name === 'note') {
       const nums = numbersIn(body);
       if (!body || body.length > 60 || nums.some((t) => !matchNumber(t, values).ok)) { out.push({ type: 'dropped', name, body, why: body.length > 60 ? 'too long' : 'a number that is not computed' }); continue; }
@@ -222,52 +293,79 @@ export function turnValues(plan, screen = '', message = '') {
 }
 
 // ── conversation storage: app-data/jobs/<id>/tutor/<qid>.json ─────────────────────────────────────────────────
-export function loadSession(dir, qid) {
+export async function loadSessionAsync(dir, qid) {
   const f = join(dir, 'tutor', `${qid}.json`);
-  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : { qid, turns: [] };
+  try {
+    return JSON.parse(await readFile(f, 'utf8'));
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { qid, turns: [] };
+    throw err;
+  }
 }
-export function saveSession(dir, session) {
-  mkdirSync(join(dir, 'tutor'), { recursive: true });
-  writeFileSync(join(dir, 'tutor', `${session.qid}.json`), JSON.stringify(session, null, 1));
+export async function saveSessionAsync(dir, session) {
+  const tutorDir = join(dir, 'tutor');
+  await mkdir(tutorDir, { recursive: true });
+  await writeAtomic(join(tutorDir, `${session.qid}.json`), JSON.stringify(session, null, 1));
 }
 
 /**
  * How much the tutor thinks on a turn. Reading handwriting and marking it step by step is where thinking pays (check
  * my work, or any other picture that is not a circled part of the lesson); every other turn answers from the screen
- * as text, which the model reads well without it. Thinking costs the wait, not only tokens: on DeepSeek a turn's first
- * text came after 0.7–1 s with a few dozen thinking tokens and after 4.5 s with 624 (docs/upgrade/reports/ws4-learning.md).
+ * as text, which the model reads well without it.
  */
 export const tutorEffort = ({ intent, image }) => (intent === 'check' || (image && intent !== 'circle') ? 'low' : 'none');
 
-/** The messages of one turn, static parts first (see the top of this file); `learner` is the student's profile. */
-export function tutorMessages({ record, turns, screen, message, intent, image, learner = '', keep = 12 }) {
-  // An earlier student turn keeps one line about where they were and what they circled, not the whole screen.
+function compressAssistantTurn(text) {
+  const plain = String(text || '')
+    .replace(/<(?:circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict|calc)[^>]*\/>/g, '')
+    .replace(/<(?:note|offer)[^>]*>[\s\S]*?<\/(?:note|offer)>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (plain.length <= 160) return plain;
+  const first = /^[^.!?]+[.!?]/.exec(plain)?.[0];
+  if (first && first.length <= 160) return first;
+  return `${plain.slice(0, 157)}...`;
+}
+
+/** The messages of one turn, static parts first; older assistant turns are compressed to save uncached history tokens. */
+export function tutorMessages({ record, turns, screen, message, intent, image, imageMime = 'image/jpeg', source = null, learner = '', keep = 12, recentFull = 4, mode = 'direct' }) {
   const context = (t) => [t.where, t.about].filter(Boolean).join(' · ');
-  const history = turns.slice(-keep).map((t) => (t.role === 'user'
+  const slice = turns.slice(-keep);
+  const recentCutoff = Math.max(0, slice.length - recentFull);
+  const history = slice.map((t, idx) => (t.role === 'user'
     ? { role: 'user', content: context(t) ? `[${context(t)}] ${t.text}` : t.text }
-    : { role: 'assistant', content: t.text }));
-  // A conversation that was cut keeps its first message a user one.
+    : { role: 'assistant', content: idx < recentCutoff ? compressAssistantTurn(t.text) : t.text }));
   while (history.length && history[0].role !== 'user') history.shift();
   const ask = { lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',
-    check: 'Check my work: look at what I wrote on the board and mark it.' }[intent];
-  const content = `${learner ? `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
+    check: source === 'photo'
+      ? 'Check my handwritten work in the attached photo line by line against the verified solution and facts. Confirm correct steps, pinpoint the first mistake with a concise hint, include <seek board="N"/> for the matching lesson board, and end with <verdict status="right|partial|wrong" mistake="..."/>.'
+      : 'Check my work: look at what I wrote on the board and mark it.' }[intent];
+  const guided = mode === 'guided' ? 'MODE: GUIDED — do not give the final answer away; give one concrete hint or ask one bite-sized next-step question.\n\n' : '';
+  const content = `${guided}${learner ? `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
     { role: 'user', content: record },
     { role: 'assistant', content: 'Ready.' },
     ...history,
-    { role: 'user', content, ...(image && { files: [{ mimeType: 'image/jpeg', data: image, path: 'board.jpg' }] }) },
+    { role: 'user', content, ...(image && { files: [{ mimeType: imageMime, data: image, path: source === 'photo' ? 'student-work.jpg' : 'board.jpg' }] }) },
   ];
 }
 
-/** Finds a lesson's plan, the solver's analysis and the verified answer on disk. */
+const jsonFileCache = createLruCache(128);
+function readJsonCached(file) {
+  const st = statSync(file);
+  const key = `${file}:${st.mtimeMs}:${st.size}`;
+  return jsonFileCache.getOrSet(key, () => JSON.parse(readFileSync(file, 'utf8')));
+}
+
+/** Finds a lesson's plan, the solver's analysis and the verified answer on disk (cached by path + mtime). */
 export function lessonContextFiles({ planFiles, solvedDir, qid }) {
   const planFile = planFiles.find((f) => existsSync(f));
   if (!planFile) return null;
-  const plan = JSON.parse(readFileSync(planFile, 'utf8'));
+  const plan = readJsonCached(planFile);
   let solved = null, verified = null;
   if (solvedDir && existsSync(solvedDir)) {
     const f = readdirSync(solvedDir).find((n) => n.startsWith(`${qid}-`) && n.endsWith('.json'));
-    if (f) ({ solved, verified } = JSON.parse(readFileSync(join(solvedDir, f), 'utf8')));
+    if (f) ({ solved, verified } = readJsonCached(join(solvedDir, f)));
   }
   return { plan, solved, verified: verified || (plan.answer?.option ? { option: plan.answer.option } : null) };
 }

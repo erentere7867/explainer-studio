@@ -39,13 +39,10 @@ echo "== node packages and the browser that draws the boards"
 npm install --no-audit --no-fund --loglevel=error
 npx playwright install --with-deps chromium >/dev/null
 
-echo "== python packages (MMS forced alignment for timing, SymPy for the solver), in .venv"
+echo "== python packages (SymPy + NumPy for the solver), in .venv"
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/pip install -q --upgrade pip
-.venv/bin/pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchaudio==2.8.0 \
-  num2words==0.5.14 sympy==1.13.3 numpy
-echo "== the narration timing model (MMS_FA, about 1.2 GB, downloaded once so the first lesson does not wait for it)"
-.venv/bin/python -I -c "import sys; sys.path.insert(0, 'engine'); import align; align.load()" 2>&1 | tail -1
+.venv/bin/pip install -q sympy==1.13.3 numpy
 
 if [ "${EXPLAINER_PYTHON_SANDBOX:-}" = "docker" ] || { need docker && docker info >/dev/null 2>&1; }; then
   echo "== the solver's Python sandbox image (EXPLAINER_PYTHON_SANDBOX=docker)"
@@ -54,7 +51,7 @@ fi
 
 echo "== self-test"
 npm test --silent | tail -2
-EXPLAINER_PYTHON_SANDBOX="${EXPLAINER_PYTHON_SANDBOX:-1}" node --input-type=module -e "import { runPython } from './engine/ai/python.mjs'; const r = runPython('import sympy; print(sympy.sqrt(9))'); if (!r.ok || r.stdout.trim() !== '3') { console.error('Python sandbox failed:', r.error); process.exit(1); }"
+EXPLAINER_PYTHON_SANDBOX="${EXPLAINER_PYTHON_SANDBOX:-1}" node --input-type=module -e "import { runPythonAsync } from './engine/ai/python.mjs'; const r = await runPythonAsync('import sympy; print(sympy.sqrt(9))'); if (!r.ok || r.stdout.trim() !== '3') { console.error('Python sandbox failed:', r.error); process.exit(1); }"
 
 echo "== starting the app"
 mkdir -p app-data

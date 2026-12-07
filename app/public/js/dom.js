@@ -1,4 +1,6 @@
 // Tiny DOM helpers: h() builds elements (text is always text, never HTML), icon() draws one of our own fixed SVGs.
+import katex from '/node_modules/katex/dist/katex.mjs';
+import '/node_modules/katex/dist/contrib/mhchem.mjs';
 
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -203,24 +205,50 @@ export function edgeFade(el) {
 // subscripts: built as elements, never parsed as HTML.
 const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr ' +
   'Rb Sr Y Zr Ag Cd Sn Sb Te I Xe Cs Ba Pt Au Hg Pb Bi U').split(' '));
-export function rich(text) {
+const LEADING_Q_NUM_RE = /^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.):]\s+([\s\S]+)$/i;
+export function cleanQText(raw = '') {
+  const s = String(raw ?? '').trim();
+  const m = LEADING_Q_NUM_RE.exec(s);
+  return m && m[2].trim() ? m[2].trim() : s;
+}
+export function cleanOptText(raw = '') {
+  const s = String(raw ?? '').trim();
+  const stripped = s.replace(/^\s*\(?[A-Ha-h]\s*[.)]\s+(?=\S)/, '').trim();
+  return stripped || s;
+}
+
+export function rich(raw = '') {
+  const full = String(raw ?? '');
   const out = [];
-  const re = /\^\{?([-+−]?[\w.]*[+−-]?)\}?|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
-  let at = 0;
-  for (const m of String(text).matchAll(re)) {
-    if (m[1] !== undefined) {
-      if (!m[1]) continue;
-      out.push(text.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
-      at = m.index + m[0].length;
+  for (const part of full.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/)) {
+    if (!part) continue;
+    if ((part.startsWith('$$') && part.endsWith('$$') && part.length > 4)
+      || (part.startsWith('$') && part.endsWith('$') && part.length > 2)) {
+      const display = part.startsWith('$$');
+      const src = part.slice(display ? 2 : 1, display ? -2 : -1);
+      const span = h('span', { class: 'tex' });
+      katex.render(src, span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
+      out.push(span);
       continue;
     }
-    const tok = m[0];
-    const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
-    if (!/\d/.test(tok) || parts.join('') !== tok || !parts.every((x) => /\d|[()]/.test(x) || ELEMENTS.has(x))) continue;
-    out.push(text.slice(at, m.index));
-    for (const x of tok.split(/(\d+)/)) if (x) out.push(/^\d+$/.test(x) ? h('sub', {}, x) : x);
-    at = m.index + tok.length;
+    const text = part;
+    const re = /\^\{?([-+−]?[\w.]*[+−-]?)\}?|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
+    let at = 0;
+    for (const m of text.matchAll(re)) {
+      if (m[1] !== undefined) {
+        if (!m[1]) continue;
+        out.push(text.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
+        at = m.index + m[0].length;
+        continue;
+      }
+      const tok = m[0];
+      const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
+      if (!/\d/.test(tok) || parts.join('') !== tok || !parts.every((x) => /\d|[()]/.test(x) || ELEMENTS.has(x))) continue;
+      out.push(text.slice(at, m.index));
+      for (const x of tok.split(/(\d+)/)) if (x) out.push(/^\d+$/.test(x) ? h('sub', {}, x) : x);
+      at = m.index + tok.length;
+    }
+    out.push(text.slice(at));
   }
-  out.push(text.slice(at));
   return out.filter((x) => x !== '');
 }

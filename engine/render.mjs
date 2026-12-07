@@ -1,12 +1,16 @@
 // Built page -> MP4. Chromium seeks the page to each frame that differs from the one before and screenshots it;
 // ffmpeg holds each picture until the next and lays the narration under it.
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { extname, join, relative, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
-export const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const execFileAsync = promisify(execFile);
+
+export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FPS = 30;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
@@ -14,8 +18,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 /** Serves the project root (ES modules and fonts do not load from file://). */
 export function serve(port = 0) {
   const server = createServer((req, res) => {
-    const path = join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-    if (!path.startsWith(ROOT) || !existsSync(path) || statSync(path).isDirectory()) { res.writeHead(404).end(); return; }
+    let pathname;
+    try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
+    const path = resolve(ROOT, pathname.replace(/^\/+/, ''));
+    const rel = relative(ROOT, path);
+    if (rel.startsWith('..') || isAbsolute(rel) || !existsSync(path) || statSync(path).isDirectory()) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream' });
     createReadStream(path).pipe(res);
   });
@@ -68,7 +75,7 @@ export async function renderPart(b, server, dir, { log = console.log, boards } =
   writeFileSync(join(dir, 'frames.txt'), list);
   await page.close();
   log(`${relative(ROOT, dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
+  await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
     '-ss', String(t0), '-i', join(dir, existsSync(join(dir, 'audio.wav')) ? 'audio.wav' : 'audio.m4a'), '-map', '0:v', '-map', '1:a', '-vf', `fps=${FPS},format=yuv420p`,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000',
     '-t', String(dur), '-movflags', '+faststart', join(dir, out)]);
@@ -77,7 +84,7 @@ export async function renderPart(b, server, dir, { log = console.log, boards } =
 }
 
 /** Screenshot of every scene's finished board, for checking layout without rendering the video. */
-export async function snapshotPart(b, server, dir) {
+export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
   const page = await openPart(b, server, dir);
   const scenes = await page.evaluate(() => window.TL.scenes);
   const problems = [];
@@ -111,11 +118,88 @@ export async function snapshotPart(b, server, dir) {
     await page.screenshot({ path: join(dir, 'check', `${s.id}.jpg`), type: 'jpeg', quality: 80 });
   }
   await page.close();
+  if (!sheet) return problems;
   // One picture of every board (3 per row) so a whole part can be reviewed at a glance: out/.../check/sheet.jpg.
   const inputs = scenes.flatMap((s) => ['-i', join(dir, 'check', `${s.id}.jpg`)]);
   const layout = scenes.map((_, i) => `${(i % 3) * 1920}_${Math.floor(i / 3) * 1080}`).join('|');
-  execFileSync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex',
+  await execFileAsync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex',
     scenes.length > 1 ? `xstack=inputs=${scenes.length}:layout=${layout}:fill=black,scale=2400:-1` : 'scale=2400:-1',
     join(dir, 'check', 'sheet.jpg')]);
   return problems;
+}
+
+/**
+ * Lazily maintains a single warm Chromium + local static server for fast sequential
+ * background board snapshots, closing both after `idleMs` of inactivity so idle RAM drops to 0.
+ */
+export function createSnapshotPool({ idleMs = 45000 } = {}) {
+  let srv = null;
+  let br = null;
+  let launching = null;
+  let idleTimer = null;
+  let closing = false;
+  let chain = Promise.resolve();
+
+  const clearIdle = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  async function release() {
+    clearIdle();
+    const curBr = br;
+    const curSrv = srv;
+    br = null;
+    srv = null;
+    if (curBr) await curBr.close().catch(() => {});
+    if (curSrv) curSrv.close();
+  }
+
+  function scheduleIdle() {
+    clearIdle();
+    if (closing || idleMs <= 0) return;
+    idleTimer = setTimeout(() => {
+      chain = chain.then(() => release()).catch(() => {});
+    }, idleMs);
+    idleTimer.unref?.();
+  }
+
+  async function ensure() {
+    if (br && br.isConnected() && srv?.listening) return { b: br, server: srv };
+    if (launching) return launching;
+    launching = (async () => {
+      await release();
+      const [nextSrv, nextBr] = await Promise.all([serve(), browser()]);
+      srv = nextSrv;
+      br = nextBr;
+      br.once('disconnected', () => { if (br === nextBr) br = null; });
+      return { b: br, server: srv };
+    })().finally(() => { launching = null; });
+    return launching;
+  }
+
+  return {
+    snapshot(dir, opts = {}) {
+      const task = chain.then(async () => {
+        if (closing) return [];
+        clearIdle();
+        const { b, server } = await ensure();
+        try {
+          return await snapshotPart(b, server, dir, opts);
+        } finally {
+          scheduleIdle();
+        }
+      });
+      chain = task.catch(() => {});
+      return task;
+    },
+    async close() {
+      closing = true;
+      clearIdle();
+      await chain.catch(() => {});
+      await release();
+    },
+  };
 }

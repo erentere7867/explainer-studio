@@ -25,11 +25,14 @@ export function numbersIn(text, { spoken = false } = {}) {
     s = s.replace(/(\d+(?:\.\d+)?)\s+times\s+(?:10|ten)\s+to\s+the\s+(?:power\s+of\s+)?(?:(minus|negative|plus)\s+)?(\d+)(?:st|nd|rd|th)?(?:\s+power)?/gi,
       (_, m, sign, e) => `${m}e${!sign || sign === 'plus' ? '' : '-'}${e}`);
     s = s.replace(/\b(?:10|ten) to the (?:power of )?(?:(?:minus|negative|plus) )?\d+(?:st|nd|rd|th)?(?: power)?/gi, ' ');
-    // "negative x" is unary; "minus x" is unary unless it follows a number ("five minus two" is subtraction).
+    // "negative x" is unary; "minus x" is unary unless it follows a number/variable or precedes "over" ("five minus two", "minus 1 over 2x").
     s = s.replace(/negative\s+(\d)/gi, '-$1');
-    s = s.replace(/\bminus\s+(\d)/gi, (m, d, offset) => {
+    s = s.replace(/\bminus\s+(\d+(?:\.\d+)?)/gi, (m, num, offset) => {
       const before = s.slice(0, offset).trimEnd().toLowerCase();
-      return /(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/.test(before) ? m : `-${d}`;
+      const after = s.slice(offset + m.length).trimStart().toLowerCase();
+      if (/^over\b/.test(after)) return m;
+      if (/(?:\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|squared|cubed|prime|pi|x|y|z|t|u|v|n))$/.test(before)) return m;
+      return `-${num}`;
     });
     s = s.replace(/(\d+) (?:million) (\d+) thousand (\d+)/gi, (_, a, b, c) => String(a * 1e6 + b * 1e3 + +c));
     s = s.replace(/(\d+) thousand (\d+)/gi, (_, a, b) => String(a * 1000 + +b));
@@ -47,7 +50,7 @@ export function numbersIn(text, { spoken = false } = {}) {
     const t = m[0];
     if (!t.startsWith('-')) return t;
     const before = s.slice(0, m.index);
-    return before === '' || /\s$/.test(before) || /[=(:,;+\-×*/^[{]$/.test(before) ? t : t.slice(1);
+    return before === '' || /\s$/.test(before) || /[=(:,;+\-×*/^[{|]$/.test(before) ? t : t.slice(1);
   });
 }
 
@@ -73,9 +76,20 @@ export function addDerived(list, scope, values, at) {
 /** Every derived entry of a lesson: its own, then each board's, in board order (holes in a lesson being written skipped). */
 export const derivedEntries = (plan) => [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => b?.derived || [])];
 
+const UNIT_CONSTANTS = [
+  [/°\s*C|\bK\b|\b(?:celsius|kelvin)\b/i, [273.15, 273]],
+  [/\b(?:atm|mmHg|torr|kPa|Pa)\b/i, [760, 101.325, 101325]],
+  [/\b(?:min|minutes?|hours?|hrs?|seconds?)\b/i, [60, 3600, 24]],
+  [/°(?!\s*[CF]\b)|\b(?:deg|rad|triangle|circle)\b/i, [90, 180, 360]],
+  [/\bSTP\b|molar volume/i, [22.4, 22.414]],
+  [/%|\bpercent\b|\bppm\b|\bppb\b/i, [100, 1000, 1e6, 1e9]],
+];
+// Make \bK\b case-sensitive so lowercase "k" never triggers Kelvin constants.
+const KELVIN_RE = /°\s*C|\bK\b|\b[Cc]elsius\b|\b[Kk]elvin\b/;
+
 /**
- * Values the plan may show: facts, derived values (the lesson's and its boards'), and every number in the problems
- * the student is given: the question.
+ * Values the plan may show: facts, computed solver locals, derived values (the lesson's and its boards'), and every
+ * number in the problems the student is given: the question (plus unit-gated definitional conversion constants).
  * Errors are the lesson's own derived entries'; a board's are reported with that board (validateBoard), which may be
  * repaired on its own, so here a broken board entry is only left out.
  */
@@ -85,11 +99,22 @@ export function knownValues(plan) {
     if (typeof f.value !== 'number') continue; // a text result (a formula) has no number to trace
     scope[name] = f.value; values.push({ name, value: f.value, unit: f.unit });
   }
+  for (const [name, v] of Object.entries(plan.computed || {})) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    if (!(name in scope)) scope[name] = v;
+    values.push({ name, value: v, computed: true });
+  }
   const errors = addDerived(plan.derived, scope, values, (i, d) => `derived[${i}] (${d.name})`);
   for (const b of plan.boards || []) addDerived(b?.derived, scope, values, () => '');
   const src = plan.source || {};
   for (const t of numbersIn([src.text || '', src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
   for (const t of numbersIn((src.options || []).join(' '))) values.push({ name: 'question option', value: Number(t), source: true, option: true });
+  const unitText = [src.text || '', src.constants || '', ...Object.values(plan.facts || {}).map((f) => f?.unit || '')].join(' ');
+  for (const [idx, [re, nums]] of UNIT_CONSTANTS.entries()) {
+    if ((idx === 0 ? KELVIN_RE : re).test(unitText)) {
+      for (const c of nums) values.push({ name: 'conversion', value: c, source: true });
+    }
+  }
   return { values, errors, scope };
 }
 
@@ -188,7 +213,7 @@ export function checkBoardNumbers(board, bi, values) {
         checked++;
         const m = matchNumber(t, options ? values : traced);
         if (m.ok) continue;
-        errors.push({ path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m), number: t });
+        errors.push({ code: 'UNTRACED_NUMBER', path: `boards[${bi}].beats[${ki}] ${what}`, message: `${t} is not a computed value`, fix: untracedFix(m), number: t });
       }
     }
   });

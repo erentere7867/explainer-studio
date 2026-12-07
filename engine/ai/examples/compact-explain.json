@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "style": "explain",
+  "label": "Question 1",
+  "topic": "Heat, work, ΔU and ΔH",
+  "colors": { "blue": "total ΔU", "orange": "heat ΔH", "green": "work PΔV", "purple": "volume ΔV", "grey": "pressure" },
+  "key_sentence": "Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+  "answer": { "option": "E", "text": "ΔV = 19.74 L" },
+  "boards": [
+    {
+      "role": "question",
+      "title": "Question 1",
+      "beats": [
+        {
+          "say": "Question one. A reaction in a bomb calorimeter with heat capacity 4.12 kilojoules per kelvin warms it by 18 degrees Celsius. Under constant pressure of one atmosphere it releases 72.16 kilojoules of heat. Calculate the volume expansion.",
+          "show": [
+            { "type": "text", "text": "In a {blue#q1|**bomb**} ($C = 4.12$ kJ K$^{-1}$), $\\Delta T = 18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**volume expansion**}." },
+            { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "type": "box", "kind": "rule", "title": "In one line", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
+          ],
+          "cues": [
+            { "do": "highlight", "target": "q1", "at": "bomb" },
+            { "do": "highlight", "target": "q2", "at": "72.16" },
+            { "do": "highlight", "target": "q3", "at": "volume expansion" }
+          ]
+        }
+      ]
+    },
+    {
+      "role": "idea",
+      "title": "What is going on",
+      "layout": "split",
+      "beats": [
+        {
+          "say": "The bomb is rigid, so all energy leaves as heat. The cylinder pushes back the air, costing work, so less leaves as heat. Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+          "show": [
+            { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
+            { "type": "piston", "id": "cyl", "side": "right", "pressure": { "label": "1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "color": "orange" }, "expansion": { "label": "ΔV = ?", "color": "purple" } }
+          ],
+          "cues": [
+            { "do": "reveal", "target": "cyl.pressure", "at": "pushes back the air" },
+            { "do": "reveal", "target": "cyl.heat", "at": "less leaves as heat" }
+          ]
+        },
+        { "say": "Pause: will the cylinder release more or less heat?", "pause": 4 },
+        { "say": "Less, because pushing takes energy.", "show": [{ "type": "text", "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }] }
+      ]
+    },
+    {
+      "role": "step",
+      "title": "Step 1 of 1 · Energy, work and volume",
+      "beats": [
+        {
+          "say": "Heat capacity C is energy per kelvin: 4.12 times 18 kelvin gives 74.16 kilojoules out, so [[ΔU|delta U]] is minus 74.16 kilojoules. At constant pressure, [[ΔH|delta H]] is minus 72.16 kilojoules, so work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
+          "show": [
+            { "type": "math", "tex": "q = 4.12 \\times 18 = 74.16\\ \\text{kJ} \\Rightarrow \\blue{\\Delta U = -74.16\\ \\text{kJ}}" },
+            { "type": "math", "tex": "\\green{P\\Delta V} = \\orange{-72.16} - (\\blue{-74.16}) = \\green{+2.00\\ \\text{kJ}}" }
+          ]
+        },
+        {
+          "say": "Estimate: pushing one litre costs about 100 joules, so 2000 joules is about 20 litres. Exactly: 2000 divided by 101 thousand 325 pascals is 0.01974 cubic metres, or 19.74 litres.",
+          "show": [{ "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = \\frac{2000}{101\\,325} = 0.01974$ m³ $= 19.74$ L} ✓ ≈ 20 L" }]
+        }
+      ]
+    },
+    {
+      "role": "answer",
+      "title": "Answer and check",
+      "beats": [
+        {
+          "say": "19.74 litres: option E. Positive work matches expansion and 20 litres fits our estimate. Subtracting backwards gives minus 2.00 kilojoules, a contraction.",
+          "show": [
+            { "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "type": "box", "kind": "warn", "title": "Trap", "text": "$\\Delta U - \\Delta H = -2.00$ kJ ≠ expansion" }
+          ],
+          "cues": [{ "do": "answer", "target": "c.E", "at": "option E" }]
+        }
+      ],
+      "derived": [{ "name": "wrong_work", "expr": "dU - dH", "unit": "kJ" }]
+    },
+    {
+      "role": "spot",
+      "title": "Takeaway",
+      "beats": [
+        {
+          "say": "Spot it: rigid bomb plus constant pressure. Bomb heat is everything. Cylinder heat is everything minus the pushing.",
+          "show": [{ "type": "box", "kind": "rule", "title": "Spot it", "text": "① {blue|ΔU} ② {orange|ΔH} ③ {green|PΔV = ΔH−ΔU} ④ {purple|÷ Pa → L}" }]
+        }
+      ]
+    }
+  ]
+}

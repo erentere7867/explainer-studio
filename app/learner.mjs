@@ -1,5 +1,5 @@
 // The learner model: what one student can do with each idea, from what they did, so the tutor, the lesson writer and
-// the daily review can build on it. One SQLite file (node:sqlite, DATA/learner.sqlite), its schema made on open:
+// the daily review can build on it. Shares the unified SQLite DB (DATA/app.sqlite) in production, or opens its own file in tests:
 //   events    every signal as it happened (kind, time, lesson, concepts, details): the history behind the numbers. A
 //             signal that can arrive twice (a lesson finished, a question answered) carries a ref and counts once.
 //   concepts  per student and concept: the evidence, attempts, struggles, the last diagnosed mistake, the review gap
@@ -17,6 +17,7 @@
 // days), a wrong one cuts it to a quarter (at least a day), and a struggle in a lesson brings the idea back within a day.
 import { DatabaseSync } from 'node:sqlite';
 import { spokenText } from '../engine/plan/validate.mjs';
+import { safeJsonParse } from '../engine/shared/text.mjs';
 
 export const DAY = 86400e3;
 /** The cautious start: one imagined answer, half right. */
@@ -204,13 +205,58 @@ export function profileText(items, max = 120) {
   return render(list);
 }
 
+// ── mistake classification & learning intelligence ────────────────────────────────────────────────────────────
+// Specific error patterns ordered before broader unit-mention matching so e.g. a formula or
+// stoichiometry mistake that mentions a unit isn't misclassified as a unit-conversion slip.
+const MISTAKE_RULES = [
+  ['Sign / Direction', /\b(sign|negative|positive|direction|opposite|exothermic|endothermic|reversed?|flipped|minus|plus instead)\b/i],
+  ['Unit Conversion', /\b(unit\s*conver\w*|convert(?:ed|ing|sion)?\b|wrong\s*unit|not\s*converted|mL\s*(?:to|instead|not)\s*L|L\s*(?:to|instead|not)\s*mL|°C\s*(?:to|instead|not)\s*K|celsius\s*(?:to|instead|not)\s*kelvin|kelvin\s*(?:not|instead)|kJ\s*(?:to|instead|not)\s*J|J\s*(?:to|instead|not)\s*kJ)\b/i],
+  ['Stoichiometry / Mole Ratio', /\b(stoich\w*|mole\s*ratio|limiting|excess|coefficient|molar\s*mass|avogadro|1\s*:\s*\d+)\b/i],
+  ['Constants / Ideal Gas', /\b(ideal\s*gas|gas\s*constant|R\s*=|0\.082\d*|8\.314\d*|STP|PV\s*=\s*nRT|Faraday|Planck|Boltzmann)\b/i],
+  ['Power of 10 / Rounding', /\b(power\s*of\s*10|exponent|10\^|scientific|round(?:ed|ing)?|decimal|sig\s*fig|percent(?:age)?|factor\s*of\s*10|off\s*by\s*10)\b/i],
+  ['Algebra / Rearranging', /\b(algebra|rearrang\w*|invert(?:ed)?|reciprocal|divided?\s*instead|multipl(?:y|ied)\s*instead|solved?\s*for|quadratic|square\s*root)\b/i],
+  ['Formula / Substitution', /\b(formula|substitut\w*|equation|missing\s*term|forgot\s*(?:the\s*)?(?:factor|half|2|square)|left\s*out|wrong\s*formula)\b/i],
+  ['Concept / Definition', /\b(concept|defin\w*|oxid\w*|reduc\w*|acid|base|conjugate|equilibrium|entropy|enthalpy|gibbs|le\s*chatelier)\b/i],
+  ['Unit Conversion', /\b(unit|mL|dL|cm|mm|km|kg|mg|μg|kJ|atm|kPa|MPa|Pa|torr|mmHg|kelvin|celsius|°C|litres?|liters?)\b/i],
+];
+
+/** Classifies a diagnosed mistake string into an actionable radar category using deterministic rules. */
+export function classifyMistake(mistakeText) {
+  const s = String(mistakeText || '').trim();
+  if (!s) return 'Calculation Slip';
+  for (const [category, re] of MISTAKE_RULES) {
+    if (re.test(s)) return category;
+  }
+  return 'Calculation Slip';
+}
+
+const two = (x) => Math.round(x * 100) / 100;
+const jobEntries = (jobs) => {
+  if (!jobs) return [];
+  if (jobs instanceof Map) return [...jobs.values()];
+  if (Array.isArray(jobs)) return jobs;
+  if (typeof jobs[Symbol.iterator] === 'function') return [...jobs];
+  if (jobs.id) return [jobs];
+  return [];
+};
+const lookupJob = (jobs, id) => {
+  if (!jobs || !id) return null;
+  if (typeof jobs.get === 'function') return jobs.get(id) || null;
+  return jobEntries(jobs).find((j) => j?.id === id) || null;
+};
+
 // ── the store ─────────────────────────────────────────────────────────────────────────────────────────────────
 const FIELDS = ['s', 'w', 'at', 'met', 'seen', 'attempts', 'correct', 'lost', 'wrong', 'mistake', 'gap', 'sched', 'due', 'lapses'];
 const ZERO = { s: 0, w: 0, attempts: 0, correct: 0, lost: 0, wrong: 0, gap: 0, lapses: 0 };
 
-export function openLearner(file) {
-  const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode = WAL;
+export function openLearner(fileOrDb) {
+  const ownsDb = typeof fileOrDb === 'string';
+  const db = ownsDb ? new DatabaseSync(fileOrDb) : fileOrDb;
+  if (ownsDb) {
+    db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY; PRAGMA cache_size = -8000; PRAGMA mmap_size = 33554432;`);
+  }
+  db.exec(`
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, job TEXT,
       part TEXT, concepts TEXT NOT NULL, data TEXT, ref TEXT);
     CREATE INDEX IF NOT EXISTS events_user ON events (user, at);
@@ -219,6 +265,7 @@ export function openLearner(file) {
       at INTEGER, met INTEGER, seen INTEGER, attempts INTEGER NOT NULL DEFAULT 0, correct INTEGER NOT NULL DEFAULT 0,
       lost INTEGER NOT NULL DEFAULT 0, wrong INTEGER NOT NULL DEFAULT 0, mistake TEXT, gap REAL NOT NULL DEFAULT 0, sched INTEGER,
       due INTEGER, lapses INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, concept));
+    CREATE INDEX IF NOT EXISTS concepts_user_due ON concepts (user, due) WHERE due IS NOT NULL;
     CREATE TABLE IF NOT EXISTS sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL, part TEXT NOT NULL,
       at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
     CREATE TABLE IF NOT EXISTS rounds (id TEXT PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, lesson TEXT,
@@ -232,8 +279,18 @@ export function openLearner(file) {
     put: q(`INSERT OR REPLACE INTO concepts (user, concept, ${FIELDS.join(', ')}) VALUES (?, ?, ${FIELDS.map(() => '?').join(', ')})`),
     source: q('INSERT OR REPLACE INTO sources (user, concept, job, part, at) VALUES (?, ?, ?, ?, ?)'),
     sources: q('SELECT job, part, at FROM sources WHERE user = ? AND concept = ? ORDER BY at DESC'),
+    allSources: q('SELECT concept, job, part, at FROM sources WHERE user = ? ORDER BY at DESC'),
+    sourcesForJob: q('SELECT DISTINCT concept FROM sources WHERE user = ? AND job = ?'),
+    eventsForJob: q('SELECT concepts FROM events WHERE user = ? AND job = ?'),
+    deleteSourcesByJob: q('DELETE FROM sources WHERE user = ? AND job = ?'),
+    deleteEventsByJob: q('DELETE FROM events WHERE user = ? AND job = ?'),
+    deleteRoundsByJob: q('DELETE FROM rounds WHERE user = ? AND (lesson LIKE ? OR body LIKE ?)'),
+    remainingEvents: q('SELECT kind, at, concepts, data FROM events WHERE user = ? ORDER BY at ASC, id ASC'),
+    deleteConcept: q('DELETE FROM concepts WHERE user = ? AND concept = ?'),
+    hasSource: q('SELECT 1 FROM sources WHERE user = ? AND concept = ? LIMIT 1'),
     had: q('SELECT 1 FROM events WHERE user = ? AND kind = ? AND ref = ?'),
     active: q(`SELECT at FROM events WHERE user = ? AND at >= ? AND kind IN (${ACTIVE.map(() => '?').join(', ')})`),
+    mistakeEvents: q(`SELECT kind, at, job, part, concepts, data FROM events WHERE user = ? AND kind IN ('quiz', 'review', 'check') ORDER BY at DESC, id DESC LIMIT 120`),
     saveRound: q('INSERT OR REPLACE INTO rounds (id, user, at, status, lesson, body) VALUES (?, ?, ?, ?, ?, ?)'),
     round: q('SELECT body FROM rounds WHERE user = ? AND id = ?'),
     ready: q(`SELECT body FROM rounds WHERE user = ? AND status = 'ready' AND lesson = ? AND at >= ? ORDER BY at DESC LIMIT 1`),
@@ -242,6 +299,208 @@ export function openLearner(file) {
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const row = (r) => r && { ...r }; // node:sqlite rows have no prototype
   const states = (user) => st.all.all(user).map(row);
+  const allSources = (user) => {
+    const map = new Map();
+    for (const r of st.allSources.all(user)) {
+      let list = map.get(r.concept);
+      if (!list) { list = []; map.set(r.concept, list); }
+      list.push({ job: r.job, part: r.part, at: r.at });
+    }
+    return map;
+  };
+  const safeParse = safeJsonParse;
+  const lessonsForConcept = (user, concept, jobs, sourcesMap = null) => {
+    const key = normalizeConcept(concept);
+    const srcs = sourcesMap ? (sourcesMap.get(key) || []) : st.sources.all(user, key);
+    return srcs.map(({ job: id, part }) => {
+      const j = lookupJob(jobs, id);
+      const l = j?.lessons?.[part];
+      if (!l) return null;
+      const qItem = j.questions?.find((x) => x.id === l.qid);
+      return { job: id, part, qid: l.qid, explanation: l.explanation, title: (qItem?.text || j.title || j.name || '').split('\n')[0].slice(0, 90) };
+    }).filter(Boolean).slice(0, 5);
+  };
+
+  const mistakeRadar = (user, limit = 5, { states: preStates = null } = {}) => {
+    const buckets = new Map();
+    const seenFromEvents = new Set();
+    const add = (mistakeText, conceptList = [], at = 0) => {
+      const text = String(mistakeText || '').trim();
+      if (!text) return;
+      const category = classifyMistake(text);
+      let entry = buckets.get(category);
+      if (!entry) {
+        entry = { category, count: 0, example: text, concepts: new Set(), latestAt: at };
+        buckets.set(category, entry);
+      }
+      entry.count++;
+      if (at > entry.latestAt) {
+        entry.latestAt = at;
+        entry.example = text;
+      }
+      for (const c of conceptList) {
+        const nc = normalizeConcept(c);
+        if (nc) { entry.concepts.add(nc); seenFromEvents.add(`${nc}::${text}`); }
+      }
+    };
+    for (const ev of st.mistakeEvents.all(user)) {
+      const data = safeParse(ev.data, {});
+      if (!data?.mistake) continue;
+      const cs = safeParse(ev.concepts, []);
+      add(data.mistake, cs, ev.at || 0);
+    }
+    for (const s of (preStates || states(user))) {
+      if (s.mistake && !seenFromEvents.has(`${s.concept}::${s.mistake}`)) {
+        add(s.mistake, [s.concept], s.at || s.seen || 0);
+      }
+    }
+    return [...buckets.values()]
+      .sort((a, b) => (b.count - a.count) || (b.latestAt - a.latestAt))
+      .slice(0, Math.max(1, limit))
+      .map(({ category, count, example, concepts }) => ({ category, count, example, concepts: [...concepts] }));
+  };
+
+  const examReadiness = (user, jobs, now = Date.now(), { scopeJob = null, states: preStates = null, sourcesMap = null } = {}) => {
+    const allStates = preStates || states(user);
+    const breakdown = { secure: 0, learning: 0, shaky: 0, new: 0 };
+    if (!allStates.length) {
+      return { pct: 0, percent: 0, label: 'Needs practice', breakdown };
+    }
+    const targetJob = scopeJob || (!Array.isArray(jobs) && !(jobs instanceof Map) && jobs?.id ? jobs : null);
+    let scoped = allStates;
+    if (targetJob) {
+      const srcMap = sourcesMap || allSources(user);
+      const jobConcepts = new Set((targetJob.questions || []).flatMap((x) => lessonConcepts({ question: x })));
+      const filtered = allStates.filter((s) => jobConcepts.has(s.concept) || (srcMap.get(s.concept) || []).some((src) => src.job === targetJob.id));
+      if (filtered.length) scoped = filtered;
+    }
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const s of scoped) {
+      const status = statusOf(s, now);
+      breakdown[status] = (breakdown[status] || 0) + 1;
+      const m = mastery(s, now);
+      const c = confidence(s, now);
+      const w = 0.25 + 0.75 * c;
+      const score = status === 'new' ? 0.25 : status === 'secure' ? Math.max(m, 0.85) : m;
+      weightedSum += score * w;
+      totalWeight += w;
+    }
+    const pct = totalWeight > 0 ? Math.max(0, Math.min(100, Math.round((weightedSum / totalWeight) * 100))) : 0;
+    const label = pct >= 80 ? 'Exam ready' : pct >= 55 ? 'Building momentum' : 'Needs practice';
+    return { pct, percent: pct, label, breakdown };
+  };
+
+  const recommendedNext = (user, jobs, now = Date.now(), { states: preStates = null, sourcesMap = null, radar: preRadar = null } = {}) => {
+    const allStates = preStates || states(user);
+    const srcMap = sourcesMap || allSources(user);
+    const dueWithLessons = allStates
+      .filter((s) => s.due && s.due <= now && lessonsForConcept(user, s.concept, jobs, srcMap).length > 0)
+      .sort((a, b) => a.due - b.due || mastery(a, now) - mastery(b, now));
+    if (dueWithLessons.length) {
+      return {
+        title: `Review ${dueWithLessons.length} due ${dueWithLessons.length === 1 ? 'concept' : 'concepts'}`,
+        subtitle: dueWithLessons.slice(0, 3).map((s) => s.concept).join(' · '),
+        route: '/review',
+        cta: 'Start review',
+      };
+    }
+    const radar = preRadar || mistakeRadar(user, 3, { states: allStates });
+    if (radar.length && radar[0].count >= 2) {
+      const top = radar[0];
+      return {
+        title: `Drill: ${top.category}`,
+        subtitle: top.example || `${top.count} recurring slips`,
+        route: `/review?mistake=${encodeURIComponent(top.category)}`,
+        cta: 'Drill now',
+      };
+    }
+    const shaky = allStates
+      .filter((s) => statusOf(s, now) === 'shaky')
+      .sort((a, b) => mastery(a, now) - mastery(b, now));
+    for (const s of shaky) {
+      const lessons = lessonsForConcept(user, s.concept, jobs, srcMap);
+      if (lessons.length) {
+        return {
+          title: `Strengthen ${s.concept}`,
+          subtitle: s.mistake || 'Revisit the lesson and practise this concept',
+          route: `/l/${lessons[0].job}/${lessons[0].part}`,
+          cta: 'Open lesson',
+        };
+      }
+      return {
+        title: `Practise ${s.concept}`,
+        subtitle: s.mistake || 'Build confidence with a quick drill',
+        route: `/review?concept=${encodeURIComponent(s.concept)}`,
+        cta: 'Drill now',
+      };
+    }
+    const jobList = jobEntries(jobs).sort((a, b) => (b.created || 0) - (a.created || 0));
+    for (const j of jobList) {
+      if (j.status !== 'ready') continue;
+      for (const [part, l] of Object.entries(j.lessons || {})) {
+        if (l.status === 'done' && !l.resume?.done) {
+          const qItem = j.questions?.find((x) => x.id === l.qid);
+          return {
+            title: `Continue ${l.qid.toUpperCase()} · ${(qItem?.text || j.title || j.name || '').split('\n')[0].slice(0, 50)}`,
+            subtitle: l.resume?.t ? 'Pick up where you left off' : 'Ready to watch',
+            route: `/l/${j.id}/${part}`,
+            cta: 'Continue',
+          };
+        }
+      }
+    }
+    for (const j of jobList) {
+      if (j.status !== 'ready' || !Array.isArray(j.questions)) continue;
+      const startedQids = new Set(Object.values(j.lessons || {}).map((l) => l.qid));
+      const untouched = j.questions.find((x) => !startedQids.has(x.id));
+      if (untouched) {
+        return {
+          title: `Explain ${untouched.id.toUpperCase()}`,
+          subtitle: untouched.text.split('\n')[0].slice(0, 70),
+          route: `/u/${j.id}`,
+          cta: 'Open upload',
+        };
+      }
+    }
+    return null;
+  };
+
+  const conceptDetail = (user, conceptName, jobs, now = Date.now()) => {
+    const canonical = normalizeConcept(conceptName);
+    const s = row(st.get.get(user, canonical));
+    const stObj = s || { ...ZERO };
+    const mistakeMap = new Map();
+    for (const ev of st.mistakeEvents.all(user)) {
+      const cs = safeParse(ev.concepts, []).map(normalizeConcept);
+      if (!cs.includes(canonical)) continue;
+      const data = safeParse(ev.data, {});
+      const m = String(data?.mistake || '').trim();
+      if (!m) continue;
+      const cur = mistakeMap.get(m) || { mistake: m, category: classifyMistake(m), count: 0, at: ev.at || 0 };
+      cur.count++;
+      if ((ev.at || 0) > cur.at) cur.at = ev.at || 0;
+      mistakeMap.set(m, cur);
+    }
+    if (s?.mistake && !mistakeMap.has(s.mistake)) {
+      mistakeMap.set(s.mistake, { mistake: s.mistake, category: classifyMistake(s.mistake), count: 1, at: s.at || s.seen || 0 });
+    }
+    const mistakes = [...mistakeMap.values()].sort((a, b) => (b.count - a.count) || (b.at - a.at));
+    return {
+      concept: canonical,
+      mastery: two(mastery(stObj, now)),
+      confidence: two(confidence(stObj, now)),
+      status: s ? statusOf(stObj, now) : 'new',
+      due: s?.due ?? null,
+      attempts: s?.attempts || 0,
+      correct: s?.correct || 0,
+      lost: s?.lost || 0,
+      lapses: s?.lapses || 0,
+      mistake: s?.mistake || null,
+      mistakes,
+      lessons: lessonsForConcept(user, canonical, jobs),
+    };
+  };
 
   return {
     /**
@@ -267,6 +526,44 @@ export function openLearner(file) {
     states,
     /** The lessons that taught a concept, newest first. */
     sources: (user, concept) => st.sources.all(user, normalizeConcept(concept)).map(row),
+    allSources,
+    /** Purges all learner records (events, sources, rounds) tied to `jobId` and prunes/recomputes affected concepts. */
+    purgeJob(user, jobId) {
+      const jid = String(jobId || '');
+      if (!jid) return;
+      tx(() => {
+        const affected = new Set();
+        for (const r of st.sourcesForJob.all(user, jid)) affected.add(r.concept);
+        for (const r of st.eventsForJob.all(user, jid)) {
+          for (const c of safeParse(r.concepts, [])) affected.add(normalizeConcept(c));
+        }
+        st.deleteSourcesByJob.run(user, jid);
+        st.deleteEventsByJob.run(user, jid);
+        st.deleteRoundsByJob.run(user, `${jid}/%`, `%"job":"${jid}"%`);
+        if (!affected.size) return;
+        const rebuilt = new Map();
+        for (const ev of st.remainingEvents.all(user)) {
+          const cs = safeParse(ev.concepts, []).map(normalizeConcept).filter((c) => affected.has(c));
+          if (!cs.length) continue;
+          const data = safeParse(ev.data, {});
+          const o = ev.kind === 'quiz' || ev.kind === 'review'
+            ? (data?.correct ? (data.tries > 1 ? 0.6 : 1) : 0)
+            : ev.kind === 'check'
+              ? (data?.status === 'right' ? 1 : data?.status === 'partial' ? 0.5 : data?.status === 'wrong' ? 0
+                : (data?.ticks != null || data?.crosses != null ? (data.ticks || 0) / Math.max(1, (data.ticks || 0) + (data.crosses || 0)) : undefined))
+              : undefined;
+          for (const c of cs) {
+            const next = applySignal(rebuilt.get(c) || {}, { kind: ev.kind, o, mistake: data?.mistake }, ev.at);
+            rebuilt.set(c, next);
+          }
+        }
+        for (const c of affected) {
+          const next = rebuilt.get(c);
+          if (next) st.put.run(user, c, ...FIELDS.map((f) => next[f] ?? ZERO[f] ?? null));
+          else if (!st.hasSource.get(user, c)) st.deleteConcept.run(user, c);
+        }
+      });
+    },
     /** Days in a row with learning in them. */
     streak(user, { t = Date.now(), tz = 0 } = {}) {
       return streakOf(st.active.all(user, t - 400 * DAY, ...ACTIVE).map((r) => dayOf(r.at, tz)), dayOf(t, tz));
@@ -280,6 +577,10 @@ export function openLearner(file) {
       const rank = { shaky: 0, secure: 1, learning: 2 };
       return profileText([...here.map(item), ...rest.sort((a, b) => rank[a.status] - rank[b.status])]);
     },
+    mistakeRadar,
+    examReadiness,
+    recommendedNext,
+    conceptDetail,
     /** Keeps questions with their answers and mistakes (server side only): a lesson's set written ahead ('ready', then
      * 'used'), or a round served to the student ('served', lesson null). */
     saveRound(user, round, status, lesson = null) { st.saveRound.run(round.id, user, round.at, status, lesson, JSON.stringify(round)); },
@@ -288,6 +589,7 @@ export function openLearner(file) {
     readyRound(user, lesson, since) { const r = st.ready.get(user, lesson, since); return r ? JSON.parse(r.body) : null; },
     /** Questions served in recent rounds, with their lessons: [{ job, part, text }] (new questions do not repeat them). */
     asked(user, n = 20) { return st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))); },
-    close() { db.close(); },
+    checkpoint() { if (ownsDb) try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch {} },
+    close() { if (ownsDb) db.close(); },
   };
 }

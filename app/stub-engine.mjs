@@ -7,24 +7,28 @@
 //   STUB_STEP_MS (150) between boards; STUB_SOLVE_MS (the same) to solve
 //   STUB_FAIL=<qid>   that question's lesson fails after its first board; STUB_HANG=<qid> goes silent (the watchdog's case)
 //   STUB_TRACE=<file> each run appends "start|end <command> <question> <ms>", so a test can see what ran when
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { liveFeed } from '../engine/ai/live.mjs';
 import { emit } from '../engine/events.mjs';
 import { partId } from '../engine/settings.mjs';
+import { writeAtomicSync } from '../engine/shared/fs.mjs';
+import { escapeInlineJson } from '../engine/shared/text.mjs';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+if (process.argv[2] === 'snapshot') process.exit(0);
 const [cmd, lessonArg, ...rest] = process.argv.slice(2);
 const flag = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
 const lessonDir = resolve(lessonArg);
 const lesson = existsSync(join(lessonDir, 'lesson.mjs')) ? (await import(pathToFileURL(join(lessonDir, 'lesson.mjs')))).default : {};
 const only = flag('only'), explanation = flag('explanation') || lesson.settings?.explanation || 'teach';
-const qid = only.replace(/-.*/, ''), part = cmd === 'live' || cmd === 'generate' ? partId(qid, explanation) : only;
+const qid = only.replace(/-.*/, ''), part = cmd === 'live' ? partId(qid, explanation) : only;
 const outOf = (id) => join(ROOT, 'out', `${(process.env.EXPLAINER_OUT_PREFIX || '').replace(/[^\w-]/g, '')}${basename(lessonDir)}`, id);
 const step = Number(process.env.STUB_STEP_MS ?? 150), solveMs = Number(process.env.STUB_SOLVE_MS ?? step);
 const trace = (what) => process.env.STUB_TRACE && appendFileSync(process.env.STUB_TRACE, `${what} ${cmd} ${qid} ${Date.now()}\n`);
-const write = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); };
+const write = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeAtomicSync(file, text); };
 const cost = (stage, usd) => emit('cost', { stage, model: 'stub', input: 1000, cached: 200, output: 100, thinking: 0, usd, ms: 5 });
 trace('start');
 process.on('exit', () => trace('end'));
@@ -45,17 +49,6 @@ if (process.env.STUB_HANG === qid) {
   emit('done', { boards: 0, seconds: solveMs / 1000, usd: 0.001 });
 } else if (cmd === 'live') {
   await live();
-} else if (cmd === 'generate') {
-  emit('stage', { stage: 'solving', label: 'Solving it with code' });
-  await sleep(solveMs);
-  cost('solver', 0.001);
-  emit('solved', { option: 'B', value: 12.01, unit: 'L', agreement: 'single' });
-  emit('stage', { stage: 'writing', label: 'Writing the lesson' });
-  await sleep(step);
-  write(join(lessonDir, `${part}.json`), JSON.stringify({ version: 1, label: 'Question', boards: [] }));
-  cost('planner', 0.002);
-  console.log(`${qid}: plan accepted`);
-  emit('done', { boards: 3, seconds: null, usd: 0.003 });
 } else if (cmd === 'check' || cmd === 'build') {
   emit('stage', { stage: 'recording', label: 'Recording the narration' });
   await sleep(step);
@@ -73,7 +66,7 @@ if (process.env.STUB_HANG === qid) {
 
 /** The boards to publish: a built lesson's (STUB_LESSON), or small ones of our own. */
 function boards() {
-  if (process.env.STUB_LESSON) return JSON.parse(readFileSync(join(process.env.STUB_LESSON, 'live.json'), 'utf8')).segments;
+  if (process.env.STUB_LESSON) return liveFeed(process.env.STUB_LESSON)?.segments || [];
   return Array.from({ length: Number(process.env.STUB_BOARDS || 4) }, (_, k) => ({ k, id: `s${k}`, title: k ? `Step ${k}` : 'Question', dur: 2,
     audio: `seg/${k}.m4a`, html: `<section class="scene" id="s${k}"><div class="scene-title">${k ? `Step ${k}` : 'Question'}</div></section>`,
     tl: { scenes: [{ id: `s${k}`, t0: 0, t1: 2 }], blocks: [], ops: [], subs: [{ t0: 0, t1: 2, text: `Board ${k + 1}.` }], pauses: [] } }));
@@ -90,14 +83,14 @@ function writePage(dir, segs) {
   let t = 0;
   const scenes = segs.map((s) => ({ id: s.id, t0: t, t1: (t += s.dur) }));
   write(join(dir, 'index.html'), `<!doctype html><html><body><main>${segs.map((s) => s.html).join('')}</main>` +
-    `<script>window.TL = ${JSON.stringify({ scenes, blocks: [], ops: [], subs: [], pauses: [], dur: t })};</script></body></html>`);
+    `<script>window.TL = ${escapeInlineJson({ scenes, blocks: [], ops: [], subs: [], pauses: [], dur: t })};</script></body></html>`);
 }
 
 async function live() {
   const dir = outOf(part), all = boards(), segs = [];
   mkdirSync(dir, { recursive: true });
   const status = { status: 'building', total: null, error: null };
-  const publish = () => write(join(dir, 'live.json'), JSON.stringify({ ...status, built: segs.length, segments: segs }));
+  const publish = () => write(join(dir, 'live.json'), JSON.stringify({ ...status, built: segs.length }));
   mkdirSync(join(dir, 'seg'), { recursive: true });
   const page = process.env.STUB_LESSON && join(process.env.STUB_LESSON, 'live.html');
   write(join(dir, 'live.html'), page ? readFileSync(page, 'utf8') : '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
@@ -105,7 +98,9 @@ async function live() {
   emit('stage', { stage: 'solving', label: 'Solving it with code' });
   const board = (k) => {
     if (process.env.STUB_LESSON) copyFileSync(join(process.env.STUB_LESSON, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`));
-    segs.push({ ...all[k], readyAt: Date.now() }); // readyAt: when it was published, for measuring how late a player gets it
+    const seg = { ...all[k], readyAt: Date.now() };
+    write(join(dir, 'seg', `${k}.json`), JSON.stringify(seg));
+    segs.push(seg); // readyAt: when it was published, for measuring how late a player gets it
     publish();
     emit('board', { k, role: k ? 'step' : 'question', title: all[k].title, dur: all[k].dur, published: segs.length, total: status.total });
     console.log(`${qid}: board ${k + 1} ready (${all[k].dur.toFixed(1)} s); ${segs.length} published`);
@@ -138,7 +133,8 @@ async function live() {
   writePage(dir, all);
   write(join(dir, 'ai', 'plan.json'), process.env.STUB_LESSON && existsSync(join(process.env.STUB_LESSON, 'ai', 'plan.json'))
     ? readFileSync(join(process.env.STUB_LESSON, 'ai', 'plan.json'), 'utf8') : JSON.stringify({ label: 'Question', boards: [] }));
-  if (rest.includes('--check')) { emit('stage', { stage: 'checking', label: 'Checking the boards' }); await sleep(step); }
+  emit('stage', { stage: 'checking', label: 'Checking the boards' });
+  await sleep(step);
   cost('tts', 0.0005);
   console.log(`${qid}: live lesson done; plan accepted`);
   emit('done', { boards: segs.length, seconds: +segs.reduce((a, s) => a + s.dur, 0).toFixed(1), usd: 0.0035 });

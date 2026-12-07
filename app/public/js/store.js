@@ -1,7 +1,7 @@
 // The app's state: the library (uploads, their questions and lessons) as the server pushes it, the student's settings
 // (kept on this device), and the theme. Views subscribe and redraw only what changed.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {} };
+export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null };
 
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
@@ -42,12 +42,20 @@ export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 
 // holds neither (browsers allow few connections to one server), and catches up when it is shown again.
 /** The server's copy of a job, unless the page has a newer one already (a stream message and a request can cross). */
 const newer = (mine, theirs) => (mine && (mine.rev || 0) > (theirs.rev || 0) ? mine : theirs);
-let lastJson = '';
+function jobsChanged(prev, next) {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < next.length; i++) {
+    if (prev[i].id !== next[i].id || (prev[i].rev || 0) !== (next[i].rev || 0)) return true;
+  }
+  return false;
+}
 function setLibrary(jobs) {
-  const mine = new Map(store.jobs.map((j) => [j.id, j]));
-  store.jobs = jobs.map((j) => newer(mine.get(j.id), j));
-  const json = JSON.stringify(store.jobs);
-  if (json !== lastJson || !store.loaded) { lastJson = json; store.loaded = true; emit(); }
+  const prev = store.jobs;
+  const mine = new Map(prev.map((j) => [j.id, j]));
+  const next = jobs.map((j) => newer(mine.get(j.id), j));
+  const changed = !store.loaded || jobsChanged(prev, next);
+  store.jobs = next;
+  if (changed) { store.loaded = true; emit(); }
 }
 function upsert(j) {
   if (!j) return;
@@ -90,6 +98,14 @@ export function listen() {
     on('library', (d) => setLibrary(d.jobs));
     on('job', upsert);
     on('removed', (d) => remove(d.id));
+    on('status', (d) => {
+      if (!d) return;
+      if (d.account) { store.account = d.account; emit(); }
+      else if (d.credits !== undefined) {
+        store.account = store.account ? { ...store.account, credits: d.credits } : { credits: d.credits };
+        emit();
+      }
+    });
     on('ping', () => {});
     // The browser reconnects by itself (and gets the whole library again); a stream refused, failing before it ever
     // worked, or failing again and again gives way to polling until the tab is next shown.
@@ -118,7 +134,13 @@ export function recentLessons() {
 const KEY = 'es-settings';
 let values = {};
 try { values = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
-export const getSetting = (k) => values[k] ?? store.settings.find((s) => s.key === k)?.default;
+export const getSetting = (k) => {
+  const s = store.settings.find((x) => x.key === k);
+  const v = values[k];
+  if (v == null) return s?.default;
+  if (s?.type === 'choice' && !s.allowText && s.choices && !(v in s.choices)) return s.default;
+  return v;
+};
 export function setSetting(k, v) { values[k] = v; try { localStorage.setItem(KEY, JSON.stringify(values)); } catch {} }
 export const currentSettings = () => Object.fromEntries(store.settings.map((s) => [s.key, getSetting(s.key)]));
 
@@ -126,7 +148,42 @@ export async function loadSettings() {
   const d = await api('/api/settings');
   store.settings = d.settings;
   store.styles = d.styles;
+  store.steps = d.steps || null;
+  store.expectedBoards = d.expectedBoards || null;
 }
+
+export async function loadAccount() {
+  try {
+    const r = await fetch('/api/account');
+    if (!r.ok) return null;
+    const data = await r.json().catch(() => null);
+    if (!data) return null;
+    store.account = data;
+    emit();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function switchPlan(plan) {
+  store.account = await api('/api/account/plan', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan }),
+  });
+  emit();
+  return store.account;
+}
+
+export async function logout() {
+  try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {}
+  location.reload();
+}
+
+export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
+export const fetchConceptDetail = (name) => api(`/api/learning/concepts/${encodeURIComponent(name)}`);
+export const loadReviewOverview = (tz = new Date().getTimezoneOffset()) => api(`/api/review?tz=${tz}`);
 
 // ── theme ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export const theme = () => { try { return localStorage.getItem('es-theme') || 'system'; } catch { return 'system'; } };

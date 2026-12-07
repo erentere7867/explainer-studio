@@ -16,13 +16,19 @@ function tex(src, display = false) {
  */
 export function renderReply(pieces) {
   const marked = [];
-  const text = pieces.map((p) => (p.flag ? `\u0000${marked.push(p) - 1}\u0000` : p.text)).join('');
+  const clean = (s) => String(s ?? '').replace(/\u0000/g, '');
+  const text = pieces.map((p) => (p.flag ? `\u0000${marked.push({ ...p, text: clean(p.text) }) - 1}\u0000` : clean(p.text))).join('');
   const numberEl = (p, child = p.text) => (p.flag === 'computed'
     ? h('span', { class: 'num computed', title: `Computed by code: ${p.expr}` }, child)
     : h('span', { class: 'num unverified', title: 'Not a value computed for this lesson: check it' }, child));
   const formula = (src, display) => {
     let flag = null;
-    const plain = src.replace(/\u0000(\d+)\u0000/g, (_, i) => { const p = marked[+i]; if (!flag || p.flag === 'unverified') flag = p; return p.text; });
+    const plain = src.replace(/\u0000(\d+)\u0000/g, (_, i) => {
+      const p = marked[+i];
+      if (!p) return '';
+      if (!flag || p.flag === 'unverified') flag = p;
+      return p.text;
+    });
     return flag ? numberEl(flag, tex(plain, display)) : tex(plain, display);
   };
   const inline = (s) => {
@@ -41,7 +47,7 @@ export function renderReply(pieces) {
     if (at < s.length) out.push(s.slice(at));
     // Marked numbers left in plain text.
     return out.flatMap((n) => (typeof n !== 'string' ? [n]
-      : n.split(/\u0000(\d+)\u0000/).map((x, i) => (i % 2 ? numberEl(marked[+x]) : x)).filter((x) => x !== '')));
+      : n.split(/\u0000(\d+)\u0000/).map((x, i) => (i % 2 ? (marked[+x] ? numberEl(marked[+x]) : '') : x)).filter((x) => x !== '')));
   };
   const blocks = [];
   let list = null;

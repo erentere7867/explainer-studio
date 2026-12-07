@@ -1,6 +1,6 @@
 // Sheets (a centred card on iPad, a bottom sheet on a phone) and the library drawer.
-import { h, icon } from './dom.js';
-import { LABEL, LONG, api, currentSettings, friendly, getSetting, refresh, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { cleanQText, fill, h, icon, rich, toast } from './dom.js';
+import { LABEL, LONG, api, currentSettings, fetchConceptDetail, friendly, getSetting, loadAccount, logout, refresh, setSetting, setTheme, store, switchPlan, theme, titleOf } from './store.js';
 import { go } from './main.js';
 
 const layer = () => document.getElementById('layer');
@@ -114,6 +114,40 @@ export function typePicker(value, onChange) {
   return box;
 }
 
+async function compressUploadImage(file, maxSide = 1600, quality = 0.85) {
+  if (!file || !String(file.type || '').startsWith('image/') || file.size <= 400 * 1024) return file;
+  try {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = url;
+      });
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (!w || !h) return file;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      if (scale === 1 && file.type === 'image/jpeg') return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob || blob.size >= file.size) return file;
+      const name = String(file.name || 'upload.jpg').replace(/\.[^.]+$/, '') + '.jpg';
+      return new File([blob], name, { type: 'image/jpeg', lastModified: file.lastModified });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    return file;
+  }
+}
+
 export function openNewQuestion() {
   let file = null, explanation = getSetting('explanation') || 'teach';
   const input = h('input', { type: 'file', accept: 'image/*,application/pdf,.txt,.md', hidden: true, onchange: (e) => e.target.files[0] && choose(e.target.files[0]) });
@@ -139,12 +173,12 @@ export function openNewQuestion() {
     const t = text.value.trim();
     if (!file && !t) { err.textContent = 'Add a file or paste the question first.'; err.hidden = false; return; }
     setSetting('explanation', explanation);
-    const form = new FormData();
-    if (file) form.append('file', file); else form.append('text', t);
-    form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
     go_.disabled = true;
     go_.textContent = 'Uploading…';
     try {
+      const form = new FormData();
+      if (file) form.append('file', await compressUploadImage(file)); else form.append('text', t);
+      form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
       const { id } = await api('/api/jobs', { method: 'POST', body: form });
       close();
       await refresh();
@@ -178,7 +212,7 @@ export function openLibrary(current = {}) {
     for (const [part, l] of lessons) {
       const q = j.questions?.find((x) => x.id === l.qid);
       tree.append(h('button', { type: 'button', class: current.job === j.id && current.part === part ? 'now' : '', onclick: () => nav(`/l/${j.id}/${part}`) },
-        h('span', { class: 'qn' }, qLabel(l.qid)), h('span', { class: 'grow' }, q?.text?.split('\n')[0] || ''), h('span', { class: 'chip' }, LABEL[l.explanation])));
+        h('span', { class: 'qn' }, qLabel(l.qid, q)), h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || ''))), h('span', { class: 'chip' }, LABEL[l.explanation])));
     }
     if ((j.questions || []).length > 1 || !lessons.length) {
       tree.append(h('button', { type: 'button', onclick: () => nav(`/u/${j.id}`) }, icon('layers'),
@@ -197,4 +231,208 @@ export function openLibrary(current = {}) {
   drawer.querySelector('.now')?.scrollIntoView({ block: 'center' });
 }
 
-export const qLabel = (qid) => `Q${Number(String(qid).replace(/\D/g, '')) || qid}`;
+export function qLabel(qid, q = null) {
+  if (Number.isInteger(q?.number) && q.number > 0 && q.number < 1000) return `Q${q.number}`;
+  const m = /^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.):]\s+/i.exec(String(q?.text || '').trim());
+  if (m && Number(m[1]) > 0 && Number(m[1]) < 1000) return `Q${Number(m[1])}`;
+  return `Q${Number(String(qid).replace(/\D/g, '')) || qid}`;
+}
+
+// ── account sheet ─────────────────────────────────────────────────────────────────────────────────────────────
+function formatWhen(ms) {
+  if (!ms) return 'Not scheduled yet';
+  const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  if (days <= 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  if (days < 7) return `Due in ${days} days`;
+  return `Due ${new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+}
+
+function usageMeter(label, used, limit, unlimited = false) {
+  const pct = unlimited ? 100 : (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
+  const text = unlimited ? `${used ?? 0} used · Unlimited` : `${used ?? 0} / ${limit ?? 0}`;
+  const warn = !unlimited && limit > 0 && used >= limit;
+  return h('div', { class: `usage-bar ${warn ? 'full' : ''}` },
+    h('div', { class: 'usage-head' }, h('span', {}, label), h('b', { class: 'tabular' }, text)),
+    h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })));
+}
+
+export function openAccountSheet() {
+  const wrapBody = h('div', { class: 'account-sheet' });
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  let busyPlan = null;
+
+  const draw = () => {
+    const acc = store.account;
+    if (!acc) {
+      fill(wrapBody,
+        h('div', { class: 'skeleton', style: { height: '72px', borderRadius: 'var(--r-md)' } }),
+        h('div', { class: 'skeleton', style: { height: '140px', borderRadius: 'var(--r-md)' } }));
+      return;
+    }
+    const planId = (acc.plan?.id || 'free').toLowerCase();
+    const planName = acc.plan?.name || 'Free';
+    const isOwner = planId === 'owner' || acc.user?.role === 'owner';
+    const email = acc.user?.email || (isOwner ? 'Owner' : 'Student');
+
+    const u = acc.usage || {};
+    const lUsed = u.lessonsMonth ?? 0;
+    const lLimit = acc.plan?.monthlyLessons ?? null;
+    const tUsed = u.tutorDay ?? 0;
+    const tLimit = acc.plan?.dailyTutorTurns ?? null;
+
+    const savedStr = `$${Number(u.savedUsd || 0).toFixed(2)}`;
+    const cacheHits = u.lessonsCachedMonth ?? 0;
+    const bankHits = u.bankHitsMonth ?? 0;
+
+    const liveMetrics = (store.jobs || []).flatMap((j) => Object.values(j.lessons || {}))
+      .map((l) => ({
+        first: l.end?.firstBoard ?? l.timeline?.['first board'] ?? null,
+        stall: l.end?.stall ?? l.timeline?.['mid-lesson stall'] ?? null,
+      }))
+      .filter((m) => m.stall != null || m.first != null);
+    const firstVals = liveMetrics.map((m) => m.first).filter((x) => typeof x === 'number');
+    const stallVals = liveMetrics.map((m) => m.stall).filter((x) => typeof x === 'number');
+    const avgFirst = firstVals.length ? (firstVals.reduce((a, b) => a + b, 0) / firstVals.length).toFixed(1) : null;
+    const avgStall = stallVals.length ? (stallVals.reduce((a, b) => a + b, 0) / stallVals.length).toFixed(1) : null;
+
+    const plans = Array.isArray(acc.plans) ? acc.plans : [];
+    const canSwitch = Boolean(acc.canSwitchPlan);
+
+    fill(wrapBody,
+      h('div', { class: 'account-head card' },
+        h('div', { class: 'account-id' },
+          h('b', {}, email),
+          h('span', { class: 'muted small' }, isOwner ? 'Workspace owner · Full access' : 'Signed in')),
+        h('span', { class: `chip ${isOwner || planId === 'pro' ? 'good' : 'accent'}` }, planName)),
+      h('div', { class: 'group' },
+        h('h3', {}, 'Usage & Savings'),
+        h('div', { class: 'usage-list' },
+          usageMeter('Monthly Lessons', lUsed, lLimit, isOwner || lLimit == null),
+          usageMeter('Daily Tutor Turns', tUsed, tLimit, isOwner || tLimit == null),
+          liveMetrics.length ? h('div', { class: 'savings-stat' },
+            h('span', { class: 'savings-badge' }, icon('clock'), 'Playback smoothness'),
+            h('b', { class: 'tabular' }, [
+              avgFirst != null && `avg ${avgFirst}s first board`,
+              avgStall != null && `${avgStall}s wait`,
+            ].filter(Boolean).join(' · '))) : null,
+          h('div', { class: 'savings-stat' },
+            h('span', { class: 'savings-badge' }, icon('sparkle'), 'Smart Cache + Question Bank'),
+            h('b', { class: 'tabular' }, `${savedStr} est. saved`,
+              h('small', { class: 'muted' }, ` (${cacheHits} cached · ${bankHits} banked)`))))),
+      !isOwner && plans.length ? h('div', { class: 'group' },
+        h('h3', {}, 'Plan'),
+        h('div', { class: 'plan-grid' }, plans.map((p) => {
+          const active = planId === p.id;
+          return h('div', { class: `plan-card ${active ? 'active' : ''}` },
+            h('div', { class: 'plan-top' },
+              h('b', {}, p.name),
+              p.price ? h('span', { class: 'muted small tabular' }, p.price) : null),
+            h('ul', { class: 'plan-features' }, (p.features || []).slice(0, 3).map((f) => h('li', {}, f))),
+            canSwitch ? h('button', {
+              class: `btn sm block ${active ? 'quiet' : 'primary'}`,
+              type: 'button',
+              disabled: active || busyPlan !== null,
+              onclick: async () => {
+                err.hidden = true;
+                busyPlan = p.id;
+                draw();
+                try {
+                  await switchPlan(p.id);
+                  toast(`Switched to ${p.name}.`);
+                } catch (e) {
+                  err.textContent = friendly(e);
+                  err.hidden = false;
+                } finally {
+                  busyPlan = null;
+                  draw();
+                }
+              },
+            }, busyPlan === p.id ? 'Switching…' : active ? 'Current plan' : `Switch to ${p.name}`)
+              : (active ? h('span', { class: 'chip good' }, 'Current plan') : null));
+        }))) : null,
+      err);
+  };
+
+  const close = sheet({
+    title: 'Account & Plan',
+    body: wrapBody,
+    foot: [
+      h('button', { class: 'btn quiet sm grow', type: 'button', onclick: () => logout() }, icon('logout'), 'Sign out'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done'),
+    ],
+  });
+  draw();
+  if (!store.account) loadAccount().then(draw);
+  return close;
+}
+
+// ── concept detail sheet ──────────────────────────────────────────────────────────────────────────────────────
+const CONCEPT_STATUS = { secure: 'Secure', learning: 'Learning', shaky: 'Shaky', new: 'New' };
+const CONCEPT_TONE = { secure: 'good', learning: 'accent', shaky: 'warn', new: '' };
+
+export function openConceptSheet(name) {
+  const wrapBody = h('div', { class: 'concept-sheet' });
+  let closeSheet = () => {};
+
+  const drillBtn = h('button', {
+    class: 'btn primary',
+    type: 'button',
+    onclick: () => { closeSheet(); go(`/review?concept=${encodeURIComponent(name)}`); },
+  }, icon('quiz'), 'Drill this concept');
+
+  fill(wrapBody,
+    h('div', { class: 'skeleton', style: { height: '64px', borderRadius: 'var(--r-md)' } }),
+    h('div', { class: 'skeleton', style: { height: '110px', borderRadius: 'var(--r-md)' } }));
+
+  closeSheet = sheet({
+    title: name,
+    body: wrapBody,
+    foot: [
+      h('button', { class: 'btn quiet', type: 'button', onclick: () => closeSheet() }, 'Close'),
+      drillBtn,
+    ],
+  });
+
+  fetchConceptDetail(name)
+    .then((d) => {
+      const mastery = Math.max(0, Math.min(1, Number(d?.mastery ?? 0)));
+      const pct = Math.round(mastery * 100);
+      const status = d?.status || (pct >= 80 ? 'secure' : pct >= 45 ? 'learning' : 'shaky');
+      const mistakes = d?.mistakes || d?.recentMistakes || [];
+      const lessons = d?.lessons || d?.sources || [];
+
+      fill(wrapBody,
+        h('div', { class: `concept-summary card ${status}` },
+          h('div', { class: 'concept-top' },
+            h('div', { class: 'concept-stat' },
+              h('span', { class: 'muted small' }, 'Mastery estimate'),
+              h('b', { class: 'tabular' }, `${pct}%`)),
+            h('span', { class: `chip ${CONCEPT_TONE[status] || ''}` }, CONCEPT_STATUS[status] || status)),
+          h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })),
+          h('div', { class: 'concept-due small muted' }, icon('clock'), ' ', formatWhen(d?.due))),
+        mistakes.length ? h('div', { class: 'group' },
+          h('h3', {}, 'Recent computed mistakes'),
+          h('ul', { class: 'concept-mistakes' }, mistakes.slice(0, 5).map((m) => {
+            const label = typeof m === 'string' ? m : (m.mistake || m.category || m.text || '');
+            const count = typeof m === 'object' && m.count > 1 ? ` (${m.count}×)` : '';
+            return h('li', {}, icon('help'), h('span', {}, label, count ? h('b', { class: 'muted' }, count) : null));
+          }))) : null,
+        lessons.length ? h('div', { class: 'group' },
+          h('h3', {}, 'Source lessons'),
+          h('div', { class: 'concept-sources' }, lessons.map((l) => h('button', {
+            class: 'concept-source',
+            type: 'button',
+            onclick: () => { closeSheet(); go(`/l/${l.job}/${l.part}`); },
+          },
+            l.qid ? h('span', { class: 'qn' }, qLabel(l.qid)) : null,
+            h('span', { class: 'grow' }, l.title || 'Open lesson'),
+            l.explanation ? h('span', { class: 'chip' }, LABEL[l.explanation] || l.explanation) : null,
+            icon('chevron'))))) : null);
+    })
+    .catch((e) => {
+      fill(wrapBody, h('div', { class: 'empty' }, h('b', {}, 'Could not load concept details'), friendly(e)));
+    });
+
+  return closeSheet;
+}

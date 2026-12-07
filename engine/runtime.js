@@ -418,7 +418,16 @@ if (!navigator.webdriver) {
     // Boards are put in one at a time, in order, whichever way they came.
     const take = (feed) => (work = work.then(async () => {
       const had = segs.length;
-      for (const seg of feed.segments || []) if (seg.k === segs.length) await window.addSegment(seg);
+      let incoming = feed.segments;
+      if (!incoming && typeof feed.built === 'number' && feed.built > segs.length) {
+        const base = window.LIVE.src.replace(/[^/]*$/, '');
+        incoming = [];
+        for (let k = segs.length; k < feed.built; k++) {
+          const r = await fetch(`${base}seg/${k}.json`, { cache: 'no-store' });
+          if (r.ok) incoming.push(await r.json()); else break;
+        }
+      }
+      for (const seg of incoming || []) if (seg.k === segs.length) await window.addSegment(seg);
       loadAudio();
       if (feed.status === 'failed') { done = true; failed = true; }
       if (feed.status === 'done' && segs.length >= feed.total) done = true;
