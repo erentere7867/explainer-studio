@@ -100,7 +100,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   const ids = boardIds(board);
   const reserved = new Set(ids.keys());
   for (const beat of board.beats || []) {
-    for (const block of beat.show || []) if (block.id) reserved.add(block.id);
+    for (const block of beat.show || []) if (block?.id) reserved.add(block.id);
     for (const cue of beat.cues || []) if (typeof cue?.target === 'string') reserved.add(cue.target.split('.')[0]);
   }
   const optionBlocks = [...ids].filter(([, t]) => t.kind === 'options').map(([id]) => id);

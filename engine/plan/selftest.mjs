@@ -255,6 +255,13 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: a null display block stays a repairable validation error', () => {
+  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
+  assert.equal(board.beats[0].show[0], null);
+});
 test('fixes: uncued bars get distinct stable IDs without changing their data', () => {
   const beats = [{"say":"Picture a rooftop tank. It is partly full to start, and it needs to reach three quarters full. For the first stretch, the pump pushes water in while the leak pulls water out. After that, the leak is sealed, and only the pump is running.","show":[{"type":"bars","rows":[{"label":"Tank volume","segments":[{"id":"startseg","value":210,"label":"start 210 L","color":"orange"},{"id":"gap","value":150,"label":"need 150 L","color":"grey"}]}],"total":{"label":"75% = 360 L","color":"grey"}}],"cues":[]},{"say":"Three piles: five gold, four silver, three bronze. Twelve tokens in all. We scoop out two with one hand, so order never matters.","show":[{"type":"bars","rows":[{"label":"gold","segments":[{"value":5,"label":"5","color":"orange"}]},{"label":"silver","segments":[{"value":4,"label":"4"}]},{"label":"bronze","segments":[{"value":3,"label":"3","color":"purple"}]}],"total":{"label":"12 tokens","color":"green"}}],"cues":[]}];
   const original = beats.map((b) => structuredClone(b.show[0]));
