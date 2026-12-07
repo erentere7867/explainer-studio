@@ -51,8 +51,11 @@ const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
 /** Numeric value of an option such as "198/17 minutes", "86.9084 amu", or "3.1 × 10^3 L"; null if not numeric. */
 export function optionValue(s) {
   const text = String(s).replace(/−/g, '-');
-  const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(?![\d.,])/.exec(text);
+  const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(.*)$/s.exec(text);
   if (fraction) {
+    const unit = fraction[3].trim();
+    if (unit && (!/^[\p{L}°%]/u.test(unit) || /\p{L}\s+\d/u.test(unit)
+      || /^(?:e[+-]?\d|(?:x|times|plus|minus|ln|log|sin|cos|tan)\b)/i.test(unit) || unitKey(unit) === null)) return null;
     const value = Number(fraction[1]) / Number(fraction[2]);
     return Number.isFinite(value) ? value : null;
   }
@@ -70,7 +73,8 @@ export function verifyAnswer(q, ans) {
   if (vals.length && vals.every((v) => v !== null) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
   if (ans.value != null && vals.length && vals.every((v) => v !== null)) {
     const rel = vals.map((v) => Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12));
-    const k = rel.indexOf(Math.min(...rel));
+    const closest = Math.min(...rel), picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
+    const k = rel[picked] === closest ? picked : rel.indexOf(closest);
     if (rel[k] > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
     if (option && option !== LETTERS[k]) return { problem: `the program picked ${option}, but the closest option to ${ans.value} is ${LETTERS[k]}` };
     option = LETTERS[k];

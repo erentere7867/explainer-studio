@@ -61,6 +61,17 @@ await test('answer check: closest option, disagreement and distance', () => {
   assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
   assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');
 });
+await test('fraction options must not parse the beginning of an expression as its value', () => {
+  assert.equal(optionValue('1/2 + ln 2'), null);
+  assert.equal(optionValue('1/2e3'), null);
+  assert.equal(optionValue('1/2 kg/m²'), 0.5);
+  assert.deepEqual(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
+await test('answer check: a selected option tied for closest is not rejected', () => {
+  assert.deepEqual(verifyAnswer({ options: ['1/2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);
