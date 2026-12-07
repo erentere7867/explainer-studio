@@ -255,6 +255,25 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
+  const wrappers = [{"type":"figure","items":[{"type":"text","text":"Cross-section: bottom {grey|2 m}, height {grey|1.2 m}, sides lean {grey|0.75 m} out per {grey|1 m} up. Length {grey|8 m}."},{"type":"math","tex":"\\text{bottom } 2\\ \\text{m},\\quad \\text{rise } 1.2\\ \\text{m},\\quad \\text{length } 8\\ \\text{m}"}]},{"type":"figure","items":[{"type":"text","text":"Drone →    {grey|←←← wind}    target"}]}];
+  for (const figure of wrappers) {
+    figure.side = 'right';
+    const beats = [{ say: 'Picture the problem.', show: [figure] }];
+    const plan = { ...ref, boards: [{ role: 'picture', title: 'Picture the problem', beats }] };
+    const { report } = settled(plan, 0);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(beats[0].show, figure.items.map((block) => ({ ...block, side: 'right' })));
+  }
+  const child = { type: 'piston', id: 'cyl', ...COMPONENTS.piston.example };
+  const beats = [{ say: 'Watch it expand.', show: [{ type: 'figure', items: [child] }],
+    cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'expand' }] }];
+  const plan = { ...ref, boards: [{ role: 'picture', title: 'One component', beats }] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beats[0].show, [child]);
+  assert.equal(beats[0].cues[0].target, 'cyl.expansion');
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
