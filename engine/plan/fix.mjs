@@ -3,9 +3,9 @@
 import { LETTERS } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
-import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
+import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
-import { shownText, validateBoard } from './validate.mjs';
+import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
 export { boardTex, chemInMaths, findPhrase, normalize, objectAt, renameFields, resolveInlineCalc, texColours } from './normalize.mjs';
@@ -105,10 +105,24 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     for (const cue of beat.cues || []) if (typeof cue?.target === 'string') reserved.add(cue.target.split('.')[0]);
   }
   const optionBlocks = [...ids].filter(([, t]) => t.kind === 'options').map(([id]) => id);
+  let movedDerived = false;
 
   for (const e of report.errors) {
     const { path, code } = e;
-    if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
+    if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
+      const beat = beatOf(path);
+      const entries = beat?.derived;
+      if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
+      const names = new Set([...Object.keys(evalScope), ...(board.derived || []).map((entry) => entry.name)]);
+      if (entries.some(({ name }) => { if (names.has(name)) return true; names.add(name); return false; })) continue;
+      const derivedScope = { ...evalScope };
+      if (addDerived(entries, derivedScope, [], () => path).length) continue;
+      if (entries.length) (board.derived ||= []).push(...entries);
+      Object.assign(evalScope, derivedScope);
+      delete beat.derived;
+      movedDerived ||= entries.length > 0;
+      fix(path, 'moved derived entries to the board');
+    } else if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
       const block = objectAt(plan, path);
       if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
       let n = 1;
@@ -203,6 +217,9 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   }
   for (const x of insertions.sort((a, b) => b.at - a.at)) x.show.splice(x.at, 0, x.block);
   if (dropped.size) for (const k of board.beats) if (Array.isArray(k.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
+  if (movedDerived) {
+    for (const change of resolveInlineCalc(board, evalScope)) fix('boards[' + bi + ']', 'inline calc: ' + change);
+  }
   return fixes;
 }
 

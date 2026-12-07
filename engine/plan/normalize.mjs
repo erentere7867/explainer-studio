@@ -133,7 +133,7 @@ export function resolveInlineCalc(board, scope = {}) {
     added.set(expr, name);
     return name;
   };
-  const replaceCalc = (s, opts) => {
+  const replaceCalc = (s, { timing = false, ...format }) => {
     if (typeof s !== 'string' || !s.includes('{{')) return s;
     return s.replace(/\{\{([^}:]+?)(?::(\d+))?\}\}/g, (full, rawExpr, sfStr) => {
       const expr = rawExpr.trim();
@@ -144,8 +144,8 @@ export function resolveInlineCalc(board, scope = {}) {
         val = evalExpr(expr, scope);
         if (!Number.isFinite(val)) return full;
       } catch { return full; }
-      ensureDerived(expr, val);
-      const out = formatCalcValue(val, sf, opts);
+      if (!timing) ensureDerived(expr, val);
+      const out = formatCalcValue(val, sf, format);
       fixes.push(`{{${rawExpr}${sfStr !== undefined ? `:${sfStr}` : ''}}} -> ${out}`);
       return out;
     });
@@ -153,8 +153,12 @@ export function resolveInlineCalc(board, scope = {}) {
   for (const beat of board.beats || []) {
     if (!beat || typeof beat !== 'object') continue;
     if (typeof beat.say === 'string' && beat.say.includes('{{')) beat.say = replaceCalc(beat.say, { spoken: true });
-    for (const blk of beat.show || []) {
+    for (const cue of Array.isArray(beat.cues) ? beat.cues : []) {
+      if (typeof cue?.at === 'string') cue.at = replaceCalc(cue.at, { spoken: true, timing: true });
+    }
+    for (const blk of Array.isArray(beat.show) ? beat.show : []) {
       if (!blk || typeof blk !== 'object') continue;
+      if (typeof blk.at === 'string') blk.at = replaceCalc(blk.at, { spoken: true, timing: true });
       if (blk.type === 'math' && typeof blk.tex === 'string') {
         blk.tex = replaceCalc(blk.tex, { inMath: true });
       } else {

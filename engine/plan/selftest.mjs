@@ -278,6 +278,84 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: move beat-derived entries to the board without rewriting them', () => {
+  const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
+  const second = { name: 'rp_calc', expr: 'r_parallel', unit: 'ohm', means: 'equivalent resistance of the pair' };
+  const third = { name: 'two_branches', expr: '2*rp_calc' };
+  const board = { role: 'concept', title: 'A parallel fork', derived: [first], beats: [
+    { say: 'Start at the fork.', derived: [second] },
+    { say: 'Then combine the two branches.', derived: [third] },
+  ] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  const { report, fixes } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(fixes.length, 2);
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.ok(board.beats.every((beat) => !Object.hasOwn(beat, 'derived')));
+
+  board.beats[0].derived = [{ ...second, expr: '10' }];
+  const conflict = settled(plan, 0);
+  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.equal(board.beats[0].derived[0].expr, '10');
+});
+test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [{
+    say: 'The branch value is {{branch}}.',
+    show: [{ type: 'text', text: 'Branch value: {{branch}}' }],
+    derived: [{ name: 'branch', expr: '4+2' }],
+  }] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  normalize(plan);
+  const { report } = settled(plan, 0);
+  assert.equal(board.beats[0].show[0].text, 'Branch value: 6');
+  assert.equal(board.beats[0].say, 'The branch value is 6.');
+  assert.deepEqual(report.errors, []);
+});
+test('validation rejects an unresolved inline calculation in board text', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [
+    { say: 'Read the branch value.', show: [{ type: 'text', text: 'Branch value: {{missing}}' }] },
+  ] };
+  assert.match(validateBoard({ ...ref, boards: [board] }, 0).errors[0]?.message ?? '', /unresolved inline calculation/);
+});
+test('fixes: inline calculations keep reveal timing phrases in sync with narration', () => {
+  const piston = structuredClone(ref.boards[1].beats.flatMap((b) => b.show ?? [])
+    .flatMap((block) => block.type === 'figure' ? block.items : [block]).find((block) => block.id === 'cyl'));
+  for (const hoisted of [true, false]) {
+    const derived = [{ name: 'branch', expr: '4+2' }];
+    const beat = {
+      say: 'The branch value is {{branch}}.',
+      show: [{ type: 'text', id: 'value', text: 'Branch value: {{branch}}', at: 'branch value is {{branch}}' }, piston],
+      cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'branch value is {{branch}}' }],
+      ...(hoisted && { derived }),
+    };
+    const board = { role: 'concept', title: 'Timed reveal', beats: [beat], ...(!hoisted && { derived }) };
+    const plan = { ...ref, boards: [board] };
+    normalize(plan);
+    const { report } = settled(plan, 0);
+    assert.deepEqual(report.errors, []);
+    assert.equal(beat.cues[0].at, 'branch value is 6');
+    assert.equal(beat.show[0].at, 'branch value is 6');
+  }
+});
+test('fixes: timing-only calculations do not establish number provenance', () => {
+  for (const timingField of ['block', 'cue']) {
+    const at = 'the value is {{1400+39}}';
+    const block = { type: 'text', id: 'value', text: 'The value is 1439.' };
+    const cue = { do: 'highlight', target: 'value' };
+    const timed = timingField === 'block' ? block : cue;
+    timed.at = at;
+    const board = { role: 'concept', title: 'Timed value', beats: [
+      { say: 'Notice that the value is 1439.', show: [block], cues: [cue] },
+    ] };
+    const plan = { ...ref, facts: {}, boards: [board] };
+    normalize(plan);
+    assert.equal(timed.at, 'the value is 1439');
+    const { errors } = validateBoard(plan, 0);
+    assert.ok(errors.some((e) => e.code === 'UNTRACED_NUMBER' && e.number === '1439'), JSON.stringify(errors));
+    assert.equal(board.derived, undefined);
+  }
+});
 test('fixes: a null display block stays a repairable validation error', () => {
   const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
   const plan = { ...ref, boards: [board] };
