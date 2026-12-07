@@ -8,7 +8,7 @@ import { effectiveStyle, fullSchema } from './schema.mjs';
 import { tex } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
-import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
+import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
@@ -319,19 +319,24 @@ test('fixes: cues written on the board go into their beats; a caption a drawing 
   assert.deepEqual(b.beats[1].cues.map((c) => c.target), ['bars.work', 'bars.guide']);
   assert.deepEqual(b.beats[0].show[1], { type: 'text', text: 'where the energy went' });
 });
-test('fixes: a number with made-up digits or a wrong last digit is written as the computed value; others stay refused', () => {
-  const v = [{ name: 'a', value: 24.20178 }, { name: 'b', value: 0.2785 }, { name: 'q', value: 86.9084 }, { name: 'r', value: 86.9086551 }];
-  assert.equal(snapNumber('24.2017', v), '24.2018'); // rounded down instead of to nearest
-  assert.equal(snapNumber('0.27847', v), '0.2785'); // more digits than the value has
-  assert.equal(snapNumber('86.9085', v), null); // between two values: not guessed
-  assert.equal(snapNumber('24.2081', v), null); // a swapped digit is a different number
-  assert.equal(snapNumber('24.3', v), null); // too few digits to be sure
+test('fixes: numbers with extra or swapped digits are reported, not rewritten', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].say = plan.boards[4].beats[4].say.replace(/74\.16/, '74.1616'); // q_bomb = 74.16 exactly
   plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: still refused
-  const { report, fixes } = settled(plan, 4);
-  assert.ok(fixes.some((f) => /74\.1616 written as the computed 74\.16/.test(f)), fixes.join('\n'));
-  assert.deepEqual(report.errors.map((e) => e.message), ['74.61 is not a computed value']);
+  const { report } = settled(plan, 4);
+  assert.match(plan.boards[4].beats[4].say, /74\.1616/);
+  assert.deepEqual(report.errors.map((e) => e.message), ['74.1616 is not a computed value', '74.61 is not a computed value']);
+});
+test('fixes: leave a literal tax multiplier unchanged even if it could be rounded to a known value', () => {
+  const plan = withFacts();
+  plan.facts.one = { value: 1 };
+  const beat = plan.boards[4].beats[4];
+  beat.say = 'Multiply by 1.085.';
+  beat.show[0].tex = 'x = 1.085';
+  const { report } = settled(plan, 4);
+  assert.equal(beat.say, 'Multiply by 1.085.');
+  assert.equal(beat.show[0].tex, 'x = 1.085');
+  assert.ok(report.errors.some((e) => e.number === '1.085'));
 });
 test('numbers: a spoken power of ten is part of the value; an integer\'s trailing zeros are its rounding', () => {
   assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626e-34']);
