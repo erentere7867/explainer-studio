@@ -378,14 +378,30 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
     numbersChecked: ctx.known ? boards.reduce((a, b) => a + (b.numbersChecked || 0), 0) : 0 } };
 }
 
-/** The whole plan at once (non-streaming use, tests, evaluation): the header, every board, then the lesson. */
-export function validatePlan(plan) {
+export const isBlockingLessonError = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
+export const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
+export const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
+
+export function liveBoardReport(report) {
+  return { ...report, errors: report.errors.filter((e) => !isBoardWarning(e)),
+    warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] };
+}
+
+/** The whole plan at once: the header, every board, then the lesson. */
+export function validatePlan(plan, { live = false } = {}) {
   if (!checkPlan(plan)) {
     return { ok: false, errors: ajvMessages(checkPlan.errors, '').map((e) => ({ path: e.path, message: e.message })), warnings: [], stats: null };
   }
   const ctx = lessonContext(plan);
-  const boards = plan.boards.map((_, bi) => validateBoard(plan, bi, ctx));
+  const boards = plan.boards.map((_, bi) => {
+    const report = validateBoard(plan, bi, ctx);
+    return live ? liveBoardReport(report) : report;
+  });
   const lesson = validateLesson(plan, boards, ctx);
+  if (live) {
+    lesson.warnings.push(...lesson.errors.filter((e) => !isBlockingLessonError(e)));
+    lesson.errors = lesson.errors.filter(isBlockingLessonError);
+  }
   // Board errors first, in board order, then the lesson's (the order a model reads them in).
   const errors = [...boards.flatMap((b) => b.errors), ...lesson.errors];
   const warnings = [...boards.flatMap((b) => b.warnings), ...lesson.warnings];

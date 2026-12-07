@@ -21,7 +21,7 @@ import { buildSegment, dropSegmentAudio, joinSegments, livePage } from '../build
 import { ttsUsage } from '../tts.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { effectiveStyle } from '../plan/schema.mjs';
-import { formatReport, lessonContext, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
+import { formatReport, isBlockingLessonError, isBoardWarning, isUntraced, lessonContext, liveBoardReport, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
 import { closeLists, normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { questionBoard } from './question-board.mjs';
@@ -92,15 +92,7 @@ export function computePlaybackStall(boards) {
 /** The only lesson-wide errors that fail a streamed lesson after its boards were shown: the answer missing, or not the
  * verified one (the harness has written a missing answer board by then, so this is one it could not write). The rest
  * (the template's order and counts, pauses, the key sentence) is the lesson's shape: kept, and reported. */
-export const isBlocking = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
-
-const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
-const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
-
-function liveBoardReport(report) {
-  return { ...report, errors: report.errors.filter((e) => !isBoardWarning(e)),
-    warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] };
-}
+export const isBlocking = isBlockingLessonError;
 
 /** The required boards missing before a board of role `next` (all of them when next is null): the style's required
  * roles ranked before it that were not placed often enough, in the template's order. */
