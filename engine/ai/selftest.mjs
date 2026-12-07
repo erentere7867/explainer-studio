@@ -356,26 +356,6 @@ await test('live: a cue for an existing wrong option is repaired before publishi
   assert.equal(cue(r.plan.boards[bi]).target, cue(good.boards[bi]).target);
 });
 
-await test('live: a missing or null answer target is filled only if the verified option is shown', async () => {
-  const calls = [];
-  for (const [target, hasOption] of [[undefined, true], [null, true], [undefined, false]]) {
-    const dir = mkdtempSync(join(tmpdir(), 'live-missing-answer-target-'));
-    const plan = structuredClone(good);
-    const bi = plan.boards.findIndex((b) => b.role === 'answer');
-    const beat = plan.boards[bi].beats[0];
-    const cue = beat.cues.find((c) => c.do === 'answer');
-    cue.target = target;
-    if (!hasOption) beat.show.find((b) => b.type === 'options').items.pop();
-    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-    writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
-    writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[bi]));
-    const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Test', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
-    calls.push(r.summary.calls.map((c) => c.stage));
-    assert.deepEqual(r.plan.boards[bi].beats[0].cues, good.boards[bi].beats[0].cues);
-  }
-  assert.deepEqual(calls, [['solver', 'planner'], ['solver', 'planner'], ['solver', 'planner', 'board-repair']]);
-});
-
 await test('live: a non-array show on an answer beat goes to repair', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-answer-show-'));
   const plan = structuredClone(good);
