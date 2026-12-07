@@ -360,22 +360,16 @@ test('fixes: maths markup the board would show as typed goes into $...$', () => 
   assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
   assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
 });
-await test('sanitize: preserve every untouched field of recorded Teach boards', async () => {
-  const { sanitizeBoard } = await import('./sanitize.mjs');
-  const finalBoard = {"role":"picture","title":"Picture it: the tank filling","beats":[{"say":"Here is the tank. It holds 480 litres when full, and right now it has 210.","show":[{"type":"two_bulbs","id":"tank","bulbs":[{"gas":"reservoir","volume":210,"color":"orange"},{"gas":"target","volume":360,"color":"blue"}],"caption":"Start 210 L · target 360 L"}],"cues":[{"do":"highlight","target":"tank.bulb0","at":"210"}]},{"say":"The pump pours in 17 litres every minute. For the first 8 minutes a leak also drains 6 litres every minute. After that the leak is sealed.","show":[{"type":"text","text":"{green|Pump: +17 L/min} · {purple|Leak: −6 L/min for first 8 min}"}]},{"say":"The question: from the moment the pump switches on, how long until the tank hits 75 percent full? Pause and guess whether it is closer to 9 minutes or 12.","pause":5,"show":[{"type":"box","kind":"rule","title":"The puzzle","text":"How many minutes until the tank is {blue|75% full}?"}]}]};
-  const freshBoard = {"role":"step","title":"Step 2 of 3 · How do the two leg times add to 2.5 hours?","layout":"split","beats":[{"say":"Step two. The two legs are flown one after the other, so their times add up to the whole flight, 2.5 hours. Write the sum and set it equal to 2.5.","show":[{"type":"math","tex":"\\purple{\\frac{120}{\\orange{v-20}}+\\frac{120}{\\green{v+20}}}=\\purple{2.5}"}]},{"say":"A rough check before any algebra: a reasonable airspeed is a bit over 100, because the wind hurts more than it helps. Pause: does 100 look sensible?","show":[{"type":"box","kind":"rule","title":"Estimate","text":"Answer a little above 100 km/h?"}],"side":"right","pause":5}]};
-  const finalExpected = structuredClone(finalBoard);
-  finalExpected.beats[0].show[0].bulbs.forEach((bulb) => { bulb.volume = String(bulb.volume); });
-  const freshExpected = structuredClone(freshBoard);
-  delete freshExpected.beats[1].side;
-  for (const [board, expected] of [[finalBoard, finalExpected], [freshBoard, freshExpected]]) {
-    const plan = { style: 'teach', boards: [board], colors: { blue: 'target', orange: 'start', purple: 'time', green: 'gain' } };
-    const warnings = [];
-    const report = sanitizeBoard(plan, 0, undefined, { warn: (...args) => warnings.push(args) });
-    assert.deepEqual(report.errors, []);
-    assert.equal(JSON.stringify(board), JSON.stringify(expected));
-    assert.ok(warnings.length);
-  }
+await test('live coercion preserves authored values and leaves malformed blocks for repair', async () => {
+  const { coerceBoardText } = await import('./coerce-text.mjs');
+  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bulbs.', show: [
+    { type: 'two_bulbs', id: 'tank', bulbs: [{ gas: 'reservoir', volume: 210 }, { gas: 'target', volume: 360 }] },
+    { type: 'list', items: 'invalid array' },
+  ], side: 'right' }] };
+  const expected = structuredClone(board);
+  expected.beats[0].show[0].bulbs.forEach((b) => { b.volume = String(b.volume); });
+  assert.equal(coerceBoardText(board).length, 2);
+  assert.deepEqual(board, expected);
 });
 
 test('fixes: a list left open before the next key is closed', () => {

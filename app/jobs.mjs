@@ -387,7 +387,7 @@ export function createJobManager({ config, db, ledger, sse }) {
       if (existsSync(solution) && !(await readdir(mine).catch(() => [])).some((n) => n.startsWith(`${qid}-`))) {
         await mkdir(mine, { recursive: true }); await cp(solution, join(mine, `${qid}-shared.json`));
       }
-      const r = await runEngine(lesson, ['check', lessonDir, '--only', part, '--rebuild']);
+      const r = await runEngine(lesson, ['check', lessonDir, '--only', part, '--rebuild', '--live-plan']);
       if (!succeeded(r, lesson) || !(await stat(join(dir, 'index.html')).then((st) => st.mtimeMs >= lesson.started, () => false))) return fail(lesson, r);
       await completeLesson(lesson, dir, { summaryName: 'summary.json', isReused: true, extra: { page: `/lesson/${job.id}/${part}/`, video: null, mp4: null } });
     };

@@ -12,9 +12,12 @@ const BOX_TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', wa
 
 const TEXT_FIELDS = {
   text: (b) => [[b, 'text']], heading: (b) => [[b, 'text']], note: (b) => [[b, 'text']], box: (b) => [[b, 'title'], [b, 'text']],
-  list: (b) => (b.items || []).map((_, i) => [b.items, i]), options: (b) => (b.items || []).map((_, i) => [b.items, i]),
-  table: (b) => (b.rows || []).flatMap((r) => (Array.isArray(r) ? r.map((_, i) => [r, i]) : [])),
+  list: itemSlots, options: itemSlots,
+  table: (b) => Array.isArray(b.rows) ? b.rows.flatMap((r) => (Array.isArray(r) ? r.map((_, i) => [r, i]) : [])) : [],
 };
+function itemSlots(b) {
+  return Array.isArray(b.items) ? b.items.map((_, i) => [b.items, i]) : [];
+}
 
 /** The index just after the brace that closes the one opening at `open`, or -1 when it is never closed. */
 export function closing(s, open) {
@@ -170,7 +173,7 @@ export function resolveInlineCalc(board, scope = {}) {
 }
 
 /** Deterministic pre-validation normalization applied to every plan and board before checking. */
-export function normalize(plan) {
+export function normalize(plan, { preserve = false } = {}) {
   const fixes = [];
   const scope = {};
   const textFacts = new Set();
@@ -191,7 +194,7 @@ export function normalize(plan) {
         fixes.push(`${prefix}.derived[${di}] (${d.name || '?'}): precision suffix stripped from expr ("${d.expr}" -> "${cleaned}")`);
         d.expr = cleaned;
       }
-      if (typeof d.expr === 'string' && textFacts.size) {
+      if (!preserve && typeof d.expr === 'string' && textFacts.size) {
         let names = [];
         try { names = exprNames(d.expr); } catch {}
         const refsText = names.filter((n) => textFacts.has(n));

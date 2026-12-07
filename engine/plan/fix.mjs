@@ -20,11 +20,14 @@ function boardIds(board) {
       let parts = [];
       try { parts = partNames(type, params); } catch {}
       ids.set(b.id, { kind: 'component', parts });
-    } else if (b.type === 'options' && b.id) ids.set(b.id, { kind: 'options', letters: (b.items || []).map((_, k) => LETTERS[k]) });
+    } else if (b.type === 'options' && b.id && Array.isArray(b.items)) ids.set(b.id, { kind: 'options', letters: b.items.map((_, k) => LETTERS[k]) });
     else if (b.id) ids.set(b.id, { kind: 'block' });
     for (const m of JSON.stringify(b).matchAll(/\{[a-z]*#([\w-]+)\|/g)) ids.set(m[1], { kind: 'phrase' });
   };
-  for (const k of board.beats || []) for (const b of k.show || []) (b?.type === 'figure' ? b.items || [] : [b]).forEach(add);
+  for (const k of Array.isArray(board.beats) ? board.beats : []) for (const b of Array.isArray(k?.show) ? k.show : []) {
+    if (b?.type !== 'figure') add(b);
+    else if (Array.isArray(b.items)) b.items.forEach(add);
+  }
   return ids;
 }
 
@@ -83,7 +86,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
 /**
  * Deterministic board repairs keyed on validator error codes (`e.code`), applied before any LLM repair call.
  */
-export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null } = {}) {
+export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, preserve = false } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   const evalScope = scope ? { ...scope } : (() => {
     const s = {};
@@ -107,7 +110,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       if (!o || !beat || typeof beat.say !== 'string') continue;
       const phrase = findPhrase(o.at, beat.say);
       if (phrase) { fix(path, `at "${o.at}" -> "${phrase}"`); o.at = phrase; }
-      else { fix(path, `at "${o.at}" is not said: fires when the beat starts`); delete o.at; }
+      else if (!preserve) { fix(path, `at "${o.at}" is not said: fires when the beat starts`); delete o.at; }
     } else if (code === 'UNKNOWN_ID') {
       const cue = objectAt(plan, path);
       if (!cue?.target) continue;
@@ -118,32 +121,34 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         : ['answer', 'pick', 'strike'].includes(cue.do) && optionBlocks.length === 1 && /^[A-H]$/.test(part || '') ? `${optionBlocks[0]}.${part}`
           : !part && owners.length === 1 ? `${owners[0]}.${head}` : null;
       if (target) { fix(path, `target "${cue.target}" -> "${target}"`); cue.target = target; }
-      else { fix(path, `cue at "${cue.target}", which is not on this board, dropped`); dropped.add(cue); }
+      else if (!preserve) { fix(path, `cue at "${cue.target}", which is not on this board, dropped`); dropped.add(cue); }
     } else if (code === 'UNKNOWN_PART') {
       const cue = objectAt(plan, path), parts = ids.get(e.head)?.parts || [];
       if (!cue?.target) continue;
       const want = String(e.part || '').toLowerCase();
       const match = parts.filter((p) => p.toLowerCase() === want || p.toLowerCase() === `el_${want}`);
       if (match.length === 1) { fix(path, `target "${cue.target}" -> "${e.head}.${match[0]}"`); cue.target = `${e.head}.${match[0]}`; }
-      else if (cue.do !== 'reveal') { fix(path, `target "${cue.target}" -> "${e.head}" (it has no such part)`); cue.target = e.head; }
-      else { fix(path, `reveal of "${cue.target}", which does not exist, dropped`); dropped.add(cue); }
+      else if (!preserve && cue.do !== 'reveal') { fix(path, `target "${cue.target}" -> "${e.head}" (it has no such part)`); cue.target = e.head; }
+      else if (!preserve) { fix(path, `reveal of "${cue.target}", which does not exist, dropped`); dropped.add(cue); }
     } else if (code === 'NO_PARTS') {
       const cue = objectAt(plan, path);
-      if (cue?.target && e.head) { fix(path, `target "${cue.target}" -> "${e.head}"`); cue.target = e.head; }
+      if (!preserve && cue?.target && e.head) { fix(path, `target "${cue.target}" -> "${e.head}"`); cue.target = e.head; }
     } else if (code === 'REVEAL_NEEDS_PART') {
       const cue = objectAt(plan, path);
       if (!cue) continue;
-      if (ids.get(cue.target)?.kind === 'component') { fix(path, 'reveal of a whole component (drawn with its block) dropped'); dropped.add(cue); }
-      else { fix(path, 'reveal of a block is a highlight'); cue.do = 'highlight'; }
+      if (ids.get(cue.target)?.kind === 'component') {
+        if (!preserve) { fix(path, 'reveal of a whole component (drawn with its block) dropped'); dropped.add(cue); }
+      }
+      else if (!preserve) { fix(path, 'reveal of a block is a highlight'); cue.do = 'highlight'; }
     } else if (code === 'OPTION_CUE_INVALID') {
       const cue = objectAt(plan, path);
       if (!cue) continue;
       if (cue.do === 'answer' && board.role === 'answer' && verified?.option && optionBlocks.length === 1) {
         fix(path, `target "${cue.target}" -> "${optionBlocks[0]}.${verified.option}"`);
         cue.target = `${optionBlocks[0]}.${verified.option}`;
-      } else { fix(path, `cue at "${cue.target}", not an option on this board, dropped`); dropped.add(cue); }
+      } else if (!preserve) { fix(path, `cue at "${cue.target}", not an option on this board, dropped`); dropped.add(cue); }
     } else if (code === 'ANSWER_CUE_WRONG') {
-      const done = answerCue(board, e.expected, options);
+      const done = (!preserve || !e.actual) && answerCue(board, e.expected, options);
       if (done) fix(path, done);
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'cues' && Array.isArray(board.cues)) {
       if (!Array.isArray(board.beats) || !board.beats.length) continue;
@@ -164,7 +169,8 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         const show = objectAt(plan, item[1]).show, top = show[Number(item[2])];
         insertions.push({ show, at: Number(item[2]) + 1, block: { type: 'text', text: value, ...(top.side && { side: top.side }) } });
         fix(path, `"${field}" shown as a text block under it`);
-      } else fix(path, `unknown field "${field}" dropped`);
+      } else if (preserve && !(field === 'colour' && o.color === value)) continue;
+      else fix(path, `unknown field "${field}" dropped`);
       delete o[field];
     } else if (code === 'BAD_ENUM') {
       const key = /\.(\w+)$/.exec(path)?.[1], o = key && objectAt(plan, path.slice(0, -key.length - 1));
@@ -173,7 +179,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const hits = value ? allowed.filter((a) => value.includes(String(a).toLowerCase())) : [];
       if (hits.length === 1) { fix(path, `"${o[key]}" -> "${hits[0]}"`); o[key] = hits[0]; }
     } else if (code === 'UNTRACED_NUMBER' || e.number) {
-      const snapped = snapNumber(e.number, values);
+      const snapped = !preserve && snapNumber(e.number, values);
       const beat = beatOf(path);
       if (snapped && beat) {
         const re = new RegExp(`(?<![\\d.])${e.number.replace('.', '\\.')}(?![\\d]|\\.\\d)`, 'g');
@@ -231,12 +237,18 @@ function answerCue(board, letter, options) {
 export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
-  if (plan.boards[bi].role === 'answer' && verified?.option && r.answerCue?.letter !== verified.option) {
+  const board = plan.boards[bi];
+  if (board.role === 'answer' && verified?.option) {
+    const wrong = (Array.isArray(board.beats) ? board.beats : []).flatMap((beat) => Array.isArray(beat?.cues) ? beat.cues : [])
+      .filter((cue) => cue?.do === 'answer' && typeof cue.target === 'string')
+      .map((cue) => cue.target.split('.')[1]).find((letter) => letter && letter !== verified.option);
+    if (!wrong && r.answerCue?.letter === verified.option) return r;
     r.errors.push({
       code: 'ANSWER_CUE_WRONG',
       expected: verified.option,
+      actual: wrong,
       path: `boards[${bi}]`,
-      message: r.answerCue ? `the answer cue picks ${r.answerCue.letter}, but the verified answer is ${verified.option}`
+      message: wrong ? `the answer cue picks ${wrong}, but the verified answer is ${verified.option}`
         : `the answer board must pick the verified answer ${verified.option} with an "answer" cue`,
       fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }`,
     });
@@ -245,14 +257,14 @@ export function checkBoard(plan, bi, ctx, verified) {
 }
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
-export function settleBoard(plan, bi, ctx, verified) {
+export function settleBoard(plan, bi, ctx, verified, { preserve = false } = {}) {
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
     if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
-    const done = fixBoard(plan, bi, report, { values, verified, scope });
+    const done = fixBoard(plan, bi, report, { values, verified, scope, preserve });
     if (!done.length) break;
     fixes.push(...done);
     report = checkBoard(plan, bi, ctx, verified);
