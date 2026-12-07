@@ -86,6 +86,19 @@ await test('live: open-answer boxes compare values in compatible units', () => {
   assert.equal(check(String.raw`$\Delta V = 1.974 \times 10^4\ \text{mL}$`), false, 'TeX numbers and units are supported');
 });
 
+await test('live: open-answer boxes compare the result, not the sense check', () => {
+  const check = (text) => {
+    const plan = { ...good, boards: [{ role: 'answer', title: 'Answer', beats: [{
+      say: 'Here is the volume.', show: [{ type: 'box', kind: 'answer', title: 'Result', text }],
+    }] }] };
+    return settleBoard(plan, 0, lessonContext(plan), { option: null, value: 19.738, unit: 'L' })
+      .report.errors.some((e) => e.code === 'ANSWER_VALUE_WRONG');
+  };
+  assert.equal(check(String.raw`{purple|$\Delta V = 0.01974$ m³ $= 19.74$ L} ✓ ≈ 20 L`), false);
+  assert.equal(check('Volume = 74.61 L ≈ 19.74 L'), true);
+  assert.equal(check('Volume ≈ 19.74 L'), false);
+});
+
 await test('live: an empty capped repair makes one DeepSeek request', async () => {
   const { EnvHttpProxyAgent, MockAgent } = await import('undici');
   const mock = new MockAgent();

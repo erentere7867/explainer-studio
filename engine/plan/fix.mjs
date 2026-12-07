@@ -238,7 +238,7 @@ function readBoxQuantity(result) {
   const useFraction = fraction && (!decimal || fraction.index <= decimal.index);
   const match = useFraction ? fraction : decimal;
   if (!match) return null;
-  const unit = text.slice(match.index + match[0].length).split(/[✓✔]/, 1)[0].trim()
+  const unit = text.slice(match.index + match[0].length).trim()
     .replace(/\^\{([+-]?\d+)\}/g, '^$1').replace(/\s*\(\s*(?:compare|check|about)\b.*$/i, '').replace(/[}\s.]+$/, '');
   if (useFraction) {
     const value = (fraction[1] === '-' ? -1 : 1) * Number(fraction[2] ?? fraction[4]) / Number(fraction[3] ?? fraction[5]);
@@ -250,8 +250,9 @@ function readBoxQuantity(result) {
 }
 
 function matchesOpenAnswer(text, verified) {
-  const result = text.split(/(?<![<>=])=(?![=])|\\approx|≈/).at(-1);
-  const shown = readBoxQuantity(result);
+  const result = text.split(/[✓✔]/, 1)[0];
+  const shown = result.split(/\\approx\b|≈/)
+    .map((part) => readBoxQuantity(part.split(/(?<![<>=])=(?![=])/).at(-1))).find(Boolean);
   if (!shown || !Number.isFinite(shown.value)) return false;
   const expected = shown.unit ? inUnit(verified, shown.unit) : verified.value;
   return expected !== null && Math.abs(shown.value - expected) <= shown.tolerance * 1.0001;
