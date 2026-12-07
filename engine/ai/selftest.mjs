@@ -46,12 +46,83 @@ await test('options are read as numbers', () => {
   assert.equal(optionValue('3,1e3 L'), 3100);
   assert.equal(optionValue('Silver'), null);
 });
+await test('fraction options are compared by their value, not their numerator', () => {
+  assert.equal(optionValue('198/17 minutes'), 198 / 17);
+  assert.equal(optionValue('−2 / 9'), -2 / 9);
+  assert.equal(optionValue('1/0'), null);
+  const q = { options: ['3/10', '7/29', '10/29', '12/29'] };
+  assert.deepEqual(verifyAnswer(q, { value: 12 / 29, option: 'D' }), { value: 12 / 29, option: 'D', unit: undefined });
+  assert.match(verifyAnswer(q, { value: 12 / 29, option: 'B' }).problem, /closest option.*is D/);
+});
 await test('answer check: closest option, disagreement and distance', () => {
   assert.deepEqual(verifyAnswer(q, { value: 19.738, option: 'E', unit: 'L' }), { option: 'E', value: 19.738, unit: 'L' });
   assert.deepEqual(verifyAnswer({ options: [] }, { value: 2.5, unit: 'M' }), { option: null, value: 2.5, unit: 'M' }); // open question
   assert.match(verifyAnswer(q, { value: 19.738, option: 'D' }).problem, /closest option to 19.738 is E/);
   assert.match(verifyAnswer(q, { value: 30 }).problem, /more than 1.5% away/);
   assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'A' }).option, 'A');
+});
+await test('fraction options must not parse the beginning of an expression as its value', () => {
+  assert.equal(optionValue('1/2 + ln 2'), null);
+  assert.equal(optionValue('1/2e3'), null);
+  assert.equal(optionValue('1/2 kg/m²'), 0.5);
+  assert.deepEqual(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
+await test('answer check: a selected option tied for closest is not rejected', () => {
+  assert.deepEqual(verifyAnswer({ options: ['1/2', '0.5'] }, { value: 0.5, option: 'B' }),
+    { value: 0.5, option: 'B', unit: undefined });
+});
+await test('answer check: an equal numeral in another unit is not tied', () => {
+  const q = { options: ['1/2 m', '0.5 cm', '50 cm'] };
+  assert.match(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer(q, { value: 0.5, unit: 'm', option: 'C' }).option, 'C');
+});
+await test('answer check: grouped units and unparsed distractors do not bypass numeric checks', () => {
+  assert.equal(optionValue('1/2 (m/s)'), 0.5);
+  assert.match(verifyAnswer({ options: ['1/2 (m/s)', '0.75 m/s', 'none of these'] },
+    { value: 0.5, unit: 'm/s', option: 'B' }).problem, /closest option.*is A/);
+  assert.equal(verifyAnswer({ options: ['1/2 + ln 2', '0.5'] }, { value: 0.5, option: 'B' }).option, 'B');
+});
+await test('answer check: spelled-out option units match solver abbreviations', () => {
+  for (const [options, value, unit, option] of [
+    [['96 kilometers per hour', '100 kilometers per hour', '104 kilometers per hour'], 100, 'km/h', 'B'],
+    [['7.15 meters', '14.65 meters', '18.40 meters'], 14.65, 'm', 'B'],
+    [['1800 joules', '2700 joules', '3600 joules'], 3600, 'J', 'C'],
+    [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
+  ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
+});
+await test('answer check: per scopes a compound denominator', () => {
+  const q = { options: ['5 J/(g K)', '5 J K/g', '6 J/(g K)'] };
+  const answer = { value: 5, unit: 'joules per g K', option: 'A' };
+  assert.deepEqual(verifyAnswer(q, answer), answer);
+  assert.match(verifyAnswer(q, { ...answer, option: 'B' }).problem, /closest option.*is A/);
+});
+await test('units: a dotted denominator matches a spelled-out denominator', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('J/g·K', 'joules per g K'));
+  assert.ok(sameUnit('J/(g·K)', 'J/g·K'));
+  assert.ok(!sameUnit('J K/g', 'J/g·K'));
+});
+await test('units: repeated and leading per form denominators', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('joules per g per K', 'J/(g K)'));
+  assert.ok(sameUnit('per second', 's^-1'));
+});
+await test('units: a slash after a grouped denominator divides again', async () => {
+  const { sameUnit } = await import('../shared/units.mjs');
+  assert.ok(sameUnit('m per (s) / s', 'm/s^2'));
+  assert.ok(!sameUnit('m per (s) / s', 'm'));
+});
+await test('quiz grading: an explicit cancelled unit is not an omitted unit', async () => {
+  const { checkReply } = await import('./quiz.mjs');
+  const q = { options: [], unit: 'm', answer: { value: 5 } };
+  assert.deepEqual(checkReply(q, '5 meters per meter'), { correct: false, why: 'unit' });
+  assert.deepEqual(checkReply(q, '5'), { correct: true });
+  assert.deepEqual(checkReply({ ...q, unit: 'm/m' }, '5 meters per meter'), { correct: true });
+});
+await test('answer check: a parsed distractor cannot disprove a selected unparsed option', () => {
+  const q = { options: [String.raw`$\frac{1}{2}$`, '0.501'] };
+  assert.equal(verifyAnswer(q, { value: 0.5, option: 'A' }).option, 'A');
 });
 await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
