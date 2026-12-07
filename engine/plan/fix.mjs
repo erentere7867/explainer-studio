@@ -153,6 +153,11 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const style = effectiveStyle(plan.style, plan.options);
       const laterRequiredRole = Object.keys(style?.required || {}).some((role) => style.ranks[role][0] > style.ranks[board.role]?.[0]);
       if (board.pause && (streaming ? !laterRequiredRole : bi === plan.boards.length - 1)) continue;
+      if (board.pause) {
+        const used = plan.boards.reduce((sum, b) => sum + (Array.isArray(b?.beats) ?
+          b.beats.filter((beat) => typeof beat?.pause === 'number' && beat.pause > 0).length : 0), 0);
+        if (used >= (style?.pauses[1] ?? 0)) continue;
+      }
       last.pause = board.pause;
       delete board.pause;
       fix(path, 'pause moved to the end of the last beat');

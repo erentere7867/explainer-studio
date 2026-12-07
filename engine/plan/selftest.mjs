@@ -265,6 +265,18 @@ test('fixes: do not relocate a pause onto the closing narration', () => {
     assert.equal(board.beats[0].pause, undefined);
   }
 });
+test('fixes: do not relocate a pause that exceeds the lesson pause budget', () => {
+  for (const [style, options, priorPauses, expected] of [
+    ['quick', {}, 0, undefined], ['teach', { pauses: false }, 0, undefined], ['explain', {}, 2, undefined], ['explain', {}, 1, 5],
+  ]) {
+    const board = { role: 'step', title: 'Step 1 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
+    const earlier = { role: 'idea', title: 'The idea', beats: Array.from({ length: priorPauses }, () => ({ say: 'Try it first.', pause: 4 })) };
+    const plan = { ...ref, style, options, boards: [earlier, board] };
+    const { report } = settleBoard(plan, 1, lessonContext(plan), null, { streaming: true });
+    assert.equal(report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'), expected === undefined, style);
+    assert.equal(board.beats[0].pause, expected);
+  }
+});
 test('fixes: a board-level pause belongs at the end of the last beat', () => {
   const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"circuit","id":"circ","source":{"label":"24 V","color":"grey"},"elements":[{"id":"r4","kind":"resistor","label":"4 Ω","value":"4 Ω","branch":"main","color":"blue"},{"id":"r6","kind":"resistor","label":"6 Ω","value":"6 Ω","branch":"parallel","color":"purple"},{"id":"r12","kind":"resistor","label":"12 Ω","value":"12 Ω","branch":"parallel","color":"green"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
   const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };
