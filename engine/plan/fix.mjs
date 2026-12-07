@@ -216,13 +216,21 @@ function answerCue(board, letter, options) {
     !beat || typeof beat.say !== 'string' ||
     (beat.show !== undefined && !Array.isArray(beat.show)) ||
     (beat.cues !== undefined && !Array.isArray(beat.cues)) ||
-    beat.cues?.some((cue) => cue?.do === 'answer' && typeof cue.target !== 'string'))) return null;
+    beat.cues?.some((cue) => cue?.do === 'answer' && cue.target != null && typeof cue.target !== 'string'))) return null;
   const cues = board.beats.flatMap((k) => (k.cues || []).filter((c) => c?.do === 'answer'));
   const named = (L) => board.beats.findIndex((k) => typeof k.say === 'string' && new RegExp(`\\b(?:option|answer is|answer|choice)\\s+${L}\\b`, 'i').test(shownText(k.say)));
   const blocks = board.beats.flatMap((k, ki) => (k.show || []).filter((b) => b?.type === 'options' && b.id).map((b) => [ki, b]));
   if (blocks.length > 1) return null;
   const wrong = cues.map((c) => c.target?.split('.')[1]).find((L) => L && L !== letter);
   if (wrong && named(wrong) >= 0) return null;
+  const missing = cues.filter((c) => c.target == null);
+  if (missing.length) {
+    const block = blocks[0]?.[1];
+    if (!Array.isArray(block?.items) || !block.items.some((_, i) => LETTERS[i] === letter)) return null;
+    const target = `${block.id}.${letter}`;
+    for (const cue of missing) cue.target = target;
+    return `filled missing answer cue target: ${target}`;
+  }
   let id = blocks[0]?.[1].id, ki = blocks[0]?.[0];
   if (!id) {
     if (!options?.length) return null;
