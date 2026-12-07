@@ -153,7 +153,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
           return;
         }
-        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id');
+        if ((isComponent || type === 'options') && !id) err(p, `a ${type} block needs an id`, 'cues point at it by id', { code: 'MISSING_ID' });
         if (id !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(id)) err(p, `id "${id}" must be letters, digits and _ starting with a letter`);
         if (isComponent) {
           let parts = [];
