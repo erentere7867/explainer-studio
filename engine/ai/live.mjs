@@ -42,6 +42,7 @@ export async function callStage({ qid, ai, stage, model, system, messages, opts 
   let r = await complete(model, { stage, system, messages, json: true, log, ...opts })
     .catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
   if (capped(r.finish)) {
+    if (stage === 'board-repair') throw new Error(`${qid}: ${stage} capped, not using a cut answer`);
     log(`${qid}: ${stage} call ${n} hit its ${opts.maxTokens}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${opts.maxTokens * 2}`);
     const first = r;
     r = mergeUsage(await complete(model, { stage, system, messages, json: true, log, ...opts, maxTokens: opts.maxTokens * 2 }), first);
@@ -92,6 +93,14 @@ export function computePlaybackStall(boards) {
  * verified one (the harness has written a missing answer board by then, so this is one it could not write). The rest
  * (the template's order and counts, pauses, the key sentence) is the lesson's shape: kept, and reported. */
 export const isBlocking = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
+
+const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
+const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
+
+function liveBoardReport(report) {
+  return { ...report, errors: report.errors.filter((e) => !isBoardWarning(e)),
+    warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] };
+}
 
 /** The required boards missing before a board of role `next` (all of them when next is null): the style's required
  * roles ranked before it that were not placed often enough, in the template's order. */
@@ -260,7 +269,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
 }
 
 export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, learner = null, lesson, label, llm, solverLlm = llm,
-  cacheDir, sharedDir = null, outDir, maxBoardRepairs = 2, parallel = 3, check = null, log = console.log }) {
+  cacheDir, sharedDir = null, outDir, maxBoardRepairs = 1, parallel = 3, check = null, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const t0 = Date.now(), tts0 = { ...ttsUsage };
@@ -381,7 +390,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     };
     const acceptBoard = async (bi) => {
       let r = settle(bi);
-      if (r.errors.length > 0 && r.errors.every((e) => e.number)) {
+      if (r.errors.some(isUntraced) && r.errors.every(isBoardWarning)) {
         const earlier = settled.slice(0, bi).filter(Boolean);
         if (earlier.length) {
           await Promise.allSettled(earlier);
@@ -389,24 +398,28 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
           r = settle(bi);
         }
       }
-      for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
+      r = liveBoardReport(r);
+      if (maxBoardRepairs > 0 && r.errors.length) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
         const req = repairRequest({ plan, bi, report: r, style, options });
         let text;
         try { text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' }); }
-        catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); break; } // dropped (and written again if needed)
-        try {
-          const fixed = parseJsonAnswer(text);
-          fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
-          if (!fixed.title || boards[bi].role === 'step') fixed.title = originalTitle[bi] || boards[bi].title;
-          const fixes = prepareBoard(plan, fixed);
-          if (fixes.length) (summary.normalized ||= []).push(...fixes);
-          if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
-          boards[bi] = fixed;
-        } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
-        r = settle(bi);
+        catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} repair failed: ${e.message}`); }
+        if (text !== undefined) {
+          try {
+            const fixed = parseJsonAnswer(text);
+            fixed.role = boards[bi].role; // a repair fixes the board; it does not make it another kind of board
+            if (!fixed.title || boards[bi].role === 'step') fixed.title = originalTitle[bi] || boards[bi].title;
+            const fixes = prepareBoard(plan, fixed);
+            if (fixes.length) (summary.normalized ||= []).push(...fixes);
+            if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); // a colour it declared is in the key now
+            boards[bi] = fixed;
+          } catch (e) { log(`${q.id}: board ${bi + 1} repair was not JSON: ${e.message}`); }
+          r = liveBoardReport(settle(bi));
+        }
       }
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
+      for (const w of r.warnings) log(`${q.id}: board ${bi + 1} warning: ${w.path}: ${w.message}`);
       if (!r.errors.length) {
         accepted[bi] = boards[bi];
         if (boards[bi].derived?.length) ctx = contextOf();
@@ -487,7 +500,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const final = { ...plan, boards: shown };
     const fctx = lessonContext(final);
     const report = validateLesson(final, final.boards.map((_, i) => validateBoard(final, i, fctx)), fctx);
-    // By now the student has watched these boards, each checked on its own (numbers traced, answer verified). What only
+    // By now the student has watched these boards, each checked on its own. What only
     // the whole lesson shows splits two ways: a wrong or missing answer still fails it; its shape (a dropped "spot"
     // board, the number of steps or pauses, how often the key sentence is said) is kept as a warning, so a correct lesson
     // that is a board short is not thrown away after it played.

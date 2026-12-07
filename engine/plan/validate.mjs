@@ -248,7 +248,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
     const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
     if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
-    if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text');
+    if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text', { code: 'NARRATION_STYLE' });
     if (/\[\[[^\]|]*\]\]/.test(beat.say)) err(kpath, 'malformed [[shown|spoken]]: missing "|"');
     const n = countWords(spokenText(beat.say));
     if (n > 70) warn(kpath, `${n} words in one beat`, 'split it into two beats so the board can change in between');
@@ -263,7 +263,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
   if (board.role === 'step' && !/^step/i.test(board.title)) warn(bpath, 'step titles orient the viewer', 'title it "Step k of N · [the question this step answers]"');
-  if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix);
+  if (board.role === 'question') for (const e of optionsReadAloud(plan, bi)) err(e.path, e.message, e.fix, { code: 'NARRATION_STYLE' });
   // Every number must trace back to the question or to the solver's computation. The board's own derived values are
   // computed first (over the lesson's), so a board can bring a value it needs and be repaired on its own.
   if (ctx.known) {
@@ -274,7 +274,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     }
     const nums = checkBoardNumbers(board, bi, values);
     errors.push(...nums.errors.slice(0, 12)); // with the number, for the harness's own fixes
-    if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`);
+    if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`, undefined, { code: 'UNTRACED_NUMBER_OVERFLOW' });
     res.numbersChecked = nums.checked;
   }
   res.words = boardWords; res.pauseSecs = boardPause;
