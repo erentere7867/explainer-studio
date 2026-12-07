@@ -145,6 +145,13 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     } else if (code === 'ANSWER_CUE_WRONG') {
       const done = answerCue(board, e.expected, options);
       if (done) fix(path, done);
+    } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'pause') {
+      const last = board.beats?.at(-1);
+      if (!last || typeof last !== 'object' || last.pause !== undefined
+        || !Number.isFinite(board.pause) || board.pause < 0 || board.pause > 15) continue;
+      last.pause = board.pause;
+      delete board.pause;
+      fix(path, 'pause moved to the end of the last beat');
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'cues' && Array.isArray(board.cues)) {
       if (!Array.isArray(board.beats) || !board.beats.length) continue;
       for (const cue of board.cues) {

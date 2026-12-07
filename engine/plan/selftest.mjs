@@ -255,6 +255,21 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: a board-level pause belongs at the end of the last beat', () => {
+  const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"circuit","id":"circ","source":{"label":"24 V","color":"grey"},"elements":[{"id":"r4","kind":"resistor","label":"4 Ω","value":"4 Ω","branch":"main","color":"blue"},{"id":"r6","kind":"resistor","label":"6 Ω","value":"6 Ω","branch":"parallel","color":"purple"},{"id":"r12","kind":"resistor","label":"12 Ω","value":"12 Ω","branch":"parallel","color":"green"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(board.pause, undefined);
+  assert.equal(board.beats[0].pause, undefined);
+  assert.equal(board.beats[1].pause, 5);
+  assert.equal(board.beats[0].cues[0].target, 'circ.r6');
+
+  board.pause = 3;
+  const conflict = settled(plan, 0);
+  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'));
+  assert.equal(board.beats[1].pause, 5);
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
