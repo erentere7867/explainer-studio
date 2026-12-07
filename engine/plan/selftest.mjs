@@ -255,6 +255,27 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: move beat-derived entries to the board without rewriting them', () => {
+  const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
+  const second = { name: 'rp_calc', expr: 'r_parallel', unit: 'ohm', means: 'equivalent resistance of the pair' };
+  const third = { name: 'two_branches', expr: '2*rp_calc' };
+  const board = { role: 'concept', title: 'A parallel fork', derived: [first], beats: [
+    { say: 'Start at the fork.', derived: [second] },
+    { say: 'Then combine the two branches.', derived: [third] },
+  ] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  const { report, fixes } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(fixes.length, 2);
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.ok(board.beats.every((beat) => !Object.hasOwn(beat, 'derived')));
+
+  board.beats[0].derived = [{ ...second, expr: '10' }];
+  const conflict = settled(plan, 0);
+  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
+  assert.deepEqual(board.derived, [first, second, third]);
+  assert.equal(board.beats[0].derived[0].expr, '10');
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair

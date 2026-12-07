@@ -4,7 +4,7 @@ import { LETTERS } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
-import { shownText, validateBoard } from './validate.mjs';
+import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
 export { boardTex, chemInMaths, findPhrase, normalize, objectAt, renameFields, resolveInlineCalc, texColours } from './normalize.mjs';
@@ -102,7 +102,19 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
 
   for (const e of report.errors) {
     const { path, code } = e;
-    if (code === 'AT_NOT_IN_SAY') {
+    if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
+      const beat = beatOf(path);
+      const entries = beat?.derived;
+      if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
+      const names = new Set([...Object.keys(evalScope), ...(board.derived || []).map((entry) => entry.name)]);
+      if (entries.some(({ name }) => { if (names.has(name)) return true; names.add(name); return false; })) continue;
+      const derivedScope = { ...evalScope };
+      if (addDerived(entries, derivedScope, [], () => path).length) continue;
+      if (entries.length) (board.derived ||= []).push(...entries);
+      Object.assign(evalScope, derivedScope);
+      delete beat.derived;
+      fix(path, 'moved derived entries to the board');
+    } else if (code === 'AT_NOT_IN_SAY') {
       const o = objectAt(plan, path), beat = beatOf(path);
       if (!o || !beat || typeof beat.say !== 'string') continue;
       const phrase = findPhrase(o.at, beat.say);

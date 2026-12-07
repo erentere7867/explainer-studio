@@ -80,6 +80,7 @@ const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫π
 
 const boardSchema = planSchema.properties.boards.items;
 const checkBoardShape = ajv.compile(boardSchema);
+export const isDerivedList = ajv.compile(boardSchema.properties.derived);
 const headerSchema = { ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')) };
 const checkHeaderShape = ajv.compile(headerSchema);
