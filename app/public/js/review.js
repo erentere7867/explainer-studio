@@ -15,7 +15,7 @@ const navPath = (r) => String(r || '/').replace(/^#/, '');
 let last = null; // the latest overview, so the home screen draws at once and updates when it arrives
 
 /** "today", "tomorrow", "in 3 days", or the date. */
-function when(ms) {
+export function when(ms) {
   const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
   return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : days < 7 ? `in ${days} days` : new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
@@ -23,7 +23,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** A mastery meter (0–1); its value is said, not shown: it is an estimate, not a computed number. */
 const meter = (p, label) => h('span', { class: 'meter', role: 'img', 'aria-label': `${label}: mastery about ${Math.round(p * 10) * 10}%` }, h('i', { style: { width: `${Math.round(p * 100)}%` } }));
 /** An idea with its mastery; clicking opens its concept detail sheet. */
-function conceptChip(c) {
+export function conceptChip(c) {
   const l = c.lessons?.[0];
   return h('button', { class: `mastery-chip ${c.status}`, type: 'button', title: l ? `${c.concept} · ${qLabel(l.qid)} · ${l.title}` : c.concept,
     onclick: () => openConceptSheet(c.concept) }, h('span', { class: 'name' }, c.concept), meter(c.mastery, c.concept));
@@ -77,7 +77,7 @@ function radarCard(list) {
 
 // ── on the home screen ──────────────────────────────────────────────────────────────────────────────────────────
 /** The review card and the strengths strip; the element fills itself (and stays hidden until there is something). */
-export function reviewHome() {
+export function reviewHome({ card = true, onData = null } = {}) {
   const el = h('section', { class: 'section review-home', hidden: true });
   const draw = (d) => {
     const hasContent = Boolean(d && (d.concepts?.length || d.recommendedNext || d.mistakeRadar?.length || d.readiness));
@@ -90,7 +90,7 @@ export function reviewHome() {
     fill(el,
       readinessCard(d.readiness, d.counts),
       recommendedCard(d.recommendedNext),
-      concepts.length ? h('button', { class: `review-card ${due ? 'due' : ''}`, type: 'button', onclick: () => go('/review') },
+      card && concepts.length ? h('button', { class: `review-card ${due ? 'due' : ''}`, type: 'button', onclick: () => go('/review') },
         h('span', { class: 'badge' }, icon('replay'), due ? h('b', {}, due) : null),
         h('span', { class: 'text' }, h('b', {}, due ? `Review · ${plural(due, 'idea')} due` : 'Review'),
           h('span', { class: 'sub' }, due ? d.due.slice(0, 3).map((c) => c.concept).join(' · ') + (due > 3 ? ' …' : '')
@@ -102,8 +102,9 @@ export function reviewHome() {
         strong.length ? h('div', { class: 'row' }, h('span', { class: 'label' }, 'Strengths'), h('div', { class: 'chips-row' }, strong.map(conceptChip))) : null,
         weak.length ? h('div', { class: 'row' }, h('span', { class: 'label' }, 'To practise'), h('div', { class: 'chips-row' }, weak.map(conceptChip))) : null) : null);
   };
-  draw(last);
-  load().then((d) => { last = d; draw(d); }).catch(() => {});
+  const show = (d) => { draw(d); onData?.(d); };
+  show(last);
+  load().then((d) => { last = d; show(d); }).catch(() => {});
   return el;
 }
 

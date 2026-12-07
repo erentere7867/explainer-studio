@@ -1,7 +1,8 @@
 // Explainer Studio: boot and routes.  #/ home · #/u/<upload> its questions · #/l/<upload>/<part> a lesson ·
-// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/review the daily review ·
+// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/c/<course> a course · #/review the daily review ·
 // #/welcome the first-run questions · #/memory what the student told us
 import { cheatView } from './cheat.js';
+import { courseView } from './courses.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { memoryView, welcomeView } from './memory.js';
@@ -31,6 +32,7 @@ function route() {
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
   else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
+  else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
   else if (path === '/review') leave = reviewView(app, params);
   else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) leave = welcomeView(app);
   else if (store.memory && path === '/memory') leave = memoryView(app);

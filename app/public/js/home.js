@@ -1,8 +1,10 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
 import { ago, cleanOptText, cleanQText, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
+import { askBox } from './ask.js';
+import { courseGrid, nextExam, shortDate } from './courses.js';
 import { go } from './main.js';
-import { reviewHome } from './review.js';
-import { openAccountSheet, openLibrary, openNewQuestion, openSettings, qLabel, sheet, typePicker } from './sheets.js';
+import { reviewHome, when } from './review.js';
+import { openAccountSheet, openLibrary, openSettings, qLabel, sheet, typePicker } from './sheets.js';
 import { LABEL, courseOf, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 function accountPillText(acc) {
@@ -46,33 +48,73 @@ function installHint() {
   return box;
 }
 
+/** A page's top bar with a way back home: { bar, sync } (sync redraws the account pill). */
+export function pageTop(title, ...extra) {
+  const acct = makeAccountPill();
+  return { sync: acct.sync, bar: topbar(acct.pill,
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
+    h('div', { class: 'title' }, title), ...extra) };
+}
+
+/** Today: the lesson to go back to, what is due for review, and the next exam. Each cell opens its place. */
+function todayStrip(overview) {
+  const cell = (label, big, text, path, extra = null) => h('button', { class: 'today-cell', type: 'button', onclick: () => go(path) },
+    h('span', { class: 'label' }, label), extra, big == null ? null : h('span', { class: 'big mono' }, big), h('span', { class: 'text' }, text));
+  const r = recentLessons().find((x) => x.lesson.status !== 'failed' && !x.lesson.resume?.done);
+  const due = overview?.due?.length || 0, exam = nextExam();
+  const l = r?.lesson, done = l?.status === 'done';
+  return h('div', { class: 'today' },
+    r ? cell(done ? 'Continue' : 'Being made', null,
+      h('span', {}, h('b', {}, rich(cleanQText(r.question?.text?.split('\n')[0] || r.job.name))),
+        h('small', { class: 'mono' }, done ? (l.resume?.t ? `${fmt(l.resume.t)} of ${fmt(l.seconds)}` : fmt(l.seconds)) : l.stage || 'Building')),
+      `/l/${r.job.id}/${r.part}`,
+      h('span', { class: 'shot' }, done ? h('img', { src: `/lesson/${r.job.id}/${r.part}/thumb/${l.boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'play' }, icon('play'))))
+      : h('div', { class: 'today-cell idle' }, h('span', { class: 'label' }, 'Continue'), h('span', { class: 'text' }, 'The lesson you stop in waits here.')),
+    due ? cell('Review', due, `${due === 1 ? 'idea is' : 'ideas are'} due today`, '/review')
+      : h('div', { class: 'today-cell idle' }, h('span', { class: 'label' }, 'Review'), h('span', { class: 'text' }, overview?.next ? `Nothing due. Next review ${when(overview.next)}.` : 'Nothing due.')),
+    exam ? cell('Next exam', exam.days, `${exam.days === 1 ? 'day' : 'days'} to ${exam.course.name} · ${shortDate(exam.course.exam)}`, `/c/${exam.course.id}`)
+      : store.memory ? cell('Next exam', null, h('span', {}, h('b', {}, 'No exam dates yet'), h('small', {}, 'Add one to count down to it')), '/memory')
+        : h('div', { class: 'today-cell idle' }, h('span', { class: 'label' }, 'Next exam'), h('span', { class: 'text' }, 'No exam dates.')));
+}
+
 export function homeView(root) {
-  const body = h('main', { class: 'page' });
+  const body = h('main', { class: 'page home' });
   const acct = makeAccountPill();
   root.replaceChildren(
     topbar(acct.pill, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio'))),
     h('div', { class: 'scroll' }, body));
-  let filter = '';
+  let filter = '', overview = null, topKey = null;
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Find an upload', 'aria-label': 'Find an upload', oninput: (e) => { filter = e.target.value.toLowerCase(); drawUploads(); } });
   const uploads = h('div', { class: 'uploads' });
   const empty = h('div', { class: 'empty' });
   const findRow = h('div', { class: 'field', hidden: true }, find);
-  const uploadsHead = h('span', { class: 'muted small' });
-  const review = reviewHome(); // the daily review and the strengths strip (review.js), kept across redraws
-  const helloSub = h('p', {}, 'Bring a question. You get a lesson that builds itself, step by step.');
-  const hour = new Date().getHours();
+  const uploadsHead = h('span', { class: 'muted small mono' });
+  const today = h('section', { class: 'section', 'aria-label': 'Today' }), courses = h('section', { class: 'section' });
+  const review = reviewHome({ card: false, onData: (d) => { overview = d; drawTop(); } }); // strengths, mistakes and what to do next (review.js)
+  const now = new Date(), hour = now.getHours();
   const continueSec = h('section', { class: 'section', hidden: true });
   const uploadsSec = h('section', { class: 'section' },
-    h('div', { class: 'section-head' }, h('h2', {}, 'Your uploads'), uploadsHead),
+    h('div', { class: 'section-head' }, h('h2', {}, 'All uploads'), uploadsHead),
     findRow, uploads, empty);
   fill(body,
-    h('div', { class: 'hello' }, h('h1', {}, hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'), helloSub),
+    h('div', { class: 'hello' },
+      h('p', { class: 'mono' }, now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
+      h('h1', {}, hour < 5 ? 'Still up.' : hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.', h('span', {}, 'What are you stuck on?'))),
+    askBox(),
     installHint(),
-    h('button', { class: 'start', type: 'button', onclick: openNewQuestion },
-      h('span', { class: 'plus' }, icon('plus')), h('span', {}, h('b', {}, 'New question'), h('span', { class: 'sub' }, 'Photo, scan, PDF or text')), icon('chevron')),
-    review,
-    continueSec,
-    uploadsSec);
+    today, courses, continueSec, review, uploadsSec);
+
+  function drawTop() {
+    const r = recentLessons().find((x) => x.lesson.status !== 'failed' && !x.lesson.resume?.done);
+    const key = JSON.stringify([r && [r.job.id, r.part, r.lesson.status, r.lesson.stage, Math.round(r.lesson.resume?.t || 0)], overview?.due?.length, overview?.concepts?.length,
+      store.memory?.courses, store.jobs.map((j) => [j.id, j.courseId, Object.keys(j.lessons || {}).length])]);
+    if (key === topKey) return;
+    topKey = key;
+    fill(today, todayStrip(overview));
+    fill(courses, h('div', { class: 'section-head' }, h('h2', {}, 'Courses'),
+      store.memory?.courses.length ? h('button', { class: 'link', type: 'button', onclick: () => go('/memory') }, 'Edit courses') : null), courseGrid(overview));
+    courses.hidden = !store.memory;
+  }
 
   const cardCache = new Map(); // jobId -> { rev, el }
   let lastRecentKey = null;
@@ -90,7 +132,7 @@ export function homeView(root) {
     const activeIds = new Set(store.jobs.map((j) => j.id));
     for (const id of cardCache.keys()) if (!activeIds.has(id)) cardCache.delete(id);
     const nodes = list.map((j) => {
-      const rev = `${j.rev || 0}:${j.opened || 0}`;
+      const rev = `${j.rev || 0}:${j.opened || 0}:${courseOf(j)?.name || ''}`;
       const hit = cardCache.get(j.id);
       if (hit && hit.rev === rev) return hit.el;
       const el = uploadCard(j);
@@ -101,14 +143,14 @@ export function homeView(root) {
   };
   const draw = () => {
     acct.sync();
-    const recent = recentLessons().filter((r) => r.lesson.status !== 'failed').slice(0, 10);
-    helloSub.hidden = recent.length > 0;
+    drawTop();
+    const recent = recentLessons().filter((r) => r.lesson.status !== 'failed').slice(0, 8);
     const recentKey = recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|');
     if (recentKey !== lastRecentKey) {
       lastRecentKey = recentKey;
       continueSec.hidden = !recent.length;
       if (recent.length) {
-        fill(continueSec, h('div', { class: 'section-head' }, h('h2', {}, 'Continue')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
+        fill(continueSec, h('div', { class: 'section-head' }, h('h2', {}, 'Recent lessons')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
       } else continueSec.replaceChildren();
     }
     drawUploads();
@@ -117,7 +159,7 @@ export function homeView(root) {
   return subscribe(draw);
 }
 
-function resumeCard({ job, part, lesson: l, question: q }) {
+export function resumeCard({ job, part, lesson: l, question: q }) {
   const done = l.status === 'done';
   const pct = done && l.seconds ? Math.min(100, (100 * (l.resume?.t || 0)) / l.seconds) : l.progress || 0;
   const first = l.boards?.[0]?.id || 's0';
@@ -131,7 +173,7 @@ function resumeCard({ job, part, lesson: l, question: q }) {
       h('span', {}, done ? `${LABEL[l.explanation]} · ${l.resume?.t ? `${fmt(l.resume.t)} of ${fmt(l.seconds)}` : fmt(l.seconds)}` : `${LABEL[l.explanation]} · ${l.stage || 'Building'}`)));
 }
 
-function uploadCard(j) {
+export function uploadCard(j) {
   const lessons = Object.values(j.lessons || {});
   const building = lessons.some((l) => ['queued', 'running'].includes(l.status));
   const n = j.questions?.length || 0, title = titleOf(j);

@@ -114,6 +114,19 @@ export function typePicker(value, onChange) {
   return box;
 }
 
+/** Sends a question (a file or its text) to be read, filed under a course when one is given, and opens it. */
+export async function sendQuestion({ file = null, text = '', explanation, courseId = null, onSent = null }) {
+  setSetting('explanation', explanation);
+  const form = new FormData();
+  if (file) form.append('file', await compressUploadImage(file)); else form.append('text', text);
+  form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
+  if (courseId != null) form.append('course', courseId);
+  const { id } = await api('/api/jobs', { method: 'POST', body: form });
+  onSent?.();
+  await refresh();
+  go(`/u/${id}?new=1`);
+}
+
 async function compressUploadImage(file, maxSide = 1600, quality = 0.85) {
   if (!file || !String(file.type || '').startsWith('image/') || file.size <= 400 * 1024) return file;
   try {
@@ -172,17 +185,10 @@ export function openNewQuestion() {
     err.hidden = true;
     const t = text.value.trim();
     if (!file && !t) { err.textContent = 'Add a file or paste the question first.'; err.hidden = false; return; }
-    setSetting('explanation', explanation);
     go_.disabled = true;
     go_.textContent = 'Uploading…';
     try {
-      const form = new FormData();
-      if (file) form.append('file', await compressUploadImage(file)); else form.append('text', t);
-      form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
-      const { id } = await api('/api/jobs', { method: 'POST', body: form });
-      close();
-      await refresh();
-      go(`/u/${id}?new=1`);
+      await sendQuestion({ file, text: t, explanation, onSent: () => close() });
     } catch (e) { err.textContent = friendly(e); err.hidden = false; go_.disabled = false; go_.textContent = 'Read the questions'; }
   }
   const close = sheet({
