@@ -60,18 +60,16 @@ await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 const fakeLesson = { short: 'Test', voice: { model: 'fake' }, pace: false };
-await test('live pipeline: solve, verify, stream, repair single board (offline replay)', async () => {
+await test('live pipeline: solve, verify, stream and sanitize without rewriting numbers (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
-  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[4])); // only board 5 has errors: repaired alone
   const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
   assert.equal(r.summary.solver.problem, null);
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
-  const repair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
-  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
-  assert.ok(r.summary.fixed.some((f) => /at "air presses down hard" is not said/.test(f)));
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
+  assert.ok(r.plan.boards[4].beats.some((beat) => beat.show?.some((block) => block.tex === flawed.boards[4].beats[4].show[0].tex)));
+  assert.ok(r.summary.sanitized.some((f) => /removed timing/.test(f.message)));
   assert.deepEqual(r.report.errors, []);
   assert.ok(r.report.stats.numbersChecked > 100);
   assert.equal(Object.keys(r.plan.facts).length, 12);
@@ -203,17 +201,17 @@ await test('player: streams use the same gesture-authorized audio element across
   assert.equal(window.player.state().playing, true);
 });
 
-await test('live: the question board plays first, boards stream in, a bad board is repaired on its own', async () => {
+await test('live: replay sanitizes a board before publishing without paid repairs', async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
   const { lineSplitter } = await import('./provider.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   const { boards, ...header } = good;
   const bad = structuredClone(boards[4]);
-  bad.beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: this board alone goes back to the model
+  bad.beats[4].show.push({ type: 'list', items: 'not an array' });
+  bad.beats[4].cues = [{ do: 'highlight', target: 'missing' }];
   const lines = [header, ...boards.slice(1, 4), bad, ...boards.slice(5)].map((x) => JSON.stringify(x));
   writeFileSync(join(dir, 'planner-1.txt'), lines.join('\n'));
-  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
   let checked;
@@ -228,16 +226,17 @@ await test('live: the question board plays first, boards stream in, a bad board 
   assert.deepEqual(events.filter((e) => e.type === 'board').map((e) => e.k), boards.map((_, i) => i));
   assert.ok(events.filter((e) => e.type === 'board').every((e) => e.published >= e.k + 1 && e.title && e.dur > 0));
   assert.deepEqual(events.at(-1), { ...events.at(-1), type: 'done', boards: boards.length });
-  assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board-repair', 'planner']);
+  assert.deepEqual(stages.filter((x) => x !== 'solver'), ['planner']);
   assert.equal(r.plan.boards.length, boards.length);
   const feed = liveFeed(out);
   assert.equal(feed.status, 'done');
   assert.equal(feed.segments.length, boards.length);
   assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
   assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
-  const repair = readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  assert.match(repair, /FIX board 5 [\s\S]*74\.61 is not a computed value/);
-  assert.ok(repair.length < 3 * 3500, `${repair.length} characters`); // one board and the lesson's brief, not the planner's conversation
+  assert.ok(r.summary.sanitized.some((x) => /removed list block/.test(x.message)));
+  assert.ok(r.summary.sanitized.some((x) => /with id "missing"/.test(x.message)));
+  assert.deepEqual(r.plan.boards[4].beats[4].show, boards[4].beats[4].show);
+  assert.deepEqual(r.plan.boards[4].beats[4].cues, []);
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
   assert.equal(checked, tl.dur);
@@ -281,57 +280,52 @@ await test('live: a streamed board brings a derived value; later boards may show
   const { questionRecord } = await import('./tutor.mjs');
   assert.match(questionRecord({ plan: r.plan }), /parts = 1 \+ 2\.591 = 3\.591/); // the tutor knows it too
 
-  // The board that declares it is dropped (its repairs fail): a later board showing the value is refused.
+  // A dropped board does not make its derived values available to later boards.
   const dir2 = mkdtempSync(join(tmpdir(), 'live-derived-dropped-'));
   writeFileSync(join(dir2, 'solver-1.txt'), solverAnswer);
   const broken = structuredClone(lesson);
-  broken[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // and a typed number no repair fixes
+  broken[4].beats.forEach((beat) => { delete beat.show; });
   writeFileSync(join(dir2, 'planner-1.txt'), [header, ...broken.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
-  // With the cascading number-repair barrier, board 7 waits for board 5 to finish repairing before repairing itself:
-  // board 5's 2 repairs (board-repair-1, board-repair-2) both fail -> board 5 is dropped -> board 7 then repairs (board-repair-3).
-  writeFileSync(join(dir2, 'board-repair-1.txt'), JSON.stringify(broken[4]));
-  writeFileSync(join(dir2, 'board-repair-2.txt'), JSON.stringify(broken[4]));
-  writeFileSync(join(dir2, 'board-repair-3.txt'), JSON.stringify(boards[6])); // board 7 without the value
   const r2 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
-    llm: `replay:${dir2}`, outDir: join(dir2, 'out'), maxBoardRepairs: 2, log: () => {} });
+    llm: `replay:${dir2}`, outDir: join(dir2, 'out'), log: () => {} });
   assert.deepEqual(r2.summary.dropped.map((d) => d.bi), [4]);
-  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-repair-3.prompt.txt'), 'utf8'), /FIX board 7 [\s\S]*3\.591 is not a computed value/);
+  assert.deepEqual(r2.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.match(readFileSync(join(dir2, 'out', 'ai', 'board-7.report.txt'), 'utf8'), /3\.591 is not a computed value/);
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan).map((d) => d.name), ['wrong_way_work']); // the dropped board's "parts" is gone
 });
-await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
-  const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');
-  assert.deepEqual(missingRoles(['question', 'idea', 'step'], 'quick', {}, 'spot'), ['answer']);
-  assert.deepEqual(missingRoles(['question', 'idea', 'step', 'answer'], 'quick'), ['spot']);
-  assert.deepEqual(missingRoles(['question', 'concept'], 'teach', {}, 'concept'), []); // a concept may come before the picture
+await test('live: missing boards are not regenerated; a missing answer still fails', async () => {
+  const { liveLesson, liveFeed } = await import('./live.mjs');
   const { boards, ...header } = good;
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-  const run = async (written) => {
-    const dir = mkdtempSync(join(tmpdir(), 'live-complete-'));
+  const run = async (omit, invalidCue = false) => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-missing-'));
     writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-    // The writer leaves out the answer (between the steps and "spot") and the recap (the last board).
-    writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => !['answer', 'recap'].includes(b.role))].map((b) => JSON.stringify(b)).join('\n'));
-    written.forEach((b, i) => writeFileSync(join(dir, `board-write-${i + 1}.txt`), JSON.stringify(b)));
+    const written = structuredClone(boards.slice(1).filter((b) => b.role !== omit));
+    if (invalidCue) for (const beat of written.find((b) => b.role === 'answer').beats) {
+      for (const cue of beat.cues || []) if (cue.do === 'answer') cue.target = 'absent.E';
+    }
+    writeFileSync(join(dir, 'planner-1.txt'), [header, ...written].map((b) => JSON.stringify(b)).join('\n'));
     const outDir = join(dir, 'out');
     const result = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }).catch((e) => e);
-    return { result, outDir, dir };
+    return { result, outDir };
   };
-  // The answer board without its cue, as a cheap writer might write it: the harness adds the cue on the options.
-  const answer = structuredClone(boards.find((b) => b.role === 'answer'));
-  delete answer.beats[0].cues;
-  const ok = await run([answer, boards.at(-1)]);
+  const ok = await run('recap');
   assert.ok(!(ok.result instanceof Error), ok.result.message);
-  assert.deepEqual(ok.result.plan.boards.map((b) => b.role), boards.map((b) => b.role)); // each where it belongs
-  assert.deepEqual(ok.result.summary.written.map((w) => w.role), ['answer', 'recap']);
+  assert.deepEqual(ok.result.plan.boards.map((b) => b.role), boards.filter((b) => b.role !== 'recap').map((b) => b.role));
+  assert.deepEqual(ok.result.summary.calls.map((c) => c.stage), ['solver', 'planner']);
   assert.deepEqual(ok.result.summary.lesson.errors, []);
-  assert.match(readFileSync(join(ok.outDir, 'ai', 'board-write-1.prompt.txt'), 'utf8'), /WRITE the missing board \(after "Step 4 of 4 · Cubic metres to litres", before "How to spot[^"]*"\): role "answer"[\s\S]*pick option E/);
   assert.equal(liveFeed(ok.outDir).status, 'done');
-  // When the answer board cannot be written, the lesson fails, and what played keeps playing.
-  const bad = await run([]);
+  const bad = await run('answer');
   assert.match(bad.result.message, /"answer" board/);
   const feed = liveFeed(bad.outDir);
   assert.equal(feed.status, 'failed');
   assert.ok(feed.segments.length > 5);
+  const invalid = await run(null, true);
+  assert.match(invalid.result.message, /no "answer" cue/);
+  const raw = JSON.parse(readFileSync(join(invalid.outDir, 'ai', 'live-summary.json'), 'utf8'));
+  assert.deepEqual(raw.answerCueLoss, [{ bi: boards.findIndex((b) => b.role === 'answer'), before: 1, after: 0 }]);
+  assert.deepEqual(raw.calls.map((c) => c.stage), ['solver', 'planner']);
 });
 
 await test('live: attached questions use the verified transcription on the opening board', async () => {

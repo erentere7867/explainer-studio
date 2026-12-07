@@ -268,17 +268,3 @@ ${report}
 THE BOARD:
 ${JSON.stringify(board)}`;
 }
-
-/** A board the lesson is missing, written on its own: `at` is where it goes in the plan (the boards before it are
- * plan.boards[0..at-1]). */
-export function boardWritePrompt(plan, at, { role, title, style, options = {}, next = null, note = '' }) {
-  const st = effectiveStyle(style || plan.style, options);
-  const before = plan.boards[at - 1];
-  const pauses = st.pauses[1] ? 'Pauses: only where this role asks for one; the beat after a pause reveals the answer.' : 'No pauses.';
-  return `${lessonBrief(plan)}
-${boardExtras(plan, at, null)}
-WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next ? `, before "${next}"` : ', the last board'}): role "${role}", title "${title}".
-What it does (${st.name}): ${st.roleText(role)}
-${pauses}${note ? `\n${note}` : ''}
-${before ? `THE BOARD BEFORE IT (for its colours, symbols and voice):\n${JSON.stringify(before)}` : ''}`;
-}
