@@ -33,7 +33,7 @@ function levelFields() {
   const year = h('div', {});
   const drawYear = () => fill(year, YEARS[profile().level] ? choices('Which year?', 'year', YEARS[profile().level], { clearable: true }) : null);
   drawYear();
-  return [choices('Level', 'level', fromSet(store.memory.choices.levels), { onChange: drawYear }), year];
+  return [choices('Level', 'level', fromSet(store.memory.choices.levels), { clearable: true, onChange: drawYear }), year];
 }
 function fieldInput() {
   const input = h('input', { class: 'input', id: 'mem-major', maxlength: 80, autocomplete: 'off', placeholder: 'Mechanical engineering', value: profile().major,
