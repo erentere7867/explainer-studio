@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { effectiveStyle, fullSchema } from './schema.mjs';
-import { tex } from '../dsl.mjs';
+import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
 import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
@@ -387,6 +387,67 @@ test('fixes: maths markup the board would show as typed goes into $...$', () => 
   assert.equal(boardTex('weight \\times share, \\green{fast}, $\\green{x}$'), 'weight $\\times$ share, {green|fast}, $\\green{x}$');
   assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
   assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
+});
+test('currency dollar signs survive normalization, validation and rendering', () => {
+  for (const text of [
+    '{purple|$214.83} ÷ {green|1.085} = {orange|$198.00}',
+    '{orange|$198} ÷ {orange|0.825} = {blue|$240.00}',
+  ]) {
+    const box = { type: 'box', kind: 'answer', title: 'Price', text };
+    const plan = { ...ref, boards: [{ role: 'concept', title: 'Price', beats: [{ say: 'Work backwards.', show: [box] }] }] };
+    normalize(plan);
+    assert.equal(box.text, text);
+    assert.deepEqual(validateBoard(plan, 0).errors, []);
+    const html = words(box.text);
+    for (const price of text.match(/\$[\d.]+/g)) assert.ok(html.includes(price), html);
+    assert.ok(!html.includes('katex'));
+  }
+  const mixed = words('From $198 to $240, with $6 \\times 40$ as a check.');
+  assert.ok(mixed.includes('$198') && mixed.includes('$240') && mixed.includes('class="katex"'), mixed);
+});
+test('board math recognizes spaced, attached and adjacent spans from boardTex', () => {
+  for (const [source, spans] of [
+    ['\\( \\frac{a}{b} \\)', 1],
+    ['2\\times3', 1],
+    ['\\(x^{2}\\)\\(y^{2}\\)', 2],
+  ]) {
+    const text = boardTex(source);
+    const board = { role: 'concept', title: 'Inline math', beats: [
+      { say: 'Read the equation.', show: [{ type: 'text', text }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    assert.equal([...words(text).matchAll(/class="katex"/g)].length, spans, text);
+  }
+});
+test('price markers do not pair with padded or display math or other prices', () => {
+  for (const equation of ['$$x^2$$', '$ \\frac{a}{b} $']) {
+    const html = words(boardTex('Pay $20, then read ' + equation));
+    assert.ok(html.includes('$20'), html);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, 1, html);
+  }
+  for (const [text, prices] of [['$.50 or $1.25', ['$.50', '$1.25']], ['$ 20 or $30', ['$', '20', '$30']]]) {
+    const html = words(boardTex(text));
+    assert.ok(!html.includes('katex'), html);
+    for (const price of prices) assert.ok(html.includes('>' + price + '</span>'), html);
+  }
+});
+test('explicit math pairs take precedence; escaped and legacy prices stay literal', () => {
+  for (const [text, count, price] of [
+    ['Compare $2 - 1 $ and $x$.', 2],
+    ['Solve $2x=6$ 3 different ways.', 1],
+    ['Pay $20 for tax/fees + shipping, then $x$.', 1, '$20'],
+    ['Pay $20 $x$.', 1, '$20'],
+    ['Pay \\$12.50 for tax/fees + shipping or \\$20, then $x$.', 1, '$12.50'],
+  ]) {
+    const normalized = boardTex(text);
+    const board = { role: 'concept', title: 'Prices and math', beats: [
+      { say: 'Read this example.', show: [{ type: 'text', text: normalized }] },
+    ] };
+    assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, [], text);
+    const html = words(normalized);
+    assert.equal([...html.matchAll(/class="katex"/g)].length, count, text);
+    if (price) assert.ok(html.includes('>' + price + '</span>'), text);
+  }
 });
 test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';

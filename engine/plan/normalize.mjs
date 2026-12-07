@@ -2,6 +2,7 @@
 // inline `{{expr}}` calculation resolution, narration speech/symbol normalization, and field renaming.
 import { COLORS } from '../dsl.mjs';
 import { SPOKEN_SYMBOL, STAGE_DIRECTION, sayMarkup, speakFormulas, spokenSymbol } from '../shared/speech.mjs';
+import { mathSpans, splitMath } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames } from './components.mjs';
 import { QUANTITY_COLORS } from './schema.mjs';
 import { STAGE_DIRECTION as VOICE_DIRECTION } from './validate.mjs';
@@ -35,7 +36,7 @@ export function eachString(x, fn, key) {
 
 /** Puts complete \ce{...} outside $...$ inside maths delimiters so braces are not parsed as colour markup. */
 export function chemInMaths(s) {
-  return s.split(/(\$[^$]*\$)/).map((part, i) => {
+  return splitMath(s).map((part, i) => {
     if (i % 2) return part;
     let out = '', at = 0;
     for (let k = part.indexOf('\\ce{'); k >= 0; k = part.indexOf('\\ce{', at)) {
@@ -56,22 +57,19 @@ export function boardTex(s) {
   const words = out.replace(/\\text\{[^}]*\}|\\[A-Za-z]+/g, ' ');
   if (!out.includes('$') && /\\[A-Za-z]+/.test(out) && /=|\\frac/.test(out) && !/\\ce\{|\{[a-z]+(?:#[\w-]+)?\|/.test(out) && !/[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(words)) return `$${out}$`;
   for (let i = 0; ;) {
-    const insideMath = (pos) => {
-      let inM = false;
-      for (let k = 0; k < pos; k++) if (out[k] === '$' && out[k - 1] !== '\\') inM = !inM;
-      return inM;
-    };
     const re = /\\(blue|orange|green|purple|grey|yellow|pink)\{/g;
     re.lastIndex = i;
     const m = re.exec(out);
     if (!m) break;
-    if (insideMath(m.index)) { i = m.index + m[0].length; continue; }
+    if ([...mathSpans(out)].some(({ start, end }) => m.index > start && m.index < end)) {
+      i = m.index + m[0].length; continue;
+    }
     const end = closing(out, m.index + m[0].length - 1);
     if (end < 0) break;
     out = `${out.slice(0, m.index)}{${m[1]}|${out.slice(m.index + m[0].length, end - 1)}}${out.slice(end)}`;
     i = m.index + m[1].length + 2;
   }
-  return out.split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$)/).map((part, i) => {
+  return splitMath(out).map((part, i) => {
     if (i % 2) {
       const q = part.startsWith('$$') ? 2 : 1;
       return `${'$'.repeat(q)}${texColours(part.slice(q, -q))}${'$'.repeat(q)}`;
@@ -161,7 +159,7 @@ export function resolveInlineCalc(board, scope = {}) {
         blk.tex = replaceCalc(blk.tex, { inMath: true });
       } else {
         eachString(blk, (x) => (typeof x === 'string' && x.includes('{{')
-          ? x.split(/(\$[^$]*\$)/).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
+          ? splitMath(x).map((part, i) => replaceCalc(part, { inMath: i % 2 === 1 })).join('')
           : undefined));
       }
     }
