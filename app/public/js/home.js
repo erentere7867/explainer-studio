@@ -71,6 +71,7 @@ function todayStrip(overview) {
       h('span', { class: 'shot' }, done ? h('img', { src: `/lesson/${r.job.id}/${r.part}/thumb/${l.boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'play' }, icon('play'))))
       : h('div', { class: 'today-cell idle' }, h('span', { class: 'label' }, 'Continue'), h('span', { class: 'text' }, 'The lesson you stop in waits here.')),
     due ? cell('Review', due, `${due === 1 ? 'idea is' : 'ideas are'} due today`, '/review')
+      : overview?.concepts?.some((c) => c.lessons?.length) ? cell('Review', null, h('span', {}, h('b', {}, 'Nothing due'), h('small', {}, overview.next ? `Next review ${when(overview.next)}. Practise anyway` : 'Practise anyway')), '/review')
       : h('div', { class: 'today-cell idle' }, h('span', { class: 'label' }, 'Review'), h('span', { class: 'text' }, overview?.next ? `Nothing due. Next review ${when(overview.next)}.` : 'Nothing due.')),
     exam ? cell('Next exam', exam.days, `${exam.days === 1 ? 'day' : 'days'} to ${exam.course.name} · ${shortDate(exam.course.exam)}`, `/c/${exam.course.id}`)
       : store.memory ? cell('Next exam', null, h('span', {}, h('b', {}, 'No exam dates yet'), h('small', {}, 'Add one to count down to it')), '/memory')
