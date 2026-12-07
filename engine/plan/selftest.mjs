@@ -276,6 +276,25 @@ test('fixes: move beat-derived entries to the board without rewriting them', () 
   assert.deepEqual(board.derived, [first, second, third]);
   assert.equal(board.beats[0].derived[0].expr, '10');
 });
+test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [{
+    say: 'The branch value is {{branch}}.',
+    show: [{ type: 'text', text: 'Branch value: {{branch}}' }],
+    derived: [{ name: 'branch', expr: '4+2' }],
+  }] };
+  const plan = { ...ref, facts: {}, boards: [board] };
+  normalize(plan);
+  const { report } = settled(plan, 0);
+  assert.equal(board.beats[0].show[0].text, 'Branch value: 6');
+  assert.equal(board.beats[0].say, 'The branch value is 6.');
+  assert.deepEqual(report.errors, []);
+});
+test('validation rejects an unresolved inline calculation in board text', () => {
+  const board = { role: 'concept', title: 'Inline calculation', beats: [
+    { say: 'Read the branch value.', show: [{ type: 'text', text: 'Branch value: {{missing}}' }] },
+  ] };
+  assert.match(validateBoard({ ...ref, boards: [board] }, 0).errors[0]?.message ?? '', /unresolved inline calculation/);
+});
 test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair

@@ -126,6 +126,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       `add "${c}": "<what it stands for>" to "colors", or use a colour that is already in the key (${ctx.colors.join(', ')})`);
   };
   const checkMarkup = (path, s) => {
+    if (/\{\{[^{}]+\}\}/.test(s.replace(/\$[^$]*\$/g, ''))) {
+      err(path, 'unresolved inline calculation', 'use a known expression in the placeholder or write the computed value');
+    }
     for (const m of s.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|/g)) checkColor(path, m[1]);
     for (const m of s.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(path, m[1]);
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }

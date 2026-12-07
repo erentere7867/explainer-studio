@@ -2,7 +2,7 @@
 // and JSON unclosed-list repair. Re-exports normalization and speech helpers for existing callers.
 import { LETTERS } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
-import { closing, eachString, findPhrase, objectAt, renameFields } from './normalize.mjs';
+import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn, snapNumber } from './numbers.mjs';
 import { isDerivedList, shownText, validateBoard } from './validate.mjs';
 
@@ -99,6 +99,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   const beatOf = (path) => { const m = /^boards\[\d+\]\.beats\[(\d+)\]/.exec(path); return m ? board.beats[Number(m[1])] : null; };
   const ids = boardIds(board);
   const optionBlocks = [...ids].filter(([, t]) => t.kind === 'options').map(([id]) => id);
+  let movedDerived = false;
 
   for (const e of report.errors) {
     const { path, code } = e;
@@ -113,6 +114,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       if (entries.length) (board.derived ||= []).push(...entries);
       Object.assign(evalScope, derivedScope);
       delete beat.derived;
+      movedDerived ||= entries.length > 0;
       fix(path, 'moved derived entries to the board');
     } else if (code === 'AT_NOT_IN_SAY') {
       const o = objectAt(plan, path), beat = beatOf(path);
@@ -214,6 +216,9 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   }
   for (const x of insertions.sort((a, b) => b.at - a.at)) x.show.splice(x.at, 0, x.block);
   if (dropped.size) for (const k of board.beats) if (Array.isArray(k.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
+  if (movedDerived) {
+    for (const change of resolveInlineCalc(board, evalScope)) fix('boards[' + bi + ']', 'inline calc: ' + change);
+  }
   return fixes;
 }
 

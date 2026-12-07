@@ -155,7 +155,7 @@ export function resolveInlineCalc(board, scope = {}) {
   for (const beat of board.beats || []) {
     if (!beat || typeof beat !== 'object') continue;
     if (typeof beat.say === 'string' && beat.say.includes('{{')) beat.say = replaceCalc(beat.say, { spoken: true });
-    for (const blk of beat.show || []) {
+    for (const blk of Array.isArray(beat.show) ? beat.show : []) {
       if (!blk || typeof blk !== 'object') continue;
       if (blk.type === 'math' && typeof blk.tex === 'string') {
         blk.tex = replaceCalc(blk.tex, { inMath: true });
