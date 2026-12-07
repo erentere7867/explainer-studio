@@ -43,7 +43,7 @@ function route() {
 addEventListener('popstate', route);
 // "/" puts the cursor in the ask box, from anywhere that is not already a place to type.
 addEventListener('keydown', (e) => {
-  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], dialog')) return;
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"]')) return;
   const box = document.querySelector('.ask textarea');
   if (box) { e.preventDefault(); box.focus(); }
 });
