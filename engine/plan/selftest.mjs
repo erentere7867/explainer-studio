@@ -255,6 +255,20 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: an escaped dollar is never a display math delimiter', () => {
+  const equation = String.raw`\cos x \$ total`;
+  for (const [raw, expected] of [
+    ['$' + equation, equation],
+    ['$' + equation + '$', equation],
+    ['$' + equation + '$ amount', equation + String.raw`\ \text{amount}`],
+  ]) {
+    const block = { type: 'math', tex: raw };
+    const plan = { ...ref, boards: [{ role: 'step', title: 'Step 1 · Show the result', beats: [{ say: 'Here is the result.', show: [block] }] }] };
+    normalize(plan);
+    assert.equal(block.tex, expected);
+    assert.deepEqual(validateBoard(plan, 0).errors, []);
+  }
+});
 test('fixes: normalize the recorded display math wrappers without changing the equations', () => {
   const beats = [{"say":"Easier to count the pairs we throw out: no gold at all. Four silver plus three bronze is seven tokens, and seven choose two is seven times six halved, twenty-one.","show":[{"type":"math","tex":"$\\binom{7}{2}=\\dfrac{7\\times 6}{2}=21\\ \\text{no-gold pairs}"}]},{"say":"Same-colour inside the blue world means both gold, since both silver or both bronze pair would carry no gold and was thrown away. Five choose two is ten.","show":[{"type":"math","tex":"$\\orange{\\binom{5}{2}}=\\dfrac{5\\times 4}{2}=\\orange{10}$ both-gold pairs"}],"cues":[]}];
   const equations = beats.map((b) => b.show[0].tex);

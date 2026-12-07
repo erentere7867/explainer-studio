@@ -93,11 +93,11 @@ export function texColours(tex) {
 
 function mathTex(tex) {
   let t = String(tex).trim();
-  const dm = /^\$\$([\s\S]*)\$\$$/.exec(t) || /^\\\[([\s\S]*)\\\]$/.exec(t) || /^\\\(([\s\S]*)\\\)$/.exec(t);
+  const dm = /^\$\$((?:\\[\s\S]|[^\\])*?)\$\$$/.exec(t) || /^\\\[([\s\S]*)\\\]$/.exec(t) || /^\\\(([\s\S]*)\\\)$/.exec(t);
   if (dm) t = dm[1].trim();
-  else if (/^\$[^$]*\$$/.test(t)) t = t.slice(1, -1).trim();
+  else if (/^\$(?:\\[\s\S]|[^\\$])*\$$/.test(t)) t = t.slice(1, -1).trim();
   else {
-    const wrapped = /^\$\s*(\\[A-Za-z]+[^$]*?)(?:\$\s+([A-Za-z]+(?:[ -][A-Za-z]+)*))?$/.exec(t);
+    const wrapped = /^\$\s*(\\[A-Za-z]+(?:\\[\s\S]|[^\\$])*?)(?:\$\s+([A-Za-z]+(?:[ -][A-Za-z]+)*))?$/.exec(t);
     if (wrapped) t = wrapped[1].trim() + (wrapped[2] ? `\\ \\text{${wrapped[2]}}` : '');
   }
   return texColours(t);
