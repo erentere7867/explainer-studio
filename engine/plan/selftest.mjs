@@ -255,6 +255,13 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: a null show entry stays a repairable validation error', () => {
+  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
+  assert.equal(board.beats[0].show[0], null);
+});
 test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
   const wrappers = [{"type":"figure","items":[{"type":"text","text":"Cross-section: bottom {grey|2 m}, height {grey|1.2 m}, sides lean {grey|0.75 m} out per {grey|1 m} up. Length {grey|8 m}."},{"type":"math","tex":"\\text{bottom } 2\\ \\text{m},\\quad \\text{rise } 1.2\\ \\text{m},\\quad \\text{length } 8\\ \\text{m}"}]},{"type":"figure","items":[{"type":"text","text":"Drone →    {grey|←←← wind}    target"}]}];
   for (const figure of wrappers) {

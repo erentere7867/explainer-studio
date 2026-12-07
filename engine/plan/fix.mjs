@@ -90,7 +90,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     for (let si = (beat.show || []).length - 1; si >= 0; si--) {
       const figure = beat.show[si];
       const path = `boards[${bi}].beats[${ki}].show[${si}] (figure)`;
-      if (figure.type !== 'figure' || !Array.isArray(figure.items) || !figure.items.length
+      if (figure?.type !== 'figure' || !Array.isArray(figure.items) || !figure.items.length
         || Object.keys(figure).some((key) => !['type', 'id', 'side', 'at', 'items'].includes(key))
         || !report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.`))) continue;
       const { items, id, side, at } = figure;
