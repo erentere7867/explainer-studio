@@ -119,7 +119,9 @@ def answer(value=None, option=None, unit=""):
         v = None
     else:
         try:
-            v = float(_Fraction(value) if isinstance(value, str) and "/" in value else value)
+            if isinstance(value, str) and "/" in value:
+                value = _Fraction("/".join(part.strip() for part in value.split("/")))
+            v = float(value)
             if not _math.isfinite(v):
                 if option is None:
                     raise ValueError("answer must be finite")

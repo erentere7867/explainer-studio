@@ -1492,10 +1492,10 @@ await test('tutor: handwritten photo check (<seek>, <verdict>, source="photo" at
 await test('solver verifies a computed fraction passed as a string, not just the selected option', async () => {
   const { wrapSolver } = await import('./solver-prompts.mjs');
   const q = { options: ['3/10', '7/29', '10/29', '12/29'] };
-  for (const option of ['B', 'D']) {
+  for (const [option, spaced] of [['B', false], ['D', false], ['B', true], ['D', true]]) {
     const run = await runPythonAsync(wrapSolver(`from fractions import Fraction
 posterior = Fraction(12, 29)
-answer(str(posterior), option="${option}")`));
+answer(str(posterior)${spaced ? '.replace("/", " / ")' : ''}, option="${option}")`));
     assert.ok(run.ok, run.error);
     const { answer } = JSON.parse(run.stdout.trim().split('\n').pop());
     assert.equal(answer.value, 12 / 29);
