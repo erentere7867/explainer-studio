@@ -1,7 +1,7 @@
 // The app's state: the library (uploads, their questions and lessons) as the server pushes it, the student's settings
 // (kept on this device), and the theme. Views subscribe and redraw only what changed.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null };
+export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null };
 
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
@@ -164,6 +164,27 @@ export async function loadAccount() {
   } catch {
     return null;
   }
+}
+
+// ── what the student told us (app/memory.mjs): profile, courses with exam dates, stated preferences ──────────────────
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit(); };
+/** Without it (the request failed) the app works as before: nothing is asked, nothing is personal. */
+export async function loadMemory() { try { store.memory = await api('/api/memory'); } catch (e) { console.warn(e); } }
+export const saveProfile = async (patch) => remember(await api('/api/memory/profile', json('PATCH', patch)));
+export const addCourse = async (name) => remember({ courses: [...store.memory.courses, (await api('/api/memory/courses', json('POST', { name }))).course] });
+export async function setCourse(id, patch) {
+  const { course } = await api(`/api/memory/courses/${id}`, json('PATCH', patch));
+  remember({ courses: store.memory.courses.map((c) => (c.id === id ? course : c)) });
+}
+export async function dropCourse(id) {
+  await api(`/api/memory/courses/${id}`, { method: 'DELETE' });
+  remember({ courses: store.memory.courses.filter((c) => c.id !== id) });
+}
+export const addPreference = async (text) => remember({ preferences: [...store.memory.preferences, (await api('/api/memory/preferences', json('POST', { text }))).preference] });
+export async function dropPreference(id) {
+  await api(`/api/memory/preferences/${id}`, { method: 'DELETE' });
+  remember({ preferences: store.memory.preferences.filter((x) => x.id !== id) });
 }
 
 export async function switchPlan(plan) {

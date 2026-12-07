@@ -24,6 +24,7 @@ function makeAccountPill() {
 }
 
 const topbar = (accountBtn, ...middle) => h('header', { class: 'topbar' }, ...middle, accountBtn,
+  store.memory ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'What your tutor knows', onclick: () => go('/memory') }, icon('user')) : null,
   h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: openSettings }, icon('settings')));
 
 function statusChip(l) {

@@ -1,11 +1,13 @@
 // Explainer Studio: boot and routes.  #/ home · #/u/<upload> its questions · #/l/<upload>/<part> a lesson ·
-// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/review the daily review
+// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/review the daily review ·
+// #/welcome the first-run questions · #/memory what the student told us
 import { cheatView } from './cheat.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
+import { memoryView, welcomeView } from './memory.js';
 import { reviewView } from './review.js';
 import { sheetView } from './sheet.js';
-import { listen, loadAccount, loadSettings } from './store.js';
+import { listen, loadAccount, loadMemory, loadSettings, store } from './store.js';
 
 const app = document.getElementById('app');
 let leave = null;
@@ -30,6 +32,8 @@ function route() {
   else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if (path === '/review') leave = reviewView(app, params);
+  else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) leave = welcomeView(app);
+  else if (store.memory && path === '/memory') leave = memoryView(app);
   else leave = homeView(app);
   app.dataset.view = path.split('/')[1] || 'home';
 }
@@ -54,6 +58,6 @@ fitHomeScreenApp();
 addEventListener('resize', fitHomeScreenApp);
 // Safari ignores user-scalable=no; its own pinch gesture is refused here (the board's pinch uses pointer events).
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
-await Promise.all([loadSettings(), loadAccount()]);
+await Promise.all([loadSettings(), loadAccount(), loadMemory()]);
 route();
 listen();
