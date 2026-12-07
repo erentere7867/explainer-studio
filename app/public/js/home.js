@@ -160,7 +160,7 @@ function courseSheet(j) {
   };
   const row = (id, name) => {
     const on = (courseOf(j)?.id || '') === id;
-    return h('button', { class: `pick${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), onclick: () => (on ? close() : move(id)) }, h('span', {}, name), on ? icon('check') : null);
+    return h('button', { class: `pick${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), onclick: () => (on && (id || j.courseId === '') ? close() : move(id)) }, h('span', {}, name), on ? icon('check') : null);
   };
   const close = sheet({ title: 'Move to a course', body: [h('div', { class: 'picks' }, store.memory.courses.map((c) => row(c.id, c.name)), row('', 'No course')), err] });
 }
