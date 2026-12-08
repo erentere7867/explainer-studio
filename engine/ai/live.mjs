@@ -279,6 +279,9 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
       else if (Array.isArray(header.concepts)) header.concepts = header.concepts.map((c) => String(c).toLowerCase().trim()).filter(Boolean).slice(0, 5);
       const h = validateHeader(header);
       if (!h.ok) log(`${id}: header problems: ${formatReport(h)}`);
+      if (Array.isArray(header.derived)) {
+        header.derived = header.derived.filter((d) => d && typeof d === 'object' && !Array.isArray(d));
+      }
       out.plan = { ...header, source, facts, ...(computed && Object.keys(computed).length ? { computed } : {}), boards };
       events.push({ header: true });
       if (!obj.role) return events;

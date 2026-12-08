@@ -1,0 +1,132 @@
+{
+  "role": "picture",
+  "title": "Picture it: elevator rising while slowing its fall",
+  "beats": [
+    {
+      "say": "Here is the elevator shaft, drawn from the lobby floor upward. The cabin starts 18.4 meters above the lobby.",
+      "show": [
+        {
+          "type": "figure",
+          "id": "shaft",
+          "items": [
+            {
+              "type": "line",
+              "id": "floor",
+              "x1": 0,
+              "y1": 0,
+              "x2": 1,
+              "y2": 0,
+              "color": "green"
+            },
+            {
+              "type": "rect",
+              "id": "cabin",
+              "x": 0.35,
+              "y": 0.62,
+              "w": 0.3,
+              "h": 0.18,
+              "color": "green"
+            },
+            {
+              "type": "text",
+              "id": "h0",
+              "x": 0.7,
+              "y": 0.7,
+              "text": "18.4 m",
+              "color": "green"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "say": "At the start it is moving downward at 4.0 meters per second, so draw its velocity arrow pointing down.",
+      "show": [
+        {
+          "type": "figure",
+          "id": "shaft"
+        }
+      ],
+      "cues": [
+        {
+          "do": "reveal",
+          "target": "shaft.arrow_v"
+        }
+      ]
+    },
+    {
+      "say": "The acceleration is 1.6 meters per second squared upward, so its arrow points up, opposite the motion.",
+      "show": [
+        {
+          "type": "figure",
+          "id": "shaft"
+        }
+      ],
+      "cues": [
+        {
+          "do": "reveal",
+          "target": "shaft.arrow_a"
+        }
+      ]
+    },
+    {
+      "say": "Choose up as positive, then the starting velocity is negative and the position is the starting height plus the displacement.",
+      "show": [
+        {
+          "type": "figure",
+          "id": "shaft"
+        },
+        {
+          "type": "math",
+          "id": "eq",
+          "tex": "y = y_0 + v_0 t + \\tfrac12 a t^2"
+        }
+      ]
+    },
+    {
+      "say": "Follow it for 3.75 seconds: the cabin keeps sinking for a while, then the upward push turns it around.",
+      "show": [
+        {
+          "type": "figure",
+          "id": "shaft"
+        }
+      ],
+      "cues": [
+        {
+          "do": "reveal",
+          "target": "shaft.path"
+        }
+      ]
+    },
+    {
+      "say": "Subtract the downward drift from the starting height and we land on one of the four heights.",
+      "pause": 3
+    },
+    {
+      "say": "The displacement works out to minus 3.75 meters, so the final height is 14.65 meters above the lobby.",
+      "show": [
+        {
+          "type": "math",
+          "id": "ans",
+          "tex": "y = 18.4 - 3.75 = \\purple{14.65\\ \\text{m}}"
+        },
+        {
+          "type": "options",
+          "id": "opts",
+          "items": [
+            "7.15 meters",
+            "14.65 meters",
+            "18.40 meters",
+            "22.15 meters"
+          ]
+        }
+      ],
+      "cues": [
+        {
+          "do": "answer",
+          "target": "opts.B"
+        }
+      ]
+    }
+  ]
+}

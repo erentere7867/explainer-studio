@@ -214,6 +214,21 @@ await test('live: untraced numbers and pacing are logged without repairs or repl
   assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
   assert.ok(logs.some((m) => /pauses; the Teach/.test(m)));
 });
+await test('live: malformed header derived entries are not saved or sent to the tutor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-header-derived-'));
+  const outDir = join(dir, 'out');
+  const valid = { name: 'parts', expr: '1 + 2.591' };
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), [{ ...header, derived: [null, 42, 'bad', [], valid] }, ...boards.slice(1)]
+    .map((record) => JSON.stringify(record)).join('\n'));
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  const saved = JSON.parse(readFileSync(join(outDir, 'ai', 'plan.json'), 'utf8'));
+  assert.deepEqual(saved.derived, [valid]);
+  const { questionRecord } = await import('./tutor.mjs');
+  assert.match(questionRecord({ plan: saved }), /parts = 1 \+ 2\.591 = 3\.591/);
+});
 await test('live pipeline: solve, verify, stream, and repair boards individually (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
