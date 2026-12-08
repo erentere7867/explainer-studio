@@ -74,9 +74,11 @@ function renameCourse(c) {
   setTimeout(() => { input.focus(); input.select(); }, 80);
 }
 function removeCourse(c, uploads) {
+  const notes = store.memory.preferences.filter((x) => x.course === c.id).length;
   const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
   const close = sheet({ title: `Remove ${c.name}?`,
-    body: [h('p', { style: { margin: 0 } }, uploads ? `Its ${plural(uploads, 'upload')} and their lessons are kept, under no course.` : 'Nothing is filed under it.'), err],
+    body: [h('p', { style: { margin: 0 } }, [uploads ? `Its ${plural(uploads, 'upload')} and their lessons are kept, under no course.` : 'Nothing is filed under it.',
+      notes && `${notes === 1 ? 'The note' : `The ${notes} notes`} your tutor keeps for this course alone ${notes === 1 ? 'is' : 'are'} removed with it.`].filter(Boolean).join(' ')), err],
     foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'),
       h('button', { class: 'btn primary', type: 'button', onclick: async () => {
         try { await dropCourse(c.id); close(); go('/', { replace: true }); toast('Course removed.'); } catch (e) { err.textContent = friendly(e); err.hidden = false; }

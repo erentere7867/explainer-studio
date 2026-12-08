@@ -187,7 +187,7 @@ export async function setCourse(id, patch) {
 }
 export async function dropCourse(id) {
   await api(`/api/memory/courses/${id}`, { method: 'DELETE' });
-  remember({ courses: store.memory.courses.filter((c) => c.id !== id) });
+  remember({ courses: store.memory.courses.filter((c) => c.id !== id), preferences: store.memory.preferences.filter((x) => x.course !== id) });
 }
 export const addPreference = async (text) => remember({ preferences: [...store.memory.preferences, (await api('/api/memory/preferences', json('POST', { text }))).preference] });
 export async function dropPreference(id) {
