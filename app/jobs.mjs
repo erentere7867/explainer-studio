@@ -301,7 +301,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (hit && existsSync(join(hit, 'index.html'))) return await finishFromCachedDir(hit);
 
     const curAudioSig = audioSig(s);
-    const fp = q0 && db?.findLessonCache ? questionFingerprint(q0, job.constants) : null;
+    // A topic lesson is shared only for the same request word for word: a missing word there is a different starting point, not a misreading.
+    const fp = q0 && db?.findLessonCache ? { ...questionFingerprint(q0, job.constants), ...(q0.teach && { loose: '' }) } : null;
     const fuzzyHit = fp ? db.findLessonCache({ fp, style: cacheStyle, cacheVersion: CACHE_VERSION, audioSig: curAudioSig }) : null;
     const fuzzyValid = fuzzyHit?.plan_path && existsSync(fuzzyHit.plan_path) ? fuzzyHit : null;
     if (fuzzyValid) {
