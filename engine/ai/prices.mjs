@@ -52,6 +52,7 @@ export function costOf(spec, usage, at = new Date()) {
 
 /** Dollars for narration: seconds of audio from Gemini TTS, or GPU milliseconds on the Libra worker. */
 export function ttsCostOf(model, { seconds = 0, chars = 0, gpuMs = 0 } = {}, at = new Date()) {
+  if (/^kokoro/i.test(model || '')) return 0; // this machine's own CPU
   if (/^libra/i.test(model || '')) return (gpuMs / 3.6e6) * gpuPerHour();
   const row = TTS_PRICES[model];
   if (!row) return null;

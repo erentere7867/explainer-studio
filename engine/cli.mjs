@@ -8,7 +8,7 @@ import { boardStarts, buildPart } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
-import { isLibraModel, synthAll, ttsUsage } from './tts.mjs';
+import { isKokoroModel, isLibraModel, synthAll, ttsUsage } from './tts.mjs';
 import { partId, resolveSettings } from './settings.mjs';
 import { dollars, totals } from './ai/prices.mjs';
 import { closePythonPool } from './ai/python.mjs';
@@ -159,7 +159,8 @@ if (cmd === 'solve') {
   const t0 = Date.now();
   let exitCode = 0;
   const canTts = process.env.APP_PREWARM_TTS === '1' && settings.voice?.model && settings.voice.model !== 'fake'
-    && (isLibraModel(settings.voice.model) ? (process.env.TTS_WORKER_URL && process.env.TTS_WORKER_TOKEN) : process.env.GEMINI_API_KEY);
+    && (isKokoroModel(settings.voice.model) ? process.env.KOKORO_WORKER_TOKEN
+      : isLibraModel(settings.voice.model) ? (process.env.TTS_WORKER_URL && process.env.TTS_WORKER_TOKEN) : process.env.GEMINI_API_KEY);
   let prewarm = Promise.resolve();
   if (canTts) {
     const qb = questionBoard(q, { style: settings.values.explanation, options: settings.options, label: `Question ${questionNumberOf(q)}` });

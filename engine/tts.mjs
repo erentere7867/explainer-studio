@@ -1,6 +1,7 @@
-// Text-to-speech with an on-disk cache, so rebuilding a lesson only pays for sentences that changed. Two providers,
-// chosen by the narration model: "libra-tts" goes to the board worker (services/tts-worker: Libra-TTS on a Modal L4,
-// which also returns the word times, so no local alignment is needed), anything else is a Gemini TTS model.
+// Text-to-speech with an on-disk cache, so rebuilding a lesson only pays for sentences that changed. Three providers,
+// chosen by the narration model: "libra-tts" goes to the board worker (services/tts-worker:
+// Libra-TTS on a Modal L4, which also returns the word times, so no local alignment is needed), "kokoro" to the same
+// protocol served by Kokoro on this machine's CPU (services/kokoro-worker), anything else is a Gemini TTS model.
 // Gemini 3.8 TTS reads the `text` field verbatim; tone goes in speech_metadata.style (an inline "Say cheerfully:"
 // is spoken aloud). Unary responses are 24 kHz mono 16-bit WAV.
 import { createHash } from 'node:crypto';
@@ -123,11 +124,22 @@ export function libraStyle(tone) {
 }
 
 export const isLibraModel = (model) => /^libra/i.test(model || '');
-const resolveLibra = (voice) => ({
-  voice: process.env.LIBRA_VOICE ? libraVoice(process.env.LIBRA_VOICE) : libraVoice(voice.name),
-  style: libraStyle(voice.tone || voice.style),
-  lang: voice.lang || 'en',
-});
+/** Kokoro voices the local worker offers (services/kokoro-worker): a/b = American/British, f/m = female/male. */
+export const KOKORO_VOICES = {
+  af_heart: 'warm American female (default)', af_bella: 'bright American female', af_nicole: 'soft American female',
+  am_michael: 'steady American male', am_fenrir: 'deep American male', am_puck: 'upbeat American male',
+  bf_emma: 'clear British female', bm_george: 'calm British male', bm_fable: 'storytelling British male',
+};
+export const isKokoroModel = (model) => /^kokoro/i.test(model || '');
+/** Models narrated by a worker that returns the audio with its word times. */
+export const isWorkerModel = (model) => isLibraModel(model) || isKokoroModel(model);
+const resolveLibra = (voice) => (isKokoroModel(voice.model)
+  ? { voice: voice.name in KOKORO_VOICES ? voice.name : 'af_heart', style: 'plain', lang: voice.lang || 'en' }
+  : {
+    voice: process.env.LIBRA_VOICE ? libraVoice(process.env.LIBRA_VOICE) : libraVoice(voice.name),
+    style: libraStyle(voice.tone || voice.style),
+    lang: voice.lang || 'en',
+  });
 
 /** Decode compressed worker audio (e.g. ogg/flac) into raw 24 kHz 16-bit mono PCM via ffmpeg. */
 export const decodeToPcm = (buf, format = '') => ffmpegPipe(
@@ -150,9 +162,13 @@ function workerBody(text, voice) {
   };
 }
 
-async function postWorker(endpoint, payload, { maxAttempts = 4, allowNotFound = false, label = endpoint } = {}) {
-  const url = process.env.TTS_WORKER_URL, token = process.env.TTS_WORKER_TOKEN;
-  if (!url || !token) throw new Error('Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
+async function postWorker(endpoint, payload, { maxAttempts = 4, allowNotFound = false, label = endpoint, kokoro = false } = {}) {
+  const url = kokoro ? process.env.KOKORO_WORKER_URL || 'http://127.0.0.1:8791' : process.env.TTS_WORKER_URL;
+  const token = kokoro ? process.env.KOKORO_WORKER_TOKEN : process.env.TTS_WORKER_TOKEN;
+  if (!url || !token) {
+    throw new Error(kokoro ? 'Set KOKORO_WORKER_TOKEN to narrate with kokoro (services/kokoro-worker).'
+      : 'Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
+  }
   return withHeartbeat(async () => {
     for (let attempt = 1; ; attempt++) {
       let res, err;
@@ -187,7 +203,7 @@ async function decodeWorkerResult(r, voiceModel, libra, log) {
 
 async function requestWorker(text, voice, { log } = {}) {
   const { libra, body } = workerBody(text, voice);
-  const res = await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60) });
+  const res = await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60), kokoro: isKokoroModel(voice.model) });
   return decodeWorkerResult(res, voice.model, libra, log);
 }
 
@@ -222,7 +238,7 @@ function count(voice, text, pcm, gpuMs = 0) {
 /** Returns the cached raw PCM file (16-bit, 24 kHz, mono) for each text, generating missing ones `parallel` at a time. */
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
-  const libra = isLibraModel(voice.model) ? resolveLibra(voice) : null;
+  const libra = isWorkerModel(voice.model) ? resolveLibra(voice) : null;
   const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model,
     libra ? libra.voice : voice.name,
     libra ? libra.style : voice.style, libra ? libra.lang : (voice.lang || 'en'), t]))
@@ -238,7 +254,7 @@ export async function synthAll(texts, voice, { parallel = 3, log = console.log }
     writeAtomicSync(file(t), pcm);
     count(voice, t, pcm, gpuMs);
   };
-  if (libra && todo.length > 1) {
+  if (libra && todo.length > 1 && !isKokoroModel(voice.model)) {
     const res = await requestWorkerBatch(todo, voice, { log });
     todo.forEach((t, i) => saveClip(t, res[i]));
     return texts.map(file);
