@@ -237,13 +237,13 @@ One subject, one note: when a note on the same subject exists, rewrite it to hol
 Write a note as one short fact that stands alone, naming its subject, with the specifics they gave and nothing added, not even what follows from it (no "so ..."): "Has not taken Calculus 2; does not know gradient, curl or line integrals", "Studies about 2 hours on weekdays", not "starts from zero" or "wants help with maths".`,
     parameters: obj({ changes: { type: 'array', description: 'The changes, applied together or not at all.', items: obj({
       action: str('add a new note, rewrite an existing one, or remove one.', { enum: ['add', 'rewrite', 'remove'] }),
-      note_id: str('For rewrite and remove: the note id from the <student> block.'),
+      note_id: str('For rewrite and remove: the note id from the <student> block. A rewrite replaces the whole note, its course included.'),
       text: str('For add and rewrite: the whole note, in English, as a specific fact about the student.'),
       course_id: str('For add and rewrite: the course id when the note is about that course alone (its textbook, its notation, its exam). Leave out for a fact about the student, such as what they have or have not studied, how much time they have, how they like things explained.') }, ['action']) } }, ['changes']),
     run({ changes }, c) {
       if (!Array.isArray(changes) || !changes.length) throw bad('pass the changes as a list');
       const r = c.memory.curate(c.uid, changes.slice(0, 12).map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text,
-        course: x?.course_id ? courseFor(c, x.course_id).id : x?.action === 'add' ? '' : undefined })));
+        course: x?.course_id ? courseFor(c, x.course_id).id : '' })));
       const said = { add: (d) => `Saved "${d.text}"`, rewrite: (d) => `Changed "${d.was}" to "${d.text}"`, remove: (d) => `Removed "${d.text}"` };
       return { content: `${r.done.map((d) => said[d.action](d)).join('. ')}. Notes now take ${r.used} of ${r.max} characters.`,
         ui: { ...card({ type: 'memory', changes: r.done }), refresh: 'memory' } };
