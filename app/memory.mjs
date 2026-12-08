@@ -120,7 +120,7 @@ export function openMemory(db) {
     preferences: q('SELECT id, text, course_id AS course FROM preferences WHERE user_id = ? ORDER BY created_at, rowid'),
     addPreference: q('INSERT INTO preferences (id, user_id, text, created_at, course_id) VALUES (?, ?, ?, ?, ?)'),
     setPreference: q('UPDATE preferences SET text = ?, course_id = ? WHERE user_id = ? AND id = ?'),
-    unfilePreferences: q("UPDATE preferences SET course_id = '' WHERE user_id = ? AND course_id = ?"),
+    dropPreferencesOf: q('DELETE FROM preferences WHERE user_id = ? AND course_id = ?'),
     dropPreference: q('DELETE FROM preferences WHERE user_id = ? AND id = ?'),
   };
   const profile = (uid) => {
@@ -208,7 +208,7 @@ export function openMemory(db) {
     removeCourse(uid, courseId) {
       if (!st.dropCourse.run(uid, courseId).changes) return false;
       st.dropExamsOf.run(uid, courseId);
-      st.unfilePreferences.run(uid, courseId);
+      st.dropPreferencesOf.run(uid, courseId); // a note kept for this course alone goes with it
       return true;
     },
     /** Every exam of the student, soonest first, each { id, courseId, kind, title, date }. */
