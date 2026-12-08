@@ -154,15 +154,16 @@ export function courseView(root, id) {
     // Now: the next exam, what is due, how much of the course is secure. Only what there is.
     const cell = (label, big, text, onclick) => h(onclick ? 'button' : 'div', { class: 'today-cell', ...(onclick && { type: 'button', onclick }) },
       h('span', { class: 'label' }, label), big == null ? null : h('span', { class: 'big mono' }, big), h('span', { class: 'text' }, text));
+    const reviewDue = () => go(`/review?${s.due.map((c) => `concept=${encodeURIComponent(c.concept)}`).join('&')}&label=${encodeURIComponent(named || 'this course')}`);
     const cells = [
       exam && d >= 0 ? cell(`Next ${examLabel(next).toLowerCase()}`, d, `${d === 1 ? 'day' : 'days'} to go · ${shortDate(exam)}`) : null,
-      s.due.length ? cell('Review', s.due.length, `${s.due.length === 1 ? 'idea is' : 'ideas are'} due today`, () => go('/review')) : null,
+      s.due.length ? cell('Review', s.due.length, `${s.due.length === 1 ? 'idea is' : 'ideas are'} due today`, reviewDue) : null,
       s.ideas.length ? cell('Ideas', `${s.secure}/${s.ideas.length}`, 'secure so far') : null,
     ].filter(Boolean);
     strip.hidden = cells.length < 2;
     fill(strip, strip.hidden ? null : h('div', { class: 'today' }, cells));
     due.hidden = !s.due.length;
-    fill(due, h('div', { class: 'section-head' }, h('h2', {}, 'Due for review'), h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go('/review') }, icon('replay'), 'Start review')),
+    fill(due, h('div', { class: 'section-head' }, h('h2', {}, 'Due for review'), h('button', { class: 'btn secondary sm', type: 'button', onclick: reviewDue }, icon('replay'), 'Start review')),
       h('div', { class: 'chips-row wrap' }, s.due.map(conceptChip)));
     lessons.hidden = !recent.length;
     fill(lessons, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));

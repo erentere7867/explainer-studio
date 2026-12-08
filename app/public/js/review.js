@@ -124,7 +124,9 @@ function moved(m) {
 }
 
 export function reviewView(root, params) {
-  const concept = params?.get?.('concept') || '';
+  // One idea to drill, or a course's due ideas (several `concept`, named by `label`).
+  const concepts = params?.getAll?.('concept').filter(Boolean) || [];
+  const concept = concepts.length ? params.get('label') || concepts.join(', ') : '';
   const mistake = params?.get?.('mistake') || '';
   const targeted = Boolean(concept || mistake);
   const drillLabel = concept || mistake;
@@ -165,7 +167,7 @@ export function reviewView(root, params) {
       btn.lastChild.textContent = 'Writing your questions…';
     }
     const payload = targeted
-      ? { practice: true, ...(concept && { focus: [concept] }), ...(mistake && { mistakeCategory: mistake }) }
+      ? { practice: true, ...(concepts.length && { focus: concepts }), ...(mistake && { mistakeCategory: mistake }) }
       : { practice };
     let r;
     try { r = await post('/api/review/round', payload); } catch (e) {
