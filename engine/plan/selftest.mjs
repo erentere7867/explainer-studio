@@ -582,6 +582,29 @@ test('live cue recovery skips a retimed phrase that also matches inside an earli
   assert.equal(beats[1].cues[0].at, 'Finish this segment');
   assert.deepEqual(cueChanges.map((c) => c.action), ['cleared', 'retimed']);
 });
+test('live cue recovery removes a malformed target before it can mask structural fixes', () => {
+  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
+  const reveal = { do: 'reveal', target: 'line.start', at: 'starting point' };
+  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }],
+    cues: [{ do: 'highlight' }, { do: 'dim', target: null }, reveal] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beat.show, [line]);
+  assert.deepEqual(beat.cues, [reveal]);
+  assert.deepEqual([...report.held], ['0:line.start']);
+  assert.deepEqual(cueChanges.map((c) => c.action), ['removed', 'removed']);
+});
+test('live cue recovery clears a normalized timing tie even when only one raw phrase is unique', () => {
+  const beat = { say: 'First restart, here. Then start, here. Finally start—here.',
+    show: [{ type: 'text', id: 'result', text: 'A result.' }],
+    cues: [{ do: 'highlight', target: 'result', at: 'start here' }] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(beat.cues[0].at, undefined);
+  assert.deepEqual(cueChanges.map((c) => c.action), ['cleared']);
+});
 test('live cue recovery keeps an unresolved answer cue for repair and does not change its option', () => {
   const plan = withFacts();
   const beat = plan.boards[9].beats[0];

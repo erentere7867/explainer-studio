@@ -84,6 +84,7 @@ function recoverTiming(at, say, shown) {
     offset += display.length;
   }
   const matches = new Map();
+  const normalized = new Map();
   const narration = shown.toLowerCase();
   let longest = 0;
   for (const sequence of [visible, spoken]) {
@@ -91,30 +92,37 @@ function recoverTiming(at, say, shown) {
       for (let j = 0; j < want.length; j++) {
         let len = 0;
         while (len + j < want.length && sequence[i + len]?.word === want[j + len]) len++;
-        if (len < longest || (len < 2 && len !== want.length)) continue;
+        if (len < 2 && len !== want.length) continue;
         const { start } = sequence[i], { end } = sequence[i + len - 1];
         if (start === end) continue;
+        const span = `${start}:${end}`, key = want.slice(j, j + len).join(' ');
+        if (!normalized.has(key)) normalized.set(key, new Set());
+        normalized.get(key).add(span);
+        if (len < longest) continue;
         const phrase = shown.slice(start, end), needle = phrase.toLowerCase();
         const first = narration.indexOf(needle);
         if (first < 0 || narration.indexOf(needle, first + 1) >= 0) continue;
         if (len > longest) { matches.clear(); longest = len; }
-        matches.set(`${start}:${end}`, phrase);
+        if (!matches.has(span)) matches.set(span, { phrase, keys: new Set() });
+        matches.get(span).keys.add(key);
       }
     }
   }
-  return matches.size === 1 ? [...matches.values()][0] : null;
+  if (matches.size !== 1) return null;
+  const [{ phrase, keys }] = matches.values();
+  return [...keys].every((key) => normalized.get(key).size === 1) ? phrase : null;
 }
 
-export function recoverBoardCues(board, bi) {
+export function recoverBoardCues(board, bi, { invalidTargetsOnly = false } = {}) {
   const changes = [];
   if (!Array.isArray(board?.beats) || !board.beats.some((beat) => Array.isArray(beat?.cues) && beat.cues.length)) return changes;
-  const ids = cueTargetIndex(board);
+  const ids = invalidTargetsOnly ? null : cueTargetIndex(board);
   for (const [ki, beat] of board.beats.entries()) {
     if (typeof beat?.say !== 'string' || !Array.isArray(beat.cues)) continue;
     const shown = shownText(beat.say);
     const removed = new Set();
     for (const [ci, cue] of beat.cues.entries()) {
-      if (!cue || !Object.hasOwn(CUES, cue.do)) continue;
+      if (!cue || !Object.hasOwn(CUES, cue.do) || (invalidTargetsOnly && typeof cue.target === 'string')) continue;
       const path = `boards[${bi}].beats[${ki}].cues[${ci}] (${cue.do} ${cue.target ?? ''})`;
       const record = (action, from, to) => changes.push({ action, path, from, ...(to !== undefined && { to }) });
       const target = typeof cue.target === 'string' ? recoverTarget(ids, cue.target, cue.do) : null;
