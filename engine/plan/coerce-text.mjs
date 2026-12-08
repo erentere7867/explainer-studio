@@ -6,6 +6,7 @@ export function coerceBoardText(board) {
   const fixes = [];
   function visit(value, schema, path) {
     if (!schema) return value;
+    if (value && typeof value === 'object' && value.type === 'code') return value; // code is shown as written
     if (schema.anyOf && value && typeof value === 'object' &&
         typeof value.type === 'string' && Object.hasOwn(definitions, value.type)) {
       schema = definitions[value.type];
