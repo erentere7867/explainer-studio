@@ -1,13 +1,15 @@
 // Courses: the cards on the home screen and a course's own page (#/c/<course>, or #/c/none for what is not filed):
 // its exam date, a box to ask in it, its lessons, its uploads and the ideas met in them.
+import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
 import { edgeFade, fill, h, icon, menu, toast } from './dom.js';
-import { pageTop, resumeCard, uploadCard } from './home.js';
+import { resumeCard, uploadCard } from './home.js';
 import { go } from './main.js';
 import { coursesEditor } from './memory.js';
 import { conceptChip } from './review.js';
 import { sheet } from './sheets.js';
-import { courseOf, dropCourse, friendly, loadReviewOverview, recentLessons, setCourse, store, subscribe } from './store.js';
+import { topBar } from './top.js';
+import { courseOf, currentSettings, dropCourse, friendly, loadReviewOverview, recentLessons, setCourse, store, subscribe } from './store.js';
 
 const examLabel = (e) => e?.title || { midterm: 'Midterm', final: 'Final', quiz: 'Quiz' }[e?.kind] || 'Exam';
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -29,7 +31,8 @@ const inCourse = (id) => (j) => (id === 'none' ? !courseOf(j) : j.courseId === i
 export function courseStats(id, overview) {
   const jobs = store.jobs.filter(inCourse(id)), ids = new Set(jobs.map((j) => j.id));
   const ideas = (overview?.concepts || []).filter((c) => (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
-  return { jobs, sets: jobs.filter((j) => j.kind !== 'topic' && (j.questions?.length || 0) > 1).length, lessons: jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status !== 'failed').length, 0), ideas, secure: ideas.filter((c) => c.status === 'secure').length };
+  const due = (overview?.due || []).filter((c) => (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
+  return { jobs, due, sets: jobs.filter((j) => j.kind !== 'topic' && (j.questions?.length || 0) > 1).length, lessons: jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status !== 'failed').length, 0), ideas, secure: ideas.filter((c) => c.status === 'secure').length };
 }
 
 function courseCard(c, overview) {
@@ -37,7 +40,8 @@ function courseCard(c, overview) {
   const weak = s.ideas.filter((x) => x.status !== 'secure').sort((a, b) => a.mastery - b.mastery)[0];
   return h('button', { class: 'course', type: 'button', onclick: () => go(`/c/${c.id}`) },
     h('span', { class: 'course-name' }, h('b', {}, c.name),
-      h('span', { class: 'course-line' }, [s.lessons && plural(s.lessons, 'lesson'), s.sets && plural(s.sets, 'question set')].filter(Boolean).join(' · ') || 'Nothing here yet')),
+      h('span', { class: 'course-line' }, [s.lessons && plural(s.lessons, 'lesson'), s.sets && plural(s.sets, 'question set'), s.due.length && `${s.due.length} due for review`].filter(Boolean).join(' · ')
+        || h('span', { class: 'course-start' }, 'Start with a topic'))),
     s.ideas.length ? h('span', { class: 'course-ideas' },
       h('span', { class: 'meter', role: 'img', 'aria-label': `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` }, h('i', { style: { width: `${Math.round((100 * s.secure) / s.ideas.length)}%` } })),
       h('span', {}, weak ? `Practise: ${weak.concept}` : 'Every idea secure')) : h('span', {}),
@@ -85,14 +89,30 @@ function removeCourse(c, uploads) {
       } }, 'Remove')] });
 }
 
+/** Every course (#/courses). */
+export function coursesView(root) {
+  const body = h('main', { class: 'page courses-page' }), list = h('div', {});
+  const top = topBar({ title: 'Courses' });
+  root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
+  let overview = null;
+  fill(body, h('div', { class: 'hello split' }, h('div', {}, h('h1', {}, 'Courses'), h('p', {}, 'Each lesson and question set is filed under its course.')),
+    h('button', { class: 'btn secondary', type: 'button', onclick: editCourses }, icon('edit'), 'Edit courses')), list);
+  const draw = () => { top.sync(); fill(list, courseGrid(overview)); };
+  draw();
+  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
+  return subscribe(draw);
+}
+
 export function courseView(root, id) {
   const body = h('main', { class: 'page course-page' });
   const title = h('div', { class: 'stack' });
-  const top = pageTop(title);
-  root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   let overview = null, drawn = '';
-  const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: 'Type or paste a question from this course' });
-  const head = h('header', { class: 'course-head' }), lessons = h('section', { class: 'section', hidden: true }), uploads = h('section', { class: 'section' }), ideas = h('section', { class: 'section', hidden: true });
+  // The same box as on the home page: what is typed goes to the study agent, which is told the course it was asked in.
+  const named = store.memory?.courses.find((x) => x.id === id)?.name;
+  const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: named ? `Ask about ${named}, or name a topic to learn` : 'Ask anything, or name a topic to learn',
+    onAsk: (t) => askAgent(t, currentSettings(), id === 'none' ? null : id) });
+  const head = h('header', { class: 'course-head' }), strip = h('section', { class: 'section', 'aria-label': 'This course now', hidden: true }), lessons = h('section', { class: 'section', hidden: true }),
+    uploads = h('section', { class: 'section' }), ideas = h('section', { class: 'section', hidden: true }), due = h('section', { class: 'section', hidden: true });
   // The date is said in words; the browser's own field (its format differs by device) only opens to change it.
   const date = h('input', { class: 'exam-pick', type: 'date', tabindex: -1, 'aria-hidden': 'true', onchange: async () => {
     try { await setCourse(id, { exam: date.value }); toast(date.value ? 'Exam date saved.' : 'Exam date removed.'); } catch (e) { toast(friendly(e)); }
@@ -102,6 +122,8 @@ export function courseView(root, id) {
     const c = store.memory?.courses.find((x) => x.id === id);
     if (c) menu(more, [{ label: 'Rename', icon: 'edit', onclick: () => renameCourse(c) }, { label: 'Remove', icon: 'trash', onclick: () => removeCourse(c, store.jobs.filter(inCourse(id)).length) }], { label: 'Course' });
   } }, icon('more'));
+  const top = topBar({ title, back: { to: '/courses', label: 'All courses' }, actions: id === 'none' ? [] : [more] });
+  root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   const draw = () => {
     top.sync();
     const c = id === 'none' ? { name: 'Not filed' } : store.memory?.courses.find((x) => x.id === id);
@@ -114,7 +136,7 @@ export function courseView(root, id) {
     if (document.activeElement !== date) date.value = exam;
     const editing = document.activeElement === date;
     fill(head,
-      h('div', { class: 'course-title' }, h('h1', {}, c.name), id === 'none' ? null : more),
+      h('h1', {}, c.name),
       h('p', { class: 'muted' }, id === 'none' ? 'Lessons and questions that fit none of your courses. Open one to move it.'
         : [s.lessons && plural(s.lessons, 'lesson'), s.sets && plural(s.sets, 'question set'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
       id === 'none' ? null : h('div', { class: 'exam-row' },
@@ -124,19 +146,35 @@ export function courseView(root, id) {
     const later = ahead.slice(1);
     if (later.length) head.append(h('ul', { class: 'exam-later' }, later.map((e) => h('li', {}, `${examLabel(e)} `, h('b', {}, longDate(e.date)), ` · ${countdown(daysTo(e.date))}`))));
     if (editing) date.focus(); // redrawing the header takes the date field out and puts it back
-    if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, lessons, ideas, uploads);
+    if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, strip, due, lessons, uploads, ideas);
     const recent = recentLessons().filter((r) => inCourse(id)(r.job) && r.lesson.status !== 'failed');
-    const key = `${recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|')}#${s.jobs.map((j) => `${j.id}:${j.rev || 0}`).join('|')}#${s.ideas.length}`;
+    const key = `${recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|')}#${s.jobs.map((j) => `${j.id}:${j.rev || 0}`).join('|')}#${s.ideas.length}#${s.due.length}#${exam}`;
     if (key === drawn) return;
     drawn = key;
+    // Now: the next exam, what is due, how much of the course is secure. Only what there is.
+    const cell = (label, big, text, onclick) => h(onclick ? 'button' : 'div', { class: 'today-cell', ...(onclick && { type: 'button', onclick }) },
+      h('span', { class: 'label' }, label), big == null ? null : h('span', { class: 'big mono' }, big), h('span', { class: 'text' }, text));
+    const cells = [
+      exam && d >= 0 ? cell(`Next ${examLabel(next).toLowerCase()}`, d, `${d === 1 ? 'day' : 'days'} to go · ${shortDate(exam)}`) : null,
+      s.due.length ? cell('Review', s.due.length, `${s.due.length === 1 ? 'idea is' : 'ideas are'} due today`, () => go('/review')) : null,
+      s.ideas.length ? cell('Ideas', `${s.secure}/${s.ideas.length}`, 'secure so far') : null,
+    ].filter(Boolean);
+    strip.hidden = cells.length < 2;
+    fill(strip, strip.hidden ? null : h('div', { class: 'today' }, cells));
+    due.hidden = !s.due.length;
+    fill(due, h('div', { class: 'section-head' }, h('h2', {}, 'Due for review'), h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go('/review') }, icon('replay'), 'Start review')),
+      h('div', { class: 'chips-row wrap' }, s.due.map(conceptChip)));
     lessons.hidden = !recent.length;
     fill(lessons, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
     ideas.hidden = !s.ideas.length;
     fill(ideas, h('div', { class: 'section-head' }, h('h2', {}, 'Ideas in this course')),
       h('div', { class: 'chips-row wrap' }, [...s.ideas].sort((a, b) => a.mastery - b.mastery).map(conceptChip)));
-    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, 'Everything in this course')),
-      s.jobs.length ? h('div', { class: 'uploads' }, s.jobs.map(uploadCard))
-        : h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Ask a question above, or move a lesson here from its menu.'));
+    // A topic lesson is in the row of lessons above; one that failed is kept here, where it can be removed.
+    const sets = s.jobs.filter((j) => j.kind !== 'topic' || !Object.values(j.lessons || {}).some((l) => l.status !== 'failed'));
+    uploads.hidden = !!s.jobs.length && !sets.length;
+    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, s.jobs.length ? 'Questions and question sets' : 'Start this course')),
+      s.jobs.length ? h('div', { class: 'uploads' }, sets.map(uploadCard))
+        : h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), id === 'none' ? 'Lessons that fit none of your courses are kept here.' : 'Name a topic above to be taught it, or attach a photo or PDF of your questions.'));
   };
   draw();
   loadReviewOverview().then((d) => { overview = d; drawn = ''; draw(); }).catch(() => {});

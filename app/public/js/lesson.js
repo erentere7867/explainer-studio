@@ -6,7 +6,7 @@ import { createBoard, createInkBar } from './board.js';
 import { cleanQText, edgeFade, fmt, h, icon, menu, rich, scribble, toast } from './dom.js';
 import { go } from './main.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
-import { LONG, friendly, getSetting, job as jobOf, saveResume, store, subscribe } from './store.js';
+import { LONG, courseOf, friendly, getSetting, job as jobOf, saveResume, store, subscribe, whyFailed } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -28,6 +28,8 @@ export function lessonView(root, jobId, part) {
   let st = { t: 0, dur: 0, playing: false };
   let boards = []; // { id, t, title } of the boards ready so far
   let shown = null; // 'page' | 'building' | 'failed'
+  let poster = null;
+  const dropPoster = () => { poster?.remove(); poster = null; };
   let picturesShown = false, failedNote = false;
   let stepsTicked = null; // build steps already ticked off on screen: only a step that completes now draws its tick
   let lastSave = 0;
@@ -40,6 +42,7 @@ export function lessonView(root, jobId, part) {
   const versionsBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, title: 'Boards you added to this lesson', onclick: () => openVersions() },
     icon('layers'), h('span', {}, 'Versions'));
   const top = h('header', { class: 'topbar' },
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => { const c = courseOf(jobOf(jobId)); go(c ? `/c/${c.id}` : '/'); } }, icon('left')),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', onclick: () => openLibrary({ job: jobId, part }) }, icon('library')),
     h('div', { class: 'title' }, titleBox),
     versionsBtn,
@@ -129,15 +132,18 @@ export function lessonView(root, jobId, part) {
     onChange: (kind, request) => change(kind, request),
     onSeek: (idx) => { const b = boards[idx]; if (!b || !P) return false; P.seek(b.t + 0.01); P.play(); return true; },
     boardTitle: (idx) => boards[idx]?.title || '',
+    topic: jobOf(jobId)?.kind === 'topic' || lesson()?.explanation === 'topic',
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
   root.replaceChildren(top, view);
 
-  let tutorOpen = pref('es-tutor', !matchMedia('(max-width: 640px)').matches);
+  // On a phone the board comes first: the tutor opens from its button, every time.
+  const phone = matchMedia('(max-width: 640px)').matches;
+  let tutorOpen = phone ? false : pref('es-tutor', true);
   function setTutor(open) {
     tutorOpen = open;
-    setPref('es-tutor', open);
+    if (!phone) setPref('es-tutor', open);
     view.classList.toggle('no-tutor', !open);
     tutorBtn.classList.toggle('soft', open);
     tutorBtn.classList.toggle('quiet', !open);
@@ -318,7 +324,7 @@ export function lessonView(root, jobId, part) {
   function progressCard(l) {
     if (l.status === 'failed') {
       return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'),
-        h('p', {}, l.error || 'Something went wrong.'),
+        h('p', {}, whyFailed(l.error)),
         h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back to the lesson page' : 'Back to the questions'))));
     }
     const steps = lessonSteps(l.explanation === 'topic');
@@ -338,7 +344,11 @@ export function lessonView(root, jobId, part) {
   function loadPage(l) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
     boardContent.replaceChildren(frame, board.layer);
-    screen.replaceChildren(boardContent, coming);
+    // Until it plays, the first board is shown finished instead of an empty one.
+    const first = Array.isArray(l.boards) && l.boards[0]?.id;
+    poster = first && l.status === 'done' ? h('button', { class: 'poster', type: 'button', 'aria-label': 'Play the lesson', onclick: () => P?.play() },
+      h('img', { src: `/lesson/${jobId}/${part}/board/${first}.jpg`, alt: '', onerror: () => dropPoster() }), h('span', { class: 'poster-play' }, icon('play'))) : null;
+    screen.replaceChildren(boardContent, coming, ...(poster ? [poster] : []));
     boards = Array.isArray(l.boards) ? l.boards : [];
     drawThumbs(boards);
     fit();
@@ -367,6 +377,7 @@ export function lessonView(root, jobId, part) {
   function onState(s) {
     const was = st.playing;
     st = s;
+    if (poster && (s.playing || s.t > 0.3)) dropPoster();
     // The boards changed (a streamed lesson grew, or boards were added): reread them.
     if (s.rev !== rev) {
       rev = s.rev;

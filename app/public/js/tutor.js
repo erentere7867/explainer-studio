@@ -144,7 +144,7 @@ const aboutLine = (items) => {
  * lesson while the student reads; onOpen / onClose: show and hide the panel; onChange(kind, request): add boards to
  * the lesson ('detour': after this board, 'slower': this board again).
  */
-export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange, onSeek, boardTitle }) {
+export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange, onSeek, boardTitle, topic = false }) {
   const url = `/api/tutor/${jobId}/${part}`;
   let busy = false, circled = null, attachedPhoto = null, loaded = false, loading = null, mode = readTutorMode();
 
@@ -154,8 +154,8 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     h('div', { class: 'avatar big' }, icon('sparkle')),
     h('h3', {}, 'Ask about anything on the board'),
     h('p', {}, 'Your tutor sees the board, your writing, and photos of your paper working.'),
-    h('div', { class: 'suggest' }, ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'].map((s) =>
-      h('button', { type: 'button', onclick: () => ask({ message: s }) }, s))));
+    h('div', { class: 'suggest' }, (topic ? ['Explain it another way', 'Give me an example', 'Quiz me on this'] : ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture']).map((s) =>
+      h('button', { type: 'button', onclick: () => (s === 'Quiz me on this' ? quiz.start() : ask({ message: s })) }, s))));
   chat.append(empty);
   const photoChip = h('div', { class: 'work-chip', hidden: true });
   const fileInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
