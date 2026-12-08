@@ -201,9 +201,33 @@ async function decodeWorkerResult(r, voiceModel, libra, log) {
   return { pcm, words: r.words, gpuMs: r.ms?.total || 0 };
 }
 
+// Kokoro on a CPU takes about as long as the audio lasts, and answers only when a request is finished: a whole lesson
+// in one request would outlast the request timeout. Beats go a few at a time, joined with the gap the worker leaves.
+const KOKORO_CHUNK = 700, BEAT_GAP = 0.3;
+async function requestKokoro(text, voice, { log } = {}) {
+  const chunks = [];
+  for (const beat of text.split(/\n\s*\n/).filter((t) => t.trim())) {
+    if (chunks.length && chunks.at(-1).length + beat.length <= KOKORO_CHUNK) chunks[chunks.length - 1] += `\n\n${beat}`;
+    else chunks.push(beat);
+  }
+  const gap = Buffer.alloc(Math.round(BEAT_GAP * RATE) * 2), pcm = [], words = [];
+  let at = 0, gpuMs = 0;
+  for (const [i, chunk] of chunks.entries()) {
+    const { libra, body } = workerBody(chunk, voice);
+    const r = await decodeWorkerResult(await postWorker('/synth-board', body, { label: chunk.slice(0, 60), kokoro: true }), voice.model, libra, log);
+    if (i) { pcm.push(gap); at += gap.length / 2 / RATE; }
+    words.push(...r.words.map(([w, s, e]) => [w, +(s + at).toFixed(3), +(e + at).toFixed(3)]));
+    pcm.push(r.pcm);
+    at += r.pcm.length / 2 / RATE;
+    gpuMs += r.gpuMs;
+  }
+  return { pcm: Buffer.concat(pcm), words, gpuMs };
+}
+
 async function requestWorker(text, voice, { log } = {}) {
+  if (isKokoroModel(voice.model)) return requestKokoro(text, voice, { log });
   const { libra, body } = workerBody(text, voice);
-  const res = await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60), kokoro: isKokoroModel(voice.model) });
+  const res = await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60) });
   return decodeWorkerResult(res, voice.model, libra, log);
 }
 
