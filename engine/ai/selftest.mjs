@@ -242,16 +242,16 @@ await test('live pipeline: solve, verify, stream, and repair boards individually
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
-  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[1]));
   const repaired = structuredClone(good.boards[4]);
   repaired.beats[4].show[0].tex = flawed.boards[4].beats[4].show[0].tex;
-  writeFileSync(join(dir, 'board-repair-2.txt'), JSON.stringify(repaired));
+  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(repaired));
   const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
   assert.equal(r.summary.solver.problem, null);
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair', 'board-repair']);
-  const repair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  const structuralRepair = readFileSync(join(dir, 'out', 'ai', 'board-repair-2.prompt.txt'), 'utf8');
-  assert.match(repair, /FIX board 2 [\s\S]*air presses down hard/);
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
+  // A cue timed on words the voice never says is the harness's to fix: no model call for it.
+  assert.ok(r.summary.fixed.some((f) => /air presses down hard.*fires when the beat starts/.test(f)));
+  const structuralRepair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
+  const repair = structuralRepair;
   assert.match(structuralRepair, /FIX board 5 [\s\S]*id "temp" is used twice/);
   assert.doesNotMatch(structuralRepair, /74\.61 is not a computed value/);
   assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
