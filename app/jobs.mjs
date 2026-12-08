@@ -263,13 +263,14 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   async function startLesson(job, qid, settings, { user = null } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
-    const s = cleanSettings(settings), explanation = s.explanation || 'teach', part = partId(qid, explanation);
+    const q0 = job.questions?.find((x) => x.id === qid);
+    // A topic (a lesson with no pasted question) has one way of being taught, whatever style the student's questions use.
+    const s = cleanSettings(settings), explanation = q0?.teach ? 'topic' : s.explanation || 'teach', part = partId(qid, explanation);
     const lessonDir = join(DATA, 'lessons', lessonFolder(job.id, part));
     job.lessons ||= {};
     if (['queued', 'running'].includes(job.lessons[part]?.status)) return { ok: true, part };
 
     const uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
-    const q0 = job.questions?.find((x) => x.id === qid);
     const variant = memory?.lessonVariant(uid) || '', cacheStyle = variant ? `${explanation}|${variant}` : explanation;
     const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR, variant);
     const remember = (dir) => { if (keys) { ledger.remember(`full:${keys.full}`, dir); ledger.remember(`plan:${keys.plan}`, dir); } };
@@ -371,7 +372,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       if (ahead) ahead.done.then(() => { (lesson.timeline ||= {})['solved ahead'] = +((Date.now() - lesson.started) / 1000).toFixed(1); }).catch(() => {});
       await writeLessonFile(lessonDir, job, s, { learner: [lessonText(lesson.variant), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
       const syncCheck = process.env.APP_LIVE_CHECK === 'sync';
-      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, '--explanation', explanation, ...(syncCheck ? ['--check'] : [])]);
+      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation]), ...(syncCheck ? ['--check'] : [])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));
       if (!succeeded(r, lesson)) return fail(lesson, r);
       await completeLesson(lesson, dir, { summaryName: 'live-summary.json' });
@@ -417,6 +418,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (state()) return state();
     const q = job.questions.find((x) => x.id === qid);
     if (!q) return 'missing';
+    if (q.teach) return 'lesson'; // a topic has no question to solve ahead
     if (await solutionKept(job, q)) return 'cached';
     if (job.deleting || state()) return job.deleting ? 'deleting' : state();
     const pfParallel = config.PREFETCH_PARALLEL || 3, pfTotal = config.PREFETCH_TOTAL || 15;
@@ -505,6 +507,24 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
     enqueue(readJob(job, user));
     return job;
+  }
+  /** A lesson on a topic, with no question behind it: what to teach, to whom, how deep. Filed like an upload with one question. */
+  async function createTopic(user, { topic, course = '', knows = '', depth = 'standard', settings = {}, courseId = null }) {
+    const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
+    await mkdir(dir, { recursive: true });
+    const one = (x, n) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, n);
+    const t = { topic: one(topic, 160), course: one(course, 80), knows: one(knows, 300), depth: ['short', 'standard', 'deep'].includes(depth) ? depth : 'standard' };
+    // The text is what the lesson cache compares: the same topic for the same starting point is the same lesson.
+    const text = [t.topic, t.course && `Course: ${t.course}`, t.knows && `Starting point: ${t.knows}`, `Depth: ${t.depth}`].filter(Boolean).join('\n');
+    const questions = [{ id: 't01', text, options: [], teach: t }];
+    const job = { id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions, name: t.topic.slice(0, 60), kind: 'topic', status: 'ready', ...(t.course && { subject: t.course }) };
+    await writeFile(join(dir, 'text.txt'), text);
+    await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
+    jobs.set(id, job); indexJob(job);
+    if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
+    changed(job, { now: true });
+    const r = await startLesson(job, 't01', job.settings, { user });
+    return { job, ...r };
   }
   /** A removed course leaves its uploads unfiled, and open to being filed again. */
   function dropCourse(uid, courseId) {
@@ -620,7 +640,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     setLearning: (l) => { learning = l; },
     canAccess: (user, job) => Boolean(job && user && (user.role === 'owner' || job.userId === user.id)),
     cleanSettings, partDir, lessonFolder, publicJob, listForUser, statusForUser, libraryPayload, setCourse, dropCourse,
-    changed, updateResume, enqueue, readJob, createText, startLesson, prefetch, startVideo, deleteJob, downscale,
+    changed, updateResume, enqueue, readJob, createText, createTopic, startLesson, prefetch, startVideo, deleteJob, downscale,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd),
     ensureCoverBackground: (job) => ensureCoverBg(DATA, job, runCmd),
     runCmd, watchLive, tutorContext, backfillBoards,

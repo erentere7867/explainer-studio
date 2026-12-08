@@ -8,7 +8,7 @@ export { writeAtomic, writeAtomicSync };
 export const STEPS = { reading: ['Reading the question', 2], solving: ['Solving it with code', 10], writing: ['Writing the lesson', 30],
   recording: ['Recording the narration', 75], checking: ['Checking the boards', 92] };
 /** Boards a lesson of each type usually has: the progress bar's guess until the writer says how many there will be. */
-export const EXPECTED = { teach: 9, explain: 6, quick: 4 };
+export const EXPECTED = { teach: 9, explain: 6, quick: 4, topic: 8 };
 const round = (x) => +x.toFixed(6);
 
 /**

@@ -238,6 +238,7 @@ export function openLibrary(current = {}) {
 }
 
 export function qLabel(qid, q = null) {
+  if (q?.teach) return 'Lesson';
   if (Number.isInteger(q?.number) && q.number > 0 && q.number < 1000) return `Q${q.number}`;
   const m = /^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.):]\s+/i.exec(String(q?.text || '').trim());
   if (m && Number(m[1]) > 0 && Number(m[1]) < 1000) return `Q${Number(m[1])}`;

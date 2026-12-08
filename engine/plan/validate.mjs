@@ -140,11 +140,16 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     ids.set(id, info);
   };
   let blocks = 0, boardWords = 0, boardPause = 0;
+  const load = { L: 0, R: 0 }; // a rough height of each column, in lines of board writing
   board.beats.forEach((beat, ki) => {
     const kpath = `${bpath}.beats[${ki}]`;
     (beat.show || []).forEach((blk, si) => {
       const path = `${kpath}.show[${si}] (${blk.type})`;
       blocks++;
+      const col = blk.side === 'right' ? 'R' : 'L';
+      load[col] += COMPONENTS[blk.type] || ['figure', 'sketch', 'diagram', 'field'].includes(blk.type) ? 4
+        : blk.type === 'code' ? 1 + (blk.lines?.length || 0) / 3 : blk.type === 'table' ? 1 + (blk.rows?.length || 0) / 2
+        : blk.type === 'list' ? 0.7 * (blk.items?.length || 1) : blk.type === 'box' ? 1.5 : 1;
       const checkBlock = (b, p, inFigure) => {
         const { type, id, side, at, ...fields } = b;
         const isComponent = !!COMPONENTS[type];
@@ -242,7 +247,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
         if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head }); return; }
-        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
+        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `; to draw "${part}", add a shape with that id to the sketch block's own shapes list (a beat cannot add shapes later)` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {
         if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
@@ -269,6 +274,8 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 6–7 s for recap questions');
     }
   });
+  if (ctx.key && style.keyOn?.includes(board.role) && !res.keyCount) err(bpath, `the ${board.role} board never says the key sentence word for word`, `end one beat's "say" with exactly: ${plan.key_sentence}`);
+  if (style.asks === 'topic' && Math.max(load.L, load.R) > 7) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column: keep at most three short blocks with it, put the drawing and the writing in different columns, or move part of this to its own board');
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');

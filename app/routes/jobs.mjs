@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { MIME } from '../../engine/ai/extract.mjs';
-import { STYLES } from '../../engine/plan/schema.mjs';
+import { QUESTION_STYLES as STYLES } from '../../engine/plan/schema.mjs';
 import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
 import { parseMultipart, readJson, send } from '../http.mjs';

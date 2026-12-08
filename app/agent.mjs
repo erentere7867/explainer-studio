@@ -4,7 +4,7 @@
 // Cost: SYSTEM and TOOLS are the same for every student and never change within a deploy, so they are billed at the
 // cached rate; the student block comes after them and changes only when the student's memory does; anything longer
 // (lessons, what is due, past exams) is fetched by a tool only when a message needs it.
-import { STYLES } from '../engine/plan/schema.mjs';
+import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf, examName, upcoming } from './memory.mjs';
 
 export const SYSTEM = `You are the study assistant inside Explainer Studio, an app that teaches with narrated video lessons written on a board. You talk with one student, whose details are in the <student> block of the first message. You help them study: you keep their courses, exams and preferences up to date, find their lessons, tell them what to work on, and start a lesson for a question they bring.
@@ -28,8 +28,9 @@ What each request needs
 - A lesson or upload they made before: list_lessons, then show it.
 - Whenever your answer is about a lesson, an upload, a course, the review or their saved details, write the answer and call show in that same step, so the student can open it with one tap; your turn ends there. Show at most 4 things, the most useful first. The tools that change something (exams, courses, preferences, a new lesson) already show their own card: do not call show for the same thing again.
 - Removing a course: you cannot; say it is removed with "Remove" on the course's page, and show the course.
-- A request for something the app cannot do yet (a video lesson on a whole topic without a question, a flashcard deck, a quiz on a topic with no lesson): say in one sentence that it is not available yet, then do the closest thing you can do now: explain the idea in the chat, or write a study plan.
-- You never write, choose or look up a practice problem to make a lesson from: explain_question is only for a problem the student wrote. So never offer one, as an option or in a sentence.
+- "Teach me ...", "explain ... from the start", "I don't understand ...", or a topic they need for an exam, with no problem attached: call teach_topic. It makes a video lesson of a few minutes on one idea. First know two things: what they already know about it, and how deep to go. Take both from the notes, the profile and the conversation when they are there; ask only for what is missing, in one ask_student each (so two questions at most), with options such as "From zero", "I know the basics", "Only the hard part". A subject too big for one lesson ("Maxwell's equations", "organic chemistry") is taught as its first building block: say in one sentence which idea this lesson covers and what comes after it. A quick fact or a definition is still answered in the chat.
+- A request for something the app cannot do yet (a playlist of lessons made at once, a flashcard deck, a quiz on a topic with no lesson): say in one sentence that it is not available yet, then do the closest thing you can do now: explain the idea in the chat, or write a study plan.
+- You never write, choose or look up a practice problem to make a lesson from: explain_question is only for a problem the student wrote. So never offer one, as an option or in a sentence. A student with no problem gets teach_topic, whose worked example the lesson writes and computes itself.
 - Every option you give in ask_student, and everything you offer in a sentence, must be something you can carry out with your tools or by answering in the chat. Do not offer the review or "what to do today" to a student with no lessons, and do not ask for a problem again once they said they have none.
 
 How you write
@@ -254,14 +255,14 @@ Write a note as one short fact that stands alone, naming its subject, with the s
     name: 'explain_question',
     description: 'Make a narrated video lesson for a problem the student wants solved or explained. Pass the whole problem exactly as they wrote it, with every number, unit and answer option. The lesson is written in the background; the student opens it from the card.',
     parameters: obj({ question: str('The full problem text, unchanged.'),
-      style: str('How it is explained: teach = from zero, explain = while solving, quick = just the solution. Leave out to use the student\'s usual style.', { enum: Object.keys(STYLES) }),
+      style: str('How it is explained: teach = from zero, explain = while solving, quick = just the solution. Leave out to use the student\'s usual style.', { enum: Object.keys(QUESTION_STYLES) }),
       course_id: str('The course to file it under, if the student said which. Leave out to let the app decide.') }, ['question']),
     async run({ question, style, course_id }, c) {
       const text = String(question ?? '').trim();
       if (text.length < 8) throw bad('pass the whole problem text');
       const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
       if (!c.ledger.upload(c.uid, perHour)) throw bad(`the student has reached ${perHour} new questions an hour; they can try again later`);
-      const job = await c.jobs.createText(c.user, { text, settings: { ...c.settings, ...(STYLES[style] && { explanation: style }) }, courseId: course ? course.id : null });
+      const job = await c.jobs.createText(c.user, { text, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course ? course.id : null });
       return { content: `Started [${job.id}]. The question is being read and its lesson written; the card opens it. Tell the student it will be ready in a moment.`,
         ui: { ...card({ type: 'upload', job: job.id, fresh: true }), refresh: 'jobs' } };
     },
@@ -280,6 +281,25 @@ Write a note as one short fact that stands alone, naming its subject, with the s
         .filter((x) => x.n >= Math.min(2, want.length)).sort((a, b) => b.n - a.n || b.m.at - a.m.at).slice(0, 6).sort((a, b) => a.m.at - b.m.at);
       if (!hits.length) return { content: 'Nothing was said with those words.' };
       return { content: hits.map(({ m }) => `${new Date(m.at - c.tz * 6e4).toISOString().slice(0, 16).replace('T', ' ')} ${m.role === 'user' ? 'student' : 'you'}: ${clip(m.content, 400)}`).join('\n') };
+    },
+  },
+  {
+    name: 'teach_topic',
+    description: 'Make a narrated video lesson of a few minutes that teaches one topic from the ground up: a puzzle, a picture, the idea built step by step, a worked example with computed numbers, the usual mistake, a question for the student and a recap. For a student who wants to understand something and has no problem to paste. The lesson is written in the background; the student opens it from the card.',
+    parameters: obj({ topic: str('The one idea to teach, as a teacher would name it: "Line integrals of a vector field", not "Maxwell".'),
+      knows: str('What this student already knows and lacks for this topic, in one or two specific sentences, from their notes and answers: "Knows single-variable integrals; has not met vectors or the dot product."'),
+      depth: str('short = the core idea only; standard = the usual lesson; deep = with the reasoning behind the formula.', { enum: ['short', 'standard', 'deep'] }),
+      course_id: str('The course it belongs to, if it is one of the student\'s courses.') }, ['topic', 'knows']),
+    async run({ topic, knows, depth, course_id }, c) {
+      const what = String(topic ?? '').replace(/\s+/g, ' ').trim();
+      if (what.length < 3) throw bad('name the topic to teach');
+      if (what.length > 160) throw bad('name one topic in a few words; a long request is not a topic');
+      const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
+      if (!c.ledger.upload(c.uid, perHour)) throw bad(`the student has reached ${perHour} new lessons an hour; they can try again later`);
+      const r = await c.jobs.createTopic(c.user, { topic: what, knows, depth, course: course?.name || '', courseId: course ? course.id : null, settings: c.settings });
+      if (!r.ok) throw bad(r.error || 'the lesson could not be started');
+      return { content: `Started [${r.job.id}/${r.part}]: a lesson on "${what}"${r.cached ? ', ready now' : ' is being written; the first board plays in about half a minute'}. The card opens it. Say in one sentence what it covers.`,
+        ui: { ...card({ type: 'lesson', job: r.job.id, part: r.part, fresh: true }), refresh: 'jobs' } };
     },
   },
 ];
@@ -302,7 +322,7 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
 /** What a tool is doing, for the line shown while it runs. */
 export const DOING = { list_lessons: 'Looking through your lessons', study_status: 'Checking what is due', list_exams: 'Checking your exams',
   add_exam: 'Saving the exam', update_exam: 'Changing the exam', remove_exam: 'Removing the exam', add_course: 'Adding the course', rename_course: 'Renaming the course',
-  set_teaching: 'Saving how you are taught', remember: 'Updating what I remember', search_conversation: 'Looking back through what we said', explain_question: 'Starting the lesson' };
+  set_teaching: 'Saving how you are taught', remember: 'Updating what I remember', search_conversation: 'Looking back through what we said', explain_question: 'Starting the lesson', teach_topic: 'Planning the lesson' };
 
 export const contextFor = ({ user, tz = 0, settings = {}, memory, jobs, learning, ledger, config, threads }) => ({
   user, uid: user.id, tz, today: dayOf(tz), settings, memory, jobs, learning, ledger, config, threads });

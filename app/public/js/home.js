@@ -199,7 +199,7 @@ export function uploadCard(j) {
       h('div', { class: 'info' }, h('b', {}, rich(title)),
         h('div', { class: 'line' },
           j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading') :
-            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [courseOf(j)?.name || j.subject, plural(n, 'question')].filter(Boolean).join(' · ')),
+            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : plural(n, 'question')].filter(Boolean).join(' · ')),
           lessons.length ? h('span', {}, `· ${plural(lessons.length, 'lesson')}`) : null,
           building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
           h('span', {}, `· ${ago(j.opened || j.created)}`)))),
@@ -273,7 +273,7 @@ export function uploadView(root, id, params) {
     acct.sync();
     const j = jobOf(id);
     if (!j) { fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This upload is not in your library.') : null); return; }
-    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, j.questions?.length ? plural(j.questions.length, 'question') : null].filter(Boolean).join(' · ')));
+    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : j.questions?.length ? plural(j.questions.length, 'question') : null].filter(Boolean).join(' · ')));
     // A new upload has no lessons of its own yet: any lesson there is the one started for it (it may have started
     // before this page first saw the upload).
     seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
@@ -306,10 +306,10 @@ export function uploadView(root, id, params) {
 }
 
 function questionCard(j, q, opened) {
-  let type = getSetting('explanation') || 'teach';
+  let type = q.teach ? 'topic' : getSetting('explanation') || 'teach'; // a topic has one way of being taught
   const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === q.id);
   const triggerPrefetch = () => {
-    if (!lessons.some(([, l]) => l.status !== 'failed') && !j.prefetch?.[q.id]) prefetch(j.id, q.id);
+    if (!q.teach && !lessons.some(([, l]) => l.status !== 'failed') && !j.prefetch?.[q.id]) prefetch(j.id, q.id);
   };
   const text = h('div', {
     class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`,
@@ -318,13 +318,13 @@ function questionCard(j, q, opened) {
       if (opened.has(q.id)) opened.delete(q.id);
       else { opened.add(q.id); triggerPrefetch(); }
     },
-  }, rich(cleanQText(q.text)),
+  }, q.teach ? [h('b', {}, q.teach.topic), q.teach.knows ? h('div', { class: 'muted small' }, `Starting from: ${q.teach.knows}`) : null] : rich(cleanQText(q.text)),
   q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(cleanOptText(o))))) : null);
   const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
   const failed = () => lessons.some(([, l]) => l.explanation === type && l.status === 'failed');
   const note = h('span', { class: 'failed-note small grow', role: 'status', hidden: true }, 'This lesson could not be made.');
   const picker = h('div', {});
-  const drawPicker = () => picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); triggerPrefetch(); }));
+  const drawPicker = () => !q.teach && picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); triggerPrefetch(); }));
   const err = h('span', { class: 'error small', role: 'alert', hidden: true });
   const start = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     const have = exists();

@@ -21,10 +21,12 @@ const esc = escapeHtml;
 const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
 const r1 = (x) => Math.round(x * 10) / 10;
 
+/** A drawing's label is plain text: board markup a writer put in it ({blue|...}, **...**) is dropped, its words kept. */
+const plain = (s) => String(s).replace(/\{[a-z]+\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1');
 function text(x, y, s, { size = 24, color = 'ink', weight = 400, anchor = 'middle', fill } = {}) {
   if (s === undefined || s === null || s === '') return '';
   return `<text class="f" x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"` +
-    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${esc(s)}</text>`;
+    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${esc(plain(s))}</text>`;
 }
 /** Straight arrow from (x1,y1) to (x2,y2), head at the end, drawn as one stroke. */
 function arrow(x1, y1, x2, y2, color, width = 5, head = 16) {
@@ -1123,7 +1125,7 @@ export const COMPONENTS = {
     },
     render(p) {
       const dir = p.direction || 'right', nodes = p.nodes, arrows = (p.arrows || []).filter((a) => a.from !== a.to);
-      const size = (n) => ({ w: Math.max(150, textWidth(n.label, 26, true) + 48, textWidth(n.note, 20) + 40), h: n.note ? 92 : 68 });
+      const size = (n) => ({ w: Math.max(170, textWidth(n.label, 26, true) + 48, textWidth(n.note, 20) + 40), h: n.note ? 84 : 60 });
       const box = Object.fromEntries(nodes.map((n) => [n.id, { ...size(n) }]));
       const maxW = Math.max(...nodes.map((n) => box[n.id].w)), maxH = Math.max(...nodes.map((n) => box[n.id].h));
       const gapOf = (a, b) => Math.max(90, ...arrows.filter((e) => (e.from === a && e.to === b) || (e.from === b && e.to === a)).map((e) => textWidth(e.label, 20) + 50));
@@ -1143,7 +1145,7 @@ export const COMPONENTS = {
         let along = 0;
         dense.forEach((ids, li) => {
           const thick = dir === 'right' ? Math.max(...ids.map((i) => box[i].w)) : maxH;
-          if (li) along += Math.max(...ids.flatMap((b) => dense[li - 1].map((a) => (dir === 'right' ? gapOf(a, b) : 70 + (arrows.some((e) => e.label) ? 20 : 0)))));
+          if (li) along += Math.max(...ids.flatMap((b) => dense[li - 1].map((a) => (dir === 'right' ? gapOf(a, b) : 44 + (arrows.some((e) => e.label) ? 26 : 0)))));
           ids.forEach((i, k) => {
             const off = (k + (across - ids.length) / 2) * ((dir === 'right' ? maxH : maxW) + 40) + (dir === 'right' ? maxH : maxW) / 2;
             Object.assign(box[i], dir === 'right' ? { cx: along + thick / 2, cy: off } : { cx: off, cy: along + thick / 2 });
@@ -1156,7 +1158,7 @@ export const COMPONENTS = {
       const parts = nodes.map((n) => {
         const b = box[n.id], c = n.color || 'ink';
         return [n.id, `<rect class="d" x="${r1(b.cx - b.w / 2)}" y="${r1(b.cy - b.h / 2)}" width="${r1(b.w)}" height="${b.h}" rx="14" fill="none" stroke="${col(c)}" stroke-width="3.5"/>` +
-          text(b.cx, b.cy + (n.note ? -4 : 9), n.label, { size: 26, weight: 700, color: c }) + text(b.cx, b.cy + 26, n.note, { size: 20, color: 'muted' })];
+          text(b.cx, b.cy + (n.note ? -6 : 9), n.label, { size: 26, weight: 700, color: c }) + text(b.cx, b.cy + 24, n.note, { size: 20, color: 'muted' })];
       });
       // An arrow runs between the two boxes' borders, along the line joining their centres.
       const edge = (b, tx, ty) => { const dx = tx - b.cx, dy = ty - b.cy, t = Math.min((b.w / 2 + 8) / (Math.abs(dx) || 1e-9), (b.h / 2 + 8) / (Math.abs(dy) || 1e-9)); return [b.cx + dx * t, b.cy + dy * t]; };

@@ -3,8 +3,8 @@
 const listeners = new Set();
 export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null };
 
-export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
-export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
+export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick', topic: 'Lesson' };
+export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve', topic: 'Topic lesson' };
 
 export function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 const emit = () => listeners.forEach((f) => f(store));

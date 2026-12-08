@@ -14,6 +14,10 @@ export function coerceBoardText(board) {
       fixes.push(`${path}: converted number to string`);
       return Object.is(value, -0) ? '-0' : String(value);
     }
+    if (typeof value === 'string' && /&nbsp;|\u00a0/.test(value)) {
+      fixes.push(`${path}: non-breaking spaces made plain`);
+      return value.replace(/&nbsp;|\u00a0/g, ' ');
+    }
     if (Array.isArray(value) && schema.items) {
       value.forEach((item, i) => {
         value[i] = visit(item, Array.isArray(schema.items) ? schema.items[i] : schema.items, `${path}[${i}]`);

@@ -12,7 +12,7 @@ import { SETTINGS } from '../engine/settings.mjs';
 
 const STAGE = Object.fromEntries(SETTINGS.map((x) => [x.key, x.stage]));
 
-export const COSTS = { quick: 1, explain: 2, teach: 4, narrate: 1, mp4: 2, prefetch: 1 };
+export const COSTS = { quick: 1, explain: 2, teach: 4, topic: 4, narrate: 1, mp4: 2, prefetch: 1 };
 /** Who the server's own spends are booked to (never a student, so never a balance anyone sees). */
 const SERVER = '~server';
 

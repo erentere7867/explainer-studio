@@ -779,17 +779,18 @@ try {
     // The agent's own tools, run for a student against their memory.
     const mem = openMemory(new DatabaseSync(':memory:'));
     const phys = mem.addCourse('a', { name: 'Physics I' }), otherCourse = mem.addCourse('b', { name: 'History' });
-    const made = [], jobsOf = { a: [{ id: 'aaaaaaaaaaaa', userId: 'a', created: 1, status: 'ready', courseId: phys.id, questions: [{ id: 'q01', text: 'A block slides' }],
+    const made = [], taught = [], jobsOf = { a: [{ id: 'aaaaaaaaaaaa', userId: 'a', created: 1, status: 'ready', courseId: phys.id, questions: [{ id: 'q01', text: 'A block slides' }],
       lessons: { 'q01-teach': { qid: 'q01', explanation: 'teach', status: 'done', resume: { t: 30 } } } }], b: [{ id: 'bbbbbbbbbbbb', userId: 'b', created: 2, status: 'ready', questions: [], lessons: {} }] };
     const all = [...jobsOf.a, ...jobsOf.b];
     const ctxFor = (uid, uploads = true) => contextFor({ user: { id: uid }, tz: 0, settings: { explanation: 'quick' }, memory: mem, config: { UPLOADS_PER_HOUR: 5 },
       ledger: { upload: () => uploads },
       learning: { overview: () => ({ concepts: [], due: [], counts: {} }) },
       jobs: { listForUser: (u) => jobsOf[u.id], get: (id) => all.find((j) => j.id === id), canAccess: (u, j) => !!j && j.userId === u.id,
-        createText: async (u, o) => { made.push([u.id, o]); return { id: 'cccccccccccc' }; } } });
+        createText: async (u, o) => { made.push([u.id, o]); return { id: 'cccccccccccc' }; },
+        createTopic: async (u, o) => { taught.push([u.id, o]); return o.topic === 'Full' ? { ok: false, error: '10 lessons are already waiting' } : { ok: true, job: { id: 'dddddddddddd' }, part: 't01-topic' }; } } });
     const A = ctxFor('a'), tool = (name) => TOOLS.find((t) => t.name === name), today = A.today;
     assert.deepEqual(TOOLS.map((t) => t.name), ['ask_student', 'show', 'list_lessons', 'study_status', 'list_exams', 'add_exam', 'update_exam', 'remove_exam', 'add_course', 'rename_course',
-      'set_teaching', 'remember', 'explain_question', 'search_conversation']); // the order is part of the cached prefix: new tools go at the end
+      'set_teaching', 'remember', 'explain_question', 'search_conversation', 'teach_topic']); // the order is part of the cached prefix: new tools go at the end
     for (const t of TOOLS) assert.ok(t.description && t.parameters.type === 'object' && typeof t.run === 'function', t.name);
     const added = tool('add_exam').run({ course_id: phys.id, kind: 'midterm', date: '2099-03-01' }, A);
     assert.match(added.content, /^Saved for Physics I: Midterm on 2099-03-01 \(in \d+ days\) \[[a-f0-9]+\]\.$/);
@@ -869,6 +870,14 @@ try {
     await assert.rejects(tool('explain_question').run({ question: 'Find the derivative of x^2 sin x' }, ctxFor('a', false)), /5 new questions an hour/);
     await assert.rejects(tool('explain_question').run({ question: 'hi' }, A), /whole problem/);
     assert.equal(made.length, 2);
+    // A topic becomes a lesson of the student's with what they know and how deep, filed under their own course only.
+    const topic = await tool('teach_topic').run({ topic: '  Line integrals of a\nvector field ', knows: 'Knows single integrals; no vectors.', depth: 'deep', course_id: phys.id }, ctxFor('a'));
+    assert.deepEqual(topic.ui, { cards: [{ type: 'lesson', job: 'dddddddddddd', part: 't01-topic', fresh: true }], refresh: 'jobs' });
+    assert.deepEqual(taught[0], ['a', { topic: 'Line integrals of a vector field', knows: 'Knows single integrals; no vectors.', depth: 'deep', course: phys.name, courseId: phys.id, settings: { explanation: 'quick' } }]);
+    await assert.rejects(tool('teach_topic').run({ topic: 'x', knows: '' }, ctxFor('a')), /name the topic/);
+    await assert.rejects(tool('teach_topic').run({ topic: 'Curl', knows: '', course_id: otherCourse.id }, ctxFor('a')), /no course/);
+    await assert.rejects(tool('teach_topic').run({ topic: 'Full', knows: '' }, ctxFor('a')), /already waiting/);
+    assert.equal(taught.length, 2);
     const asked = tool('ask_student').run({ question: 'Which?', options: ['One', 'One', 'Two', 'Three', 'Four', 'Five'] }, A);
     assert.deepEqual([asked.wait, asked.ui.ask.options], [true, ['One', 'Two', 'Three', 'Four']]);
     // What the agent is told about the student: today, the courses with ids and upcoming exams, never another student's.

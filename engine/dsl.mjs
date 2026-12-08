@@ -83,6 +83,9 @@ export const Box = (kind, title, s, o = {}) =>
 /** Table; rows appear one by one. Cells use the inline markup. First row is the header. */
 export const Table = (rows, o = {}) => block('rows', `<table class="tbl">${rows.map((r, i) =>
   `<tr class="row">${r.map((c) => (i ? `<td>${words(c)}</td>` : `<th>${words(c)}</th>`)).join('')}</tr>`).join('')}</table>`, o);
+/** Program code, written line by line. Nothing in it is markup. */
+export const Code = (lines, o = {}) => block('rows', `<pre class="code">${lines.map((l) =>
+  `<div class="row">${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ' '}</div>`).join('')}</pre>`, o);
 /** Drawing. Elements with class "d" are drawn stroke by stroke, "f" fade in, in document order; add "later" and an
  * id to hold an element back until show(id). Use the CSS variables (--ink, --yellow, ...) for colours. o.scale sets
  * the drawing size (default 1.6 px per unit). */

@@ -6,7 +6,7 @@
 //   render     only the video changes (free, CPU)
 // `node engine/cli.mjs settings` prints this list as JSON. Values come from: defaults < lesson.mjs `settings` <
 // command line (--set key=value, or the shortcuts --explanation, --voice, --tone, --speed, --gaps).
-import { STYLES } from './plan/schema.mjs';
+import { QUESTION_STYLES } from './plan/schema.mjs';
 import { LIBRA_ALL_STYLES, LIBRA_STYLES, LIBRA_VOICES, VOICES, isLibraModel, libraStyle, libraVoice } from './tts.mjs';
 
 /** Tone presets: for Gemini TTS, sent as speech_metadata.style; for Libra-TTS, mapped onto its fixed styles. */
@@ -29,7 +29,7 @@ export const DEFAULT_TTS_MODEL = process.env.APP_TTS_MODEL
 
 const COMMON_START = [
   { key: 'explanation', group: 'Lesson', label: 'Explanation', stage: 'plan', type: 'choice', default: 'teach',
-    choices: Object.fromEntries(Object.entries(STYLES).map(([k, s]) => [k, { label: s.name, hint: `${s.minutes[0]}–${s.minutes[1]} min. ${s.brief}` }])) },
+    choices: Object.fromEntries(Object.entries(QUESTION_STYLES).map(([k, s]) => [k, { label: s.name, hint: `${s.minutes[0]}–${s.minutes[1]} min. ${s.brief}` }])) },
   { key: 'recap', group: 'Lesson', label: 'Recap questions at the end', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach'] },
   { key: 'pauses', group: 'Lesson', label: 'Pause-and-try moments', stage: 'plan', type: 'boolean', default: true, appliesTo: ['teach', 'explain'] },
 ];

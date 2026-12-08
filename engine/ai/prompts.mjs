@@ -14,6 +14,7 @@ const EXAMPLES = {
   teach: new URL('./examples/compact-teach.json', import.meta.url),
   explain: new URL('./examples/compact-explain.json', import.meta.url),
   quick: new URL('./examples/compact-quick.json', import.meta.url),
+  topic: new URL('./examples/compact-topic.json', import.meta.url),
 };
 
 /** Rules every board is checked against: voice narration and number provenance. */
@@ -51,6 +52,33 @@ ${FORMAT}
 CATALOGUE
 ${catalogue({ compact: true })}`;
 
+/** How a topic is taught: the craft, as rules a lesson can be held to. */
+export const TEACHING = `HOW TO TEACH
+1. One new idea per board, and each board answers one question the board before it left open. End a board by opening the next ("so we have a number; now it needs a name").
+2. Problem before tool. The student must want the idea before they get it: the hook's puzzle is solved by the lesson, and the recap says so.
+3. Thing → picture → words → name → symbol. Never say a term, a symbol or a formula before the student has seen the thing it names. A definition comes after its example, never before.
+4. Start from what this student already knows, and say the link out loud ("you already know speed is distance over time").
+5. Concrete first: one specific case with small friendly numbers, then the general statement. A formula appears only after the student has done it once with numbers, and every term in it gets its meaning in words.
+6. Show and say the same thing at the same moment. Each part of a drawing appears when the voice names it (a "reveal" cue with "at"), and the voice says where to look ("the orange arrow", "the flat part at the top"). The board is not read aloud and the voice says nothing the board contradicts.
+7. One picture carries the lesson. Later boards re-show it, or point back to it in words; colours keep their meaning from the first board to the last.
+8. Make the student think before telling: ask, pause, answer. The hook asks for a prediction, the try board for a use of the idea. After a pause, give the answer first, then the reason.
+9. Name the wrong idea. Say it the way a student would, grant why it is tempting, and break it with one concrete case, not with a rule.
+10. One analogy at most, from everyday life, and say where it stops being true.
+11. Check sense out loud: is the number about the size you would expect, is the sign right, what happens in an extreme case.
+12. Talk like a person at a board: "you" and "we", short sentences, plain verbs, one thought per sentence. No "in this video", "let's dive in", "simply", "obviously", "as you know", no praise, no summary of what you are about to say beyond one line of plan.
+13. Leave space. A board holds keywords, one drawing and the equations: at most about five items. If a board needs more, it is two boards.
+14. Finish by giving the idea back: the key sentence word for word, the mistake to avoid, and what to learn next.`;
+
+/** Which drawing a topic board uses, and how a free sketch is written (the writer has no other example of one). */
+const DRAWING = `DRAWINGS
+- The picture board always has a drawing with at least three parts, each revealed by its own cue as the voice names it. The example board shows the picture again with the example's numbers on it, or a drawing of its own. A board with neither a drawing nor an equation is a slide, not a board: avoid it.
+- Choose by what is being shown: a relationship between two quantities → graph; shapes, paths, forces, angles, geometry, anything in space → sketch; a quantity split into parts or compared → bars; a process, a cycle or a chain of causes → diagram (never for geometry); something that has a direction at every point → field; a purpose-built drawing from the catalogue when one fits exactly.
+- The whole drawing is declared in the one block that shows it: every shape, node or part a later beat reveals must already be in that block's lists. A later beat cannot add a shape; it can only reveal or highlight one that is there.
+- Program code goes in a "code" block (one string per line, indented with spaces), never in a math block; trace what it does in a table or a diagram beside it.
+- A diagram in a side column runs "down"; a chain of more than four boxes always runs "down" or sits on a wide board.
+- A drawing is shown once per board (one block, one id); later beats point at it with cues ("reveal" a part, "highlight" a part). Cues target only ids that are on this board: "reveal" takes a drawing's part ("s.step"), "highlight" a block's id or a part. When unsure, leave the cue out.
+- A sketch is drawn in your own coordinate window, like graph paper: {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"force","kind":"arrow","from":[4,2],"to":[5,5],"color":"orange","label":"force"},{"id":"ang","kind":"angle","at":[4,2],"from":[6,3.3],"to":[5,5],"label":"θ"}]} with cues {"do":"reveal","target":"s.step","at":"one tiny step"}. Keep it to 3–7 shapes, labels of one to three words, and shapes well apart so labels do not collide. Labels are plain text: no markup, no TeX.`;
+
 // Explicit flag per guide: whether the guide already enumerates its board roles inline.
 const GUIDES = {
   teach: {
@@ -78,6 +106,13 @@ Revise directly: justify steps, define each new concept in 1 clause. No pauses/c
 - step (1..${st.max.step}): calc with units, box result (2 short steps may share a board).
 - answer: answer cue + 1 sense check.
 - spot: 1-sentence recognition + exact key sentence.`,
+  },
+  topic: {
+    includesRoleList: false,
+    text: (st) => `TYPE: TOPIC LESSON (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
+Nobody asked a question: you are teaching one idea to one student who wants to understand it. Teach the way the best teacher you can imagine would, at a board, talking to that one student. The LESSON DESIGN in the request decides what is taught and in which order; you decide how it is said and shown.
+${TEACHING}
+${DRAWING}`,
   },
 };
 
@@ -124,7 +159,7 @@ export const factTable = (facts) => Object.entries(facts || {})
 
 /** Default titles of the boards that are not steps (the reference lessons'); the writer may write its own. */
 const TITLES = { question: null, picture: 'Picture it: …', idea: 'The big idea', answer: 'Answer and sense check', spot: 'Spot it next time',
-  recap: 'Recap: say it back' };
+  recap: 'Recap: say it back', mistake: 'The usual mistake', try: 'Your turn' };
 
 /**
  * The lesson's boards, decided by the harness before a word is written: the type's roles in their order and counts,

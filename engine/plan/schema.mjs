@@ -75,7 +75,7 @@ export const STYLES = {
 // A topic lesson teaches one idea in a few minutes; no question was asked, so it opens on a hook, and its worked
 // example is the part the solver computes.
 STYLES.topic = {
-  name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
+  name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['picture', 'recap'], max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
   brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
   required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
   ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
@@ -133,6 +133,8 @@ export const BLOCKS = {
   box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
     schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'title', 'text']) },
   table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 2, maxItems: 8, items: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } } } }, ['rows']) },
+  code: { doc: 'Program code or pseudocode, one string per line, written line by line in a monospace face (indent with spaces). Plain text: no markup, no TeX. Never put code in a math block.',
+    schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', maxLength: 64 } } }, ['lines']) },
   options: { doc: 'Answer options A, B, C... Cue targets are "<id>.A" etc. Needs an id.',
     schema: obj({ items: { type: 'array', minItems: 2, maxItems: 8, items: str }, cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']) },
   molecule: { doc: 'Rotating 3D molecule: atoms with element and position (Å), bonds [i, j, order], optional lone pairs.',
