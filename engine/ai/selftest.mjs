@@ -92,6 +92,15 @@ await test('answer check: spelled-out option units match solver abbreviations', 
     [['150/17 minutes', '198/17 minutes'], 198 / 17, 'min', 'B'],
   ]) assert.deepEqual(verifyAnswer({ options }, { value, unit, option }), { value, unit, option });
 });
+await test('answer check: spelled-out metric area and volume retain the exponent and prefix', () => {
+  const q = { options: ['26.16 cubic meters', '27.84 cubic meters', '29.52 cubic meters', '34.80 cubic meters'] };
+  const answer = { value: 26.16, option: 'A', unit: 'm^3' };
+  assert.deepEqual(verifyAnswer(q, answer), answer);
+  assert.match(verifyAnswer(q, { ...answer, value: 27.84 }).problem, /closest option.*is B/);
+  assert.match(verifyAnswer(q, { ...answer, unit: 'm^2' }).problem, /no numeric option is compatible/);
+  const area = { value: 0.0002, unit: 'm²', option: 'B' };
+  assert.deepEqual(verifyAnswer({ options: ['1 square centimetre', '2 square centimetres'] }, area), area);
+});
 await test('answer check: per scopes a compound denominator', () => {
   const q = { options: ['5 J/(g K)', '5 J K/g', '6 J/(g K)'] };
   const answer = { value: 5, unit: 'joules per g K', option: 'A' };
@@ -213,6 +222,21 @@ await test('live: untraced numbers and pacing are logged without repairs or repl
   assert.ok(logs.some((m) => /74\.61 is not a computed value/.test(m)));
   assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
   assert.ok(logs.some((m) => /pauses; the Teach/.test(m)));
+});
+await test('live: malformed header derived entries are not saved or sent to the tutor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-header-derived-'));
+  const outDir = join(dir, 'out');
+  const valid = { name: 'parts', expr: '1 + 2.591' };
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), [{ ...header, derived: [null, 42, 'bad', [], valid] }, ...boards.slice(1)]
+    .map((record) => JSON.stringify(record)).join('\n'));
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  const saved = JSON.parse(readFileSync(join(outDir, 'ai', 'plan.json'), 'utf8'));
+  assert.deepEqual(saved.derived, [valid]);
+  const { questionRecord } = await import('./tutor.mjs');
+  assert.match(questionRecord({ plan: saved }), /parts = 1 \+ 2\.591 = 3\.591/);
 });
 await test('live pipeline: solve, verify, stream, and repair boards individually (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
@@ -1481,6 +1505,22 @@ await test('tutor: handwritten photo check (<seek>, <verdict>, source="photo" at
   });
   assert.match(msgs.at(-1).content, /Check my handwritten work in the attached photo/);
   assert.deepEqual(msgs.at(-1).files, [{ mimeType: 'image/png', data: 'AAAA', path: 'student-work.jpg' }]);
+});
+
+await test('solver verifies a computed fraction passed as a string, not just the selected option', async () => {
+  const { wrapSolver } = await import('./solver-prompts.mjs');
+  const q = { options: ['3/10', '7/29', '10/29', '12/29'] };
+  for (const [option, spaced] of [['B', false], ['D', false], ['B', true], ['D', true]]) {
+    const run = await runPythonAsync(wrapSolver(`from fractions import Fraction
+posterior = Fraction(12, 29)
+answer(str(posterior)${spaced ? '.replace("/", " / ")' : ''}, option="${option}")`));
+    assert.ok(run.ok, run.error);
+    const { answer } = JSON.parse(run.stdout.trim().split('\n').pop());
+    assert.equal(answer.value, 12 / 29);
+    const result = verifyAnswer(q, answer);
+    if (option === 'D') assert.equal(result.option, option);
+    else assert.match(result.problem, /closest option.*is D/);
+  }
 });
 
 await test('symbolic MC answer() + lean extract question numbering & spoken fields', async () => {

@@ -3,6 +3,7 @@
 // cues only ever point at their own board) and drawings are sized to their column here, not by the model.
 import { B, Box, H, List, M, Mol, Note, Opts, S, Svg, T, Table, dim, hl, pause, pick, show, strike } from '../dsl.mjs';
 import { COMPONENTS, composeFigure } from './components.mjs';
+import { defaultBoardLayout } from './schema.mjs';
 import { formatReport, validatePlan } from './validate.mjs';
 
 // Usable width of a column in px at 1920×1080 (style.css: 72 px padding, 64 px gap, flex ratios per layout).
@@ -24,7 +25,7 @@ export function compilePlan(plan, options) {
  * reveal cue.
  */
 export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
-  const layout = board.layout || (board.beats.some((k) => (k.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
+  const layout = board.layout ?? defaultBoardLayout(board);
   held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
   const options = new Map();
   const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`); // highlightable phrases get the board prefix

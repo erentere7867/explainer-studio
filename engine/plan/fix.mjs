@@ -61,8 +61,8 @@ function cleanArithmeticLHS(raw) {
 /** Verifies an untraced number on the RHS of `<LHS> = <RHS>` when every LHS literal/var traces to facts. */
 function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
   const strings = [];
-  for (const beat of board.beats || []) {
-    for (const blk of beat.show || []) {
+  for (const beat of Array.isArray(board?.beats) ? board.beats : []) {
+    for (const blk of Array.isArray(beat?.show) ? beat.show : []) {
       eachString(blk, (x) => { if (typeof x === 'string' && x.includes('=')) strings.push(x); });
     }
   }
@@ -91,6 +91,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
  */
 export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
+  if (!board || typeof board !== 'object') return fixes;
   const beats = Array.isArray(board.beats) ? board.beats : [];
   for (const [ki, beat] of beats.entries()) {
     if (!Array.isArray(beat?.show)) continue;
@@ -117,7 +118,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     const s = {};
     for (const [k, f] of Object.entries(plan.facts || {})) if (typeof f?.value === 'number') s[k] = f.value;
     for (const [k, v] of Object.entries(plan.computed || {})) if (typeof v === 'number' && !(k in s)) s[k] = v;
-    for (const d of [...(plan.derived || []), ...(plan.boards || []).slice(0, bi + 1).flatMap((b) => b?.derived || [])]) {
+    for (const d of [...(Array.isArray(plan.derived) ? plan.derived : []), ...plan.boards.slice(0, bi + 1).flatMap((b) => b?.derived || [])]) {
       if (d?.name && typeof d.expr === 'string') try { const v = evalExpr(d.expr, s); if (Number.isFinite(v)) s[d.name] = v; } catch {}
     }
     return s;
@@ -206,7 +207,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       const done = (!preserve || !e.actual) && answerCue(board, e.expected, options);
       if (done) fix(path, done);
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'pause') {
-      const last = board.beats?.at(-1);
+      const last = beats.at(-1);
       if (!last || typeof last !== 'object' || last.pause !== undefined
         || !Number.isFinite(board.pause) || board.pause < 0 || board.pause > 15) continue;
       const style = effectiveStyle(plan.style, plan.options);
@@ -223,11 +224,12 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       fix(path, 'pause moved to the end of the last beat');
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'cues' && Array.isArray(board.cues)) {
       if (!Array.isArray(board.beats) || !board.beats.length) continue;
-      for (const cue of board.cues) {
+      const moves = board.cues.map((cue) => {
         const k = board.beats.findIndex((b) => cue?.at && typeof b?.say === 'string' && shownText(b.say).toLowerCase().includes(String(cue.at).toLowerCase()));
-        const into = board.beats[k >= 0 ? k : board.beats.length - 1];
-        if (into && typeof into === 'object') (into.cues ||= []).push(cue);
-      }
+        return [board.beats[k >= 0 ? k : board.beats.length - 1], cue];
+      });
+      if (moves.some(([into]) => !into || typeof into !== 'object' || (into.cues !== undefined && !Array.isArray(into.cues)))) continue;
+      for (const [into, cue] of moves) (into.cues ||= []).push(cue);
       fix(path, `${board.cues.length} cue(s) moved into the beats`);
       delete board.cues;
     } else if (code === 'UNKNOWN_FIELD' && /\.show\[\d+\]/.test(path)) {
@@ -255,6 +257,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         let vk = 0;
         while (`_v${vk}` in evalScope) vk++;
         const name = `_v${vk}`;
+        if (board.derived !== undefined && !Array.isArray(board.derived)) continue;
         (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
         evalScope[name] = verifiedLHS.value;
         const entry = { name, value: verifiedLHS.value };
@@ -265,7 +268,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     }
   }
   for (const x of insertions.sort((a, b) => b.at - a.at)) x.show.splice(x.at, 0, x.block);
-  if (dropped.size) for (const k of board.beats) if (Array.isArray(k.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
+  if (dropped.size) for (const k of beats) if (Array.isArray(k?.cues)) k.cues = k.cues.filter((c) => !dropped.has(c));
   if (movedDerived) {
     for (const change of resolveInlineCalc(board, evalScope)) fix('boards[' + bi + ']', 'inline calc: ' + change);
   }
@@ -316,7 +319,7 @@ export function checkBoard(plan, bi, ctx, verified) {
   let r = validateBoard(plan, bi, ctx);
   if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
   const board = plan.boards[bi];
-  if (board.role === 'answer' && verified?.option) {
+  if (board?.role === 'answer' && verified?.option) {
     const wrong = (Array.isArray(board.beats) ? board.beats : []).flatMap((beat) => Array.isArray(beat?.cues) ? beat.cues : [])
       .filter((cue) => cue?.do === 'answer' && typeof cue.target === 'string')
       .map((cue) => cue.target.split('.')[1]).find((letter) => letter && letter !== verified.option);
@@ -331,7 +334,7 @@ export function checkBoard(plan, bi, ctx, verified) {
       fix: `{ "do": "answer", "target": "<options id>.${verified.option}" }`,
     });
   }
-  if (plan.boards[bi].role === 'answer' && !verified?.option && Number.isFinite(verified?.value)) {
+  if (board?.role === 'answer' && !verified?.option && Number.isFinite(verified?.value)) {
     const beats = plan.boards[bi].beats;
     if (!Array.isArray(beats)) return r;
     const boxes = beats.flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
@@ -358,7 +361,7 @@ export function settleBoard(plan, bi, ctx, verified, { preserve = false, streami
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
-    if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
+    if (ctx?.known) addDerived(plan.boards[bi]?.derived, scope, values, () => '');
     const done = fixBoard(plan, bi, report, { values, verified, scope, preserve, streaming, acceptedBoards, cueRecovery });
     if (!done.length) break;
     fixes.push(...done);

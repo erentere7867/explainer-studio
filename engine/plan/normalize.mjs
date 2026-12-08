@@ -121,7 +121,7 @@ function formatCalcValue(val, sf, { spoken = false, inMath = false } = {}) {
 /** Evaluates inline `{{expr}}` or `{{expr:N}}` against `scope`, recording derived values on `board.derived`. */
 export function resolveInlineCalc(board, scope = {}) {
   const fixes = [];
-  if (!board || typeof board !== 'object') return fixes;
+  if (!board || typeof board !== 'object' || (board.derived !== undefined && !Array.isArray(board.derived))) return fixes;
   for (const d of board.derived || []) {
     if (!d?.name || typeof d.expr !== 'string') continue;
     try {
@@ -219,7 +219,7 @@ export function normalize(plan, { preserve = false } = {}) {
     return kept;
   };
   if (Array.isArray(plan.derived)) plan.derived = cleanDerived(plan.derived, 'plan');
-  for (const d of plan.derived || []) {
+  for (const d of Array.isArray(plan.derived) ? plan.derived : []) {
     if (!d?.name || typeof d.expr !== 'string') continue;
     try { const v = evalExpr(d.expr, scope); if (Number.isFinite(v)) scope[d.name] = v; } catch {}
   }

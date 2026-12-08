@@ -2,7 +2,7 @@
 // roles, styles and catalogue the validator enforces, so instructions and checks cannot drift apart.
 import { readFileSync } from 'node:fs';
 import { COMPONENTS } from '../plan/components.mjs';
-import { QUANTITY_COLORS, STYLES, catalogue, effectiveStyle } from '../plan/schema.mjs';
+import { QUANTITY_COLORS, STYLES, catalogue, defaultBoardLayout, effectiveStyle } from '../plan/schema.mjs';
 import { questionNumberOf } from './question-board.mjs';
 
 export { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
@@ -34,6 +34,8 @@ export const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept 
 10. Signs as viewpoint ("reaction's side: out is minus"), not rule list.
 11. Write for ear: short sentences, units in words, digits ("101 thousand 325"), exact key_sentence, no filler.
 12. Teach recognition clues and ordered recipe.`;
+
+const LAYOUT = 'Default layout: split with right-side blocks, else wide.';
 
 export const FORMAT = `FORMAT: Board keys: role, title, layout (wide|split|half|model), beats, derived. Require role, title, beats.
 Beat keys only: "say", "show", "cues", "pause". Require "say"; show/cues are arrays.
@@ -86,8 +88,11 @@ export function plannerSystem(style) {
   const st = effectiveStyle(style);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
   const required = requiredText(st);
-  const { facts, source, boards, ...header } = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
-  const example = [header, ...boards.map(({ derived, ...board }) => derived ? { ...board, derived } : board)];
+  const { version, style: _, label, facts, source, boards, answer, ...header } = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
+  const example = [{ ...header, answer: { text: answer.text } }, ...boards.map(({ derived, ...board }) => {
+    if (board.layout === defaultBoardLayout(board)) delete board.layout;
+    return derived ? { ...board, derived } : board;
+  })];
   const guide = GUIDES[style];
   return `${SHARED_CORE_SYSTEM}
 
@@ -95,7 +100,8 @@ ${guide.text(st)}${guide.includesRoleList ? '' : `
 Boards in order: ${roles.map((r) => `${r}: ${st.roleText(r)}`).join(' | ')}`}
 Required: ${required}.${st.max ? ` Max: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 
-JSON Lines only: header without "boards", then one complete board object per line, no fences or extra text.
+JSON Lines: header, then one board/line. No fences. Omit version, style, label, facts, answer.option.
+${LAYOUT}
 EXAMPLE (${st.name}; match depth, markup, style):
 ${example.map((line) => JSON.stringify(line)).join('\n')}`;
 }
@@ -166,7 +172,7 @@ export function plannerPrompt(q, solved, facts, verified, style, options = {}, {
   const st = effectiveStyle(style, options);
   const off = [options.recap === false && 'the recap', options.pauses === false && 'pauses'].filter(Boolean);
   const label = `Question ${questionNumberOf(q)}`;
-  return `Write the ${st.name} lesson plan for this question ("style": "${style}").
+  return `Write the ${st.name} lesson plan for this question.
 ${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
 QUESTION ${q.id} (label it "${label}")
 ${q.text}
@@ -216,7 +222,8 @@ export const BOARD_SYSTEM = `You write one board of a narrated lesson on its own
 The engine draws everything from the board's JSON; never write coordinates or code. The request says FIX or WRITE.
 
 Reply with the board alone, as one JSON object on one line:
-{"role":"...","title":"...","layout":"wide|split","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":[...]}
+{"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":[...]}
+${LAYOUT}
 ("derived" only when needed, placed after "beats"; "pause": <seconds> only where allowed.)
 
 - ${SAY_RULE}

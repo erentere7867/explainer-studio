@@ -146,7 +146,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const errors = [], warnings = [];
   const err = (path, message, fix, extra) => errors.push({ path, message, fix, ...extra });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
-  const board = plan.boards[bi];
+  const board = plan.boards?.[bi];
   const bpath = `boards[${bi}]`;
   const res = { errors, warnings, held: new Set(), words: 0, pauses: 0, pauseSecs: 0, keyCount: 0, answerCue: null };
   if (!checkBoardShape(board) || !board.beats.every((b) => b && typeof b === 'object')) {
@@ -168,6 +168,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }
   };
   const ids = new Map(); // id -> { kind, parts?, letters? }
+  const invalidBlocks = new Set();
   const addId = (path, id, info) => {
     if (ids.has(id)) err(path, `id "${id}" is used twice on this board`, 'give every block, component and highlightable phrase on a board its own id');
     ids.set(id, info);
@@ -186,6 +187,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (inFigure && (side || at)) err(p, 'items inside a figure cannot have side or at', 'put side/at on the figure block itself');
         const check = fieldsOf(type);
         if (!check(fields)) {
+          invalidBlocks.add(b);
           for (const e of ajvMessages(check.errors, p)) errors.push({ ...e, ...(isComponent && { fix: `see the ${type} example in the catalogue` }) });
           // Register the id anyway, so cues pointing at it do not produce follow-on errors.
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
@@ -314,7 +316,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       values = [...values];
       for (const e of addDerived(board.derived, { ...ctx.known.scope }, values, (i, d) => `${bpath}.derived[${i}] (${d.name})`)) err(e.path, e.message, e.fix);
     }
-    const nums = checkBoardNumbers(board, bi, values);
+    const nums = checkBoardNumbers(board, bi, values, invalidBlocks);
     errors.push(...nums.errors.slice(0, 12)); // with the number, for the harness's own fixes
     if (nums.errors.length > 12) err(bpath, `${nums.errors.length - 12} more numbers are not computed values`, undefined, { code: 'UNTRACED_NUMBER_OVERFLOW' });
     res.numbersChecked = nums.checked;
@@ -326,7 +328,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
 // The answer options are on the board; reading them aloud only makes the student wait.
 function optionsReadAloud(plan, bi) {
   const b = plan.boards[bi];
-  const options = plan.source?.options?.length ? plan.source.options : plan.boards.flatMap((x) => x.beats.flatMap((k) => (k.show || []).filter((y) => y.type === 'options').map((y) => y.items)))[0] || [];
+  const options = Array.isArray(plan.source?.options) && plan.source.options.length ? plan.source.options
+    : plan.boards.flatMap((x) => Array.isArray(x?.beats) ? x.beats.flatMap((k) =>
+      Array.isArray(k?.show) ? k.show.filter((y) => y?.type === 'options' && Array.isArray(y.items)).map((y) => y.items) : []) : [])[0] || [];
   const loose = (x) => splitMath(String(x)).filter((_, i) => i % 2 === 0).join(' ').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
   const said = loose(b.beats.map((k) => spokenText(k.say)).join(' '));
   // An option counts as read when all of its numbers (or, for a text option, its words) are spoken,
@@ -387,7 +391,7 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   }
   if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
   const lastBoard = plan.boards.at(-1);
-  if (lastBoard?.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
+  if (Array.isArray(lastBoard?.beats) && lastBoard.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 
   const pauses = boards.reduce((a, b) => a + b.pauses, 0), keyCount = boards.reduce((a, b) => a + b.keyCount, 0);
   const totalWords = boards.reduce((a, b) => a + b.words, 0), pauseSecs = boards.reduce((a, b) => a + b.pauseSecs, 0);

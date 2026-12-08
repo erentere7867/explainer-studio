@@ -12,6 +12,7 @@ import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } 
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
+import { prepareBoard } from '../ai/live.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { questionBoard, questionNumberOf, synthesizeReading } from '../ai/question-board.mjs';
 
@@ -278,6 +279,36 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
+test('fixes: the recorded elevator repair with figures missing items returns structural errors', () => {
+  const raw = JSON.parse(readFileSync(new URL('./figure-without-items.fixture.json', import.meta.url), 'utf8'));
+  for (const items of [undefined, null, { type: 'graph' }]) {
+    const board = structuredClone(raw);
+    if (items !== undefined) board.beats[1].show[0].items = items;
+    const plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    const { report } = settleBoard(plan, 0, lessonContext(plan), { option: 'B' }, { streaming: true, preserve: true });
+    assert.ok(report.errors.some((e) => e.path.startsWith('boards[0].beats[1].show[0] (figure)') &&
+      (e.field === 'items' || e.message === 'must be array')));
+  }
+});
+
+test('fixes: malformed array fields stay repairable after preparation and settlement', () => {
+  const invalid = [
+    { beats: null },
+    { beats: [{ say: 'Start here.', show: null }] },
+    { beats: [{ say: 'Start here.', cues: {}, show: [] }], cues: [{ do: 'highlight', target: 'missing' }] },
+    { beats: [{ say: 'Start here.' }], derived: {} },
+    { beats: [{ say: 'Start here.' }], derived: [null] },
+    { beats: [{ say: 'Start here.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 2, step: 1, points: {} }] }] },
+    { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] },
+  ];
+  for (const fields of invalid) {
+    const board = { role: 'idea', title: 'The idea', ...fields };
+    const plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    assert.ok(settled(plan, 0, null).report.errors.length, JSON.stringify(fields));
+  }
+});
 test('fixes: do not relocate a pause onto the closing narration', () => {
   for (const [style, options, role, streaming] of [['teach', {}, 'recap', true], ['teach', { recap: false }, 'spot', true],
     ['explain', {}, 'spot', true], ['teach', {}, 'answer', false]]) {
@@ -805,11 +836,29 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
     assert.equal(boards[0].role, 'question');
-    assert.equal(validatePlan({ ...header, boards }).ok, true);
+    const original = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
+    assert.ok(!Object.hasOwn(header.answer, 'option'));
+    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards };
+    assert.equal(validatePlan(restored).ok, true);
+    assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
       assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
     }
   }
+});
+
+test('omitting default layouts compiles identically to explicit wide and split layouts', () => {
+  const plan = structuredClone(ref);
+  plan.boards = plan.boards.map(({ layout, ...board }) => board);
+  const split = plan.boards.find((board) => board.beats.some((beat) => beat.show?.some((block) => block.side === 'right')));
+  assert.ok(split);
+  const explicit = structuredClone(plan);
+  explicit.boards.forEach((board, i) => { board.layout = plan.boards[i] === split ? 'split' : undefined; });
+  const wide = explicit.boards.find((board) => !board.beats.some((beat) => beat.show?.some((block) => block.side === 'right')));
+  assert.ok(wide);
+  wide.layout = 'wide';
+  assert.deepEqual(compilePlan(plan).part, compilePlan(explicit).part);
 });
 
 test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {

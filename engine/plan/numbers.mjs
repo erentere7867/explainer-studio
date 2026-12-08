@@ -61,7 +61,9 @@ export function numbersIn(text, { spoken = false } = {}) {
  */
 export function addDerived(list, scope, values, at) {
   const errors = [];
-  for (const [i, d] of (list || []).entries()) {
+  if (!Array.isArray(list)) return errors;
+  for (const [i, d] of list.entries()) {
+    if (typeof d?.expr !== 'string' || typeof d.name !== 'string') continue;
     const path = at(i, d);
     const unknown = exprNames(d.expr).filter((n) => !(n in scope));
     if (unknown.length) { errors.push({ path, message: `uses unknown name(s): ${unknown.join(', ')}`, fix: `use names from facts or earlier derived entries: ${Object.keys(scope).join(', ')}` }); continue; }
@@ -106,10 +108,10 @@ export function knownValues(plan) {
     values.push({ name, value: v, computed: true });
   }
   const errors = addDerived(plan.derived, scope, values, (i, d) => `derived[${i}] (${d.name})`);
-  for (const b of plan.boards || []) addDerived(b?.derived, scope, values, () => '');
+  for (const b of Array.isArray(plan.boards) ? plan.boards : []) addDerived(b?.derived, scope, values, () => '');
   const src = plan.source || {};
   for (const t of numbersIn([src.text || '', src.constants || ''].join(' '))) values.push({ name: 'question', value: Number(t), source: true });
-  for (const t of numbersIn((src.options || []).join(' '))) values.push({ name: 'question option', value: Number(t), source: true, option: true });
+  if (Array.isArray(src.options)) for (const t of numbersIn(src.options.join(' '))) values.push({ name: 'question option', value: Number(t), source: true, option: true });
   const unitText = [src.text || '', src.constants || '', ...Object.values(plan.facts || {}).map((f) => f?.unit || '')].join(' ');
   for (const [idx, [re, nums]] of UNIT_CONSTANTS.entries()) {
     if ((idx === 0 ? KELVIN_RE : re).test(unitText)) {
@@ -171,16 +173,19 @@ function boardStrings(b) {
 }
 
 /** The numbers of one board, checked against the known values. */
-export function checkBoardNumbers(board, bi, values) {
+export function checkBoardNumbers(board, bi, values, invalidBlocks = new Set()) {
   const errors = [];
   let checked = 0;
   const traced = values.filter((v) => !v.option); // answer distractors are evidence inside their options block only
   const say = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
+  if (!Array.isArray(board?.beats)) return { errors, checked };
   board.beats.forEach((beat, ki) => {
+    if (typeof beat?.say !== 'string') return;
     const where = [['narration', numbersIn(say(beat.say), { spoken: true }), false]];
-    (beat.show || []).forEach((b, si) => {
-      const blocks = b.type === 'figure' ? b.items : [b];
+    (Array.isArray(beat.show) ? beat.show : []).forEach((b, si) => {
+      const blocks = b?.type === 'figure' ? (Array.isArray(b.items) ? b.items : []) : [b];
       for (const x of blocks) {
+        if (typeof x?.type !== 'string' || invalidBlocks.has(x)) continue;
         where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s)), x.type === 'options']);
       }
     });
