@@ -284,8 +284,6 @@ export function uploadView(root, id, params) {
     }
     const reading = j.status === 'reading' || j.status === 'queued';
     const hasQ = (j.questions?.length || 0) > 0;
-    // A topic is its lesson: this page shows only while there is none to open (it failed, or was never started).
-    if (j.kind === 'topic' && hrefOf(j) !== `/u/${id}`) return go(hrefOf(j), { replace: true });
     if (reading && !hasQ) {
       fill(body, h('div', { class: 'card reading' }, h('b', {}, j.kind === 'topic' ? 'Preparing your lesson…' : 'Reading the questions…'),
         h('p', { class: 'muted', style: { margin: 0 } }, j.kind === 'topic' ? 'This takes a few seconds.' : 'Listing every question in your photo or file. This takes a few seconds.'),
