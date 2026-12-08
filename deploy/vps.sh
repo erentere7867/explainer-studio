@@ -10,6 +10,7 @@
 #   narration, one of:
 #     TTS_PROVIDER=modal, TTS_WORKER_URL=..., TTS_WORKER_TOKEN=...   Libra-TTS on Modal (services/tts-worker)
 #     GEMINI_API_KEY=...                                             Gemini TTS
+#     APP_TTS_MODEL=kokoro, KOKORO_WORKER_TOKEN=...                  Kokoro on this server's CPU (services/kokoro-worker)
 #   APP_SOLVER / APP_PLANNER / APP_TUTOR=... (optional) other models, e.g. openrouter:<model>@<host> with OPENROUTER_API_KEY
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,7 +18,9 @@ ROOT=$(pwd)
 [ -f .env ] && set -a && . ./.env && set +a
 : "${APP_PASSWORD:?set APP_PASSWORD (8+ characters)}"
 if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_LLM:-}${APP_SOLVER:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_LLM / APP_SOLVER for other models)"; exit 1; fi
-if [ "${TTS_PROVIDER:-}" = "modal" ]; then
+if [ "${APP_TTS_MODEL:-}" = "kokoro" ]; then
+  : "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN (the token services/kokoro-worker/worker.py was started with)}"
+elif [ "${TTS_PROVIDER:-}" = "modal" ]; then
   : "${TTS_WORKER_URL:?set TTS_WORKER_URL (modal deploy services/tts-worker/modal_app.py prints it)}"
   : "${TTS_WORKER_TOKEN:?set TTS_WORKER_TOKEN}"
 else
