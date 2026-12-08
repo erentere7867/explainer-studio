@@ -398,7 +398,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
           // Only the example the lesson teaches stays in this upload's solutions (the tutor reads the one it finds).
           if (again && cacheDir && existsSync(cacheDir)) for (const f of readdirSync(cacheDir)) if (f.startsWith(`${q.id}-`) && f.endsWith('.json')) rmSync(join(cacheDir, f), { force: true });
           if (!text) return null; // the corrected example is not a calculation
-          return solve({ q: { id: q.id, text, options: [] }, ...solveArgs }); } });
+          // A corrected example is solved afresh: sharing by near-identical wording would hand it the discarded one's answer.
+          return solve({ q: { id: q.id, text, options: [] }, ...solveArgs, ...(again && { sharedDir: null }) }); } });
       design = d.design;
       summary.design = { title: design.title, problems: d.problems };
       writeFileSync(join(ai, 'design.json'), JSON.stringify(design, null, 1));
