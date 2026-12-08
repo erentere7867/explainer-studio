@@ -258,7 +258,7 @@ export function openMemory(db) {
         else throw fail('action is one of add, rewrite, remove');
       }
       for (const x of fresh) {
-        const twin = next.find((y) => y !== x && alike(x.text, y.text));
+        const twin = next.find((y) => y !== x && (!x.course || !y.course || x.course === y.course) && alike(x.text, y.text));
         if (twin) throw fail(`"${x.text}" says much the same as the note [${twin.id}] "${twin.text}". Nothing was saved. Rewrite [${twin.id}] so that one note says both, or leave it as it is.`);
       }
       const used = used_(next);
