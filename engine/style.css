@@ -77,6 +77,7 @@ svg .hl, svg.hl { box-shadow: none; background: none; filter: drop-shadow(0 0 ca
 .svg text { font-family: Inter, sans-serif; }
 .svg text:not([fill]) { fill: var(--ink); } /* a fill attribute (a quantity colour) must win */
 .svg .d { stroke-linecap: round; stroke-linejoin: round; }
+.svg text.halo { paint-order: stroke; stroke: var(--bg); stroke-width: 7px; stroke-linejoin: round; }
 .mol { width: 100%; }
 .mol canvas { display: block; margin: 0 auto; }
 
