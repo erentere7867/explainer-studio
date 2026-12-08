@@ -84,8 +84,8 @@ export function agentView(root) {
     const own = h('input', { type: 'text', placeholder: 'Or type your answer', 'aria-label': 'Your own answer', maxlength: 400 });
     const el = h('div', { class: 'agent-ask' }, h('p', { class: 'q' }, question));
     if (open) {
-      el.append(h('div', { class: 'opts' }, options.map((o) => h('button', { class: 'opt', type: 'button', onclick: () => say(o) }, o))),
-        h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); const t = own.value.trim(); if (t) say(t); } }, own,
+      el.append(h('div', { class: 'opts' }, options.map((o) => h('button', { class: 'opt', type: 'button', onclick: () => say(o, undefined, here) }, o))),
+        h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); const t = own.value.trim(); if (t) say(t, undefined, here); } }, own,
           h('button', { class: 'icon-btn', type: 'submit', 'aria-label': 'Send your answer' }, icon('send'))));
       pendingAsk = el;
     } else el.classList.add('closed');
@@ -95,9 +95,9 @@ export function agentView(root) {
   const status = h('div', { class: 'agent-doing', hidden: true }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'label' }));
   const doing = (label) => { status.hidden = label == null; status.querySelector('.label').textContent = label || ''; if (label != null) { log.append(status); down(); } };
 
-  // The course page a request came from stays with the answers to what the agent asks back.
+  // The course page a request came from stays with the answers to what the agent asks back, not with what is typed after.
   let here = null;
-  async function say(message, settings = currentSettings(), course = here) {
+  async function say(message, settings = currentSettings(), course = null) {
     if (busy) return;
     here = course;
     busy = true; sync(); closeAsk(); form.classList.add('busy');
