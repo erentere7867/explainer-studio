@@ -97,12 +97,13 @@ export function agentView(root, id) {
     doing('');
     live = null;
     let buf = '', failed = null;
+    const had = thread;
     abort = new AbortController();
     try {
       const r = await fetch(`/api/agent/threads${thread ? `/${thread}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
         body: JSON.stringify({ message, tz: new Date().getTimezoneOffset(), settings }) });
       if (r.status === 401) { location.reload(); return; }
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`);
+      if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`), { unsent: true });
       const reader = r.body.getReader(), dec = new TextDecoder();
       let rest = '';
       const handle = (e) => {
@@ -131,6 +132,8 @@ export function agentView(root, id) {
     } catch (e) {
       if (!alive) return;
       if (e.unsent || !thread) { bubble.remove(); text.value = message; grow(); }
+      // A first message that was never answered left no conversation behind: the next try starts one.
+      if (e.unsent && !had && thread) { thread = null; history.replaceState(null, '', '#/a/new'); }
       add(h('p', { class: 'agent-error', role: 'alert' }, e.name === 'AbortError' ? 'Stopped.' : friendly(e)));
     } finally {
       busy = false; abort = null; doing(null); form.classList.remove('busy'); sync();

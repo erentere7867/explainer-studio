@@ -857,6 +857,8 @@ try {
     assert.equal(th.remove('b', t1.id), false);
     assert.deepEqual(th.list('b'), []);
     for (let i = 0; i < MAX_THREADS; i++) th.create('a', `t${i}`);
+    assert.ok(th.get('a', t1.id)); // a thread that may yet fail to start costs no older one
+    th.prune('a');
     assert.equal(th.list('a', 100).length, MAX_THREADS);
     assert.equal(th.get('a', t1.id), null); // the oldest one went, with its messages
     assert.equal(th.remove('a', th.list('a')[0].id), true);

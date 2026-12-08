@@ -65,7 +65,11 @@ function courseList({ dates = false, remove = true, empty }) {
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } },
       onchange: async (e) => { if (!e.target.value.trim() || !(await attempt(() => setCourse(c.id, { name: e.target.value })))) e.target.value = c.name; else draw(); } }),
     dates ? h('label', { class: 'row-date' }, h('span', {}, 'Exam'), h('input', { class: 'input tabular', type: 'date', min: today(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
-      onchange: async (e) => { if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam; } })) : null,
+      onchange: async (e) => {
+        if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam;
+        // Moved past another exam of the course: that one is next now, and is what the field shows and changes.
+        else if ((store.memory.courses.find((x) => x.id === c.id)?.exam || '') !== e.target.value) draw();
+      } })) : null,
     remove ? removeBtn(c.name, async () => { if (await attempt(() => dropCourse(c.id))) draw(); }) : null))
     : h('div', { class: 'row none' }, empty));
   draw();

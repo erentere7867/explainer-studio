@@ -104,19 +104,22 @@ export function courseView(root, id) {
     top.sync();
     const c = id === 'none' ? { name: 'Not filed' } : store.memory?.courses.find((x) => x.id === id);
     if (!c) { fill(body, store.memory ? h('div', { class: 'empty' }, h('b', {}, 'No such course'), 'It may have been removed.') : null); return; }
-    const s = courseStats(id, overview), d = daysTo(c.exam);
+    // Upcoming by the student's own calendar day, which the server's list may be a day off from.
+    const ahead = (c.exams || []).filter((e) => daysTo(e.date) >= 0), next = ahead[0] || (c.exams || []).find((e) => e.date === c.exam);
+    const exam = next?.date || c.exam || '';
+    const s = courseStats(id, overview), d = daysTo(exam);
     fill(title, h('b', {}, c.name));
-    if (document.activeElement !== date) date.value = c.exam || '';
+    if (document.activeElement !== date) date.value = exam;
     const editing = document.activeElement === date;
     fill(head,
       h('div', { class: 'course-title' }, h('h1', {}, c.name), id === 'none' ? null : more),
       h('p', { class: 'muted' }, id === 'none' ? 'Uploads that fit none of your courses. Open one to move it.'
         : [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
       id === 'none' ? null : h('div', { class: 'exam-row' },
-        c.exam ? h('span', {}, `${examLabel((c.exams || []).find((e) => e.date === c.exam))} `, h('b', {}, longDate(c.exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
-        h('span', { class: 'exam-change' }, h('button', { class: 'link', type: 'button', onclick: pick }, c.exam ? 'Change' : 'Add exam date'), date)));
+        exam ? h('span', {}, `${examLabel(next)} `, h('b', {}, longDate(exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
+        h('span', { class: 'exam-change' }, h('button', { class: 'link', type: 'button', onclick: pick }, exam ? 'Change' : 'Add exam date'), date)));
     // The exams after the next one (the study assistant adds and moves them).
-    const later = (c.exams || []).filter((e) => daysTo(e.date) >= 0).slice(1);
+    const later = ahead.slice(1);
     if (later.length) head.append(h('ul', { class: 'exam-later' }, later.map((e) => h('li', {}, `${examLabel(e)} `, h('b', {}, longDate(e.date)), ` · ${countdown(daysTo(e.date))}`))));
     if (editing) date.focus(); // redrawing the header takes the date field out and puts it back
     if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, lessons, ideas, uploads);

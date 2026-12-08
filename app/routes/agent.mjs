@@ -66,16 +66,18 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
   }
 
   async function turn(req, res, user, threadId) {
-    const quota = quotaCheck(db, ledger, user, 'tutor', 0);
-    if (!quota.ok) return reply(res, quota.status, { error: quota.error });
     const body = await readJson(req, 4e4);
-    const message = String(body.message ?? '').trim().slice(0, MAX_MESSAGE);
+    const message = String(body.message ?? '').trim();
     if (!message) return reply(res, 400, { error: 'say something' });
+    if (message.length > MAX_MESSAGE) return reply(res, 400, { error: `that is too long to send at once; keep it under ${MAX_MESSAGE} characters` });
     const tz = Math.max(-840, Math.min(840, Number(body.tz) || 0));
     const settings = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : {};
     if (threadId && !threads.get(user.id, threadId)) return reply(res, 404, { error: 'no such conversation' });
-    const lock = threadId || `new:${user.id}`;
+    // One turn at a time for a student, so the day's allowance is checked against every turn before it.
+    const lock = user.id;
     if (busy.has(lock)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
+    const quota = quotaCheck(db, ledger, user, 'tutor', 0);
+    if (!quota.ok) return reply(res, quota.status, { error: quota.error });
     busy.add(lock);
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableFinished) abort.abort(); });
@@ -115,7 +117,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
       // A turn the model never answered leaves nothing behind (the student sends it again); any other is kept as far
       // as it got, so what its tools did is not forgotten.
       const failed = r.stopped === 'error' && !r.added.length;
-      if (!failed) threads.save(thread.id, [mine, ...r.added]);
+      if (!failed) { threads.save(thread.id, [mine, ...r.added]); if (made) threads.prune(user.id); }
       else if (made) threads.remove(user.id, thread.id);
       if (r.steps || r.usage.input) db?.recordUsage?.({ userId: user.id, kind: 'agent', model: config.AGENT_MODEL, usage: r.usage, fromCache: 0, ms: r.ms });
       if (r.stopped === 'error') {

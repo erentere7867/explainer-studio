@@ -37,13 +37,14 @@ export function openThreads(db) {
   return {
     /** The student's threads, the one last used first: [{ id, title, at }]. */
     list: (uid, limit = 20) => st.list.all(uid, limit),
-    /** A new thread, named after what the student first said; the oldest go once there are more than MAX_THREADS. */
+    /** A new thread, named after what the student first said. */
     create(uid, title) {
       const id = randomBytes(6).toString('hex'), now = Date.now();
       st.add.run(id, uid, line(title, 80), now, now);
-      for (const old of st.old.all(uid, MAX_THREADS)) remove(uid, old.id);
       return st.get.get(uid, id);
     },
+    /** Drops the student's oldest threads once there are more than MAX_THREADS. */
+    prune(uid) { for (const old of st.old.all(uid, MAX_THREADS)) remove(uid, old.id); },
     /** A thread with its messages ([{ seq, ...message }]); null when it is not this student's. */
     get(uid, id) {
       const thread = st.get.get(uid, id);
