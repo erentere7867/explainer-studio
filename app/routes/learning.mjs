@@ -126,6 +126,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const stateMap = new Map(learner.states(uid).map((s) => [s.concept, s]));
     const lessons = new Map();
     const t = Date.now();
+    const found = [];
     for (const concept of targetConcepts) {
       const st = stateMap.get(concept);
       const p = st ? mastery(st, t) : 0.5;
@@ -140,15 +141,22 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
           }
         }
       }
-      for (const { job, part } of matched) {
-        const key = `${job.id}/${part}`;
-        if (!lessons.has(key) && lessons.size >= ROUND.lessons) continue;
-        const entry = lessons.get(key) || { key, job, part, concepts: [], p: 1 };
-        if (!entry.concepts.includes(concept)) entry.concepts.push(concept);
-        entry.p = Math.min(entry.p, p);
-        lessons.set(key, entry);
-      }
+      found.push({ concept, p, matched });
     }
+    const add = (concept, p, { job, part }) => {
+      const key = `${job.id}/${part}`;
+      if (!lessons.has(key) && lessons.size >= ROUND.lessons) return;
+      const entry = lessons.get(key) || { key, job, part, concepts: [], p: 1 };
+      if (!entry.concepts.includes(concept)) entry.concepts.push(concept);
+      entry.p = Math.min(entry.p, p);
+      lessons.set(key, entry);
+    };
+    // Every idea gets one lesson (one already chosen, when it teaches the idea) before any idea gets a second.
+    for (const { concept, p, matched } of found) {
+      const m = matched.find(({ job, part }) => lessons.has(`${job.id}/${part}`)) || matched[0];
+      if (m) add(concept, p, m);
+    }
+    for (const { concept, p, matched } of found) for (const m of matched) add(concept, p, m);
     return [...lessons.values()];
   }
 
