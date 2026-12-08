@@ -1261,6 +1261,7 @@ button.today-cell:first-child:hover b { text-decoration: underline; text-underli
     border-top: 1px solid var(--line); }
   .nav-brand { display: none; }
   .nav-item { flex: 1; min-width: 0; }
+  .has-nav { --nav-pad: calc(var(--nav-h) + var(--safe-b)); }
   .has-nav .app { bottom: calc(var(--nav-h) + var(--safe-b)); }
   .has-nav .page { padding-bottom: var(--s7); }
   .has-nav .toast, .has-nav #layer .toast { margin-bottom: var(--nav-h); }
