@@ -93,6 +93,7 @@ ${second ? `\n${SECOND_OPINION}` : ''}`;
 }
 
 const PRELUDE = `import math as _math
+from fractions import Fraction as _Fraction
 _facts = {}
 _answer = {}
 _vars = vars
@@ -118,12 +119,14 @@ def answer(value=None, option=None, unit=""):
         v = None
     else:
         try:
+            if isinstance(value, str) and "/" in value:
+                value = _Fraction("/".join(part.strip() for part in value.split("/")))
             v = float(value)
             if not _math.isfinite(v):
                 if option is None:
                     raise ValueError("answer must be finite")
                 v = None
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
             if option is None:
                 raise
             v = None
