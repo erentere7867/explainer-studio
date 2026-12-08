@@ -84,6 +84,7 @@ function recoverTiming(at, say, shown) {
     offset += display.length;
   }
   const matches = new Map();
+  const narration = shown.toLowerCase();
   let longest = 0;
   for (const sequence of [visible, spoken]) {
     for (let i = 0; i < sequence.length; i++) {
@@ -93,8 +94,11 @@ function recoverTiming(at, say, shown) {
         if (len < longest || (len < 2 && len !== want.length)) continue;
         const { start } = sequence[i], { end } = sequence[i + len - 1];
         if (start === end) continue;
+        const phrase = shown.slice(start, end), needle = phrase.toLowerCase();
+        const first = narration.indexOf(needle);
+        if (first < 0 || narration.indexOf(needle, first + 1) >= 0) continue;
         if (len > longest) { matches.clear(); longest = len; }
-        matches.set(`${start}:${end}`, shown.slice(start, end));
+        matches.set(`${start}:${end}`, phrase);
       }
     }
   }

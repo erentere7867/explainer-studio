@@ -556,6 +556,32 @@ test('live cue recovery uses only unique targets and narration spans, without ed
   assert.deepEqual(cueChanges.map((c) => c.action), ['retargeted', 'retimed', 'retargeted', 'retimed', 'retargeted', 'cleared',
     'removed', 'retargeted', 'retargeted', 'removed', 'cleared', 'retimed']);
 });
+test('live cue recovery preserves a reveal when a single-item figure unwraps', () => {
+  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
+  const cue = { do: 'reveal', target: 'line.start', at: 'starting point' };
+  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }], cues: [cue] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beat.show, [line]);
+  assert.deepEqual(beat.cues, [cue]);
+  assert.deepEqual([...report.held], ['0:line.start']);
+  assert.deepEqual(cueChanges, []);
+});
+test('live cue recovery skips a retimed phrase that also matches inside an earlier word', () => {
+  const show = [{ type: 'text', id: 'result', text: 'A result.' }];
+  const say = 'First restart, here right away. Later start, here right away. Finish this segment.';
+  const beats = ['start here right away', 'start here right away then finish this segment'].map((at) => ({
+    say, show, cues: [{ do: 'highlight', target: 'result', at }],
+  }));
+  beats[1].show = [];
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(beats[0].cues[0].at, undefined);
+  assert.equal(beats[1].cues[0].at, 'Finish this segment');
+  assert.deepEqual(cueChanges.map((c) => c.action), ['cleared', 'retimed']);
+});
 test('live cue recovery keeps an unresolved answer cue for repair and does not change its option', () => {
   const plan = withFacts();
   const beat = plan.boards[9].beats[0];

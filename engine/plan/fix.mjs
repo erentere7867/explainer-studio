@@ -352,7 +352,6 @@ export function checkBoard(plan, bi, ctx, verified) {
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
 export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
-  const cueChanges = cueRecovery ? recoverBoardCues(plan.boards[bi], bi) : [];
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
@@ -362,9 +361,10 @@ export function settleBoard(plan, bi, ctx, verified, { preserve = false, streami
     const done = fixBoard(plan, bi, report, { values, verified, scope, preserve, streaming, acceptedBoards, cueRecovery });
     if (!done.length) break;
     fixes.push(...done);
-    if (cueRecovery) cueChanges.push(...recoverBoardCues(plan.boards[bi], bi));
     report = checkBoard(plan, bi, ctx, verified);
   }
+  const cueChanges = cueRecovery ? recoverBoardCues(plan.boards[bi], bi) : [];
+  if (cueChanges.length) report = checkBoard(plan, bi, ctx, verified);
   return { report, fixes, cueChanges };
 }
 
