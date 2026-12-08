@@ -59,7 +59,7 @@ function control(s, onChange) {
   } }, Object.entries(s.choices).map(([k, c]) => h('option', { value: k, selected: k === v },
     s.key === 'voice' && c.hint ? `${c.label} — ${c.hint}` : c.label[0].toUpperCase() + c.label.slice(1))),
   s.allowText ? h('option', { value: '__custom', selected: custom }, 'Custom…') : null);
-  return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' ? null : hint);
+  return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' || s.key === 'tone' ? null : hint);
 }
 
 export function openSettings({ onPencilOnlyChange } = {}) {

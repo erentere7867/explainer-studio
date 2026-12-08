@@ -1,19 +1,22 @@
 // Courses: the cards on the home screen and a course's own page (#/c/<course>, or #/c/none for what is not filed):
 // its exam date, a box to ask in it, its lessons, its uploads and the ideas met in them.
 import { askBox } from './ask.js';
-import { edgeFade, fill, h, icon, toast } from './dom.js';
+import { edgeFade, fill, h, icon, menu, toast } from './dom.js';
 import { pageTop, resumeCard, uploadCard } from './home.js';
 import { go } from './main.js';
+import { coursesEditor } from './memory.js';
 import { conceptChip } from './review.js';
-import { courseOf, friendly, loadReviewOverview, recentLessons, setCourse, store, subscribe } from './store.js';
+import { sheet } from './sheets.js';
+import { courseOf, dropCourse, friendly, loadReviewOverview, recentLessons, setCourse, store, subscribe } from './store.js';
 
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Whole days from today to a 'YYYY-MM-DD' date (negative once it has passed), or null. */
 export function daysTo(date) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || '');
   return m ? Math.round((new Date(+m[1], m[2] - 1, +m[3]) - new Date().setHours(0, 0, 0, 0)) / 864e5) : null;
 }
 export const shortDate = (date) => new Date(`${date}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const longDate = (date) => new Date(`${date}T12:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 export const countdown = (d) => (d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
 /** The course with the nearest exam still ahead: { course, days } or null. */
 export function nextExam() {
@@ -32,26 +35,51 @@ function courseCard(c, overview) {
   const s = courseStats(c.id, overview), d = daysTo(c.exam);
   const weak = s.ideas.filter((x) => x.status !== 'secure').sort((a, b) => a.mastery - b.mastery)[0];
   return h('button', { class: 'course', type: 'button', onclick: () => go(`/c/${c.id}`) },
-    h('span', { class: 'course-exam mono' }, d == null ? 'No exam date' : d < 0 ? `Exam was ${shortDate(c.exam)}` : `Exam ${countdown(d)}`),
-    h('b', {}, c.name),
-    h('span', { class: 'course-line' }, s.jobs.length ? `${plural(s.jobs.length, 'upload')} · ${plural(s.lessons, 'lesson')}` : 'Nothing filed here yet'),
+    h('span', { class: 'course-name' }, h('b', {}, c.name),
+      h('span', { class: 'course-line' }, [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson')].filter(Boolean).join(' · ') || 'Nothing here yet')),
     s.ideas.length ? h('span', { class: 'course-ideas' },
       h('span', { class: 'meter', role: 'img', 'aria-label': `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` }, h('i', { style: { width: `${Math.round((100 * s.secure) / s.ideas.length)}%` } })),
-      h('span', {}, weak ? `Practise: ${weak.concept}` : 'Every idea secure')) : null);
+      h('span', {}, weak ? `Practise: ${weak.concept}` : 'Every idea secure')) : h('span', {}),
+    d == null ? h('span', {}) : h('span', { class: `course-exam${d >= 0 && d <= 7 ? ' soon' : ''}` }, h('b', { class: 'tabular' }, shortDate(c.exam)), h('small', {}, d < 0 ? 'Exam passed' : `Exam ${countdown(d)}`)),
+    icon('chevron'));
 }
 
-/** The home screen's courses: a card each, one for what is not filed, or the way to add courses when there are none. */
+/** The home screen's courses: a row each, one for what is not filed, or the way to add courses when there are none. */
 export function courseGrid(overview) {
   const courses = store.memory?.courses || [];
   if (!store.memory) return null;
   if (!courses.length) {
-    return h('button', { class: 'course add', type: 'button', onclick: () => go('/memory') },
-      h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Type them as your timetable names them. Each upload is then filed under its course for you.'), icon('chevron'));
+    return h('button', { class: 'course add', type: 'button', onclick: editCourses },
+      h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Each question is then filed under its course.')), icon('chevron'));
   }
   const loose = store.jobs.filter(inCourse('none')).length;
   return h('div', { class: 'courses' }, courses.map((c) => courseCard(c, overview)),
     loose ? h('button', { class: 'course loose', type: 'button', onclick: () => go('/c/none') },
-      h('span', { class: 'course-exam mono' }, 'Not filed'), h('b', {}, plural(loose, 'upload')), h('span', { class: 'course-line' }, 'Open to move them into a course.')) : null);
+      h('span', { class: 'course-name' }, h('b', {}, 'Not filed'), h('span', { class: 'course-line' }, plural(loose, 'upload'))), h('span', {}), h('span', {}), icon('chevron')) : null);
+}
+
+/** Add, rename, date and remove courses without leaving the page. */
+export function editCourses() {
+  const close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', type: 'button', onclick: () => close() }, 'Done')] });
+}
+
+function renameCourse(c) {
+  const input = h('input', { class: 'input', type: 'text', value: c.name, maxlength: 80, 'aria-label': 'Course name' });
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const save = async () => { try { await setCourse(c.id, { name: input.value }); close(); } catch (e) { err.textContent = friendly(e); err.hidden = false; } };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  const close = sheet({ title: 'Rename course', body: [input, err],
+    foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')] });
+  setTimeout(() => { input.focus(); input.select(); }, 80);
+}
+function removeCourse(c, uploads) {
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const close = sheet({ title: `Remove ${c.name}?`,
+    body: [h('p', { style: { margin: 0 } }, uploads ? `Its ${plural(uploads, 'upload')} and their lessons are kept, under no course.` : 'Nothing is filed under it.'), err],
+    foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        try { await dropCourse(c.id); close(); go('/', { replace: true }); toast('Course removed.'); } catch (e) { err.textContent = friendly(e); err.hidden = false; }
+      } }, 'Remove')] });
 }
 
 export function courseView(root, id) {
@@ -62,9 +90,15 @@ export function courseView(root, id) {
   let overview = null, drawn = '';
   const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: 'A question from this course' });
   const head = h('header', { class: 'course-head' }), lessons = h('section', { class: 'section', hidden: true }), uploads = h('section', { class: 'section' }), ideas = h('section', { class: 'section', hidden: true });
-  const date = h('input', { class: 'input mono', type: 'date', 'aria-label': 'Exam date', onchange: async () => {
+  // The date is said in words; the browser's own field (its format differs by device) only opens to change it.
+  const date = h('input', { class: 'exam-pick', type: 'date', tabindex: -1, 'aria-hidden': 'true', onchange: async () => {
     try { await setCourse(id, { exam: date.value }); toast(date.value ? 'Exam date saved.' : 'Exam date removed.'); } catch (e) { toast(friendly(e)); }
   } });
+  const pick = () => { try { date.showPicker(); } catch { date.classList.add('shown'); date.removeAttribute('tabindex'); date.removeAttribute('aria-hidden'); date.focus(); } };
+  const more = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'More for this course', onclick: () => {
+    const c = store.memory?.courses.find((x) => x.id === id);
+    if (c) menu(more, [{ label: 'Rename', icon: 'edit', onclick: () => renameCourse(c) }, { label: 'Remove', icon: 'trash', onclick: () => removeCourse(c, store.jobs.filter(inCourse(id)).length) }], { label: 'Course' });
+  } }, icon('more'));
   const draw = () => {
     top.sync();
     const c = id === 'none' ? { name: 'Not filed' } : store.memory?.courses.find((x) => x.id === id);
@@ -74,11 +108,12 @@ export function courseView(root, id) {
     if (document.activeElement !== date) date.value = c.exam || '';
     const editing = document.activeElement === date;
     fill(head,
-      h('h1', {}, c.name),
+      h('div', { class: 'course-title' }, h('h1', {}, c.name), id === 'none' ? null : more),
       h('p', { class: 'muted' }, id === 'none' ? 'Uploads that fit none of your courses. Open one to move it.'
-        : [plural(s.jobs.length, 'upload'), plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
-      id === 'none' ? null : h('label', { class: 'exam-row' }, h('span', {}, 'Exam'), date,
-        d == null ? null : h('b', { class: 'mono' }, d < 0 ? 'passed' : countdown(d))));
+        : [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
+      id === 'none' ? null : h('div', { class: 'exam-row' },
+        c.exam ? h('span', {}, 'Exam ', h('b', {}, longDate(c.exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
+        h('span', { class: 'exam-change' }, h('button', { class: 'link', type: 'button', onclick: pick }, c.exam ? 'Change' : 'Add exam date'), date)));
     if (editing) date.focus(); // redrawing the header takes the date field out and puts it back
     if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, lessons, ideas, uploads);
     const recent = recentLessons().filter((r) => inCourse(id)(r.job) && r.lesson.status !== 'failed');
@@ -86,11 +121,11 @@ export function courseView(root, id) {
     if (key === drawn) return;
     drawn = key;
     lessons.hidden = !recent.length;
-    fill(lessons, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons'), h('span', { class: 'muted small mono' }, recent.length)), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
+    fill(lessons, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
     ideas.hidden = !s.ideas.length;
     fill(ideas, h('div', { class: 'section-head' }, h('h2', {}, 'Ideas in this course')),
       h('div', { class: 'chips-row wrap' }, [...s.ideas].sort((a, b) => a.mastery - b.mastery).map(conceptChip)));
-    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, 'Uploads'), h('span', { class: 'muted small mono' }, s.jobs.length || '')),
+    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, 'Uploads')),
       s.jobs.length ? h('div', { class: 'uploads' }, s.jobs.map(uploadCard))
         : h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Ask a question above, or move an upload here from its menu.'));
   };

@@ -132,8 +132,7 @@ export function reviewView(root, params) {
   root.replaceChildren(
     h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
       h('div', { class: 'title' }, h('div', { class: 'stack' },
-        h('b', {}, targeted ? `Drilling: ${drillLabel}` : 'Daily review'),
-        h('span', { class: 'sub' }, 'Answers computed by code')))),
+        h('b', {}, targeted ? `Drilling: ${drillLabel}` : 'Daily review')))),
     h('div', { class: 'scroll' }, body));
   let alive = true;
   fill(body, h('div', { class: 'card review-intro' },
@@ -151,7 +150,7 @@ export function reviewView(root, params) {
         : d.next ? `Your next review is ${when(d.next)}. You can practise the ideas you are least sure of now.` : 'Finish a lesson and its ideas come back here the next day.'),
       due ? h('ul', { class: 'due-list' }, d.due.map((c) => h('li', {}, conceptChip(c),
         c.lessons[0] ? h('span', { class: 'from' }, `from ${qLabel(c.lessons[0].qid)} · ${c.lessons[0].title}`) : null))) : null,
-      h('div', { class: 'counts muted small' }, [plural(d.counts.concepts, 'idea'), d.counts.secure && `${d.counts.secure} secure`, d.counts.shaky && `${d.counts.shaky} to practise`].filter(Boolean).join(' · ')),
+      !d.counts.concepts ? null : h('div', { class: 'counts muted small' }, [plural(d.counts.concepts, 'idea'), d.counts.secure && `${d.counts.secure} secure`, d.counts.shaky && `${d.counts.shaky} to practise`].filter(Boolean).join(' · ')),
       d.counts.concepts ? h('div', { class: 'go' }, err, startBtn) : null));
   }
 
