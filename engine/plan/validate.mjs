@@ -353,9 +353,10 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
     if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
   }
   for (const [role, n] of Object.entries(style.max || {})) {
-    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, 'merge steps: each board can carry two short calculations');
+    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, `merge ${role} boards: each board can carry two short ${role === 'step' ? 'calculations' : 'points'}`);
   }
-  if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
+  const first = style.first || 'question';
+  if (plan.boards[0]?.role !== first) err('boards[0]', `the first board must be the ${first}`, style.roleText(first));
   const lastBoard = plan.boards.at(-1);
   if (Array.isArray(lastBoard?.beats) && lastBoard.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 

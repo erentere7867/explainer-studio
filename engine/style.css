@@ -27,12 +27,13 @@ header b { color: var(--muted); font-weight: 600; }
 .scene-title { font-size: 34px; line-height: 40px; font-weight: 800; letter-spacing: -.01em; color: var(--ink); margin-bottom: 20px; height: 40px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cols { display: flex; gap: 64px; height: calc(100% - 60px); }
-.col { display: flex; flex-direction: column; gap: 24px; min-width: 0; font-size: 38px; }
+/* The writing sits a little above the middle of the board, not pinned under the title: a short board reads as composed, not empty. */
+.col { display: flex; flex-direction: column; justify-content: safe center; gap: 26px; min-width: 0; font-size: 38px; padding-bottom: 6%; }
 .layout-split .L { flex: 1.15; } .layout-split .R { flex: 1; }
 .layout-half .L, .layout-half .R { flex: 1; }
 .layout-wide .L { flex: 1; }
 .layout-model .L { flex: .9; } .layout-model .R { flex: 1.1; }
-.col.R { align-items: center; justify-content: flex-start; }
+.col.R { align-items: center; }
 .col.R > .blk { width: 100%; }
 
 .w { display: inline; }

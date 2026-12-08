@@ -165,7 +165,7 @@ function fit(root = document) {
     // its column stays within 70% of the board's height and nothing gets too wide.
     if (c.style.fontSize) continue;
     // scrollHeight never drops below the column's own height, so measure where its content actually ends.
-    const used = () => (c.lastElementChild ? c.lastElementChild.getBoundingClientRect().bottom - c.getBoundingClientRect().top : 0);
+    const used = () => (c.lastElementChild ? c.lastElementChild.getBoundingClientRect().bottom - c.firstElementChild.getBoundingClientRect().top : 0);
     // ...and an answer option that breaks onto two lines ("86.6523 / amu") is not allowed either.
     const wraps = () => [...c.querySelectorAll('.opt > span:last-child')].some((e) => e.offsetHeight > parseFloat(getComputedStyle(e).lineHeight) * 1.5);
     const fits = () => used() <= c.clientHeight * 0.7 && ![...c.querySelectorAll('.blk')].some(wide) && !wraps();
