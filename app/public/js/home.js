@@ -5,31 +5,11 @@ import { askBox } from './ask.js';
 import { courseGrid, editCourses, nextExam, plural, shortDate } from './courses.js';
 import { go } from './main.js';
 import { reviewHome, when } from './review.js';
-import { openAccountSheet, openLibrary, openSettings, qLabel, sheet, typePicker } from './sheets.js';
-import { LABEL, api, courseOf, currentSettings, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf, hrefOf, nounOf } from './store.js';
+import { openLibrary, qLabel, sheet, typePicker } from './sheets.js';
+import { topBar } from './top.js';
+import { LABEL, courseOf, currentSettings, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, whyFailed, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf, hrefOf, nounOf } from './store.js';
 
 const TRIES = ['Find the derivative of x² sin x', 'Why does a buffer resist a change in pH?', 'A 2 kg block slides down a 30° incline. Find its acceleration.'];
-
-function accountPillText(acc) {
-  if (!acc?.plan) return null;
-  const detail = typeof acc.credits === 'number' ? `${acc.credits} left` : '';
-  return { plan: acc.plan.name, detail };
-}
-
-function makeAccountPill() {
-  const pill = h('button', { class: 'account-pill', type: 'button', hidden: true, 'aria-label': 'Account and plan', onclick: openAccountSheet });
-  const sync = () => {
-    const info = accountPillText(store.account);
-    pill.hidden = !info;
-    if (info) fill(pill, h('span', { class: 'plan-name' }, info.plan), info.detail ? h('span', { class: 'plan-usage tabular' }, info.detail) : null);
-  };
-  sync();
-  return { pill, sync };
-}
-
-const topbar = (accountBtn, ...middle) => h('header', { class: 'topbar' }, ...middle, accountBtn,
-  store.memory ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'What your tutor knows', title: 'What your tutor knows', onclick: () => go('/memory') }, icon('user')) : null,
-  h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', title: 'Settings', onclick: openSettings }, icon('settings')));
 
 function statusChip(l) {
   if (l.status === 'done') return l.resume?.done ? h('span', { class: 'chip good' }, icon('check'), 'Watched') : null;
@@ -48,14 +28,6 @@ function installHint() {
     h('div', { class: 'grow' }, h('b', {}, 'Keep it on your Home Screen'), 'Tap ', icon('share', 'share'), ' Share, then “Add to Home Screen”. It opens full screen, like an app.'),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: () => { try { localStorage.setItem('es-install-hint', 'no'); } catch {} box.remove(); } }, icon('close')));
   return box;
-}
-
-/** A page's top bar with a way back home: { bar, sync } (sync redraws the account pill). */
-export function pageTop(title, ...extra) {
-  const acct = makeAccountPill();
-  return { sync: acct.sync, bar: topbar(acct.pill,
-    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
-    h('div', { class: 'title' }, title), ...extra) };
 }
 
 /** Today: the lesson to go back to, what is due for review, and the next exam. Only what there is; each cell opens its place. */
@@ -82,10 +54,8 @@ function todayStrip(overview) {
 
 export function homeView(root) {
   const body = h('main', { class: 'page home' });
-  const acct = makeAccountPill();
-  root.replaceChildren(
-    topbar(acct.pill, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio'))),
-    h('div', { class: 'scroll' }, body));
+  const acct = topBar({ title: h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio') });
+  root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
   let filter = '', overview = null, topKey = null;
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Find a lesson', 'aria-label': 'Find a lesson', oninput: (e) => { filter = e.target.value.toLowerCase(); drawUploads(); } });
   const uploads = h('div', { class: 'uploads' });
@@ -98,16 +68,13 @@ export function homeView(root) {
   // A new student has nothing to open yet: three questions to try, one tap each.
   const tries = h('div', { class: 'tries ask-tries', hidden: true }, TRIES.map((t) => h('button', { class: 'chip try', type: 'button',
     onclick: () => { ask.querySelector('.ask-file:not([hidden]) button')?.click(); askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));
-  // The way back into the conversation with the study agent, once there is one.
-  const talk = h('button', { class: 'agent-resume', type: 'button', hidden: true, onclick: () => go('/a') }, icon('user'), h('span', {}, h('b', {}, 'Your study assistant'), h('small', {})), icon('chevron'));
-  api('/api/agent/threads').then(({ threads }) => { if (!threads[0]) return; talk.querySelector('small').textContent = `Last talked ${ago(threads[0].at)} · continue the conversation`; talk.hidden = false; }).catch(() => {});
   const continueSec = h('section', { class: 'section', hidden: true });
   const uploadsSec = h('section', { class: 'section' },
     h('div', { class: 'section-head' }, h('h2', {}, 'Your lessons'), uploadsHead),
     findRow, uploads, empty);
   fill(body,
     h('div', { class: 'hello' }, h('h1', {}, 'What do you want to learn?')),
-    ask, talk, tries,
+    ask, tries,
     installHint(),
     today, courses, continueSec, review, uploadsSec);
 
@@ -189,20 +156,23 @@ export function uploadCard(j) {
   const lessons = Object.values(j.lessons || {});
   const building = lessons.some((l) => ['queued', 'running'].includes(l.status));
   const n = j.questions?.length || 0, title = titleOf(j);
+  // The first board of a lesson that is made is the card's picture.
+  const shot = Object.entries(j.lessons || {}).find(([, l]) => l.status === 'done');
   const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More for ${title}`, onclick: () => menu(more, [
     { label: 'Rename', icon: 'edit', onclick: () => renameSheet(j) },
     ...(store.memory?.courses.length ? [{ label: 'Move to a course', icon: 'library', onclick: () => courseSheet(j) }] : []),
     { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: nounOf(j) === 'lesson' ? 'Lesson' : 'Question set' }) }, icon('more'));
   return h('div', { class: 'upload-wrap' },
     h('button', { class: 'upload', type: 'button', onclick: () => go(hrefOf(j)) },
-      h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('file')) }) : icon('text')),
+      shot ? h('div', { class: 'cover board' }, h('img', { src: `/lesson/${j.id}/${shot[0]}/thumb/${shot[1].boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('play')) }))
+        : h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('file')) }) : icon(j.kind === 'topic' ? 'sparkle' : 'text')),
       h('div', { class: 'info' }, h('b', {}, rich(title)),
         h('div', { class: 'line' },
           j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading') :
-            j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : h('span', {}, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : plural(n, 'question')].filter(Boolean).join(' · ')),
-          lessons.length && j.kind !== 'topic' ? h('span', {}, `· ${plural(lessons.length, 'lesson')}`) : null,
+            j.status === 'failed' ? h('span', { class: 'chip bad' }, j.kind === 'topic' ? 'Could not be made' : 'Could not read') : null,
           building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
-          h('span', {}, `· ${ago(j.opened || j.created)}`)))),
+          h('span', { class: 'facts' }, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : plural(n, 'question'),
+            lessons.length && j.kind !== 'topic' ? plural(lessons.length, 'lesson') : null, ago(j.opened || j.created)].filter(Boolean).join(' · '))))),
     more);
 }
 
@@ -260,13 +230,10 @@ const hasLessonsOrSolved = (j) => Boolean(
 export function uploadView(root, id, params) {
   const body = h('main', { class: 'page' });
   const title = h('div', { class: 'stack' });
-  const acct = makeAccountPill();
-  root.replaceChildren(
-    topbar(acct.pill,
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
-      h('div', { class: 'title' }, title),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', title: 'Library', onclick: () => openLibrary({}) }, icon('library'))),
-    h('div', { class: 'scroll' }, body));
+  const from = courseOf(jobOf(id));
+  const acct = topBar({ title, back: from ? { to: `/c/${from.id}`, label: `Back to ${from.name}` } : { to: '/', label: 'Home' },
+    actions: [h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Library', title: 'Library', onclick: () => openLibrary({}) }, icon('library'))] });
+  root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
   const opened = new Set();
   let seen = null; // lessons already there when the page opened: a new one (auto-started) opens by itself
   const draw = () => {
@@ -290,7 +257,8 @@ export function uploadView(root, id, params) {
         h('div', { class: 'progress busy' }, h('i'))));
       return;
     }
-    if (j.status === 'failed' && !hasQ) { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, j.kind === 'topic' ? 'This lesson could not be prepared' : 'Could not read this'), h('p', { class: 'muted' }, j.error))); return; }
+    if (j.status === 'failed' && !hasQ) { fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, j.kind === 'topic' ? 'This lesson could not be prepared' : 'Could not read this'), h('p', { class: 'muted' }, j.kind === 'topic' ? whyFailed(j.error) : j.error),
+      h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(from ? `/c/${from.id}` : '/') }, j.kind === 'topic' ? 'Ask for it again' : 'Back')))); return; }
     const filed = j.status === 'ready' ? courseChip(j) : null;
     const actions = hasLessonsOrSolved(j) ? h('div', { class: 'upload-actions' },
       h('span', { class: 'muted small' }, 'Formulas, verified answers & common traps'),
@@ -322,7 +290,7 @@ function questionCard(j, q, opened) {
   q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(cleanOptText(o))))) : null);
   const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
   const failed = () => lessons.some(([, l]) => l.explanation === type && l.status === 'failed');
-  const note = h('span', { class: 'failed-note small grow', role: 'status', hidden: true }, 'This lesson could not be made.');
+  const note = h('span', { class: 'failed-note small grow', role: 'status', hidden: true });
   const picker = h('div', {});
   const drawPicker = () => !q.teach && picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); triggerPrefetch(); }));
   const err = h('span', { class: 'error small', role: 'alert', hidden: true });
@@ -333,7 +301,8 @@ function questionCard(j, q, opened) {
     err.hidden = true;
     try { go(`/l/${j.id}/${await startLesson(j.id, q.id, type)}`); } catch (e) { start.disabled = false; err.textContent = friendly(e); err.hidden = false; start.lastChild.textContent = 'Try again'; }
   } }, icon('play'), h('span', {}, 'Start'));
-  const drawStart = () => { start.lastChild.textContent = exists() ? 'Open' : failed() ? 'Try again' : 'Start'; note.hidden = !!exists() || !failed(); };
+  const drawStart = () => { start.lastChild.textContent = exists() ? 'Open' : failed() ? 'Try again' : 'Start'; note.hidden = !!exists() || !failed();
+    if (!note.hidden) note.textContent = `This lesson could not be made. ${whyFailed(lessons.find(([, l]) => l.explanation === type && l.status === 'failed')?.[1].error)}`; };
   drawPicker();
   drawStart();
   const made = lessons.filter(([, l]) => l.status !== 'failed'); // a failed one is said beside the button that tries it again

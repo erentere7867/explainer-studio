@@ -5,25 +5,25 @@ import { h, icon, rich } from './dom.js';
 import { strokeOpacity, strokePath } from './ink.js';
 import { go } from './main.js';
 import { qLabel } from './sheets.js';
-import { LONG, job as jobOf, store, subscribe } from './store.js';
+import { topBar } from './top.js';
+import { LONG, courseOf, job as jobOf, store, subscribe, titleOf } from './store.js';
 import { renderReply } from './reply.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
 export function sheetView(root, jobId, part) {
   const body = h('main', { class: 'page study' });
-  let all = false, ink = null, turns = null;
+  let all = false, ink = null, turns = null, key = '';
   const allBtn = h('button', { class: 'btn secondary sm', type: 'button', 'aria-pressed': 'false', onclick: () => { all = !all; allBtn.setAttribute('aria-pressed', String(all)); draw(); } }, 'All boards');
   root.replaceChildren(
-    h('header', { class: 'topbar' },
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back to the lesson', onclick: () => go(`/l/${jobId}/${part}`) }, icon('left')),
-      h('div', { class: 'title' }, h('b', {}, 'Study sheet')),
-      allBtn,
-      h('button', { class: 'btn primary sm', type: 'button', onclick: () => print() }, icon('print'), 'Print or save as PDF')),
+    topBar({ title: 'Study sheet', back: { to: `/l/${jobId}/${part}`, label: 'Back to the lesson' },
+      actions: [allBtn, h('button', { class: 'btn primary sm', type: 'button', onclick: () => print() }, icon('print'), h('span', {}, 'Print or save as PDF'))] }).bar,
     h('div', { class: 'scroll' }, body));
   const get = (url, empty) => fetch(url).then((r) => (r.ok ? r.json() : empty)).catch(() => empty);
   Promise.all([get(`/api/jobs/${jobId}/lessons/${part}/ink`, {}), get(`/api/tutor/${jobId}/${part}`, { turns: [] })])
     .then(([i, t]) => { ink = i; turns = t.turns; draw(); });
+  // A topic lesson is headed by its one key sentence (kept with the lesson's plan).
+  if (jobOf(jobId)?.kind === 'topic' || !store.loaded) get(`/api/jobs/${jobId}/cheatsheet`, null).then((c) => { key = c?.questions?.[0]?.keySentence || ''; if (key && ink) draw(); });
 
   function draw() {
     const j = jobOf(jobId), l = j?.lessons?.[part];
@@ -42,9 +42,9 @@ export function sheetView(root, jobId, part) {
       .filter((b) => all || b.strokes.length || b.talk.length);
     body.replaceChildren(
       h('section', { class: 'study-head' },
-        h('div', { class: 'muted small' }, [j.subject, LONG[l.explanation], new Date().toLocaleDateString()].filter(Boolean).join(' · ')),
-        h('h1', {}, qLabel(l.qid)),
-        h('p', { class: 'q-text' }, rich(q?.text || '')),
+        h('div', { class: 'muted small' }, [courseOf(j)?.name || j.subject, LONG[l.explanation], new Date().toLocaleDateString()].filter(Boolean).join(' · ')),
+        ...(j.kind === 'topic' ? [h('h1', {}, rich(q?.teach?.topic || titleOf(j))), key ? h('p', { class: 'q-text key' }, rich(key)) : null]
+          : [h('h1', {}, qLabel(l.qid)), h('p', { class: 'q-text' }, rich(q?.text || ''))]),
         q?.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(o)))) : null),
       ...(boards.length ? boards.map(card) : [h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'),
         'Write on a board or ask the tutor about it, and it appears here. “All boards” shows every board.')]));
