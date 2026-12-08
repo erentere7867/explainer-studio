@@ -1,15 +1,17 @@
-// The conversation with the study agent (#/a/<thread>, #/a/new for one not started yet): what each side said, the
-// agent's questions as buttons with a field to type another answer, and cards that open what it found or made.
+// The student's one ongoing conversation with the study agent (#/a): what each side said, the agent's questions as
+// buttons with a field to type another answer, and cards that open what it found or made. It is kept on the server
+// and goes on being answered there, so leaving the page and coming back finds it where it is.
 import { countdown, daysTo, plural, shortDate } from './courses.js';
-import { ago, cleanQText, fill, h, icon, menu, rich, toast } from './dom.js';
+import { cleanQText, fill, h, icon, menu, rich, toast } from './dom.js';
 import { pageTop } from './home.js';
 import { go } from './main.js';
 import { renderReply } from './reply.js';
+import { sheet } from './sheets.js';
 import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, refresh, store, subscribe, titleOf } from './store.js';
 
-let first = null; // what was typed in the ask box, on its way to a new conversation
-/** Starts a conversation from the ask box. */
-export function ask(message, settings = {}) { first = { message, settings }; go('/a/new'); }
+let first = null; // what was typed in the ask box, on its way to the conversation
+/** Says something to the agent from the ask box. */
+export function ask(message, settings = {}) { first = { message, settings }; go('/a'); }
 
 const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 const row = (path, glyph, title, sub, extra = '') => h('button', { class: `agent-card ${extra}`, type: 'button', onclick: () => go(path) },
@@ -45,12 +47,12 @@ function cardFor(c) {
     reading ? 'Being read' : j.status === 'failed' ? 'Could not be read' : `${plural(j.questions?.length || 0, 'question')} · Open to start the lesson`, reading ? 'working' : '');
 }
 
-export function agentView(root, id) {
-  let thread = id === 'new' ? null : id, busy = false, alive = true, abort = null, live = null, pendingAsk = null;
-  const cards = []; // { c, el } drawn again when the store changes
+export function agentView(root) {
+  let thread = null, busy = false, alive = true, abort = null, live = null, pendingAsk = null, timer = 0;
+  let cards = []; // { c, slot } drawn again when the store changes
   const title = h('div', { class: 'stack' }, h('b', {}, 'Study assistant'));
-  const past = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Your conversations', onclick: openPast }, icon('library'));
-  const top = pageTop(title, past);
+  const more = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear the conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
+  const top = pageTop(title, more);
   const log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
   const text = h('textarea', { rows: 1, placeholder: 'Ask anything about your studies', 'aria-label': 'Your message', oninput: () => { grow(); sync(); } });
   const grow = () => { text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 160)}px`; };
@@ -96,18 +98,18 @@ export function agentView(root, id) {
     down(true);
     doing('');
     live = null;
-    let buf = '', failed = null;
-    const had = thread;
+    let buf = '', failed = null, reached = false;
     abort = new AbortController();
     try {
-      const r = await fetch(`/api/agent/threads${thread ? `/${thread}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+      const r = await fetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
         body: JSON.stringify({ message, tz: new Date().getTimezoneOffset(), settings }) });
       if (r.status === 401) { location.reload(); return; }
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`), { unsent: true });
+      reached = true;
       const reader = r.body.getReader(), dec = new TextDecoder();
       let rest = '';
       const handle = (e) => {
-        if (e.type === 'thread') { thread = e.id; history.replaceState(null, '', `#/a/${e.id}`); }
+        if (e.type === 'thread') thread = e.id;
         else if (e.type === 'text') {
           doing(null);
           buf += e.delta;
@@ -131,39 +133,62 @@ export function agentView(root, id) {
       if (failed) throw Object.assign(new Error(failed.error), { unsent: failed.unsent });
     } catch (e) {
       if (!alive) return;
-      if (e.unsent || !thread) { bubble.remove(); text.value = message; grow(); }
-      // A first message that was never answered left no conversation behind: the next try starts one.
-      if (e.unsent && !had && thread) { thread = null; history.replaceState(null, '', '#/a/new'); }
-      add(h('p', { class: 'agent-error', role: 'alert' }, e.name === 'AbortError' ? 'Stopped.' : friendly(e)));
+      if (e.unsent || !reached) {
+        // It was never taken in: the words go back in the box to send again.
+        bubble.remove(); text.value = message; grow();
+        add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e)));
+      } else if (failed) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e)));
+      // The connection dropped mid-answer: the answer is still being written, and is shown from the server.
+      else { busy = false; abort = null; return void load(); }
     } finally {
-      busy = false; abort = null; doing(null); form.classList.remove('busy'); sync();
-      if (alive && !pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
+      if (abort) { busy = false; abort = null; doing(null); form.classList.remove('busy'); sync(); }
+      if (alive && !busy && !pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
     }
   }
 
-  async function openPast() {
-    try {
-      const { threads } = await api('/api/agent/threads');
-      menu(past, [{ label: 'New conversation', icon: 'plus', onclick: () => go('/') },
-        ...threads.filter((t) => t.id !== thread).slice(0, 8).map((t) => ({ label: t.title || 'Conversation', hint: ago(t.at), onclick: () => go(`/a/${t.id}`) }))], { label: 'Conversations' });
-    } catch (e) { toast(friendly(e)); }
+  function clear() {
+    const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+    const close = sheet({ title: 'Clear the conversation?',
+      body: [h('p', { style: { margin: 0 } }, 'What was said here is removed. Your courses, exams, preferences and lessons stay.'), err],
+      foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'),
+        h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          try { await api('/api/agent/thread', { method: 'DELETE' }); close(); go('/', { replace: true }); toast('Conversation cleared.'); }
+          catch (e) { err.textContent = friendly(e); err.hidden = false; }
+        } }, 'Clear it')] });
   }
 
-  if (thread) {
-    api(`/api/agent/threads/${thread}`).then((t) => {
-      if (!alive) return;
-      for (const it of t.items) {
-        if (it.cards) showCards(it.cards);
-        else if (it.ask) showAsk(it.ask);
-        else if (it.role === 'user') mine(it.text);
-        else theirs(it.text);
-      }
-      down(true);
-    }).catch((e) => add(h('div', { class: 'empty' }, h('b', {}, 'This conversation is gone'), friendly(e))));
-  } else if (first) { const f = first; first = null; say(f.message, f.settings); }
-  else { go('/', { replace: true }); return () => {}; }
-  sync();
-  if (matchMedia('(pointer: fine)').matches) text.focus();
+  const day = (at) => new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  /** Draws the conversation as the server has it; while an answer is still being written there, waits for it. */
+  async function load() {
+    let t;
+    try { t = await api('/api/agent/thread'); } catch (e) { if (alive) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e))); return; }
+    if (!alive) return;
+    thread = t.id;
+    log.replaceChildren(); cards = []; pendingAsk = null; live = null;
+    for (const it of t.items) {
+      if (it.role === 'gap') add(h('div', { class: 'agent-gap' }, day(it.at)));
+      else if (it.cards) showCards(it.cards);
+      else if (it.ask) showAsk(it.ask);
+      else if (it.role === 'user') mine(it.text);
+      else theirs(it.text);
+    }
+    if (!t.items.length && !first) add(h('div', { class: 'empty' }, h('b', {}, 'Your study assistant'), 'Ask about your courses, exams and lessons, or paste a question.'));
+    busy = t.busy; form.classList.toggle('busy', busy); sync();
+    doing(busy ? '' : null);
+    down(true);
+    if (busy) { timer = setTimeout(wait, 1500); return; }
+    if (first) { const f = first; first = null; say(f.message, f.settings); }
+    else if (!pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
+  }
+  async function wait() {
+    if (!alive) return;
+    let still = true;
+    try { still = (await api('/api/agent/thread')).busy; } catch { /* asked again below */ }
+    if (!alive) return;
+    if (still) timer = setTimeout(wait, 1500); else load();
+  }
+
+  load();
   const off = subscribe(redraw);
-  return () => { alive = false; abort?.abort(); off(); };
+  return () => { alive = false; clearTimeout(timer); abort?.abort(); off(); };
 }

@@ -36,6 +36,8 @@ export function loadConfig(env = process.env) {
     // The study agent behind the ask box: a cheap, fast model (what it starts, a lesson for one, uses its own).
     AGENT_MODEL: env.APP_AGENT || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#low`,
     AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 6),
+    // A conversation left alone this long starts the agent on a fresh context, with notes of what was said before.
+    AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 180) * 60e3,
     QUIZ_MODEL: env.APP_QUIZ || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#low`,
     EXTRACT_MODEL: env.APP_EXTRACT || env.APP_READ_LLM || env.APP_EXTRACT_LLM || env.APP_MODEL || env.APP_LLM || DEFAULT_LLM,
     TTS_MODEL: env.APP_TTS_MODEL || '',

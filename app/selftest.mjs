@@ -14,7 +14,7 @@ import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonC
 import { createLearning } from './routes/learning.mjs';
 import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
 import { SYSTEM, TOOLS, contextFor, studentBlock } from './agent.mjs';
-import { shownItems } from './routes/agent.mjs';
+import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
 import { verifyQuestions } from '../engine/ai/quiz.mjs';
 import { userSettingsFor } from './jobs.mjs';
@@ -853,6 +853,16 @@ try {
     th.save(t1.id, [{ ...open, pending: undefined, said: 'A', content: 'The student chose: A' }, { role: 'assistant', content: 'Fine.' }]);
     assert.deepEqual(th.get('a', t1.id).messages.map((m) => [m.seq, m.role, m.pending]), [[0, 'user', undefined], [1, 'assistant', undefined], [2, 'tool', undefined], [3, 'assistant', undefined]]);
     assert.deepEqual(shownItems(th.get('a', t1.id).messages), [{ role: 'user', text: 'hi' }, { role: 'agent', ask: { question: 'Which?', options: ['A'], open: false } }, { role: 'user', text: 'A' }, { role: 'agent', text: 'Fine.' }]);
+    // A message the model never answered is taken back; where the student came back after a long while is marked.
+    th.save(t1.id, [{ role: 'user', content: 'lost' }]);
+    th.cut(t1.id, 4);
+    assert.equal(th.get('a', t1.id).messages.length, 4);
+    const timed = [{ role: 'user', content: 'a', at: 1000 }, { role: 'assistant', content: 'b', at: 2000 }, { role: 'user', content: 'c', at: 9e6 }];
+    assert.deepEqual(shownItems(timed, 60e3).map((i) => i.role), ['user', 'agent', 'gap', 'user']);
+    // What the model is sent: everything, the last turns of a long thread from a student's message on, or nothing
+    // of a conversation left alone (it goes on from notes).
+    const long = Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i}` }));
+    assert.deepEqual([keepFrom(long.slice(0, 48)), keepFrom(long), keepFrom(long.slice(0, 6), true)], [0, 40, 6]);
     assert.equal(th.get('b', t1.id), null);
     assert.equal(th.remove('b', t1.id), false);
     assert.deepEqual(th.list('b'), []);
@@ -1098,6 +1108,7 @@ try {
       const types = (x) => x.events.map((e) => e.type), words = (x) => x.events.filter((e) => e.type === 'text').map((e) => e.delta).join('');
       assert.equal((await say(aliceCk, '   ')).status, 400);
       assert.equal((await fetch(`${v2Base}/api/agent/threads`, { redirect: 'manual' })).status, 401);
+      assert.deepEqual(await (await callAs(aliceCk, '/api/agent/thread')).json(), { id: null, busy: false, items: [] });
       rec(1, { tool_calls: [call('a1', 'add_exam', { course_id: thermo.id, kind: 'quiz', date: '2100-02-02' })] });
       rec(2, 'Saved: the quiz is on 2 Feb.');
       const one = await say(aliceCk, 'Add a thermo quiz on 2 Feb 2100');
@@ -1111,8 +1122,12 @@ try {
       assert.deepEqual([types(two), two.events[0].options, two.events.at(-1).stopped], [['ask', 'done'], ['Video', 'Chat'], 'wait']);
       let seen = await (await callAs(aliceCk, `/api/agent/threads/${tid}`)).json();
       assert.deepEqual(seen.items.at(-1), { role: 'agent', ask: { question: 'Which style?', options: ['Video', 'Chat'], open: true } });
+      // The ongoing conversation is the thread last used: read and continued without naming it.
+      const now = await (await callAs(aliceCk, '/api/agent/thread')).json();
+      assert.deepEqual([now.id, now.busy, now.items.at(-1).ask.open], [tid, false, true]);
       rec(4, 'Entropy counts the ways energy can be spread.');
-      assert.equal(words(await say(aliceCk, 'Chat', tid)), 'Entropy counts the ways energy can be spread.');
+      const r4 = await callAs(aliceCk, '/api/agent/thread', json('POST', { message: 'Chat', tz: 0 }));
+      assert.equal((await r4.text()).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.type === 'text').map((e) => e.delta).join(''), 'Entropy counts the ways energy can be spread.');
       seen = await (await callAs(aliceCk, `/api/agent/threads/${tid}`)).json();
       assert.deepEqual(seen.items.map((i) => i.text || (i.cards ? 'cards' : `ask:${i.ask.open}`)),
         ['Add a thermo quiz on 2 Feb 2100', 'cards', 'Saved: the quiz is on 2 Feb.', 'Explain entropy', 'ask:false', 'Chat', 'Entropy counts the ways energy can be spread.']);
@@ -1133,6 +1148,15 @@ try {
       const lost = await say(bobCk, 'Second thread');
       assert.deepEqual([types(lost), lost.events.at(-1).unsent], [['thread', 'error'], true]);
       assert.equal((await (await callAs(bobCk, '/api/agent/threads')).json()).threads.length, 1);
+      // Nor on a later one: what the student said is taken back, and the thread is as it was.
+      const before = (await (await callAs(bobCk, '/api/agent/thread')).json()).items;
+      const lost2 = await callAs(bobCk, '/api/agent/thread', json('POST', { message: 'Still there?', tz: 0 }));
+      assert.ok((await lost2.text()).includes('"unsent":true'));
+      assert.deepEqual((await (await callAs(bobCk, '/api/agent/thread')).json()).items, before);
+      // Clearing the conversation removes what was said and nothing else, and only for the student who asked.
+      assert.equal((await callAs(bobCk, '/api/agent/thread', { method: 'DELETE' })).status, 200);
+      assert.deepEqual(await (await callAs(bobCk, '/api/agent/thread')).json(), { id: null, busy: false, items: [] });
+      assert.equal((await (await callAs(aliceCk, '/api/agent/thread')).json()).id, tid);
       assert.equal((await callAs(aliceCk, `/api/agent/threads/${tid}`, { method: 'DELETE' })).status, 200);
       assert.equal((await callAs(aliceCk, `/api/agent/threads/${tid}`)).status, 404);
       // Each turn is recorded as usage of the student's own.

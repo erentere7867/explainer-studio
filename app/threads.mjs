@@ -27,7 +27,8 @@ export function openThreads(db) {
     drop: q('DELETE FROM agent_threads WHERE user_id = ? AND id = ?'),
     dropMessages: q('DELETE FROM agent_messages WHERE thread_id = ?'),
     old: q('SELECT id FROM agent_threads WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?'),
-    messages: q('SELECT seq, body FROM agent_messages WHERE thread_id = ? ORDER BY seq'),
+    messages: q('SELECT seq, body, at FROM agent_messages WHERE thread_id = ? ORDER BY seq'),
+    cut: q('DELETE FROM agent_messages WHERE thread_id = ? AND seq >= ?'),
     last: q('SELECT COALESCE(MAX(seq), -1) AS n FROM agent_messages WHERE thread_id = ?'),
     put: q('INSERT OR REPLACE INTO agent_messages (thread_id, seq, body, at) VALUES (?, ?, ?, ?)'),
   };
@@ -45,10 +46,10 @@ export function openThreads(db) {
     },
     /** Drops the student's oldest threads once there are more than MAX_THREADS. */
     prune(uid) { for (const old of st.old.all(uid, MAX_THREADS)) remove(uid, old.id); },
-    /** A thread with its messages ([{ seq, ...message }]); null when it is not this student's. */
+    /** A thread with its messages ([{ seq, at, ...message }]); null when it is not this student's. */
     get(uid, id) {
       const thread = st.get.get(uid, id);
-      return thread ? { ...thread, messages: st.messages.all(id).map((r) => ({ seq: r.seq, ...JSON.parse(r.body) })) } : null;
+      return thread ? { ...thread, messages: st.messages.all(id).map((r) => ({ ...JSON.parse(r.body), seq: r.seq, at: r.at })) } : null;
     },
     /** Adds messages to the end of a thread, and writes again the ones given with a `seq` (a question now answered). */
     save(id, messages) {
@@ -56,12 +57,14 @@ export function openThreads(db) {
       tx(() => {
         let n = st.last.get(id).n;
         const now = Date.now();
-        for (const { seq, ...m } of messages) st.put.run(id, seq ?? ++n, JSON.stringify(m), now);
+        for (const { seq, at, ...m } of messages) st.put.run(id, seq ?? ++n, JSON.stringify(m), now);
         st.touch.run(now, id);
       });
     },
     /** From which message on the model is sent the thread, and the summary of what came before. */
     setWindow: (id, modelFrom, summary) => { st.window.run(modelFrom, line(summary, 1200), id); },
+    /** Takes back the messages from `seq` on (a message the model never answered). */
+    cut: (id, seq) => { st.cut.run(id, seq); },
     remove,
   };
 }

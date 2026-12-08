@@ -6,7 +6,7 @@ import { courseGrid, editCourses, nextExam, plural, shortDate } from './courses.
 import { go } from './main.js';
 import { reviewHome, when } from './review.js';
 import { openAccountSheet, openLibrary, openSettings, qLabel, sheet, typePicker } from './sheets.js';
-import { LABEL, courseOf, currentSettings, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
+import { LABEL, api, courseOf, currentSettings, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 const TRIES = ['Find the derivative of x² sin x', 'Why does a buffer resist a change in pH?', 'A 2 kg block slides down a 30° incline. Find its acceleration.'];
 
@@ -98,13 +98,16 @@ export function homeView(root) {
   // A new student has nothing to open yet: three questions to try, one tap each.
   const tries = h('div', { class: 'tries ask-tries', hidden: true }, TRIES.map((t) => h('button', { class: 'chip try', type: 'button',
     onclick: () => { ask.querySelector('.ask-file:not([hidden]) button')?.click(); askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));
+  // The way back into the conversation with the study agent, once there is one.
+  const talk = h('button', { class: 'agent-resume', type: 'button', hidden: true, onclick: () => go('/a') }, icon('user'), h('span', {}, h('b', {}, 'Your study assistant'), h('small', {})), icon('chevron'));
+  api('/api/agent/threads').then(({ threads }) => { if (!threads[0]) return; talk.querySelector('small').textContent = `Last talked ${ago(threads[0].at)} · continue the conversation`; talk.hidden = false; }).catch(() => {});
   const continueSec = h('section', { class: 'section', hidden: true });
   const uploadsSec = h('section', { class: 'section' },
     h('div', { class: 'section-head' }, h('h2', {}, 'All uploads'), uploadsHead),
     findRow, uploads, empty);
   fill(body,
     h('div', { class: 'hello' }, h('h1', {}, 'What are you stuck on?')),
-    ask, tries,
+    ask, talk, tries,
     installHint(),
     today, courses, continueSec, review, uploadsSec);
 

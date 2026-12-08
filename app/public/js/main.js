@@ -1,5 +1,5 @@
 // Explainer Studio: boot and routes.  #/ home · #/u/<upload> its questions · #/l/<upload>/<part> a lesson ·
-// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/c/<course> a course · #/a/<thread> a conversation with the study agent · #/review the daily review ·
+// #/s/<upload>/<part> its study sheet · #/cheat/<upload> exam cheat sheet · #/c/<course> a course · #/a the conversation with the study agent · #/review the daily review ·
 // #/welcome the first-run questions · #/memory what the student told us
 import { agentView } from './agent.js';
 import { cheatView } from './cheat.js';
@@ -34,7 +34,7 @@ function route() {
   else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
-  else if ((m = /^\/a\/([a-f0-9]{12}|new)$/.exec(path))) leave = agentView(app, m[1]);
+  else if (/^\/a(\/[a-f0-9]{12}|\/new)?$/.test(path)) leave = agentView(app);
   else if (path === '/review') leave = reviewView(app, params);
   else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) leave = welcomeView(app);
   else if (store.memory && path === '/memory') leave = memoryView(app);
