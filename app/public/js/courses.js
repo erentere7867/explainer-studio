@@ -25,11 +25,11 @@ export function nextExam() {
     .filter((x) => x.days != null && x.days >= 0).sort((a, b) => a.days - b.days)[0] || null;
 }
 const inCourse = (id) => (j) => (id === 'none' ? !courseOf(j) : j.courseId === id);
-/** What a course holds: its uploads, lessons, and the ideas (from the review overview) met in those lessons. */
+/** What a course holds: its library entries, how many are question sets, lessons, and the ideas (from the review overview) met in those lessons. */
 export function courseStats(id, overview) {
   const jobs = store.jobs.filter(inCourse(id)), ids = new Set(jobs.map((j) => j.id));
   const ideas = (overview?.concepts || []).filter((c) => (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
-  return { jobs, lessons: jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status !== 'failed').length, 0), ideas, secure: ideas.filter((c) => c.status === 'secure').length };
+  return { jobs, sets: jobs.filter((j) => j.kind !== 'topic' && (j.questions?.length || 0) > 1).length, lessons: jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status !== 'failed').length, 0), ideas, secure: ideas.filter((c) => c.status === 'secure').length };
 }
 
 function courseCard(c, overview) {
@@ -37,7 +37,7 @@ function courseCard(c, overview) {
   const weak = s.ideas.filter((x) => x.status !== 'secure').sort((a, b) => a.mastery - b.mastery)[0];
   return h('button', { class: 'course', type: 'button', onclick: () => go(`/c/${c.id}`) },
     h('span', { class: 'course-name' }, h('b', {}, c.name),
-      h('span', { class: 'course-line' }, [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson')].filter(Boolean).join(' · ') || 'Nothing here yet')),
+      h('span', { class: 'course-line' }, [s.lessons && plural(s.lessons, 'lesson'), s.sets && plural(s.sets, 'question set')].filter(Boolean).join(' · ') || 'Nothing here yet')),
     s.ideas.length ? h('span', { class: 'course-ideas' },
       h('span', { class: 'meter', role: 'img', 'aria-label': `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` }, h('i', { style: { width: `${Math.round((100 * s.secure) / s.ideas.length)}%` } })),
       h('span', {}, weak ? `Practise: ${weak.concept}` : 'Every idea secure')) : h('span', {}),
@@ -51,12 +51,12 @@ export function courseGrid(overview) {
   if (!store.memory) return null;
   if (!courses.length) {
     return h('button', { class: 'course add', type: 'button', onclick: editCourses },
-      h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Each question is then filed under its course.')), icon('chevron'));
+      h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Each lesson is then filed under its course.')), icon('chevron'));
   }
   const loose = store.jobs.filter(inCourse('none')).length;
   return h('div', { class: 'courses' }, courses.map((c) => courseCard(c, overview)),
     loose ? h('button', { class: 'course loose', type: 'button', onclick: () => go('/c/none') },
-      h('span', { class: 'course-name' }, h('b', {}, 'Not filed'), h('span', { class: 'course-line' }, plural(loose, 'upload'))), h('span', {}), h('span', {}), icon('chevron')) : null);
+      h('span', { class: 'course-name' }, h('b', {}, 'Not filed'), h('span', { class: 'course-line' }, plural(loose, 'item'))), h('span', {}), h('span', {}), icon('chevron')) : null);
 }
 
 /** Add, rename, date and remove courses without leaving the page. */
@@ -77,7 +77,7 @@ function removeCourse(c, uploads) {
   const notes = store.memory.preferences.filter((x) => x.course === c.id).length;
   const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
   const close = sheet({ title: `Remove ${c.name}?`,
-    body: [h('p', { style: { margin: 0 } }, [uploads ? `Its ${plural(uploads, 'upload')} and their lessons are kept, under no course.` : 'Nothing is filed under it.',
+    body: [h('p', { style: { margin: 0 } }, [uploads ? `Its lessons and questions (${uploads}) are kept, under no course.` : 'Nothing is filed under it.',
       notes && `${notes === 1 ? 'The note' : `The ${notes} notes`} your tutor keeps for this course alone ${notes === 1 ? 'is' : 'are'} removed with it.`].filter(Boolean).join(' ')), err],
     foot: [h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Keep it'),
       h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -91,7 +91,7 @@ export function courseView(root, id) {
   const top = pageTop(title);
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   let overview = null, drawn = '';
-  const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: 'A question from this course' });
+  const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: 'Type or paste a question from this course' });
   const head = h('header', { class: 'course-head' }), lessons = h('section', { class: 'section', hidden: true }), uploads = h('section', { class: 'section' }), ideas = h('section', { class: 'section', hidden: true });
   // The date is said in words; the browser's own field (its format differs by device) only opens to change it.
   const date = h('input', { class: 'exam-pick', type: 'date', tabindex: -1, 'aria-hidden': 'true', onchange: async () => {
@@ -115,8 +115,8 @@ export function courseView(root, id) {
     const editing = document.activeElement === date;
     fill(head,
       h('div', { class: 'course-title' }, h('h1', {}, c.name), id === 'none' ? null : more),
-      h('p', { class: 'muted' }, id === 'none' ? 'Uploads that fit none of your courses. Open one to move it.'
-        : [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
+      h('p', { class: 'muted' }, id === 'none' ? 'Lessons and questions that fit none of your courses. Open one to move it.'
+        : [s.lessons && plural(s.lessons, 'lesson'), s.sets && plural(s.sets, 'question set'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
       id === 'none' ? null : h('div', { class: 'exam-row' },
         exam ? h('span', {}, `${examLabel(next)} `, h('b', {}, longDate(exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
         h('span', { class: 'exam-change' }, h('button', { class: 'link', type: 'button', onclick: pick }, exam ? 'Change' : 'Add exam date'), date)));
@@ -134,9 +134,9 @@ export function courseView(root, id) {
     ideas.hidden = !s.ideas.length;
     fill(ideas, h('div', { class: 'section-head' }, h('h2', {}, 'Ideas in this course')),
       h('div', { class: 'chips-row wrap' }, [...s.ideas].sort((a, b) => a.mastery - b.mastery).map(conceptChip)));
-    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, 'Uploads')),
+    fill(uploads, h('div', { class: 'section-head' }, h('h2', {}, 'Everything in this course')),
       s.jobs.length ? h('div', { class: 'uploads' }, s.jobs.map(uploadCard))
-        : h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Ask a question above, or move an upload here from its menu.'));
+        : h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Ask a question above, or move a lesson here from its menu.'));
   };
   draw();
   loadReviewOverview().then((d) => { overview = d; drawn = ''; draw(); }).catch(() => {});

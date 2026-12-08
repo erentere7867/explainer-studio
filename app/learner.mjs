@@ -442,7 +442,7 @@ export function openLearner(fileOrDb) {
         if (l.status === 'done' && !l.resume?.done) {
           const qItem = j.questions?.find((x) => x.id === l.qid);
           return {
-            title: `Continue ${l.qid.toUpperCase()} · ${(qItem?.text || j.title || j.name || '').split('\n')[0].slice(0, 50)}`,
+            title: j.kind === 'topic' ? `Continue ${(j.title || j.name || 'your lesson').slice(0, 60)}` : `Continue ${l.qid.toUpperCase()} · ${(qItem?.text || j.title || j.name || '').split('\n')[0].slice(0, 50)}`,
             subtitle: l.resume?.t ? 'Pick up where you left off' : 'Ready to watch',
             route: `/l/${j.id}/${part}`,
             cta: 'Continue',

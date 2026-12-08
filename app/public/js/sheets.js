@@ -222,7 +222,7 @@ export function openLibrary(current = {}) {
     }
     if ((j.questions || []).length > 1 || !lessons.length) {
       tree.append(h('button', { type: 'button', onclick: () => nav(`/u/${j.id}`) }, icon('layers'),
-        h('span', { class: 'grow' }, `All ${j.questions?.length || ''} questions`), icon('chevron')));
+        h('span', { class: 'grow' }, j.kind === 'topic' ? 'Lesson page' : `All ${j.questions?.length || ''} questions`), icon('chevron')));
     }
   }
   const scrim = h('div', { class: 'scrim', onclick: close });

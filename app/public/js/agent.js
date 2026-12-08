@@ -49,7 +49,7 @@ function cardFor(c) {
   if (l) return cardFor({ type: 'lesson', job: j.id, part });
   const reading = j.status === 'reading' || j.status === 'queued';
   return row(`/u/${j.id}${c.fresh ? '?new=1' : ''}`, reading ? 'spinner' : j.status === 'failed' ? 'help' : 'play', titleOf(j),
-    reading ? 'Being read' : j.status === 'failed' ? 'Could not be read' : `${plural(j.questions?.length || 0, 'question')} · Open to start the lesson`, reading ? 'working' : '');
+    reading ? (j.kind === 'topic' ? 'Being prepared' : 'Being read') : j.status === 'failed' ? (j.kind === 'topic' ? 'Could not be prepared' : 'Could not be read') : j.kind === 'topic' ? 'Topic lesson' : `${plural(j.questions?.length || 0, 'question')} · Open to start the lesson`, reading ? 'working' : '');
 }
 
 export function agentView(root) {
@@ -177,7 +177,7 @@ export function agentView(root) {
       else if (it.role === 'user') mine(it.text);
       else theirs(it.text);
     }
-    if (!t.items.length && !first) add(h('div', { class: 'empty' }, h('b', {}, 'Your study assistant'), 'Ask about your courses, exams and lessons, or paste a question.'));
+    if (!t.items.length && !first) add(h('div', { class: 'empty' }, h('b', {}, 'Your study assistant'), 'Ask about your courses, exams and lessons, name a topic to learn, or paste a question.'));
     busy = t.busy; form.classList.toggle('busy', busy); sync();
     doing(busy ? '' : null);
     down(true);

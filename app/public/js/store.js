@@ -26,6 +26,14 @@ export async function api(path, opts = {}) {
   return j;
 }
 
+/** What a library entry is called: a topic's lesson, one question, or a set of them (a photo or PDF with several). */
+export const nounOf = (j) => (j?.kind === 'topic' ? 'lesson' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
+/** Where a library entry opens: a topic straight in its lesson once there is one to play or watch being written. */
+export function hrefOf(j) {
+  const part = j?.kind === 'topic' && Object.entries(j.lessons || {}).find(([, l]) => l.status !== 'failed')?.[0];
+  return part ? `/l/${j.id}/${part}` : `/u/${j.id}`;
+}
+
 /** The name an upload shows: the student's own, else its first question, else the file it came from. */
 export function titleOf(j) {
   if (j.title) return j.title;

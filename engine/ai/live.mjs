@@ -394,7 +394,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       const d = await designTopic({ topic, learner, log, id: q.id,
         call: (stage, system, prompt, opts) => call(stage, llm, system, [{ role: 'user', content: prompt }], { json: true, ...opts }),
         solveExample: async (text, again) => {
-          emit('stage', { stage: 'solving', label: 'Working the example with code' });
+          emit('stage', { stage: 'solving', label: 'Checking the example' });
           // Only the example the lesson teaches stays in this upload's solutions (the tutor reads the one it finds).
           if (again && cacheDir && existsSync(cacheDir)) for (const f of readdirSync(cacheDir)) if (f.startsWith(`${q.id}-`) && f.endsWith('.json')) rmSync(join(cacheDir, f), { force: true });
           if (!text) return null; // the corrected example is not a calculation
