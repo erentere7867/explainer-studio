@@ -146,7 +146,7 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
  * key, since a lesson that passed every check stays a good lesson when the default model changes. */
 export const CACHE_VERSION = 2;
 /** Bumped when topic lessons are taught differently, so a request made before is written again instead of reusing the old lesson. */
-export const TOPIC_VERSION = 2;
+export const TOPIC_VERSION = 3;
 
 const normText = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
 const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
