@@ -139,7 +139,7 @@ export function agentView(root) {
         add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e)));
       } else if (failed) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e)));
       // The connection dropped mid-answer: the answer is still being written, and is shown from the server.
-      else { busy = false; abort = null; return void load(); }
+      else { busy = false; abort = null; return void wait(); }
     } finally {
       if (abort) { busy = false; abort = null; doing(null); form.classList.remove('busy'); sync(); }
       if (alive && !busy && !pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
@@ -185,7 +185,10 @@ export function agentView(root) {
     let still = true;
     try { still = (await api('/api/agent/thread')).busy; } catch { /* asked again below */ }
     if (!alive) return;
-    if (still) timer = setTimeout(wait, 1500); else load();
+    if (still) { timer = setTimeout(wait, 1500); return; }
+    // What the turn changed while nobody watched (a course, an exam, a lesson started) is fetched before it is drawn.
+    await Promise.allSettled([loadMemory(), refresh()]);
+    if (alive) load();
   }
 
   load();
