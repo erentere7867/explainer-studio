@@ -95,8 +95,11 @@ export function agentView(root) {
   const status = h('div', { class: 'agent-doing', hidden: true }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'label' }));
   const doing = (label) => { status.hidden = label == null; status.querySelector('.label').textContent = label || ''; if (label != null) { log.append(status); down(); } };
 
-  async function say(message, settings = currentSettings(), course = null) {
+  // The course page a request came from stays with the answers to what the agent asks back.
+  let here = null;
+  async function say(message, settings = currentSettings(), course = here) {
     if (busy) return;
+    here = course;
     busy = true; sync(); closeAsk(); form.classList.add('busy');
     const bubble = mine(message);
     down(true);
