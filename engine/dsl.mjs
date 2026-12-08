@@ -12,9 +12,9 @@ const wordsCache = createLruCache(2048);
 
 // One colour per quantity, the same in text, formulas and drawings, so a viewer links "the green bit of the bar" to
 // "the green term of the equation" without words. In TeX: \blue{...}; in text: {blue|...}.
-export const COLORS = { blue: '#5ab8ff', orange: '#ff8a4c', green: '#4fd6a6', purple: '#e08cff', grey: '#a8b3c7',
-  yellow: '#ffd166', pink: '#ff7aa8' };
-// '#' must be doubled inside a KaTeX macro, or '#5ab8ff' reads as argument 5.
+export const COLORS = { blue: '#4cb4ff', orange: '#ff9a3d', green: '#3fe29b', purple: '#cf8cff', grey: '#a9a9a4',
+  yellow: '#ffd84a', pink: '#ff6b98' };
+// '#' must be doubled inside a KaTeX macro, or '#4cb4ff' reads as argument 5.
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{${v.replace('#', '##')}}{#1}`]));
 
 export function tex(src, display = false) {

@@ -12,8 +12,8 @@ import { escapeHtml } from '../shared/text.mjs';
 const COLOR_NAMES = ['blue', 'orange', 'green', 'purple', 'grey', 'yellow', 'pink', 'ink', 'muted'];
 const VAR = { blue: 'var(--q-blue)', orange: 'var(--q-orange)', green: 'var(--q-green)', purple: 'var(--q-purple)',
   grey: 'var(--q-grey)', yellow: 'var(--yellow)', pink: 'var(--pink)', ink: 'var(--ink)', muted: 'var(--muted)' };
-const RGB = { blue: '90,184,255', orange: '255,138,76', green: '79,214,166', purple: '224,140,255', grey: '168,179,199',
-  yellow: '255,209,102', pink: '255,122,168', ink: '234,240,248', muted: '147,161,184' };
+const RGB = { blue: '76,180,255', orange: '255,154,61', green: '63,226,155', purple: '207,140,255', grey: '169,169,164',
+  yellow: '255,216,74', pink: '255,107,152', ink: '244,244,241', muted: '139,139,134' };
 const col = (c, dflt = 'ink') => VAR[c] || VAR[dflt];
 const tint = (c, a) => `rgba(${RGB[c] || RGB.ink},${a})`;
 const esc = escapeHtml;
@@ -210,7 +210,7 @@ export const COMPONENTS = {
         r.segments.forEach((s, k) => {
           const sw = widths[i][k], c = s.color || 'blue', fits = textWidth(s.label, 26, true) < sw - 16;
           const svg = `<rect class="d" x="${r1(x)}" y="${y}" width="${r1(sw)}" height="54" rx="8" fill="${col(c)}" stroke="${col(c)}"/>` +
-            (fits ? text(x + sw / 2, y + 37, s.label, { size: 26, weight: 800, fill: '#0d1322' })
+            (fits ? text(x + sw / 2, y + 37, s.label, { size: 26, weight: 800, fill: '#000' })
               : text(x + sw / 2, y + 92, s.label, { size: 25, weight: 800, color: c }));
           if (!fits && s.label) below = Math.max(below, i);
           if (s.id) parts.push([s.id, svg]); else rowSvg += svg;
@@ -576,7 +576,7 @@ export const COMPONENTS = {
       });
       const open = p.valve === 'open', vx = (cx[0] + R[0] + cx[1] - R[1]) / 2;
       parts.push(['valve', `<g class="d"><line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="${col('ink')}" stroke-width="12"/>` +
-        `<line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="#0d1322" stroke-width="5"/></g>` +
+        `<line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="#000" stroke-width="5"/></g>` +
         `<rect class="f" x="${vx - 16}" y="${cy - 30}" width="32" height="60" rx="6" fill="${open ? tint('green', 0.5) : tint('pink', 0.5)}" stroke="${col('ink')}" stroke-width="3"/>` +
         text(vx, cy - 44, open ? 'valve open' : 'valve closed', { size: 22, color: 'muted' })]);
       let h = cy + 130 + 100;
@@ -862,7 +862,7 @@ export const COMPONENTS = {
       const parts = [['wires', wires]];
       if (p.source) {
         const sc = p.source.color || 'blue', sy = (yTop + yBot) / 2;
-        parts.push(['source', `<rect class="f" x="${xL - 30}" y="${sy - 24}" width="60" height="48" fill="#0d1322" stroke="none"/>` +
+        parts.push(['source', `<rect class="f" x="${xL - 30}" y="${sy - 24}" width="60" height="48" fill="#000" stroke="none"/>` +
           `<g class="d"><line x1="${xL - 26}" y1="${sy - 10}" x2="${xL + 26}" y2="${sy - 10}" stroke="${col(sc)}" stroke-width="5"/>` +
           `<line x1="${xL - 14}" y1="${sy + 10}" x2="${xL + 14}" y2="${sy + 10}" stroke="${col(sc)}" stroke-width="7"/></g>` +
           text(xL - 36, sy - 16, '+', { size: 22, weight: 700, color: sc, anchor: 'end' }) +
@@ -870,7 +870,7 @@ export const COMPONENTS = {
       }
       const drawEl = (el, cx, cy) => {
         const c = el.color || 'orange';
-        let sym = `<rect class="f" x="${cx - 46}" y="${cy - 26}" width="92" height="52" fill="#0d1322" stroke="none"/>`;
+        let sym = `<rect class="f" x="${cx - 46}" y="${cy - 26}" width="92" height="52" fill="#000" stroke="none"/>`;
         if (el.kind === 'resistor') {
           sym += `<path class="d" d="M${cx - 46} ${cy} L${cx - 36} ${cy} L${cx - 28} ${cy - 16} L${cx - 14} ${cy + 16} L${cx} ${cy - 16} L${cx + 14} ${cy + 16} L${cx + 28} ${cy - 16} L${cx + 36} ${cy} L${cx + 46} ${cy}" fill="none" stroke="${col(c)}" stroke-width="4.5"/>`;
         } else if (el.kind === 'capacitor') {
@@ -879,7 +879,7 @@ export const COMPONENTS = {
             `<line x1="${cx - 8}" y1="${cy - 22}" x2="${cx - 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/>` +
             `<line x1="${cx + 8}" y1="${cy - 22}" x2="${cx + 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/></g>`;
         } else if (el.kind === 'lamp') {
-          sym += `<g class="d"><circle cx="${cx}" cy="${cy}" r="22" fill="#0d1322" stroke="${col(c)}" stroke-width="4"/>` +
+          sym += `<g class="d"><circle cx="${cx}" cy="${cy}" r="22" fill="#000" stroke="${col(c)}" stroke-width="4"/>` +
             `<line x1="${cx - 14}" y1="${cy - 14}" x2="${cx + 14}" y2="${cy + 14}" stroke="${col(c)}" stroke-width="3.5"/>` +
             `<line x1="${cx - 14}" y1="${cy + 14}" x2="${cx + 14}" y2="${cy - 14}" stroke="${col(c)}" stroke-width="3.5"/></g>`;
         } else if (el.kind === 'switch') {

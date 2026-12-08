@@ -438,7 +438,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const size = 46, pad = 12, hh = size * 1.3;
     const t = svg('text', { class: 'note', fill: TUTOR, 'font-size': size });
     t.textContent = body;
-    const bg = svg('rect', { rx: 12, fill: '#0d1322', 'fill-opacity': 0.72 });
+    const bg = svg('rect', { rx: 12, fill: '#000', 'fill-opacity': 0.72 });
     const g = svg('g', { class: 'note-in' });
     g.append(bg, t);
     marksG.append(g);
@@ -496,7 +496,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const s = Math.min(1, max / Math.max(w, hh));
     const c = h('canvas', { width: Math.round(w * s), height: Math.round(hh * s) });
     const g = c.getContext('2d');
-    g.fillStyle = '#0d1322';
+    g.fillStyle = '#000';
     g.fillRect(0, 0, c.width, c.height);
     const src = pictureUrl?.(boardId);
     if (src) {
