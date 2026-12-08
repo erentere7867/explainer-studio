@@ -262,7 +262,7 @@ export function openMemory(db) {
         if (twin) throw fail(`"${x.text}" says much the same as the note [${twin.id}] "${twin.text}". Nothing was saved. Rewrite [${twin.id}] so that one note says both, or leave it as it is.`);
       }
       const used = used_(next);
-      if (used > NOTES_CHARS) throw fail(`no room: the notes would take ${used} of ${NOTES_CHARS} characters. Nothing was saved. In one call, remove or shorten notes that matter less and make this change again.${listed()}`);
+      if (used > NOTES_CHARS && used > used_(now)) throw fail(`no room: the notes would take ${used} of ${NOTES_CHARS} characters. Nothing was saved. In one call, remove or shorten notes that matter less and make this change again.${listed()}`);
       db.exec('BEGIN IMMEDIATE');
       try {
         for (const x of now) if (!next.some((y) => y.id === x.id)) st.dropPreference.run(uid, x.id);
