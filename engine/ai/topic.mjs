@@ -34,8 +34,12 @@ HOW TO DESIGN
 - Colours: two or three, each one quantity for the whole lesson (blue: the force), never a role that changes from board to board.
 - Every statement must be true as written. Prefer the standard textbook convention and say which one when conventions differ. Do not use a number you are not certain of.
 
-Reply with one JSON object and nothing else:
-{"title":"at most 5 words","topic":"one line: the topic and the angle taken","goal":"After this lesson the student can ...","knows":["..."],
+- Work it out in "notes" before you fill anything else. It is your scratch paper: the writer never sees it. Name what students find hard here, put down three different situations and pick the one that shows the idea with nothing but words and a drawing, write the first exercise a textbook sets on this topic as it would print it (the example must have that form, so the student can do their homework after this lesson; if it starts from a formula, a build teaches the rule for it from the situation's numbers), name the special case in which the idea collapses into a shortcut and the case your example uses instead, and say which build first shows a formula and what the student has seen by then.
+- "why" is what the student gets from this idea, in one or two plain sentences a friend would say: what it lets them work out and where they will meet it (in this course, or in something they already care about). No symbols, no "is defined as".
+
+Reply with one JSON object and nothing else, its fields in this order:
+{"notes":{"hard":"what students find hard about this topic","exercise":"the first exercise a textbook sets on this topic, as printed","situations":["three candidate situations, one line each"],"chosen":"the one you take, and why it shows the idea without a formula","shortcut":"the special case where the idea collapses, and the case the example uses instead","formula":"the build that first shows a formula, and what the student has seen by then"},
+"why":"...","title":"at most 5 words","topic":"one line: the topic and the angle taken","goal":"After this lesson the student can ...","knows":["..."],
 "hook":{"situation":"...","puzzle":"..."},
 "picture":{"what":"what is drawn","parts":["in the order they appear"],"drawing":"graph | sketch | bars | diagram | field | number_line"},
 "builds":[{"title":"at most 7 words","idea":"the one idea, in plain words","name":"its name, symbol and unit, if it gets one"}],
@@ -57,8 +61,10 @@ Read every statement in the design and check, in this order:
 
 A fault of order, scope or teaching usually reaches several fields: name it in "problems" and leave "changes" empty, and the designer will write the design again.
 
+Fill "tests" first, answering each from the design as written; every fault a test shows goes into "problems".
 Change only what is wrong; keep everything that is right word for word. Reply with one JSON object and nothing else:
-{"checked":["every factual statement, definition, unit and answer in the design, each restated in at most 12 words and marked ok or WRONG: why; work any arithmetic out here"],"problems":["each fault found, one line; empty when there are none"],"changes":{only the top-level fields of the design that you corrected, each given whole in its corrected form, e.g. "try":{...}; {} when nothing is wrong}}`;
+{"tests":{"ideas":"the things this lesson sets out to teach, listed; more than one separate thing is a scope fault","exercise":"the first exercise a textbook sets on this topic, as it would print it (given what, find what); then whether the example has that same form. An example that only reads values off a table or a drawing when the textbook exercise starts from a formula is a teaching fault: a build must teach the rule and the example must use it","example_method":"the steps a student must carry out to get the example's result; 'read off' when the result can be read from the question without the method (a teaching fault)","unearned":"each rule, formula or result the example, mistake or try uses that no build derives and the student was not said to know (say 'none' only after naming what each uses)","first_formula":"the first place a formula, equation or symbol appears: hook, picture or build N","numbers":"each physical number with whether it is believable for the situation"},
+"checked":["every factual statement, definition, unit and answer in the design, each restated in at most 12 words and marked ok or WRONG: why; work any arithmetic out here"],"problems":["each fault found, one line; empty when there are none"],"changes":{only the top-level fields of the design that you corrected, each given whole in its corrected form, e.g. "try":{...}; {} when nothing is wrong}}`;
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -83,6 +89,7 @@ export function checkDesign(d) {
   d.builds = d.builds.filter((b) => b && typeof b === 'object').slice(0, 3);
   d.example = d.example && typeof d.example === 'object' ? d.example : {};
   d.example.question = d.example.numeric !== false && typeof d.example.question === 'string' ? d.example.question.trim() : '';
+  delete d.notes;
   d.title = clip(d.title, 60);
   d.concepts = (Array.isArray(d.concepts) ? d.concepts : []).map((c) => String(c).toLowerCase().trim()).filter(Boolean).slice(0, 5);
   return d;
@@ -92,7 +99,7 @@ export function checkDesign(d) {
 export function topicOutline(design) {
   const j = (...parts) => parts.filter(Boolean).join(' ');
   return [
-    { role: 'hook', title: null, note: j(design.hook.situation, `Puzzle: ${design.hook.puzzle}`) },
+    { role: 'hook', title: null, note: j(design.why ? `Open with what this lesson is about and why it is worth knowing, in the student's words: ${clip(design.why, 300)} Then the situation:` : '', design.hook.situation, `Puzzle: ${design.hook.puzzle}`) },
     { role: 'picture', title: 'Picture it: …', note: j('The situation drawn, the puzzle still open: no formula and no answer on this board.', design.picture?.what, design.picture?.parts?.length ? `Parts, in order: ${design.picture.parts.join('; ')}.` : '', design.picture?.drawing ? `Drawing: ${design.picture.drawing}.` : '') },
     ...design.builds.map((b, i, all) => ({ role: 'build', title: clip(b.title, 70) || null, note: j(b.idea, b.name ? `Then its name: ${b.name}` : '',
       i === all.length - 1 ? `Ends by saying the key sentence, word for word, now that it is earned: ${design.key_sentence}` : '') })),
@@ -130,16 +137,28 @@ RULES FOR THIS LESSON
 - Use only what the design's builds teach. If a step needs a rule the builds did not give, leave the step out.
 - The hook and the picture board show no formula, equation or symbol, in a block or in a drawing's label: the situation in words and the drawing only. The first formula belongs to a build, introduced with one sentence on why it is wanted and what each term stands for.
 - The hook's board does not state the puzzle's answer, in the voice or in a box.
+- The lesson starts teaching with its first sentence. The hook says what today's idea is about and why the student wants it before the situation; nothing is left for a later board to make sense of.
+- Explain, do not announce. Every claim comes with its reason in the same breath ("because ..."), every step says what it is for before it is done, and every new word is said in plain words first. No result appears without the line that produced it.
+- Each board's first sentence picks up where the board before stopped ("we saw ..., so now ..."), so the lesson is one line of thought and not separate cards.
 - The mistake board teaches the design's mistake, as designed. Do not replace it with another.
 - A remark added to a result ("the steepest way", "the largest possible") is a claim like any other: say it only if the design or the facts establish it.
 
 Length: about ${st.words[0]}–${st.words[1]} spoken words in total, at most ${st.words[1]}: about 60–110 on each board, up to 160 on the example. Header: "topic", "key_sentence", "colors", "concepts", and "answer": {"text": the worked example's result in one short line}.${STREAM_FORMAT(null, {})}${studentSection(options.learner)}`;
 }
 
-/** How hard the designer thinks. Low: the design decides everything the lesson teaches, and one written without
- * thinking picked the easiest case. The design's reader does not think: it works in its "checked" list, and with
- * thinking on it once spent its whole 8k answer thinking. APP_TOPIC_EFFORT overrides it. */
-export const topicEffort = () => process.env.APP_TOPIC_EFFORT || 'low';
+/** How hard the designer thinks. Not at all: it works its choices out in the design's "notes" instead, as the
+ * design's reader does in its "checked" list. Low thinking gave better designs for 1.5 to 3 minutes more before the
+ * first board. APP_TOPIC_EFFORT overrides it. */
+export const topicEffort = () => process.env.APP_TOPIC_EFFORT || 'none';
+
+const FORMULA = /[=∂∫∑√^]|\\frac|\$|\b[a-zA-Z]\s*\(\s*[a-z]\s*(,\s*[a-z]\s*)*\)/;
+/** Faults of a design that need no judgement: a formula before the builds. */
+export function designFaults(d) {
+  const out = [];
+  const early = [d.hook?.situation, d.hook?.puzzle, d.picture?.what, ...(d.picture?.parts || [])].filter((t) => typeof t === 'string' && FORMULA.test(t));
+  if (early.length) out.push(`The hook or the picture holds a formula, an equation or a symbol ("${clip(early[0], 90)}"): tell it in words and measured quantities only; the first formula belongs to a build.`);
+  return out;
+}
 
 /** Every text of the design, as the source the boards' numbers may come from. */
 export const designText = (design) => {
@@ -174,13 +193,21 @@ export async function designTopic({ topic, learner = null, call, solveExample, l
     const changes = r.changes && typeof r.changes === 'object' && !Array.isArray(r.changes) ? r.changes : {};
     if (problems.length && !Object.keys(changes).length) {
       // Faults named with no correction: the designer writes it again knowing them.
-      design = checkDesign(parseJsonAnswer(await call('design', DESIGN_SYSTEM, `${prompt}\n\nYOUR FIRST DESIGN\n${JSON.stringify(design)}\n\nA reviewer found these faults in it. Write the whole design again with each one fixed and everything else kept:\n${problems.map((p) => `- ${p}`).join('\n')}`, { maxTokens: 16384, effort })));
+      design = checkDesign(parseJsonAnswer(await call('design', DESIGN_SYSTEM, `${prompt}\n\nYOUR FIRST DESIGN\n${JSON.stringify(design)}\n\nA reviewer found these faults in it. Write the whole design again with each one fixed and everything else kept. A scope fault is fixed by dropping the second thing from the title, the hook, every build, the try question and the key sentence, and naming it in \"next\"; a shortcut fault by changing the example to a case where the shortcut gives the wrong result, with a build that teaches the method it needs:\n${problems.map((p) => `- ${p}`).join('\n')}`, { maxTokens: 16384, effort })));
     } else if (Object.keys(changes).length) design = checkDesign({ ...design, ...Object.fromEntries(Object.entries(changes).filter(([k]) => k in design)) });
   } catch (e) {
     if (e.needResponse) throw e;
     log(`${id}: the design could not be reviewed (${e.message.split('\n')[0]}); using it as designed`);
   }
   for (const p of problems) log(`${id}: design review: ${p}`);
+  // What code can see in the final design, whoever wrote it last: one more writing with those faults named.
+  const seen = designFaults(design);
+  if (seen.length) {
+    for (const p of seen) log(`${id}: design check: ${p}`);
+    try {
+      design = checkDesign(parseJsonAnswer(await call('design', DESIGN_SYSTEM, `${prompt}\n\nYOUR DESIGN SO FAR\n${JSON.stringify(design)}\n\nIt still has these faults. Write the whole design again with each one fixed and everything else kept:\n${seen.map((p) => `- ${p}`).join('\n')}`, { maxTokens: 16384, effort })));
+    } catch (e) { if (e.needResponse) throw e; log(`${id}: the design could not be written again (${e.message.split('\n')[0]}); using it as it is`); }
+  }
   if (!asked) design.example.question = ''; // a conceptual example stays one: the solver computes numbers, not directions
   if (design.example.question !== asked) {
     await sol; // the first example's solution is put away before the corrected one is solved
