@@ -738,11 +738,29 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
     assert.equal(boards[0].role, 'question');
-    assert.equal(validatePlan({ ...header, boards }).ok, true);
+    const original = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
+    assert.ok(!Object.hasOwn(header.answer, 'option'));
+    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards };
+    assert.equal(validatePlan(restored).ok, true);
+    assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
       assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
     }
   }
+});
+
+test('omitting default layouts compiles identically to explicit wide and split layouts', () => {
+  const plan = structuredClone(ref);
+  plan.boards = plan.boards.map(({ layout, ...board }) => board);
+  const split = plan.boards.find((board) => board.beats.some((beat) => beat.show?.some((block) => block.side === 'right')));
+  assert.ok(split);
+  const explicit = structuredClone(plan);
+  explicit.boards.forEach((board, i) => { board.layout = plan.boards[i] === split ? 'split' : undefined; });
+  const wide = explicit.boards.find((board) => !board.beats.some((beat) => beat.show?.some((block) => block.side === 'right')));
+  assert.ok(wide);
+  wide.layout = 'wide';
+  assert.deepEqual(compilePlan(plan).part, compilePlan(explicit).part);
 });
 
 test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {

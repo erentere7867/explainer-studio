@@ -99,6 +99,10 @@ const common = { id, side: { enum: ['left', 'right'] }, at: str };
 export const MARKUP = 'Board text markup: $TeX$ inline (\\ce{} for chemistry), **bold**, {colour|phrase} for a coloured phrase, ' +
   '{colour#id|phrase} to make it highlightable by a cue, ==yellow== emphasis. In TeX: \\blue{...} \\orange{...} etc.';
 
+export function defaultBoardLayout(board) {
+  return board.beats.some((beat) => (beat.show || []).some((block) => block.side === 'right')) ? 'split' : 'wide';
+}
+
 export const BLOCKS = {
   text: { doc: 'A short paragraph: keywords and labels, not the narrated sentence.', schema: obj({ text: str }, ['text']) },
   heading: { doc: 'A heading on the board.', schema: obj({ text: str }, ['text']) },
