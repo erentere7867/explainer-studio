@@ -242,7 +242,8 @@ Write a note as one short fact that stands alone, naming its subject, with the s
       course_id: str('For add and rewrite: the course id when the note is about that course alone (its textbook, its notation, its exam). Leave out for a fact about the student, such as what they have or have not studied, how much time they have, how they like things explained.') }, ['action']) } }, ['changes']),
     run({ changes }, c) {
       if (!Array.isArray(changes) || !changes.length) throw bad('pass the changes as a list');
-      const r = c.memory.curate(c.uid, changes.slice(0, 12).map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text,
+      if (changes.length > 30) throw bad('at most 30 changes in one call');
+      const r = c.memory.curate(c.uid, changes.map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text,
         course: x?.course_id ? courseFor(c, x.course_id).id : '' })));
       const said = { add: (d) => `Saved "${d.text}"`, rewrite: (d) => `Changed "${d.was}" to "${d.text}"`, remove: (d) => `Removed "${d.text}"` };
       return { content: `${r.done.map((d) => said[d.action](d)).join('. ')}. Notes now take ${r.used} of ${r.max} characters.`,
