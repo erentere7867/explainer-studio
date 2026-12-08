@@ -14,16 +14,19 @@ Think like the best teacher of this subject, planning a lesson for a student sit
 ${TEACHING}
 
 HOW TO DESIGN
-- Scope: one idea a student can leave with. If the topic is broad ("Maxwell's equations", "thermodynamics"), teach its first load-bearing idea and name the rest in "next". Never survey.
-- Start where the student is. "knows" lists the two or three things the lesson leans on; if the request says the student lacks one of them, the first build teaches it, in one board, with a picture.
+- Scope: one idea a student can leave with. If the topic is broad ("Maxwell's equations", "thermodynamics"), teach its first load-bearing idea and name the rest in "next". Never survey. A topic that names two things ("dot and cross product", "mean and variance", "series and parallel") is two lessons: teach the first, name the second in "next", and let the title say which one this is.
+- Nothing is used before a build has taught it. The example, the mistake, the try question and the key sentence use only the ideas in "builds" and in "knows": no rule, formula, symbol, unit or law from later in the course, however natural the application looks.
+- Start where the student is. "knows" lists the two or three things the lesson leans on, and each must be something this student really has. If the request says the student lacks a prerequisite, or asks for it to be built from the start, that prerequisite is what this lesson teaches first: give it the first build (a picture and one case with numbers), make the lesson's scope smaller to pay for it, and move what no longer fits to "next".
+- One situation carries the lesson. The hook's situation and its numbers come back in the picture and in every build, and the build that makes the puzzle answerable answers it, once, with those same numbers. Never switch to other numbers to check a rule.
 - The hook is a concrete situation with a real puzzle in it, one the student can have a wrong guess about. Not "have you ever wondered", not a definition, not history.
-- The picture is the one drawing the whole lesson points at: three to six parts, named in the order they appear. Choose its kind by what it shows: a relationship between two quantities → graph; shapes, paths, forces, angles, anything in space → sketch; a quantity split into parts → bars; a process, cycle or chain of causes → diagram (never for geometry); a direction at every point → field.
+- The picture is the hook's situation drawn, the one drawing the whole lesson points at: three to six parts, named in the order they appear, each a single thing one drawing of that kind can show (an arrow, a line, an angle, a curve, a box). One drawing, not two side by side. Something pointing out of or into the page is a small circle labelled "out of the page" or "into the page", never an arrow in the plane. Choose its kind by what it shows: a relationship between two quantities → graph; shapes, paths, forces, angles, anything in space → sketch; a quantity split into parts → bars; a process, cycle or chain of causes → diagram (never for geometry); a direction at every point → field.
 - Builds: 1 to 3, each ONE idea, each needing the one before. For each: the plain-words version first, then the name, the symbol and the unit it earns.
-- The worked example is a complete question a student could be set, with every value and unit it needs, small friendly numbers, and one numeric result. Write only the question: do not solve it and do not state its result anywhere in the design (code computes it). Only when its result is a number: if the natural example ends in a direction, a word, a list or a piece of code (which way a reaction shifts, what a program prints), set "example.question" to "" and put the whole worked case, with its outcome, in "example.setup" instead.
+- The worked example makes the student do exactly what "goal" says, with the builds' idea and nothing else, in a setting this student already knows (a second everyday or first-course situation, not the next chapter's physics). It is a complete question a student could be set, with every value and unit it needs, small friendly numbers, and one numeric result. If its question has to quote a rule ("using A·B = ..."), no build taught that rule: change the example or add the build. If the student asked for something to be built from the start (components, say), the example may use it only when a build did build it. Ask for one thing. Never ask the student to choose between outcomes ("is it up or down") unless you are certain one of the offered outcomes is the answer. Write only the question: do not solve it and do not state its result anywhere in the design (code computes it). Only when its result is a number: if the natural example ends in a direction, a word, a list or a piece of code (which way a reaction shifts, what a program prints), set "example.question" to "" and put the whole worked case, with its outcome, in "example.setup" instead.
 - Any state the example describes must be consistent with the numbers given (a system said to be at equilibrium must satisfy its own constant); when in doubt, give fewer numbers.
-- The mistake is the wrong idea students really arrive with on this topic, written as the student would say or write it, with the one concrete case that breaks it.
-- "try" uses the idea in a slightly new way and can be answered in the head in five seconds. Give its answer and one-line reason. Keep it free of arithmetic you cannot do exactly in your head.
-- The key sentence is the idea in at most 16 plain words, sayable aloud, no symbols.
+- The mistake is the wrong idea students really arrive with when they USE this idea, written as the student would say or write it, with the one concrete case that breaks it. It is not the hook's puzzle again, and not a wrong sum the hook already showed: the builds have answered that, so repeating it teaches nothing. Pick the next most common slip (a sign, a wrong angle, treating a number as a vector, the right rule on the wrong quantities).
+- "try" makes the student do what "goal" says once more, on new small numbers, in one or two steps of head arithmetic. Not a special case that needs no work (an angle of 90 degrees, a value of zero), and nothing the builds did not teach. Give its answer and one-line reason.
+- The key sentence is the one idea in at most 16 plain words, sayable aloud, no symbols. One idea, so no "and" or semicolon joining two.
+- Colours: two or three, each one quantity for the whole lesson (blue: the force), never a role that changes from board to board.
 - Every statement must be true as written. Prefer the standard textbook convention and say which one when conventions differ. Do not use a number you are not certain of.
 
 Reply with one JSON object and nothing else:
@@ -42,8 +45,12 @@ export const REVIEW_SYSTEM = `You check the design of a short lesson before it i
 Read every statement in the design and check, in this order:
 1. Truth: is each statement, definition, unit, sign and convention correct as written? Is the "try" answer correct? Is the mistake really a mistake, and does the case given really break it?
 2. The worked example. With a question (a numeric example, solved by code): is the question complete (every value and unit needed), well posed, with one answer, using exactly the idea taught? The design must not state its result. With an empty question (an example whose outcome is a direction, a word or code): that is intended, leave the question empty; its setup holds the whole case with its outcome, which must be right.
-3. Order: does any step use a word, symbol or idea before it is introduced? Does it assume something the student was said not to know?
-4. Scope: is it one idea, teachable in 3 to 6 minutes?
+   Can it be answered as posed: if it asks to choose between outcomes, is one of them really the answer? Work it out in "checked" before judging.
+3. Order: does the example, the mistake, the try question or the key sentence use a rule, formula, symbol, unit or law that no build teaches and "knows" does not list? Does "knows" list something the student was said not to know, or asked to have built from the start?
+4. Scope: is it one idea, teachable in 3 to 6 minutes? Two named things joined by "and" are two lessons.
+5. Teaching: does the hook's situation, with its numbers, carry through the builds? Is the mistake a different slip from the hook's puzzle (the same wrong sum with the same numbers is a fault)? Does the example quote or need a rule no build teaches? Does "try" need a step of work, of the kind the goal names?
+
+A fault of order, scope or teaching usually reaches several fields: name it in "problems" and leave "changes" empty, and the designer will write the design again.
 
 Change only what is wrong; keep everything that is right word for word. Reply with one JSON object and nothing else:
 {"checked":["every factual statement, definition, unit and answer in the design, each restated in at most 12 words and marked ok or WRONG: why; work any arithmetic out here"],"problems":["each fault found, one line; empty when there are none"],"changes":{only the top-level fields of the design that you corrected, each given whole in its corrected form, e.g. "try":{...}; {} when nothing is wrong}}`;
@@ -81,8 +88,9 @@ export function topicOutline(design) {
   const j = (...parts) => parts.filter(Boolean).join(' ');
   return [
     { role: 'hook', title: null, note: j(design.hook.situation, `Puzzle: ${design.hook.puzzle}`) },
-    { role: 'picture', title: 'Picture it: …', note: j('Ends by saying the key sentence, word for word.', design.picture?.what, design.picture?.parts?.length ? `Parts, in order: ${design.picture.parts.join('; ')}.` : '', design.picture?.drawing ? `Drawing: ${design.picture.drawing}.` : '') },
-    ...design.builds.map((b) => ({ role: 'build', title: clip(b.title, 70) || null, note: j(b.idea, b.name ? `Then its name: ${b.name}` : '') })),
+    { role: 'picture', title: 'Picture it: …', note: j('The situation drawn, the puzzle still open: no formula and no answer on this board.', design.picture?.what, design.picture?.parts?.length ? `Parts, in order: ${design.picture.parts.join('; ')}.` : '', design.picture?.drawing ? `Drawing: ${design.picture.drawing}.` : '') },
+    ...design.builds.map((b, i, all) => ({ role: 'build', title: clip(b.title, 70) || null, note: j(b.idea, b.name ? `Then its name: ${b.name}` : '',
+      i === all.length - 1 ? `Ends by saying the key sentence, word for word, now that it is earned: ${design.key_sentence}` : '') })),
     { role: 'example', title: clip(design.example.title, 70) || 'Worked example', note: j(design.example.question ? `Question: ${design.example.question}` : '', design.example.setup) },
     { role: 'mistake', title: 'The usual mistake', note: j(`Wrong: ${design.mistake.wrong}`, design.mistake.tempting ? `Tempting because: ${design.mistake.tempting}` : '', design.mistake.breaks ? `Broken by: ${design.mistake.breaks}` : '', design.mistake.right ? `Right: ${design.mistake.right}` : '') },
     { role: 'try', title: 'Your turn', note: j(`Ask: ${design.try.question}`, `Then a pause of 5 s, and after it a beat that gives the answer: ${design.try.answer}`, design.try.reason ? `Because: ${design.try.reason}` : '') },
@@ -110,7 +118,13 @@ ${topicOutline(design).map((e, i) => `${i + 1}. ${e.role}${e.title ? ` "${e.titl
 ${result ? `THE WORKED EXAMPLE'S RESULT, computed by code: ${result}. Box it on the example board.\n` : ''}FACTS (computed by code for the worked example; besides the numbers in the design, small integers and round estimates, the only numbers you may use):
 ${factTable(facts) || '(none: this lesson calculates nothing; do not invent numbers)'}
 
-Length: about ${st.words[0]}–${st.words[1]} spoken words in total. Header: "topic", "key_sentence", "colors", "concepts", and "answer": {"text": the worked example's result in one short line}.${STREAM_FORMAT(null, {})}${studentSection(options.learner)}`;
+RULES FOR THIS LESSON
+- The hook's situation and numbers carry the lesson: the build that makes the puzzle answerable answers it, once, with those numbers. The picture board leaves it open, and no later board asks it again.
+- Every check and every "for instance" uses numbers already on the boards. Never bring in new numbers to try a rule out. A second way to get the same result is run on those same numbers, step by step, and shown to give the same number.
+- The voice names only what is drawn. If you describe an arrow, a dashed line or a grid, it is a shape in that board's drawing, revealed at that moment.
+- Use only what the design's builds teach. If a step needs a rule the builds did not give, leave the step out.
+
+Length: about ${st.words[0]}–${st.words[1]} spoken words in total, at most ${st.words[1]}: about 60–110 on each board, up to 160 on the example. Header: "topic", "key_sentence", "colors", "concepts", and "answer": {"text": the worked example's result in one short line}.${STREAM_FORMAT(null, {})}${studentSection(options.learner)}`;
 }
 
 /** Every text of the design, as the source the boards' numbers may come from. */

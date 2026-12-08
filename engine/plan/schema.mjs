@@ -23,7 +23,7 @@ export const ROLES = {
   spot: 'How to recognise this type next time: the clues and the recipe in 3–5 coloured steps, and one variant.',
   recap: 'Say it back: 2–3 questions, a pause, short answers, and the key sentence word for word.',
   // A lesson that teaches a topic (no question was asked):
-  hook: 'One concrete situation the student can picture, and the puzzle in it that this topic answers. No definitions, no symbols. Ends with a prediction pause.',
+  hook: 'One concrete situation the student can picture, and the puzzle in it that this topic answers. No definitions, no symbols, and not the answer: the puzzle is left open. Ends with a prediction pause.',
   build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
   example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
   mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
@@ -75,12 +75,12 @@ export const STYLES = {
 // A topic lesson teaches one idea in a few minutes; no question was asked, so it opens on a hook, and its worked
 // example is the part the solver computes.
 STYLES.topic = {
-  name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['picture', 'recap'], max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
+  name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
   brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
   required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
   ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
   roles: {
-    picture: 'The answer to the hook\'s puzzle as a drawing, built part by part while it is described: the one picture the rest of the lesson keeps pointing at. Ends with the key sentence in plain words.',
+    picture: 'The hook\'s situation as a drawing, built part by part while it is described: the one picture the rest of the lesson keeps pointing at. Every part the voice names is a shape in the drawing. The puzzle stays open: no formula, no answer yet.',
     recap: 'The whole lesson in three short lines (what it is, how to use it, the mistake to avoid), the key sentence word for word, and one line on what to learn next.',
   },
 };

@@ -247,7 +247,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
         if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head }); return; }
-        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `; to draw "${part}", add a shape with that id to the sketch block's own shapes list (a beat cannot add shapes later)` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
+        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `. The voice names "${part}" here, so it must be drawn: add a shape {"id":"${part}","kind":...} to the "shapes" list of the sketch block "${head}" where it is first shown (a beat cannot add shapes later), and keep this cue. Do not return the board unchanged` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {
         if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
@@ -275,7 +275,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     }
   });
   if (ctx.key && style.keyOn?.includes(board.role) && !res.keyCount) err(bpath, `the ${board.role} board never says the key sentence word for word`, `end one beat's "say" with exactly: ${plan.key_sentence}`);
-  if (style.asks === 'topic' && Math.max(load.L, load.R) > 7) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column: keep at most three short blocks with it, put the drawing and the writing in different columns, or move part of this to its own board');
+  if (style.asks === 'topic' && Math.max(load.L, load.R) > 7) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column. Keep the drawing whole, with every shape the voice names, and move the writing to the other column ("side": "right"); keep at most three short blocks beside it, or move part of the writing to its own board');
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
