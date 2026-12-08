@@ -87,7 +87,7 @@ function fitHomeScreenApp() {
   const short = tall - innerHeight;
   const fix = short > 0 && short <= 64 && Math.abs((landscape ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height)) - innerWidth) < 2;
   app.style.bottom = fix ? 'auto' : '';
-  app.style.height = fix ? `${tall}px` : '';
+  app.style.height = fix ? `calc(${tall}px - var(--nav-pad, 0px))` : '';
   document.body.style.height = fix ? `${tall}px` : '';
 }
 fitHomeScreenApp();
