@@ -832,12 +832,21 @@ try {
     note([{ action: 'remove', note_id: mem.get('a').preferences[0].id }]);
     assert.deepEqual(mem.get('a').preferences, []);
     const { alike } = await import('./memory.mjs');
+    // Review fixes: a rewrite without a course is general, the same note may stand for two courses, and a removed course takes its notes.
+    const tmp = mem.addCourse('a', { name: 'Optics' }), nid = () => mem.get('a').preferences.at(-1).id;
+    note([{ action: 'add', text: 'Formula sheet allowed in the exam', course_id: tmp.id }]);
+    note([{ action: 'add', text: 'Formula sheet allowed in the exam', course_id: phys.id }]);
+    note([{ action: 'rewrite', note_id: nid(), text: 'Formula sheets are allowed in every exam of this school' }]);
+    assert.equal(mem.get('a').preferences.at(-1).course, '');
+    mem.removeCourse('a', tmp.id);
+    assert.deepEqual(mem.get('a').preferences.map((x) => x.text), ['Formula sheets are allowed in every exam of this school']);
+    note([{ action: 'remove', note_id: nid() }]);
     assert.equal(alike('Starts from zero in electromagnetics', 'Electromagnetics: starts from zero, no vector calculus'), true);
     assert.equal(alike('Use SI units', 'Studies two hours each evening'), false);
     // Looking back: only the student's own conversation, the messages that hold the words.
     const said = { list: (u) => (u === 'a' ? [{ id: 't1' }] : []), get: () => ({ messages: [{ role: 'user', content: 'I am stuck on problem 7.12 of Griffiths', at: 86400e3 },
-      { role: 'assistant', content: 'Which step?', at: 86400e3 }, { role: 'tool', content: 'problem 7.12 Griffiths', at: 86400e3 }] }) };
-    assert.equal(tool('search_conversation').run({ query: 'Griffiths problem' }, { ...A, threads: said }).content, '1970-01-02 00:00 student: I am stuck on problem 7.12 of Griffiths');
+      { role: 'assistant', content: 'Which step?', at: 86400e3 }, { role: 'tool', said: 'the Griffiths problem on induction', content: 'The student typed their own answer', at: 86400e3 }, { role: 'tool', content: 'problem 7.12 Griffiths', at: 86400e3 }] }) };
+    assert.equal(tool('search_conversation').run({ query: 'Griffiths problem' }, { ...A, threads: said }).content, '1970-01-02 00:00 student: I am stuck on problem 7.12 of Griffiths\n1970-01-02 00:00 student: the Griffiths problem on induction');
     assert.equal(tool('search_conversation').run({ query: 'Griffiths problem' }, { ...ctxFor('b'), threads: said }).content, 'Nothing was said with those words.');
     assert.match(tool('add_course').run({ name: 'Calculus II' }, A).content, /^Added the course Calculus II \[[a-f0-9]{12}\]\.$/);
     assert.throws(() => tool('add_course').run({ name: 'calculus ii' }, A), (e) => e.status === 409 || e.status === 400);
