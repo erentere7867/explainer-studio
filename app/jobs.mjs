@@ -13,10 +13,12 @@ import { isLibraModel, libraStyle } from '../engine/tts.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
-import { CACHE_VERSION, COSTS, lessonKeys } from './ledger.mjs';
+import { CACHE_VERSION, COSTS, lessonKeys, TOPIC_VERSION } from './ledger.mjs';
 import { lessonText } from './memory.mjs';
 import { accountSummary, quotaCheck } from './plans.mjs';
 import { applyEvent, coalesce, writeAtomic, writeAtomicSync } from './state.mjs';
+
+const topicRev = (explanation) => (explanation === 'topic' ? `v${TOPIC_VERSION}` : '');
 
 const RESTARTED = 'interrupted by a server restart';
 const PUB_CACHE_MAX = 500;
@@ -248,7 +250,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     });
     if (db?.putLessonCache && q0 && planPath && existsSync(planPath)) {
       db.putLessonCache({
-        key: `${job.id}:${part}`, fp: questionFingerprint(q0, job.constants), style: [lesson.explanation || 'teach', lesson.variant].filter(Boolean).join('|'),
+        key: `${job.id}:${part}`, fp: questionFingerprint(q0, job.constants), style: [lesson.explanation || 'teach', lesson.variant, topicRev(lesson.explanation)].filter(Boolean).join('|'),
         cacheVersion: CACHE_VERSION, sourceJob: job.id, sourcePart: part, planPath,
         audioPath: existsSync(join(dir, 'audio.m4a')) ? join(dir, 'audio.m4a') : null, audioSig: audioSig(lesson.settings || {}),
       });
@@ -271,8 +273,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (['queued', 'running'].includes(job.lessons[part]?.status)) return { ok: true, part };
 
     const uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
-    const variant = memory?.lessonVariant(uid) || '', cacheStyle = variant ? `${explanation}|${variant}` : explanation;
-    const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR, variant);
+    const variant = memory?.lessonVariant(uid) || '', keyVariant = [variant, topicRev(explanation)].filter(Boolean).join('|');
+    const cacheStyle = [explanation, keyVariant].filter(Boolean).join('|');
+    const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR, keyVariant);
     const remember = (dir) => { if (keys) { ledger.remember(`full:${keys.full}`, dir); ledger.remember(`plan:${keys.plan}`, dir); } };
 
     const finishFromCachedDir = async (srcDir, { fromFuzzyCache = false, planPathFallback = null } = {}) => {
