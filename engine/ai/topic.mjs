@@ -123,7 +123,7 @@ export const designText = (design) => {
 
 /**
  * Designs a topic lesson, has the design checked, and has its worked example solved.
- * call(stage, system, prompt, opts) → text; solveExample(question) → what solve() returns.
+ * call(stage, system, prompt, opts) → text; solveExample(question, again) → what solve() returns; again: an earlier example was solved and is now discarded.
  */
 export async function designTopic({ topic, learner = null, call, solveExample, log = () => {}, id = 'topic' }) {
   const prompt = designPrompt(topic, { learner });
@@ -133,7 +133,7 @@ export async function designTopic({ topic, learner = null, call, solveExample, l
   catch (e) { if (e.needResponse) throw e; log(`${id}: the design was unusable (${e.message.split('\n')[0]}); designing again`); design = await write(); }
   // The example is solved while the design is read again; a corrected example is solved again.
   // An example the solver cannot compute is taught without computed numbers rather than not taught at all.
-  const solving = (question) => (question ? solveExample(question).catch((e) => {
+  const solving = (question, again = false) => (question || again ? solveExample(question, again).catch((e) => {
     if (e.needResponse) throw e;
     log(`${id}: the worked example could not be computed (${e.message.split('\n')[0]}); the lesson is written without computed facts`);
     return null;
@@ -154,6 +154,9 @@ export async function designTopic({ topic, learner = null, call, solveExample, l
   }
   for (const p of problems) log(`${id}: design review: ${p}`);
   if (!asked) design.example.question = ''; // a conceptual example stays one: the solver computes numbers, not directions
-  if (design.example.question !== asked) { asked = design.example.question; sol = solving(asked); }
+  if (design.example.question !== asked) {
+    await sol; // the first example's solution is put away before the corrected one is solved
+    asked = design.example.question; sol = solving(asked, true);
+  }
   return { design, problems, sol: await sol };
 }

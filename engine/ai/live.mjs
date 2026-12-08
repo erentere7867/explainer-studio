@@ -13,7 +13,7 @@
 // Files in outDir: live.html (the page), live.json (the boards that are ready, read by the page), seg/<k>.* (each
 // board), ai/plan.json (the lesson so far, read by the tutor), ai/live-summary.json (calls, tokens, timings). Progress
 // goes out as typed events (engine/events.mjs: stage, board, solved, cost, done, failed) next to the log lines.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
@@ -393,7 +393,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       emit('stage', { stage: 'designing', label: 'Planning the lesson' });
       const d = await designTopic({ topic, learner, log, id: q.id,
         call: (stage, system, prompt, opts) => call(stage, llm, system, [{ role: 'user', content: prompt }], { json: true, ...opts }),
-        solveExample: (text) => { emit('stage', { stage: 'solving', label: 'Working the example with code' }); return solve({ q: { id: q.id, text, options: [] }, ...solveArgs }); } });
+        solveExample: async (text, again) => {
+          emit('stage', { stage: 'solving', label: 'Working the example with code' });
+          // Only the example the lesson teaches stays in this upload's solutions (the tutor reads the one it finds).
+          if (again && cacheDir && existsSync(cacheDir)) for (const f of readdirSync(cacheDir)) if (f.startsWith(`${q.id}-`) && f.endsWith('.json')) rmSync(join(cacheDir, f), { force: true });
+          if (!text) return null; // the corrected example is not a calculation
+          return solve({ q: { id: q.id, text, options: [] }, ...solveArgs }); } });
       design = d.design;
       summary.design = { title: design.title, problems: d.problems };
       writeFileSync(join(ai, 'design.json'), JSON.stringify(design, null, 1));
