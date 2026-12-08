@@ -60,6 +60,40 @@ function blockTexts(b) {
   }
 }
 
+export function cueTargetIndex(board) {
+  const ids = new Map();
+  const add = (id, target) => ids.set(id, ids.has(id) ? { kind: 'broken' } : target);
+  const visit = (block, inFigure = false) => {
+    if (!block || typeof block !== 'object') return;
+    const { type, id, side, at, ...fields } = block;
+    if (type === 'figure' && !inFigure) {
+      if (fieldsOf(type)(fields)) fields.items.forEach((item) => visit(item, true));
+      return;
+    }
+    const component = Object.hasOwn(COMPONENTS, type);
+    if (inFigure ? !component : !component && !Object.hasOwn(BLOCKS, type)) return;
+    const hasId = typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(id);
+    if (!fieldsOf(type)(fields)) {
+      if (hasId) add(id, { kind: 'broken' });
+      return;
+    }
+    if (component) {
+      if (hasId) {
+        let parts = [];
+        try { parts = partNames(type, fields); } catch {}
+        add(id, { kind: 'component', parts, bare: !inFigure });
+      }
+    } else {
+      if (hasId) add(id, type === 'options' ? { kind: 'options', letters: fields.items.map((_, k) => LETTERS[k]) } : { kind: 'block' });
+      for (const t of blockTexts(block)) for (const m of t.matchAll(/\{[a-z]*#([\w-]+)\|/g)) add(m[1], { kind: 'phrase' });
+    }
+  };
+  for (const beat of Array.isArray(board?.beats) ? board.beats : []) {
+    for (const block of Array.isArray(beat?.show) ? beat.show : []) visit(block);
+  }
+  return ids;
+}
+
 /** Every component colour parameter, wherever it is nested. */
 function componentColors(params, out = []) {
   if (Array.isArray(params)) params.forEach((p) => componentColors(p, out));

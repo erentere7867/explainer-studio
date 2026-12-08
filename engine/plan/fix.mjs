@@ -3,6 +3,7 @@
 import { LETTERS } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr, partNames } from './components.mjs';
+import { recoverBoardCues } from './cue-recovery.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
 import { BLOCKS, effectiveStyle } from './schema.mjs';
@@ -88,7 +89,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
 /**
  * Deterministic board repairs keyed on validator error codes (`e.code`), applied before any LLM repair call.
  */
-export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, preserve = false, streaming = false, acceptedBoards } = {}) {
+export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
   const board = plan.boards[bi], fixes = [], dropped = new Set(), insertions = [];
   const beats = Array.isArray(board.beats) ? board.beats : [];
   for (const [ki, beat] of beats.entries()) {
@@ -135,6 +136,8 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
 
   for (const e of report.errors) {
     const { path, code } = e;
+    if (cueRecovery && /\.cues\[\d+\]/.test(path)
+      && ['AT_NOT_IN_SAY', 'UNKNOWN_ID', 'UNKNOWN_PART', 'NO_PARTS', 'REVEAL_NEEDS_PART', 'OPTION_CUE_INVALID'].includes(code)) continue;
     if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
       const beat = beatOf(path);
       const entries = beat?.derived;
@@ -199,6 +202,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         cue.target = `${optionBlocks[0]}.${verified.option}`;
       } else if (!preserve) { fix(path, `cue at "${cue.target}", not an option on this board, dropped`); dropped.add(cue); }
     } else if (code === 'ANSWER_CUE_WRONG') {
+      if (cueRecovery && beats.some((beat) => Array.isArray(beat?.cues) && beat.cues.some((cue) => cue?.do === 'answer'))) continue;
       const done = (!preserve || !e.actual) && answerCue(board, e.expected, options);
       if (done) fix(path, done);
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'pause') {
@@ -347,19 +351,21 @@ export function checkBoard(plan, bi, ctx, verified) {
 }
 
 /** Runs deterministic board fixes up to 3 rounds before falling back to an LLM repair call. */
-export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards } = {}) {
+export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
+  const cueChanges = cueRecovery ? recoverBoardCues(plan.boards[bi], bi) : [];
   let report = checkBoard(plan, bi, ctx, verified);
   const fixes = [];
   for (let round = 0; round < 3 && report.errors.length; round++) {
     const values = ctx?.known ? [...ctx.known.values] : [];
     const scope = ctx?.known ? { ...ctx.known.scope } : {};
     if (ctx?.known && plan.boards[bi].derived?.length) addDerived(plan.boards[bi].derived, scope, values, () => '');
-    const done = fixBoard(plan, bi, report, { values, verified, scope, preserve, streaming, acceptedBoards });
+    const done = fixBoard(plan, bi, report, { values, verified, scope, preserve, streaming, acceptedBoards, cueRecovery });
     if (!done.length) break;
     fixes.push(...done);
+    if (cueRecovery) cueChanges.push(...recoverBoardCues(plan.boards[bi], bi));
     report = checkBoard(plan, bi, ctx, verified);
   }
-  return { report, fixes };
+  return { report, fixes, cueChanges };
 }
 
 /** Repairs an unclosed JSON list before an object key ('"show":[{...},"cues":[]}]}]}'). */
