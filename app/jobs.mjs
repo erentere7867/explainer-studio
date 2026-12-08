@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pickCourse } from '../engine/ai/course.mjs';
 import { extractQuestions } from '../engine/ai/extract.mjs';
@@ -494,6 +495,17 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     changed(job, { now: true });
     return true;
   }
+  /** A new upload made of typed text, queued to be read; `courseId` files it ('' for none on purpose, null to let the app file it). */
+  async function createText(user, { text, settings = {}, courseId = null }) {
+    const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'text.txt'), text.slice(0, 20000));
+    const job = { id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions: [], name: text.slice(0, 60).replace(/\s+/g, ' ') };
+    jobs.set(id, job); indexJob(job);
+    if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
+    enqueue(readJob(job, user));
+    return job;
+  }
   /** A removed course leaves its uploads unfiled, and open to being filed again. */
   function dropCourse(uid, courseId) {
     for (const id of jobsByUser.get(uid) || []) {
@@ -608,7 +620,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     setLearning: (l) => { learning = l; },
     canAccess: (user, job) => Boolean(job && user && (user.role === 'owner' || job.userId === user.id)),
     cleanSettings, partDir, lessonFolder, publicJob, listForUser, statusForUser, libraryPayload, setCourse, dropCourse,
-    changed, updateResume, enqueue, readJob, startLesson, prefetch, startVideo, deleteJob, downscale,
+    changed, updateResume, enqueue, readJob, createText, startLesson, prefetch, startVideo, deleteJob, downscale,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd),
     ensureCoverBackground: (job) => ensureCoverBg(DATA, job, runCmd),
     runCmd, watchLive, tutorContext, backfillBoards,

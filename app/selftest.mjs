@@ -12,6 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonConcepts, mastery, normalizeConcept, openLearner, profileText,
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
+import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
+import { SYSTEM, TOOLS, contextFor, studentBlock } from './agent.mjs';
+import { shownItems } from './routes/agent.mjs';
+import { MAX_THREADS, openThreads } from './threads.mjs';
 import { verifyQuestions } from '../engine/ai/quiz.mjs';
 import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
@@ -645,18 +649,34 @@ try {
   assert.equal(mem.setProfile('b', { level: 'university' }).profile.year, null); // the year belongs to the level it was given for
   assert.equal(mem.setProfile('b', { level: '' }).profile.level, '');
   for (const bad of [{ level: 'phd' }, { year: 0 }, { year: 2.5 }, { pace: 'warp' }, { language: 'xx' }]) assert.throws(() => mem.setProfile('a', bad), (e) => e.status === 400);
-  const calc = mem.addCourse('a', { name: 'Calculus II', exam: '2026-12-16' }), phys = mem.addCourse('a', { name: 'Physics I' });
+  const calc = mem.addCourse('a', { name: 'Calculus II', exam: '2099-12-16' }), phys = mem.addCourse('a', { name: 'Physics I' });
   assert.throws(() => mem.addCourse('a', { name: 'calculus ii' }), (e) => e.status === 409);
   assert.throws(() => mem.addCourse('a', { name: 'Chem', exam: '2026-02-30' }), (e) => e.status === 400);
   assert.throws(() => mem.updateCourse('a', phys.id, { name: 'Calculus II' }), (e) => e.status === 409);
-  assert.equal(mem.updateCourse('a', phys.id, { exam: '2026-12-14' }).exam, '2026-12-14');
+  assert.equal(mem.updateCourse('a', phys.id, { exam: '2099-12-14' }).exam, '2099-12-14');
   assert.equal(mem.updateCourse('b', phys.id, { exam: '' }), null); // another student's course
   assert.equal(mem.removeCourse('b', calc.id), false);
+  // A course holds any number of exams; `exam` is the next one still ahead, and the old one-date call moves that one.
+  const fin = mem.addExam('a', calc.id, { kind: 'final', date: '2100-01-20' }), old = mem.addExam('a', calc.id, { kind: 'midterm', title: 'Midterm 1', date: '2020-03-01' });
+  assert.deepEqual(mem.course('a', calc.id).exams.map((e) => e.date), ['2020-03-01', '2099-12-16', '2100-01-20']);
+  assert.equal(mem.course('a', calc.id).exam, '2099-12-16');
+  assert.equal(mem.updateCourse('a', calc.id, { exam: '2099-12-17' }).exams.length, 3);
+  assert.equal(mem.setExam('a', fin.id, { title: 'Final exam' }).date, '2100-01-20');
+  assert.equal(mem.setExam('a', mem.course('a', calc.id).exams[1].id, { date: '2099-12-16' }).kind, 'exam');
+  assert.throws(() => mem.addExam('a', calc.id, { kind: 'final' }), (e) => e.status === 400);
+  assert.throws(() => mem.addExam('a', calc.id, { kind: 'viva', date: '2100-01-01' }), (e) => e.status === 400);
+  assert.throws(() => mem.setExam('a', fin.id, { date: '' }), (e) => e.status === 400);
+  assert.equal(mem.addExam('b', calc.id, { date: '2100-01-01' }), null); // another student's course
+  assert.equal(mem.setExam('b', fin.id, { date: '2100-01-02' }), null);
+  assert.equal(mem.removeExam('b', fin.id), false);
+  assert.equal(mem.setExam('a', fin.id, { title: '' }).title, '');
+  assert.equal(mem.removeExam('a', old.id), true);
+  assert.deepEqual(mem.exams('b'), []);
   const pref = mem.addPreference('a', 'More worked examples');
   assert.equal(mem.lessonVariant('a'), 'university|slower|examples');
   assert.equal(lessonText(mem.lessonVariant('a')), 'University student. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it.');
-  assert.equal(tutorText(mem.get('a'), '2026-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2026-12-16), Physics I (exam 2026-12-14). ' +
-    'Today is 2026-12-07. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it. ' +
+  assert.equal(tutorText(mem.get('a'), '2099-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2099-12-16, final 2100-01-20), Physics I (exam 2099-12-14). ' +
+    'Today is 2099-12-07. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it. ' +
     'Answer in Turkish, keeping technical terms in English as well. They asked: More worked examples.');
   // "Today" is the student's day: a clock 14 hours ahead of UTC and one 12 hours behind are never on the same date.
   const todayAt = (tz) => /Today is (\d{4}-\d{2}-\d{2})/.exec(mem.tutorText('a', tz))[1];
@@ -672,7 +692,15 @@ try {
   }
   assert.equal(mem.removePreference('a', pref.id), true);
   assert.equal(mem.removeCourse('a', calc.id), true);
+  assert.deepEqual(mem.exams('a').map((e) => e.courseId), [phys.id]); // a removed course takes its exams with it
   assert.equal(mem.get('a').courses.length, 1);
+  {
+    // A database from before exams had their own table: the one date a course held becomes its exam.
+    const legacy = new DatabaseSync(':memory:');
+    legacy.exec(`CREATE TABLE courses (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, exam TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, UNIQUE (user_id, name));
+      INSERT INTO courses VALUES ('aaaaaaaaaaaa', 'a', 'Statics', '2099-05-01', 1), ('bbbbbbbbbbbb', 'a', 'Dynamics', '', 2);`);
+    for (let i = 0; i < 2; i++) assert.deepEqual(openMemory(legacy).courses('a').map((c) => [c.name, c.exam, c.exams.length]), [['Statics', '2099-05-01', 1], ['Dynamics', '', 0]]);
+  }
   assert.equal(mem.get('b').courses.length, 0);
   // Written lessons are shared: the lesson's cache key holds the part of the profile the writer is told, and nothing else.
   const q = { text: 'What is 2 + 2?', options: ['3', '4'] };
@@ -680,6 +708,160 @@ try {
   assert.notEqual(lessonKeys(q, {}, '').plan, lessonKeys(q, {}, '', null, 'university|slower').plan);
   assert.equal(lessonVariant({ level: 'self', pace: 'normal', order: '', major: 'Law', language: 'tr' }), 'self');
   console.log('ok app: student memory validates, stays per student, and keys shared lessons by what the writer is told');
+
+  // ── the study agent: the tool loop, its tools, and the threads it is kept in ──
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-loop-'));
+    const rec = (n, body) => writeFileSync(join(dir, `agent-${n}.txt`), typeof body === 'string' ? body : JSON.stringify(body));
+    const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } });
+    const ran = [];
+    const tools = [
+      { name: 'add', description: 'adds', parameters: { type: 'object', properties: { a: { type: 'number' } } }, run: ({ a }, c) => { ran.push(['add', a, c.who]); return `sum ${a + 1}`; } },
+      { name: 'boom', description: 'fails', run: () => { throw new Error('secret stack detail'); } },
+      { name: 'refuse', description: 'refuses', run: () => { throw Object.assign(new Error('no such course'), { status: 400 }); } },
+      { name: 'ask', description: 'asks', run: () => ({ content: '', ui: { ask: { question: 'Which?', options: ['A', 'B'] } }, wait: true }) },
+      { name: 'show', description: 'shows', closes: true, run: () => ({ content: 'Shown.', ui: { cards: [{ type: 'memory' }] } }) },
+    ];
+    assert.deepEqual(toolSpecs(tools)[1], { type: 'function', function: { name: 'boom', description: 'fails', parameters: { type: 'object', properties: {} } } });
+    const run = (extra = {}) => { const events = []; return runTurn({ model: `replay:${dir}`, system: 'S', messages: [{ role: 'user', content: 'hi' }], tools, ctx: { who: 'u1' },
+      replayState: state, onEvent: (e) => events.push(e), log: () => {}, ...extra }).then((r) => ({ ...r, events })); };
+    let state = new Map();
+    // No tool: the words are the answer.
+    rec(1, 'Hello there.');
+    let r = await run();
+    assert.deepEqual([r.stopped, r.text, r.steps, r.added], ['done', 'Hello there.', 1, [{ role: 'assistant', content: 'Hello there.' }]]);
+    assert.equal(r.events.filter((e) => e.type === 'text').map((e) => e.delta).join(''), 'Hello there.');
+    // Two calls in one step, one unknown, one with broken arguments, one that throws: each gets a result, the turn goes on.
+    state = new Map();
+    rec(1, { tool_calls: [call('c1', 'add', { a: 2 }), call('c2', 'nope', {}), call('c3', 'add', '{"a":'), call('c4', 'boom', {}), call('c5', 'refuse', {})] });
+    rec(2, 'Done: 3.');
+    r = await run();
+    assert.deepEqual([r.stopped, r.text, r.steps], ['done', 'Done: 3.', 2]);
+    assert.deepEqual(ran, [['add', 2, 'u1']]);
+    assert.deepEqual(r.added.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content]), [['c1', 'sum 3'], ['c2', 'Error: there is no tool "nope".'],
+      ['c3', 'Error: the arguments were not a JSON object.'], ['c4', 'Error: the tool failed; tell the student it did not work and do not retry'], ['c5', 'Error: no such course']]);
+    assert.ok(!JSON.stringify(r.added).includes('secret stack'));
+    assert.deepEqual(r.added.map((m) => m.role), ['assistant', 'tool', 'tool', 'tool', 'tool', 'tool', 'assistant']);
+    // A question ends the turn, unanswered; a call after it in the same step is not run.
+    state = new Map(); ran.length = 0;
+    rec(1, { tool_calls: [call('q1', 'ask', {}), call('q2', 'add', { a: 1 })] });
+    r = await run();
+    assert.deepEqual([r.stopped, r.steps, ran.length], ['wait', 1, 0]);
+    assert.deepEqual([r.added[1].pending, r.added[1].ui.ask.options, r.added[2].pending], [true, ['A', 'B'], undefined]);
+    assert.match(r.added[2].content, /^Not done/);
+    assert.deepEqual(forModel(r.added)[1], { role: 'tool', content: '', tool_call_id: 'q1', name: 'ask' }); // what is kept for the screen is not sent
+    // Words with a tool that only shows something: the turn ends there, without another request.
+    state = new Map();
+    rec(1, { tool_calls: [call('s1', 'show', {})], content: 'Here it is.' });
+    r = await run();
+    assert.deepEqual([r.stopped, r.text, r.steps, r.events.some((e) => e.type === 'ui')], ['done', 'Here it is.', 1, true]);
+    // The step limit: the last request is made without tools, so the turn always ends in words.
+    state = new Map();
+    for (const n of [1, 2]) rec(n, { tool_calls: [call(`l${n}`, 'add', { a: n })] });
+    rec(3, 'That is all I could do.');
+    r = await run({ maxSteps: 3 });
+    assert.deepEqual([r.stopped, r.steps, r.text], ['done', 3, 'That is all I could do.']);
+    rec(3, { tool_calls: [call('l3', 'add', { a: 3 })] }); // a model that still calls a tool on the last step
+    state = new Map();
+    r = await run({ maxSteps: 3 });
+    assert.deepEqual([r.stopped, r.steps], ['limit', 3]);
+    assert.ok(r.added.every((m) => m.role !== 'assistant' || !m.tool_calls || r.added.some((t) => t.role === 'tool' && t.tool_call_id === m.tool_calls[0].id)));
+    // The model cannot be reached: what was done so far is returned with the error; an abort is its own ending.
+    state = new Map();
+    rmSync(join(dir, 'agent-2.txt'));
+    r = await run();
+    assert.deepEqual([r.stopped, r.added.length, /no recorded response/.test(r.error.message)], ['error', 2, true]);
+    const gone = new AbortController(); gone.abort();
+    state = new Map();
+    assert.equal((await run({ signal: gone.signal })).stopped, 'aborted');
+    rmSync(dir, { recursive: true, force: true });
+
+    // The agent's own tools, run for a student against their memory.
+    const mem = openMemory(new DatabaseSync(':memory:'));
+    const phys = mem.addCourse('a', { name: 'Physics I' }), otherCourse = mem.addCourse('b', { name: 'History' });
+    const made = [], jobsOf = { a: [{ id: 'aaaaaaaaaaaa', userId: 'a', created: 1, status: 'ready', courseId: phys.id, questions: [{ id: 'q01', text: 'A block slides' }],
+      lessons: { 'q01-teach': { qid: 'q01', explanation: 'teach', status: 'done', resume: { t: 30 } } } }], b: [{ id: 'bbbbbbbbbbbb', userId: 'b', created: 2, status: 'ready', questions: [], lessons: {} }] };
+    const all = [...jobsOf.a, ...jobsOf.b];
+    const ctxFor = (uid, uploads = true) => contextFor({ user: { id: uid }, tz: 0, settings: { explanation: 'quick' }, memory: mem, config: { UPLOADS_PER_HOUR: 5 },
+      ledger: { upload: () => uploads },
+      learning: { overview: () => ({ concepts: [], due: [], counts: {} }) },
+      jobs: { listForUser: (u) => jobsOf[u.id], get: (id) => all.find((j) => j.id === id), canAccess: (u, j) => !!j && j.userId === u.id,
+        createText: async (u, o) => { made.push([u.id, o]); return { id: 'cccccccccccc' }; } } });
+    const A = ctxFor('a'), tool = (name) => TOOLS.find((t) => t.name === name), today = A.today;
+    assert.deepEqual(TOOLS.map((t) => t.name), ['ask_student', 'show', 'list_lessons', 'study_status', 'list_exams', 'add_exam', 'update_exam', 'remove_exam', 'add_course', 'rename_course',
+      'set_teaching', 'save_preference', 'forget_preference', 'explain_question']); // the order is part of the cached prefix: new tools go at the end
+    for (const t of TOOLS) assert.ok(t.description && t.parameters.type === 'object' && typeof t.run === 'function', t.name);
+    const added = tool('add_exam').run({ course_id: phys.id, kind: 'midterm', date: '2099-03-01' }, A);
+    assert.match(added.content, /^Saved for Physics I: Midterm on 2099-03-01 \(in \d+ days\) \[[a-f0-9]+\]\.$/);
+    assert.deepEqual(added.ui, { cards: [{ type: 'course', id: phys.id }], refresh: 'memory' });
+    assert.match(tool('add_exam').run({ course_id: 'physics i', kind: 'final', date: '2099-06-01' }, A).content, /Final on 2099-06-01/); // a name where the id belongs still finds it
+    const examId = mem.exams('a')[0].id;
+    assert.throws(() => tool('add_exam').run({ course_id: otherCourse.id, kind: 'final', date: '2099-06-01' }, A), /no course .* the student's courses are: Physics I/);
+    assert.throws(() => tool('add_exam').run({ course_id: phys.id, kind: 'final', date: 'next week' }, A), (e) => e.status === 400);
+    assert.match(tool('update_exam').run({ exam_id: examId, date: '2099-03-08' }, A).content, /Physics I, Midterm on 2099-03-08/);
+    assert.throws(() => tool('update_exam').run({ exam_id: examId, date: '2099-03-09' }, ctxFor('b')), /no exam with that id/);
+    assert.throws(() => tool('update_exam').run({ exam_id: examId }, A), /say what changes/);
+    assert.throws(() => tool('remove_exam').run({ exam_id: examId }, ctxFor('b')), /no exam with that id/);
+    assert.equal(mem.exams('a')[0].date, '2099-03-08');
+    assert.match(tool('list_exams').run({}, A), /Physics I: Midterm on 2099-03-08.*\n- Physics I: Final on 2099-06-01/);
+    assert.equal(tool('list_exams').run({}, ctxFor('b')), 'No exams saved.');
+    assert.match(tool('remove_exam').run({ exam_id: mem.exams('a')[1].id }, A).content, /^Removed: Final on 2099-06-01/);
+    assert.match(tool('set_teaching').run({ pace: 'slower' }, A).content, /pace slower/);
+    assert.throws(() => tool('set_teaching').run({ pace: 'warp' }, A), (e) => e.status === 400);
+    assert.match(tool('save_preference').run({ text: 'Use SI units' }, A).content, /^Remembered: "Use SI units"/);
+    const prefId = mem.get('a').preferences[0].id;
+    assert.throws(() => tool('forget_preference').run({ preference_id: prefId }, ctxFor('b')), /no preference/);
+    assert.equal(tool('forget_preference').run({ preference_id: prefId }, A).content, 'Forgotten.');
+    assert.match(tool('add_course').run({ name: 'Calculus II' }, A).content, /^Added the course Calculus II \[[a-f0-9]{12}\]\.$/);
+    assert.throws(() => tool('add_course').run({ name: 'calculus ii' }, A), (e) => e.status === 409 || e.status === 400);
+    assert.match(tool('rename_course').run({ course_id: 'Calculus II', name: 'Calc 2' }, A).content, /now called Calc 2/);
+    // Lessons: only the student's own, and a card is made only for what is theirs.
+    const listed = tool('list_lessons').run({}, A);
+    assert.match(listed, /lesson \[aaaaaaaaaaaa\/q01-teach\] "A block slides", Physics I, Teach from zero: started, not finished/);
+    assert.ok(!listed.includes('bbbbbbbbbbbb'));
+    assert.match(tool('list_lessons').run({ state: 'watched' }, A), /^None match/);
+    const shown = tool('show').run({ items: [{ type: 'lesson', id: 'aaaaaaaaaaaa/q01-teach' }, { type: 'upload', id: 'bbbbbbbbbbbb' }, { type: 'course', id: otherCourse.id }, { type: 'review' }] }, A);
+    assert.deepEqual(shown.ui.cards, [{ type: 'lesson', job: 'aaaaaaaaaaaa', part: 'q01-teach' }, { type: 'review' }]);
+    assert.match(shown.content, /Not found, not shown: bbbbbbbbbbbb, /);
+    assert.equal(tool('study_status').run({}, A), 'Nothing learned yet: no lesson has been finished, so there is nothing to review.');
+    // A question becomes an upload of the student's, in their usual style unless one is named, and counts against the hourly limit.
+    const started = await tool('explain_question').run({ question: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', style: 'explain', course_id: phys.id }, A);
+    assert.deepEqual(started.ui, { cards: [{ type: 'upload', job: 'cccccccccccc', fresh: true }], refresh: 'jobs' });
+    assert.deepEqual(made[0], ['a', { text: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', settings: { explanation: 'explain' }, courseId: phys.id }]);
+    await tool('explain_question').run({ question: 'Find the derivative of x^2 sin x', style: 'made-up' }, A);
+    assert.deepEqual(made[1][1], { text: 'Find the derivative of x^2 sin x', settings: { explanation: 'quick' }, courseId: null });
+    await assert.rejects(tool('explain_question').run({ question: 'Find the derivative of x^2 sin x' }, ctxFor('a', false)), /5 new questions an hour/);
+    await assert.rejects(tool('explain_question').run({ question: 'hi' }, A), /whole problem/);
+    assert.equal(made.length, 2);
+    const asked = tool('ask_student').run({ question: 'Which?', options: ['One', 'One', 'Two', 'Three', 'Four', 'Five'] }, A);
+    assert.deepEqual([asked.wait, asked.ui.ask.options], [true, ['One', 'Two', 'Three', 'Four']]);
+    // What the agent is told about the student: today, the courses with ids and upcoming exams, never another student's.
+    const block = studentBlock(mem.get('a'), today, 'They asked about exams.');
+    assert.match(block, new RegExp(`^<student>\\nToday: \\w+ ${today}\\.\\nProfile: not given\\. Pace: slower\\.`));
+    assert.match(block, new RegExp(`- Physics I \\[${phys.id}\\]: Midterm on 2099-03-08 \\(in \\d+ days\\) \\[${examId}\\]`));
+    assert.match(block, /- Calc 2 \[[a-f0-9]+\]: no upcoming exam\nEarlier in this conversation: They asked about exams\.\n<\/student>$/);
+    assert.ok(!block.includes('History'));
+    assert.ok(SYSTEM.length < 8000 && !/\d{4}-\d{2}-\d{2}/.test(SYSTEM)); // nothing in the shared prefix changes from day to day
+
+    // Threads: per student, in order, with a question answered in place; the oldest go past the limit.
+    const th = openThreads(new DatabaseSync(':memory:'));
+    const t1 = th.create('a', '  When is\nmy   exam? ');
+    assert.equal(t1.title, 'When is my exam?');
+    th.save(t1.id, [{ role: 'user', content: 'hi' }, { role: 'assistant', content: '', tool_calls: [call('q', 'ask_student', {})] }, { role: 'tool', tool_call_id: 'q', name: 'ask_student', content: '', pending: true, ui: { ask: { question: 'Which?', options: ['A'] } } }]);
+    const open = th.get('a', t1.id).messages.at(-1);
+    assert.deepEqual([open.seq, open.pending], [2, true]);
+    th.save(t1.id, [{ ...open, pending: undefined, said: 'A', content: 'The student chose: A' }, { role: 'assistant', content: 'Fine.' }]);
+    assert.deepEqual(th.get('a', t1.id).messages.map((m) => [m.seq, m.role, m.pending]), [[0, 'user', undefined], [1, 'assistant', undefined], [2, 'tool', undefined], [3, 'assistant', undefined]]);
+    assert.deepEqual(shownItems(th.get('a', t1.id).messages), [{ role: 'user', text: 'hi' }, { role: 'agent', ask: { question: 'Which?', options: ['A'], open: false } }, { role: 'user', text: 'A' }, { role: 'agent', text: 'Fine.' }]);
+    assert.equal(th.get('b', t1.id), null);
+    assert.equal(th.remove('b', t1.id), false);
+    assert.deepEqual(th.list('b'), []);
+    for (let i = 0; i < MAX_THREADS; i++) th.create('a', `t${i}`);
+    assert.equal(th.list('a', 100).length, MAX_THREADS);
+    assert.equal(th.get('a', t1.id), null); // the oldest one went, with its messages
+    assert.equal(th.remove('a', th.list('a')[0].id), true);
+    console.log('ok app: the study agent loops over tools within its limits, acts only for its student, and keeps its threads');
+  }
 }
 
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
@@ -791,7 +973,7 @@ try {
   const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
   const startV2 = async () => {
     v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_ALLOW_PLAN_SWITCH: '1', APP_TUTOR: `replay:${tplDir}`, PORT: '',
+      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_ALLOW_PLAN_SWITCH: '1', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
         ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -875,23 +1057,87 @@ try {
     const setP = await (await callAs(aliceCk, '/api/memory/profile', json('PATCH', { level: 'university', year: 2, major: 'Mechanical engineering', pace: 'slower', onboarded: true }))).json();
     assert.equal(setP.profile.onboarded, true);
     assert.equal((await callAs(aliceCk, '/api/memory/profile', json('PATCH', { pace: 'warp' }))).status, 400);
-    const made = await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'Thermodynamics', exam: '2026-12-21' }));
+    const made = await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'Thermodynamics', exam: '2099-12-21' }));
     assert.equal(made.status, 201);
     const thermo = (await made.json()).course;
     assert.equal((await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'thermodynamics' }))).status, 409);
     assert.equal((await callAs(bobCk, `/api/memory/courses/${thermo.id}`, json('PATCH', { exam: '' }))).status, 404);
     assert.equal((await callAs(bobCk, `/api/memory/courses/${thermo.id}`, { method: 'DELETE' })).status, 404);
-    assert.equal((await (await callAs(aliceCk, `/api/memory/courses/${thermo.id}`, json('PATCH', { exam: '2026-12-14' }))).json()).course.exam, '2026-12-14');
+    assert.equal((await (await callAs(aliceCk, `/api/memory/courses/${thermo.id}`, json('PATCH', { exam: '2099-12-14' }))).json()).course.exam, '2099-12-14');
+    const withFinal = await callAs(aliceCk, `/api/memory/courses/${thermo.id}/exams`, json('POST', { kind: 'final', date: '2100-01-10' }));
+    assert.equal(withFinal.status, 201);
+    const finalId = (await withFinal.json()).course.exams[1].id;
+    assert.equal((await callAs(bobCk, `/api/memory/courses/${thermo.id}/exams`, json('POST', { date: '2100-01-10' }))).status, 404);
+    assert.equal((await callAs(bobCk, `/api/memory/exams/${finalId}`, json('PATCH', { date: '2100-01-11' }))).status, 404);
+    assert.equal((await callAs(bobCk, `/api/memory/exams/${finalId}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await callAs(aliceCk, `/api/memory/exams/${finalId}`, json('PATCH', { date: 'soon' }))).status, 400);
+    assert.equal((await (await callAs(aliceCk, `/api/memory/exams/${finalId}`, json('PATCH', { date: '2100-01-20' }))).json()).course.exams[1].date, '2100-01-20');
     const prefMade = (await (await callAs(aliceCk, '/api/memory/preferences', json('POST', { text: 'More worked examples' }))).json()).preference;
     assert.equal((await callAs(aliceCk, '/api/memory/preferences', json('POST', { text: '  ' }))).status, 400);
     const aliceMem = await (await callAs(aliceCk, '/api/memory')).json();
-    assert.deepEqual(aliceMem.courses, [{ id: thermo.id, name: 'Thermodynamics', exam: '2026-12-14' }]);
+    assert.deepEqual(aliceMem.courses.map((c) => [c.id, c.name, c.exam, c.exams.map((e) => `${e.kind} ${e.date}`)]), [[thermo.id, 'Thermodynamics', '2099-12-14', ['exam 2099-12-14', 'final 2100-01-20']]]);
     assert.deepEqual(aliceMem.preferences, [prefMade]);
     assert.equal(aliceMem.profile.pace, 'slower');
     const bobMem = await (await callAs(bobCk, '/api/memory')).json();
     assert.deepEqual([bobMem.profile.level, bobMem.courses, bobMem.preferences], ['', [], []]);
     assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 200);
     assert.equal((await callAs(aliceCk, `/api/memory/preferences/${prefMade.id}`, { method: 'DELETE' })).status, 404);
+
+    // The study agent over HTTP: a message streams back what it did, the thread is kept, and it is the student's alone.
+    {
+      const dir = join(v2Data, 'agent');
+      mkdirSync(dir, { recursive: true });
+      const rec = (n, body) => writeFileSync(join(dir, `agent-${n}.txt`), typeof body === 'string' ? body : JSON.stringify(body));
+      const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      const say = async (ck, message, thread = '') => {
+        const r = await callAs(ck, `/api/agent/threads${thread && `/${thread}`}`, json('POST', { message, tz: 0 }));
+        return { status: r.status, events: r.headers.get('content-type')?.includes('ndjson') ? (await r.text()).trim().split('\n').map((l) => JSON.parse(l)) : [], body: r };
+      };
+      const types = (x) => x.events.map((e) => e.type), words = (x) => x.events.filter((e) => e.type === 'text').map((e) => e.delta).join('');
+      assert.equal((await say(aliceCk, '   ')).status, 400);
+      assert.equal((await fetch(`${v2Base}/api/agent/threads`, { redirect: 'manual' })).status, 401);
+      rec(1, { tool_calls: [call('a1', 'add_exam', { course_id: thermo.id, kind: 'quiz', date: '2100-02-02' })] });
+      rec(2, 'Saved: the quiz is on 2 Feb.');
+      const one = await say(aliceCk, 'Add a thermo quiz on 2 Feb 2100');
+      assert.deepEqual(types(one), ['thread', 'doing', 'cards', 'refresh', ...types(one).filter((t) => t === 'text'), 'done']);
+      assert.deepEqual([words(one), one.events[2].cards, one.events.at(-1).stopped], ['Saved: the quiz is on 2 Feb.', [{ type: 'course', id: thermo.id }], 'done']);
+      const tid = one.events[0].id;
+      assert.ok((await (await callAs(aliceCk, '/api/memory')).json()).courses[0].exams.some((e) => e.kind === 'quiz' && e.date === '2100-02-02'));
+      // The agent asks; the answer goes back as that call's result, and the question is closed.
+      rec(3, { tool_calls: [call('a2', 'ask_student', { question: 'Which style?', options: ['Video', 'Chat'] })] });
+      const two = await say(aliceCk, 'Explain entropy', tid);
+      assert.deepEqual([types(two), two.events[0].options, two.events.at(-1).stopped], [['ask', 'done'], ['Video', 'Chat'], 'wait']);
+      let seen = await (await callAs(aliceCk, `/api/agent/threads/${tid}`)).json();
+      assert.deepEqual(seen.items.at(-1), { role: 'agent', ask: { question: 'Which style?', options: ['Video', 'Chat'], open: true } });
+      rec(4, 'Entropy counts the ways energy can be spread.');
+      assert.equal(words(await say(aliceCk, 'Chat', tid)), 'Entropy counts the ways energy can be spread.');
+      seen = await (await callAs(aliceCk, `/api/agent/threads/${tid}`)).json();
+      assert.deepEqual(seen.items.map((i) => i.text || (i.cards ? 'cards' : `ask:${i.ask.open}`)),
+        ['Add a thermo quiz on 2 Feb 2100', 'cards', 'Saved: the quiz is on 2 Feb.', 'Explain entropy', 'ask:false', 'Chat', 'Entropy counts the ways energy can be spread.']);
+      assert.deepEqual((await (await callAs(aliceCk, '/api/agent/threads')).json()).threads.map((t) => [t.id, t.title]), [[tid, 'Add a thermo quiz on 2 Feb 2100']]);
+      // Another student: cannot read, continue or delete the thread, and a tool given this student's course id refuses.
+      assert.deepEqual((await (await callAs(bobCk, '/api/agent/threads')).json()).threads, []);
+      assert.equal((await callAs(bobCk, `/api/agent/threads/${tid}`)).status, 404);
+      assert.equal((await say(bobCk, 'hello', tid)).status, 404);
+      assert.equal((await callAs(bobCk, `/api/agent/threads/${tid}`, { method: 'DELETE' })).status, 404);
+      rec(5, { tool_calls: [call('b1', 'add_exam', { course_id: thermo.id, kind: 'final', date: '2100-03-03' }), call('b2', 'update_exam', { exam_id: finalId, date: '2100-03-03' })] });
+      rec(6, 'You have no such course.');
+      const bob = await say(bobCk, 'Add a final to Thermodynamics');
+      assert.deepEqual([types(bob).filter((t) => t !== 'text'), words(bob)], [['thread', 'doing', 'doing', 'done'], 'You have no such course.']);
+      const after = await (await callAs(aliceCk, '/api/memory')).json();
+      assert.ok(!after.courses[0].exams.some((e) => e.date === '2100-03-03'));
+      assert.deepEqual((await (await callAs(bobCk, '/api/memory')).json()).courses, []);
+      // The model cannot be reached on a first message: an error, and no thread is left behind.
+      const lost = await say(bobCk, 'Second thread');
+      assert.deepEqual([types(lost), lost.events.at(-1).unsent], [['thread', 'error'], true]);
+      assert.equal((await (await callAs(bobCk, '/api/agent/threads')).json()).threads.length, 1);
+      assert.equal((await callAs(aliceCk, `/api/agent/threads/${tid}`, { method: 'DELETE' })).status, 200);
+      assert.equal((await callAs(aliceCk, `/api/agent/threads/${tid}`)).status, 404);
+      // Each turn is recorded as usage of the student's own.
+      const usageDb = new DatabaseSync(join(v2Data, 'app.sqlite'), { readOnly: true });
+      assert.equal(usageDb.prepare("SELECT COUNT(*) AS n FROM usage_events WHERE kind = 'agent'").get().n, 4);
+      usageDb.close();
+    }
     assert.equal((await callAs(bobCk, '/api/jobs')).json ? (await (await callAs(bobCk, '/api/jobs')).json()).jobs.length : -1, 0);
 
     // An upload is filed under one of its owner's courses, moved, and unfiled again when the course is removed.

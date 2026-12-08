@@ -1,11 +1,12 @@
 // Home (the library: continue where you left off, your uploads) and an upload's questions.
 import { ago, cleanOptText, cleanQText, edgeFade, fill, fmt, h, icon, menu, rich, toast } from './dom.js';
+import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
 import { courseGrid, editCourses, nextExam, plural, shortDate } from './courses.js';
 import { go } from './main.js';
 import { reviewHome, when } from './review.js';
 import { openAccountSheet, openLibrary, openSettings, qLabel, sheet, typePicker } from './sheets.js';
-import { LABEL, courseOf, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
+import { LABEL, courseOf, currentSettings, friendly, getSetting, job as jobOf, moveJob, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf } from './store.js';
 
 const TRIES = ['Find the derivative of x² sin x', 'Why does a buffer resist a change in pH?', 'A 2 kg block slides down a 30° incline. Find its acceleration.'];
 
@@ -93,7 +94,7 @@ export function homeView(root) {
   const uploadsHead = h('span', { class: 'muted small tabular' });
   const today = h('section', { class: 'section', 'aria-label': 'Today' }), courses = h('section', { class: 'section' });
   const review = reviewHome({ card: false, onData: (d) => { overview = d; drawTop(); } }); // strengths, mistakes and what to do next (review.js)
-  const ask = askBox(), askText = ask.querySelector('textarea');
+  const ask = askBox({ placeholder: 'Ask anything, or paste a question', onAsk: (t, { explanation }) => askAgent(t, { ...currentSettings(), explanation }) }), askText = ask.querySelector('textarea');
   // A new student has nothing to open yet: three questions to try, one tap each.
   const tries = h('div', { class: 'tries ask-tries', hidden: true }, TRIES.map((t) => h('button', { class: 'chip try', type: 'button',
     onclick: () => { ask.querySelector('.ask-file:not([hidden]) button')?.click(); askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));

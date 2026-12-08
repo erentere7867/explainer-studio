@@ -1,5 +1,5 @@
-// The student's memory: what they told the app about themselves (level, year, field), their courses with exam dates,
-// how they like to be taught, and the preferences they stated. What the app learns from their work is the learner
+// The student's memory: what they told the app about themselves (level, year, field), their courses with their exams
+// (any number of midterms, finals and quizzes each), how they like to be taught, and the preferences they stated. What the app learns from their work is the learner
 // model (app/learner.mjs). The tutor gets all of it; the lesson writer gets only the part that is in the lesson's
 // cache key (`variant`), since written lessons are shared between students.
 import { randomBytes } from 'node:crypto';
@@ -8,7 +8,8 @@ export const LEVELS = { 'high-school': 'High school', university: 'University', 
 export const PACES = { slower: 'Slower', normal: 'Normal pace', faster: 'Faster' };
 export const ORDERS = { examples: 'Examples first', theory: 'Theory first' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
-export const MAX_COURSES = 30, MAX_PREFERENCES = 20;
+export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
+export const MAX_COURSES = 30, MAX_PREFERENCES = 20, MAX_EXAMS = 12;
 
 const fail = (message) => Object.assign(new Error(message), { status: 400 });
 const line = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -22,6 +23,13 @@ export function examDate(v) {
   if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw fail('the exam date must be a real date, as YYYY-MM-DD');
   return m[0];
 }
+
+/** "YYYY-MM-DD" on the student's clock (`tz`: minutes behind UTC, as Date#getTimezoneOffset gives). */
+export const dayOf = (tz = 0, at = Date.now()) => new Date(at - (Number(tz) || 0) * 60e3).toISOString().slice(0, 10);
+/** The exams still ahead on `today`, soonest first. */
+export const upcoming = (exams, today) => exams.filter((e) => e.date >= today);
+/** How an exam is named: its own title, or its kind. */
+export const examName = (e) => e.title || KINDS[e.kind] || 'Exam';
 
 const who = (p) => {
   const year = p.year ? (p.level === 'high-school' ? `grade ${p.year}` : `year ${p.year}`) : '';
@@ -42,10 +50,11 @@ export const lessonText = (variant) => String(variant || '').split('|').map((k) 
 
 /** What the tutor is told about the student (`today` "YYYY-MM-DD" gives the exam dates their meaning). */
 export function tutorText({ profile: p, courses, preferences }, today = '') {
-  const list = courses.map((c) => (c.exam ? `${c.name} (exam ${c.exam})` : c.name)).join(', ');
+  const ahead = (c) => upcoming(c.exams || [], today || '').map((e) => `${examName(e).toLowerCase()} ${e.date}`).join(', ');
+  const list = courses.map((c) => (ahead(c) ? `${c.name} (${ahead(c)})` : c.name)).join(', ');
   return [
     who(p) && `${who(p)}.`,
-    list && `Courses: ${list}.${today && courses.some((c) => c.exam) ? ` Today is ${today}.` : ''}`,
+    list && `Courses: ${list}.${today && courses.some(ahead) ? ` Today is ${today}.` : ''}`,
     teaching(p),
     p.language && p.language !== 'en' && `Answer in ${LANGUAGES[p.language]}, keeping technical terms in English as well.`,
     preferences.length && `They asked: ${preferences.map((x) => x.text).join('; ')}.`,
@@ -63,33 +72,71 @@ export function openMemory(db) {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, exam TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL, UNIQUE (user_id, name)
     );
+    CREATE TABLE IF NOT EXISTS exams (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, course_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'exam',
+      title TEXT NOT NULL DEFAULT '', date TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_exams_user ON exams(user_id, date);
     CREATE TABLE IF NOT EXISTS preferences (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_id, created_at);`);
+  const id = () => randomBytes(6).toString('hex');
+  // A course used to hold one exam date of its own: each becomes an exam of that course.
+  db.exec(`INSERT INTO exams (id, user_id, course_id, kind, title, date, created_at)
+      SELECT lower(hex(randomblob(6))), user_id, id, 'exam', '', exam, created_at FROM courses WHERE exam != '';
+    UPDATE courses SET exam = '' WHERE exam != '';`);
   const q = (sql) => db.prepare(sql);
   const st = {
     profile: q('SELECT * FROM student_profile WHERE user_id = ?'),
     putProfile: q(`INSERT INTO student_profile (user_id, level, year, major, pace, teach_order, language, onboarded_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET level = excluded.level, year = excluded.year, major = excluded.major, pace = excluded.pace,
         teach_order = excluded.teach_order, language = excluded.language, onboarded_at = excluded.onboarded_at, updated_at = excluded.updated_at`),
-    courses: q('SELECT id, name, exam FROM courses WHERE user_id = ? ORDER BY created_at, rowid'),
-    course: q('SELECT id, name, exam FROM courses WHERE user_id = ? AND id = ?'),
+    courses: q('SELECT id, name FROM courses WHERE user_id = ? ORDER BY created_at, rowid'),
+    course: q('SELECT id, name FROM courses WHERE user_id = ? AND id = ?'),
     courseNamed: q('SELECT id FROM courses WHERE user_id = ? AND name = ?'),
-    addCourse: q('INSERT INTO courses (id, user_id, name, exam, created_at) VALUES (?, ?, ?, ?, ?)'),
-    setCourse: q('UPDATE courses SET name = ?, exam = ? WHERE user_id = ? AND id = ?'),
+    addCourse: q("INSERT INTO courses (id, user_id, name, exam, created_at) VALUES (?, ?, ?, '', ?)"),
+    setCourse: q('UPDATE courses SET name = ? WHERE user_id = ? AND id = ?'),
     dropCourse: q('DELETE FROM courses WHERE user_id = ? AND id = ?'),
+    exams: q('SELECT id, course_id, kind, title, date FROM exams WHERE user_id = ? ORDER BY date, created_at, rowid'),
+    exam: q('SELECT id, course_id, kind, title, date FROM exams WHERE user_id = ? AND id = ?'),
+    addExam: q('INSERT INTO exams (id, user_id, course_id, kind, title, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    setExam: q('UPDATE exams SET kind = ?, title = ?, date = ? WHERE user_id = ? AND id = ?'),
+    dropExam: q('DELETE FROM exams WHERE user_id = ? AND id = ?'),
+    dropExamsOf: q('DELETE FROM exams WHERE user_id = ? AND course_id = ?'),
     preferences: q('SELECT id, text FROM preferences WHERE user_id = ? ORDER BY created_at, rowid'),
     addPreference: q('INSERT INTO preferences (id, user_id, text, created_at) VALUES (?, ?, ?, ?)'),
     dropPreference: q('DELETE FROM preferences WHERE user_id = ? AND id = ?'),
   };
-  const id = () => randomBytes(6).toString('hex');
   const profile = (uid) => {
     const r = st.profile.get(uid);
     return { level: r?.level || '', year: r?.year || null, major: r?.major || '', pace: r?.pace || 'normal', order: r?.teach_order || '',
       language: r?.language || 'en', onboarded: Boolean(r?.onboarded_at) };
   };
-  const get = (uid) => ({ profile: profile(uid), courses: st.courses.all(uid), preferences: st.preferences.all(uid) });
+  const pub = ({ course_id, ...e }) => ({ ...e, courseId: course_id });
+  /** A course with its exams, soonest first; `exam` is the date of the next one still ahead ('' for none). */
+  const withExams = (c, all, today) => {
+    const exams = all.filter((e) => e.course_id === c.id).map(({ course_id, ...e }) => e);
+    return { ...c, exam: upcoming(exams, today)[0]?.date || '', exams };
+  };
+  const courses = (uid, today = dayOf()) => { const all = st.exams.all(uid); return st.courses.all(uid).map((c) => withExams(c, all, today)); };
+  const course = (uid, id, today = dayOf()) => { const c = st.course.get(uid, id); return c ? withExams(c, st.exams.all(uid), today) : null; };
+  const get = (uid, tz = 0) => ({ profile: profile(uid), courses: courses(uid, dayOf(tz)), preferences: st.preferences.all(uid) });
+  const examFields = (patch, was = { kind: 'exam', title: '', date: '' }) => {
+    const has = (k) => Object.hasOwn(patch, k);
+    const kind = has('kind') ? oneOf(patch.kind, KINDS, 'kind') || 'exam' : was.kind;
+    const date = has('date') ? examDate(patch.date) : was.date;
+    if (!date) throw fail('give the exam a date, as YYYY-MM-DD');
+    return [kind, has('title') ? line(patch.title, 60) : was.title, date];
+  };
+  const addExam = (uid, courseId, fields) => {
+    const c = st.course.get(uid, courseId);
+    if (!c) return null;
+    if (st.exams.all(uid).filter((e) => e.course_id === c.id).length >= MAX_EXAMS) throw fail(`${MAX_EXAMS} exams a course at most; remove one first`);
+    const row = [id(), uid, c.id, ...examFields(fields), Date.now()];
+    st.addExam.run(...row);
+    return pub(st.exam.get(uid, row[0]));
+  };
   const courseName = (uid, raw, except = null) => {
     const name = line(raw, 80);
     if (!name) throw fail('name the course');
@@ -120,20 +167,45 @@ export function openMemory(db) {
       st.putProfile.run(uid, p.level, p.year, p.major, p.pace, p.order, p.language, r?.onboarded_at || (patch.onboarded === true ? now : null), now);
       return get(uid);
     },
-    addCourse(uid, { name, exam } = {}) {
+    courses, course,
+    addCourse(uid, { name, exam } = {}, tz = 0) {
       if (st.courses.all(uid).length >= MAX_COURSES) throw fail(`${MAX_COURSES} courses at most`);
-      const row = [id(), uid, courseName(uid, name), examDate(exam), Date.now()];
+      const row = [id(), uid, courseName(uid, name), Date.now()], date = examDate(exam);
       st.addCourse.run(...row);
-      return st.course.get(uid, row[0]);
+      if (date) addExam(uid, row[0], { date });
+      return course(uid, row[0], dayOf(tz));
     },
-    /** Renames a course or moves its exam (`exam: ''` clears it); null when the course is not this student's. */
-    updateCourse(uid, courseId, patch = {}) {
-      const c = st.course.get(uid, courseId);
+    /** Renames a course, or sets the date of its next exam (`exam`: a date moves the next one still ahead or adds one,
+     * '' removes it); null when the course is not this student's. Its other exams are changed one by one (setExam). */
+    updateCourse(uid, courseId, patch = {}, tz = 0) {
+      const today = dayOf(tz), c = course(uid, courseId, today);
       if (!c) return null;
-      st.setCourse.run(Object.hasOwn(patch, 'name') ? courseName(uid, patch.name, c.id) : c.name, Object.hasOwn(patch, 'exam') ? examDate(patch.exam) : c.exam, uid, c.id);
-      return st.course.get(uid, c.id);
+      if (Object.hasOwn(patch, 'name')) st.setCourse.run(courseName(uid, patch.name, c.id), uid, c.id);
+      if (Object.hasOwn(patch, 'exam')) {
+        const date = examDate(patch.exam), next = upcoming(c.exams, today)[0];
+        if (next && date) st.setExam.run(next.kind, next.title, date, uid, next.id);
+        else if (next) st.dropExam.run(uid, next.id);
+        else if (date) addExam(uid, c.id, { date });
+      }
+      return course(uid, c.id, today);
     },
-    removeCourse: (uid, courseId) => st.dropCourse.run(uid, courseId).changes > 0,
+    removeCourse(uid, courseId) {
+      if (!st.dropCourse.run(uid, courseId).changes) return false;
+      st.dropExamsOf.run(uid, courseId);
+      return true;
+    },
+    /** Every exam of the student, soonest first, each { id, courseId, kind, title, date }. */
+    exams: (uid) => st.exams.all(uid).map(pub),
+    /** Adds an exam { kind, title, date } to a course; null when the course is not this student's. */
+    addExam,
+    /** Changes the given fields of an exam; null when it is not this student's. */
+    setExam(uid, examId, patch = {}) {
+      const e = st.exam.get(uid, examId);
+      if (!e) return null;
+      st.setExam.run(...examFields(patch, e), uid, e.id);
+      return pub(st.exam.get(uid, e.id));
+    },
+    removeExam: (uid, examId) => st.dropExam.run(uid, examId).changes > 0,
     addPreference(uid, raw) {
       const text = line(raw, 200);
       if (!text) throw fail('say what you prefer');
@@ -145,6 +217,6 @@ export function openMemory(db) {
     removePreference: (uid, prefId) => st.dropPreference.run(uid, prefId).changes > 0,
     lessonVariant: (uid) => lessonVariant(profile(uid)),
     /** `tz`: the student's clock, in minutes behind UTC (Date#getTimezoneOffset), so "today" is their day. */
-    tutorText: (uid, tz = 0) => tutorText(get(uid), new Date(Date.now() - tz * 60e3).toISOString().slice(0, 10)),
+    tutorText: (uid, tz = 0) => tutorText(get(uid, tz), dayOf(tz)),
   };
 }

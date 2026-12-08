@@ -33,6 +33,9 @@ export function loadConfig(env = process.env) {
     SOLVER_MODEL: env.APP_SOLVER || env.APP_LLM || env.APP_MODEL || DEFAULT_LLM,
     PLANNER_MODEL: env.APP_PLANNER || env.APP_LLM || env.APP_MODEL || DEFAULT_LLM,
     TUTOR_MODEL: env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#low`,
+    // The study agent behind the ask box: a cheap, fast model (what it starts, a lesson for one, uses its own).
+    AGENT_MODEL: env.APP_AGENT || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#low`,
+    AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 6),
     QUIZ_MODEL: env.APP_QUIZ || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#low`,
     EXTRACT_MODEL: env.APP_EXTRACT || env.APP_READ_LLM || env.APP_EXTRACT_LLM || env.APP_MODEL || env.APP_LLM || DEFAULT_LLM,
     TTS_MODEL: env.APP_TTS_MODEL || '',

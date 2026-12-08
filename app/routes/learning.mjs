@@ -347,6 +347,6 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     }),
     checkpoint: () => learner.checkpoint(),
     close: () => learner.close(),
-    route,
+    overview, route,
   };
 }

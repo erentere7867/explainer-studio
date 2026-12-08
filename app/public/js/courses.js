@@ -9,6 +9,7 @@ import { conceptChip } from './review.js';
 import { sheet } from './sheets.js';
 import { courseOf, dropCourse, friendly, loadReviewOverview, recentLessons, setCourse, store, subscribe } from './store.js';
 
+const examLabel = (e) => e?.title || { midterm: 'Midterm', final: 'Final', quiz: 'Quiz' }[e?.kind] || 'Exam';
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Whole days from today to a 'YYYY-MM-DD' date (negative once it has passed), or null. */
 export function daysTo(date) {
@@ -112,8 +113,11 @@ export function courseView(root, id) {
       h('p', { class: 'muted' }, id === 'none' ? 'Uploads that fit none of your courses. Open one to move it.'
         : [s.jobs.length && plural(s.jobs.length, 'upload'), s.lessons && plural(s.lessons, 'lesson'), s.ideas.length ? `${s.secure} of ${plural(s.ideas.length, 'idea')} secure` : null].filter(Boolean).join(' · ')),
       id === 'none' ? null : h('div', { class: 'exam-row' },
-        c.exam ? h('span', {}, 'Exam ', h('b', {}, longDate(c.exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
+        c.exam ? h('span', {}, `${examLabel((c.exams || []).find((e) => e.date === c.exam))} `, h('b', {}, longDate(c.exam)), d < 0 ? ' · passed' : ` · ${countdown(d)}`) : null,
         h('span', { class: 'exam-change' }, h('button', { class: 'link', type: 'button', onclick: pick }, c.exam ? 'Change' : 'Add exam date'), date)));
+    // The exams after the next one (the study assistant adds and moves them).
+    const later = (c.exams || []).filter((e) => daysTo(e.date) >= 0).slice(1);
+    if (later.length) head.append(h('ul', { class: 'exam-later' }, later.map((e) => h('li', {}, `${examLabel(e)} `, h('b', {}, longDate(e.date)), ` · ${countdown(daysTo(e.date))}`))));
     if (editing) date.focus(); // redrawing the header takes the date field out and puts it back
     if (!body.firstChild) fill(body, head, id === 'none' ? null : ask, lessons, ideas, uploads);
     const recent = recentLessons().filter((r) => inCourse(id)(r.job) && r.lesson.status !== 'failed');

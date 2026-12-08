@@ -262,9 +262,10 @@ export async function complete(spec, req) {
     let finish;
     const cut = /^%finish (\S+)\n/.exec(text);
     if (cut) { finish = cut[1]; text = text.slice(cut[0].length); }
-    // A recorded tool call: {"tool_calls": [{ "id", "type": "function", "function": { "name", "arguments" } }]}.
+    // A recorded tool call: {"tool_calls": [{ "id", "type": "function", "function": { "name", "arguments" } }], "content"?: words said with it}.
     if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
-      return { text: '', toolCalls: JSON.parse(text).tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
+      const rec = JSON.parse(text);
+      return { text: String(rec.content || ''), toolCalls: rec.tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
     }
     return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
   }
@@ -314,6 +315,7 @@ export async function complete(spec, req) {
 
 /**
  * Like complete(), but the answer arrives in pieces: onText(delta) is called as text comes in (Gemini and
+ * With `tools` the answer may be calls instead of (or after) text: { toolCalls, reasoning }, as complete() gives them.
  * OpenAI-compatible APIs stream server-sent events; replay and agent answers are replayed in small pieces, with
  * REPLAY_DELAY ms between them). Returns what complete() returns, plus firstMs (time to the first text).
  */
@@ -325,6 +327,7 @@ export async function stream(spec, req, onText) {
   const emit = (d) => { if (!d) return; if (firstMs === null) firstMs = Date.now() - t0; onText(d); };
   if (m.provider === 'replay' || m.provider === 'agent') {
     const r = await complete(spec, req);
+    if (req.signal?.aborted) throw req.signal.reason;
     const delay = Number(process.env.REPLAY_DELAY || 0);
     for (let i = 0; i < r.text.length; i += 24) {
       emit(r.text.slice(i, i + 24));
@@ -332,14 +335,14 @@ export async function stream(spec, req, onText) {
     }
     return { ...r, firstMs: firstMs ?? 0, ms: Date.now() - t0 };
   }
-  const { system, messages, json, maxTokens = 32768, log, signal } = req;
+  const { system, messages, json, maxTokens = 32768, log, signal, tools, toolChoice } = req;
   let url, headers, body, parsed = { charged: false, pages: 0, cost: 0, unknown: false };
   if (m.provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;
     if (!key) throw new Error('Set GEMINI_API_KEY.');
     url = `https://generativelanguage.googleapis.com/v1beta/models/${m.model}:streamGenerateContent?alt=sse`;
     headers = { 'x-goog-api-key': key };
-    body = geminiBody({ system, messages, json, maxTokens, effort: m.effort });
+    body = geminiBody({ system, messages, json, maxTokens, effort: m.effort, tools });
   } else {
     const t = openaiTarget(m), effort = t.extra;
     url = t.url;
@@ -347,14 +350,16 @@ export async function stream(spec, req, onText) {
     const built = await buildOpenaiMessages(m, system, messages, t.key, log);
     parsed = built.parsed;
     body = { model: m.model, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true }, ...effort,
-      ...(json && { response_format: { type: 'json_object' } }),
+      ...(json && !tools && { response_format: { type: 'json_object' } }),
+      ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }),
       messages: built.messages };
   }
   const { res } = await withHeartbeat(
     () => fetchWithRetry(url, headers, body, { retries: 2, delayMs: 5e3, signal, log }),
     { stage: req.stage || 'llm' },
   );
-  let text = '', usage = {}, finish = null;
+  let text = '', usage = {}, finish = null, reasoning = '';
+  const toolCalls = []; // with `tools`: the calls the model asked for, put together from the pieces as they arrive
   const onEvent = (data) => {
     if (!data || data === '[DONE]') return;
     const j = JSON.parse(data);
@@ -362,17 +367,31 @@ export async function stream(spec, req, onText) {
       const cand = j.candidates?.[0];
       const d = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
       text += d; emit(d);
+      for (const part of cand?.content?.parts || []) {
+        if (part.functionCall) toolCalls.push({ id: `call_${t0}_${toolCalls.length}`, type: 'function',
+          function: { name: part.functionCall.name, arguments: JSON.stringify(part.functionCall.args ?? {}) },
+          ...(part.thoughtSignature && { thoughtSignature: part.thoughtSignature }) });
+      }
       if (cand?.finishReason) finish = cand.finishReason;
       if (j.usageMetadata) usage = geminiUsage(spec, j.usageMetadata);
     } else {
       const c = j.choices?.[0];
       const d = c?.delta?.content || '';
       text += d; emit(d);
+      reasoning += c?.delta?.reasoning_content || '';
+      for (const tc of c?.delta?.tool_calls || []) {
+        const call = toolCalls[tc.index ?? 0] ||= { id: '', type: 'function', function: { name: '', arguments: '' } };
+        if (tc.id) call.id = tc.id;
+        call.function.name += tc.function?.name || '';
+        call.function.arguments += tc.function?.arguments || '';
+      }
       if (c?.finish_reason) finish = c.finish_reason;
       if (j.usage) usage = openaiUsage(spec, j.usage);
     }
   };
   await withHeartbeat(() => consumeSse(res.body, onEvent), { stage: req.stage || 'llm' });
+  const calls = toolCalls.filter(Boolean);
+  if (calls.length) return { text, toolCalls: calls, reasoning: reasoning || null, finish, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0 };
   if (!text) throw noText(m, finish);
   return { text, finish, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs };
 }
