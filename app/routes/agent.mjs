@@ -114,7 +114,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
       // A card is shown once a turn, however many tools point at the same thing.
       const seen = new Set(), fresh = (cards = []) => cards.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
       let said = false;
-      const c = contextFor({ user, tz, settings, memory, jobs, learning, ledger, config });
+      const c = contextFor({ user, tz, settings, memory, jobs, learning, ledger, config, threads });
       const r = await runTurn({
         model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS,
         messages: [{ role: 'user', content: studentBlock(memory.get(user.id, tz), c.today, summary) }, ...forModel(history)],

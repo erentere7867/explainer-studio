@@ -28,7 +28,12 @@ function cardFor(c) {
       : 'No upcoming exam');
   }
   if (c.type === 'review') return row(c.concept ? `/review?concept=${encodeURIComponent(c.concept)}` : '/review', 'replay', c.concept ? `Practise ${c.concept}` : 'Your review', 'A short round of questions');
-  if (c.type === 'memory') return row('/memory', 'user', 'What your tutor knows', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'preference')].filter(Boolean).join(' · '));
+  if (c.type === 'memory' && c.changes?.length) {
+    // What was remembered is said on the card itself, so the student sees it without opening the page.
+    const d = c.changes[0], more = c.changes.length - 1;
+    return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated what I remember', remove: 'Forgot' }[d.action] || 'What your tutor knows', `${d.text}${more ? ` · and ${more} more` : ''}`, 'wraps');
+  }
+  if (c.type === 'memory') return row('/memory', 'user', 'What your tutor knows', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'note')].filter(Boolean).join(' · '));
   const j = jobOf(c.job);
   if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
   if (c.type === 'lesson') {

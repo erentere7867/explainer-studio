@@ -9,10 +9,19 @@ export const PACES = { slower: 'Slower', normal: 'Normal pace', faster: 'Faster'
 export const ORDERS = { examples: 'Examples first', theory: 'Theory first' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
 export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
-export const MAX_COURSES = 30, MAX_PREFERENCES = 20, MAX_EXAMS = 12;
+export const MAX_COURSES = 30, MAX_EXAMS = 12;
+/** What is remembered about a student is read with every answer, so it is kept small: all notes together fit in NOTES_CHARS. */
+export const NOTE_CHARS = 200, NOTES_CHARS = 1200;
 
 const fail = (message) => Object.assign(new Error(message), { status: 400 });
 const line = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const WORDS = new Set('the and for with that this they them their from are was has have not but its into when than then all any can will also only about student wants want prefers prefer likes like in on of to is it be as at by or an so do no'.split(' '));
+const words = (t) => new Set((String(t).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []).filter((w) => !WORDS.has(w)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)));
+/** Whether two notes say much the same thing: most of the shorter one's words are in the other. */
+export function alike(a, b) {
+  const x = words(a), y = words(b), shared = [...x].filter((w) => y.has(w)).length;
+  return shared >= 2 && shared / Math.min(x.size, y.size) >= 0.6;
+}
 const oneOf = (v, set, what) => { if (v === '' || v == null) return ''; if (!Object.hasOwn(set, v)) throw fail(`${what}: choose one of ${Object.keys(set).join(', ')}`); return v; };
 
 /** A calendar date "YYYY-MM-DD" that exists, or '' for none. */
@@ -49,7 +58,10 @@ export const lessonVariant = (p) => [p?.level, p?.pace !== 'normal' && p?.pace, 
 export const lessonText = (variant) => String(variant || '').split('|').map((k) => SAYS[k]).filter(Boolean).join(' ');
 
 /** What the tutor is told about the student (`today` "YYYY-MM-DD" gives the exam dates their meaning). */
-export function tutorText({ profile: p, courses, preferences }, today = '') {
+export function tutorText({ profile: p, courses, preferences }, today = '', courseId = '') {
+  // A note kept for one course is left out of a lesson filed under another.
+  const asked = preferences.filter((x) => !x.course || !courseId || x.course === courseId)
+    .map((x) => { const of = x.course && x.course !== courseId && courses.find((c) => c.id === x.course)?.name; return of ? `${x.text} (for ${of})` : x.text; });
   const ahead = (c) => upcoming(c.exams || [], today || '').map((e) => `${examName(e).toLowerCase()} ${e.date}`).join(', ');
   const list = courses.map((c) => (ahead(c) ? `${c.name} (${ahead(c)})` : c.name)).join(', ');
   return [
@@ -57,7 +69,7 @@ export function tutorText({ profile: p, courses, preferences }, today = '') {
     list && `Courses: ${list}.${today && courses.some(ahead) ? ` Today is ${today}.` : ''}`,
     teaching(p),
     p.language && p.language !== 'en' && `Answer in ${LANGUAGES[p.language]}, keeping technical terms in English as well.`,
-    preferences.length && `They asked: ${preferences.map((x) => x.text).join('; ')}.`,
+    asked.length && `Remembered about them: ${asked.join('; ')}.`,
   ].filter(Boolean).join(' ');
 }
 
@@ -78,9 +90,10 @@ export function openMemory(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_exams_user ON exams(user_id, date);
     CREATE TABLE IF NOT EXISTS preferences (
-      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL, course_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_id, created_at);`);
+  if (!db.prepare('PRAGMA table_info(preferences)').all().some((c) => c.name === 'course_id')) db.exec("ALTER TABLE preferences ADD COLUMN course_id TEXT NOT NULL DEFAULT ''");
   const id = () => randomBytes(6).toString('hex');
   // A course used to hold one exam date of its own: each becomes an exam of that course.
   db.exec(`INSERT INTO exams (id, user_id, course_id, kind, title, date, created_at)
@@ -104,8 +117,10 @@ export function openMemory(db) {
     setExam: q('UPDATE exams SET kind = ?, title = ?, date = ? WHERE user_id = ? AND id = ?'),
     dropExam: q('DELETE FROM exams WHERE user_id = ? AND id = ?'),
     dropExamsOf: q('DELETE FROM exams WHERE user_id = ? AND course_id = ?'),
-    preferences: q('SELECT id, text FROM preferences WHERE user_id = ? ORDER BY created_at, rowid'),
-    addPreference: q('INSERT INTO preferences (id, user_id, text, created_at) VALUES (?, ?, ?, ?)'),
+    preferences: q('SELECT id, text, course_id AS course FROM preferences WHERE user_id = ? ORDER BY created_at, rowid'),
+    addPreference: q('INSERT INTO preferences (id, user_id, text, created_at, course_id) VALUES (?, ?, ?, ?, ?)'),
+    setPreference: q('UPDATE preferences SET text = ?, course_id = ? WHERE user_id = ? AND id = ?'),
+    unfilePreferences: q("UPDATE preferences SET course_id = '' WHERE user_id = ? AND course_id = ?"),
     dropPreference: q('DELETE FROM preferences WHERE user_id = ? AND id = ?'),
   };
   const profile = (uid) => {
@@ -121,6 +136,7 @@ export function openMemory(db) {
   };
   const courses = (uid, today = dayOf()) => { const all = st.exams.all(uid); return st.courses.all(uid).map((c) => withExams(c, all, today)); };
   const course = (uid, id, today = dayOf()) => { const c = st.course.get(uid, id); return c ? withExams(c, st.exams.all(uid), today) : null; };
+  const used_ = (notes) => notes.reduce((n, x) => n + x.text.length, 0);
   const get = (uid, tz = 0) => ({ profile: profile(uid), courses: courses(uid, dayOf(tz)), preferences: st.preferences.all(uid) });
   const examFields = (patch, was = { kind: 'exam', title: '', date: '' }) => {
     const has = (k) => Object.hasOwn(patch, k);
@@ -192,6 +208,7 @@ export function openMemory(db) {
     removeCourse(uid, courseId) {
       if (!st.dropCourse.run(uid, courseId).changes) return false;
       st.dropExamsOf.run(uid, courseId);
+      st.unfilePreferences.run(uid, courseId);
       return true;
     },
     /** Every exam of the student, soonest first, each { id, courseId, kind, title, date }. */
@@ -206,17 +223,61 @@ export function openMemory(db) {
       return pub(st.exam.get(uid, e.id));
     },
     removeExam: (uid, examId) => st.dropExam.run(uid, examId).changes > 0,
+    /** A note the student typed themselves. */
     addPreference(uid, raw) {
-      const text = line(raw, 200);
+      const text = line(raw, NOTE_CHARS);
       if (!text) throw fail('say what you prefer');
-      if (st.preferences.all(uid).length >= MAX_PREFERENCES) throw fail(`${MAX_PREFERENCES} preferences at most; remove one first`);
-      const row = [id(), uid, text, Date.now()];
+      const used = used_(st.preferences.all(uid));
+      if (used + text.length > NOTES_CHARS) throw fail('There is no room for another note; remove one first');
+      const row = [id(), uid, text, Date.now(), ''];
       st.addPreference.run(...row);
-      return { id: row[0], text };
+      return { id: row[0], text, course: '' };
+    },
+    /** How much of the room for notes is taken: { used, max }. */
+    notesRoom: (uid) => ({ used: used_(st.preferences.all(uid)), max: NOTES_CHARS }),
+    /**
+     * The agent's changes to what is remembered, all or none: [{ action: 'add'|'rewrite'|'remove', id, text, course }].
+     * The room is checked on the result, so one call can merge two notes into one that would not fit beside them.
+     * Refused, with the notes as they are, when a new note repeats one that is kept or the result does not fit.
+     */
+    curate(uid, ops) {
+      const now = st.preferences.all(uid), next = now.map((x) => ({ ...x })), done = [];
+      const listed = () => (now.length ? ` The notes now: ${now.map((x) => `[${x.id}] ${x.text}`).join(' | ')}` : '');
+      const at = (ref) => { const i = next.findIndex((x) => x.id === String(ref ?? '').trim()); if (i < 0) throw fail(`no note with the id "${line(ref, 20)}".${listed() || ' Nothing is saved yet.'}`); return i; };
+      const said = (op) => {
+        const text = line(op.text, 1000);
+        if (!text) throw fail(`"${op.action}" needs the note's text`);
+        if (text.length > NOTE_CHARS) throw fail(`a note is at most ${NOTE_CHARS} characters; this one is ${text.length}. Say it more shortly.`);
+        return text;
+      };
+      const fresh = [];
+      for (const op of ops) {
+        if (op.action === 'remove') { const [x] = next.splice(at(op.id), 1); done.push({ action: 'remove', text: x.text }); }
+        else if (op.action === 'rewrite') { const x = next[at(op.id)], was = x.text; Object.assign(x, { text: said(op), ...(op.course != null && { course: op.course }), changed: true }); done.push({ action: 'rewrite', text: x.text, was }); }
+        else if (op.action === 'add') { const x = { id: id(), text: said(op), course: op.course || '', made: true }; next.push(x); fresh.push(x); done.push({ action: 'add', text: x.text }); }
+        else throw fail('action is one of add, rewrite, remove');
+      }
+      for (const x of fresh) {
+        const twin = next.find((y) => y !== x && alike(x.text, y.text));
+        if (twin) throw fail(`"${x.text}" says much the same as the note [${twin.id}] "${twin.text}". Nothing was saved. Rewrite [${twin.id}] so that one note says both, or leave it as it is.`);
+      }
+      const used = used_(next);
+      if (used > NOTES_CHARS) throw fail(`no room: the notes would take ${used} of ${NOTES_CHARS} characters. Nothing was saved. In one call, remove or shorten notes that matter less and make this change again.${listed()}`);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const x of now) if (!next.some((y) => y.id === x.id)) st.dropPreference.run(uid, x.id);
+        let t = Date.now();
+        for (const x of next) {
+          if (x.made) st.addPreference.run(x.id, uid, x.text, t++, x.course);
+          else if (x.changed) st.setPreference.run(x.text, x.course, uid, x.id);
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return { done, used, max: NOTES_CHARS };
     },
     removePreference: (uid, prefId) => st.dropPreference.run(uid, prefId).changes > 0,
     lessonVariant: (uid) => lessonVariant(profile(uid)),
     /** `tz`: the student's clock, in minutes behind UTC (Date#getTimezoneOffset), so "today" is their day. */
-    tutorText: (uid, tz = 0) => tutorText(get(uid, tz), dayOf(tz)),
+    tutorText: (uid, tz = 0, courseId = '') => tutorText(get(uid, tz), dayOf(tz), courseId),
   };
 }

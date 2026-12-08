@@ -677,7 +677,7 @@ try {
   assert.equal(lessonText(mem.lessonVariant('a')), 'University student. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it.');
   assert.equal(tutorText(mem.get('a'), '2099-12-07'), 'University student, year 3; field: Mechanical engineering. Courses: Calculus II (exam 2099-12-16, final 2100-01-20), Physics I (exam 2099-12-14). ' +
     'Today is 2099-12-07. Go slower: smaller steps, nothing skipped. Start from a worked example, then the idea behind it. ' +
-    'Answer in Turkish, keeping technical terms in English as well. They asked: More worked examples.');
+    'Answer in Turkish, keeping technical terms in English as well. Remembered about them: More worked examples.');
   // "Today" is the student's day: a clock 14 hours ahead of UTC and one 12 hours behind are never on the same date.
   const todayAt = (tz) => /Today is (\d{4}-\d{2}-\d{2})/.exec(mem.tutorText('a', tz))[1];
   assert.ok(todayAt(-840) > todayAt(720));
@@ -789,7 +789,7 @@ try {
         createText: async (u, o) => { made.push([u.id, o]); return { id: 'cccccccccccc' }; } } });
     const A = ctxFor('a'), tool = (name) => TOOLS.find((t) => t.name === name), today = A.today;
     assert.deepEqual(TOOLS.map((t) => t.name), ['ask_student', 'show', 'list_lessons', 'study_status', 'list_exams', 'add_exam', 'update_exam', 'remove_exam', 'add_course', 'rename_course',
-      'set_teaching', 'save_preference', 'forget_preference', 'explain_question']); // the order is part of the cached prefix: new tools go at the end
+      'set_teaching', 'remember', 'explain_question', 'search_conversation']); // the order is part of the cached prefix: new tools go at the end
     for (const t of TOOLS) assert.ok(t.description && t.parameters.type === 'object' && typeof t.run === 'function', t.name);
     const added = tool('add_exam').run({ course_id: phys.id, kind: 'midterm', date: '2099-03-01' }, A);
     assert.match(added.content, /^Saved for Physics I: Midterm on 2099-03-01 \(in \d+ days\) \[[a-f0-9]+\]\.$/);
@@ -808,10 +808,37 @@ try {
     assert.match(tool('remove_exam').run({ exam_id: mem.exams('a')[1].id }, A).content, /^Removed: Final on 2099-06-01/);
     assert.match(tool('set_teaching').run({ pace: 'slower' }, A).content, /pace slower/);
     assert.throws(() => tool('set_teaching').run({ pace: 'warp' }, A), (e) => e.status === 400);
-    assert.match(tool('save_preference').run({ text: 'Use SI units' }, A).content, /^Remembered: "Use SI units"/);
+    // Notes: one call changes several, a repeat is refused, the room is checked on the result, and nobody reaches another student's.
+    const note = (changes, c = A) => tool('remember').run({ changes }, c);
+    const saved = note([{ action: 'add', text: 'Use SI units in every answer' }]);
+    assert.match(saved.content, /^Saved "Use SI units in every answer"\. Notes now take 28 of 1200 characters\.$/);
+    assert.deepEqual(saved.ui, { cards: [{ type: 'memory', changes: [{ action: 'add', text: 'Use SI units in every answer' }] }], refresh: 'memory' });
     const prefId = mem.get('a').preferences[0].id;
-    assert.throws(() => tool('forget_preference').run({ preference_id: prefId }, ctxFor('b')), /no preference/);
-    assert.equal(tool('forget_preference').run({ preference_id: prefId }, A).content, 'Forgotten.');
+    assert.throws(() => note([{ action: 'add', text: 'Always use SI units in answers' }]), new RegExp(`much the same as the note \\[${prefId}\\]`));
+    assert.throws(() => note([{ action: 'add', text: 'x'.repeat(201) }]), /at most 200 characters/);
+    assert.throws(() => note([{ action: 'remove', note_id: prefId }], ctxFor('b')), /no note with the id/);
+    assert.throws(() => note([{ action: 'add', text: 'Studies two hours each evening' }, { action: 'remove', note_id: 'nope' }]), /no note with the id/);
+    assert.equal(mem.get('a').preferences.length, 1); // a call that fails part-way saves none of it
+    assert.match(note([{ action: 'rewrite', note_id: prefId, text: 'Use SI units; has not taken Calculus 2, so build gradient and curl before using them', course_id: phys.id }]).content, /^Changed "Use SI units in every answer" to "Use SI units; has not/);
+    assert.deepEqual(mem.get('a').preferences.map((x) => [x.id, x.course]), [[prefId, phys.id]]);
+    assert.match(studentBlock(mem.get('a'), today), /Notes \(84 of 1200 characters used\):\n- Use SI units; .* \(only for Physics I\) \[[a-f0-9]{12}\]/);
+    assert.match(mem.tutorText('a', 0, phys.id), /Remembered about them: Use SI units; [^(]*\.$/);
+    assert.doesNotMatch(mem.tutorText('a', 0, 'ffffffffffff'), /SI units/); // a note for one course stays out of another's lesson
+    assert.match(mem.tutorText('a'), /\(for Physics I\)/);
+    const filler = [1, 2, 3, 4, 5, 6].map((i) => ({ action: 'add', text: `${'abcdefghij'[i]}${i} `.repeat(60).trim() }));
+    assert.throws(() => note([...filler, { action: 'add', text: 'qq9 '.repeat(45).trim() }]), /no room: the notes would take \d+ of 1200 characters\. Nothing was saved.*The notes now: \[/);
+    assert.equal(mem.get('a').preferences.length, 1);
+    assert.match(note([{ action: 'remove', note_id: prefId }, { action: 'add', text: 'Use SI units in every answer' }]).content, /^Removed ".*"\. Saved "Use SI units in every answer"\./);
+    note([{ action: 'remove', note_id: mem.get('a').preferences[0].id }]);
+    assert.deepEqual(mem.get('a').preferences, []);
+    const { alike } = await import('./memory.mjs');
+    assert.equal(alike('Starts from zero in electromagnetics', 'Electromagnetics: starts from zero, no vector calculus'), true);
+    assert.equal(alike('Use SI units', 'Studies two hours each evening'), false);
+    // Looking back: only the student's own conversation, the messages that hold the words.
+    const said = { list: (u) => (u === 'a' ? [{ id: 't1' }] : []), get: () => ({ messages: [{ role: 'user', content: 'I am stuck on problem 7.12 of Griffiths', at: 86400e3 },
+      { role: 'assistant', content: 'Which step?', at: 86400e3 }, { role: 'tool', content: 'problem 7.12 Griffiths', at: 86400e3 }] }) };
+    assert.equal(tool('search_conversation').run({ query: 'Griffiths problem' }, { ...A, threads: said }).content, '1970-01-02 00:00 student: I am stuck on problem 7.12 of Griffiths');
+    assert.equal(tool('search_conversation').run({ query: 'Griffiths problem' }, { ...ctxFor('b'), threads: said }).content, 'Nothing was said with those words.');
     assert.match(tool('add_course').run({ name: 'Calculus II' }, A).content, /^Added the course Calculus II \[[a-f0-9]{12}\]\.$/);
     assert.throws(() => tool('add_course').run({ name: 'calculus ii' }, A), (e) => e.status === 409 || e.status === 400);
     assert.match(tool('rename_course').run({ course_id: 'Calculus II', name: 'Calc 2' }, A).content, /now called Calc 2/);
@@ -839,7 +866,7 @@ try {
     const block = studentBlock(mem.get('a'), today, 'They asked about exams.');
     assert.match(block, new RegExp(`^<student>\\nToday: \\w+ ${today}\\.\\nProfile: not given\\. Pace: slower\\.`));
     assert.match(block, new RegExp(`- Physics I \\[${phys.id}\\]: Midterm on 2099-03-08 \\(in \\d+ days\\) \\[${examId}\\]`));
-    assert.match(block, /- Calc 2 \[[a-f0-9]+\]: no upcoming exam\nEarlier in this conversation: They asked about exams\.\n<\/student>$/);
+    assert.match(block, /- Calc 2 \[[a-f0-9]+\]: no upcoming exam\nNotes \(0 of 1200 characters used\): none yet\.\nEarlier in this conversation: They asked about exams\.\n<\/student>$/);
     assert.ok(!block.includes('History'));
     assert.ok(SYSTEM.length < 8000 && !/\d{4}-\d{2}-\d{2}/.test(SYSTEM)); // nothing in the shared prefix changes from day to day
 

@@ -1002,6 +1002,8 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .row-name:hover { border-color: var(--line-2); }
 .row-name:focus { border-color: var(--accent); background: var(--surface); outline: 0; }
 .row.none { color: var(--muted); }
+.row-note { min-width: 0; padding: var(--s2) 0; line-height: 1.4; overflow-wrap: anywhere; }
+.row-of { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-sm); }
 
 .page.mem { max-width: 920px; }
 .mem-sec { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--s7); padding: var(--s7) 0; border-top: 1px solid var(--line-2); }
@@ -1183,6 +1185,7 @@ button.today-cell:first-child:hover b { text-decoration: underline; text-underli
 .agent-card .what { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
 .agent-card .what b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-card .what small { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card.wraps .what small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .agent-card > svg { flex: none; width: 18px; height: 18px; color: var(--faint); }
 .agent-card.skeleton { min-height: 60px; cursor: default; background: var(--surface-2); border-color: transparent; }
 .agent-ask { display: grid; gap: var(--s3); max-width: 520px; padding: var(--s4); border: 1.5px solid var(--ink); border-radius: var(--r-lg); background: var(--surface); }

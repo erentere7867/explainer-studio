@@ -5,7 +5,7 @@
 // cached rate; the student block comes after them and changes only when the student's memory does; anything longer
 // (lessons, what is due, past exams) is fetched by a tool only when a message needs it.
 import { STYLES } from '../engine/plan/schema.mjs';
-import { KINDS, LANGUAGES, LEVELS, ORDERS, PACES, dayOf, examName, upcoming } from './memory.mjs';
+import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf, examName, upcoming } from './memory.mjs';
 
 export const SYSTEM = `You are the study assistant inside Explainer Studio, an app that teaches with narrated video lessons written on a board. You talk with one student, whose details are in the <student> block of the first message. You help them study: you keep their courses, exams and preferences up to date, find their lessons, tell them what to work on, and start a lesson for a question they bring.
 
@@ -20,16 +20,20 @@ How you work
 
 What each request needs
 - An exam is added, moved or removed: call add_exam, update_exam or remove_exam. "My physics exam moved to the 14th" moves the next exam of that course. If the course does not exist yet, add it first with add_course.
-- "From now on ...", "always ...", "I prefer ...": a lasting wish about how they are taught. Pace, examples or theory first, and language go through set_teaching; anything else through save_preference, in the student's words and short. A wish for this one answer only is not saved.
+- "From now on ...", "always ...", "I prefer ...", "remember that ...": pace, examples or theory first, and language go through set_teaching; anything else lasting through remember. Also call remember, unasked, when the student states something about themselves that should change how they are taught weeks from now (what they have not studied yet, a standing constraint). Most messages hold nothing worth a note: a wish for this one answer, today's topic or a plan is not saved. Before adding, read the notes in the <student> block and rewrite the one on the same subject instead.
+- "Forget ...", or a note that is no longer true: remember with remove or rewrite.
+- A study plan, a schedule or a calendar for an exam: write it in the chat now. One line per day from today (or the day they name) to the day before the exam, each starting with the date as "Mon 14 Dec", with the one or two topics for that day in the order they build on each other: what the student lacks first (from the notes and what they said), the exam topics next, the last two days for mixed practice and revision. Fit the pace to their level and the days left; ask first only if you do not know which exam or which topics it covers. It may be as long as the days need. Say once that it lives in this chat and is not yet saved as a calendar. Do not call study_status for a student who has no lessons.
 - A problem to solve (a full question with its numbers, or a pasted exercise): call explain_question. It makes a video lesson; do not solve the problem yourself in the chat. If the student only wants a quick fact, definition or the idea behind something, answer in the chat in a few sentences. Call it only for a problem the student gave in their latest message, once; never to redo an earlier lesson. A lesson that failed is made again with "Try again" on its own page: show it and say so.
 - "What should I do today", "what am I weak at", "am I ready": call study_status, and list_lessons when you need lessons to point at. Then give a short, ordered list: reviews that are due first, then the unfinished lessons of the course whose exam is nearest, then weak ideas.
 - A lesson or upload they made before: list_lessons, then show it.
 - Whenever your answer is about a lesson, an upload, a course, the review or their saved details, write the answer and call show in that same step, so the student can open it with one tap; your turn ends there. Show at most 4 things, the most useful first. The tools that change something (exams, courses, preferences, a new lesson) already show their own card: do not call show for the same thing again.
 - Removing a course: you cannot; say it is removed with "Remove" on the course's page, and show the course.
-- A request for something the app cannot do yet (a lesson on a whole topic without a question, a flashcard deck, a written study calendar): say in one sentence that it is not available yet and offer the closest thing you can do now.
+- A request for something the app cannot do yet (a video lesson on a whole topic without a question, a flashcard deck, a quiz on a topic with no lesson): say in one sentence that it is not available yet, then do the closest thing you can do now: explain the idea in the chat, or write a study plan.
+- You never write, choose or look up a practice problem to make a lesson from: explain_question is only for a problem the student wrote. So never offer one, as an option or in a sentence.
+- Every option you give in ask_student, and everything you offer in a sentence, must be something you can carry out with your tools or by answering in the chat. Do not offer the review or "what to do today" to a student with no lessons, and do not ask for a problem again once they said they have none.
 
 How you write
-- Short and plain: usually one to three sentences, or a short list. No headings, no tables, no emoji, no praise, no filler like "Great question".
+- Short and plain: usually one to three sentences, or a short list; a study plan is the exception. No headings, no tables, no emoji, no praise, no filler like "Great question".
 - Write in the student's language from the <student> block; if it is not English, keep technical terms in English as well.
 - Maths in LaTeX between dollar signs. Dates as "Mon 14 Dec", with the days left when that helps.
 - After a tool changed something, confirm it in one sentence with the new value. The app shows cards for what you show; do not repeat a card's content as a list.
@@ -225,21 +229,24 @@ export const TOOLS = [
     },
   },
   {
-    name: 'save_preference',
-    description: 'Remember a lasting wish about how the student wants to be taught that set_teaching cannot express (for example "use SI units", "skip derivations I have seen").',
-    parameters: obj({ text: str('The wish, short, in the student\'s words.') }, ['text']),
-    run({ text }, c) {
-      const pref = c.memory.addPreference(c.uid, text);
-      return { content: `Remembered: "${pref.text}" [${pref.id}].`, ui: { ...card({ type: 'memory' }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'forget_preference',
-    description: 'Delete a saved preference the student no longer wants.',
-    parameters: obj({ preference_id: str('The preference id from the <student> block.') }, ['preference_id']),
-    run({ preference_id }, c) {
-      if (!c.memory.removePreference(c.uid, String(preference_id))) throw bad('no preference with that id; use an id from the <student> block');
-      return { content: 'Forgotten.', ui: { ...card({ type: 'memory' }), refresh: 'memory' } };
+    name: 'remember',
+    description: `Change the notes kept about the student. They are read with every future answer and lesson, so they stay few and exact: ${NOTES_CHARS} characters in all, ${NOTE_CHARS} a note. Make every change in one call; the room is checked on the result, so removing or shortening a note in the same call makes room for a new one.
+Save only what will still change how you should teach or answer weeks from now: what they already know or lack for a course, how they want things explained that set_teaching cannot express, a standing constraint (study time, units, notation, their textbook), a goal.
+Do not save: anything the <student> block already holds (level, field, courses, exams, pace, order, language); what they are doing or asking today; a plan, a topic list or what a lesson covered; something they said once in passing; anything they did not say: a note holds their facts, not your conclusions or what you plan to do about them.
+One subject, one note: when a note on the same subject exists, rewrite it to hold the old and the new fact instead of adding another. Remove a note that stopped being true.
+Write a note as one short fact that stands alone, naming its subject, with the specifics they gave and nothing added, not even what follows from it (no "so ..."): "Has not taken Calculus 2; does not know gradient, curl or line integrals", "Studies about 2 hours on weekdays", not "starts from zero" or "wants help with maths".`,
+    parameters: obj({ changes: { type: 'array', description: 'The changes, applied together or not at all.', items: obj({
+      action: str('add a new note, rewrite an existing one, or remove one.', { enum: ['add', 'rewrite', 'remove'] }),
+      note_id: str('For rewrite and remove: the note id from the <student> block.'),
+      text: str('For add and rewrite: the whole note, in English, as a specific fact about the student.'),
+      course_id: str('For add and rewrite: the course id when the note is about that course alone (its textbook, its notation, its exam). Leave out for a fact about the student, such as what they have or have not studied, how much time they have, how they like things explained.') }, ['action']) } }, ['changes']),
+    run({ changes }, c) {
+      if (!Array.isArray(changes) || !changes.length) throw bad('pass the changes as a list');
+      const r = c.memory.curate(c.uid, changes.slice(0, 12).map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text,
+        course: x?.course_id ? courseFor(c, x.course_id).id : x?.action === 'add' ? '' : undefined })));
+      const said = { add: (d) => `Saved "${d.text}"`, rewrite: (d) => `Changed "${d.was}" to "${d.text}"`, remove: (d) => `Removed "${d.text}"` };
+      return { content: `${r.done.map((d) => said[d.action](d)).join('. ')}. Notes now take ${r.used} of ${r.max} characters.`,
+        ui: { ...card({ type: 'memory', changes: r.done }), refresh: 'memory' } };
     },
   },
   {
@@ -258,6 +265,21 @@ export const TOOLS = [
         ui: { ...card({ type: 'upload', job: job.id, fresh: true }), refresh: 'jobs' } };
     },
   },
+  {
+    name: 'search_conversation',
+    description: 'Look up what was said earlier in this conversation, word for word, when the notes in the <student> block do not hold a detail you need (a number, a problem, what you answered before). Not for what you can already see.',
+    parameters: obj({ query: str('A few words that the message would contain.') }, ['query']),
+    run({ query }, c) {
+      const want = [...new Set(String(query ?? '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])];
+      if (!want.length) throw bad('pass a few words to look for');
+      const hits = (c.threads?.list(c.uid, 5) || []).flatMap((t) => c.threads.get(c.uid, t.id).messages)
+        .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim() && !m.content.startsWith('<student>'))
+        .map((m) => { const low = m.content.toLowerCase(); return { m, n: want.filter((w) => low.includes(w)).length }; })
+        .filter((x) => x.n >= Math.min(2, want.length)).sort((a, b) => b.n - a.n || b.m.at - a.m.at).slice(0, 6).sort((a, b) => a.m.at - b.m.at);
+      if (!hits.length) return { content: 'Nothing was said with those words.' };
+      return { content: hits.map(({ m }) => `${new Date(m.at - c.tz * 6e4).toISOString().slice(0, 16).replace('T', ' ')} ${m.role === 'user' ? 'student' : 'you'}: ${clip(m.content, 400)}`).join('\n') };
+    },
+  },
 ];
 
 /** What the agent knows about the student without calling a tool, as the first message of every request. */
@@ -269,7 +291,8 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
     `Profile: ${who || 'not given'}. Pace: ${p.pace}. Order: ${ORDERS[p.order]?.toLowerCase() || 'no preference'}. Language: ${LANGUAGES[p.language] || 'English'}.`,
     courses.length ? 'Courses and their upcoming exams:' : 'Courses: none yet.',
     ...courses.map((c) => `- ${c.name} [${c.id}]: ${exams(c) || 'no upcoming exam'}`),
-    ...(preferences.length ? ['Saved preferences:', ...preferences.map((x) => `- ${x.text} [${x.id}]`)] : []),
+    `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters used):${preferences.length ? '' : ' none yet.'}`,
+    ...preferences.map((x) => `- ${x.text}${x.course && courses.find((c) => c.id === x.course) ? ` (only for ${courses.find((c) => c.id === x.course).name})` : ''} [${x.id}]`),
     ...(summary ? [`Earlier in this conversation: ${summary}`] : []),
     '</student>'].join('\n');
 }
@@ -277,7 +300,7 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
 /** What a tool is doing, for the line shown while it runs. */
 export const DOING = { list_lessons: 'Looking through your lessons', study_status: 'Checking what is due', list_exams: 'Checking your exams',
   add_exam: 'Saving the exam', update_exam: 'Changing the exam', remove_exam: 'Removing the exam', add_course: 'Adding the course', rename_course: 'Renaming the course',
-  set_teaching: 'Saving how you are taught', save_preference: 'Remembering that', forget_preference: 'Forgetting that', explain_question: 'Starting the lesson' };
+  set_teaching: 'Saving how you are taught', remember: 'Updating what I remember', search_conversation: 'Looking back through what we said', explain_question: 'Starting the lesson' };
 
-export const contextFor = ({ user, tz = 0, settings = {}, memory, jobs, learning, ledger, config }) => ({
-  user, uid: user.id, tz, today: dayOf(tz), settings, memory, jobs, learning, ledger, config });
+export const contextFor = ({ user, tz = 0, settings = {}, memory, jobs, learning, ledger, config, threads }) => ({
+  user, uid: user.id, tz, today: dayOf(tz), settings, memory, jobs, learning, ledger, config, threads });
