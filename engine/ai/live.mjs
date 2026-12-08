@@ -33,7 +33,7 @@ import { solve } from './solve.mjs';
 import { designText, designTopic, topicOutline, topicPrompt } from './topic.mjs';
 
 export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
-export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
+export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'low' } };
 
 /** JSON-stage model caller with prompt/response logging and automatic 2x maxTokens retry on cap hit. */
 export async function callStage({ qid, ai, stage, model, system, messages, opts = {}, count, onRecord, log = console.log }) {
