@@ -155,7 +155,7 @@ const FORMULA = /[=∂∫∑√^]|\\frac|\$|\b[a-zA-Z]\s*\(\s*[a-z]\s*(,\s*[a-z]
 /** Faults of a design that need no judgement: a formula before the builds. */
 export function designFaults(d) {
   const out = [];
-  const early = [d.hook?.situation, d.hook?.puzzle, d.picture?.what, ...(d.picture?.parts || [])].filter((t) => typeof t === 'string' && FORMULA.test(t));
+  const early = [d.hook?.situation, d.hook?.puzzle, d.picture?.what, ...(Array.isArray(d.picture?.parts) ? d.picture.parts : Object.values(d.picture?.parts || {}))].filter((t) => typeof t === 'string' && FORMULA.test(t));
   if (early.length) out.push(`The hook or the picture holds a formula, an equation or a symbol ("${clip(early[0], 90)}"): tell it in words and measured quantities only; the first formula belongs to a build.`);
   return out;
 }
