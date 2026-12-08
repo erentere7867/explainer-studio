@@ -47,7 +47,7 @@ Read every statement in the design and check, in this order:
 2. The worked example. With a question (a numeric example, solved by code): is the question complete (every value and unit needed), well posed, with one answer, using exactly the idea taught? The design must not state its result. With an empty question (an example whose outcome is a direction, a word or code): that is intended, leave the question empty; its setup holds the whole case with its outcome, which must be right.
    Can it be answered as posed: if it asks to choose between outcomes, is one of them really the answer? Work it out in "checked" before judging.
 3. Order: does the example, the mistake, the try question or the key sentence use a rule, formula, symbol, unit or law that no build teaches and "knows" does not list? Does "knows" list something the student was said not to know, or asked to have built from the start?
-4. Scope: is it one idea, teachable in 3 to 6 minutes? Two named things joined by "and" are two lessons.
+4. Scope: is it one idea, teachable in 3 to 6 minutes? Two separate things to learn joined by "and" are two lessons; a relationship between two quantities is one.
 5. Teaching: does the hook's situation, with its numbers, carry through the builds? Is the mistake a different slip from the hook's puzzle (the same wrong sum with the same numbers is a fault)? Does the example quote or need a rule no build teaches? Does "try" need a step of work, of the kind the goal names?
 
 A fault of order, scope or teaching usually reaches several fields: name it in "problems" and leave "changes" empty, and the designer will write the design again.
