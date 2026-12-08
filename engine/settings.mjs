@@ -7,7 +7,7 @@
 // `node engine/cli.mjs settings` prints this list as JSON. Values come from: defaults < lesson.mjs `settings` <
 // command line (--set key=value, or the shortcuts --explanation, --voice, --tone, --speed, --gaps).
 import { QUESTION_STYLES } from './plan/schema.mjs';
-import { LIBRA_ALL_STYLES, LIBRA_STYLES, LIBRA_VOICES, VOICES, isLibraModel, libraStyle, libraVoice } from './tts.mjs';
+import { KOKORO_VOICES, LIBRA_ALL_STYLES, LIBRA_STYLES, LIBRA_VOICES, VOICES, isKokoroModel, isLibraModel, libraStyle, libraVoice } from './tts.mjs';
 
 /** Tone presets: for Gemini TTS, sent as speech_metadata.style; for Libra-TTS, mapped onto its fixed styles. */
 export const TONES = {
@@ -46,8 +46,12 @@ const COMMON_END = [
 
 /** Settings schema adapted to the active narrator (`libra-tts` vs Gemini TTS). */
 export function settingsFor(ttsModel = DEFAULT_TTS_MODEL) {
-  const libra = isLibraModel(ttsModel);
-  const voiceSetting = libra
+  const libra = isLibraModel(ttsModel), kokoro = isKokoroModel(ttsModel);
+  // Kokoro has its own voices and no tone: a voice saved for another narrator falls back to the default.
+  const voiceSetting = kokoro
+    ? { key: 'voice', group: 'Voice', label: 'Voice', stage: 'narration', type: 'choice', default: 'af_heart', fallback: 'af_heart',
+      choices: Object.fromEntries(Object.entries(KOKORO_VOICES).map(([k, v]) => [k, { label: k.slice(3)[0].toUpperCase() + k.slice(4), hint: v }])) }
+    : libra
     ? { key: 'voice', group: 'Voice', label: 'Voice', stage: 'narration', type: 'choice', default: 'nina',
       choices: Object.fromEntries(Object.entries(LIBRA_VOICES).map(([k, v]) => [k, { label: k[0].toUpperCase() + k.slice(1), hint: v }])) }
     : { key: 'voice', group: 'Voice', label: 'Voice', stage: 'narration', type: 'choice', default: 'Charon',
@@ -96,6 +100,7 @@ function coerce(s, raw, { libra = false } = {}) {
     if (low in LIBRA_ALL_STYLES || low in TONES || /\s/.test(str)) return libraStyle(str);
     throw new Error(`${s.key}: "${raw}" is not one of ${Object.keys(s.choices).join(', ')}`);
   }
+  if (s.type === 'choice' && !(raw in s.choices) && s.fallback) return s.fallback;
   if (s.type === 'choice' && !(raw in s.choices) && !s.allowText) {
     throw new Error(`${s.key}: "${raw}" is not one of ${Object.keys(s.choices).join(', ')}`);
   }

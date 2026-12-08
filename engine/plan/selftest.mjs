@@ -984,6 +984,16 @@ test('libra-tts settings expose Libra voices/tones cleanly and normalize legacy 
   assert.throws(() => resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { voice: 'invalid-voice' }), /not one of/);
 });
 
+test('kokoro settings offer Kokoro voices, and a voice saved for another narrator becomes the default', () => {
+  const voice = settingsFor('kokoro').find((s) => s.key === 'voice');
+  assert.equal(voice.default, 'af_heart');
+  assert.ok('bm_george' in voice.choices && !('Charon' in voice.choices));
+  assert.equal(resolveSettings({ settings: { ttsModel: 'kokoro' } }, { voice: 'am_michael' }).voice.name, 'am_michael');
+  const legacy = resolveSettings({ voice: { model: 'kokoro', name: 'Charon', style: 'warm' } });
+  assert.equal(legacy.voice.name, 'af_heart');
+  assert.equal(legacy.voice.model, 'kokoro');
+});
+
 test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, colours inside math, and hoists stray/empty beats', () => {
   const plan = structuredClone(ref);
   plan.colors.green = 'result';

@@ -110,6 +110,10 @@ another model: `openrouter:<model>@<host>` (`OPENROUTER_API_KEY`; the host is pi
 them (`agent:` waits for answers written by hand), `APP_TTS_MODEL=fake` (silent narration with real timing),
 `APP_DATA=<dir>` (another data folder), `APP_STREAM=0` (the whole lesson first, as before).
 
+Narration without a GPU or an outside service: `APP_TTS_MODEL=kokoro` reads lessons with Kokoro on the server's own CPU
+(about as long to make as the audio lasts on 4 cores). Start `services/kokoro-worker/worker.py` (its header has the
+install line) and give both it and the app the same `KOKORO_WORKER_TOKEN`.
+
 **Cost.** Every model call records what it cost in dollars (`engine/ai/prices.mjs`: a price table with DeepSeek's peak
 hours and Gemini's scheduled price changes; OpenRouter reports each call's cost itself), and so does the narration
 (Gemini TTS by seconds of audio, the Libra worker by GPU time, `MODAL_L4_PER_HOUR`). Lesson summaries

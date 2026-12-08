@@ -9,7 +9,7 @@ import { lessonContextFiles } from '../engine/ai/tutor.mjs';
 import { createSnapshotPool } from '../engine/render.mjs';
 import { partId, resolveSettings, settingsFor } from '../engine/settings.mjs';
 import { createLruCache, readJsonSafe } from '../engine/shared/fs.mjs';
-import { isLibraModel, libraStyle } from '../engine/tts.mjs';
+import { isKokoroModel, isLibraModel, libraStyle } from '../engine/tts.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
@@ -23,7 +23,9 @@ const topicRev = (explanation) => (explanation === 'topic' ? `v${TOPIC_VERSION}`
 const RESTARTED = 'interrupted by a server restart';
 const PUB_CACHE_MAX = 500;
 export const MAX_UPLOAD = 20 * 1024 * 1024;
-export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) => s.group !== 'Models');
+// Kokoro has no tone to choose.
+export const userSettingsFor = (narrator) => settingsFor(narrator)
+  .filter((s) => s.group !== 'Models' && !(s.key === 'tone' && isKokoroModel(narrator)));
 
 export function createJobManager({ config, db, ledger, sse, memory = null }) {
   const { ROOT, DATA, SHARED_SOLVED, OUT_PREFIX, WATCHDOG_MS } = config;
