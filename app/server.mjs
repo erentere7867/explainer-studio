@@ -13,12 +13,14 @@ import { securityHeaders, send, sendHtml } from './http.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLedger } from './ledger.mjs';
 import { openMemory } from './memory.mjs';
+import { openThreads } from './threads.mjs';
 import { createAccountRoutes } from './routes/account.mjs';
 import { createAuthRoutes } from './routes/auth.mjs';
 import { createJobsRoutes } from './routes/jobs.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { createLessonsRoutes } from './routes/lessons.mjs';
 import { createMediaRoutes } from './routes/media.mjs';
+import { createAgentRoutes } from './routes/agent.mjs';
 import { createMemoryRoutes } from './routes/memory.mjs';
 import { createTutorRoutes } from './routes/tutor.mjs';
 import { createSseHub } from './sse.mjs';
@@ -103,6 +105,7 @@ const handleJobs = createJobsRoutes({ config, db: appDb, ledger, sse, jobs, lear
 const handleLessons = createLessonsRoutes({ config, db: appDb, jobs, learning });
 const handleTutor = createTutorRoutes({ config, db: appDb, ledger, jobs, learning, memory });
 const handleMemory = createMemoryRoutes({ memory, jobs });
+const handleAgent = createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, threads: openThreads(appDb.db) });
 const handleMedia = createMediaRoutes({ config, jobs });
 
 const server = createServer(async (req, res) => {
@@ -129,6 +132,7 @@ const server = createServer(async (req, res) => {
 
     if (await handleAccount(req, res, url, user)) return;
     if (await handleMemory(req, res, url, user)) return;
+    if (await handleAgent(req, res, url, user)) return;
     if (p.startsWith('/api/review') || p.startsWith('/api/learning/')) {
       await learning.route(req, res, url, user);
       return;

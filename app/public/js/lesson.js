@@ -11,10 +11,13 @@ import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
 const FALLBACK_STEPS = [
-  ['reading', 'Reading the question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'],
+  ['designing', 'Planning the lesson'], ['reading', 'Reading the question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'],
   ['recording', 'Recording the narration'], ['checking', 'Checking the boards'],
 ];
-const lessonSteps = () => (store.steps ? Object.entries(store.steps).map(([k, [label]]) => [k, label]) : FALLBACK_STEPS);
+// A topic has no question to read or solve: it is planned, and its worked example is checked.
+const TOPIC_STEPS = { reading: null, designing: 'Planning the lesson', solving: 'Checking the example' };
+const lessonSteps = (topic) => (store.steps ? Object.entries(store.steps).map(([k, [label]]) => [k, label]) : FALLBACK_STEPS)
+  .map(([k, label]) => [k, topic && k in TOPIC_STEPS ? TOPIC_STEPS[k] : label]).filter(([k, label]) => label && (topic || k !== 'designing'));
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: not kept */ } };
 /** A tip shown once, until the student says "Got it" (kept on this device). */
@@ -316,9 +319,9 @@ export function lessonView(root, jobId, part) {
     if (l.status === 'failed') {
       return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'),
         h('p', {}, l.error || 'Something went wrong.'),
-        h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to the questions'))));
+        h('div', {}, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back to the lesson page' : 'Back to the questions'))));
     }
-    const steps = lessonSteps();
+    const steps = lessonSteps(l.explanation === 'topic');
     const p = l.progress || 0, now = Math.max(0, steps.findIndex(([step]) => step === l.step));
     const ticked = stepsTicked ?? now; // steps done before this page opened show finished
     stepsTicked = Math.max(ticked, now);
@@ -486,10 +489,10 @@ export function lessonView(root, jobId, part) {
       h('h3', {}, 'That is the lesson'),
       h('p', { class: 'covered' }, `${boards.length} board${boards.length === 1 ? '' : 's'} · ${fmt(s.dur)}`,
         cached ? h('span', { class: 'chip cache-pill' }, 'Instant cache') : null),
-      h('p', {}, 'Try it yourself while it is fresh: the quiz asks a few questions like this one.'),
+      h('p', {}, l.explanation === 'topic' ? 'Try it yourself while it is fresh: the quiz asks a few questions on this topic.' : 'Try it yourself while it is fresh: the quiz asks a few questions like this one.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', type: 'button', onclick: () => { ending?.remove(); ending = null; setTutor(true); tutor.quiz(); } }, icon('quiz'), 'Quiz me'),
-        next ? h('button', { class: 'btn secondary', type: 'button', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null),
+        next && l.explanation !== 'topic' ? h('button', { class: 'btn secondary', type: 'button', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null),
       h('div', { class: 'row' },
         h('button', { class: 'btn quiet sm', type: 'button', onclick: () => go(`/s/${jobId}/${part}`) }, icon('notes'), 'Study sheet'),
         h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { ending?.remove(); ending = null; P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));

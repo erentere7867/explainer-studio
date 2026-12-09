@@ -12,8 +12,8 @@ import { escapeHtml } from '../shared/text.mjs';
 const COLOR_NAMES = ['blue', 'orange', 'green', 'purple', 'grey', 'yellow', 'pink', 'ink', 'muted'];
 const VAR = { blue: 'var(--q-blue)', orange: 'var(--q-orange)', green: 'var(--q-green)', purple: 'var(--q-purple)',
   grey: 'var(--q-grey)', yellow: 'var(--yellow)', pink: 'var(--pink)', ink: 'var(--ink)', muted: 'var(--muted)' };
-const RGB = { blue: '90,184,255', orange: '255,138,76', green: '79,214,166', purple: '224,140,255', grey: '168,179,199',
-  yellow: '255,209,102', pink: '255,122,168', ink: '234,240,248', muted: '147,161,184' };
+const RGB = { blue: '76,180,255', orange: '255,154,61', green: '63,226,155', purple: '207,140,255', grey: '169,169,164',
+  yellow: '255,216,74', pink: '255,107,152', ink: '244,244,241', muted: '139,139,134' };
 const col = (c, dflt = 'ink') => VAR[c] || VAR[dflt];
 const tint = (c, a) => `rgba(${RGB[c] || RGB.ink},${a})`;
 const esc = escapeHtml;
@@ -21,10 +21,12 @@ const esc = escapeHtml;
 const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
 const r1 = (x) => Math.round(x * 10) / 10;
 
+/** A drawing's label is plain text: board markup a writer put in it ({blue|...}, **...**) is dropped, its words kept. */
+const plain = (s) => String(s).replace(/\{[a-z]+\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1');
 function text(x, y, s, { size = 24, color = 'ink', weight = 400, anchor = 'middle', fill } = {}) {
   if (s === undefined || s === null || s === '') return '';
   return `<text class="f" x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"` +
-    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${esc(s)}</text>`;
+    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${esc(plain(s))}</text>`;
 }
 /** Straight arrow from (x1,y1) to (x2,y2), head at the end, drawn as one stroke. */
 function arrow(x1, y1, x2, y2, color, width = 5, head = 16) {
@@ -48,6 +50,8 @@ function wavy(x1, y1, x2, y2, color, width = 5) {
   d += ` M${r1(x2 - h * Math.cos(a - 0.6))} ${r1(y2 - h * Math.sin(a - 0.6))} L${r1(x2)} ${r1(y2)} L${r1(x2 - h * Math.cos(a + 0.6))} ${r1(y2 - h * Math.sin(a + 0.6))}`;
   return `<path class="d" d="${d}" fill="none" stroke="${col(color)}" stroke-width="${width}"/>`;
 }
+/** Labels that may cross strokes (free drawings) get a board-coloured edge, so they stay readable. */
+const haloed = (parts) => parts.map(([n, svg]) => [n, svg.replaceAll('<text class="f"', '<text class="f halo"')]);
 const g = (inner, dx = 0, dy = 0) => (dx || dy ? `<g transform="translate(${r1(dx)} ${r1(dy)})">${inner}</g>` : inner);
 
 // Parameter-schema shorthands.
@@ -210,7 +214,7 @@ export const COMPONENTS = {
         r.segments.forEach((s, k) => {
           const sw = widths[i][k], c = s.color || 'blue', fits = textWidth(s.label, 26, true) < sw - 16;
           const svg = `<rect class="d" x="${r1(x)}" y="${y}" width="${r1(sw)}" height="54" rx="8" fill="${col(c)}" stroke="${col(c)}"/>` +
-            (fits ? text(x + sw / 2, y + 37, s.label, { size: 26, weight: 800, fill: '#0d1322' })
+            (fits ? text(x + sw / 2, y + 37, s.label, { size: 26, weight: 800, fill: '#000' })
               : text(x + sw / 2, y + 92, s.label, { size: 25, weight: 800, color: c }));
           if (!fits && s.label) below = Math.max(below, i);
           if (s.id) parts.push([s.id, svg]); else rowSvg += svg;
@@ -576,7 +580,7 @@ export const COMPONENTS = {
       });
       const open = p.valve === 'open', vx = (cx[0] + R[0] + cx[1] - R[1]) / 2;
       parts.push(['valve', `<g class="d"><line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="${col('ink')}" stroke-width="12"/>` +
-        `<line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="#0d1322" stroke-width="5"/></g>` +
+        `<line x1="${cx[0] + R[0]}" y1="${cy}" x2="${cx[1] - R[1]}" y2="${cy}" stroke="#000" stroke-width="5"/></g>` +
         `<rect class="f" x="${vx - 16}" y="${cy - 30}" width="32" height="60" rx="6" fill="${open ? tint('green', 0.5) : tint('pink', 0.5)}" stroke="${col('ink')}" stroke-width="3"/>` +
         text(vx, cy - 44, open ? 'valve open' : 'valve closed', { size: 22, color: 'muted' })]);
       let h = cy + 130 + 100;
@@ -862,7 +866,7 @@ export const COMPONENTS = {
       const parts = [['wires', wires]];
       if (p.source) {
         const sc = p.source.color || 'blue', sy = (yTop + yBot) / 2;
-        parts.push(['source', `<rect class="f" x="${xL - 30}" y="${sy - 24}" width="60" height="48" fill="#0d1322" stroke="none"/>` +
+        parts.push(['source', `<rect class="f" x="${xL - 30}" y="${sy - 24}" width="60" height="48" fill="#000" stroke="none"/>` +
           `<g class="d"><line x1="${xL - 26}" y1="${sy - 10}" x2="${xL + 26}" y2="${sy - 10}" stroke="${col(sc)}" stroke-width="5"/>` +
           `<line x1="${xL - 14}" y1="${sy + 10}" x2="${xL + 14}" y2="${sy + 10}" stroke="${col(sc)}" stroke-width="7"/></g>` +
           text(xL - 36, sy - 16, '+', { size: 22, weight: 700, color: sc, anchor: 'end' }) +
@@ -870,7 +874,7 @@ export const COMPONENTS = {
       }
       const drawEl = (el, cx, cy) => {
         const c = el.color || 'orange';
-        let sym = `<rect class="f" x="${cx - 46}" y="${cy - 26}" width="92" height="52" fill="#0d1322" stroke="none"/>`;
+        let sym = `<rect class="f" x="${cx - 46}" y="${cy - 26}" width="92" height="52" fill="#000" stroke="none"/>`;
         if (el.kind === 'resistor') {
           sym += `<path class="d" d="M${cx - 46} ${cy} L${cx - 36} ${cy} L${cx - 28} ${cy - 16} L${cx - 14} ${cy + 16} L${cx} ${cy - 16} L${cx + 14} ${cy + 16} L${cx + 28} ${cy - 16} L${cx + 36} ${cy} L${cx + 46} ${cy}" fill="none" stroke="${col(c)}" stroke-width="4.5"/>`;
         } else if (el.kind === 'capacitor') {
@@ -879,7 +883,7 @@ export const COMPONENTS = {
             `<line x1="${cx - 8}" y1="${cy - 22}" x2="${cx - 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/>` +
             `<line x1="${cx + 8}" y1="${cy - 22}" x2="${cx + 8}" y2="${cy + 22}" stroke="${col(c)}" stroke-width="5"/></g>`;
         } else if (el.kind === 'lamp') {
-          sym += `<g class="d"><circle cx="${cx}" cy="${cy}" r="22" fill="#0d1322" stroke="${col(c)}" stroke-width="4"/>` +
+          sym += `<g class="d"><circle cx="${cx}" cy="${cy}" r="22" fill="#000" stroke="${col(c)}" stroke-width="4"/>` +
             `<line x1="${cx - 14}" y1="${cy - 14}" x2="${cx + 14}" y2="${cy + 14}" stroke="${col(c)}" stroke-width="3.5"/>` +
             `<line x1="${cx - 14}" y1="${cy + 14}" x2="${cx + 14}" y2="${cy - 14}" stroke="${col(c)}" stroke-width="3.5"/></g>`;
         } else if (el.kind === 'switch') {
@@ -993,6 +997,236 @@ export const COMPONENTS = {
     },
   },
 
+  sketch: {
+    doc: 'A free drawing on a coordinate window (x to the right, y up, equal scale), for anything no other component draws: geometry, a path, a setup, a curve with a tangent. Shapes, in the order they are drawn: point {at}, segment/arrow {from,to}, circle {at,r}, arc {at,r,start,end in degrees}, angle {at,start,end} (a small arc marking an angle), rect {from,to} (opposite corners), polygon {points}, curve {expr in x, domain} or {points}, brace {from,to} (a measured length), label {at}. Keep coordinates inside the window. Parts: axes (if axes), then each shape by its id, caption.',
+    params: obj({ x: { type: 'array', items: num, minItems: 2, maxItems: 2 }, y: { type: 'array', items: num, minItems: 2, maxItems: 2 },
+      axes: { type: 'boolean' }, x_label: str, y_label: str,
+      shapes: { type: 'array', minItems: 1, maxItems: 24, items: obj({ id, kind: { enum: ['point', 'segment', 'arrow', 'circle', 'arc', 'angle', 'rect', 'polygon', 'curve', 'brace', 'label'] },
+        at: { type: 'array', items: num, minItems: 2, maxItems: 2 }, from: { type: 'array', items: num, minItems: 2, maxItems: 2 }, to: { type: 'array', items: num, minItems: 2, maxItems: 2 },
+        r: { type: 'number', exclusiveMinimum: 0 }, start: num, end: num, points: { type: 'array', minItems: 2, maxItems: 60, items: { type: 'array', items: num, minItems: 2, maxItems: 2 } },
+        expr: str, domain: { type: 'array', items: num, minItems: 2, maxItems: 2 }, label: str, color, dashed: { type: 'boolean' }, fill: { type: 'boolean' },
+        label_side: { enum: ['above', 'below', 'left', 'right'] } }, ['id', 'kind']) },
+      caption: str }, ['x', 'y', 'shapes']),
+    example: { x: [0, 6], y: [0, 4], shapes: [
+      { id: 'path', kind: 'curve', expr: '0.5 + 0.3*x^2 - 0.03*x^3', domain: [0.5, 5.5], color: 'blue', label: 'path C' },
+      { id: 'step', kind: 'arrow', from: [2, 1.46], to: [3.2, 2.59], color: 'orange', label: 'step dr' },
+      { id: 'F', kind: 'arrow', from: [2, 1.46], to: [4.2, 1.46], color: 'green', label: 'force F' },
+      { id: 'th', kind: 'angle', at: [2, 1.46], start: 0, end: 43, r: 0.9, label: 'θ', color: 'yellow' }],
+      caption: 'only the part of F along the step counts' },
+    check: (p) => {
+      const errs = [], need = { point: ['at'], segment: ['from', 'to'], arrow: ['from', 'to'], circle: ['at', 'r'], arc: ['at', 'r', 'start', 'end'], angle: ['at', 'start', 'end'],
+        rect: ['from', 'to'], polygon: ['points'], brace: ['from', 'to'], label: ['at', 'label'] };
+      if (!(p.x[1] > p.x[0]) || !(p.y[1] > p.y[0])) errs.push({ message: 'x and y are [min, max] with max greater than min' });
+      const seen = new Set();
+      for (const s of p.shapes) {
+        if (seen.has(s.id)) errs.push({ message: `two shapes have the id "${s.id}"` });
+        seen.add(s.id);
+        if (['axes', 'caption'].includes(s.id)) errs.push({ message: `a shape cannot have the id "${s.id}"` });
+        const miss = (need[s.kind] || []).filter((k) => s[k] === undefined);
+        if (miss.length) errs.push({ message: `shape "${s.id}" (${s.kind}) needs ${miss.join(', ')}` });
+        if (s.kind === 'curve') {
+          if (!s.expr && !s.points) errs.push({ message: `curve "${s.id}" needs expr (in x) or points` });
+          if (s.expr) { try { evalExpr(s.expr, 1); } catch (e) { errs.push({ message: `curve "${s.id}": ${e.message}`, fix: 'use x, numbers, + - * / ^ and sin cos tan exp ln log sqrt abs' }); } }
+        }
+        const pad = 0.05 * Math.max(p.x[1] - p.x[0], p.y[1] - p.y[0]);
+        for (const q of [s.at, s.from, s.to, ...(s.points || [])].filter(Boolean)) {
+          if (q[0] < p.x[0] - pad || q[0] > p.x[1] + pad || q[1] < p.y[0] - pad || q[1] > p.y[1] + pad) {
+            errs.push({ message: `shape "${s.id}" has the point (${q[0]}, ${q[1]}) outside the window x ${p.x.join('..')}, y ${p.y.join('..')}`, fix: 'move it inside, or widen x and y' });
+            break;
+          }
+        }
+      }
+      return errs;
+    },
+    render(p) {
+      const [xa, xb] = p.x, [ya, yb] = p.y, k = Math.min(660 / (xb - xa), 460 / (yb - ya)), L = 50, T = 40;
+      const W = (xb - xa) * k, H = (yb - ya) * k, X = (v) => L + (v - xa) * k, Y = (v) => T + H - (v - ya) * k;
+      const P = ([x, y]) => `${r1(X(x))} ${r1(Y(y))}`, parts = [];
+      if (p.axes) {
+        const ox = Math.min(Math.max(0, xa), xb), oy = Math.min(Math.max(0, ya), yb);
+        parts.push(['axes', arrow(L - 10, Y(oy), L + W + 16, Y(oy), 'muted', 3, 12) + arrow(X(ox), T + H + 10, X(ox), T - 16, 'muted', 3, 12) +
+          text(L + W + 26, Y(oy) + 8, p.x_label, { size: 24, anchor: 'start', color: 'muted' }) + text(X(ox) + 14, T - 12, p.y_label, { size: 24, anchor: 'start', color: 'muted' })]);
+      }
+      // A label sits beside its shape: off the given point by `side`, never over the stroke.
+      const tag = (s, x, y, side = s.label_side || 'above', gap = 16) => {
+        const c = s.color || 'ink', o = { size: 24, weight: 700, color: c };
+        if (side === 'below') return text(x, y + gap + 20, s.label, o);
+        if (side === 'left') return text(x - gap, y + 8, s.label, { ...o, anchor: 'end' });
+        if (side === 'right') return text(x + gap, y + 8, s.label, { ...o, anchor: 'start' });
+        return text(x, y - gap, s.label, o);
+      };
+      const stroke = (s, w = 5) => `fill="none" stroke="${col(s.color)}" stroke-width="${w}"${s.dashed ? ' stroke-dasharray="12 9"' : ''}`;
+      const polar = (c, r, deg) => [X(c[0]) + r * Math.cos((deg * Math.PI) / 180), Y(c[1]) - r * Math.sin((deg * Math.PI) / 180)];
+      const arcPath = (c, r, a0, a1) => {
+        const n = Math.max(8, Math.ceil(Math.abs(a1 - a0) / 6));
+        return Array.from({ length: n + 1 }, (_, i) => { const [x, y] = polar(c, r, a0 + ((a1 - a0) * i) / n); return `${i ? 'L' : 'M'}${r1(x)} ${r1(y)}`; }).join(' ');
+      };
+      for (const s of p.shapes) {
+        let svg = '';
+        if (s.kind === 'point') svg = `<circle class="f" cx="${r1(X(s.at[0]))}" cy="${r1(Y(s.at[1]))}" r="9" fill="${col(s.color)}"/>` + tag(s, X(s.at[0]), Y(s.at[1]));
+        else if (s.kind === 'label') svg = text(X(s.at[0]), Y(s.at[1]) + 8, s.label, { size: 26, weight: 700, color: s.color || 'ink' });
+        else if (s.kind === 'segment' || s.kind === 'arrow' || s.kind === 'brace') {
+          const [x1, y1, x2, y2] = [X(s.from[0]), Y(s.from[1]), X(s.to[0]), Y(s.to[1])], len = Math.hypot(x2 - x1, y2 - y1) || 1;
+          const nx = (y2 - y1) / len, ny = -(x2 - x1) / len; // the normal, to the left of the direction of travel on screen
+          if (s.kind === 'arrow' && !s.dashed) svg = arrow(x1, y1, x2, y2, s.color);
+          else if (s.kind === 'brace') svg = `<path class="d" d="M${r1(x1 + nx * 10)} ${r1(y1 + ny * 10)} L${r1(x1 - nx * 10)} ${r1(y1 - ny * 10)} M${r1(x1)} ${r1(y1)} L${r1(x2)} ${r1(y2)} M${r1(x2 + nx * 10)} ${r1(y2 + ny * 10)} L${r1(x2 - nx * 10)} ${r1(y2 - ny * 10)}" fill="none" stroke="${col(s.color, 'muted')}" stroke-width="3"/>`;
+          else svg = `<path class="d" d="M${r1(x1)} ${r1(y1)} L${r1(x2)} ${r1(y2)}" ${stroke(s)}/>` + (s.kind === 'arrow' ? arrow(x2 - (x2 - x1) / len, y2 - (y2 - y1) / len, x2, y2, s.color) : '');
+          const up = ny <= 0 ? 1 : -1; // put the label on the upper side of the stroke
+          const side = s.label_side, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+          const o = { size: 24, weight: 700, color: s.color || (s.kind === 'brace' ? 'muted' : 'ink') };
+          if (side) svg += tag(s, mx, my, side, 18);
+          else if (s.kind === 'arrow') svg += text(x2 + ux * 14, y2 + uy * 22 + 8, s.label, { ...o, anchor: ux > 0.4 ? 'start' : ux < -0.4 ? 'end' : 'middle' }); // an arrow is named at its tip
+          else svg += text(mx + up * nx * 26, my + up * ny * 26 + 8, s.label, o);
+        } else if (s.kind === 'circle') {
+          svg = `<circle class="d" cx="${r1(X(s.at[0]))}" cy="${r1(Y(s.at[1]))}" r="${r1(s.r * k)}" ${stroke(s)}${s.fill ? ` style="fill:${tint(s.color, 0.18)}"` : ''}/>` + tag(s, X(s.at[0]), Y(s.at[1]) - s.r * k);
+        } else if (s.kind === 'arc' || s.kind === 'angle') {
+          const r = s.kind === 'angle' ? (s.r ? s.r * k : 54) : s.r * k, mid = polar(s.at, r + 26, (s.start + s.end) / 2);
+          svg = `<path class="d" d="${arcPath(s.at, r, s.start, s.end)}" ${stroke(s, s.kind === 'angle' ? 3.5 : 5)}/>` + text(mid[0], mid[1] + 8, s.label, { size: 24, weight: 700, color: s.color || 'ink' });
+        } else if (s.kind === 'rect') {
+          const x0 = Math.min(X(s.from[0]), X(s.to[0])), y0 = Math.min(Y(s.from[1]), Y(s.to[1])), w = Math.abs(X(s.to[0]) - X(s.from[0])), h = Math.abs(Y(s.to[1]) - Y(s.from[1]));
+          svg = `<rect class="d" x="${r1(x0)}" y="${r1(y0)}" width="${r1(w)}" height="${r1(h)}" rx="4" ${stroke(s)}${s.fill ? ` style="fill:${tint(s.color, 0.18)}"` : ''}/>` + tag(s, x0 + w / 2, y0);
+        } else if (s.kind === 'polygon') {
+          const top = s.points.reduce((a, b) => (b[1] > a[1] ? b : a));
+          svg = `<path class="d" d="M${s.points.map(P).join(' L')} Z" stroke-linejoin="round" ${stroke(s)}${s.fill ? ` style="fill:${tint(s.color, 0.18)}"` : ''}/>` + tag(s, X(top[0]), Y(top[1]));
+        } else if (s.kind === 'curve') {
+          const [d0, d1] = s.domain || [xa, xb];
+          const pts = s.points || Array.from({ length: 121 }, (_, i) => { const x = d0 + ((d1 - d0) * i) / 120; return [x, evalExpr(s.expr, x)]; });
+          let d = '', pen = false, last = null;
+          for (const q of pts) {
+            const ok = Number.isFinite(q[1]) && q[1] >= ya - 1e-9 && q[1] <= yb + 1e-9;
+            if (ok) { d += `${pen ? 'L' : 'M'}${P(q)} `; last = q; }
+            pen = ok;
+          }
+          svg = `<path class="d" d="${d.trim()}" stroke-linejoin="round" ${stroke(s)}/>` + (last ? tag(s, X(last[0]), Y(last[1]), s.label_side || 'above') : '');
+        }
+        parts.push([s.id, svg]);
+      }
+      if (p.caption) parts.push(['caption', text(L + W / 2, T + H + 44, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: Math.max(L + W + 50 + textWidth(p.axes ? p.x_label : '', 24), textWidth(p.caption, 24) + 20), h: T + H + (p.caption ? 60 : 20), parts: haloed(parts) };
+    },
+  },
+
+  diagram: {
+    doc: 'Boxes joined by arrows: a process, a chain of cause and effect, how ideas depend on each other, a cycle. The engine places the boxes: "right" or "down" lays them out in the order the arrows give, "cycle" puts them round a circle. Parts: each node by its id, then each arrow as "<from>_<to>", caption.',
+    params: obj({ direction: { enum: ['right', 'down', 'cycle'] },
+      nodes: { type: 'array', minItems: 2, maxItems: 8, items: obj({ id, label: str, note: str, color }, ['id', 'label']) },
+      arrows: { type: 'array', maxItems: 12, items: obj({ from: id, to: id, label: str, color, dashed: { type: 'boolean' } }, ['from', 'to']) },
+      caption: str }, ['nodes']),
+    example: { direction: 'right', nodes: [{ id: 'q', label: 'charge', note: 'the source', color: 'blue' }, { id: 'E', label: 'electric field', color: 'orange' }, { id: 'F', label: 'force', note: 'on another charge', color: 'green' }],
+      arrows: [{ from: 'q', to: 'E', label: 'creates' }, { from: 'E', to: 'F', label: 'pushes' }], caption: 'a field is the middle step' },
+    check: (p) => {
+      const ids = new Set(p.nodes.map((n) => n.id)), errs = [];
+      if (ids.size !== p.nodes.length) errs.push({ message: 'two nodes have the same id' });
+      for (const a of p.arrows || []) {
+        for (const end of [a.from, a.to]) if (!ids.has(end)) errs.push({ message: `an arrow names the node "${end}", which is not in nodes`, fix: `use one of: ${[...ids].join(', ')}` });
+        if (a.from === a.to) errs.push({ message: `an arrow goes from "${a.from}" to itself` });
+      }
+      return errs;
+    },
+    render(p) {
+      const dir = p.direction || 'right', nodes = p.nodes, arrows = (p.arrows || []).filter((a) => a.from !== a.to);
+      const size = (n) => ({ w: Math.max(170, textWidth(n.label, 26, true) + 48, textWidth(n.note, 20) + 40), h: n.note ? 84 : 60 });
+      const box = Object.fromEntries(nodes.map((n) => [n.id, { ...size(n) }]));
+      const maxW = Math.max(...nodes.map((n) => box[n.id].w)), maxH = Math.max(...nodes.map((n) => box[n.id].h));
+      const gapOf = (a, b) => Math.max(90, ...arrows.filter((e) => (e.from === a && e.to === b) || (e.from === b && e.to === a)).map((e) => textWidth(e.label, 20) + 50));
+      let w = 0, h = 0;
+      if (dir === 'cycle') {
+        const n = nodes.length, R = Math.max(170, (n * (maxW + 60)) / (2 * Math.PI));
+        nodes.forEach((nd, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n; Object.assign(box[nd.id], { cx: R + maxW / 2 + R * Math.cos(a), cy: R + maxH / 2 + R * Math.sin(a) }); });
+        w = 2 * R + maxW; h = 2 * R + maxH;
+      } else {
+        // Layers: a node goes one layer after the last node pointing at it (arrows that point back are ignored for layout).
+        const order = new Map(nodes.map((n, i) => [n.id, i])), layer = Object.fromEntries(nodes.map((n) => [n.id, 0]));
+        for (let pass = 0; pass < nodes.length; pass++) for (const e of arrows) if (order.get(e.from) < order.get(e.to)) layer[e.to] = Math.max(layer[e.to], layer[e.from] + 1);
+        if (!arrows.length) nodes.forEach((n, i) => { layer[n.id] = i; });
+        const layers = [];
+        for (const n of nodes) (layers[layer[n.id]] ||= []).push(n.id);
+        const dense = layers.filter(Boolean), across = Math.max(...dense.map((l) => l.length));
+        let along = 0;
+        dense.forEach((ids, li) => {
+          const thick = dir === 'right' ? Math.max(...ids.map((i) => box[i].w)) : maxH;
+          if (li) along += Math.max(...ids.flatMap((b) => dense[li - 1].map((a) => (dir === 'right' ? gapOf(a, b) : 44 + (arrows.some((e) => e.label) ? 26 : 0)))));
+          ids.forEach((i, k) => {
+            const off = (k + (across - ids.length) / 2) * ((dir === 'right' ? maxH : maxW) + 40) + (dir === 'right' ? maxH : maxW) / 2;
+            Object.assign(box[i], dir === 'right' ? { cx: along + thick / 2, cy: off } : { cx: off, cy: along + thick / 2 });
+          });
+          along += thick;
+        });
+        const span = across * ((dir === 'right' ? maxH : maxW) + 40) - 40;
+        [w, h] = dir === 'right' ? [along, span] : [span, along];
+      }
+      const parts = nodes.map((n) => {
+        const b = box[n.id], c = n.color || 'ink';
+        return [n.id, `<rect class="d" x="${r1(b.cx - b.w / 2)}" y="${r1(b.cy - b.h / 2)}" width="${r1(b.w)}" height="${b.h}" rx="14" fill="none" stroke="${col(c)}" stroke-width="3.5"/>` +
+          text(b.cx, b.cy + (n.note ? -6 : 9), n.label, { size: 26, weight: 700, color: c }) + text(b.cx, b.cy + 24, n.note, { size: 20, color: 'muted' })];
+      });
+      // An arrow runs between the two boxes' borders, along the line joining their centres.
+      const edge = (b, tx, ty) => { const dx = tx - b.cx, dy = ty - b.cy, t = Math.min((b.w / 2 + 8) / (Math.abs(dx) || 1e-9), (b.h / 2 + 8) / (Math.abs(dy) || 1e-9)); return [b.cx + dx * t, b.cy + dy * t]; };
+      for (const e of arrows) {
+        const a = box[e.from], b = box[e.to]; if (!a || !b) continue;
+        const [x1, y1] = edge(a, b.cx, b.cy), [x2, y2] = edge(b, a.cx, a.cy), c = e.color || 'muted';
+        const line = e.dashed ? `<path class="d" d="M${r1(x1)} ${r1(y1)} L${r1(x2)} ${r1(y2)}" fill="none" stroke="${col(c)}" stroke-width="3.5" stroke-dasharray="10 8"/>` + arrow(x2 - (x2 - x1) * 0.01, y2 - (y2 - y1) * 0.01, x2, y2, c, 3.5, 14)
+          : arrow(x1, y1, x2, y2, c, 3.5, 14);
+        // Its label sits off the line, on the side its normal points to.
+        const len = Math.hypot(x2 - x1, y2 - y1) || 1, nx = (y2 - y1) / len, ny = -(x2 - x1) / len, sgn = ny > 0 ? -1 : 1, ox = sgn * nx, oy = sgn * ny;
+        parts.push([`${e.from}_${e.to}`, line + text((x1 + x2) / 2 + ox * 16, (y1 + y2) / 2 + oy * 14 + (Math.abs(ox) > 0.3 ? 7 : 0), e.label,
+          { size: 20, color: c === 'muted' ? 'ink' : c, anchor: ox > 0.3 ? 'start' : ox < -0.3 ? 'end' : 'middle' })]);
+      }
+      if (p.caption) parts.push(['caption', text(w / 2, h + 44, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: Math.max(w, textWidth(p.caption, 24) + 20), h: h + (p.caption ? 60 : 10), parts: haloed(parts) };
+    },
+  },
+
+  field: {
+    doc: 'A vector field drawn as a grid of arrows from two expressions in x and y (fx, fy), e.g. fx "-y", fy "x" for a rotation or fx "x", fy "y" for a source. Optional closed loop (a circle, with its direction of travel) for circulation and curl, a box for flux and divergence, and marked points. Arrow lengths show relative strength. Parts: axes, arrows, loop, box, each point by its id, caption.',
+    params: obj({ x: { type: 'array', items: num, minItems: 2, maxItems: 2 }, y: { type: 'array', items: num, minItems: 2, maxItems: 2 }, fx: str, fy: str,
+      density: { type: 'integer', minimum: 4, maximum: 12 }, color,
+      loop: obj({ at: { type: 'array', items: num, minItems: 2, maxItems: 2 }, r: { type: 'number', exclusiveMinimum: 0 }, label: str, color }, ['at', 'r']),
+      box: obj({ from: { type: 'array', items: num, minItems: 2, maxItems: 2 }, to: { type: 'array', items: num, minItems: 2, maxItems: 2 }, label: str, color }, ['from', 'to']),
+      points: { type: 'array', maxItems: 4, items: obj({ id, x: num, y: num, label: str, color }, ['id', 'x', 'y']) },
+      caption: str }, ['x', 'y', 'fx', 'fy']),
+    example: { x: [-3, 3], y: [-2, 2], fx: '-y', fy: 'x', color: 'blue', loop: { at: [0, 0], r: 1.4, label: 'walk round this loop', color: 'orange' }, caption: 'the arrows push you along the whole loop: curl' },
+    check: (p) => {
+      const errs = [];
+      if (!(p.x[1] > p.x[0]) || !(p.y[1] > p.y[0])) errs.push({ message: 'x and y are [min, max] with max greater than min' });
+      for (const k of ['fx', 'fy']) { try { evalExpr(p[k], { x: 1, y: 1 }); } catch (e) { errs.push({ message: `${k}: ${e.message}`, fix: 'use x, y, numbers, + - * / ^ and sin cos tan exp ln log sqrt abs' }); } }
+      return errs;
+    },
+    render(p) {
+      const [xa, xb] = p.x, [ya, yb] = p.y, k = Math.min(660 / (xb - xa), 460 / (yb - ya)), L = 30, T = 30;
+      const W = (xb - xa) * k, H = (yb - ya) * k, X = (v) => L + (v - xa) * k, Y = (v) => T + H - (v - ya) * k;
+      const nx = p.density || 9, cell = W / nx, ny = Math.max(2, Math.round(H / cell)), c = p.color || 'blue';
+      const ox = Math.min(Math.max(0, xa), xb), oy = Math.min(Math.max(0, ya), yb);
+      const parts = [['axes', `<g class="d"><line x1="${L}" y1="${r1(Y(oy))}" x2="${r1(L + W)}" y2="${r1(Y(oy))}" stroke="${col('muted')}" stroke-width="2"/>` +
+        `<line x1="${r1(X(ox))}" y1="${T}" x2="${r1(X(ox))}" y2="${r1(T + H)}" stroke="${col('muted')}" stroke-width="2"/></g>`]];
+      const vecs = [];
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const x = xa + ((i + 0.5) * (xb - xa)) / nx, y = ya + ((j + 0.5) * (yb - ya)) / ny;
+        const u = evalExpr(p.fx, { x, y }), v = evalExpr(p.fy, { x, y });
+        if (Number.isFinite(u) && Number.isFinite(v)) vecs.push([x, y, u, v, Math.hypot(u, v)]);
+      }
+      const big = Math.max(1e-9, ...vecs.map((q) => q[4]));
+      // Lengths go with the square root of the strength, so weak arrows stay readable beside strong ones.
+      parts.push(['arrows', vecs.filter((q) => q[4] > big * 1e-3).map(([x, y, u, v, m]) => {
+        const len = cell * 0.82 * Math.sqrt(m / big), dx = (u / m) * len, dy = -(v / m) * len;
+        return arrow(X(x) - dx / 2, Y(y) - dy / 2, X(x) + dx / 2, Y(y) + dy / 2, c, 3, Math.min(11, len * 0.4));
+      }).join('')]);
+      if (p.loop) {
+        const lc = p.loop.color || 'orange', cx = X(p.loop.at[0]), cy = Y(p.loop.at[1]), r = p.loop.r * k;
+        parts.push(['loop', `<circle class="d" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(r)}" fill="none" stroke="${col(lc)}" stroke-width="5"/>` +
+          arrow(cx + 1, cy - r, cx - 1, cy - r, lc, 5, 18) + text(cx, cy + r + 34, p.loop.label, { size: 24, weight: 700, color: lc })]); // counter-clockwise
+      }
+      if (p.box) {
+        const bc = p.box.color || 'green', x0 = Math.min(X(p.box.from[0]), X(p.box.to[0])), y0 = Math.min(Y(p.box.from[1]), Y(p.box.to[1]));
+        const w = Math.abs(X(p.box.to[0]) - X(p.box.from[0])), h = Math.abs(Y(p.box.to[1]) - Y(p.box.from[1]));
+        parts.push(['box', `<rect class="d" x="${r1(x0)}" y="${r1(y0)}" width="${r1(w)}" height="${r1(h)}" fill="none" stroke="${col(bc)}" stroke-width="5"/>` + text(x0 + w / 2, y0 - 16, p.box.label, { size: 24, weight: 700, color: bc })]);
+      }
+      for (const pt of p.points || []) parts.push([pt.id, `<circle class="f" cx="${r1(X(pt.x))}" cy="${r1(Y(pt.y))}" r="9" fill="${col(pt.color, 'yellow')}"/>` +
+        text(X(pt.x) + 14, Y(pt.y) - 14, pt.label, { size: 24, weight: 700, color: pt.color || 'yellow', anchor: 'start' })]);
+      if (p.caption) parts.push(['caption', text(L + W / 2, T + H + 44, p.caption, { size: 24, color: 'yellow' })]);
+      return { w: Math.max(L + W + 30, textWidth(p.caption, 24) + 20), h: T + H + (p.caption ? 60 : 20), parts: haloed(parts) };
+    },
+  },
 };
 
 // A small, safe expression evaluator (no eval): numbers, variables, + - * / ^, parentheses, pi, e and common

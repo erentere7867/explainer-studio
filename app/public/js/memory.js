@@ -58,15 +58,19 @@ function addRow({ label, placeholder, button, max, add }) {
 const removeBtn = (what, onclick) => h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Remove ${what}`, onclick }, icon('close'));
 
 /** The student's courses: `dates` shows each one's exam date to set, `empty` is said when there are none. */
-function courseList({ dates = false, remove = true, empty }) {
+function courseList({ dates = false, remove = true, empty, changed }) {
   const list = h('div', { class: 'rows' });
   const draw = () => fill(list, store.memory.courses.length ? store.memory.courses.map((c) => h('div', { class: `row${dates ? ' dated' : ''}` },
     h('input', { class: 'row-name', value: c.name, maxlength: 80, autocomplete: 'off', 'aria-label': `Name of ${c.name}`,
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } },
       onchange: async (e) => { if (!e.target.value.trim() || !(await attempt(() => setCourse(c.id, { name: e.target.value })))) e.target.value = c.name; else draw(); } }),
     dates ? h('label', { class: 'row-date' }, h('span', {}, 'Exam'), h('input', { class: 'input tabular', type: 'date', min: today(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
-      onchange: async (e) => { if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam; } })) : null,
-    remove ? removeBtn(c.name, async () => { if (await attempt(() => dropCourse(c.id))) draw(); }) : null))
+      onchange: async (e) => {
+        if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam;
+        // Moved past another exam of the course: that one is next now, and is what the field shows and changes.
+        else if ((store.memory.courses.find((x) => x.id === c.id)?.exam || '') !== e.target.value) draw();
+      } })) : null,
+    remove ? removeBtn(c.name, async () => { if (await attempt(() => dropCourse(c.id))) { draw(); changed?.(); } }) : null))
     : h('div', { class: 'row none' }, empty));
   draw();
   return { list, draw };
@@ -138,11 +142,11 @@ export function welcomeView(root) {
 // ── the memory page ──────────────────────────────────────────────────────────────────────────────────────────────
 export function memoryView(root) {
   const section = (title, note, ...body) => h('section', { class: 'mem-sec' }, h('div', { class: 'mem-head' }, h('h2', {}, title), h('p', {}, note)), h('div', { class: 'mem-body' }, body));
-  const courses = courseList({ dates: true, empty: 'No courses yet.' });
   const prefs = h('div', { class: 'rows' });
+  const courses = courseList({ dates: true, empty: 'No courses yet.', changed: () => drawPrefs() }); // a removed course takes its own notes with it
   const drawPrefs = () => fill(prefs, store.memory.preferences.length
-    ? store.memory.preferences.map((p) => h('div', { class: 'row' }, h('span', { class: 'row-name' }, p.text), removeBtn(p.text, async () => { if (await attempt(() => dropPreference(p.id))) drawPrefs(); })))
-    : h('div', { class: 'row none' }, 'Nothing yet. For example: “more worked examples”, “skip the derivations”.'));
+    ? store.memory.preferences.map((p) => h('div', { class: 'row' }, h('span', { class: 'row-note' }, p.text, p.course && store.memory.courses.find((c) => c.id === p.course) ? h('small', { class: 'row-of' }, store.memory.courses.find((c) => c.id === p.course).name) : null), removeBtn(p.text, async () => { if (await attempt(() => dropPreference(p.id))) drawPrefs(); })))
+    : h('div', { class: 'row none' }, 'Nothing yet. Your tutor adds a note when you tell it something that should change how it teaches you.'));
   drawPrefs();
   const about = h('div', {});
   const drawAbout = () => fill(about, levelFields(), fieldInput());
@@ -156,7 +160,7 @@ export function memoryView(root) {
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
       section('Courses and exams', 'Named the way your school names them, with the exam dates you know.', courseAdder(courses.draw), courses.list),
       section('How you are taught', 'Pace and order shape every new lesson. The language is the one your tutor answers in.', teachingFields()),
-      section('Things you asked for', 'Standing requests your tutor keeps to.',
+      section('What it remembers', 'Notes your tutor keeps from what you told it, and your own standing requests. Remove any that is wrong.',
         addRow({ label: 'A request for your tutor', placeholder: 'Something your tutor should always do', button: 'Add', max: 200, add: async (t) => { await addPreference(t); drawPrefs(); } }), prefs),
       section('What it learned from your work', 'Weak and strong concepts come from your quizzes and reviews, not from this page.',
         h('button', { class: 'btn secondary', type: 'button', onclick: () => go('/review') }, 'Open your review', icon('chevron'))))));

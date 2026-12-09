@@ -3,8 +3,8 @@
 const listeners = new Set();
 export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null };
 
-export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick' };
-export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve' };
+export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick', topic: 'Lesson' };
+export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve', topic: 'Topic lesson' };
 
 export function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 const emit = () => listeners.forEach((f) => f(store));
@@ -24,6 +24,14 @@ export async function api(path, opts = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `request failed (${r.status})`);
   return j;
+}
+
+/** What a library entry is called: a topic's lesson, one question, or a set of them (a photo or PDF with several). */
+export const nounOf = (j) => (j?.kind === 'topic' ? 'lesson' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
+/** Where a library entry opens: a topic straight in its lesson once there is one to play or watch being written. */
+export function hrefOf(j) {
+  const part = j?.kind === 'topic' && Object.entries(j.lessons || {}).find(([, l]) => l.status !== 'failed')?.[0];
+  return part ? `/l/${j.id}/${part}` : `/u/${j.id}`;
 }
 
 /** The name an upload shows: the student's own, else its first question, else the file it came from. */
@@ -187,7 +195,7 @@ export async function setCourse(id, patch) {
 }
 export async function dropCourse(id) {
   await api(`/api/memory/courses/${id}`, { method: 'DELETE' });
-  remember({ courses: store.memory.courses.filter((c) => c.id !== id) });
+  remember({ courses: store.memory.courses.filter((c) => c.id !== id), preferences: store.memory.preferences.filter((x) => x.course !== id) });
 }
 export const addPreference = async (text) => remember({ preferences: [...store.memory.preferences, (await api('/api/memory/preferences', json('POST', { text }))).preference] });
 export async function dropPreference(id) {

@@ -158,7 +158,7 @@ export function resolveInlineCalc(board, scope = {}) {
     });
   };
   const resolveBlock = (blk) => {
-    if (!blk || typeof blk !== 'object') return;
+    if (!blk || typeof blk !== 'object' || blk.type === 'code') return; // code is shown as written
     if (blk.type === 'math' && typeof blk.tex === 'string') {
       blk.tex = replaceCalc(blk.tex, { inMath: true });
     } else if (blk.type === 'figure' && Array.isArray(blk.items)) {

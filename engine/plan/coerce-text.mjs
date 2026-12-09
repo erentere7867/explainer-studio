@@ -6,6 +6,7 @@ export function coerceBoardText(board) {
   const fixes = [];
   function visit(value, schema, path) {
     if (!schema) return value;
+    if (value && typeof value === 'object' && value.type === 'code') return value; // code is shown as written
     if (schema.anyOf && value && typeof value === 'object' &&
         typeof value.type === 'string' && Object.hasOwn(definitions, value.type)) {
       schema = definitions[value.type];
@@ -13,6 +14,10 @@ export function coerceBoardText(board) {
     if (schema.type === 'string' && typeof value === 'number' && Number.isFinite(value)) {
       fixes.push(`${path}: converted number to string`);
       return Object.is(value, -0) ? '-0' : String(value);
+    }
+    if (typeof value === 'string' && /&nbsp;|\u00a0/.test(value)) {
+      fixes.push(`${path}: non-breaking spaces made plain`);
+      return value.replace(/&nbsp;|\u00a0/g, ' ');
     }
     if (Array.isArray(value) && schema.items) {
       value.forEach((item, i) => {

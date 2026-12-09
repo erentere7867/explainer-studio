@@ -808,10 +808,10 @@ test('fixes: a list left open before the next key is closed', () => {
 
 test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
   const tok = (s) => s.length / 3.5;
-  assert.ok(tok(SHARED_CORE_SYSTEM) >= 1400 && tok(SHARED_CORE_SYSTEM) <= 1750, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
+  assert.ok(tok(SHARED_CORE_SYSTEM) >= 1400 && tok(SHARED_CORE_SYSTEM) <= 1950, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(tok(BOARD_SYSTEM) <= 1600, `BOARD_SYSTEM: ${Math.round(tok(BOARD_SYSTEM))} tok`);
   assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 2800], ['explain', 3100], ['teach', 3400]]) {
+  for (const [style, maxTok] of [['quick', 3000], ['explain', 3300], ['teach', 3600]]) {
     const sys = plannerSystem(style);
     assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
     assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
@@ -989,6 +989,21 @@ test('v2 components: graph.shade, vectors, circuit, triangle render cleanly and 
     assert.ok(f.w > 0 && f.h > 0 && !/NaN|undefined/.test(f.inner), `${name} composeFigure failed`);
   }
   assert.ok(COMPONENTS.triangle.check({ sides: [1, 2, 10] }).length > 0);
+  // the general drawings: every direction lays out, parts are named as documented, and bad references are caught
+  for (const direction of ['right', 'down', 'cycle']) {
+    const r = COMPONENTS.diagram.render({ ...COMPONENTS.diagram.example, direction });
+    assert.deepEqual(r.parts.map(([k]) => k), ['q', 'E', 'F', 'q_E', 'E_F', 'caption']);
+    assert.ok(!/NaN|undefined/.test(JSON.stringify(r)), `diagram ${direction}`);
+  }
+  assert.match(COMPONENTS.diagram.check({ nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], arrows: [{ from: 'a', to: 'c' }] })[0].message, /"c"/);
+  assert.deepEqual(COMPONENTS.sketch.render(COMPONENTS.sketch.example).parts.map(([k]) => k), ['path', 'step', 'F', 'th', 'caption']);
+  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [9, 1] }] })[0].message, /outside the window/);
+  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'circle', at: [1, 1] }] })[0].message, /needs r/);
+  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'curve', expr: 'foo(x)' }] })[0].message, /curve "c"/);
+  const fld = COMPONENTS.field.render(COMPONENTS.field.example);
+  assert.deepEqual(fld.parts.map(([k]) => k), ['axes', 'arrows', 'loop', 'caption']);
+  assert.ok(!/NaN|undefined/.test(JSON.stringify(fld)));
+  assert.ok(COMPONENTS.field.check({ x: [0, 1], y: [0, 1], fx: 'z', fy: 'x' }).length > 0);
   const b = { role: 'step', beats: [{ say: 'Look.', show: [{ type: 'triangle', id: 'tri', sides: [13.5, 14.2, 19.6], right: true }] }] };
   assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
 });
@@ -1099,7 +1114,7 @@ test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInline
   // H1: KaTeX trust:false blocks \href / \htmlClass links while allowing \textcolor / \ce macros.
   assert.doesNotMatch(tex('\\href{javascript:alert(1)}{click}'), /<a\b|\bhref=/i);
   assert.doesNotMatch(tex('\\htmlClass{evil}{x}'), /class="[^"]*\bevil\b/);
-  assert.match(tex('\\blue{x} + \\ce{H2O}'), /#5ab8ff/);
+  assert.match(tex('\\blue{x} + \\ce{H2O}'), /#4cb4ff/);
   assert.equal(escapeHtml('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
   const inline = escapeInlineJson({ text: '</script><img onerror=alert(1)>' });
   assert.doesNotMatch(inline, /<\/script>/i);

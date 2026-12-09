@@ -91,7 +91,7 @@ export function cheatView(root, jobId) {
 
   root.replaceChildren(
     h('header', { class: 'topbar' },
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back to upload', onclick: () => go(`/u/${jobId}`) }, icon('left')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back to the questions', onclick: () => go(`/u/${jobId}`) }, icon('left')),
       h('div', { class: 'title' }, h('div', { class: 'stack' }, h('b', {}, 'Exam Cheat Sheet'), subEl)),
       copyBtn,
       printBtn),
@@ -185,7 +185,7 @@ export function cheatView(root, jobId) {
           h('b', {}, 'Could not load cheat sheet'),
           friendly(e),
           h('div', { style: { marginTop: 'var(--s4)', display: 'flex', gap: 'var(--s2)', justifyContent: 'center' } },
-            h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to upload'),
+            h('button', { class: 'btn secondary sm', type: 'button', onclick: () => go(`/u/${jobId}`) }, 'Back to the questions'),
             h('button', { class: 'btn primary sm', type: 'button', onclick: () => cheatView(root, jobId) }, 'Try again'))));
     });
 

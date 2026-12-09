@@ -109,9 +109,11 @@ if (cmd === 'live') {
   const { liveFeed, liveLesson } = await import('./ai/live.mjs');
   const { questionNumberOf } = await import('./ai/question-board.mjs');
   const { set, files } = await questionSet();
-  const { values } = settings, explanation = values.explanation;
+  const { values } = settings;
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
+  // A question that is a topic to teach ({ id, topic: { topic, knows, depth, course } }) gets the topic lesson.
+  const explanation = q.teach ? 'topic' : values.explanation;
   const id = partId(q.id, explanation), outDir = outOf(id);
   const check = argv.includes('--check') ? async (dir, timeline) => {
     say('stage', { stage: 'checking', label: 'Checking the boards' });
@@ -119,12 +121,13 @@ if (cmd === 'live') {
     try { const problems = await checkPart(b, server, dir, timeline, id); console.log(problems.length ? problems.join('\n') : 'check: every board fits'); return problems; }
     finally { await b.close(); server.close(); }
   } : null;
-  say('stage', { stage: 'solving', label: 'Solving it with code' });
+  if (!q.teach) say('stage', { stage: 'solving', label: 'Solving it with code' });
   let exitCode = 0;
   try {
     const r = await liveLesson({
       q, constants: set.constants, files, style: explanation, options: settings.options, learner: lesson.learner || null,
-      lesson: { ...lesson, short: lesson.short || lesson.title }, label: `Question ${questionNumberOf(q)}`,
+      topic: q.teach || null,
+      lesson: { ...lesson, short: lesson.short || lesson.title }, label: q.teach ? String(q.teach.topic).slice(0, 60) : `Question ${questionNumberOf(q)}`,
       llm: values.planner, solverLlm: values.solver, ...solvedDirs(), outDir, check,
     });
     writeFileSync(join(lessonDir, `${id}.json`), `${JSON.stringify(r.plan, null, 1)}\n`);

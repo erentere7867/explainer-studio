@@ -61,7 +61,7 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
         const snapshot = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
         const messages = tutorMessages({
           record: questionRecord(ctx), turns: snapshot.turns || [], screen, message, intent, image, imageMime, source,
-          learner: [memory?.tutorText(job.userId || 'owner', tz), learning.profile(job, part)].filter(Boolean).join(' '), mode,
+          learner: [memory?.tutorText(job.userId || 'owner', tz, job.courseId || ''), learning.profile(job, part)].filter(Boolean).join(' '), mode,
         });
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
         const shown = [];

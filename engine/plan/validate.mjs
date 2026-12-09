@@ -174,11 +174,16 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     ids.set(id, info);
   };
   let blocks = 0, boardWords = 0, boardPause = 0;
+  const load = { L: 0, R: 0 }; // a rough height of each column, in lines of board writing
   board.beats.forEach((beat, ki) => {
     const kpath = `${bpath}.beats[${ki}]`;
     (beat.show || []).forEach((blk, si) => {
       const path = `${kpath}.show[${si}] (${blk.type})`;
       blocks++;
+      const col = blk.side === 'right' ? 'R' : 'L';
+      load[col] += COMPONENTS[blk.type] || ['figure', 'sketch', 'diagram', 'field'].includes(blk.type) ? 4
+        : blk.type === 'code' ? 1 + (blk.lines?.length || 0) / 3 : blk.type === 'table' ? 1 + (blk.rows?.length || 0) / 2
+        : blk.type === 'list' ? 0.7 * (blk.items?.length || 1) : blk.type === 'box' ? 1.5 : 1;
       const checkBlock = (b, p, inFigure) => {
         const { type, id, side, at, ...fields } = b;
         const isComponent = !!COMPONENTS[type];
@@ -276,7 +281,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
         if (t.kind !== 'component' || !part) { err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head }); return; }
-        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
+        if (!t.parts.includes(part)) { err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `. The voice names "${part}" here, so it must be drawn: add a shape {"id":"${part}","kind":...} to the "shapes" list of the sketch block "${head}" where it is first shown (a beat cannot add shapes later), and keep this cue. Do not return the board unchanged` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part }); return; }
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {
         if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
@@ -303,6 +308,8 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 6–7 s for recap questions');
     }
   });
+  if (ctx.key && style.keyOn?.includes(board.role) && !res.keyCount) err(bpath, `the ${board.role} board never says the key sentence word for word`, `end one beat's "say" with exactly: ${plan.key_sentence}`);
+  if (style.asks === 'topic' && Math.max(load.L, load.R) > 7) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column. Keep the drawing whole, with every shape the voice names, and put the writing in the column the drawing is not in (a block without "side" is on the left, "side": "right" on the right); keep at most three short blocks in the drawing\'s own column, or move part of the writing to its own board');
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');
@@ -387,9 +394,10 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
     if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
   }
   for (const [role, n] of Object.entries(style.max || {})) {
-    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, 'merge steps: each board can carry two short calculations');
+    if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, `merge ${role} boards: each board can carry two short ${role === 'step' ? 'calculations' : 'points'}`);
   }
-  if (plan.boards[0]?.role !== 'question') err('boards[0]', 'the first board must be the question', ROLES.question);
+  const first = style.first || 'question';
+  if (plan.boards[0]?.role !== first) err('boards[0]', `the first board must be the ${first}`, style.roleText(first));
   const lastBoard = plan.boards.at(-1);
   if (Array.isArray(lastBoard?.beats) && lastBoard.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 

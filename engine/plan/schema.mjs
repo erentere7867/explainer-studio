@@ -22,6 +22,12 @@ export const ROLES = {
   answer: 'Pick the option and strike the rest; sense checks (sign, estimate, everyday comparison) and the most likely trap.',
   spot: 'How to recognise this type next time: the clues and the recipe in 3–5 coloured steps, and one variant.',
   recap: 'Say it back: 2–3 questions, a pause, short answers, and the key sentence word for word.',
+  // A lesson that teaches a topic (no question was asked):
+  hook: 'One concrete situation the student can picture, and the puzzle in it that this topic answers. No definitions, no symbols, and not the answer: the puzzle is left open. Ends with a prediction pause.',
+  build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
+  example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
+  mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
+  try: 'The student\'s turn: one short question that uses the idea in a slightly new way, a pause, then the answer and the one-line reason.',
 };
 
 /**
@@ -65,6 +71,21 @@ export const STYLES = {
     },
   },
 };
+
+// A topic lesson teaches one idea in a few minutes; no question was asked, so it opens on a hook, and its worked
+// example is the part the solver computes.
+STYLES.topic = {
+  name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
+  brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
+  required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
+  ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
+  roles: {
+    picture: 'The hook\'s situation as a drawing, built part by part while it is described: the one picture the rest of the lesson keeps pointing at. Every part the voice names is a shape in the drawing. The puzzle stays open: no formula, no answer yet.',
+    recap: 'The whole lesson in three short lines (what it is, how to use it, the mistake to avoid), the key sentence word for word, and one line on what to learn next.',
+  },
+};
+/** The styles a student picks for a question of their own (a topic lesson is asked for by topic, not picked). */
+export const QUESTION_STYLES = Object.fromEntries(Object.entries(STYLES).filter(([, s]) => !s.asks));
 
 const styleCache = new Map();
 
@@ -112,6 +133,8 @@ export const BLOCKS = {
   box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
     schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'title', 'text']) },
   table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 2, maxItems: 8, items: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } } } }, ['rows']) },
+  code: { doc: 'Program code or pseudocode, one string per line, written line by line in a monospace face (indent with spaces). Plain text: no markup, no TeX. Never put code in a math block.',
+    schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', maxLength: 64 } } }, ['lines']) },
   options: { doc: 'Answer options A, B, C... Cue targets are "<id>.A" etc. Needs an id.',
     schema: obj({ items: { type: 'array', minItems: 2, maxItems: 8, items: str }, cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']) },
   molecule: { doc: 'Rotating 3D molecule: atoms with element and position (Å), bonds [i, j, order], optional lone pairs.',

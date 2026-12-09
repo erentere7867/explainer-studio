@@ -12,9 +12,9 @@ const wordsCache = createLruCache(2048);
 
 // One colour per quantity, the same in text, formulas and drawings, so a viewer links "the green bit of the bar" to
 // "the green term of the equation" without words. In TeX: \blue{...}; in text: {blue|...}.
-export const COLORS = { blue: '#5ab8ff', orange: '#ff8a4c', green: '#4fd6a6', purple: '#e08cff', grey: '#a8b3c7',
-  yellow: '#ffd166', pink: '#ff7aa8' };
-// '#' must be doubled inside a KaTeX macro, or '#5ab8ff' reads as argument 5.
+export const COLORS = { blue: '#4cb4ff', orange: '#ff9a3d', green: '#3fe29b', purple: '#cf8cff', grey: '#a9a9a4',
+  yellow: '#ffd84a', pink: '#ff6b98' };
+// '#' must be doubled inside a KaTeX macro, or '#4cb4ff' reads as argument 5.
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{${v.replace('#', '##')}}{#1}`]));
 
 export function tex(src, display = false) {
@@ -83,6 +83,9 @@ export const Box = (kind, title, s, o = {}) =>
 /** Table; rows appear one by one. Cells use the inline markup. First row is the header. */
 export const Table = (rows, o = {}) => block('rows', `<table class="tbl">${rows.map((r, i) =>
   `<tr class="row">${r.map((c) => (i ? `<td>${words(c)}</td>` : `<th>${words(c)}</th>`)).join('')}</tr>`).join('')}</table>`, o);
+/** Program code, written line by line. Nothing in it is markup. */
+export const Code = (lines, o = {}) => block('rows', `<pre class="code">${lines.map((l) =>
+  `<div class="row">${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ' '}</div>`).join('')}</pre>`, o);
 /** Drawing. Elements with class "d" are drawn stroke by stroke, "f" fade in, in document order; add "later" and an
  * id to hold an element back until show(id). Use the CSS variables (--ink, --yellow, ...) for colours. o.scale sets
  * the drawing size (default 1.6 px per unit). */

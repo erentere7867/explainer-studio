@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { MIME } from '../../engine/ai/extract.mjs';
-import { STYLES } from '../../engine/plan/schema.mjs';
+import { QUESTION_STYLES as STYLES } from '../../engine/plan/schema.mjs';
 import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
 import { parseMultipart, readJson, send } from '../http.mjs';
@@ -89,21 +89,20 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
       if (ext !== null && !MIME[ext]) return reply(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
       const uploadLimit = config.UPLOADS_PER_HOUR || 5;
       if (!ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} upload${uploadLimit === 1 ? '' : 's'} an hour at most; try again later` });
-      const id = randomBytes(6).toString('hex'), dir = join(config.DATA, 'jobs', id);
-      await mkdir(dir, { recursive: true });
       let parsedSettings = {};
       try { parsedSettings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
-      const job = { id, userId: user.id, created: Date.now(), settings: jobs.cleanSettings(parsedSettings), lessons: {}, questions: [] };
-      if (ext !== null) {
-        const uploadPath = join(dir, `upload${ext}`);
-        await writeFile(uploadPath, Buffer.from(await file.arrayBuffer()));
-        await jobs.downscale(uploadPath);
-        Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });
-        jobs.ensureCoverBackground(job);
-      } else {
-        await writeFile(join(dir, 'text.txt'), text.slice(0, 20000));
-        job.name = text.slice(0, 60).replace(/\s+/g, ' ');
+      if (ext === null) {
+        const made = await jobs.createText(user, { text, settings: parsedSettings, courseId: form.has('course') ? String(form.get('course')) : null });
+        return reply(res, 200, { id: made.id, job: jobs.publicJob(made) });
       }
+      const id = randomBytes(6).toString('hex'), dir = join(config.DATA, 'jobs', id);
+      await mkdir(dir, { recursive: true });
+      const job = { id, userId: user.id, created: Date.now(), settings: jobs.cleanSettings(parsedSettings), lessons: {}, questions: [] };
+      const uploadPath = join(dir, `upload${ext}`);
+      await writeFile(uploadPath, Buffer.from(await file.arrayBuffer()));
+      await jobs.downscale(uploadPath);
+      Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });
+      jobs.ensureCoverBackground(job);
       jobs.set(id, job);
       // A course chosen with the upload ('' for none on purpose); left out, the app files it once it is read.
       if (form.has('course') && !jobs.setCourse(job, String(form.get('course')))) delete job.courseId;

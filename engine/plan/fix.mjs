@@ -350,6 +350,14 @@ export function checkBoard(plan, bi, ctx, verified) {
         message: `could not compare the answer box with the verified answer ${expected}` });
     }
   }
+  // A topic lesson's worked example: a result it boxes is the computed one.
+  if (board?.role === 'example' && Number.isFinite(verified?.value)) {
+    const wrong = (Array.isArray(board.beats) ? board.beats : []).flatMap((beat) => Array.isArray(beat?.show) ? beat.show : [])
+      .some((b) => b?.type === 'box' && b.kind === 'answer' && typeof b.text === 'string' && compareOpenAnswer(b.text, verified) === false);
+    if (wrong) r.errors.push({ code: 'ANSWER_VALUE_WRONG', path: `boards[${bi}]`,
+      message: `the example's answer box must show the computed result ${verified.value}${verified.unit ? ` ${verified.unit}` : ''}`,
+      fix: 'show the computed result in the box with kind "answer"' });
+  }
   return r;
 }
 

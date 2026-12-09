@@ -13,7 +13,7 @@
 // Files in outDir: live.html (the page), live.json (the boards that are ready, read by the page), seg/<k>.* (each
 // board), ai/plan.json (the lesson so far, read by the tutor), ai/live-summary.json (calls, tokens, timings). Progress
 // goes out as typed events (engine/events.mjs: stage, board, solved, cost, done, failed) next to the log lines.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
@@ -30,9 +30,10 @@ import { BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plann
 import { dollars, totals } from './prices.mjs';
 import { capHit, complete, mergeUsage, parseJsonAnswer, stream } from './provider.mjs';
 import { solve } from './solve.mjs';
+import { designText, designTopic, topicOutline, topicPrompt } from './topic.mjs';
 
-export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384 }, board: 4096 };
-export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none' } };
+export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
+export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
 
 /** JSON-stage model caller with prompt/response logging and automatic 2x maxTokens retry on cap hit. */
 export async function callStage({ qid, ai, stage, model, system, messages, opts = {}, count, onRecord, log = console.log }) {
@@ -94,6 +95,7 @@ export function computePlaybackStall(boards) {
  * verified one (the harness has written a missing answer board by then, so this is one it could not write). The rest
  * (the template's order and counts, pauses, the key sentence) is the lesson's shape: kept, and reported. */
 export const isBlocking = isBlockingLessonError;
+const CUE_CODES = new Set(['UNKNOWN_ID', 'UNKNOWN_PART', 'NO_PARTS', 'REVEAL_NEEDS_PART', 'OPTION_CUE_INVALID']);
 
 /** The required boards missing before a board of role `next` (all of them when next is null): the style's required
  * roles ranked before it that were not placed often enough, in the template's order. */
@@ -107,6 +109,7 @@ export function missingRoles(placed, style, options = {}, next = null) {
 
 /** What a board the harness writes itself must do, beyond its role (boardWritePrompt's note). */
 function writeNote(role, { verified, entry, label }) {
+  if (entry?.note) return `What the lesson's design puts on it: ${entry.note}`;
   if (role === 'answer') return verified?.option ? `Show the options (an "options" block, id "o", the options exactly as given) and pick option ${verified.option} with an "answer" cue; one sense check; the likely trap.`
     : 'Show the computed answer in an answer box (no options block); one sense check; the likely trap.';
   if (role === 'step') return entry?.answers ? `It answers: ${entry.answers}` : '';
@@ -156,7 +159,7 @@ function depthOf(text) {
  */
 export function lessonStream({ label, style, options, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
-  const out = { boards, plan: null, push, pushDelta };
+  const out = { boards, plan: null, push, pushDelta, taken: 0, skip: 0, cut: false };
   let held = null, heldDepth = 0; // push(line) compatibility for a writer that pretty-prints its JSON across lines
   let scanInStr = false, scanEsc = false, depth = 0, buf = '';
   let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false;
@@ -288,6 +291,8 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     }
     if (!obj.role || !Array.isArray(obj.beats)) { log(`${id}: a line that is not a board was skipped`); return events; }
     if (qb && obj.role === 'question') { log(`${id}: the question board again was skipped (it is playing already)`); return events; }
+    if (out.skip > 0) { out.skip--; return events; } // a second stream: the boards the first one already gave
+    out.taken++;
     const fixes = prepareBoard(out.plan, obj);
     events.push({ board: boards.push(obj) - 1, fixes });
     return events;
@@ -297,12 +302,13 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     if (held === null && depth === 0 && boardDepth === 0) return [];
     held = null; heldDepth = 0; depth = 0; boardDepth = 0; inBoards = false; buf = ''; boardBuf = ''; streamedOuter = false; candidate = null;
     log(`${id}: an incomplete streamed object was skipped`);
+    out.cut = true;
     return [];
   };
   return out;
 }
 
-export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, learner = null, lesson, label, llm, solverLlm = llm,
+export async function liveLesson({ q, constants, files = [], style = 'teach', options = {}, learner = null, topic = null, lesson, label, llm, solverLlm = llm,
   cacheDir, sharedDir = null, outDir, maxBoardRepairs = 1, parallel = 3, check = null, log = console.log }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
@@ -379,31 +385,54 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
 
   const source = { text: q.text, options: q.options || [], constants: constants || '' };
   try {
-    // 1. The question board and 2. the solution, at the same time.
-    emit('stage', { stage: 'solving', label: 'Solving it with code' });
-    const solving = solve({
-      q, constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null,
-      tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log,
-    });
-    solving.catch(() => {}); // awaited below
-    // The question board: compiled deterministically without a model call; if uncompilable, the writer writes it.
-    const qb = questionBoard(q, { style, options, label });
-    if (qb) { log(`${q.id}: question board compiled deterministically (no model call)`); mark('question board written'); place(0, qb, 'question'); }
-    const sol = await solving;
+    const solveArgs = { constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null,
+      tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log };
+    let qb = null, sol, design = null;
+    if (topic) {
+      // A topic lesson: designed, the design read again for wrong statements, and its worked example solved with code.
+      emit('stage', { stage: 'designing', label: 'Planning the lesson' });
+      const d = await designTopic({ topic, learner, log, id: q.id,
+        call: (stage, system, prompt, opts) => call(stage, llm, system, [{ role: 'user', content: prompt }], { json: true, ...opts }),
+        solveExample: async (text, again) => {
+          emit('stage', { stage: 'solving', label: 'Checking the example' });
+          // Only the example the lesson teaches stays in this upload's solutions (the tutor reads the one it finds).
+          if (again && cacheDir && existsSync(cacheDir)) for (const f of readdirSync(cacheDir)) if (f.startsWith(`${q.id}-`) && f.endsWith('.json')) rmSync(join(cacheDir, f), { force: true });
+          if (!text) return null; // the corrected example is not a calculation
+          // A corrected example is solved afresh: sharing by near-identical wording would hand it the discarded one's answer.
+          return solve({ q: { id: q.id, text, options: [] }, ...solveArgs, ...(again && { sharedDir: null }) }); } });
+      design = d.design;
+      summary.design = { title: design.title, problems: d.problems };
+      writeFileSync(join(ai, 'design.json'), JSON.stringify(design, null, 1));
+      mark('designed');
+      sol = d.sol || { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {} }, verified: { option: null }, summary: {}, calls: [] };
+      label = design.title;
+      q = { ...q, concepts: design.concepts.length ? design.concepts : q.concepts };
+    } else {
+      // 1. The question board and 2. the solution, at the same time.
+      emit('stage', { stage: 'solving', label: 'Solving it with code' });
+      const solving = solve({ q, ...solveArgs });
+      solving.catch(() => {}); // awaited below
+      // The question board: compiled deterministically without a model call; if uncompilable, the writer writes it.
+      qb = questionBoard(q, { style, options, label });
+      if (qb) { log(`${q.id}: question board compiled deterministically (no model call)`); mark('question board written'); place(0, qb, 'question'); }
+      sol = await solving;
+    }
     mark('solved');
     summary.solver = sol.summary.solver;
     summary.calls.push(...sol.calls); // solve.mjs emitted their cost events, and the solved event, as they happened
     if (sol.summary.corrected) summary.corrected = sol.summary.corrected;
     const verified = sol.verified;
     if (q.key && verified.option !== q.key) throw new Error(`solver answered ${verified.option}, key says ${q.key}; no lesson written`);
-    source.text = sol.q.text;
+    source.text = design ? designText(design) : sol.q.text;
     source.options = sol.q.options || [];
 
     // 3. The rest of the lesson, streamed board by board.
     // learner: the student's profile, for this prompt only (the plan, shared by students, never keeps it).
     const facts = sol.run.facts, computed = sol.run.computed || {};
-    const { system, prompt } = plannerRequest({ q: sol.q, solved: sol.solved, facts, verified, style, options: learner ? { ...options, learner } : options,
-      qb, corrected: qb && sol.summary.corrected });
+    const { system, prompt } = design
+      ? { system: plannerSystem(style), prompt: topicPrompt(design, facts, verified, style, learner ? { ...options, learner } : options) }
+      : plannerRequest({ q: sol.q, solved: sol.solved, facts, verified, style, options: learner ? { ...options, learner } : options,
+        qb, corrected: qb && sol.summary.corrected });
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
     emit('stage', { stage: 'writing', label: 'Writing the lesson' });
     const writer = lessonStream({ label, style, options, qb, verified, source, facts, computed, concepts: q.concepts, log, id: q.id });
@@ -441,6 +470,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         }
       }
       r = liveBoardReport(r);
+      // A cue that points at nothing is the harness's to fix (retargeted, or taken out): the board is right without it.
+      const settleCues = () => {
+        const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted });
+        if (fixes.length) (summary.fixed ||= []).push(...fixes);
+        return liveBoardReport(report);
+      };
       for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
         const req = repairRequest({ plan, bi, report: r, style, options });
@@ -459,6 +494,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
         r = liveBoardReport(settle(bi));
       }
+      if (r.errors.length) r = settleCues(); // before a board is dropped: what the harness can still put right itself
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
       for (const w of r.warnings) log(`${q.id}: board ${bi + 1} warning: ${w.path}: ${w.message}`);
       if (!r.errors.length) {
@@ -489,7 +525,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     };
     // The completion guarantee: a board the lesson needs, written on its own (BOARD_SYSTEM, thinking off) where it goes,
     // then checked, fixed and repaired like any other. `instead`: the dropped board it replaces.
-    const outline = lessonOutline(style, options, sol.solved, { label });
+    const outline = design ? topicOutline(design) : lessonOutline(style, options, sol.solved, { label });
     const stepEntries = outline.filter((e) => e.role === 'step');
     writeMissing = async (role, title, next, instead) => {
       if (!plan) return;
@@ -500,31 +536,45 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       const name = title || origName || entry.title?.replace(' · …', ` · ${(entry.answers || '').split(' Then:')[0]}`) || role;
       const view = { ...plan, boards: shown.slice() }; // the boards placed so far, in their order
       log(`${q.id}: writing the missing ${role} board ("${name}")`);
-      let board;
-      try {
-        const text = await call('board-write', llm, BOARD_SYSTEM, [{ role: 'user', content: boardWritePrompt(view, view.boards.length,
-          { role, title: name, style, options, next, note: writeNote(role, { verified, entry, label }) }) }], { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' });
-        board = parseJsonAnswer(text);
-      } catch (e) { if (e.needResponse) throw e; log(`${q.id}: the ${role} board could not be written: ${e.message}`); return; } // agent: wait for it
-      if (!board || !Array.isArray(board.beats)) { log(`${q.id}: the ${role} board written was not a board`); return; }
-      Object.assign(board, { role, title: instead !== undefined ? (origName || board.title || name) : (board.title || name) });
-      const fixes = prepareBoard(plan, board);
-      if (fixes.length) (summary.normalized ||= []).push(...fixes);
-      const bi = boards.push(board) - 1;
-      const a = await acceptBoard(bi);
+      // A topic lesson is its template: a board it needs is tried again, told what was wrong with the last try.
+      let a, bi, board, wrong = '';
+      for (let attempt = 1; attempt <= (design ? 3 : 1) && !a; attempt++) {
+        try {
+          const text = await call('board-write', llm, BOARD_SYSTEM, [{ role: 'user', content: boardWritePrompt(view, view.boards.length,
+            { role, title: name, style, options, next, note: writeNote(role, { verified, entry, label }) + wrong }) }], { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' });
+          board = parseJsonAnswer(text);
+        } catch (e) { if (e.needResponse) throw e; log(`${q.id}: the ${role} board could not be written: ${e.message}`); return; } // agent: wait for it
+        if (!board || !Array.isArray(board.beats)) { log(`${q.id}: the ${role} board written was not a board`); return; }
+        Object.assign(board, { role, title: instead !== undefined ? (origName || board.title || name) : (board.title || name) });
+        const fixes = prepareBoard(plan, board);
+        if (fixes.length) (summary.normalized ||= []).push(...fixes);
+        bi = boards.push(board) - 1;
+        a = await acceptBoard(bi);
+        if (!a) wrong = `\nThe last attempt at this board was thrown away for: ${summary.dropped.at(-1).errors.slice(0, 4).map((e) => e.message).join('; ')}. Write a simpler board: at most six blocks, at most one drawing, every id used once.`;
+      }
       if (!a) return;
       (summary.written ||= []).push({ bi, role, title: board.title, ...(instead !== undefined && { instead }) });
       startBuild(a.board, bi, a.held);
       placed.push(role);
     };
     // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
-    const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
-      maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
-      (d) => writer.pushDelta(d).forEach(handle));
-    writeFileSync(join(ai, 'planner-1.txt'), r.text);
-    record('planner', 1, llm, r);
-    if (capHit(r.finish)) throw new Error('the lesson writer hit its token cap; not publishing a cut lesson');
-    for (const ev of writer.end()) handle(ev);
+    const write = async (n) => {
+      const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
+        maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
+        (d) => writer.pushDelta(d).forEach(handle));
+      writeFileSync(join(ai, `planner-${n}.txt`), r.text);
+      record('planner', n, llm, r);
+      if (capHit(r.finish)) throw new Error('the lesson writer hit its token cap; not publishing a cut lesson');
+      for (const ev of writer.end()) handle(ev);
+    };
+    await write(1);
+    // A stream that stopped in the middle of a board (the connection, or the model) is asked once more; the boards it
+    // already gave are playing and are passed over, so the rest is written as one lesson rather than board by board.
+    if (writer.cut && plan) {
+      log(`${q.id}: the lesson writer stopped mid-lesson after ${writer.taken} board(s); asking for the rest`);
+      writer.cut = false; writer.skip = writer.taken;
+      await write(2);
+    }
     mark('lesson written');
     if (!plan) throw new Error('the lesson writer returned no lesson');
     emit('stage', { stage: 'recording', label: 'Recording the last boards' });
@@ -545,7 +595,9 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     // the whole lesson shows splits two ways: a wrong or missing answer still fails it; its shape (a dropped "spot"
     // board, the number of steps or pauses, how often the key sentence is said) is kept as a warning, so a correct lesson
     // that is a board short is not thrown away after it played.
-    const blocking = report.errors.filter(isBlocking), shape = report.errors.filter((e) => !isBlocking(e));
+    // A topic lesson short of a board it needs (no picture, no build) does not teach the topic: that fails it too.
+    const blocks = (e) => isBlocking(e) || (Boolean(design) && /style needs (a|\d+) "/.test(e.message));
+    const blocking = report.errors.filter(blocks), shape = report.errors.filter((e) => !blocks(e));
     summary.lesson = { errors: blocking, shape, warnings: report.warnings.length, stats: report.stats };
     if (shape.length) log(`${q.id}: kept with ${shape.length} shape problem(s): ${shape.map((e) => e.message).join('; ')}`);
     if (blocking.length) throw new Error(formatReport({ errors: blocking, warnings: [] }));

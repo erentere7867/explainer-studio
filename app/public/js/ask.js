@@ -1,14 +1,16 @@
-// The ask box: where a question starts. Type or paste it, or attach a photo, a scan or a PDF (the button, a drop or a
-// paste); it is read at once and opens as an upload. On a course's page it is filed under that course.
+// The ask box: where everything starts. On the home page what is typed goes to the study agent (agent.js); a file, or
+// anything on a course's page, is a question: type or paste it, or attach a photo, a scan or a PDF (the button, a drop or a
+// paste); it is read at once and opens as a question set. How a question is explained is chosen only where a question is
+// sent: with words for the agent there is no picker (the agent uses the student's usual way, or the one they ask for). On a course's page it is filed under that course.
 import { h, icon, menu } from './dom.js';
 import { sendQuestion } from './sheets.js';
 import { LONG, friendly, getSetting, store } from './store.js';
 
 const FILE = /^(image\/|application\/pdf$|text\/)/;
 
-export function askBox({ courseId = null, placeholder = 'Type or paste a question' } = {}) {
+export function askBox({ courseId = null, placeholder = 'Type or paste a question', onAsk = null } = {}) {
   let file = null, explanation = getSetting('explanation') || 'teach', busy = false;
-  const text = h('textarea', { rows: 1, placeholder, 'aria-label': 'Your question', oninput: () => { grow(); sync(); } });
+  const text = h('textarea', { rows: 1, placeholder, 'aria-label': onAsk ? 'Your message' : 'Your question', oninput: () => { grow(); sync(); } });
   const grow = () => { text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 220)}px`; };
   const picked = h('div', { class: 'ask-file', hidden: true });
   const err = h('p', { class: 'error small', role: 'alert', hidden: true });
@@ -30,13 +32,15 @@ export function askBox({ courseId = null, placeholder = 'Type or paste a questio
       onclick: () => { explanation = k; drawKind(); } })), { label: 'How it is explained' }) });
   const drawKind = () => kind.replaceChildren(h('span', {}, LONG[explanation] || explanation), icon('chevron'));
   drawKind();
-  const send = h('button', { class: 'btn primary ask-send', type: 'submit', 'aria-label': 'Explain it' }, h('span', {}, 'Explain it'), icon('send'));
-  const sync = () => { send.disabled = busy || (!file && !text.value.trim()); };
+  const send = h('button', { class: 'btn primary ask-send', type: 'submit', 'aria-label': onAsk ? 'Send' : 'Explain it' }, h('span', {}, onAsk ? 'Ask' : 'Explain it'), icon('send'));
+  const sync = () => { send.disabled = busy || (!file && !text.value.trim()); kind.hidden = !!onAsk && !file; send.firstChild.textContent = onAsk && !file ? 'Ask' : 'Explain it'; };
   const box = h('form', { class: 'ask', onsubmit: async (e) => {
     e.preventDefault();
     const t = text.value.trim();
     if (busy || (!file && !t)) return;
     busy = true; err.hidden = true; box.classList.add('busy'); sync();
+    // Words alone go to the study agent (where there is one); a file is read as a question, as before.
+    if (onAsk && !file) { onAsk(t, {}); return; }
     try { await sendQuestion({ file, text: t, explanation, courseId }); } catch (x) { fail(friendly(x)); busy = false; box.classList.remove('busy'); sync(); }
   } },
     text, picked,
