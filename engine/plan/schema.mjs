@@ -23,7 +23,7 @@ export const ROLES = {
   spot: 'How to recognise this type next time: the clues and the recipe in 3–5 coloured steps, and one variant.',
   recap: 'Say it back: 2–3 questions, a pause, short answers, and the key sentence word for word.',
   // A lesson that teaches a topic (no question was asked):
-  hook: 'One concrete situation the student can picture, and the puzzle in it that this topic answers. No definitions, no symbols, and not the answer: the puzzle is left open. Ends with a prediction pause.',
+  hook: 'One concrete situation the student can picture, and the puzzle in it that this topic answers. Told in words: no definitions, no symbols, no formula or equation, and not the answer or the numbers that settle it: the puzzle is left open. Ends with a prediction pause.',
   build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
   example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
   mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
