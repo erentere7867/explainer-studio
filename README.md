@@ -58,7 +58,7 @@ npm run validate lessons/kim101e-plan                              # validate re
 | Path | Responsibility |
 |---|---|
 | `engine/dsl.mjs` | Scene/beat/block/op authoring DSL (`text`, `math`, `table`, `options`, `svg`, `mol`, `pause`). |
-| `engine/plan/` | JSON plan schema (`schema.mjs`, `plan.schema.json`), parameterised SVG components (`components.mjs`), coercion/normalization/auto-fix (`coerce-text.mjs`, `normalize.mjs`, `fix.mjs`), numeric provenance (`numbers.mjs`), validator (`validate.mjs`), compiler (`compile.mjs`). |
+| `engine/plan/` | JSON plan schema (`schema.mjs`, `plan.schema.json`), parameterised SVG components (`components.mjs`), coercion/normalization/auto-fix/cue-recovery (`coerce-text.mjs`, `normalize.mjs`, `fix.mjs`, `cue-recovery.mjs`), numeric provenance (`numbers.mjs`), validator (`validate.mjs`), compiler (`compile.mjs`). |
 | `engine/shared/` | Shared filesystem, speech/TTS normalization, text/HTML escaping, and unit-parsing helpers. |
 | `engine/ai/` | Model provider (`provider.mjs`), pricing (`prices.mjs`), Bubblewrap/Docker Python sandbox (`python.mjs`), extraction (`extract.mjs`), adaptive solver (`solve.mjs`, `solver-prompts.mjs`), streaming lesson writer (`live.mjs`, `prompts.mjs`, `question-board.mjs`), topic designer (`topic.mjs`), course matcher (`course.mjs`), study agent (`agent.mjs`), tutor (`tutor.mjs`), lesson changes (`change.mjs`), parameterized quiz engine (`quiz.mjs`). |
 | `engine/build.mjs`, `engine/tts.mjs`, `engine/runtime.js`, `engine/render.mjs`, `engine/settings.mjs`, `engine/events.mjs` | Timeline builder, Modal/Kokoro/Gemini TTS + alignment cache, browser playback runtime, Chromium/ffmpeg renderer, settings registry, structured CLI event protocol. |

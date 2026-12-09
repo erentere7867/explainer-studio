@@ -241,20 +241,23 @@ await test('live: malformed header derived entries are not saved or sent to the 
 await test('live pipeline: solve, verify, stream, and repair boards individually (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(flawed));
+  const plan = structuredClone(flawed);
+  plan.boards[1].beats[1].cues.push({ do: 'highlight', target: 'nowhere' });
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
   const repaired = structuredClone(good.boards[4]);
   repaired.beats[4].show[0].tex = flawed.boards[4].beats[4].show[0].tex;
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(repaired));
-  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
   assert.equal(r.summary.solver.problem, null);
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
-  // A cue timed on words the voice never says is the harness's to fix: no model call for it.
-  assert.ok(r.summary.fixed.some((f) => /air presses down hard.*fires when the beat starts/.test(f)));
+  assert.deepEqual(r.summary.cueRecovery, { retargeted: 0, retimed: 1, removed: 1, cleared: 0 });
+  assert.ok(logs.some((m) => /board 2 warning: .*cue retimed: "air presses down hard" -> "air presses down"/.test(m)));
+  assert.ok(logs.some((m) => /board 2 warning: .*cue removed: "nowhere"/.test(m)));
   const structuralRepair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  const repair = structuralRepair;
   assert.match(structuralRepair, /FIX board 5 [\s\S]*id "temp" is used twice/);
   assert.doesNotMatch(structuralRepair, /74\.61 is not a computed value/);
-  assert.doesNotMatch(repair, /THE TWELVE PRINCIPLES/);
+  assert.doesNotMatch(structuralRepair, /THE TWELVE PRINCIPLES/);
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
   const { compilePlan } = await import('../plan/compile.mjs');
   const rebuilt = structuredClone(r.plan);

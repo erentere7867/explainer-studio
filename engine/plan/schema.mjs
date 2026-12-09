@@ -119,7 +119,7 @@ const BLOCK_TYPES = [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)];
 
 export const blockFieldSchema = (type) => (BLOCKS[type] ? BLOCKS[type].schema : COMPONENTS[type].params);
 
-const CUES = {
+export const CUES = {
   highlight: 'Glow around a block, a {colour#id|phrase} or a component part, then fade (hold: seconds, or "forever").',
   reveal: 'Draw a component part when the phrase is said ("<component id>.<part>"). Parts never revealed are drawn with their block.',
   answer: 'Pick the right option ("<options id>.E") and strike all the others.',

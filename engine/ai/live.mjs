@@ -321,8 +321,15 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     let seenSteps = 0, ctx = null;
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     const settle = (bi, preserve = true) => {
-      const { report, fixes } = settleBoard(plan, bi, ctx, verified, { streaming: true, acceptedBoards: accepted, ...(preserve && { preserve: true }) });
+      const { report, fixes, cueChanges } = settleBoard(plan, bi, ctx, verified, {
+        streaming: true, acceptedBoards: accepted, ...(preserve && { preserve: true, cueRecovery: true }),
+      });
       if (fixes.length) (summary.fixed ||= []).push(...fixes);
+      for (const { action, path, from, to } of cueChanges) {
+        const counts = summary.cueRecovery ||= { retargeted: 0, retimed: 0, removed: 0, cleared: 0 };
+        counts[action]++;
+        log(`${q.id}: board ${bi + 1} warning: ${path}: cue ${action}: ${JSON.stringify(from) ?? '(missing)'}${to === undefined ? '' : ` -> ${JSON.stringify(to)}`}`);
+      }
       return report;
     };
     const acceptBoard = async (bi) => {

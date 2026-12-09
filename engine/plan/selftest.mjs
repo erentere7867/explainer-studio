@@ -548,6 +548,104 @@ test('fixes: cues at ids or parts the board does not have are retargeted when un
   assert.deepEqual(settled(p2, 1).report.errors, []);
   assert.equal(board.beats[0].cues[0].target, 'per.el_Ca');
 });
+test('live cue recovery uses only unique targets and narration spans, without editing the board content', () => {
+  const say = 'Use the result, now. Repeat this phrase. Repeat this phrase.';
+  const show = [
+    { type: 'text', id: 'result_box', text: 'The result is 5.' },
+    { type: 'text', id: 'panel', text: 'First panel.' },
+    { type: 'text', id: 'penal', text: 'Second panel.' },
+    { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] },
+    { type: 'options', id: 'choices', items: ['2', '5'] },
+  ];
+  const cues = [
+    { do: 'highlight', target: 'Result-Box', at: 'USE the result now' },
+    { do: 'dim', target: 'resut_box', at: 'we use the result today' },
+    { do: 'highlight', target: 'line.nothing', at: 'repeat, this phrase' },
+    { do: 'highlight', target: 'penel' },
+    { do: 'reveal', target: 'LINE.START' },
+    { do: 'strike', target: 'CHOICES.A' },
+    { do: 'strike', target: 'choices.C' },
+    { do: 'highlight', target: 'panel', at: 'unrelated result' },
+    { do: 'highlight', target: 'panel', at: 'use the result this phrase' },
+  ];
+  const board = { role: 'idea', title: 'The idea', beats: [{ say, show, cues }] };
+  const originalShow = structuredClone(show);
+  const plan = { ...structuredClone(ref), boards: [board] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(board.beats[0].say, say);
+  assert.deepEqual(board.beats[0].show, originalShow);
+  assert.deepEqual(board.beats[0].cues, [
+    { do: 'highlight', target: 'result_box', at: 'Use the result, now' },
+    { do: 'dim', target: 'result_box', at: 'Use the result' },
+    { do: 'highlight', target: 'line' },
+    { do: 'reveal', target: 'line.start' },
+    { do: 'strike', target: 'choices.A' },
+    { do: 'highlight', target: 'panel' },
+    { do: 'highlight', target: 'panel', at: 'Use the result' },
+  ]);
+  assert.deepEqual(cueChanges.map((c) => c.action), ['retargeted', 'retimed', 'retargeted', 'retimed', 'retargeted', 'cleared',
+    'removed', 'retargeted', 'retargeted', 'removed', 'cleared', 'retimed']);
+});
+test('live cue recovery preserves a reveal when a single-item figure unwraps', () => {
+  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
+  const cue = { do: 'reveal', target: 'line.start', at: 'starting point' };
+  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }], cues: [cue] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beat.show, [line]);
+  assert.deepEqual(beat.cues, [cue]);
+  assert.deepEqual([...report.held], ['0:line.start']);
+  assert.deepEqual(cueChanges, []);
+});
+test('live cue recovery skips a retimed phrase that also matches inside an earlier word', () => {
+  const show = [{ type: 'text', id: 'result', text: 'A result.' }];
+  const say = 'First restart, here right away. Later start, here right away. Finish this segment.';
+  const beats = ['start here right away', 'start here right away then finish this segment'].map((at) => ({
+    say, show, cues: [{ do: 'highlight', target: 'result', at }],
+  }));
+  beats[1].show = [];
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(beats[0].cues[0].at, undefined);
+  assert.equal(beats[1].cues[0].at, 'Finish this segment');
+  assert.deepEqual(cueChanges.map((c) => c.action), ['cleared', 'retimed']);
+});
+test('live cue recovery removes a malformed target before it can mask structural fixes', () => {
+  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
+  const reveal = { do: 'reveal', target: 'line.start', at: 'starting point' };
+  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }],
+    cues: [{ do: 'highlight' }, { do: 'dim', target: null }, reveal] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(beat.show, [line]);
+  assert.deepEqual(beat.cues, [reveal]);
+  assert.deepEqual([...report.held], ['0:line.start']);
+  assert.deepEqual(cueChanges.map((c) => c.action), ['removed', 'removed']);
+});
+test('live cue recovery clears a normalized timing tie even when only one raw phrase is unique', () => {
+  const beat = { say: 'First restart, here. Then start, here. Finally start—here.',
+    show: [{ type: 'text', id: 'result', text: 'A result.' }],
+    cues: [{ do: 'highlight', target: 'result', at: 'start here' }] };
+  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
+  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(beat.cues[0].at, undefined);
+  assert.deepEqual(cueChanges.map((c) => c.action), ['cleared']);
+});
+test('live cue recovery keeps an unresolved answer cue for repair and does not change its option', () => {
+  const plan = withFacts();
+  const beat = plan.boards[9].beats[0];
+  beat.cues[0].target = 'nowhere.E';
+  const { report, cueChanges } = settleBoard(plan, 9, lessonContext(plan), { option: 'E' }, { preserve: true, cueRecovery: true });
+  assert.deepEqual(cueChanges, []);
+  assert.equal(beat.cues[0].target, 'nowhere.E');
+  assert.ok(report.errors.some((e) => e.code === 'UNKNOWN_ID'));
+  assert.ok(report.errors.some((e) => e.code === 'ANSWER_CUE_WRONG'));
+});
 test('fixes: the answer board gets the verified answer\'s cue, unless its narration names another option', () => {
   const plan = withFacts();
   delete plan.boards[9].beats[0].cues;
