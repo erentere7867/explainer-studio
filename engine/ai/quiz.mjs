@@ -1,147 +1,94 @@
-// Quiz me: new questions of the same type, whose answers are computed by code before the student sees them. One model
-// call writes a round (3 questions): each comes with a Python program that records its facts and its answer, as the
-// solver's does, and what typical mistakes give (mistake(name, value, says)); the harness runs every program, and a
-// question whose program fails, or whose computed answer is not one of its options, is dropped. The student's reply is
-// checked against the computed answer (a number with a tolerance and its unit, or an option), so a quiz never marks a
-// correct answer wrong; a wrong reply that is what a computed mistake gives is told which mistake that is ("That is
-// what you get if the 25.0 mL is not converted to litres"), so the diagnosis is computed too, never guessed.
+// Code-verified practice quizzes, mistake diagnosis, and $0.00 parameterized question-bank templates.
 import { randomBytes } from 'node:crypto';
 import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
-import { verifyAnswer } from './solve.mjs';
-import { wrapSolver } from './prompts.mjs';
-import { LETTERS } from '../shared/text.mjs';
-import { inUnit, sameUnit, unitFactors, unitKey } from '../shared/units.mjs';
-import { capHit, complete, mergeUsage, parseJsonAnswer } from './provider.mjs';
+import { LETTERS, formatOptions } from '../shared/text.mjs';
+import { inUnit, sameUnit } from '../shared/units.mjs';
+import { completeWithCap, parseJsonAnswer } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
+import { verifyAnswer } from './solve.mjs';
+import { wrapSolver } from './solver-prompts.mjs';
 
-const QUIZ_SYSTEM = `You write practice questions for a student who has studied one exam question with a tutor. The questions
-test the same idea and recipe with new numbers or a new situation, from the student's level up.
+const QUIZ_SYSTEM = `Write self-contained practice questions testing the same idea/recipe with new numbers or situations, from the student's level up.
+Return ONLY: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "numeric answer unit or empty", "python": "...", "explain": "2–4 short sentences" } ] }
 
-Return one JSON object: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "unit of a numeric answer, or empty",
-  "python": "...", "explain": "how to solve it in 2–4 short sentences" } ] }
+Rules:
+- Exact count requested; MC = 4 options without letters, open = [].
+- python: helpers fact(name, value, unit="", means=""), answer(value=None, option=None, unit=""), mistake(name, value, says). Call fact() for givens and intermediates in "explain". MC: compute value, pick closest option, call answer(value, option="B"). Open: answer(value, unit="..."). Do not print. Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy.
+- Mistakes: compute 2–3 real student errors in the answer's unit via mistake("id", val, "completes 'That is what you get if …'") using only question numbers; use them as MC distractors.
+- explain: only numbers from facts or question text. Plain formulas (H2O, kJ/mol, 10^-3); math in $...$.
+- Optional template (quantitative questions): include "params": { "<name>": { "min", "max", "decimals" } | { "choices": [...] } }, "text_tpl", "explain_tpl" with {name} placeholders, and python reading P["name"]; still include concrete default "text", "options", "explain".`;
 
-Rules
-- Exactly the number of questions asked for, each self-contained (all the data it needs is in its text).
-- Multiple choice (4 options, without letters) or open numeric (options []), as the request says.
-- python: a program that computes the answer. Three helpers exist: fact(name, value, unit="", means="") records a number
-  and returns it; answer(value=None, option=None, unit="") records the answer; mistake(name, value, says) records what a
-  typical mistake gives. Call fact() for every given value and every intermediate result your "explain" mentions. For
-  multiple choice, compute the value, then pick the option whose value is closest and call answer(value, option="B").
-  For open questions call answer(value, unit="..."). Do not print.
-  Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy.
-- Mistakes: for 2–3 mistakes students really make on the question (a unit not converted, a wrong sign, the wrong
-  formula, a step left out), compute in the program the result the mistake gives, in the answer's unit, and record it:
-  mistake("mL_not_L", n_wrong, "the 25.0 mL is not converted to litres"). The text completes "That is what you get
-  if …"; its numbers come from the question text. In multiple choice the wrong options are these results, written
-  like the right one.
-- explain: every number in it must be one of your facts or from the question text.
-- Write formulas plainly in text (H2O, kJ/mol, 10^-3); maths may use $...$ TeX.
-- Optional template (for quantitative questions, so fresh variations can be instantiated in code): you may also include
-  "params": { "<name>": { "min": number, "max": number, "decimals": int } | { "choices": [val, ...] } },
-  "text_tpl": "question text with {name} placeholders", and "explain_tpl": "explanation with {name} placeholders",
-  where "python" reads P["name"] (P is pre-populated from params). Still always include concrete "text", "options",
-  and "explain" matching the default/sample values.`;
-
-function quizPrompt({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) {
-  return `THE QUESTION THE STUDENT STUDIED:
+const quizPrompt = ({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) => `THE QUESTION THE STUDENT STUDIED:
 ${plan.source?.text || ''}
-${plan.source?.options?.length ? `Options: ${plan.source.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('   ')}` : ''}
+${plan.source?.options?.length ? `Options: ${formatOptions(plan.source.options)}` : ''}
 ${plan.source?.constants ? `Data given: ${plan.source.constants}` : ''}
 How it is solved: ${solved ? `${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap}` : plan.key_sentence}
-${asked.length ? `Questions already asked (do not repeat them): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
-${focus.length ? `This is a spaced review, a day or more after the lesson: ask what shows whether these ideas stuck: ${focus.join(', ')}.\n` : ''}
-Write ${n} question${n === 1 ? '' : 's'}. Level ${level} of 3 (1: same recipe, new numbers; 2: one extra step or a changed unknown; 3: the
-idea in a new situation or reversed). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'a mix of multiple choice and open numeric'}.`;
-}
+${asked.length ? `Questions already asked (do not repeat): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
+${focus.length ? `Spaced review (day+ after lesson): test whether these stuck: ${focus.join(', ')}.\n` : ''}
+Write ${n} question${n === 1 ? '' : 's'}. Level ${level}/3 (1: same recipe, new numbers; 2: extra step or changed unknown; 3: new situation/reversed). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'mix of multiple choice and open numeric'}.`;
 
-const L = 'ABCDEFGH';
-// The quiz programs' third helper (fact() and answer() are the solver's, prompts.mjs), printed on a line of its own
-// before the solver's last line.
 const MISTAKE = `_mistakes = []
 def mistake(name, value, says):
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        v = str(value)
+    try: v = float(value)
+    except (TypeError, ValueError): v = str(value)
     _mistakes.append({"name": str(name), "value": v, "says": str(says)})
     return value
 `;
-const MISTAKES_OUT = `
-import json as _json
-print(_json.dumps({"mistakes": _mistakes}))
-`;
-const program = (code) => wrapSolver(MISTAKE + code + MISTAKES_OUT);
-
-/** a within `tol` of b, relative to b (the marking's own rule). */
+const program = (code) => wrapSolver(`${MISTAKE}${code}\nimport json as _json\nprint(_json.dumps({"mistakes": _mistakes}))\n`);
 const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
 const optionValue = (o) => parseReply(o)?.value ?? null;
 const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
-/**
- * The mistakes a question keeps: a computed result that is not the answer, said with numbers of the question only; in
- * multiple choice only those whose result is one of the wrong options, each tied to its option. Two mistakes with
- * the same result cannot tell the student which one they made: neither is named. `refused` collects why the others
- * were not kept (the prompt is tuned on it).
- */
+function parseQuizStdout(stdout) {
+  const lines = stdout.trim().split('\n');
+  return { out: JSON.parse(lines.at(-1)), made: JSON.parse(lines.at(-2)).mistakes };
+}
+
 export function vetMistakes(list, q, { tol = 0.02, refused = [] } = {}) {
   const values = questionValues(q), ok = [];
-  const why = (m) => {
+  for (const m of Array.isArray(list) ? list : []) {
     const says = String(m?.says || '').trim().replace(/^(?:that is what you get )?if\s+/i, '').replace(/[.\s]+$/, '');
-    if (!says || says.length > 160) return 'no text, or too long';
-    if (numbersIn(says).some((t) => !matchNumber(t, values).ok)) return 'a number not in the question';
-    let option = null;
-    if (typeof m.value === 'number') {
-      if (!Number.isFinite(m.value)) return 'not a number';
-      if (q.answer.value != null && near(m.value, q.answer.value, tol)) return 'gives the right answer';
-      if (q.options.length) {
+    let why = null, option = null;
+    if (!says || says.length > 160) why = 'no text, or too long';
+    else if (numbersIn(says).some((t) => !matchNumber(t, values).ok)) why = 'a number not in the question';
+    else if (typeof m.value === 'number') {
+      if (!Number.isFinite(m.value)) why = 'not a number';
+      else if (q.answer.value != null && near(m.value, q.answer.value, tol)) why = 'gives the right answer';
+      else if (q.options.length) {
         const k = q.options.findIndex((o) => optionValue(o) != null && near(optionValue(o), m.value, tol));
-        if (k < 0) return 'no option gives it';
-        if (L[k] === q.answer.option) return 'gives the right option';
-        option = L[k];
+        if (k < 0) why = 'no option gives it';
+        else if (LETTERS[k] === q.answer.option) why = 'gives the right option';
+        else option = LETTERS[k];
       }
     } else {
-      const k = q.options.findIndex((o) => sameText(o, m.value)); // a text result: an option written the same way
-      if (k < 0 || L[k] === q.answer.option) return 'no wrong option says it';
-      option = L[k];
+      const k = q.options.findIndex((o) => sameText(o, m.value));
+      if (k < 0 || LETTERS[k] === q.answer.option) why = 'no wrong option says it';
+      else option = LETTERS[k];
     }
-    ok.push({ name: String(m.name || '').slice(0, 40), value: m.value, says, ...(option && { option }) });
-    return null;
-  };
-  for (const m of Array.isArray(list) ? list : []) { const w = why(m); if (w) refused.push(`${m?.name} (${w})`); }
+    if (why) refused.push(`${m?.name} (${why})`);
+    else ok.push({ name: String(m.name || '').slice(0, 40), value: m.value, says, ...(option && { option }) });
+  }
   const clash = (a, b) => (a.option ? a.option === b.option : typeof b.value === 'number' && near(a.value, b.value, tol));
   return ok.filter((m) => { const twin = ok.some((x) => x !== m && clash(m, x)); if (twin) refused.push(`${m.name} (the same result as another)`); return !twin; });
 }
 
-/** Runs each question's program and keeps the questions whose answers are computed and consistent (proposed: how many
- * mistakes their programs computed; refused: the ones not kept, and why). */
 export async function verifyQuestions(raw) {
   const kept = [], dropped = [], refused = [], templates = [];
   let proposed = 0;
   const prepped = raw.map((q) => {
-    const specs = cleanParamSpecs(q?.params);
-    const defaults = specs ? defaultParams(specs) : null;
-    const rawText = q?.text || (specs && q?.text_tpl ? q.text_tpl : '');
-    const text = defaults && /\{[A-Za-z_]\w*\}/.test(rawText) ? interpolate(rawText, defaults, specs) : rawText;
-    const rawExplain = q?.explain || (specs && q?.explain_tpl ? q.explain_tpl : '');
-    const explain = defaults && /\{[A-Za-z_]\w*\}/.test(rawExplain) ? interpolate(rawExplain, defaults, specs) : rawExplain;
+    const specs = cleanParamSpecs(q?.params), defaults = specs ? defaultParams(specs) : null;
+    const fill = (a, b) => { const s = a || (specs && b ? b : ''); return defaults && /\{[A-Za-z_]\w*\}/.test(s) ? interpolate(s, defaults, specs) : s; };
     let py = q?.python || '';
-    if (defaults && py && (/\bP\s*\[|\bP\.get\s*\(/.test(py)) && !/^\s*P\s*=/m.test(py)) {
-      py = `P = ${JSON.stringify(defaults)}\n${py}`;
-    }
-    return { q, text, explain, py };
+    if (defaults && py && /\bP\s*\[|\bP\.get\s*\(/.test(py) && !/^\s*P\s*=/m.test(py)) py = `P = ${JSON.stringify(defaults)}\n${py}`;
+    return { q, text: fill(q?.text, q?.text_tpl), explain: fill(q?.explain, q?.explain_tpl), py };
   });
   const runs = await Promise.all(prepped.map(({ text, py }) => (text && py ? runPythonAsync(program(py), { timeout: 15e3 }) : null)));
   prepped.forEach(({ q, text, explain }, i) => {
-    const options = Array.isArray(q?.options) ? q.options.map(String).slice(0, 6) : [];
-    const run = runs[i];
+    const options = Array.isArray(q?.options) ? q.options.map(String).slice(0, 6) : [], run = runs[i];
     if (!run) return dropped.push({ q, why: 'missing text or program' });
     if (!run.ok) return dropped.push({ q, why: run.error });
     let out, made;
-    try {
-      const lines = run.stdout.trim().split('\n');
-      out = JSON.parse(lines.at(-1));
-      made = JSON.parse(lines.at(-2)).mistakes;
-    } catch { return dropped.push({ q, why: 'no output' }); }
+    try { ({ out, made } = parseQuizStdout(run.stdout)); } catch { return dropped.push({ q, why: 'no output' }); }
     const v = verifyAnswer({ options }, out.answer);
     if (v.problem) return dropped.push({ q, why: v.problem });
     if (q.unit && out.answer.unit && !sameUnit(q.unit, out.answer.unit)) return dropped.push({ q, why: `unit is ${q.unit}, the program computes ${out.answer.unit}` });
@@ -157,8 +104,6 @@ export async function verifyQuestions(raw) {
   return { kept, dropped, proposed, refused, templates };
 }
 
-// ── parameterized procedural question templates ───────────────────────────────────────────────────────────────
-
 function hashSeed(seed) {
   if (typeof seed === 'number' && Number.isFinite(seed)) return seed >>> 0;
   let h = 2166136261;
@@ -168,12 +113,7 @@ function hashSeed(seed) {
 
 function mulberry32(seed) {
   let a = hashSeed(seed);
-  return () => {
-    a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
 function cleanParamSpecs(params) {
@@ -188,186 +128,105 @@ function cleanParamSpecs(params) {
       if (!choices.length || choices.length !== spec.choices.length) return null;
       clean[name] = { choices };
     } else if (typeof spec.min === 'number' && Number.isFinite(spec.min) && typeof spec.max === 'number' && Number.isFinite(spec.max) && spec.max >= spec.min) {
-      clean[name] = {
-        min: spec.min,
-        max: spec.max,
-        ...(Number.isInteger(spec.decimals) ? { decimals: Math.max(0, Math.min(10, spec.decimals)) } : {}),
-      };
-    } else {
-      return null;
-    }
+      clean[name] = { min: spec.min, max: spec.max, ...(Number.isInteger(spec.decimals) ? { decimals: Math.max(0, Math.min(10, spec.decimals)) } : {}) };
+    } else return null;
   }
   return clean;
 }
 
-function defaultParams(specs) {
-  const out = {};
-  for (const [name, spec] of Object.entries(specs)) {
-    if (spec.choices) {
-      out[name] = spec.choices[0];
-    } else {
-      const dec = spec.decimals ?? 2;
-      out[name] = Number(((spec.min + spec.max) / 2).toFixed(dec));
-    }
-  }
-  return out;
-}
-
+const defaultParams = (specs) => Object.fromEntries(Object.entries(specs).map(([k, s]) => [k, s.choices ? s.choices[0] : Number(((s.min + s.max) / 2).toFixed(s.decimals ?? 2))]));
 const formatParam = (val, spec) => (typeof val === 'number' && Number.isInteger(spec?.decimals) ? val.toFixed(spec.decimals) : String(val));
-
-const interpolate = (str, values, specs = {}) => String(str || '').replace(/\{([A-Za-z_]\w*)\}/g,
-  (m, k) => (Object.hasOwn(values, k) ? formatParam(values[k], specs[k]) : m));
+const interpolate = (str, values, specs = {}) => String(str || '').replace(/\{([A-Za-z_]\w*)\}/g, (m, k) => (Object.hasOwn(values, k) ? formatParam(values[k], specs[k]) : m));
 
 function sampleParams(specs, defaults, rng, { avoidDefaults = true } = {}) {
-  const out = {};
-  const entries = Object.entries(specs);
+  const out = {}, entries = Object.entries(specs);
   for (const [name, spec] of entries) {
     if (spec.choices) {
-      const c = spec.choices;
-      if (c.length === 1) { out[name] = c[0]; continue; }
-      let pick = c[Math.floor(rng() * c.length)];
-      if (avoidDefaults && pick === defaults[name] && c.length > 1) {
-        const alt = c.filter((x) => x !== defaults[name]);
-        pick = alt[Math.floor(rng() * alt.length)];
-      }
-      out[name] = pick;
+      const alt = avoidDefaults && spec.choices.length > 1 ? spec.choices.filter((x) => x !== defaults[name]) : spec.choices;
+      out[name] = alt[Math.floor(rng() * alt.length)];
     } else {
-      const dec = spec.decimals ?? 2;
-      const step = 10 ** -dec;
+      const dec = spec.decimals ?? 2, step = 10 ** -dec;
       let val = defaults[name];
       for (let t = 0; t < 5; t++) {
-        const raw = spec.min + rng() * (spec.max - spec.min);
-        val = Math.min(spec.max, Math.max(spec.min, Number(raw.toFixed(dec))));
+        val = Math.min(spec.max, Math.max(spec.min, Number((spec.min + rng() * (spec.max - spec.min)).toFixed(dec))));
         if (!avoidDefaults || val !== defaults[name] || spec.max - spec.min < step) break;
       }
       out[name] = val;
     }
   }
-  // If every param still landed on defaults and at least one param has room to differ, nudge one.
   if (avoidDefaults && entries.every(([k]) => out[k] === defaults[k])) {
     for (const [name, spec] of entries) {
-      if (spec.choices && spec.choices.length > 1) {
-        const alt = spec.choices.filter((x) => x !== defaults[name]);
-        out[name] = alt[Math.floor(rng() * alt.length)];
-        break;
-      }
+      if (spec.choices?.length > 1) { const alt = spec.choices.filter((x) => x !== defaults[name]); out[name] = alt[Math.floor(rng() * alt.length)]; break; }
       if (!spec.choices) {
-        const dec = spec.decimals ?? 2;
-        const step = 10 ** -dec;
-        if (spec.max - spec.min >= step) {
-          const up = Number((defaults[name] + step).toFixed(dec));
-          const down = Number((defaults[name] - step).toFixed(dec));
-          out[name] = up <= spec.max ? up : down >= spec.min ? down : out[name];
-          if (out[name] !== defaults[name]) break;
-        }
+        const dec = spec.decimals ?? 2, step = 10 ** -dec;
+        const up = Number((defaults[name] + step).toFixed(dec)), down = Number((defaults[name] - step).toFixed(dec));
+        out[name] = up <= spec.max ? up : down >= spec.min ? down : out[name];
+        if (out[name] !== defaults[name]) break;
       }
     }
   }
   return out;
 }
 
-/** Extracts a serializable parameterized template from a raw LLM question + its verified output, or null. */
 export function extractTemplate(rawQ, verifiedQ) {
-  if (!rawQ || typeof rawQ !== 'object') return null;
-  const specs = cleanParamSpecs(rawQ.params);
-  if (!specs) return null;
-  if (typeof rawQ.text_tpl !== 'string' || !rawQ.text_tpl.trim()) return null;
-  if (typeof rawQ.python !== 'string' || !rawQ.python.trim()) return null;
+  const specs = rawQ && typeof rawQ === 'object' ? cleanParamSpecs(rawQ.params) : null;
+  if (!specs || typeof rawQ.text_tpl !== 'string' || !rawQ.text_tpl.trim() || typeof rawQ.python !== 'string' || !rawQ.python.trim()) return null;
   return {
     text_tpl: String(rawQ.text_tpl).slice(0, 1200),
     explain_tpl: String(rawQ.explain_tpl || rawQ.explain || verifiedQ?.explain || '').slice(0, 800),
-    python: String(rawQ.python),
-    params: specs,
-    unit: String(verifiedQ?.unit ?? rawQ.unit ?? '').slice(0, 20),
+    python: String(rawQ.python), params: specs, unit: String(verifiedQ?.unit ?? rawQ.unit ?? '').slice(0, 20),
     kind: verifiedQ?.options?.length ? 'mc' : 'open',
     sample_options: Array.isArray(rawQ.options) ? rawQ.options.map(String).slice(0, 6) : [],
   };
 }
 
-/**
- * Deterministically instantiates a new verified question from a parameterized template without calling an LLM.
- * Retries up to 4 additional seeds if the text matches `avoidTexts` or Python/verification fails; returns null if all fail.
- */
 export async function instantiateTemplate(tpl, { seed = Date.now(), avoidTexts = [] } = {}) {
-  if (!tpl || typeof tpl !== 'object') return null;
-  const specs = cleanParamSpecs(tpl.params);
-  if (!specs || typeof tpl.python !== 'string' || !tpl.python.trim()) return null;
-  const textTpl = tpl.text_tpl || tpl.text;
-  if (typeof textTpl !== 'string' || !textTpl.trim()) return null;
-  const explainTpl = tpl.explain_tpl || tpl.explain || '';
-  const defaults = defaultParams(specs);
-  const baseSeed = hashSeed(seed);
+  const specs = tpl && typeof tpl === 'object' ? cleanParamSpecs(tpl.params) : null;
+  const textTpl = tpl?.text_tpl || tpl?.text;
+  if (!specs || typeof tpl.python !== 'string' || !tpl.python.trim() || typeof textTpl !== 'string' || !textTpl.trim()) return null;
+  const explainTpl = tpl.explain_tpl || tpl.explain || '', defaults = defaultParams(specs), baseSeed = hashSeed(seed);
   const avoid = Array.isArray(avoidTexts) ? avoidTexts : [];
   const isMc = tpl.kind ? tpl.kind === 'mc' : Boolean(tpl.options?.length || tpl.sample_options?.length);
-  const refOpts = Array.isArray(tpl.sample_options) && tpl.sample_options.length ? tpl.sample_options
-    : Array.isArray(tpl.options) ? tpl.options : [];
+  const refOpts = (Array.isArray(tpl.sample_options) && tpl.sample_options.length ? tpl.sample_options : tpl.options) || [];
   const tplUnit = String(tpl.unit || '').trim();
 
   for (let attempt = 0; attempt <= 4; attempt++) {
-    const attemptSeed = attempt === 0 ? baseSeed : (baseSeed + Math.imul(attempt, 0x9E3779B9)) >>> 0;
-    const rng = mulberry32(attemptSeed);
+    const rng = mulberry32(attempt === 0 ? baseSeed : (baseSeed + Math.imul(attempt, 0x9E3779B9)) >>> 0);
     const sampled = sampleParams(specs, defaults, rng, { avoidDefaults: attempt === 0 });
     const text = interpolate(textTpl, sampled, specs).slice(0, 1200);
     if (avoid.some((t) => sameText(t, text))) continue;
     const explain = interpolate(explainTpl, sampled, specs).slice(0, 800);
-
-    const py = `P = ${JSON.stringify(sampled)}\n${tpl.python}`;
-    const run = await runPythonAsync(program(py), { timeout: 15e3 });
+    const run = await runPythonAsync(program(`P = ${JSON.stringify(sampled)}\n${tpl.python}`), { timeout: 15e3 });
     if (!run.ok) continue;
     let out, made;
-    try {
-      const lines = run.stdout.trim().split('\n');
-      out = JSON.parse(lines.at(-1));
-      made = JSON.parse(lines.at(-2)).mistakes;
-    } catch { continue; }
-
+    try { ({ out, made } = parseQuizStdout(run.stdout)); } catch { continue; }
     if (tplUnit && out.answer?.unit && !sameUnit(tplUnit, out.answer.unit)) continue;
     const unit = String(out.answer?.unit || tplUnit || '').slice(0, 20);
-
     if (isMc) {
       const ansVal = out.answer?.value;
       if (typeof ansVal !== 'number' || !Number.isFinite(ansVal)) continue;
       const optUnit = refOpts.length ? (refOpts.map((o) => parseReply(o)?.unit).find(Boolean) || '') : unit;
-      const fmtOpt = (val) => `${+Number(val).toPrecision(4)}${optUnit ? ` ${optUnit}` : ''}`;
-      const ansText = fmtOpt(ansVal);
+      const fmtOpt = (val) => `${+Number(val).toPrecision(4)}${optUnit ? ` ${optUnit}` : ''}`, ansText = fmtOpt(ansVal);
       const qVals = knownValues({ facts: out.facts, source: { text } }).values;
       const distinct = (val, chosen) => Number.isFinite(val) && !near(val, ansVal, 0.025) && fmtOpt(val) !== ansText
         && chosen.every((c) => !near(val, c, 0.025) && fmtOpt(val) !== fmtOpt(c));
-
       const numericMistakes = (Array.isArray(made) ? made : []).filter((m) => typeof m?.value === 'number' && Number.isFinite(m.value));
-      // Prefer mistakes whose explanation only uses numbers present in the instantiated question text/facts.
-      const cleanMistakes = numericMistakes.filter((m) => {
-        const says = String(m.says || '').trim();
-        return says && says.length <= 160 && !numbersIn(says).some((t) => !matchNumber(t, qVals).ok);
-      });
+      const cleanMistakes = numericMistakes.filter((m) => { const s = String(m.says || '').trim(); return s && s.length <= 160 && !numbersIn(s).some((t) => !matchNumber(t, qVals).ok); });
       const distractors = [];
-      for (const m of [...cleanMistakes, ...numericMistakes]) {
+      const fallbacks = ansVal !== 0
+        ? [...[10, 0.1, 2, 0.5, 100, 0.01, 1.5, 0.25, 4, 0.2, 3, -1, -2, -0.5].map((f) => ansVal * f), ansVal + 1, ansVal - 1, ansVal + 2]
+        : [1, -1, 2, 0.5, 10, -10];
+      for (const val of [...cleanMistakes.map((m) => m.value), ...numericMistakes.map((m) => m.value), ...fallbacks]) {
         if (distractors.length >= 3) break;
-        if (distinct(m.value, distractors)) distractors.push(m.value);
-      }
-      if (distractors.length < 3) {
-        const fallbacks = ansVal !== 0
-          ? [...[10, 0.1, 2, 0.5, 100, 0.01, 1.5, 0.25, 4, 0.2, 3, -1, -2, -0.5].map((f) => ansVal * f), ansVal + 1, ansVal - 1, ansVal + 2]
-          : [1, -1, 2, 0.5, 10, -10];
-        for (const cand of fallbacks) {
-          if (distractors.length >= 3) break;
-          if (distinct(cand, distractors)) distractors.push(cand);
-        }
+        if (distinct(val, distractors)) distractors.push(val);
       }
       if (distractors.length < 3) continue;
-
       const items = [{ text: ansText, isAns: true }, ...distractors.map((val) => ({ text: fmtOpt(val), isAns: false }))];
-      for (let i = items.length - 1; i > 0; i--) {
-        const j = Math.floor(rng() * (i + 1));
-        [items[i], items[j]] = [items[j], items[i]];
-      }
-      const options = items.map((x) => x.text);
-      const option = L[items.findIndex((x) => x.isAns)];
-      const kept1 = { id: randomBytes(4).toString('hex'), text, options, unit, explain, facts: out.facts,
-        answer: { option, value: ansVal, unit }, fromTemplate: true };
+      for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; }
+      const kept1 = { id: randomBytes(4).toString('hex'), text, options: items.map((x) => x.text), unit, explain, facts: out.facts,
+        answer: { option: LETTERS[items.findIndex((x) => x.isAns)], value: ansVal, unit }, fromTemplate: true };
       return { ...kept1, mistakes: vetMistakes(made, kept1) };
     }
-
     const v = verifyAnswer({ options: [] }, out.answer);
     if (v.problem) continue;
     const kept1 = { id: randomBytes(4).toString('hex'), text, options: [], unit, explain, facts: out.facts,
@@ -377,23 +236,9 @@ export async function instantiateTemplate(tpl, { seed = Date.now(), avoidTexts =
   return null;
 }
 
-/** One round: the model writes, the code computes, failures are dropped. `stage` names the call (quiz, review); `focus`
- * names the ideas a review is about. */
 export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) {
-  const ask = (maxTokens) => complete(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
-    json: true, maxTokens, effort: 'low', log, wait: 10 * 60e3 });
-  let r = await ask(16000);
-  // A capped answer (on Gemini the cap is shared with the thinking, so a hard round can be mostly thought) is cut off
-  // inside the JSON; the repair in parseJsonAnswer would close it silently, keeping questions whose programs are cut.
-  // It is asked again with twice the room instead, and never parsed when still capped: a cut program that still runs
-  // could compute a wrong answer, and verification cannot tell.
-  const capped = (x) => capHit(x.finish);
-  if (capped(r)) {
-    log(`${stage}: hit its 16000-token cap${r.text ? '' : ' with no answer'} (the thinking used the room), asking again with 32000`);
-    const first = r;
-    r = mergeUsage(await ask(32000), first);
-    if (capped(r)) throw new Error(`${stage}: capped twice, not using a cut answer`);
-  }
+  const r = await completeWithCap(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
+    json: true, maxTokens: 16000, effort: 'low', log, wait: 10 * 60e3 }, { label: `${stage}:`, log });
   const { questions = [] } = parseJsonAnswer(r.text);
   const { kept, dropped, proposed, refused, templates } = await verifyQuestions(questions.slice(0, 5));
   if (dropped.length) log(`${stage}: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
@@ -401,10 +246,6 @@ export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'm
   return { questions: kept, templates, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
 }
 
-// Units as students type them (delegated to shared engine/shared/units.mjs: compound units with parentheses & °C/°F).
-export { inUnit, sameUnit, unitFactors, unitKey };
-
-/** Reads the student's reply: an option letter, or a number with an optional unit ("19.7 L", "1.97e1", "19,7"). */
 export function parseReply(s) {
   const t = String(s || '').trim();
   const opt = /^\(?([A-Ha-h])\)?[.)]?$/.exec(t);
@@ -415,21 +256,16 @@ export function parseReply(s) {
   return Number.isFinite(value) ? { value, unit: m[3].trim() } : null;
 }
 
-/**
- * Marks a reply against the computed answer: { correct, why, given, mistake }. why: 'unit' when only the unit is off,
- * 'mistake' when the reply is what a computed mistake gives (mistake: { name, says }; compared in the question's unit,
- * so never for a reply in another unit), 'power of ten' for the right digits at the wrong power of ten.
- */
 export function checkReply(q, reply, { tol = 0.02 } = {}) {
   const r = parseReply(reply);
   if (!r) return { correct: false, why: 'unreadable' };
   const named = (m) => (m ? { why: 'mistake', mistake: { name: m.name, says: m.says } } : {});
   if (q.options.length) {
     let given = r.option;
-    if (!given) { // a number given for a multiple-choice question: the option it matches
+    if (!given) {
       const k = q.options.findIndex((o) => optionValue(o) != null && near(r.value, optionValue(o), tol));
       if (k < 0) return { correct: false, why: 'not an option' };
-      given = L[k];
+      given = LETTERS[k];
     }
     const correct = given === q.answer.option;
     return { correct, given, ...(!correct && named(q.mistakes?.find((m) => m.option === given))) };
@@ -437,27 +273,19 @@ export function checkReply(q, reply, { tol = 0.02 } = {}) {
   if (r.value == null || q.answer.value == null) return { correct: false, why: 'unreadable' };
   const v = inUnit(r, q.unit), ans = q.answer.value;
   if (v != null && near(v, ans, tol)) return { correct: true };
-  if (near(r.value, ans, tol)) return { correct: false, why: 'unit' }; // the number is right, its unit is not
+  if (near(r.value, ans, tol)) return { correct: false, why: 'unit' };
   if (v == null) return { correct: false };
   const m = q.mistakes?.find((x) => typeof x.value === 'number' && near(v, x.value, tol));
   if (m) return { correct: false, ...named(m) };
-  // The right digits at the wrong power of ten: a conversion slip worth naming.
   const ratio = v / ans, p10 = Math.round(Math.log10(Math.abs(ratio)));
-  if (p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol) return { correct: false, why: 'power of ten' };
-  return { correct: false };
+  return p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol ? { correct: false, why: 'power of ten' } : { correct: false };
 }
 
-/** The values a question's explanation may show: its facts and its own numbers. */
 export const questionValues = (q) => knownValues({ facts: q.facts, source: { text: q.text, options: q.options } }).values;
-
-/** The answer as the student is shown it once a question is done: "B) 0.0025 mol" or "0.0025 mol". */
-export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.options[L.indexOf(q.answer.option)]}`
+export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.options[LETTERS.indexOf(q.answer.option)]}`
   : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`);
-
-/** What the student is sent: never the answer, the program's facts or its mistakes. */
 export const publicQuestion = ({ id, text, options, unit }) => ({ id, text, options, unit });
 
-/** Instantiates up to `n` fresh verified questions from `question_bank` ($0.00, <50 ms), recording bank usage if enough pass. */
 export async function drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level, n, min = n, asked = [], limit = 10 }) {
   if (!db?.findQuestionTemplates) return null;
   const t0 = Date.now(), tpls = db.findQuestionTemplates({ sourceKey, concepts, level, limit });

@@ -1,5 +1,3 @@
-// Lesson part -> out/<lesson>/<part>/{index.html, audio.m4a, subs.srt}. Narration is generated first (with word
-// timestamps from the Modal Qwen3-ForcedAligner worker), and the board follows it.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -7,38 +5,25 @@ import { endianness } from 'node:os';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { ffmpegPipe, readJsonSafeSync } from './shared/fs.mjs';
+import { shownText, spokenText } from './shared/speech.mjs';
 import { escapeHtml, escapeInlineJson } from './shared/text.mjs';
 import { RATE, synthAll } from './tts.mjs';
 
 const IS_LE = endianness() === 'LE';
-const SCENE_IN = 0.7; // board change before the first beat of a scene
-const SCENE_OUT = 0.5; // pause at the end of a scene, so the last line can be read
-const SUB_MAX = 88; // characters per subtitle line pair
-
-const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se ' +
-  'Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf ' +
-  'Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra U Pu').split(' '));
+const SCENE_IN = 0.7, SCENE_OUT = 0.5, SUB_MAX = 88;
+const ELEMENTS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra U Pu'.split(' '));
 const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
-// Chemical formulas in subtitles get real subscripts: "K2Cr2O7" -> "K₂Cr₂O₇", and a single element's ion its charge as a
-// superscript: "Mn2+" -> "Mn²⁺" (a polyatomic one, "SO42-", is ambiguous and keeps its digits). Only tokens made entirely
-// of element symbols, digits and brackets qualify, so ordinary words and numbers are left alone. Every character is
-// replaced by one character, so positions in the text do not move (cue phrases are found before this, build.layout).
 function formulaSubscripts(s) {
   return s.replace(/\b[A-Z][A-Za-z0-9()]*\d[A-Za-z0-9()]*([+\-−]?)/g, (all, sign, at, str) => {
-    const tok = sign ? all.slice(0, -1) : all;
-    const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g);
-    if (!parts || parts.join('') !== tok) return all;
-    if (!parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return all;
-    // A charge ends the formula ("Mn2+ ion"); a hyphen inside a word does not ("O2-rich").
-    const charge = sign && !/[A-Za-z0-9]/.test(str[at + all.length] || '');
-    if (charge && parts.length === 2) return parts[0] + [...parts[1]].map((c) => SUP[c]).join('') + (sign === '+' ? '⁺' : '⁻');
+    const tok = sign ? all.slice(0, -1) : all, parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g);
+    if (!parts || parts.join('') !== tok || !parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return all;
+    if (sign && !/[A-Za-z0-9]/.test(str[at + all.length] || '') && parts.length === 2) return parts[0] + [...parts[1]].map((c) => SUP[c]).join('') + (sign === '+' ? '⁺' : '⁻');
     return tok.replace(/([A-Za-z)])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUB[c]).join('')) + sign;
   });
 }
-const unwrap = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1'); // what [[shown|spoken]] shows
-export const spoken = (s) => s.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
-export const shown = (s) => formulaSubscripts(unwrap(s));
+export const spoken = spokenText;
+export const shown = (s) => formulaSubscripts(shownText(s));
 
 function chunk(text) {
   if (text.length <= SUB_MAX) return [text];
@@ -51,87 +36,59 @@ function chunk(text) {
     }
     if (best > 0 && Math.abs(best - mid) < text.length * 0.3) break;
   }
-  if (best < 0) return [text];
-  return [...chunk(text.slice(0, best).trim()), ...chunk(text.slice(best).trim())];
+  return best < 0 ? [text] : [...chunk(text.slice(0, best).trim()), ...chunk(text.slice(best).trim())];
 }
 
-
-/** Character positions in the shown side of [[shown|spoken]] mapped onto the spoken side (both without markup). */
 function shownToSpokenMap(say) {
-  const re = /\[\[([^|\]]*)\|([^\]]*)\]\]/g;
-  let at = 0, m, shown = '', spoken = '';
-  const map = [];
-  const copy = (x) => { for (let i = 0; i <= x.length; i++) map[shown.length + i] = spoken.length + i; shown += x; spoken += x; };
+  const re = /\[\[([^|\]]*)\|([^\]]*)\]\]/g, map = [];
+  let at = 0, m, sh = '', sp = '';
+  const copy = (x) => { for (let i = 0; i <= x.length; i++) map[sh.length + i] = sp.length + i; sh += x; sp += x; };
   while ((m = re.exec(say))) {
     copy(say.slice(at, m.index));
-    const sh = m[1], sp = m[2];
-    for (let i = 0; i <= sh.length; i++) map[shown.length + i] = spoken.length + Math.round((i / Math.max(1, sh.length)) * sp.length);
-    shown += sh; spoken += sp;
-    at = m.index + m[0].length;
+    for (let i = 0; i <= m[1].length; i++) map[sh.length + i] = sp.length + Math.round((i / Math.max(1, m[1].length)) * m[2].length);
+    sh += m[1]; sp += m[2]; at = m.index + m[0].length;
   }
   copy(say.slice(at));
-  return { shown, spoken, map };
+  return { shown: sh, spoken: sp, map };
 }
 
-function countUnits(rev, html) {
-  if (rev === 'rows') return (html.match(/class="(row|opt)"/g) || []).length || 1;
-  if (rev === 'words') return (html.match(/class="w[ "]/g) || []).length || 1;
-  return 1;
-}
-
+const countUnits = (rev, html) => (rev === 'rows' ? (html.match(/class="(row|opt)"/g) || []).length || 1
+  : rev === 'words' ? (html.match(/class="w[ "]/g) || []).length || 1 : 1);
 const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-// Gives every script word a start and end time: words Whisper heard as written take its times (longest common
-// subsequence); the rest (numbers read out, formulas spelled letter by letter) share the time between their matched
-// neighbours by length.
 function timeTokens(tokens, heardWords, total) {
-  const a = tokens.map(norm), b = heardWords.map((w) => norm(w[0]));
-  const n = a.length, m = b.length, W = m + 1;
+  const a = tokens.map(norm), b = heardWords.map((w) => norm(w[0])), n = a.length, m = b.length, W = m + 1;
   const dp = new Uint16Array((n + 1) * W);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i * W + j] = a[i] && a[i] === b[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
-    }
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    dp[i * W + j] = a[i] && a[i] === b[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
   }
   const s = new Array(n).fill(null), e = new Array(n).fill(null);
   for (let i = 0, j = 0; i < n && j < m;) {
     if (a[i] && a[i] === b[j]) { s[i] = heardWords[j][1]; e[i] = heardWords[j][2]; i++; j++; }
-    else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++;
-    else j++;
+    else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++;
   }
   const matched = s.filter((x) => x !== null).length;
   for (let i = 0; i < n;) {
     if (s[i] !== null) { i++; continue; }
-    let k = i;
-    while (k < n && s[k] === null) k++;
+    let k = i; while (k < n && s[k] === null) k++;
     const from = i ? e[i - 1] : 0, to = k < n ? s[k] : total;
     const len = tokens.slice(i, k).reduce((x, t) => x + t.length + 1, 0);
-    let c = 0;
-    for (let q = i; q < k; q++) {
-      s[q] = from + ((to - from) * c) / len;
-      c += tokens[q].length + 1;
-      e[q] = from + ((to - from) * c) / len;
-    }
+    for (let q = i, c = 0; q < k; q++) { s[q] = from + ((to - from) * c) / len; c += tokens[q].length + 1; e[q] = from + ((to - from) * c) / len; }
     i = k;
   }
   return { s, e, matched: matched / Math.max(1, n) };
 }
 
-// Pace. The voice speaks at a normal rate (about 160 words a minute) but stops after almost every phrase: a fifth of
-// a lesson was silence between words. Each gap is cut to a cap set by the punctuation before it, removing only audio
-// that is actually quiet (so a word is never clipped, even where Whisper's times are a little off). An optional
-// tempo then speeds the voice with its pitch kept. Word times move with the audio, so no new alignment is needed.
 const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
-const QUIET = 32768 * 10 ** (-38 / 20); // -38 dBFS
-const FRAME_SAMPLES = Math.round(RATE * 0.01); // 10 ms frames
-const QUIET_SQ_SUM = QUIET * QUIET * FRAME_SAMPLES;
-
+const FRAME_SAMPLES = Math.round(RATE * 0.01);
+const QUIET_SQ_SUM = (32768 * 10 ** (-38 / 20)) ** 2 * FRAME_SAMPLES;
+const SILENT_SQ_SUM = (32768 * 10 ** (-50 / 20)) ** 2 * FRAME_SAMPLES;
 const pcmInt16View = (pcm) => (IS_LE && (pcm.byteOffset & 1) === 0 ? new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length >> 1) : null);
 
 function frameSqSum(pcm, view, start, count) {
   let q = 0;
-  if (view) { for (let k = start, end = start + count; k < end; k++) { const v = view[k]; q += v * v; } }
-  else { for (let k = start, end = start + count; k < end; k++) { const v = pcm.readInt16LE(k << 1); q += v * v; } }
+  if (view) for (let k = start, end = start + count; k < end; k++) q += view[k] * view[k];
+  else for (let k = start, end = start + count; k < end; k++) { const v = pcm.readInt16LE(k << 1); q += v * v; }
   return q;
 }
 
@@ -145,56 +102,36 @@ function cumulativeRemoved(cuts) {
   return cum;
 }
 
-/** Time t (seconds) in the original audio -> time after the sample ranges `cuts` ([from, to), sorted) are removed.
- * Uses binary search over precomputed prefix sums for O(log C) mapping. */
 export function mapTime(cuts, t) {
   const n = cuts.length;
   if (!n) return t;
   const x = t * RATE;
   if (n < 8) {
     let removed = 0;
-    for (let i = 0; i < n; i++) {
-      const [a, b] = cuts[i];
-      if (a >= x) break;
-      removed += Math.min(x, b) - a;
-    }
+    for (let i = 0; i < n && cuts[i][0] < x; i++) removed += Math.min(x, cuts[i][1]) - cuts[i][0];
     return (x - removed) / RATE;
   }
   const cum = cumulativeRemoved(cuts);
   let lo = 0, hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (cuts[mid][0] < x) lo = mid + 1;
-    else hi = mid;
-  }
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (cuts[mid][0] < x) lo = mid + 1; else hi = mid; }
   if (lo === 0) return t;
   const idx = lo - 1;
-  const removed = cum[idx] + Math.min(x, cuts[idx][1]) - cuts[idx][0];
-  return (x - removed) / RATE;
+  return (x - (cum[idx] + Math.min(x, cuts[idx][1]) - cuts[idx][0])) / RATE;
 }
 
-// Not cached: single-pass O(N) frame energy + O(1) prefix-sum quiet window; piped tempo avoids disk I/O.
-async function applyPace(_pcmFile, pcm, words, pace) {
-  const F = FRAME_SAMPLES;
-  const nSamples = pcm.length >> 1;
-  const nFrames = Math.floor(nSamples / F);
-  const loudPrefix = new Int32Array(nFrames + 1);
-  const view = pcmInt16View(pcm);
-  for (let fi = 0; fi < nFrames; fi++) {
-    loudPrefix[fi + 1] = loudPrefix[fi] + (frameSqSum(pcm, view, fi * F, F) >= QUIET_SQ_SUM ? 1 : 0);
-  }
-  const cuts = []; // [from, to) in samples
+const tempoPcm = (pcm, tempo) => ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
+  '-af', `atempo=${tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], pcm, { stdout: true });
+
+async function applyPace(pcm, words, pace) {
+  const F = FRAME_SAMPLES, nFrames = Math.floor((pcm.length >> 1) / F), loudPrefix = new Int32Array(nFrames + 1), view = pcmInt16View(pcm);
+  for (let fi = 0; fi < nFrames; fi++) loudPrefix[fi + 1] = loudPrefix[fi] + (frameSqSum(pcm, view, fi * F, F) >= QUIET_SQ_SUM ? 1 : 0);
+  const cuts = [];
   for (let i = 0; i + 1 < words.length; i++) {
     const a = words[i][2], b = words[i + 1][1], w = words[i][0].trim();
     const cap = /[.?!]["”’)]?$/.test(w) ? pace.sentence : /[,;:]$/.test(w) ? pace.comma : pace.other;
     if (b - a <= cap) continue;
-    const fiStart = Math.max(0, Math.ceil(((a + cap / 2) * RATE) / F));
-    const fiEnd = Math.min(nFrames, Math.floor(((b - cap / 2) * RATE) / F));
-    for (let fi = fiStart; fi < fiEnd; fi++) {
-      // Only audio that is quiet for 60 ms on either side: a word's soft start or end is never cut.
-      const winLo = Math.max(0, fi - 6);
-      const winHi = Math.min(nFrames, fi + 7);
-      if (loudPrefix[winHi] - loudPrefix[winLo] > 0) continue;
+    for (let fi = Math.max(0, Math.ceil(((a + cap / 2) * RATE) / F)), fiEnd = Math.min(nFrames, Math.floor(((b - cap / 2) * RATE) / F)); fi < fiEnd; fi++) {
+      if (loudPrefix[Math.min(nFrames, fi + 7)] - loudPrefix[Math.max(0, fi - 6)] > 0) continue;
       const f = fi * F;
       if (cuts.length && cuts.at(-1)[1] === f) cuts.at(-1)[1] = f + F; else cuts.push([f, f + F]);
     }
@@ -206,20 +143,14 @@ async function applyPace(_pcmFile, pcm, words, pace) {
   let out = cuts.length ? Buffer.concat(kept) : pcm;
   let moved = words.map(([w, s, e, ...r]) => [w, mapTime(cuts, s), mapTime(cuts, e), ...r]);
   if (pace.tempo && pace.tempo !== 1 && out.length) {
-    out = await ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
-      '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], out, { stdout: true });
+    out = await tempoPcm(out, pace.tempo);
     moved = moved.map(([w, s, e, ...r]) => [w, s / pace.tempo, e / pace.tempo, ...r]);
   }
   return { pcm: out, words: moved };
 }
 
-const SILENT = 32768 * 10 ** (-50 / 20); // -50 dBFS: silence for choosing a cut, stricter than QUIET
-const SILENT_SQ_SUM = SILENT * SILENT * FRAME_SAMPLES;
-
-/** Middle of the longest silent stretch between times a and b (seconds); before b's likely real start otherwise. */
 function quietCut(pcm, a, b) {
-  const F = FRAME_SAMPLES, n = pcm.length >> 1;
-  const view = pcmInt16View(pcm);
+  const F = FRAME_SAMPLES, n = pcm.length >> 1, view = pcmInt16View(pcm);
   let best = null, run = null;
   for (let f = Math.round(a * RATE), lim = Math.min(Math.round(b * RATE), n); f + F <= lim; f += F) {
     if (frameSqSum(pcm, view, f, F) < SILENT_SQ_SUM) {
@@ -230,19 +161,16 @@ function quietCut(pcm, a, b) {
   return best ? (best[0] + best[1]) / 2 / RATE : Math.max(a, (a + b) / 2 - Math.min(0.15, (b - a) / 4));
 }
 
-// Narration for development and tests without credits (ttsModel "fake"): silence as long as the words would take,
-// and the word times that go with it, so everything after the voice (timing, pages, players) runs as usual.
 function fakeNarration(script) {
-  const words = [];
+  const ws = [];
   let t = 0.1;
   for (const [i, line] of script.entries()) {
-    for (const w of line.split(/\s+/).filter(Boolean)) { const d = 0.12 + w.length * 0.055; words.push([w, +t.toFixed(3), +(t + d).toFixed(3)]); t += d + 0.06; }
+    for (const w of line.split(/\s+/).filter(Boolean)) { const d = 0.12 + w.length * 0.055; ws.push([w, +t.toFixed(3), +(t + d).toFixed(3)]); t += d + 0.06; }
     if (i < script.length - 1) t += 0.5;
   }
-  return { pcm: Buffer.alloc(Math.ceil((t + 0.3) * RATE) * 2), words };
+  return { pcm: Buffer.alloc(Math.ceil((t + 0.3) * RATE) * 2), words: ws };
 }
 
-/** The voice for some beats: one TTS request, word times (from Modal Qwen3-ForcedAligner), pacing. */
 async function narrate(lesson, beats, { log }) {
   const script = beats.map((b) => spoken(b.say));
   let pcm, heardWords;
@@ -254,62 +182,39 @@ async function narrate(lesson, beats, { log }) {
     const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
     if (pace && heardWords.length) {
       const before = pcm.length / 2 / RATE;
-      ({ pcm, words: heardWords } = await applyPace(pcmFile, pcm, heardWords, pace));
+      ({ pcm, words: heardWords } = await applyPace(pcm, heardWords, pace));
       log(`pace: narration ${before.toFixed(0)} s -> ${(pcm.length / 2 / RATE).toFixed(0)} s (gaps capped at ${pace.sentence}/${pace.comma}/${pace.other} s, tempo ${pace.tempo})`);
-    } else if (pace && pace.tempo && pace.tempo !== 1 && pcm.length) {
-      pcm = await ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
-        '-af', `atempo=${pace.tempo}`, '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], pcm, { stdout: true });
-    }
+    } else if (pace?.tempo && pace.tempo !== 1 && pcm.length) pcm = await tempoPcm(pcm, pace.tempo);
   }
-  const total = pcm.length / 2 / RATE;
-  const tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
+  const total = pcm.length / 2 / RATE, tokens = script.map((x) => x.split(/\s+/).filter(Boolean));
   const timed = timeTokens(tokens.flat(), heardWords, total);
   if (timed.matched < 0.8) log(`warning: only ${(timed.matched * 100).toFixed(0)}% of the script was heard in the narration`);
   let k = 0;
   for (const [bi, beat] of beats.entries()) {
     const n = tokens[bi].length;
-    beat.ts = timed.s.slice(k, k + n);
-    beat.te = timed.e.slice(k, k + n);
-    beat.s = beat.ts[0];
-    beat.e = beat.te[n - 1];
+    beat.ts = timed.s.slice(k, k + n); beat.te = timed.e.slice(k, k + n);
+    beat.s = beat.ts[0]; beat.e = beat.te[n - 1];
     beat.chars = tokens[bi].reduce((acc, t) => [...acc, acc.at(-1) + t.length + 1], [0]);
     k += n;
   }
-  // The narration is cut in the natural gap after each beat. Beats are cut in the quietest stretch of the gap between
-  // them, found in the audio itself: Whisper often marks a word's start late (it gave "Picture" zero length, 0.2 s
-  // after its "P"), and a cut at the midpoint of its times sent the start of that word to the end of the previous board.
   const cut = beats.map((b, i) => (i + 1 < beats.length ? quietCut(pcm, b.e, beats[i + 1].s) : total));
   return { pcm, total, cut, matched: timed.matched };
 }
 
-/**
- * The board timeline for scenes whose beats are narrated (narrate()): when every block, op, subtitle and pause
- * happens, and each scene's HTML. Silence is inserted for a board change between scenes and for "pause and try"
- * holds, and everything later shifts by the inserted time. `first` numbers the scenes (s<first>, ...) and `offset`
- * is where the first beat's audio starts.
- */
 function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
-  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
-  const sceneHtml = [];
-  const audio = [];
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, sceneHtml = [], audio = [];
   let sceneStart = 0, bi = 0;
   for (const [si, scene] of scenes.entries()) {
     const cols = { L: [], R: [] };
     for (const beat of scene.beats) {
-      const from = bi ? cut[bi - 1] : 0, to = cut[bi];
+      const from = bi ? cut[bi - 1] : 0, to = cut[bi], shift = offset;
       audio.push({ at: from + offset, from, to });
-      const shift = offset;
-      // Cue phrases are found in the narration as the validator finds them (before formulas get their sub- and
-      // superscripts, which keep every position), so a phrase it accepted is always found here.
-      const text = unwrap(beat.say), speech = shownToSpokenMap(beat.say);
-      // Time at a fraction of the spoken text, following the narrator's actual pace word by word.
+      const text = shownText(beat.say), speech = shownToSpokenMap(beat.say);
       const when = (f) => {
         const c = f * beat.chars.at(-1);
         let i = beat.chars.findIndex((x) => x > c) - 1;
-        if (i < 0) i = beat.ts.length - 1;
-        i = Math.min(i, beat.ts.length - 1);
-        const into = (c - beat.chars[i]) / (beat.chars[i + 1] - beat.chars[i]);
-        return shift + beat.ts[i] + Math.min(1, into) * (beat.te[i] - beat.ts[i]);
+        i = Math.min(i < 0 ? beat.ts.length - 1 : i, beat.ts.length - 1);
+        return shift + beat.ts[i] + Math.min(1, (c - beat.chars[i]) / (beat.chars[i + 1] - beat.chars[i])) * (beat.te[i] - beat.ts[i]);
       };
       const t0 = shift + beat.s, D = beat.e - beat.s;
       const at = (a, fallback) => {
@@ -321,101 +226,64 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
       };
       const blocks = beat.items.filter((x) => x.kind === 'block');
       blocks.forEach((b, i) => {
-        const slot = D / blocks.length;
-        const start = at(b.at, when(i / blocks.length));
-        const n = countUnits(b.rev, b.html);
-        // Text appears at once as its sentence starts (a viewer complained that word-by-word writing made them wait
-        // to read); only drawings take a moment, so the eye can follow how they are built.
-        const auto = { words: 0.3, wipe: 0.45, rows: Math.min(1.2, n * 0.2), fade: 0.3, mol: 0.5,
-          draw: Math.min(2.2, Math.max(0.6, slot * 0.6)) }[b.rev];
-        const end = start + (b.dur ?? auto);
-        tl.blocks.push({ id: b.id, rev: b.rev, t0: +start.toFixed(3), t1: +end.toFixed(3) });
+        const slot = D / blocks.length, start = at(b.at, when(i / blocks.length)), n = countUnits(b.rev, b.html);
+        const auto = { words: 0.3, wipe: 0.45, rows: Math.min(1.2, n * 0.2), fade: 0.3, mol: 0.5, draw: Math.min(2.2, Math.max(0.6, slot * 0.6)) }[b.rev];
+        tl.blocks.push({ id: b.id, rev: b.rev, t0: +start.toFixed(3), t1: +(start + (b.dur ?? auto)).toFixed(3) });
         (cols[b.to] || cols.L).push(`<div class="blk rev-${b.rev} ${b.cls}" id="${b.id}" style="${b.style}">${b.html}</div>`);
       });
-      for (const o of beat.items.filter((x) => x.kind === 'op')) {
-        tl.ops.push({ id: o.id, op: o.op, t: +at(o.at, t0).toFixed(3), dur: o.dur ?? (o.op === 'show' ? 0.8 : 0.3), hold: o.hold });
-      }
-      const pieces = shown(beat.say).split(/(?<=[.?!])\s+/).flatMap(chunk); // subtitles show formulas as formulas
-      const len = pieces.reduce((x, p) => x + p.length + 1, 0);
-      let c = 0;
-      for (const p of pieces) {
-        const a = c ? when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length) : t0;
+      for (const o of beat.items.filter((x) => x.kind === 'op')) tl.ops.push({ id: o.id, op: o.op, t: +at(o.at, t0).toFixed(3), dur: o.dur ?? (o.op === 'show' ? 0.8 : 0.3), hold: o.hold });
+      const pieces = shown(beat.say).split(/(?<=[.?!])\s+/).flatMap(chunk), len = pieces.reduce((x, p) => x + p.length + 1, 0);
+      for (let c = 0, pi = 0; pi < pieces.length; pi++) {
+        const p = pieces[pi], a = c ? when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length) : t0;
         c += p.length + 1;
         tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length)).toFixed(3), text: p });
       }
       const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
-      if (hold) {
-        tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) });
-        offset += hold;
-      }
+      if (hold) { tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) }); offset += hold; }
       bi++;
     }
-    const sceneEnd = cut[bi - 1] + offset + SCENE_OUT;
-    const id = `s${first + si}`;
+    const sceneEnd = cut[bi - 1] + offset + SCENE_OUT, id = `s${first + si}`;
     tl.scenes.push({ id, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) });
-    offset += SCENE_OUT + SCENE_IN;
-    sceneStart = sceneEnd;
-    sceneHtml.push(`<section class="scene layout-${scene.layout}" id="${id}"><div class="scene-title">${words(scene.title)}</div>` +
-      `<div class="cols"><div class="col L">${cols.L.join('')}</div>` +
-      (cols.R.length ? `<div class="col R">${cols.R.join('')}</div>` : '') + '</div></section>');
+    offset += SCENE_OUT + SCENE_IN; sceneStart = sceneEnd;
+    sceneHtml.push(`<section class="scene layout-${scene.layout}" id="${id}"><div class="scene-title">${words(scene.title)}</div><div class="cols"><div class="col L">${cols.L.join('')}</div>${cols.R.length ? `<div class="col R">${cols.R.join('')}</div>` : ''}</div></section>`);
   }
   tl.dur = +sceneStart.toFixed(3);
   return { tl, sceneHtml, audio };
 }
 
-/** The voice's pieces placed on the timeline, with silence where boards change and where the lesson waits. */
 function assemble(pcm, audio, dur) {
   const out = Buffer.alloc(Math.ceil(dur * RATE) * 2);
   for (const a of audio) pcm.copy(out, Math.round(a.at * RATE) * 2, Math.round(a.from * RATE) * 2, Math.round(a.to * RATE) * 2);
   return out;
 }
 
-const aacArgs = (outFile) => ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0',
-  '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', outFile];
+const aacArgs = (outFile) => ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0', '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', outFile];
+const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',');
+const srt = (subs, offset = 0) => subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
 
 function finishLessonFiles(lesson, part, outDir, tl, sceneHtml) {
+  rmSync(join(outDir, 'audio.wav'), { force: true });
   tl.audio = 'audio.m4a';
   writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
 }
 
-function writeLesson(lesson, part, outDir, tl, sceneHtml, out) {
-  mkdirSync(outDir, { recursive: true });
-  execFileSync('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { input: out, maxBuffer: 1024 * 1024 });
-  rmSync(join(outDir, 'audio.wav'), { force: true });
-  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
-}
-
-async function writeLessonAsync(lesson, part, outDir, tl, sceneHtml, out) {
-  mkdirSync(outDir, { recursive: true });
-  await ffmpegPipe(aacArgs(join(outDir, 'audio.m4a')), out);
-  rmSync(join(outDir, 'audio.wav'), { force: true });
-  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
-}
-
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
-  const beats = part.scenes.flatMap((s) => s.beats);
-  // The whole part is read in one request: one voice performance, natural flow between sentences.
-  const { pcm, cut, matched } = await narrate(lesson, beats, { log });
+  const { pcm, cut, matched } = await narrate(lesson, part.scenes.flatMap((s) => s.beats), { log });
   const { tl, sceneHtml, audio } = layout(lesson, part.scenes, cut);
   tl.heard = +matched.toFixed(3);
-  await writeLessonAsync(lesson, part, outDir, tl, sceneHtml, assemble(pcm, audio, tl.dur));
+  mkdirSync(outDir, { recursive: true });
+  await ffmpegPipe(aacArgs(join(outDir, 'audio.m4a')), assemble(pcm, audio, tl.dur));
+  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
   return tl;
 }
 
-/**
- * One board of a streamed lesson, built on its own as soon as it is written: its narration (one TTS request), word
- * times, timeline (starting at 0) and HTML, in <outDir>/seg/<k>.{json,m4a,pcm}. The player appends it; joinSegments
- * makes the usual single page at the end.
- */
 export async function buildSegment(lesson, scene, k, outDir, { log = console.log, keepPcm = false } = {}) {
   const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log });
   const { tl, sceneHtml, audio } = layout(lesson, [scene], cut, { first: k, offset: k ? SCENE_IN : 0.2 });
   tl.heard = +matched.toFixed(3);
-  const out = assemble(pcm, audio, tl.dur);
-  const dir = join(outDir, 'seg');
+  const out = assemble(pcm, audio, tl.dur), dir = join(outDir, 'seg');
   mkdirSync(dir, { recursive: true });
-  // Encode directly via piped stdin (no temp PCM write/delete when !keepPcm); keepPcm writes in parallel for joinSegments.
   const enc = ffmpegPipe(aacArgs(join(dir, `${k}.m4a`)), out);
   await (keepPcm ? Promise.all([writeFile(join(dir, `${k}.pcm`), out), enc]) : enc);
   const seg = { k, id: `s${k}`, title: shown(scene.title).replace(/\*\*|==|\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
@@ -423,11 +291,9 @@ export async function buildSegment(lesson, scene, k, outDir, { log = console.log
   return seg;
 }
 
-/** The segments of a streamed lesson joined into the usual page and audio (for the board check, thumbnails, MP4). */
 export function joinSegments(lesson, part, segs, outDir) {
-  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, pcms = [];
   let at = 0;
-  const pcms = [];
   for (const seg of segs) {
     const sh = (x, keys) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, +(x[k] + at).toFixed(3)])) });
     tl.scenes.push(...seg.tl.scenes.map((x) => sh(x, ['t0', 't1'])));
@@ -435,36 +301,26 @@ export function joinSegments(lesson, part, segs, outDir) {
     tl.ops.push(...seg.tl.ops.map((x) => sh(x, ['t'])));
     tl.subs.push(...seg.tl.subs.map((x) => sh(x, ['t0', 't1'])));
     tl.pauses.push(...seg.tl.pauses.map((x) => sh(x, ['t0', 't1'])));
-    const pcm = readFileSync(join(outDir, 'seg', `${seg.k}.pcm`));
-    // Each segment's audio is exactly its timeline's length, so the next one starts where this one ends.
-    const want = Math.round((at + seg.dur) * RATE) - Math.round(at * RATE);
+    const pcm = readFileSync(join(outDir, 'seg', `${seg.k}.pcm`)), want = Math.round((at + seg.dur) * RATE) - Math.round(at * RATE);
     pcms.push(pcm.length >= want * 2 ? pcm.subarray(0, want * 2) : Buffer.concat([pcm, Buffer.alloc(want * 2 - pcm.length)]));
     at += seg.dur;
   }
   tl.dur = +at.toFixed(3);
   tl.heard = +(segs.reduce((a, s) => a + (s.tl.heard || 1), 0) / Math.max(1, segs.length)).toFixed(3);
-  writeLesson(lesson, part, outDir, tl, segs.map((s) => s.html), Buffer.concat(pcms));
+  mkdirSync(outDir, { recursive: true });
+  execFileSync('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { input: Buffer.concat(pcms), maxBuffer: 1024 * 1024 });
+  finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
   dropSegmentAudio(outDir);
   return tl;
 }
 
-/** Removes the raw audio of a streamed lesson's segments (the AAC of each stays; the joined lesson has its own). */
 export function dropSegmentAudio(outDir) {
   const dir = join(outDir, 'seg');
-  if (!existsSync(dir)) return;
-  for (const f of readdirSync(dir)) if (f.endsWith('.pcm')) rmSync(join(dir, f), { force: true });
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith('.pcm')) rmSync(join(dir, f), { force: true });
 }
 
-/** The page a streamed lesson plays in while it is being written: empty, and it fetches boards as they are ready. */
-export function livePage(lesson, part, src) {
-  return page(lesson, part, '', null, src);
-}
+export const livePage = (lesson, part, src) => page(lesson, part, '', null, src);
 
-/**
- * Every board opens on its own first words: the narration starts soon after the board appears, and nothing from the
- * board before is still being said when it does (a drift between voice and boards once broke this; streamed
- * lessons and detours join segments, so this is checked on every joined timeline). Returns the problems found.
- */
 export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
   const bad = [];
   for (const s of tl.scenes) {
@@ -477,12 +333,7 @@ export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
   return bad;
 }
 
-const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',');
-export const srt = (subs, offset = 0) =>
-  subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
-
 function page(lesson, part, scenes, tl, live = null) {
-  // Paths are relative to the project root, which the renderer serves over HTTP (ES modules do not load from file://).
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(part.label)}</title>
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/400.css">

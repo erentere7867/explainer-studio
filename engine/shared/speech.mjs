@@ -1,7 +1,4 @@
-// Shared deterministic "say it aloud" speech helpers (isotopes, chemical formulas, math symbols, markup).
-// Used by both plan normalization and question-board synthesis.
-
-export const ELEMENT_NAMES = Object.fromEntries((
+const ELEMENT_NAMES = Object.fromEntries((
   'H hydrogen,He helium,Li lithium,Be beryllium,B boron,C carbon,N nitrogen,O oxygen,' +
   'F fluorine,Ne neon,Na sodium,Mg magnesium,Al aluminium,Si silicon,P phosphorus,S sulfur,Cl chlorine,Ar argon,K potassium,' +
   'Ca calcium,Sc scandium,Ti titanium,V vanadium,Cr chromium,Mn manganese,Fe iron,Co cobalt,Ni nickel,Cu copper,Zn zinc,' +
@@ -12,11 +9,11 @@ export const ELEMENT_NAMES = Object.fromEntries((
   'Th thorium,U uranium,Pu plutonium'
 ).split(',').map((x) => x.split(' ')));
 
-const NUMBER_WORDS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const NUM_W = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
-export const inWords = (n) => (n < 20 ? NUMBER_WORDS[n]
-  : n < 100 ? `${TENS[Math.floor(n / 10) - 2]}${n % 10 ? `-${NUMBER_WORDS[n % 10]}` : ''}`
-    : String(n).split('').map((d) => NUMBER_WORDS[d]).join(' '));
+export const inWords = (n) => (n < 20 ? NUM_W[n]
+  : n < 100 ? `${TENS[Math.floor(n / 10) - 2]}${n % 10 ? `-${NUM_W[n % 10]}` : ''}`
+    : String(n).split('').map((d) => NUM_W[d]).join(' '));
 
 const FORMULA_NAMES = Object.fromEntries((
   'H2O water,CO2 carbon dioxide,O2 oxygen,O3 ozone,H2 hydrogen,N2 nitrogen,Cl2 chlorine,F2 fluorine,' +
@@ -35,65 +32,62 @@ const FORMULA_NAMES = Object.fromEntries((
   'Cr2O7^2- dichromate,CrO4^2- chromate,ClO3^- chlorate,ClO4^- perchlorate,ClO^- hypochlorite,CN^- cyanide,O^2- oxide,S^2- sulfide'
 ).split(',').map((x) => [x.slice(0, x.indexOf(' ')), x.slice(x.indexOf(' ') + 1)]));
 
-const SUB = '₀₁₂₃₄₅₆₇₈₉';
-const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const FORMULA = /(?<![\w(^])([A-Z][a-z]?(?:[A-Z][a-z]?|[0-9₀-₉]+|\((?:[A-Z][a-z]?[0-9₀-₉]*)+\)[0-9₀-₉]*)*)(\^?[0-9⁰¹²³⁴-⁹]*[+\-−⁺⁻](?![\w(]))?(?![\w(₀-₉⁰¹²³⁴-⁹])/g;
 
-/**
- * Converts a chemical formula or ion token to spoken English, or null if left as written.
- */
+export const shownText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1');
+export const spokenText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2');
+export const mapSpoken = (s, fn) => s.split(/(\[\[[^\]]*\]\])/).map((p) => (p.startsWith('[[') ? p : fn(p))).join('');
+
 export function spokenFormula(token, body, charge = '') {
-  const plainBody = [...body].map((c) => (SUB.includes(c) ? SUB.indexOf(c) : c)).join('');
+  const plain = [...body].map((c) => (SUB.includes(c) ? SUB.indexOf(c) : c)).join('');
   let sign = '', count = '';
   if (charge) {
     const c = [...charge].map((x) => (SUP.includes(x) ? SUP.indexOf(x) : x === '⁺' ? '+' : x === '⁻' || x === '−' ? '-' : x)).join('').replace('^', '');
     sign = c.at(-1); count = c.slice(0, -1);
   }
-  const parts = plainBody.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
-  if (parts.join('') !== plainBody || !parts.every((p) => /\d|[()]/.test(p) || ELEMENT_NAMES[p])) return null;
-  const elements = parts.filter((p) => ELEMENT_NAMES[p]);
-  let formula = plainBody;
-  if (sign && !count && !/\^/.test(charge) && /\d$/.test(plainBody) && (elements.length === 1 || !FORMULA_NAMES[`${plainBody}^${sign}`])) {
-    const m = /^(.*?)(\d)$/.exec(plainBody);
-    if (elements.length === 1 || FORMULA_NAMES[`${m[1]}^${m[2]}${sign}`]) {
-      formula = elements.length === 1 ? elements[0] : m[1];
-      count = elements.length === 1 ? plainBody.slice(elements[0].length) : m[2];
+  const parts = plain.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
+  if (parts.join('') !== plain || !parts.every((p) => /\d|[()]/.test(p) || ELEMENT_NAMES[p])) return null;
+  const els = parts.filter((p) => ELEMENT_NAMES[p]);
+  let formula = plain;
+  if (sign && !count && !/\^/.test(charge) && /\d$/.test(plain) && (els.length === 1 || !FORMULA_NAMES[`${plain}^${sign}`])) {
+    const m = /^(.*?)(\d)$/.exec(plain);
+    if (els.length === 1 || FORMULA_NAMES[`${m[1]}^${m[2]}${sign}`]) {
+      formula = els.length === 1 ? els[0] : m[1];
+      count = els.length === 1 ? plain.slice(els[0].length) : m[2];
     }
   }
   const key = sign ? `${formula}^${count}${sign}` : formula;
   if (FORMULA_NAMES[key]) return FORMULA_NAMES[key];
-  const chargeWords = sign ? `${count && count !== '1' ? `${inWords(Number(count))} ` : ''}${sign === '+' ? 'plus' : 'minus'}` : '';
-  if (sign && elements.length === 1 && formula === elements[0]) return `${ELEMENT_NAMES[formula]} ${chargeWords}`;
-  if (elements.length < 2 || /[()]/.test(formula) || !(/\d/.test(formula) || sign) || token !== `${body}${charge}`) return null;
+  const cw = sign ? `${count && count !== '1' ? `${inWords(Number(count))} ` : ''}${sign === '+' ? 'plus' : 'minus'}` : '';
+  if (sign && els.length === 1 && formula === els[0]) return `${ELEMENT_NAMES[formula]} ${cw}`;
+  if (els.length < 2 || /[()]/.test(formula) || !(/\d/.test(formula) || sign) || token !== `${body}${charge}`) return null;
   const said = formula.match(/[A-Z][a-z]?|\d+/g).map((p) => (/\d/.test(p) ? inWords(Number(p)) : [...p].join(' ').toUpperCase())).join(' ');
-  return sign ? `${said} ${chargeWords}` : said;
+  return sign ? `${said} ${cw}` : said;
 }
 
-/** Wraps chemical formulas outside [[...]] pairs with their spoken form. */
 export function speakFormulas(say) {
   const changed = [];
-  const out = say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part : part.replace(FORMULA, (m, body, charge = '') => {
+  const out = mapSpoken(say, (p) => p.replace(FORMULA, (m, body, charge = '') => {
     if (!/[0-9₀-₉⁰¹²³⁴-⁹]/.test(m) && !charge && !(body.match(/[A-Z]/g)?.length > 1 && FORMULA_NAMES[body])) return m;
     const spoken = spokenFormula(m, body, charge);
     if (!spoken) return m;
     changed.push(m);
     return `[[${m}|${spoken}]]`;
-  }))).join('');
+  }));
   return { say: out, changed };
 }
 
-/** Wraps isotope symbols ("Rb-85" -> "[[Rb-85|rubidium 85]]") in a plan's narration. */
 export function speakSymbols(plan) {
   const fixes = [];
   for (const b of plan.boards || []) for (const beat of b.beats || []) {
     if (typeof beat?.say !== 'string') continue;
-    beat.say = beat.say.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
-      : part.replace(/\b([A-Z][a-z]?)-(\d{1,3})\b/g, (m, el, n) => {
-        const name = ELEMENT_NAMES[el] || (/^[XZ]$/.test(el) && el);
-        if (!name) return m;
-        fixes.push(m);
-        return `[[${m}|${name} ${n}]]`;
-      }))).join('');
+    beat.say = mapSpoken(beat.say, (p) => p.replace(/\b([A-Z][a-z]?)-(\d{1,3})\b/g, (m, el, n) => {
+      const name = ELEMENT_NAMES[el] || (/^[XZ]$/.test(el) && el);
+      if (!name) return m;
+      fixes.push(m);
+      return `[[${m}|${name} ${n}]]`;
+    }));
   }
   return fixes;
 }
@@ -112,15 +106,13 @@ export const SPOKEN_SYMBOL = /(-?\d[\d.,]*)\s*°\s*C\b|°\s*C\b|[Δ∆×÷±≈�
 export function spokenSymbol(m, n, offset, str) {
   if (n) return `[[${m}|${n} degrees Celsius]]`;
   if (/C$/.test(m)) return `[[${m}|degrees Celsius]]`;
-  const w = SYMBOL_WORDS[m];
   const prev = offset > 0 ? str[offset - 1] : '';
   const lead = prev && !/\s/.test(prev) && (m === '²' || m === '³' || (/[A-Za-z0-9]/.test(prev) && /[πθλμµαβγσω]/.test(m))) ? ' ' : '';
-  return `[[${m}|${lead}${w}]]`;
+  return `[[${m}|${lead}${SYMBOL_WORDS[m]}]]`;
 }
 
-/** Strips board markup from narration text outside [[shown|spoken]] pairs. */
-export const sayMarkup = (s) => s.split(/(\[\[[^\]]*\]\])/).map((part) => (part.startsWith('[[') ? part
-  : part.replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/==([^=]+)==/g, '$1')
-    .replace(/\$([\w .,%]+)\$/g, '$1'))).join('');
+export const sayMarkup = (s) => mapSpoken(s, (p) => p
+  .replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/==([^=]+)==/g, '$1')
+  .replace(/\$([\w .,%]+)\$/g, '$1'));
 
 export const STAGE_DIRECTION = /^\s*(?:\([^)]{1,40}\)|\[[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;

@@ -1,18 +1,14 @@
-import { readJson, send } from '../http.mjs';
+import { clampTz, readJson, reply } from '../http.mjs';
 import { KINDS, LANGUAGES, LEVELS, ORDERS, PACES } from '../memory.mjs';
 
-const reply = (res, status, body) => (send(res, status, body), true);
 const CHOICES = { levels: LEVELS, paces: PACES, orders: ORDERS, languages: LANGUAGES, kinds: KINDS };
 
-/** The student's memory (app/memory.mjs): read it, change the profile, and add, change or remove courses, their exams and
- * preferences. `?tz=` is the student's clock (minutes behind UTC): it decides which exam of a course is the next one. */
 export function createMemoryRoutes({ memory, jobs = null }) {
   return async function handleMemoryRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id;
     if (!p.startsWith('/api/memory')) return false;
-    const body = () => readJson(req, 16 * 1024);
-    const gone = () => reply(res, 404, { error: 'not found' });
-    const tz = Math.max(-840, Math.min(840, Number(url.searchParams.get('tz')) || 0));
+    const body = () => readJson(req, 16 * 1024), gone = () => reply(res, 404, { error: 'not found' });
+    const tz = clampTz(url.searchParams.get('tz'));
 
     if (p === '/api/memory' && req.method === 'GET') return reply(res, 200, { ...memory.get(uid, tz), choices: CHOICES });
     if (p === '/api/memory/profile' && req.method === 'PATCH') return reply(res, 200, (memory.setProfile(uid, await body()), memory.get(uid, tz)));
@@ -29,7 +25,6 @@ export function createMemoryRoutes({ memory, jobs = null }) {
       const course = memory.updateCourse(uid, id, await body(), tz);
       return course ? reply(res, 200, { course }) : gone();
     }
-    // An exam is changed or removed by its own id; the answer is its course as it now stands.
     if (kind === 'exams' && (req.method === 'PATCH' || req.method === 'DELETE')) {
       const was = memory.exams(uid).find((e) => e.id === id);
       if (!was || !(req.method === 'PATCH' ? memory.setExam(uid, id, await body()) : memory.removeExam(uid, id))) return gone();

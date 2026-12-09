@@ -1,35 +1,38 @@
-// Tiny DOM helpers: h() builds elements (text is always text, never HTML), icon() draws one of our own fixed SVGs.
+// DOM helpers: h() builds elements safely (no untrusted HTML), svg()/icon()/scribble() draw fixed SVGs.
 import katex from '/node_modules/katex/dist/katex.mjs';
 import '/node_modules/katex/dist/contrib/mhchem.mjs';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+export function svg(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) el.setAttribute(k, String(v));
+  return el;
+}
+
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
+  if (tag === 'button' && (!attrs || attrs.type === undefined)) el.setAttribute('type', 'button');
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === false || v == null) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv; }
+    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) sk.startsWith('--') ? el.style.setProperty(sk, sv) : (el.style[sk] = sv);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'value') el.value = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  add(el, kids);
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
-/** Replaces an element's children, leaving out nothing-values: the native replaceChildren would write "null". */
-export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
-function add(el, kids) {
-  for (const kid of kids.flat(Infinity)) {
-    if (kid == null || kid === false) continue;
-    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
-  }
-}
 
-// Icons: 24×24, 1.75 stroke, round caps (our own paths, so they are safe to parse).
+export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const autoGrow = (ta, max) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, max)}px`; };
+
 const P = {
   play: '<path d="M7 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12-7.2A1 1 0 0 0 7 4.8Z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/>',
-  back10: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/><text x="12" y="15.5" font-size="7.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter">10</text>',
-  fwd10: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/><text x="12" y="15.5" font-size="7.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter">10</text>',
+  back10: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/><text x="12" y="15.5" font-size="7.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
+  fwd10: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/><text x="12" y="15.5" font-size="7.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
   cc: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17 10.2a2.3 2.3 0 1 0 0 3.6"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
@@ -53,7 +56,7 @@ const P = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
   pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M8.5 15.5h7M8.5 12h4"/>',
   send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
-  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.7-2.45 2.3-2.45 3.6M12 17h.01" />',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.7-2.45 2.3-2.45 3.6M12 17h.01"/>',
   sparkle: '<path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9Z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   share: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>',
@@ -63,7 +66,7 @@ const P = {
   layers: '<path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>',
-  spinner: '<path d="M12 3a9 9 0 1 0 9 9" />',
+  spinner: '<path d="M12 3a9 9 0 1 0 9 9"/>',
   pen: '<path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.6 18.8Z"/><path d="M13.5 7l3.5 3.5"/>',
   marker: '<path d="m9 15 6.5-11 4.5 2.6-6.5 11Z"/><path d="m9 15-1 4 3.5-1.4"/><path d="M4 21h16"/>',
   eraser: '<path d="m7 20-4-4a1.5 1.5 0 0 1 0-2.1L13.9 3a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1L11 20Z"/><path d="M8.5 9.5 15 16M7 20h14"/>',
@@ -73,46 +76,29 @@ const P = {
   print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
   lasso: '<path d="M12 4c5 0 9 2.5 9 5.5S17 15 12 15s-9-2.5-9-5.5S7 4 12 4Z" stroke-dasharray="3 2.6"/><path d="M7.5 14.2c-.8 1.4-.6 3.3.8 4.3 1.3.9 2.2 2 1.7 3.5"/>',
 };
+
 export function icon(name, cls = '') {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('fill', 'none');
-  s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '1.75');
-  s.setAttribute('stroke-linecap', 'round');
-  s.setAttribute('stroke-linejoin', 'round');
-  s.setAttribute('aria-hidden', 'true');
-  if (cls) s.setAttribute('class', cls);
+  const s = svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: cls || null });
   s.innerHTML = P[name] || '';
   return s;
 }
 
-// Marks drawn by hand, like the tutor's on the board: a tick, a ring. They draw themselves once (draw: false shows
-// them finished, for a mark that was already there). Each has its length in its own units: the stroke is dashed
-// only while it draws, so a mark at rest is always whole.
 const MARKS = {
   tick: ['0 0 24 24', 28, 'M3.5 13.2c1.9 1 3.6 2.9 5 5.6C11 12.6 15 7.4 20.8 3.6'],
   ring: ['0 0 132 56', 305, 'M92 7.5C64 1.8 18 5 8.6 23.4 1 38.6 30 52.8 68 51.4c36.4-1.4 58.6-13.8 55.2-28.2C120.4 9.4 94 3.2 58 5.2'],
 };
+
 export function scribble(name, { draw = true, cls = '' } = {}) {
   const [box, len, d] = MARKS[name];
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', box);
-  // A ring goes round a label wider than itself: scaled evenly to the label's width (a stretched, dashed stroke
-  // draws wrongly in Chrome), it overflows the label's height a little.
-  if (name === 'ring') s.setAttribute('preserveAspectRatio', 'xMidYMid slice');
-  s.setAttribute('aria-hidden', 'true');
-  s.setAttribute('class', `scribble ${name} ${draw ? 'drawing' : ''} ${cls}`.trim());
+  const s = svg('svg', { viewBox: box, preserveAspectRatio: name === 'ring' ? 'xMidYMid slice' : null, 'aria-hidden': 'true', class: `scribble ${name} ${draw ? 'drawing' : ''} ${cls}`.trim() });
   s.style.setProperty('--len', len);
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`;
   if (draw) s.addEventListener('animationend', () => s.classList.remove('drawing'), { once: true });
   return s;
 }
 
-export const fmt = (s) => {
-  s = Math.max(0, Math.round(s || 0));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
+export const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
 export const ago = (ms) => {
   const m = Math.round((Date.now() - ms) / 60000);
   if (m < 1) return 'just now';
@@ -123,45 +109,18 @@ export const ago = (ms) => {
   return d === 1 ? 'yesterday' : d < 7 ? `${d} days ago` : new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 };
 
-/**
- * A short message, at the bottom; a new one replaces the one showing. ms = 0 keeps it until dismissed (or until
- * `action` is used): for what the student must not miss, like writing that could not be saved. Returns remove().
- */
 export function toast(text, ms = 2600, action = null) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
   const remove = () => t.remove();
   const t = h('div', { class: 'toast', role: ms ? 'status' : 'alert' }, h('span', {}, text),
-    action ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { remove(); action.onclick?.(); } }, action.label) : null,
-    ms ? null : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: remove }, icon('close')));
+    action ? h('button', { class: 'btn quiet sm', onclick: () => { remove(); action.onclick?.(); } }, action.label) : null,
+    ms ? null : h('button', { class: 'icon-btn', 'aria-label': 'Dismiss', onclick: remove }, icon('close')));
   document.body.append(t);
   if (ms) setTimeout(remove, ms);
   return remove;
 }
 
-/** A small menu next to a button: items are { label, icon, onclick, on }. Escape, a tap outside or a choice closes it. */
-export function menu(anchor, items, { label = 'Menu' } = {}) {
-  const close = () => { box.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); anchor.focus?.(); };
-  const away = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
-  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const box = h('div', { class: 'menu', role: 'menu', 'aria-label': label },
-    items.map((it) => (it.sep ? h('hr') : h('button', { class: it.on ? 'on' : '', type: 'button', role: it.radio ? 'menuitemradio' : 'menuitem', 'aria-checked': it.radio ? String(!!it.on) : null,
-      onclick: () => { close(); it.onclick?.(); } }, it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('small', {}, it.hint) : null))));
-  document.body.append(box);
-  const r = anchor.getBoundingClientRect(), mw = box.offsetWidth, mh = box.offsetHeight;
-  box.style.left = `${Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw))}px`;
-  box.style.top = `${r.top - mh - 8 > 8 ? r.top - mh - 8 : r.bottom + 8}px`;
-  document.addEventListener('pointerdown', away, true);
-  document.addEventListener('keydown', esc, true);
-  box.querySelector('button')?.focus();
-  return close;
-}
-
-/**
- * A small panel of options beside a button (above it when there is room): Escape or a tap outside closes it; the
- * button itself is left to the caller (it usually closes it). Only one is open at a time. Returns close().
- */
-export function popover(anchor, body, { label = 'Options', onClose } = {}) {
-  document.querySelectorAll('.popover').forEach((p) => p.close?.());
+function mountFloat(anchor, box, { center = false, gap = 8, onClose, focusAnchorOnClose = false } = {}) {
   let open = true;
   const close = () => {
     if (!open) return;
@@ -171,25 +130,40 @@ export function popover(anchor, body, { label = 'Options', onClose } = {}) {
     document.removeEventListener('keydown', esc, true);
     removeEventListener('resize', close);
     onClose?.();
+    if (focusAnchorOnClose) anchor.focus?.();
   };
   const away = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
   const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus?.(); } };
-  const box = h('div', { class: 'popover', role: 'dialog', 'aria-label': label }, body);
   box.close = close;
   document.body.append(box);
   const r = anchor.getBoundingClientRect(), w = box.offsetWidth, hh = box.offsetHeight;
-  box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
-  const above = r.top - hh - 10 > 8;
-  box.style.top = `${above ? r.top - hh - 10 : r.bottom + 10}px`;
-  box.classList.add(above ? 'above' : 'below');
+  const left = center ? r.left + r.width / 2 - w / 2 : r.right - w;
+  box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, left))}px`;
+  box.style.top = `${r.top - hh - gap > 8 ? r.top - hh - gap : r.bottom + gap}px`;
   document.addEventListener('pointerdown', away, true);
   document.addEventListener('keydown', esc, true);
   addEventListener('resize', close);
+  return close;
+}
+
+export function menu(anchor, items, { label = 'Menu' } = {}) {
+  let close = () => {};
+  const box = h('div', { class: 'menu', role: 'menu', 'aria-label': label },
+    items.map((it) => (it.sep ? h('hr') : h('button', { class: it.on ? 'on' : '', role: it.radio ? 'menuitemradio' : 'menuitem', 'aria-checked': it.radio ? String(!!it.on) : null,
+      onclick: () => { close(); it.onclick?.(); } }, it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('small', {}, it.hint) : null))));
+  close = mountFloat(anchor, box, { focusAnchorOnClose: true });
+  box.querySelector('button')?.focus();
+  return close;
+}
+
+export function popover(anchor, body, { label = 'Options', onClose } = {}) {
+  document.querySelectorAll('.popover').forEach((p) => p.close?.());
+  const box = h('div', { class: 'popover', role: 'dialog', 'aria-label': label }, body);
+  const close = mountFloat(anchor, box, { center: true, gap: 10, onClose });
   box.querySelector('button, input')?.focus({ preventScroll: true });
   return close;
 }
 
-/** Fades the edge of a row that scrolls sideways where more is hidden. */
 export function edgeFade(el) {
   const update = () => {
     el.classList.toggle('fade-l', el.scrollLeft > 4);
@@ -202,54 +176,45 @@ export function edgeFade(el) {
   return el;
 }
 
-// Question text as copied from an upload ("72.16 kJ", "K^-1", "H2O", "[Ar] 3d^9") with real superscripts and
-// subscripts: built as elements, never parsed as HTML.
-const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr ' +
-  'Rb Sr Y Zr Ag Cd Sn Sb Te I Xe Cs Ba Pt Au Hg Pb Bi U').split(' '));
+const ELEMENTS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Ag Cd Sn Sb Te I Xe Cs Ba Pt Au Hg Pb Bi U'.split(' '));
 const LEADING_Q_NUM_RE = /^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.):]\s+([\s\S]+)$/i;
+
 export function cleanQText(raw = '') {
-  const s = String(raw ?? '').trim();
-  const m = LEADING_Q_NUM_RE.exec(s);
+  const s = String(raw ?? '').trim(), m = LEADING_Q_NUM_RE.exec(s);
   return m && m[2].trim() ? m[2].trim() : s;
 }
+
 export function cleanOptText(raw = '') {
   const s = String(raw ?? '').trim();
-  const stripped = s.replace(/^\s*\(?[A-Ha-h]\s*[.)]\s+(?=\S)/, '').trim();
-  return stripped || s;
+  return s.replace(/^\s*\(?[A-Ha-h]\s*[.)]\s+(?=\S)/, '').trim() || s;
 }
 
 export function rich(raw = '') {
-  const full = String(raw ?? '');
   const out = [];
-  for (const part of full.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/)) {
+  for (const part of String(raw ?? '').split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/)) {
     if (!part) continue;
-    if ((part.startsWith('$$') && part.endsWith('$$') && part.length > 4)
-      || (part.startsWith('$') && part.endsWith('$') && part.length > 2)) {
-      const display = part.startsWith('$$');
-      const src = part.slice(display ? 2 : 1, display ? -2 : -1);
-      const span = h('span', { class: 'tex' });
-      katex.render(src, span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
+    if ((part.startsWith('$$') && part.endsWith('$$') && part.length > 4) || (part.startsWith('$') && part.endsWith('$') && part.length > 2)) {
+      const n = part.startsWith('$$') ? 2 : 1, span = h('span', { class: 'tex' });
+      katex.render(part.slice(n, -n), span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
       out.push(span);
       continue;
     }
-    const text = part;
     const re = /\^\{?([-+−]?[\w.]*[+−-]?)\}?|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
     let at = 0;
-    for (const m of text.matchAll(re)) {
+    for (const m of part.matchAll(re)) {
       if (m[1] !== undefined) {
         if (!m[1]) continue;
-        out.push(text.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
+        out.push(part.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
         at = m.index + m[0].length;
         continue;
       }
-      const tok = m[0];
-      const parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
+      const tok = m[0], parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g) || [];
       if (!/\d/.test(tok) || parts.join('') !== tok || !parts.every((x) => /\d|[()]/.test(x) || ELEMENTS.has(x))) continue;
-      out.push(text.slice(at, m.index));
+      out.push(part.slice(at, m.index));
       for (const x of tok.split(/(\d+)/)) if (x) out.push(/^\d+$/.test(x) ? h('sub', {}, x) : x);
       at = m.index + tok.length;
     }
-    out.push(text.slice(at));
+    out.push(part.slice(at));
   }
   return out.filter((x) => x !== '');
 }

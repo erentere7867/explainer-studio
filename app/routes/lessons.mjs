@@ -4,23 +4,16 @@ import { makeChange } from '../../engine/ai/change.mjs';
 import { dollars, totals } from '../../engine/ai/prices.mjs';
 import { resolveSettings } from '../../engine/settings.mjs';
 import { readJsonSafe, serially as createSerial } from '../../engine/shared/fs.mjs';
-import { readJson, send } from '../http.mjs';
+import { readJson, reply } from '../http.mjs';
 import { writeAtomic } from '../state.mjs';
 
 const serially = createSerial();
-const reply = (res, status, body) => (send(res, status, body), true);
 
 function cleanStroke(s) {
   if (!Array.isArray(s?.pts) || !s.pts.length) return null;
-  const pts = s.pts.filter(Array.isArray).slice(0, 4000).map((q) => [
-    Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100,
-  ]);
-  if (!pts.length) return null;
-  return {
-    n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen',
-    color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color).toLowerCase() : '#ffffff',
-    w: Math.min(60, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts,
-  };
+  const pts = s.pts.filter(Array.isArray).slice(0, 4000).map((q) => [Math.round(Number(q[0])) || 0, Math.round(Number(q[1])) || 0, Math.round((Number(q[2]) || 0.5) * 100) / 100]);
+  return pts.length ? { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen',
+    color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color).toLowerCase() : '#ffffff', w: Math.min(60, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts } : null;
 }
 
 export function createLessonsRoutes({ config, db, jobs, learning }) {
@@ -43,10 +36,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
     if (vidMatch && req.method === 'POST') {
       const job = jobs.get(vidMatch[1]), lesson = jobs.canAccess(user, job) ? job?.lessons?.[vidMatch[2]] : null;
       if (!lesson || lesson.status !== 'done') return reply(res, 404, { error: 'no finished lesson there' });
-      if (!lesson.mp4 || lesson.mp4.status === 'failed') {
-        const r = jobs.startVideo(job, vidMatch[2], { user });
-        if (r && !r.ok) return reply(res, r.status, { error: r.error });
-      }
+      if (!lesson.mp4 || lesson.mp4.status === 'failed') { const r = jobs.startVideo(job, vidMatch[2], { user }); if (r && !r.ok) return reply(res, r.status, { error: r.error }); }
       return reply(res, 200, { ok: true });
     }
 
@@ -66,8 +56,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const [, jobId, part] = chMatch, job = jobs.get(jobId), l = jobs.canAccess(user, job) ? job?.lessons?.[part] : null;
       const ctx = l && jobs.tutorContext(job, part);
       if (!ctx) return reply(res, 404, { error: 'no such lesson' });
-      const dir = jobs.partDir(job.id, part), file = join(dir, 'changes.json');
-      const changes = (await readJsonSafe(file, [])) || [];
+      const dir = jobs.partDir(job.id, part), file = join(dir, 'changes.json'), changes = (await readJsonSafe(file, [])) || [];
       if (req.method === 'GET') {
         const seg = async (k) => JSON.parse(await readFile(join(dir, 'seg', `${k}.json`), 'utf8'));
         return reply(res, 200, { changes: await Promise.all(changes.map(async ({ usage, boards, ...c }) => ({ ...c, segs: await Promise.all(c.segs.map(seg)) }))) });
@@ -82,26 +71,19 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const st = resolveSettings({ settings: { ...(l.settings || {}), ...(config.TTS_MODEL && { ttsModel: config.TTS_MODEL }) } });
       const t0 = Date.now(), n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
       try {
-        const r = await makeChange({
-          plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: config.TUTOR_MODEL, n, outDir: dir,
-          lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale },
-          log: (m) => console.log(`${job.id}/${part}: ${m}`),
-        });
+        const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: config.TUTOR_MODEL, n, outDir: dir,
+          lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`) });
         const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
         changes.push(change);
         await writeAtomic(file, JSON.stringify(changes, null, 1));
         learning.changed(job, part, ctx, kind, bi);
         const tk = totals(r.calls);
         db?.recordUsage?.({ userId: user.id, kind: 'change', jobId: job.id, part, model: config.TUTOR_MODEL, usage: tk, fromCache: 0, ms: Date.now() - t0 });
-        console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s), ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tk.input} in (${tk.cached} cached), ${tk.output} out, ${tk.thinking} thinking, ${dollars(tk.cost)} + narration`);
+        console.log(`change ${job.id}/${part} #${n} (${kind}): ${r.segs.length} board(s), ${((Date.now() - t0) / 1000).toFixed(1)} s; ${tk.input} in (${tk.cached} cached), ${tk.output} out, ${dollars(tk.cost)}`);
         const { usage, ...pub } = change;
         return reply(res, 200, { change: { ...pub, segs: r.segs } });
-      } catch (e) {
-        console.error(`change: ${e.message}`);
-        return reply(res, 500, { error: 'The new board could not be made just now.' });
-      } finally {
-        changing.delete(dir);
-      }
+      } catch (e) { console.error(`change: ${e.message}`); return reply(res, 500, { error: 'The new board could not be made just now.' }); }
+      finally { changing.delete(dir); }
     }
 
     const inkMatch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/ink$/.exec(p);
@@ -123,7 +105,6 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       });
       return reply(res, 200, { ok: true });
     }
-
     return false;
   };
 }

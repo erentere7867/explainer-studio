@@ -10,3 +10,4 @@ lessons/*/solved/
 lessons/*/*.rejected.json
 .venv/
 __pycache__/
+*.log

@@ -1,5 +1,6 @@
+// Job lifecycle manager: uploads, topic lessons, lesson/video/prefetch queues, caching, SSE announcements, and cleanup.
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pickCourse } from '../engine/ai/course.mjs';
@@ -10,61 +11,44 @@ import { createSnapshotPool } from '../engine/render.mjs';
 import { partId, resolveSettings, settingsFor } from '../engine/settings.mjs';
 import { createLruCache, readJsonSafe } from '../engine/shared/fs.mjs';
 import { isKokoroModel, isLibraModel, libraStyle } from '../engine/tts.mjs';
+import { send } from './http.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
-import { CACHE_VERSION, COSTS, lessonKeys, TOPIC_VERSION } from './ledger.mjs';
+import { CACHE_VERSION, COSTS, TOPIC_VERSION, lessonKeys } from './ledger.mjs';
 import { lessonText } from './memory.mjs';
 import { accountSummary, quotaCheck } from './plans.mjs';
+import { clip } from './sqlite.mjs';
 import { applyEvent, coalesce, writeAtomic, writeAtomicSync } from './state.mjs';
 
-const topicRev = (explanation) => (explanation === 'topic' ? `v${TOPIC_VERSION}` : '');
-
 const RESTARTED = 'interrupted by a server restart';
-const PUB_CACHE_MAX = 500;
+const topicRev = (explanation) => (explanation === 'topic' ? `v${TOPIC_VERSION}` : '');
 export const MAX_UPLOAD = 20 * 1024 * 1024;
-// Kokoro has no tone to choose.
-export const userSettingsFor = (narrator) => settingsFor(narrator)
-  .filter((s) => s.group !== 'Models' && !(s.key === 'tone' && isKokoroModel(narrator)));
+export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) => s.group !== 'Models' && !(s.key === 'tone' && isKokoroModel(narrator)));
 
 export function createJobManager({ config, db, ledger, sse, memory = null }) {
   const { ROOT, DATA, SHARED_SOLVED, OUT_PREFIX, WATCHDOG_MS } = config;
-  const ENGINE = resolve(ROOT, config.ENGINE);
-  const activeUserSettings = userSettingsFor(config.NARRATOR);
-  const libraNarration = isLibraModel(config.NARRATOR);
+  const ENGINE = resolve(ROOT, config.ENGINE), activeUserSettings = userSettingsFor(config.NARRATOR), libraNarration = isLibraModel(config.NARRATOR);
 
   let learning = null, revClock = 0, announceTimer = null;
-  const jobs = new Map(), jobsByUser = new Map(), pubCache = createLruCache(PUB_CACHE_MAX);
+  const jobs = new Map(), jobsByUser = new Map(), pubCache = createLruCache(500);
   const jsonDirty = new Set(), prefetching = new Map(), lastStatus = new Map(), toAnnounce = new Set();
   const snapshots = createSnapshotPool({ idleMs: Number(process.env.APP_BROWSER_IDLE_MS) || 45000 });
 
   const jobFile = (id) => join(DATA, 'jobs', id, 'job.json');
   const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
-  const savedLessonArgs = (command, dir, part) => [command, dir, '--only', part, '--live-plan'];
-  const indexJob = (job) => {
-    if (!job?.id) return;
-    const uid = job.userId || 'owner';
-    (jobsByUser.get(uid) || (jobsByUser.set(uid, new Set()), jobsByUser.get(uid))).add(job.id);
-  };
-  const unindexJob = (id, uid) => {
-    const set = jobsByUser.get(uid);
-    if (set) { set.delete(id); if (!set.size) jobsByUser.delete(uid); }
-  };
+  const partDir = (jobId, part) => join(ROOT, 'out', `${OUT_PREFIX}${lessonFolder(jobId, part)}`, part);
+  const savedArgs = (command, dir, part) => [command, dir, '--only', part, '--live-plan'];
+  const indexJob = (job) => { if (!job?.id) return; const uid = job.userId || 'owner'; (jobsByUser.get(uid) || (jobsByUser.set(uid, new Set()), jobsByUser.get(uid))).add(job.id); };
+  const unindexJob = (id, uid) => { const s = jobsByUser.get(uid); if (s) { s.delete(id); if (!s.size) jobsByUser.delete(uid); } };
   const resolveUser = (user, fallbackUid = 'owner') => {
     if (user && typeof user === 'object') return user;
     const uid = typeof user === 'string' ? user : fallbackUid;
     return db?.getUserById?.(uid) || { id: uid, role: uid === 'owner' ? 'owner' : 'student', plan: uid === 'owner' ? 'owner' : 'free', email: uid === 'owner' ? 'owner@local' : '', name: uid };
   };
 
-  function partDir(jobId, part) {
-    const dir = join(ROOT, 'out', `${OUT_PREFIX}${lessonFolder(jobId, part)}`, part);
-    if (OUT_PREFIX) return dir;
-    const old = join(ROOT, 'out', `job-${jobId}`, part);
-    return existsSync(dir) || !existsSync(old) ? dir : old;
-  }
-
   const { pushLive, watchLive } = createLiveWatcher({ partDir });
-  const runner = createRunner({
+  const { enqueue, openLog, position, queueStats, runCli, runCmd, killAll } = createRunner({
     root: ROOT, dataDir: DATA, engine: ENGINE, outPrefix: OUT_PREFIX, watchdogMs: WATCHDOG_MS, parallel: config.PARALLEL || 3,
     onQueueShift: (jobId) => { if (jobs.has(jobId)) announce(jobId); },
     onTaskFail: (task, e) => {
@@ -76,7 +60,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       }
     },
   });
-  const { enqueue, openLog, position, queueStats, runCli, runCmd } = runner;
 
   function cleanSettings(raw = {}) {
     const out = {};
@@ -111,7 +94,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     }
   }
 
-  // Load jobs from SQLite, hydrate playback resumes, and recover interrupted runs.
   mkdirSync(join(DATA, 'jobs'), { recursive: true });
   mkdirSync(join(DATA, 'lessons'), { recursive: true });
   const savedResumes = db?.getAllResumes ? db.getAllResumes() : new Map();
@@ -121,17 +103,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (existsSync(dir)) for (const tmp of readdirSync(dir).filter((n) => n.endsWith('.tmp'))) rmSync(join(dir, tmp), { force: true });
     for (const [part, r] of Object.entries(savedResumes.get(id) || {})) {
       if (job.lessons?.[part] && (!job.lessons[part].resume || (r.at || 0) >= (job.lessons[part].resume.at || 0))) {
-        job.lessons[part].resume = r;
-        job.opened = Math.max(job.opened || 0, r.at || 0);
+        job.lessons[part].resume = r; job.opened = Math.max(job.opened || 0, r.at || 0);
       }
     }
     let fixed = false;
     if (['queued', 'reading'].includes(job.status)) { Object.assign(job, { status: 'failed', error: RESTARTED }); fixed = true; }
-    for (const [part, l] of Object.entries(job.lessons || {})) {
-      if (Array.isArray(l.log)) {
-        if (!existsSync(runner.logFile(id, part))) { mkdirSync(join(dir, 'logs'), { recursive: true }); writeFileSync(runner.logFile(id, part), `${l.log.join('\n')}\n`); }
-        delete l.log; fixed = true;
-      }
+    for (const l of Object.values(job.lessons || {})) {
       if (['queued', 'running'].includes(l.status)) {
         Object.assign(l, { status: 'failed', stage: 'Failed', error: RESTARTED });
         if (l.ref) ledger.refund(l.ref);
@@ -144,8 +121,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       job.prefetch[qid] = { ...pf, status: 'failed', error: RESTARTED };
       dropBrokenSolutions(job, qid); fixed = true;
     }
-    jobs.set(id, job);
-    indexJob(job);
+    jobs.set(id, job); indexJob(job);
     if (fixed) {
       try { db?.upsertJob?.(job.userId || 'owner', job); } catch (e) { console.error(`db sync ${id}: ${e.message}`); }
       if (existsSync(dir)) writeAtomicSync(jobFile(id), JSON.stringify(job));
@@ -157,28 +133,20 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (!job) return;
     try {
       db?.upsertJob?.(job.userId || 'owner', job);
-      if (jsonDirty.delete(id)) {
-        await mkdir(join(DATA, 'jobs', id), { recursive: true });
-        await writeAtomic(jobFile(id), JSON.stringify(job));
-      }
+      if (jsonDirty.delete(id)) { await mkdir(join(DATA, 'jobs', id), { recursive: true }); await writeAtomic(jobFile(id), JSON.stringify(job)); }
     } catch (e) { if (jobs.has(id)) throw e; }
   }, config.SAVE_MS);
 
-  function publicJob(job) {
-    return pubCache.getOrSet(job.id, () => {
-      const lessons = Object.fromEntries(Object.entries(job.lessons || {}).map(([part, { ref, end, log, ...l }]) => [
-        part, l.status === 'queued' ? { ...l, position: position(job.id, part) } : l,
-      ]));
-      const prefetch = job.prefetch && Object.fromEntries(Object.entries(job.prefetch).map(([q, x]) => [q, x.status]));
-      return { ...job, lessons, prefetch };
-    });
-  }
+  const publicJob = (job) => pubCache.getOrSet(job.id, () => ({
+    ...job,
+    lessons: Object.fromEntries(Object.entries(job.lessons || {}).map(([part, { ref, end, log, ...l }]) => [part, l.status === 'queued' ? { ...l, position: position(job.id, part) } : l])),
+    prefetch: job.prefetch && Object.fromEntries(Object.entries(job.prefetch).map(([q, x]) => [q, x.status])),
+  }));
 
   function statusForUser(user) {
     const u = resolveUser(user);
     const summary = db ? accountSummary(db, ledger, u, { allowPlanSwitch: config.ALLOW_PLAN_SWITCH }) : { credits: ledger.balance(u.id || 'owner') };
-    const qs = queueStats();
-    return { running: qs.running, queued: qs.queued, credits: summary.credits, ...(db && { account: summary }) };
+    return { ...queueStats(), credits: summary.credits, ...(db && { account: summary }) };
   }
 
   function listForUser(user) {
@@ -191,8 +159,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   const libraryPayload = (user) => ({ jobs: listForUser(user).map(publicJob), ...statusForUser(user) });
 
   function announce(id) {
-    pubCache.delete(id);
-    toAnnounce.add(id);
+    pubCache.delete(id); toAnnounce.add(id);
     announceTimer ||= setTimeout(() => {
       announceTimer = null;
       const ids = [...toAnnounce]; toAnnounce.clear();
@@ -224,15 +191,13 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   function updateResume(job, part, resume) {
     const lesson = job?.lessons?.[part];
     if (!lesson) return;
-    lesson.resume = resume;
-    job.opened = Math.max(job.opened || 0, resume.at || Date.now());
+    lesson.resume = resume; job.opened = Math.max(job.opened || 0, resume.at || Date.now());
     pubCache.delete(job.id);
     if (db?.upsertResume) db.upsertResume(job.id, part, resume);
     else changed(job, { quiet: true });
   }
 
-  const failure = (r, state) => (r.stalled ? `stopped: nothing happened for ${WATCHDOG_MS / 60e3} minutes`
-    : state.end?.ok === false ? state.end.error : r.lastError || `stopped (exit ${r.code})`);
+  const failure = (r, state) => (r.stalled ? `stopped: nothing happened for ${WATCHDOG_MS / 60e3} minutes` : state.end?.ok === false ? state.end.error : r.lastError || `stopped (exit ${r.code})`);
 
   async function writeLessonFile(dir, job, settings, extra = {}) {
     await mkdir(dir, { recursive: true });
@@ -245,31 +210,15 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     }, null, 1)};\n`);
   }
 
-  function recordLessonUsageAndCache(job, part, lesson, q0, planPath, dir) {
-    db?.recordUsage?.({
-      userId: job.userId || 'owner', kind: 'lesson', jobId: job.id, part, model: config.PLANNER_MODEL,
-      usage: lesson.usage, credits: COSTS[lesson.explanation] ?? COSTS.teach, fromCache: 0, ms: Date.now() - (lesson.started || Date.now()),
-    });
-    if (db?.putLessonCache && q0 && planPath && existsSync(planPath)) {
-      db.putLessonCache({
-        key: `${job.id}:${part}`, fp: questionFingerprint(q0, job.constants), style: [lesson.explanation || 'teach', lesson.variant, topicRev(lesson.explanation)].filter(Boolean).join('|'),
-        cacheVersion: CACHE_VERSION, sourceJob: job.id, sourcePart: part, planPath,
-        audioPath: existsSync(join(dir, 'audio.m4a')) ? join(dir, 'audio.m4a') : null, audioSig: audioSig(lesson.settings || {}),
-      });
-    }
-  }
-
   function chargeCost(userObj, cost, ref) {
     if (userObj.role === 'owner' || userObj.id === 'owner') return ledger.debit('owner', cost, ref);
-    return ledger.spend(ref, cost) ? { ok: true }
-      : { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
+    return ledger.spend(ref, cost) ? { ok: true } : { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
   }
 
   async function startLesson(job, qid, settings, { user = null } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
-    const q0 = job.questions?.find((x) => x.id === qid);
-    // A topic (a lesson with no pasted question) has one way of being taught, whatever style the student's questions use.
-    const s = cleanSettings(settings), explanation = q0?.teach ? 'topic' : s.explanation || 'teach', part = partId(qid, explanation);
+    const q0 = job.questions?.find((x) => x.id === qid), s = cleanSettings(settings);
+    const explanation = q0?.teach ? 'topic' : s.explanation || 'teach', part = partId(qid, explanation);
     const lessonDir = join(DATA, 'lessons', lessonFolder(job.id, part));
     job.lessons ||= {};
     if (['queued', 'running'].includes(job.lessons[part]?.status)) return { ok: true, part };
@@ -280,16 +229,14 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const keys = q0 && lessonKeys(q0, s, job.constants, config.NARRATOR, keyVariant);
     const remember = (dir) => { if (keys) { ledger.remember(`full:${keys.full}`, dir); ledger.remember(`plan:${keys.plan}`, dir); } };
 
-    const finishFromCachedDir = async (srcDir, { fromFuzzyCache = false, planPathFallback = null } = {}) => {
+    const finishFromCache = async (srcDir, { fromFuzzyCache = false, planPathFallback = null } = {}) => {
       if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
       const dir = partDir(job.id, part);
       job.lessons[part] = { qid, explanation, settings: s, status: 'running', stage: 'Copying the lesson', progress: 50 };
       try {
         if (resolve(srcDir) !== resolve(dir)) { ledger.forget(dir); await rm(dir, { recursive: true, force: true }); await cp(srcDir, dir, { recursive: true }); }
         const planCopy = join(dir, 'ai', 'plan.json');
-        if (planPathFallback && !existsSync(planCopy) && existsSync(planPathFallback)) {
-          await mkdir(join(planCopy, '..'), { recursive: true }); await cp(planPathFallback, planCopy);
-        }
+        if (planPathFallback && !existsSync(planCopy) && existsSync(planPathFallback)) { await mkdir(join(planCopy, '..'), { recursive: true }); await cp(planPathFallback, planCopy); }
       } catch (e) { delete job.lessons[part]; throw e; }
       const live = existsSync(join(dir, 'live.json')), info = await pageInfo(join(dir, 'index.html'));
       job.lessons[part] = {
@@ -303,19 +250,16 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     };
 
     const hit = keys && ledger.cached(`full:${keys.full}`);
-    if (hit && existsSync(join(hit, 'index.html'))) return await finishFromCachedDir(hit);
+    if (hit && existsSync(join(hit, 'index.html'))) return finishFromCache(hit);
 
     const curAudioSig = audioSig(s);
-    // A topic lesson is shared only for the same request word for word: a missing word there is a different starting point, not a misreading.
     const fp = q0 && db?.findLessonCache ? { ...questionFingerprint(q0, job.constants), ...(q0.teach && { loose: '' }) } : null;
     const fuzzyHit = fp ? db.findLessonCache({ fp, style: cacheStyle, cacheVersion: CACHE_VERSION, audioSig: curAudioSig }) : null;
     const fuzzyValid = fuzzyHit?.plan_path && existsSync(fuzzyHit.plan_path) ? fuzzyHit : null;
     if (fuzzyValid) {
       const srcSig = fuzzyValid.audio_sig ?? audioSig(jobs.get(fuzzyValid.source_job)?.lessons?.[fuzzyValid.source_part]?.settings || {});
       const srcOut = partDir(fuzzyValid.source_job, fuzzyValid.source_part);
-      if (srcSig === curAudioSig && existsSync(join(srcOut, 'index.html'))) {
-        return await finishFromCachedDir(srcOut, { fromFuzzyCache: true, planPathFallback: fuzzyValid.plan_path });
-      }
+      if (srcSig === curAudioSig && existsSync(join(srcOut, 'index.html'))) return finishFromCache(srcOut, { fromFuzzyCache: true, planPathFallback: fuzzyValid.plan_path });
     }
 
     const planHit = keys && ledger.cached(`plan:${keys.plan}`);
@@ -339,10 +283,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const runEngine = async (lesson, args) => {
       lesson.end = null;
       const log = await openLog(job.id, part);
-      const r = await runCli(args, {
-        log,
-        onEvent: (e) => { applyEvent(lesson, e); if (e.type === 'board') pushLive(partDir(job.id, part), lesson, e.published); changed(job); },
-      });
+      const r = await runCli(args, { log, onEvent: (e) => { applyEvent(lesson, e); if (e.type === 'board') pushLive(partDir(job.id, part), lesson, e.published); changed(job); } });
       log.end();
       return r;
     };
@@ -353,7 +294,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       changed(job, { now: true });
       if (lesson.live) pushLive(partDir(job.id, part), lesson);
     };
-
     const completeLesson = async (lesson, dir, { summaryName, extra = {}, isReused = false }) => {
       if (lesson.ref) ledger.finish(lesson.ref);
       const plan = join(lessonDir, `${part}.json`), copy = join(dir, 'ai', 'plan.json');
@@ -361,12 +301,17 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       remember(dir);
       const info = await pageInfo(join(dir, 'index.html'));
       Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: info.seconds, boards: info.boards, took: Math.round((Date.now() - lesson.started) / 1000), ...extra });
-      const summary = await readJsonSafe(join(dir, 'ai', summaryName));
-      const corrected = summary?.corrected?.after || (summary?.corrected && summary.question);
+      const summary = await readJsonSafe(join(dir, 'ai', summaryName)), corrected = summary?.corrected?.after || (summary?.corrected && summary.question);
       const q = job.questions.find((x) => x.id === qid);
       if (corrected && q) Object.assign(q, { text: corrected.text, options: corrected.options, corrected: true });
-      if (!isReused) recordLessonUsageAndCache(job, part, lesson, q || q0, existsSync(copy) ? copy : plan, dir);
-      else db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: lesson.usage?.usd || 0, credits: COSTS.narrate, fromCache: 1, ms: Date.now() - lesson.started });
+      if (!isReused) {
+        db?.recordUsage?.({ userId: job.userId || 'owner', kind: 'lesson', jobId: job.id, part, model: config.PLANNER_MODEL, usage: lesson.usage, credits: COSTS[lesson.explanation] ?? COSTS.teach, fromCache: 0, ms: Date.now() - (lesson.started || Date.now()) });
+        const planPath = existsSync(copy) ? copy : plan;
+        if (db?.putLessonCache && (q || q0) && planPath && existsSync(planPath)) {
+          db.putLessonCache({ key: `${job.id}:${part}`, fp: questionFingerprint(q || q0, job.constants), style: [lesson.explanation || 'teach', lesson.variant, topicRev(lesson.explanation)].filter(Boolean).join('|'),
+            cacheVersion: CACHE_VERSION, sourceJob: job.id, sourcePart: part, planPath, audioSig: audioSig(lesson.settings || {}) });
+        }
+      } else db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: lesson.usage?.usd || 0, credits: COSTS.narrate, fromCache: 1, ms: Date.now() - lesson.started });
       changed(job, { now: true });
     };
 
@@ -397,16 +342,13 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       await rm(dir, { recursive: true, force: true });
       await cp(reusePlan, join(lessonDir, `${part}.json`));
       const solution = join(SHARED_SOLVED, `${solutionKey(q0, job.constants)}.json`), mine = join(DATA, 'jobs', job.id, 'solved');
-      if (existsSync(solution) && !(await readdir(mine).catch(() => [])).some((n) => n.startsWith(`${qid}-`))) {
-        await mkdir(mine, { recursive: true }); await cp(solution, join(mine, `${qid}-shared.json`));
-      }
-      const r = await runEngine(lesson, [...savedLessonArgs('check', lessonDir, part), '--rebuild']);
+      if (existsSync(solution) && !(await readdir(mine).catch(() => [])).some((n) => n.startsWith(`${qid}-`))) { await mkdir(mine, { recursive: true }); await cp(solution, join(mine, `${qid}-shared.json`)); }
+      const r = await runEngine(lesson, [...savedArgs('check', lessonDir, part), '--rebuild']);
       if (!succeeded(r, lesson) || !(await stat(join(dir, 'index.html')).then((st) => st.mtimeMs >= lesson.started, () => false))) return fail(lesson, r);
-      await completeLesson(lesson, dir, { summaryName: 'summary.json', isReused: true, extra: { page: `/lesson/${job.id}/${part}/`, video: null, mp4: null } });
+      await completeLesson(lesson, dir, { summaryName: 'summary.json', isReused: true, extra: { page: `/lesson/${job.id}/${part}/`, mp4: null } });
     };
 
-    for (const t of [live, narrateAgain]) Object.assign(t, { job: job.id, part });
-    enqueue(reusePlan ? narrateAgain : live, reusePlan ? 'narrate' : 'model');
+    enqueue(Object.assign(reusePlan ? narrateAgain : live, { job: job.id, part }), reusePlan ? 'narrate' : 'model');
     return { ok: true, part };
   }
 
@@ -419,17 +361,16 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (job.deleting) return 'deleting';
     const key = `${job.id}:${qid}`;
     job.prefetch ||= {};
-    const state = () => (prefetching.has(key) ? 'running'
-      : job.prefetch[qid]?.status ?? (Object.values(job.lessons || {}).some((l) => l.qid === qid && l.status !== 'failed') ? 'lesson' : null));
+    const state = () => (prefetching.has(key) ? 'running' : job.prefetch[qid]?.status ?? (Object.values(job.lessons || {}).some((l) => l.qid === qid && l.status !== 'failed') ? 'lesson' : null));
     if (state()) return state();
     const q = job.questions.find((x) => x.id === qid);
     if (!q) return 'missing';
-    if (q.teach) return 'lesson'; // a topic has no question to solve ahead
+    if (q.teach) return 'lesson';
     if (await solutionKept(job, q)) return 'cached';
     if (job.deleting || state()) return job.deleting ? 'deleting' : state();
-    const pfParallel = config.PREFETCH_PARALLEL || 3, pfTotal = config.PREFETCH_TOTAL || 15;
+    const pfParallel = config.PREFETCH_PARALLEL || 3;
     if ([...prefetching.keys()].filter((k) => k.startsWith(`${job.id}:`)).length >= pfParallel || prefetching.size >= 2 * pfParallel) return 'busy';
-    if (Object.keys(job.prefetch).length >= pfTotal) return 'limit';
+    if (Object.keys(job.prefetch).length >= (config.PREFETCH_TOTAL || 15)) return 'limit';
     const ref = `prefetch:${job.id}:${qid}:${Date.now()}`;
     if (!ledger.spend(ref, COSTS.prefetch)) return 'limit';
     const entry = (job.prefetch[qid] = { status: 'running', started: Date.now() });
@@ -438,16 +379,14 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const done = (async () => {
       const dir = join(DATA, 'lessons', lessonFolder(job.id, 'solve'));
       await writeLessonFile(dir, job, {});
-      const log = await openLog(job.id, `solve-${qid}`), run = { started: entry.started };
-      const type = cleanSettings(job.settings).explanation;
+      const log = await openLog(job.id, `solve-${qid}`), run = { started: entry.started }, type = cleanSettings(job.settings).explanation;
       const r = await runCli(['solve', dir, '--only', qid, ...(type ? ['--explanation', type] : [])], { log, signal: stop.signal, onEvent: (e) => applyEvent(run, e) });
       log.end();
       const ok = r.code === 0 && run.end?.ok === true;
       Object.assign(entry, { status: ok ? 'done' : 'failed', took: +((Date.now() - entry.started) / 1000).toFixed(1), solved: run.solved, usage: run.usage, ...(!ok && { error: failure(r, run) }) });
       if (run.solved?.agreement === 'cached') ledger.refund(ref);
       console.log(`solved ahead ${job.id}/${qid}: ${entry.status} in ${entry.took} s${entry.error ? ` (${entry.error})` : ''}`);
-    })().catch((e) => Object.assign(entry, { status: 'failed', error: e.message }))
-      .finally(() => { prefetching.delete(key); if (jobs.has(job.id)) changed(job); });
+    })().catch((e) => Object.assign(entry, { status: 'failed', error: e.message })).finally(() => { prefetching.delete(key); if (jobs.has(job.id)) changed(job); });
     prefetching.set(key, { done, stop: () => stop.abort() });
     return 'started';
   }
@@ -457,17 +396,15 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const lesson = job.lessons[part], uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
     const qCheck = quotaCheck(db, ledger, userObj, 'video', COSTS.mp4);
     if (!qCheck.ok) return qCheck;
-    const ref = `mp4:${job.id}:${part}:${Date.now()}`;
-    const charged = chargeCost(userObj, COSTS.mp4, ref);
+    const ref = `mp4:${job.id}:${part}:${Date.now()}`, charged = chargeCost(userObj, COSTS.mp4, ref);
     if (!charged.ok) return charged;
-
     lesson.mp4 = { status: 'queued', ref };
     changed(job, { now: true });
     const task = async () => {
       const started = Date.now();
       lesson.mp4.status = 'running'; changed(job);
       const log = await openLog(job.id, `${part}-mp4`), run = {};
-      const r = await runCli(savedLessonArgs('render', join(DATA, 'lessons', lessonFolder(job.id, part)), part), { log, onEvent: (e) => applyEvent(run, e) });
+      const r = await runCli(savedArgs('render', join(DATA, 'lessons', lessonFolder(job.id, part)), part), { log, onEvent: (e) => applyEvent(run, e) });
       log.end();
       const fresh = await stat(join(partDir(job.id, part), 'video.mp4')).then((st) => st.mtimeMs > started, () => false);
       lesson.mp4 = r.code === 0 && run.end?.ok && fresh ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };
@@ -479,8 +416,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     return null;
   }
 
-  /** Files a read upload under one of the student's courses, unless they chose one (or none) themselves. Not waited
-   * for: the lesson starts meanwhile, and an upload that could not be filed simply stays unfiled. */
   async function fileUnderCourse(job, uid) {
     const courses = memory?.get(uid).courses || [];
     if (!courses.length || 'courseId' in job) return;
@@ -488,13 +423,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     try {
       const { course, usage } = await pickCourse({ subject: job.subject, questions: job.questions, courses, llm: config.EXTRACT_MODEL });
       db?.recordUsage?.({ userId: uid, kind: 'file', jobId: job.id, model: config.EXTRACT_MODEL, usage, fromCache: 0, ms: Date.now() - t0 });
-      // The student may have moved the upload, or removed the course, while the model was reading.
       if (!course || 'courseId' in job || job.deleting || !memory.get(uid).courses.some((c) => c.id === course.id)) return;
       Object.assign(job, { courseId: course.id, filed: 'auto' });
       changed(job, { now: true });
     } catch (e) { console.warn(`could not file upload ${job.id} under a course: ${e.message}`); }
   }
-  /** The student's own choice: a course of theirs, or '' for none (which also stops automatic filing). */
+
   function setCourse(job, courseId) {
     const uid = job.userId || 'owner';
     if (courseId && !memory?.get(uid).courses.some((c) => c.id === courseId)) return false;
@@ -503,42 +437,50 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     changed(job, { now: true });
     return true;
   }
-  /** A new upload made of typed text, queued to be read; `courseId` files it ('' for none on purpose, null to let the app file it). */
+
+  function registerJob(job, courseId) {
+    jobs.set(job.id, job); indexJob(job);
+    if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
+    return job;
+  }
+
   async function createText(user, { text, settings = {}, courseId = null }) {
     const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'text.txt'), text.slice(0, 20000));
-    const job = { id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions: [], name: text.slice(0, 60).replace(/\s+/g, ' ') };
-    jobs.set(id, job); indexJob(job);
-    if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
+    const job = registerJob({ id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions: [], name: text.slice(0, 60).replace(/\s+/g, ' ') }, courseId);
     enqueue(readJob(job, user));
     return job;
   }
-  /** A lesson on a topic, with no question behind it: what to teach, to whom, how deep. Filed like an upload with one question. */
+
+  async function createUpload(user, { file, ext, settings = {}, courseId = null }) {
+    const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id), uploadPath = join(dir, `upload${ext}`);
+    await mkdir(dir, { recursive: true });
+    await writeFile(uploadPath, Buffer.from(await file.arrayBuffer()));
+    await downscale(uploadPath);
+    const job = registerJob({ id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions: [], file: `upload${ext}`, name: String(file.name).slice(0, 80) }, courseId);
+    ensureCoverBg(DATA, job, runCmd);
+    enqueue(readJob(job, user));
+    return job;
+  }
+
   async function createTopic(user, { topic, course = '', knows = '', depth = 'standard', settings = {}, courseId = null }) {
     const id = randomBytes(6).toString('hex'), dir = join(DATA, 'jobs', id);
     await mkdir(dir, { recursive: true });
-    const one = (x, n) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, n);
-    const t = { topic: one(topic, 160), course: one(course, 80), knows: one(knows, 300), depth: ['short', 'standard', 'deep'].includes(depth) ? depth : 'standard' };
-    // The text is what the lesson cache compares: the same topic for the same starting point is the same lesson.
+    const t = { topic: clip(topic, 160), course: clip(course, 80), knows: clip(knows, 300), depth: ['short', 'standard', 'deep'].includes(depth) ? depth : 'standard' };
     const text = [t.topic, t.course && `Course: ${t.course}`, t.knows && `Starting point: ${t.knows}`, `Depth: ${t.depth}`].filter(Boolean).join('\n');
     const questions = [{ id: 't01', text, options: [], teach: t }];
-    const job = { id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions, name: t.topic.slice(0, 60), kind: 'topic', status: 'ready', ...(t.course && { subject: t.course }) };
+    const job = registerJob({ id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions, name: t.topic.slice(0, 60), kind: 'topic', status: 'ready', ...(t.course && { subject: t.course }) }, courseId);
     await writeFile(join(dir, 'text.txt'), text);
     await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
-    jobs.set(id, job); indexJob(job);
-    if (courseId != null && !setCourse(job, String(courseId))) delete job.courseId;
     changed(job, { now: true });
-    const r = await startLesson(job, 't01', job.settings, { user });
-    return { job, ...r };
+    return { job, ...await startLesson(job, 't01', job.settings, { user }) };
   }
-  /** A removed course leaves its uploads unfiled, and open to being filed again. */
+
   function dropCourse(uid, courseId) {
     for (const id of jobsByUser.get(uid) || []) {
       const job = jobs.get(id);
-      if (job?.courseId !== courseId) continue;
-      delete job.courseId; delete job.filed;
-      changed(job, { now: true });
+      if (job?.courseId === courseId) { delete job.courseId; delete job.filed; changed(job, { now: true }); }
     }
   }
 
@@ -546,13 +488,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     job.status = 'reading'; job.questions ||= [];
     changed(job, { now: true });
     const uid = user?.id || job.userId || 'owner';
-    const task = async () => {
+    return Object.assign(async () => {
       const t0 = Date.now();
       try {
         const dir = join(DATA, 'jobs', job.id);
         const set = await extractQuestions({
-          file: job.file ? join(dir, job.file) : null, text: job.file ? null : await readFile(join(dir, 'text.txt'), 'utf8'),
-          llm: config.EXTRACT_MODEL,
+          file: job.file ? join(dir, job.file) : null, text: job.file ? null : await readFile(join(dir, 'text.txt'), 'utf8'), llm: config.EXTRACT_MODEL,
           onQuestion: (q, hdr) => {
             if (hdr?.subject && !job.subject) job.subject = hdr.subject;
             if (hdr?.constants && !job.constants) job.constants = hdr.constants;
@@ -567,8 +508,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
         fileUnderCourse(job, uid);
         if (set.questions.length === 1) await startLesson(job, set.questions[0].id, job.settings, { user });
       } catch (e) { Object.assign(job, { status: 'failed', error: e.message }); changed(job, { now: true }); }
-    };
-    return Object.assign(task, { job: job.id });
+    }, { job: job.id });
   }
 
   async function purgeUnreferencedSharedSolutions(deletedJob) {
@@ -591,12 +531,10 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   async function deleteJob(job) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is already being removed' };
     job.deleting = true;
-    const busy = ['reading', 'queued'].includes(job.status)
-      || Object.values(job.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status));
+    const busy = ['reading', 'queued'].includes(job.status) || Object.values(job.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status));
     if (busy) { job.deleting = false; return { ok: false, status: 409, error: 'A lesson is still being made for this upload. Remove it once it is done.' }; }
     await Promise.all([...prefetching].filter(([k]) => k.startsWith(`${job.id}:`)).map(([, x]) => { x.stop(); return x.done; }));
-    jobs.delete(job.id);
-    unindexJob(job.id, job.userId || 'owner');
+    jobs.delete(job.id); unindexJob(job.id, job.userId || 'owner');
     pubCache.delete(job.id); jsonDirty.delete(job.id); saves.cancel(job.id);
     learning?.purgeJob?.(job);
     (db?.purgeJobData || db?.deleteJob)?.(job.id);
@@ -630,26 +568,20 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     for (const id of new Set([...saves.pending(), ...jsonDirty])) {
       saves.cancel(id);
       const job = jobs.get(id);
-      try {
-        if (job) {
-          db?.upsertJob?.(job.userId || 'owner', job);
-          if (jsonDirty.delete(id) && existsSync(join(DATA, 'jobs', id))) writeAtomicSync(jobFile(id), JSON.stringify(job));
-        }
-      } catch (e) { console.error(`save ${id}: ${e.message}`); }
+      try { if (job) { db?.upsertJob?.(job.userId || 'owner', job); if (jsonDirty.delete(id) && existsSync(join(DATA, 'jobs', id))) writeAtomicSync(jobFile(id), JSON.stringify(job)); } }
+      catch (e) { console.error(`save ${id}: ${e.message}`); }
     }
-    runner.killAll();
-    sse.closeAll();
+    killAll(); sse.closeAll();
   }
 
+  const canAccess = (user, job) => Boolean(job && user && (user.role === 'owner' || job.userId === user.id));
+  const requireJob = (user, id, res, msg = 'not found') => { const job = jobs.get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; };
+
   return {
-    map: jobs, get: (id) => jobs.get(id) || null, set: (id, job) => { jobs.set(id, job); indexJob(job); },
-    setLearning: (l) => { learning = l; },
-    canAccess: (user, job) => Boolean(job && user && (user.role === 'owner' || job.userId === user.id)),
-    cleanSettings, partDir, lessonFolder, publicJob, listForUser, statusForUser, libraryPayload, setCourse, dropCourse,
-    changed, updateResume, enqueue, readJob, createText, createTopic, startLesson, prefetch, startVideo, deleteJob, downscale,
-    makeCover: (src, out) => makeCoverFile(src, out, runCmd),
-    ensureCoverBackground: (job) => ensureCoverBg(DATA, job, runCmd),
-    runCmd, watchLive, tutorContext, backfillBoards,
+    map: jobs, get: (id) => jobs.get(id) || null, setLearning: (l) => { learning = l; }, canAccess, requireJob,
+    partDir, publicJob, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
+    createText, createUpload, createTopic, startLesson, prefetch, startVideo, deleteJob,
+    makeCover: (src, out) => makeCoverFile(src, out, runCmd), runCmd, watchLive, tutorContext, backfillBoards,
     pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ root: ROOT, dataDir: DATA, outPrefix: OUT_PREFIX, hasJob: (id) => jobs.has(id), maxAgeMs }),
     shutdown, closeAsync: () => snapshots.close(),
   };

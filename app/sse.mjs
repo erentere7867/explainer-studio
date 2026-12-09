@@ -1,49 +1,22 @@
-const HEARTBEAT_MS = 20e3;
+// Per-user Server-Sent Events hub with keepalive pings and backpressure eviction.
+import { startSse } from './http.mjs';
+
 const MAX_BACKPRESSURE = 8e6;
+const formatEvent = (event, data, id = null) => `${id == null ? '' : `id: ${id}\n`}event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 
-function formatEvent(event, data, id = null) {
-  const payload = typeof data === 'string' ? data : JSON.stringify(data);
-  return `${id == null ? '' : `id: ${id}\n`}event: ${event}\ndata: ${payload}\n\n`;
-}
-
-/**
- * Manages per-user Server-Sent Events (SSE) streams with 20-second keepalive pings
- * and backpressure eviction.
- */
-export function createSseHub({ heartbeatMs = HEARTBEAT_MS, maxPerUser = 12, maxTotal = Number(process.env.APP_MAX_SSE || 2000) } = {}) {
-  const clients = new Map(); // userId -> Set<ServerResponse>
-
-  function countAll() {
-    let n = 0;
-    for (const set of clients.values()) n += set.size;
-    return n;
-  }
-
-  function removeClient(userId, res) {
-    const set = clients.get(userId);
-    if (!set) return;
-    set.delete(res);
-    if (!set.size) clients.delete(userId);
-  }
-
-  function safeWrite(userId, res, chunk) {
-    if (res.writableEnded || res.destroyed) {
-      removeClient(userId, res);
-      return;
-    }
-    if (res.writableLength > MAX_BACKPRESSURE) {
-      removeClient(userId, res);
-      res.destroy();
-      return;
-    }
+export function createSseHub({ heartbeatMs = 20e3, maxPerUser = 12, maxTotal = Number(process.env.APP_MAX_SSE || 2000) } = {}) {
+  const clients = new Map();
+  const countAll = () => [...clients.values()].reduce((n, s) => n + s.size, 0);
+  const remove = (uid, res) => { const set = clients.get(uid); if (!set) return; set.delete(res); if (!set.size) clients.delete(uid); };
+  const safeWrite = (uid, res, chunk) => {
+    if (res.writableEnded || res.destroyed) return remove(uid, res);
+    if (res.writableLength > MAX_BACKPRESSURE) { remove(uid, res); return res.destroy(); }
     res.write(chunk);
-  }
+  };
 
   const timer = setInterval(() => {
     const msg = `: ping\n\n${formatEvent('ping', {})}`;
-    for (const [userId, set] of clients) {
-      for (const res of set) safeWrite(userId, res, msg);
-    }
+    for (const [uid, set] of clients) for (const res of set) safeWrite(uid, res, msg);
   }, heartbeatMs);
   timer.unref?.();
 
@@ -57,68 +30,35 @@ export function createSseHub({ heartbeatMs = HEARTBEAT_MS, maxPerUser = 12, maxT
         }
         return res;
       }
-      req.socket?.setNoDelay?.(true);
-      req.socket?.setTimeout?.(0);
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.flushHeaders?.();
-
+      startSse(req, res);
       let set = clients.get(uid);
-      if (!set) {
-        set = new Set();
-        clients.set(uid, set);
-      }
+      if (!set) clients.set(uid, (set = new Set()));
       while (set.size >= maxPerUser) {
         const oldest = set.values().next().value;
         set.delete(oldest);
         if (oldest && !oldest.writableEnded && !oldest.destroyed) oldest.end();
       }
       set.add(res);
-
-      const cleanup = () => removeClient(uid, res);
-      res.on('close', cleanup);
-      res.on('error', cleanup);
-
+      const cleanup = () => remove(uid, res);
+      res.on('close', cleanup); res.on('error', cleanup);
       safeWrite(uid, res, 'retry: 3000\n\n');
-      for (const item of initialEvents) {
-        if (!item?.event) continue;
-        safeWrite(uid, res, formatEvent(item.event, item.data ?? {}, item.id ?? null));
-      }
+      for (const it of initialEvents) if (it?.event) safeWrite(uid, res, formatEvent(it.event, it.data ?? {}, it.id ?? null));
       return res;
     },
-
     pushToUser(userId, event, data, id = null) {
-      const uid = String(userId || 'owner');
-      const set = clients.get(uid);
+      const uid = String(userId || 'owner'), set = clients.get(uid);
       if (!set?.size) return;
       const msg = formatEvent(event, data, id);
       for (const res of set) safeWrite(uid, res, msg);
     },
-
     pushAll(event, data, id = null) {
       const msg = formatEvent(event, data, id);
-      for (const [uid, set] of clients) {
-        for (const res of set) safeWrite(uid, res, msg);
-      }
+      for (const [uid, set] of clients) for (const res of set) safeWrite(uid, res, msg);
     },
-
-    clientCount(userId) {
-      if (userId != null) return clients.get(String(userId))?.size || 0;
-      return countAll();
-    },
-
+    clientCount: (userId) => (userId != null ? clients.get(String(userId))?.size || 0 : countAll()),
     closeAll() {
       clearInterval(timer);
-      for (const set of clients.values()) {
-        for (const res of set) {
-          if (!res.writableEnded && !res.destroyed) res.end();
-        }
-      }
+      for (const set of clients.values()) for (const res of set) if (!res.writableEnded && !res.destroyed) res.end();
       clients.clear();
     },
   };

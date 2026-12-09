@@ -1,16 +1,15 @@
-import { randomBytes } from 'node:crypto';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { MIME } from '../../engine/ai/extract.mjs';
 import { QUESTION_STYLES as STYLES } from '../../engine/plan/schema.mjs';
 import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
-import { parseMultipart, readJson, send } from '../http.mjs';
+import { parseMultipart, readJson, reply } from '../http.mjs';
 import { MAX_UPLOAD, userSettingsFor } from '../jobs.mjs';
 import { planOf } from '../plans.mjs';
+import { clip } from '../sqlite.mjs';
 import { EXPECTED, STEPS } from '../state.mjs';
 
-const reply = (res, status, body) => (send(res, status, body), true);
 const parseConstants = (raw) => (!raw ? [] : Array.isArray(raw) ? raw : String(raw).split(/\n|;\s*/).map((l) => l.trim()).filter(Boolean));
 
 function extractFormulas(plan, solvedData) {
@@ -24,16 +23,11 @@ function extractFormulas(plan, solvedData) {
   return formulas;
 }
 
-function extractValues(plan, solvedData) {
-  return Object.entries(plan?.facts || solvedData?.run?.facts || {}).slice(0, 6).map(([key, f]) => ({
-    label: f?.means || key, value: typeof f?.value === 'number' ? +f.value.toPrecision(4) : f?.value, unit: f?.unit || '',
-  }));
-}
+const extractValues = (plan, solvedData) => Object.entries(plan?.facts || solvedData?.run?.facts || {}).slice(0, 6)
+  .map(([key, f]) => ({ label: f?.means || key, value: typeof f?.value === 'number' ? +f.value.toPrecision(4) : f?.value, unit: f?.unit || '' }));
 
 async function compileCheatsheet({ config, jobs, learning, job, user }) {
-  const solvedDir = join(config.DATA, 'jobs', job.id, 'solved');
-  const solvedFiles = await readdir(solvedDir).catch(() => []);
-  const items = [];
+  const solvedDir = join(config.DATA, 'jobs', job.id, 'solved'), solvedFiles = await readdir(solvedDir).catch(() => []), items = [];
   for (const q of job.questions || []) {
     const lessons = Object.entries(job.lessons || {}).filter(([, l]) => l.qid === q.id);
     const part = (lessons.find(([, l]) => l.status === 'done') || lessons[0])?.[0] || null;
@@ -42,19 +36,15 @@ async function compileCheatsheet({ config, jobs, learning, job, user }) {
     const solvedData = sf ? await readJsonSafe(join(solvedDir, sf)) : null;
     if (!ctx?.plan && !solvedData?.solved && !solvedData?.verified) continue;
     const plan = ctx?.plan || null, verified = ctx?.verified || solvedData?.verified || null;
-    const answerOpt = verified?.option || plan?.answer?.option || null;
-    const answerVal = verified?.value != null ? `${+Number(verified.value).toPrecision(4)}${verified.unit ? ` ${verified.unit}` : ''}` : '';
+    const opt = verified?.option || plan?.answer?.option || null;
+    const val = verified?.value != null ? `${+Number(verified.value).toPrecision(4)}${verified.unit ? ` ${verified.unit}` : ''}` : '';
     items.push({
-      qid: q.id, id: q.id, part, topic: plan?.topic || q.topic || '',
-      keySentence: plan?.key_sentence || solvedData?.solved?.big_idea || '',
-      answer: { option: answerOpt, text: plan?.answer?.text || answerVal || (answerOpt && q.options?.[LETTERS.indexOf(answerOpt)]) || '' },
+      qid: q.id, id: q.id, part, topic: plan?.topic || q.topic || '', keySentence: plan?.key_sentence || solvedData?.solved?.big_idea || '',
+      answer: { option: opt, text: plan?.answer?.text || val || (opt && q.options?.[LETTERS.indexOf(opt)]) || '' },
       formulas: extractFormulas(plan, solvedData), values: extractValues(plan, solvedData), trap: solvedData?.solved?.trap || '',
     });
   }
-  return {
-    jobId: job.id, title: job.title || job.name || 'Exam Cheat Sheet', subject: job.subject || '',
-    readiness: learning?.readinessFor?.(user.id, job) || null, constants: parseConstants(job.constants), questions: items,
-  };
+  return { jobId: job.id, title: job.title || job.name || 'Exam Cheat Sheet', subject: job.subject || '', readiness: learning?.readinessFor?.(user.id, job) || null, constants: parseConstants(job.constants), questions: items };
 }
 
 export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
@@ -62,10 +52,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
     const p = url.pathname;
     if (p === '/api/settings' && req.method === 'GET') {
       const list = userSettingsFor(config.NARRATOR);
-      return reply(res, 200, {
-        settings: config.FREE_TEXT_SETTINGS ? list : list.map(({ allowText, ...s }) => s),
-        styles: STYLES, steps: STEPS, expectedBoards: EXPECTED, model: config.PLANNER_MODEL, ttsModel: config.NARRATOR,
-      });
+      return reply(res, 200, { settings: config.FREE_TEXT_SETTINGS ? list : list.map(({ allowText, ...s }) => s), styles: STYLES, steps: STEPS, expectedBoards: EXPECTED, model: config.PLANNER_MODEL, ttsModel: config.NARRATOR });
     }
     if (p === '/api/jobs' && req.method === 'GET') return reply(res, 200, jobs.libraryPayload(user));
     if (p === '/api/events' && req.method === 'GET') {
@@ -81,43 +68,28 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
       if (!Number.isFinite(length)) return reply(res, 411, { error: 'the upload needs a Content-Length' });
       const maxUpload = Math.max(MAX_UPLOAD, (planOf(user).maxUploadMb || 20) * 1024 * 1024);
       if (length > maxUpload + 64 * 1024) return reply(res, 413, { error: `the file is larger than ${maxUpload >> 20} MB` });
-      const form = await parseMultipart(req, maxUpload + 64 * 1024);
-      const file = form.get('file'), text = String(form.get('text') || '').trim();
+      const form = await parseMultipart(req, maxUpload + 64 * 1024), file = form.get('file'), text = String(form.get('text') || '').trim();
       if ((!file || !file.size) && !text) return reply(res, 400, { error: 'add a file or paste the question' });
       if (file && file.size > maxUpload) return reply(res, 400, { error: `the file is larger than ${maxUpload >> 20} MB` });
       const ext = file && file.size ? extname(file.name || '').toLowerCase() : null;
       if (ext !== null && !MIME[ext]) return reply(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
       const uploadLimit = config.UPLOADS_PER_HOUR || 5;
       if (!ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} upload${uploadLimit === 1 ? '' : 's'} an hour at most; try again later` });
-      let parsedSettings = {};
-      try { parsedSettings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
-      if (ext === null) {
-        const made = await jobs.createText(user, { text, settings: parsedSettings, courseId: form.has('course') ? String(form.get('course')) : null });
-        return reply(res, 200, { id: made.id, job: jobs.publicJob(made) });
-      }
-      const id = randomBytes(6).toString('hex'), dir = join(config.DATA, 'jobs', id);
-      await mkdir(dir, { recursive: true });
-      const job = { id, userId: user.id, created: Date.now(), settings: jobs.cleanSettings(parsedSettings), lessons: {}, questions: [] };
-      const uploadPath = join(dir, `upload${ext}`);
-      await writeFile(uploadPath, Buffer.from(await file.arrayBuffer()));
-      await jobs.downscale(uploadPath);
-      Object.assign(job, { file: `upload${ext}`, name: String(file.name).slice(0, 80) });
-      jobs.ensureCoverBackground(job);
-      jobs.set(id, job);
-      // A course chosen with the upload ('' for none on purpose); left out, the app files it once it is read.
-      if (form.has('course') && !jobs.setCourse(job, String(form.get('course')))) delete job.courseId;
-      jobs.enqueue(jobs.readJob(job, user));
-      return reply(res, 200, { id, job: jobs.publicJob(job) });
+      let settings = {};
+      try { settings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
+      const courseId = form.has('course') ? String(form.get('course')) : null;
+      const made = ext === null ? await jobs.createText(user, { text, settings, courseId }) : await jobs.createUpload(user, { file, ext, settings, courseId });
+      return reply(res, 200, { id: made.id, job: jobs.publicJob(made) });
     }
     const one = /^\/api\/jobs\/([a-f0-9]{12})$/.exec(p);
     if (one && (req.method === 'PATCH' || req.method === 'DELETE')) {
-      const job = jobs.get(one[1]);
-      if (!jobs.canAccess(user, job)) return reply(res, 404, { error: 'no such upload' });
+      const job = jobs.requireJob(user, one[1], res, 'no such upload');
+      if (!job) return true;
       if (req.method === 'PATCH') {
         const patch = await readJson(req, 1e4);
         if (Object.hasOwn(patch, 'courseId') && !jobs.setCourse(job, String(patch.courseId ?? ''))) return reply(res, 400, { error: 'no such course' });
         if (Object.hasOwn(patch, 'title') || !Object.hasOwn(patch, 'courseId')) {
-          const title = String(patch.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          const title = clip(patch.title, 80);
           if (title) job.title = title; else delete job.title;
         }
         jobs.changed(job, { now: true });

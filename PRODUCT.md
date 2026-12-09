@@ -7,36 +7,36 @@
 web
 
 ## Users
-University STEM students (chemistry, physics, maths, statistics, engineering, economics) studying alone from exams and problem sets, often before an exam. Primary device is an iPad with Apple Pencil, installed as a full-screen app from Safari's Home Screen; the product must also work well on phones and desktops ("usable on every device").
+STEM students (high school and university: chemistry, physics, maths, statistics, engineering, economics) studying independently across full courses and exam periods. Primary device is an iPad with Apple Pencil installed as a full-screen web app from Safari's Home Screen, while working cleanly on phones and desktops.
 
 ## Product Purpose
-Turns a student's uploaded question (photo, scan, PDF or text) into a narrated, subtitled lesson that builds itself on a board in step with the voice, then lets the student ask a tutor, write on the board, change the lesson and quiz themselves. Success: the student understands the question from zero and can solve the next one. Intended to become a subscription product once the harness, cost and design are optimized.
+An all-in-one STEM studying platform centered on verified, narrated board lessons. Students organize their courses and exam schedules, ask a persistent study assistant to teach any topic from zero or solve uploaded questions (photo, scan, PDF, or text), annotate boards with Apple Pencil, check handwritten paper or board work with a board-aware tutor, generate exam cheat sheets, and retain mastery through spaced-repetition daily review and mistake-targeted drills.
 
 ## Positioning
 A neighboring product (ChatGPT, Photomath, Khan Academy) could not truthfully copy the combination of:
-- **Verified numbers:** a solver runs code; every number on the board or in the narration traces to a computed fact, the question, or a derived expression, or the lesson is not made.
-- **A lesson that builds itself on a board:** KaTeX maths and chemistry, self-drawing SVG, rotating 3D models, timed word by word to the narration, with pauses for the student to predict and try.
-- **A tutor that sees and draws:** it knows exactly what is on screen, answers about what the student circled or wrote, and marks the board as it explains.
-- **Teaching from zero:** puzzle first, concepts just in time, one colour per quantity, built equations, recognition and transfer; the narration never reads the answer options.
+- **Verified numbers everywhere:** a sandboxed Python solver checks every numeric value in lessons, tutor calculations (`<calc>`), and parameterized practice quizzes, or refuses to publish it.
+- **A lesson that builds itself live on a board:** KaTeX maths and chemistry, self-drawing parameterised SVG components, and rotating 3D models timed word by word to narration, streaming board by board with prediction pauses.
+- **A tutor that sees, draws, and grades:** aware of the live board, student ink, and uploaded photos of paper working; draws animated marks directly on the board and offers on-demand slower or alternative boards without altering the original lesson.
+- **Connected course memory and mastery:** persistent student profile, multi-exam course tracking, study assistant with workspace tools, spaced-repetition review, Mistake Radar, and `$0.00` parameterized question-bank drills.
 
 ## Operating Context
-Study sessions with a question open beside paper work; lessons play large in the centre, boards as chapters underneath, tutor on the right (bottom sheet in portrait). Lessons stream and start playing while still being written. Explanation types: teach (5–10 min), explain (3–5 min), quick (1.5–3 min). A printable study sheet carries boards, ink and tutor explanations.
+Full study workflow across courses (`#/courses`, `#/c/<id>`), study assistant (`#/a`), daily review (`#/review`), student memory (`#/memory`), exam cheat sheets (`#/cheat/<id>`), printable study sheets (`#/s/<id>/<part>`), and the distraction-free lesson player (`#/l/<id>/<part>`). Explanation modes: `teach` (5–10 min), `explain` (3–5 min), `quick` (1.5–3 min), and `topic` lessons taught from zero.
 
 ## Capabilities and Constraints
-- Client is plain ES modules with no framework (`app/public/`, tokens in `css/app.css`); engine and server are Node.
-- Pen input via Pointer Events with pressure; finger or mouse writes only when writing is on, otherwise a tap plays or pauses.
-- Cost-conscious by design: cheap models by default (DeepSeek Flash), per-stage cache, a cost meter; latency matters (lessons play while written).
-- Not decided: subscription pricing, plans, accounts beyond the current password sign-in.
+- Client is plain ES modules with no framework (`app/public/js/`, design tokens in `app/public/css/app.css`); engine and server are Node.js with a unified SQLite WAL database (`app/db.mjs`).
+- Pen input via Pointer Events with pressure (`perfect-freehand`, stroke & precise eraser); finger or mouse writes only when writing mode is toggled, otherwise taps play/pause and two fingers pinch-zoom.
+- Cost- and latency-conscious by design: DeepSeek Flash by default, adaptive Python-verified solving, per-stage & fuzzy lesson caching, shared solution cache, `$0.00` parameterized question bank, and live board streaming.
+- Supports owner passcode and multi-user student email/password accounts with tiered monthly/daily usage plans.
 
 ## Evidence on Hand
-Reference lessons in `lessons/` (notably `lessons/kim101e-plan/q01.json`, rated "wow, that was great" by the owner). There are no real testimonials, customers, ratings or benchmarks beyond internal measurements in README.md; future work must not invent any.
+Reference lesson in `lessons/kim101e-plan/q01.json` and offline selftest suites (`engine/plan/selftest.mjs`, `engine/ai/selftest.mjs`, `app/selftest.mjs`). No external customer testimonials or ratings exist; future work must not invent any.
 
 ## Product Principles
-1. The lesson is the product: teaching method over feature breadth.
-2. Never show an unverified number; trust is the moat.
+1. Teaching quality and conceptual mastery over feature bloat.
+2. Never show an unverified number; verified computation is the moat.
 3. The board is the stage; interface chrome recedes while a lesson plays.
-4. Every device is first-class, iPad with Pencil first.
-5. Cost and latency are product qualities, visible in design choices.
+4. Every device is first-class, iPad with Apple Pencil first.
+5. Cost and latency are product qualities, visible in architecture and caching.
 
 ## Accessibility & Inclusion
-Subtitles always available; narration has speed control; touch targets suit finger and Pencil. Specific standard (e.g. WCAG AA) not yet confirmed.
+Subtitles always available; playback speed control; touch targets sized for finger and Pencil (`--touch: 44px`); reduced-motion and light/dark/print themes supported.
