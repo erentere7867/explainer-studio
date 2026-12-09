@@ -2,6 +2,7 @@
 // where all of it can be read and changed later (#/memory). Every answer is saved as it is given.
 import { fill, h, icon, toast } from './dom.js';
 import { go } from './main.js';
+import { topBar } from './top.js';
 import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
@@ -152,9 +153,7 @@ export function memoryView(root) {
   const drawAbout = () => fill(about, levelFields(), fieldInput());
   drawAbout();
   root.replaceChildren(
-    h('header', { class: 'topbar' },
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', onclick: () => go('/') }, icon('left')),
-      h('div', { class: 'title' }, h('b', {}, 'What your tutor knows'))),
+    topBar({ title: 'What your tutor knows', back: { to: '/', label: 'Home' } }).bar,
     h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
       h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),

@@ -34,6 +34,18 @@ export function hrefOf(j) {
   return part ? `/l/${j.id}/${part}` : `/u/${j.id}`;
 }
 
+/** Why a lesson could not be made, in words the student can act on. */
+export function whyFailed(error) {
+  const m = String(error || '');
+  if (/server restart/i.test(m)) return 'The server restarted while it was being made. Start it again.';
+  if (/nothing happened for/i.test(m)) return 'It stopped responding while being written. Start it again.';
+  if (/credit|allowance|limit|plan/i.test(m)) return m;
+  if (/tts|voice|narrat|speech|kokoro|audio/i.test(m)) return 'The narration could not be recorded. Try again in a minute.';
+  if (/timed? ?out|ECONN|fetch failed|network|5\d\d/i.test(m)) return 'The model did not answer in time. Try again in a minute.';
+  if (!m || /^stopped \(exit/.test(m)) return 'Something went wrong while it was being written. Try again.';
+  return `${m.length > 180 ? `${m.slice(0, 178)}…` : m}${/[.!?]$/.test(m) ? '' : '.'} Try again.`;
+}
+
 /** The name an upload shows: the student's own, else its first question, else the file it came from. */
 export function titleOf(j) {
   if (j.title) return j.title;

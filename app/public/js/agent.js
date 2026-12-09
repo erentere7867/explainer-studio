@@ -3,15 +3,15 @@
 // and goes on being answered there, so leaving the page and coming back finds it where it is.
 import { countdown, daysTo, plural, shortDate } from './courses.js';
 import { cleanQText, fill, h, icon, menu, rich, toast } from './dom.js';
-import { pageTop } from './home.js';
 import { go } from './main.js';
 import { renderReply } from './reply.js';
 import { sheet } from './sheets.js';
-import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, refresh, store, subscribe, titleOf } from './store.js';
+import { topBar } from './top.js';
+import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, refresh, store, subscribe, titleOf, whyFailed } from './store.js';
 
 let first = null; // what was typed in the ask box, on its way to the conversation
 /** Says something to the agent from the ask box. */
-export function ask(message, settings = {}) { first = { message, settings }; go('/a'); }
+export function ask(message, settings = {}, course = null) { first = { message, settings, course }; go('/a'); }
 
 const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 const row = (path, glyph, title, sub, extra = '') => h('button', { class: `agent-card ${extra}`, type: 'button', onclick: () => go(path) },
@@ -42,7 +42,7 @@ function cardFor(c) {
     const q = j.questions?.find((x) => x.id === l.qid);
     const state = l.status === 'done' ? (l.resume?.done ? 'Watched' : l.resume?.t > 5 ? 'Continue' : 'Ready') : l.status === 'failed' ? 'Could not be made' : 'Being written';
     return row(`/l/${j.id}/${c.part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner',
-      cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'} · ${state}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
+      cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'} · ${state}${l.status === 'failed' ? `. ${whyFailed(l.error)}` : ''}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
   }
   // An upload: once it has a lesson the card opens that lesson.
   const [part, l] = Object.entries(j.lessons || {})[0] || [];
@@ -55,15 +55,14 @@ function cardFor(c) {
 export function agentView(root) {
   let thread = null, busy = false, alive = true, abort = null, live = null, pendingAsk = null, timer = 0;
   let cards = []; // { c, slot } drawn again when the store changes
-  const title = h('div', { class: 'stack' }, h('b', {}, 'Study assistant'));
   const more = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear the conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
-  const top = pageTop(title, more);
+  const top = topBar({ title: 'Study assistant', actions: [more] });
   const log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
   const text = h('textarea', { rows: 1, placeholder: 'Ask anything about your studies', 'aria-label': 'Your message', oninput: () => { grow(); sync(); } });
   const grow = () => { text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 160)}px`; };
   const send = h('button', { class: 'btn primary agent-send', type: 'submit', 'aria-label': 'Send' }, icon('send'));
   const sync = () => { send.disabled = busy || !text.value.trim(); };
-  const form = h('form', { class: 'agent-form', onsubmit: (e) => { e.preventDefault(); const t = text.value.trim(); if (!busy && t) { text.value = ''; grow(); say(t); } } }, text, send);
+  const form = h('form', { class: 'agent-form', onsubmit: (e) => { e.preventDefault(); const t = text.value.trim(); if (!busy && t) { text.value = ''; grow(); say(t, undefined, pendingAsk ? here : null); } } }, text, send);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); form.requestSubmit(); } });
   const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, form));
@@ -85,8 +84,8 @@ export function agentView(root) {
     const own = h('input', { type: 'text', placeholder: 'Or type your answer', 'aria-label': 'Your own answer', maxlength: 400 });
     const el = h('div', { class: 'agent-ask' }, h('p', { class: 'q' }, question));
     if (open) {
-      el.append(h('div', { class: 'opts' }, options.map((o) => h('button', { class: 'opt', type: 'button', onclick: () => say(o) }, o))),
-        h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); const t = own.value.trim(); if (t) say(t); } }, own,
+      el.append(h('div', { class: 'opts' }, options.map((o) => h('button', { class: 'opt', type: 'button', onclick: () => say(o, undefined, here) }, o))),
+        h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); const t = own.value.trim(); if (t) say(t, undefined, here); } }, own,
           h('button', { class: 'icon-btn', type: 'submit', 'aria-label': 'Send your answer' }, icon('send'))));
       pendingAsk = el;
     } else el.classList.add('closed');
@@ -96,8 +95,11 @@ export function agentView(root) {
   const status = h('div', { class: 'agent-doing', hidden: true }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'label' }));
   const doing = (label) => { status.hidden = label == null; status.querySelector('.label').textContent = label || ''; if (label != null) { log.append(status); down(); } };
 
-  async function say(message, settings = currentSettings()) {
+  // The course page a request came from stays with the answers to what the agent asks back, not with what is typed after.
+  let here = null;
+  async function say(message, settings = currentSettings(), course = null) {
     if (busy) return;
+    here = course;
     busy = true; sync(); closeAsk(); form.classList.add('busy');
     const bubble = mine(message);
     down(true);
@@ -107,7 +109,7 @@ export function agentView(root) {
     abort = new AbortController();
     try {
       const r = await fetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-        body: JSON.stringify({ message, tz: new Date().getTimezoneOffset(), settings }) });
+        body: JSON.stringify({ message, tz: new Date().getTimezoneOffset(), settings, ...(course && { course }) }) });
       if (r.status === 401) { location.reload(); return; }
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`), { unsent: true });
       reached = true;
@@ -182,7 +184,7 @@ export function agentView(root) {
     doing(busy ? '' : null);
     down(true);
     if (busy) { timer = setTimeout(wait, 1500); return; }
-    if (first) { const f = first; first = null; say(f.message, f.settings); }
+    if (first) { const f = first; first = null; say(f.message, f.settings, f.course); }
     else if (!pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
   }
   async function wait() {

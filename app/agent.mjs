@@ -305,7 +305,7 @@ Write a note as one short fact that stands alone, naming its subject, with the s
 ];
 
 /** What the agent knows about the student without calling a tool, as the first message of every request. */
-export function studentBlock({ profile: p, courses, preferences }, today, summary = '') {
+export function studentBlock({ profile: p, courses, preferences }, today, summary = '', here = null) {
   const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major && `field: ${p.major}`].filter(Boolean).join('; ');
   const exams = (c) => upcoming(c.exams, today).map((e) => examLine(e, today)).join('; ');
   return ['<student>',
@@ -316,6 +316,7 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
     `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters used):${preferences.length ? '' : ' none yet.'}`,
     ...preferences.map((x) => `- ${x.text}${x.course && courses.find((c) => c.id === x.course) ? ` (only for ${courses.find((c) => c.id === x.course).name})` : ''} [${x.id}]`),
     ...(summary ? [`Earlier in this conversation: ${summary}`] : []),
+    ...(here ? [`The student is writing from the page of their course ${here.name} [${here.id}]: what they ask now is about that course, and a lesson or question started now is filed under it, unless they name another.`] : []),
     '</student>'].join('\n');
 }
 

@@ -86,6 +86,8 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
     if (message.length > MAX_MESSAGE) return reply(res, 400, { error: `that is too long to send at once; keep it under ${MAX_MESSAGE} characters` });
     const tz = Math.max(-840, Math.min(840, Number(body.tz) || 0));
     const settings = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : {};
+    // The course page the student asked from, when it is one of theirs.
+    const here = typeof body.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === body.course) || null : null;
     if (threadId && !threads.get(user.id, threadId)) return reply(res, 404, { error: 'no such conversation' });
     // One turn at a time for a student, so the day's allowance is checked against every turn before it.
     const lock = user.id;
@@ -117,7 +119,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
       const c = contextFor({ user, tz, settings, memory, jobs, learning, ledger, config, threads });
       const r = await runTurn({
         model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS,
-        messages: [{ role: 'user', content: studentBlock(memory.get(user.id, tz), c.today, summary) }, ...forModel(history)],
+        messages: [{ role: 'user', content: studentBlock(memory.get(user.id, tz), c.today, summary, here) }, ...forModel(history)],
         log: (m) => console.log(`agent ${thread.id}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { said = true; emit(e); }

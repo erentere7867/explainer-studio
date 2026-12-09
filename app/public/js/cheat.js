@@ -3,6 +3,7 @@ import { fill, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { renderReply } from './reply.js';
 import { qLabel } from './sheets.js';
+import { topBar } from './top.js';
 import { fetchCheatsheet, friendly, job as jobOf, titleOf } from './store.js';
 
 function mathBlocks(text) {
@@ -90,11 +91,7 @@ export function cheatView(root, jobId) {
   }, icon('print'), h('span', {}, 'Print'));
 
   root.replaceChildren(
-    h('header', { class: 'topbar' },
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back to the questions', onclick: () => go(`/u/${jobId}`) }, icon('left')),
-      h('div', { class: 'title' }, h('div', { class: 'stack' }, h('b', {}, 'Exam Cheat Sheet'), subEl)),
-      copyBtn,
-      printBtn),
+    topBar({ title: h('div', { class: 'stack' }, h('b', {}, 'Exam Cheat Sheet'), subEl), back: { to: `/u/${jobId}`, label: 'Back to the questions' }, actions: [copyBtn, printBtn] }).bar,
     h('div', { class: 'scroll' }, body));
 
   fill(body,

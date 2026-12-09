@@ -5,7 +5,8 @@ import { fill, h, icon, scribble, toast } from './dom.js';
 import { go } from './main.js';
 import { quizCard } from './quiz.js';
 import { openConceptSheet, qLabel } from './sheets.js';
-import { api, friendly, loadReviewOverview } from './store.js';
+import { topBar } from './top.js';
+import { api, friendly, loadReviewOverview, recentLessons, titleOf } from './store.js';
 
 const STATUS = { secure: 'Secure', learning: 'Learning', shaky: 'To practise', new: 'New' };
 const TONE = { secure: 'good', learning: 'accent', shaky: 'warn', new: '' };
@@ -123,17 +124,15 @@ function moved(m) {
 }
 
 export function reviewView(root, params) {
-  const concept = params?.get?.('concept') || '';
+  // One idea to drill, or a course's due ideas (several `concept`, named by `label`).
+  const concepts = params?.getAll?.('concept').filter(Boolean) || [];
+  const concept = concepts.length ? params.get('label') || concepts.join(', ') : '';
   const mistake = params?.get?.('mistake') || '';
   const targeted = Boolean(concept || mistake);
   const drillLabel = concept || mistake;
 
   const body = h('main', { class: 'page review-page' });
-  root.replaceChildren(
-    h('header', { class: 'topbar' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Home', onclick: () => go('/') }, icon('left')),
-      h('div', { class: 'title' }, h('div', { class: 'stack' },
-        h('b', {}, targeted ? `Drilling: ${drillLabel}` : 'Daily review')))),
-    h('div', { class: 'scroll' }, body));
+  root.replaceChildren(topBar({ title: targeted ? `Practising: ${drillLabel}` : 'Review', back: targeted ? { to: '/review', label: 'Review' } : null }).bar, h('div', { class: 'scroll' }, body));
   let alive = true;
   fill(body, h('div', { class: 'card review-intro' },
     targeted ? h('div', { class: 'head' }, h('h1', {}, `Drilling: ${drillLabel}`),
@@ -142,6 +141,7 @@ export function reviewView(root, params) {
 
   function intro(d) {
     const due = d.due.length, practise = !due;
+    const resume = recentLessons().find((x) => x.lesson.status === 'done' && !x.lesson.resume?.done) || recentLessons().find((x) => x.lesson.status === 'done');
     const err = h('p', { class: 'error small', role: 'alert', hidden: true });
     const startBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => start(practise, startBtn, err) }, icon('play'), h('span', {}, practise ? 'Practise anyway' : 'Start review'));
     fill(body, h('div', { class: 'card review-intro' },
@@ -151,7 +151,13 @@ export function reviewView(root, params) {
       due ? h('ul', { class: 'due-list' }, d.due.map((c) => h('li', {}, conceptChip(c),
         c.lessons[0] ? h('span', { class: 'from' }, `from ${qLabel(c.lessons[0].qid)} · ${c.lessons[0].title}`) : null))) : null,
       !d.counts.concepts ? null : h('div', { class: 'counts muted small' }, [plural(d.counts.concepts, 'idea'), d.counts.secure && `${d.counts.secure} secure`, d.counts.shaky && `${d.counts.shaky} to practise`].filter(Boolean).join(' · ')),
-      d.counts.concepts ? h('div', { class: 'go' }, err, startBtn) : null));
+      d.counts.concepts ? h('div', { class: 'go' }, err, startBtn) : null,
+      // Nothing to review yet, or nothing today: the way on is a lesson.
+      due ? null : h('div', { class: 'review-next' },
+        resume ? h('button', { class: 'agent-card', type: 'button', onclick: () => go(`/l/${resume.job.id}/${resume.part}`) }, h('span', { class: 'glyph' }, icon('play')),
+          h('span', { class: 'what' }, h('b', {}, 'Continue your last lesson'), h('small', {}, titleOf(resume.job))), icon('chevron')) : null,
+        h('button', { class: 'agent-card', type: 'button', onclick: () => go('/') }, h('span', { class: 'glyph' }, icon('sparkle')),
+          h('span', { class: 'what' }, h('b', {}, 'Start a new lesson'), h('small', {}, 'Name a topic and be taught it in a few minutes')), icon('chevron')))));
   }
 
   /** A round: the one written ahead opens at once; otherwise it is written now (a few seconds). */
@@ -161,7 +167,7 @@ export function reviewView(root, params) {
       btn.lastChild.textContent = 'Writing your questions…';
     }
     const payload = targeted
-      ? { practice: true, ...(concept && { focus: [concept] }), ...(mistake && { mistakeCategory: mistake }) }
+      ? { practice: true, ...(concepts.length && { focus: concepts }), ...(mistake && { mistakeCategory: mistake }) }
       : { practice };
     let r;
     try { r = await post('/api/review/round', payload); } catch (e) {
