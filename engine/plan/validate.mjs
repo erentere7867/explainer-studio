@@ -142,6 +142,12 @@ export function validateHeader(header) {
  * colours and numbers. Returns its errors and warnings and what the lesson-wide checks need (words, pauses, key
  * sentence count, the answer cue).
  */
+/** A rough height of a block, in lines of board writing. */
+export const blockLoad = (blk) => (COMPONENTS[blk?.type] || ['figure', 'sketch', 'diagram', 'field'].includes(blk?.type) ? 4
+  : blk?.type === 'code' ? 1 + (blk.lines?.length || 0) / 3 : blk?.type === 'table' ? 1 + (blk.rows?.length || 0) / 2
+  : blk?.type === 'list' ? 0.7 * (blk.items?.length || 1) : blk?.type === 'box' ? 1.5 : 1);
+export const COLUMN_LOAD = 7;
+
 export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const errors = [], warnings = [];
   const err = (path, message, fix, extra) => errors.push({ path, message, fix, ...extra });
@@ -181,9 +187,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
       const path = `${kpath}.show[${si}] (${blk.type})`;
       blocks++;
       const col = blk.side === 'right' ? 'R' : 'L';
-      load[col] += COMPONENTS[blk.type] || ['figure', 'sketch', 'diagram', 'field'].includes(blk.type) ? 4
-        : blk.type === 'code' ? 1 + (blk.lines?.length || 0) / 3 : blk.type === 'table' ? 1 + (blk.rows?.length || 0) / 2
-        : blk.type === 'list' ? 0.7 * (blk.items?.length || 1) : blk.type === 'box' ? 1.5 : 1;
+      load[col] += blockLoad(blk);
       const checkBlock = (b, p, inFigure) => {
         const { type, id, side, at, ...fields } = b;
         const isComponent = !!COMPONENTS[type];
@@ -309,7 +313,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     }
   });
   if (ctx.key && style.keyOn?.includes(board.role) && !res.keyCount) err(bpath, `the ${board.role} board never says the key sentence word for word`, `end one beat's "say" with exactly: ${plan.key_sentence}`);
-  if (style.asks === 'topic' && Math.max(load.L, load.R) > 7) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column. Keep the drawing whole, with every shape the voice names, and put the writing in the column the drawing is not in (a block without "side" is on the left, "side": "right" on the right); keep at most three short blocks in the drawing\'s own column, or move part of the writing to its own board');
+  if (style.asks === 'topic' && Math.max(load.L, load.R) > COLUMN_LOAD) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column. Keep the drawing whole, with every shape the voice names, and put the writing in the column the drawing is not in (a block without "side" is on the left, "side": "right" on the right); keep at most three short blocks in the drawing\'s own column, or move part of the writing to its own board', { code: 'COLUMN_FULL' });
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
   if (secs > 85) warn(bpath, `about ${Math.round(secs)} s on one board`, 'keep boards to 30–70 s: split into two boards');

@@ -1133,4 +1133,39 @@ test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInline
   assert.ok(rep.errors.some((e) => e.code === 'AT_NOT_IN_SAY'));
   assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
+await test('live coercion: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
+  const { coerceBoardText } = await import('./coerce-text.mjs');
+  const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [
+    { type: 'code', code: 'def f(n):\n    return n\n' },
+    { type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [
+      { id: 'a', kind: 'angle', at: [0, 0], from: [1, 1], to: [1, 0] },
+      { id: 'b', kind: 'angle', at: [0, 0], start: 0, end: 30 },
+      { id: 'r', kind: 'rect', points: [[1, 1], [2, 3]] },
+      { id: 'p', kind: 'point', at: [4, 7.2], color: 'red' }] },
+    { type: 'math', tex: 'Q = \\frac{\\text{orange|[HI]}^2}{2}' },
+  ] }] };
+  board.beats[0].show.push({ type: 'math', tex: '150\\ \\text{N·m}' });
+  board.beats[0].cues = [{ do: 'highlight', target: null }];
+  assert.equal(coerceBoardText(board).length, 8);
+  assert.equal(board.beats[0].show[3].tex, '150\\ \\text{N}\\cdot\\text{m}');
+  assert.deepEqual(board.beats[0].cues, []);
+  assert.deepEqual(board.beats[0].show[1].y, [0, 8]);
+  assert.equal(board.beats[0].show[1].shapes[3].color, 'pink');
+  assert.deepEqual(board.beats[0].show[1].shapes[2], { id: 'r', kind: 'rect', from: [1, 1], to: [2, 3] });
+  assert.equal(board.beats[0].show[2].tex, 'Q = \\frac{\\orange{\\text{[HI]}}^2}{2}');
+  assert.deepEqual(board.beats[0].show[0], { type: 'code', lines: ['def f(n):', '    return n'] });
+  assert.deepEqual(board.beats[0].show[1].shapes[0], { id: 'a', kind: 'angle', at: [0, 0], start: 0, end: 45 });
+  assert.deepEqual(board.beats[0].show[1].shapes[1], { id: 'b', kind: 'angle', at: [0, 0], start: 0, end: 30 });
+});
+await test('a full column is split over the two columns without a model call', async () => {
+  const { fixBoard } = await import('./fix.mjs');
+  const mk = (n) => ({ boards: [{ role: 'build', title: 'T', beats: [{ say: 'x', show: Array.from({ length: n }, () => ({ type: 'math', tex: 'a' })) }] }] });
+  const report = { errors: [{ path: 'boards[0]', code: 'COLUMN_FULL', message: 'too much in one column to fit the board' }] };
+  const plan = mk(9);
+  assert.equal(fixBoard(plan, 0, report).length, 1);
+  assert.deepEqual(plan.boards[0].beats[0].show.map((b) => b.side || 'left'), [...Array(5).fill('left'), ...Array(4).fill('right')]);
+  const tooMuch = mk(16);
+  assert.equal(fixBoard(tooMuch, 0, report).length, 0); // does not fit in two columns either: left for the writer
+  assert.ok(tooMuch.boards[0].beats[0].show.every((b) => !b.side));
+});
 console.log(`${n} passed`);

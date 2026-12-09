@@ -7,7 +7,7 @@ import { recoverBoardCues } from './cue-recovery.mjs';
 import { closing, eachString, findPhrase, objectAt, renameFields, resolveInlineCalc } from './normalize.mjs';
 import { addDerived, matchNumber, numbersIn } from './numbers.mjs';
 import { BLOCKS, effectiveStyle } from './schema.mjs';
-import { isDerivedList, shownText, validateBoard } from './validate.mjs';
+import { COLUMN_LOAD, blockLoad, isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakFormulas, speakSymbols, spokenFormula } from '../shared/speech.mjs';
 export { boardTex, chemInMaths, findPhrase, normalize, objectAt, renameFields, resolveInlineCalc, texColours } from './normalize.mjs';
@@ -160,6 +160,19 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       block.id = `${block.type}${n}`;
       reserved.add(block.id);
       fix(path, `assigned id "${block.id}"`);
+    } else if (code === 'COLUMN_FULL') {
+      // Everything fits in two columns: the board's blocks, in the order they appear, fill the left one and then the right.
+      const blocks = beats.flatMap((beat) => (Array.isArray(beat?.show) ? beat.show : [])).filter((b) => b && typeof b === 'object');
+      const loads = blocks.map(blockLoad), total = loads.reduce((a, b) => a + b, 0);
+      let best = -1, bestMax = Infinity, left = 0;
+      for (let k = 1; k < blocks.length; k++) {
+        left += loads[k - 1];
+        const m = Math.max(left, total - left);
+        if (m <= bestMax) { bestMax = m; best = k; }
+      }
+      if (best < 0 || bestMax > COLUMN_LOAD) continue;
+      blocks.forEach((b, i) => { if (i < best) delete b.side; else b.side = 'right'; });
+      fix(path, `too much in one column: the last ${blocks.length - best} block(s) moved to the right column`);
     } else if (code === 'AT_NOT_IN_SAY') {
       const o = objectAt(plan, path), beat = beatOf(path);
       if (!o || !beat || typeof beat.say !== 'string') continue;
@@ -232,6 +245,11 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       for (const [into, cue] of moves) (into.cues ||= []).push(cue);
       fix(path, `${board.cues.length} cue(s) moved into the beats`);
       delete board.cues;
+    } else if (code === 'UNKNOWN_FIELD' && e.field === 'at' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
+      const beat = beatOf(path);
+      if (!beat || typeof beat.at !== 'string') continue;
+      delete beat.at; // a cue's timing written on the beat: the beat starts when its narration does
+      fix(path, 'unknown field "at" dropped from the beat');
     } else if (code === 'UNKNOWN_FIELD' && /\.show\[\d+\]/.test(path)) {
       const o = objectAt(plan, path), field = e.field;
       if (!o || typeof o !== 'object' || !(field in o)) continue;
@@ -242,7 +260,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         const show = objectAt(plan, item[1]).show, top = show[Number(item[2])];
         insertions.push({ show, at: Number(item[2]) + 1, block: { type: 'text', text: value, ...(top.side && { side: top.side }) } });
         fix(path, `"${field}" shown as a text block under it`);
-      } else if (preserve && !(field === 'colour' && o.color === value)) continue;
+      } else if (preserve && value !== '' && value != null && !(field === 'colour' && o.color === value)) continue;
       else fix(path, `unknown field "${field}" dropped`);
       delete o[field];
     } else if (code === 'BAD_ENUM') {

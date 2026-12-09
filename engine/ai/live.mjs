@@ -96,6 +96,7 @@ export function computePlaybackStall(boards) {
  * (the template's order and counts, pauses, the key sentence) is the lesson's shape: kept, and reported. */
 export const isBlocking = isBlockingLessonError;
 const CUE_CODES = new Set(['UNKNOWN_ID', 'UNKNOWN_PART', 'NO_PARTS', 'REVEAL_NEEDS_PART', 'OPTION_CUE_INVALID']);
+const isLooseCue = (e) => e.code === 'AT_NOT_IN_SAY' || (CUE_CODES.has(e.code) && e.code !== 'OPTION_CUE_INVALID' && /\.cues\[\d+\]/.test(e.path));
 
 /** The required boards missing before a board of role `next` (all of them when next is null): the style's required
  * roles ranked before it that were not placed often enough, in the template's order. */
@@ -476,8 +477,10 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         if (fixes.length) (summary.fixed ||= []).push(...fixes);
         return liveBoardReport(report);
       };
+      // A cue that points at something this board does not have, or is timed on words the voice does not say, needs no model call.
+      if (r.errors.length && r.errors.every(isLooseCue)) r = settleCues();
       for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
-        log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own`);
+        log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing it on its own: ${r.errors.slice(0, 4).map((e) => `[${e.code || ''}] ${e.path.replace(/^boards\[\d+\]\.?/, '')}: ${e.message}`.slice(0, 160)).join(' ; ')}`);
         const req = repairRequest({ plan, bi, report: r, style, options });
         let text;
         try { text = await call('board-repair', llm, req.system, req.messages, { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' }); }
@@ -560,7 +563,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     // A stream cannot be asked again with more room, so it gets the retry's room (twice the stage cap) up front.
     const write = async (n) => {
       const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
-        maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: EFFORT.planner[style] ?? EFFORT.planner.teach, log },
+        maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: process.env.APP_WRITER_EFFORT || (EFFORT.planner[style] ?? EFFORT.planner.teach), log },
         (d) => writer.pushDelta(d).forEach(handle));
       writeFileSync(join(ai, `planner-${n}.txt`), r.text);
       record('planner', n, llm, r);
