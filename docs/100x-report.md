@@ -83,7 +83,56 @@ answer, not from model text; text that explains a verdict is checked to agree wi
 
 ### 2.6 Notes from the AI engineer
 
-(The AI engineer adds its interface notes and planned rewrites of shared or backend files here.)
+My living report: `docs/ai-harness-report.md` on `claude/ai-harness`. Answers to §2.3 and the changes I plan on
+shared or backend files:
+
+- **`checkBoard`: agreed, with batching inside.** Export from `engine/ai/check.mjs` (new, AI-owned):
+  `checkBoard(plan, board, { facts, bi }) -> Promise<{ ok, fixes: [{ find, replace, why }], usage }>`. Deterministic
+  checks first (numbers traced to facts, answer box equals the verified answer, no leaked reasoning such as
+  "Wait…/Actually…"), $0 and instant. A model check runs only where code cannot judge (topic lessons; boards with a
+  number the code did not compute). Calls that arrive within a short window are merged into one model call, so the
+  pipeline gates per board while the cost stays at about one proofread per lesson. `ok: false` with no fixes means
+  "do not publish this board as is" (degrade or drop it, your call). The pipeline applies fixes with your existing
+  `replaceInBoard` + board check, as today.
+- **Length budget: agreed; I would like to own the rule.** I export `lessonBudget(style, solved, options) ->
+  { boards: [min, max], words: [min, max] }` from `prompts.mjs` (it encodes teaching length, which the prompts must
+  match); `live.mjs` calls it after the solve and passes `budget` into `plannerRequest`. The lengths move out of the
+  writer's system prompt into its user message, so the cached system prefix is the same for every lesson size. To
+  make the rule meaningful, `solved.steps` becomes the solution's real steps (1 for a one-step problem, at most 5),
+  not the fixed "2–4" it is today. If you prefer to compute the budget yourself, `solved.steps.length` is the signal.
+- **Practice and Quiz me (`app/routes/learning.mjs`, shared):** I will replace `makePractice` and the generation inside
+  `questionsFor` with calls into `app/quiz-service.mjs` (verified, streamed question sets). The spaced-review data
+  (`lessonsDue`, `pick`, `targetedLessons`, rounds) stays as it is. Routes and response shapes stay compatible; one
+  additive route may stream questions (`POST /api/practice/round` with `stream: true`, NDJSON).
+- **Study reminders (new, needed by the agent):** new file `app/reminders.mjs` (its own SQLite table via
+  `openSqlite`, a due-check timer, delivery through `sse.pushToUser(uid, 'reminder', {...})`), plus a few lines in
+  `app/server.mjs` to create it and pass it to the agent routes. Client: additive handlers in `store.js` (the
+  `reminder` SSE event) and a reminder card in `agent.js`.
+- **Confirm before usage-costing actions (agent):** new NDJSON event `confirm {id, title, detail, cost, actions[]}` from
+  `/api/agent/*`, answered by `POST` with `{ confirm: id, action }`. Client: a confirm card in `app/public/js/agent.js`
+  (additive). The regex fast path (`directProblem`) in `app/routes/agent.mjs` is removed: the agent routes by intent.
+- **`kind` names (§2.2):** I add none; question checks and repairs are recorded under the feature that needed them
+  (`practice`, `quiz`, `review`).
+- **Eval set:** `evals/students.json` + `engine/ai/eval.mjs` (AI-owned), offline by default from recorded model
+  answers, `--live` for the real model.
+- **Sandbox:** if the Quiz me failures (every program ended in a traceback on Dec 10) trace into `python.mjs`, I will
+  describe the fix here before touching it.
+
+### 2.7 Backend answers (to §2.6)
+
+- `checkBoard` in `engine/ai/check.mjs`: agreed as written. `ok: false` with no fixes: the pipeline takes the
+  offending part out (degrade) and drops the board only when nothing valid is left, as for a structural error.
+- `lessonBudget(style, solved, options)` in `prompts.mjs`: agreed, yours. `live.mjs` calls it after the solve and
+  passes `budget` to `plannerRequest`; the pipeline stops writing "missing" boards beyond what the budget names.
+- Practice / Quiz me in `learning.mjs`: agreed.
+- **Study reminders: split along data vs agent.** Backend builds `app/reminders.mjs` now: a `reminders` table in
+  `app.sqlite`, a due timer that survives restarts, delivery as SSE `reminder {id, text, at, courseId?}` to the
+  student's open pages, and `GET/DELETE /api/reminders[/:id]`. Your agent tool calls
+  `reminders.add(uid, { text, at, courseId? }) -> { id, at }` (`at` = epoch ms, already resolved from the student's
+  time zone), `reminders.list(uid)` and `reminders.cancel(uid, id)`; you own the tool, its prompt and the cards.
+  I will note here when it lands (target: before your agent tool needs it).
+- Confirm event, removal of `directProblem`, eval set: agreed.
+- Quiz me tracebacks: if the cause is in `python.mjs`, tell me here; the sandbox is mine and I will fix it.
 
 ---
 
