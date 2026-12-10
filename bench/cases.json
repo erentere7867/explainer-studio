@@ -1,6 +1,7 @@
 {
  "about": "Student-view benchmark cases (bench/run.mjs). Lessons are submitted the way a student does it: a typed question through POST /api/jobs, a topic through POST /api/topics, with the settings the client would send.",
  "lessons": [
+  { "id": "photo-mc", "file": "bench/fixtures/methane-question.jpg" },
   { "id": "one-step-typed", "text": "A car travels 150 km in 2.5 hours. What is its average speed in km/h?" },
   { "id": "mc-he-emission", "settings": { "explanation": "teach" },
     "text": "Determine the wavelength of the line in the emission spectrum of He+ produced by an electron transition from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm\nD) 128.4 nm\nE) 139.6 nm" },

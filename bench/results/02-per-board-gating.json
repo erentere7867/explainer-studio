@@ -1,0 +1,240 @@
+{
+ "label": "per-board-gating",
+ "at": "2026-12-10T21:13:37.974Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "52ac214da349",
+   "part": "q01",
+   "lessonStarted": 0.1,
+   "firstPlayable": 0.62,
+   "done": 14.18,
+   "stall": 0,
+   "boards": 12,
+   "seconds": 309.2,
+   "words": 617,
+   "calls": 4,
+   "output": 3155,
+   "thinking": 95,
+   "usd": 0.00217,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10098,
+     "cached": 5120,
+     "output": 3155,
+     "thinking": 95,
+     "usd": 0.00217
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 85,
+     "thinking": 36,
+     "ms": 749
+    },
+    "solver": {
+     "calls": 1,
+     "output": 273,
+     "thinking": 59,
+     "ms": 1546
+    },
+    "drawing-repair": {
+     "calls": 1,
+     "output": 128,
+     "thinking": 0,
+     "ms": 1031
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2669,
+     "thinking": 0,
+     "ms": 10161
+    }
+   },
+   "engine": {
+    "question board written": 0,
+    "first board playable": 0.2,
+    "solved": 1.6,
+    "lesson header written": 2.4,
+    "first lesson board written": 3.8,
+    "lesson written": 11.8,
+    "all boards built": 12.2,
+    "done": 13.3
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "a37b456c26f6",
+   "part": "q01",
+   "lessonStarted": 0.02,
+   "firstPlayable": 0.61,
+   "done": 18.26,
+   "stall": 0,
+   "boards": 14,
+   "seconds": 356.7,
+   "words": 717,
+   "calls": 4,
+   "output": 4190,
+   "thinking": 389,
+   "usd": 0.00287,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 12864,
+     "cached": 6656,
+     "output": 4190,
+     "thinking": 389,
+     "usd": 0.00287
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 756,
+     "thinking": 389,
+     "ms": 3743
+    },
+    "board-repair": {
+     "calls": 2,
+     "output": 602,
+     "thinking": 0,
+     "ms": 3164
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2832,
+     "thinking": 0,
+     "ms": 11603
+    }
+   },
+   "engine": {
+    "question board written": 0,
+    "first board playable": 0.2,
+    "solved": 3.8,
+    "lesson header written": 4.9,
+    "first lesson board written": 5.8,
+    "lesson written": 15.4,
+    "all boards built": 15.9,
+    "done": 17.3
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "a6b5052c9977",
+   "part": "q01-explain",
+   "lessonStarted": 0.08,
+   "firstPlayable": 0.84,
+   "done": 17.54,
+   "stall": 0,
+   "boards": 7,
+   "seconds": 217.2,
+   "words": 451,
+   "calls": 3,
+   "output": 3186,
+   "thinking": 746,
+   "usd": 0.00213,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 7176,
+     "cached": 3328,
+     "output": 3186,
+     "thinking": 746,
+     "usd": 0.00213
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 191,
+     "thinking": 127,
+     "ms": 1677
+    },
+    "solver": {
+     "calls": 1,
+     "output": 1034,
+     "thinking": 619,
+     "ms": 7744
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1961,
+     "thinking": 0,
+     "ms": 7540
+    }
+   },
+   "engine": {
+    "question board written": 0.1,
+    "first board playable": 0.4,
+    "solved": 7.9,
+    "lesson header written": 8.8,
+    "first lesson board written": 10.5,
+    "lesson written": 15.4,
+    "all boards built": 15.6,
+    "done": 16.7
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "e213643b06bc",
+   "part": "t01-topic",
+   "lessonStarted": 0.01,
+   "firstPlayable": 4.35,
+   "done": 12.57,
+   "stall": 0,
+   "boards": 8,
+   "seconds": 266,
+   "words": 566,
+   "calls": 2,
+   "output": 2645,
+   "thinking": 0,
+   "usd": 0.00175,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10460,
+     "cached": 6400,
+     "output": 2645,
+     "thinking": 0,
+     "usd": 0.00175
+    }
+   },
+   "stages": {
+    "drawing-repair": {
+     "calls": 1,
+     "output": 128,
+     "thinking": 0,
+     "ms": 662
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2517,
+     "thinking": 0,
+     "ms": 10565
+    }
+   },
+   "engine": {
+    "designed": 2.8,
+    "lesson header written": 2.8,
+    "solved": 2.9,
+    "first lesson board written": 3.8,
+    "first board playable": 4,
+    "lesson written": 10.6,
+    "all boards built": 10.8,
+    "done": 11.7
+   }
+  }
+ ],
+ "features": {}
+}

@@ -100,11 +100,12 @@ function usageSince(id) {
 }
 
 // ---- one lesson, as the student sees it ---------------------------------------------------------------------------
-async function waitForPart(jobId, t0) {
+async function waitForPart(jobId, t0, seen) {
   for (;;) {
     const { jobs = [] } = await json('/api/jobs');
     const job = jobs.find((j) => j.id === jobId);
     if (job?.status === 'failed') throw new Error(`reading failed: ${job.error}`);
+    if (job?.status === 'ready') seen.read ??= round((performance.now() - t0) / 1000);
     const [part, lesson] = Object.entries(job?.lessons || {})[0] || [];
     if (lesson?.status === 'failed') throw new Error(`lesson failed: ${lesson.error}`);
     if (lesson?.live) return part;
@@ -116,19 +117,20 @@ async function waitForPart(jobId, t0) {
 async function lessonCase(c) {
   const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000);
   const usage0 = lastUsageId();
-  const form = new FormData();
+  const form = new FormData(), seen = {};
   let jobId, part;
   if (c.topic) {
     const r = await json('/api/topics', { method: 'POST', body: { ...c.topic, settings: c.settings || {} } });
     if (r.status !== 200) throw new Error(`POST /api/topics: ${r.status} ${r.error}`);
     ({ id: jobId, part } = r);
   } else {
-    form.set('text', c.text);
+    if (c.file) form.set('file', new Blob([readFileSync(join(ROOT, c.file))], { type: 'image/jpeg' }), c.file.split('/').pop());
+    else form.set('text', c.text);
     form.set('settings', JSON.stringify(c.settings || {}));
     const r = await json('/api/jobs', { method: 'POST', form });
     if (r.status !== 200) throw new Error(`POST /api/jobs: ${r.status} ${r.error}`);
     jobId = r.id;
-    part = await waitForPart(jobId, t0);
+    part = await waitForPart(jobId, t0, seen);
   }
   const lessonStarted = at();
   const segs = [];
@@ -173,7 +175,7 @@ async function lessonCase(c) {
   const cost = usageSince(usage0);
   return {
     id: c.id, ok: status === 'done', error: status === 'done' ? null : error || lesson.error || status, jobId, part,
-    lessonStarted, firstPlayable, done, stall: round(stall, 1),
+    read: seen.read ?? null, lessonStarted, firstPlayable, done, stall: round(stall, 1),
     boards: segs.length, seconds: round(segs.reduce((a, s) => a + s.dur, 0), 1),
     words: (plan?.boards || []).reduce((n, b) => n + (b.beats || []).reduce((m, x) => m + String(x.say || '').split(/\s+/).filter(Boolean).length, 0), 0),
     calls: summary?.calls?.length ?? lesson.usage?.calls ?? null, output: summary?.totals?.output ?? lesson.usage?.output ?? null,
@@ -246,8 +248,8 @@ try {
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);
-console.log(`\n${'lesson'.padEnd(20)}${col('started')}${col('1st play')}${col('stall')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
-for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
+console.log(`\n${'lesson'.padEnd(20)}${col('read')}${col('started')}${col('1st play')}${col('stall')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
+for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.read)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
 const out = flag('json');
 if (out) writeFileSync(out, `${JSON.stringify(results, null, 1)}\n`);
 process.exit(results.lessons.every((l) => l.ok) ? 0 : 1);

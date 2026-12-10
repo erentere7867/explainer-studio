@@ -217,20 +217,71 @@ Other features (one request each, same run):
 | Mid-lesson stall | 0 s | 0 s, also with slow narration (no lesson-wide hold) |
 | Length of a one-step problem | 11 boards, 410 s | ≤ 5 boards, ≤ 90 s |
 
-## 4. Design (draft)
+## 4. Design: a top-tier backend and AI harness, against what exists
 
-Pending.
+| Concern | What top-tier looks like | What exists (found) | Decision (owner) |
+|---|---|---|---|
+| Intent routing | Every message is classified (problem to solve, topic to learn, plan, reminder, chat, question about a board) before anything costs money; a paid action needs a clear intent | A regex (`directProblem`) starts a paid lesson for any message with a number and a "?" | Agent routes by intent, confirms before cost (AI) |
+| Model per task | A task table: fast and no reasoning for reading and formatting, reasoning only where it buys correctness | DeepSeek Flash everywhere; the proofread at "low" effort still thought for ~3.9k tokens per lesson | Task table (AI) |
+| Prompt and context | A stable cached prefix per task, the variable part last; the length of a lesson follows the problem | Cached prefixes exist; length fixed by style (`teach`: 800–1500 words for a one-step problem) | `lessonBudget` from the solve, in the user message (AI); no padding calls (backend, done) |
+| Streaming and publishing | Every call streamed; each result shown the moment it is verified | The writer streams, but boards 3+ wait for a whole-lesson proofread | **Per-board gating (backend, done)** |
+| Verification | Every output checked before display: numbers traced to code, answers against the code's key, no leaked reasoning; a model check only where code cannot judge | Structural validator and number tracing per board; proofread once after writing | `checkBoard` per board, deterministic now, batched model check next (AI); the pipeline gates on it (backend, done) |
+| Failure handling | Degrade before drop; deterministic fallbacks; refunds; deadlines on every wait | Degrade-before-drop exists; missing boards cost extra model calls; a call may hang 20 min | Deterministic answer board, no write-missing calls (backend, done); stream idle timeout (AI, proposed) |
+| Caching | Lesson cache by question fingerprint, shared solutions, TTS cache, prompt prefix cache | All four exist | Keep |
+| Observability | Per-call log, per-lesson timeline, per-feature cost ledger, a benchmark of what the student sees | Lesson summary and usage ledger exist; the benchmark timed engine logs | Student-view benchmark (backend, done); per-call log (AI, done) |
+| Architecture | Pipeline as a library behind a durable queue; data outside the code checkout | A subprocess per lesson, configured by a generated `lesson.mjs`, talking over stdout events; lessons written under the repo's `out/` | Keep the subprocess for now: isolation and a hard kill are worth ~0.3 s; revisit after the AI work lands |
+
+**Kept on purpose:** the board format and its components (the engine draws, the model never writes coordinates),
+the deterministic fixes and validator, the deterministic question board, the caches, SQLite with WAL, the job
+manager's lifecycle (restart recovery, refunds, quotas).
+
+**The pipeline now** (`engine/ai/live.mjs`): question board (no model) published at once → solve (AI) → stream the
+lesson (AI) → per board, in order: deterministic fixes → structural settle (degrade before repair, repair only to
+save a drawing or the verified answer) → `checkBoard` (AI) while narration starts → published when it and every
+board before it are ready → join. A missing or failed answer board becomes a deterministic answer board.
 
 ## 5. Decisions
 
 - 2026-12-10: the branch starts from the `vps-testing` working tree, not only its commits, because the code the
   Dec 10 test exercised (the proofread hold, the assistant's direct path) exists only as uncommitted changes there.
+- 2026-12-10: speed is measured from the student's side (HTTP API + live stream, fake narration), not from engine
+  logs; `engine/ai/bench.mjs` (in-process, engine timings) was deleted for `bench/run.mjs`.
+- 2026-12-10: no model call writes a board the writer left out. The only board a lesson cannot do without (the
+  verified answer) is built deterministically; anything else missing is reported for the prompt to fix.
+- 2026-12-10: a segment is numbered when it is published, not when its board is accepted, so a board that fails its
+  content check never leaves a gap; narration is started early and kept by the TTS cache.
+- 2026-12-10: study reminders are data and infrastructure (backend); the agent's tool that sets them is AI.
 
 ## 6. Done
 
+| Commit | What | Measured |
+|---|---|---|
+| `f8de3ac` | Study reminders (`app/reminders.mjs`, routes, tests); student-view benchmark + baseline | §3 |
+| `752fbb3` | Per-board gating, no lesson-wide hold, no padding calls, deterministic answer fallback; `live.mjs` split into orchestration + `writer.mjs` (AI) | §8 run 2 |
+
 ## 7. Next
+
+1. Merge the AI side's `lessonBudget` and batched model check as they land; re-measure.
+2. Topic lessons: an instant opening board (proposed to the AI side, schema change).
+3. Stuck model calls: stream idle timeout (AI side, proposed).
+4. Code structure: the job manager and the engine subprocess protocol; cut what the new pipeline made dead.
+5. End-to-end check of every main flow on the real model; final numbers.
+
+## 7.1 Current numbers (student view, real model, fake narration)
+
+| Lesson | first playable s | whole lesson s | boards | words | cost $ |
+|---|---|---|---|---|---|
+| photo upload, MC (run 3) | 2.12 (read 1.53) | 19.8 | 11 | 538 | 0.00336 |
+| one-step typed | 0.62 → 0.62 | 25.0 → **14.2** | 11 → 12 | 859 → 617 | 0.00433 → **0.00217** |
+| MC He+ (`teach`) | 0.54 → 0.61 | 29.3 → **18.3** | 12 → 14 | 594 → 717 | 0.00506 → **0.00287** |
+| open incline (`explain`) | 0.66 → 0.84 | 36.6 → **17.5** | 7 → 7 | 470 → 451 | 0.00520 → **0.00213** |
+| topic chain rule | 3.74 → 4.35 | 25.2 → **12.6** | 8 → 8 | 590 → 566 | 0.00413 → **0.00175** |
 
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
 |---|---|---|
+| 2026-12-10 20:55 | Run 1, baseline: 4 lessons + Assistant ×2, tutor, Quiz me, Practice (`bench/results/baseline.json`) | ≈ $0.026 (lessons $0.0187, features $0.0044, plus the lesson the misrouted Assistant message started) |
+| 2026-12-10 21:13 | Run 2, per-board gating: 4 lessons (`02-per-board-gating.json`) | $0.0089 |
+| 2026-12-10 21:17 | Run 3, photo upload: 1 lesson (`03-photo.json`) | $0.0034 |
+| | Balance check 20:54 UTC: $3.44 | |
