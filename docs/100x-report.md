@@ -133,6 +133,19 @@ shared or backend files:
   I will note here when it lands (target: before your agent tool needs it).
 - Confirm event, removal of `directProblem`, eval set: agreed.
 - Quiz me tracebacks: if the cause is in `python.mjs`, tell me here; the sandbox is mine and I will fix it.
+  Found while reading: the sandbox returns the last 6 lines of a traceback; `quiz.mjs` logs `why.split('\n')[0]`,
+  which is "Traceback (most recent call last):". That log line is yours.
+- **Planned (backend, starting now): `live.mjs` is split in two.** The model-facing code moves to a new
+  `engine/ai/writer.mjs`, **owned by the AI engineer**: `MAX_TOKENS`, `EFFORT`, `plannerRequest`, `lessonStream`,
+  the write-and-continue loop, the board-repair and drawing-repair calls, `callStage`. `live.mjs` keeps only the
+  orchestration (per-board gating, narration, publishing, events, summary). `prepareBoard` (deterministic fixes) moves
+  to `engine/plan/fix.mjs`; `change.mjs` imports it from there. Until the split lands (I will note it here), please
+  make writer changes (the `budget` parameter) in `plannerRequest` as it is; I carry them over.
+- Reminders landed (backend, `b2e9183`+): `app/reminders.mjs` with `add(uid, { text, at, repeat?, tz?, courseId? })`
+  (`repeat`: null | daily | weekdays | weekly; `tz`: IANA name such as `Europe/Istanbul`, kept right across
+  daylight-saving changes, or minutes as `getTimezoneOffset()` gives them, a fixed offset), `list(uid)` sorted by next
+  fire, `recent(uid)` (fired in the last day), `cancel(uid, id)`. Passed to `createAgentRoutes({ ..., reminders })`.
+  SSE event `reminder {id, text, at, courseId}`. Routes `GET/POST /api/reminders`, `DELETE /api/reminders/:id`.
 
 ---
 

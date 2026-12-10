@@ -976,6 +976,44 @@ try {
   }
 }
 
+// ── study reminders (app/reminders.mjs) ─────────────────────────────────────────────────────────────────────────
+{
+  const { openReminders, nextFire, zoneOffset } = await import('./reminders.mjs');
+  // Repeats keep their local time of day: across a daylight-saving change for a named zone, fixed for an offset.
+  assert.deepEqual([zoneOffset('Europe/Istanbul', Date.UTC(2026, 11, 10)), zoneOffset('Europe/Berlin', Date.UTC(2026, 0, 15)),
+    zoneOffset('Europe/Berlin', Date.UTC(2026, 6, 15)), zoneOffset(-180, 0)], [-180, -60, -120, -180]);
+  const friday7pm = Date.UTC(2026, 2, 27, 18); // 19:00 in Berlin; the clocks go forward on Sunday 29 March
+  const fires = [];
+  for (let t = friday7pm, i = 0; i < 3; i++) fires.push(t = nextFire(t, 'weekdays', 'Europe/Berlin', t));
+  assert.deepEqual(fires.map((t) => new Date(t).getUTCDay()), [1, 2, 3]);
+  assert.deepEqual(fires.map((t) => new Date(t - zoneOffset('Europe/Berlin', t) * 6e4).getUTCHours()), [19, 19, 19]);
+  assert.equal(nextFire(friday7pm, 'weekly', -60, friday7pm), friday7pm + 7 * 864e5);
+  assert.equal(nextFire(Date.UTC(2020, 0, 1, 9), 'daily', 0, Date.UTC(2026, 0, 1, 10)), Date.UTC(2026, 0, 2, 9)); // after a long outage
+
+  // Per student, sorted by the next fire; sent once when due; a repeat moves on; what fired stays a day in `recent`;
+  // one missed by more than 12 hours (the server was down) is not sent late.
+  let now = Date.UTC(2026, 11, 10, 12);
+  const sent = [], rm = openReminders(new DatabaseSync(':memory:'), { push: (uid, event, r) => sent.push([uid, event, r.text]), now: () => now });
+  rm.add('s1', { text: 'Review molarity', at: now + 3600e3 });
+  const drill = rm.add('s1', { text: 'Weekday drill', at: now + 600e3, repeat: 'weekdays', tz: 'Europe/Istanbul', courseId: 'c1' });
+  rm.add('s2', { text: 'Not yours', at: now + 60e3 });
+  assert.deepEqual(rm.list('s1').map((r) => [r.text, r.repeat, r.courseId]), [['Weekday drill', 'weekdays', 'c1'], ['Review molarity', null, null]]);
+  assert.throws(() => rm.add('s1', { text: 'Too late', at: now - 3600e3 }), /already passed/);
+  assert.throws(() => rm.add('s1', { text: 'x', at: now, repeat: 'hourly' }), /repeat/);
+  assert.throws(() => rm.add('s1', { text: 'x', at: now, tz: 'Mars/Olympus' }), /time zone/);
+  now += 700e3; rm.start();
+  assert.deepEqual(sent, [['s2', 'reminder', 'Not yours'], ['s1', 'reminder', 'Weekday drill']]);
+  assert.equal(rm.list('s1').find((r) => r.id === drill.id).at, drill.at + 864e5);
+  now += 3600e3; rm.start();
+  assert.deepEqual([rm.recent('s1').map((r) => r.text), rm.list('s1').map((r) => r.id)], [['Review molarity', 'Weekday drill'], [drill.id]]);
+  assert.deepEqual([rm.cancel('s2', drill.id), rm.cancel('s1', drill.id), rm.list('s1')], [false, true, []]);
+  rm.add('s1', { text: 'Missed', at: now + 60e3 });
+  now += 13 * 3600e3; sent.length = 0; rm.start();
+  assert.deepEqual([sent, rm.list('s1'), rm.recent('s1').map((r) => r.text)], [[], [], ['Review molarity']]);
+  rm.stop();
+  console.log('ok app: study reminders fire once when due, repeat at the same local time across a clock change, and skip what an outage missed');
+}
+
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
   const { CACHE_VERSION } = await import('./ledger.mjs');

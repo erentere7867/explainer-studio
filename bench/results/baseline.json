@@ -1,0 +1,355 @@
+{
+ "label": "baseline",
+ "at": "2026-12-10T20:54:19.313Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "dbc48cfc04f1",
+   "part": "q01",
+   "lessonStarted": 0.1,
+   "firstPlayable": 0.62,
+   "done": 25,
+   "stall": 0,
+   "boards": 11,
+   "seconds": 410.5,
+   "words": 859,
+   "calls": 7,
+   "output": 5750,
+   "thinking": 1437,
+   "usd": 0.00433,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 17103,
+     "cached": 6784,
+     "output": 5750,
+     "thinking": 1437,
+     "usd": 0.00433
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 77,
+     "thinking": 36,
+     "ms": 767
+    },
+    "solver": {
+     "calls": 3,
+     "output": 1406,
+     "thinking": 614,
+     "ms": 8467
+    },
+    "board-repair": {
+     "calls": 1,
+     "output": 381,
+     "thinking": 0,
+     "ms": 1181
+    },
+    "planner": {
+     "calls": 1,
+     "output": 3029,
+     "thinking": 0,
+     "ms": 10969
+    },
+    "proofread": {
+     "calls": 1,
+     "output": 857,
+     "thinking": 787,
+     "ms": 3478
+    }
+   },
+   "engine": {
+    "question board written": 0,
+    "first board playable": 0.3,
+    "solved": 8.6,
+    "lesson header written": 9.4,
+    "first lesson board written": 11.3,
+    "lesson written": 19.5,
+    "all boards built": 23.3,
+    "done": 24.3
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "8db5983e7287",
+   "part": "q01",
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.54,
+   "done": 29.33,
+   "stall": 0,
+   "boards": 12,
+   "seconds": 293.3,
+   "words": 594,
+   "calls": 3,
+   "output": 7615,
+   "thinking": 4326,
+   "usd": 0.00506,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10086,
+     "cached": 3584,
+     "output": 7615,
+     "thinking": 4326,
+     "usd": 0.00506
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 933,
+     "thinking": 548,
+     "ms": 4255
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2788,
+     "thinking": 0,
+     "ms": 9993
+    },
+    "proofread": {
+     "calls": 1,
+     "output": 3894,
+     "thinking": 3778,
+     "ms": 13350
+    }
+   },
+   "engine": {
+    "question board written": 0,
+    "first board playable": 0.2,
+    "solved": 4.3,
+    "lesson header written": 5.2,
+    "first lesson board written": 6.8,
+    "lesson written": 14.3,
+    "all boards built": 27.9,
+    "done": 28.7
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "fa8f99f79b99",
+   "part": "q01-explain",
+   "lessonStarted": 0.07,
+   "firstPlayable": 0.66,
+   "done": 36.57,
+   "stall": 0,
+   "boards": 7,
+   "seconds": 220.9,
+   "words": 470,
+   "calls": 4,
+   "output": 7863,
+   "thinking": 5637,
+   "usd": 0.0052,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 8798,
+     "cached": 3072,
+     "output": 7863,
+     "thinking": 5637,
+     "usd": 0.0052
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 202,
+     "thinking": 121,
+     "ms": 1320
+    },
+    "solver": {
+     "calls": 1,
+     "output": 1929,
+     "thinking": 1578,
+     "ms": 7614
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1787,
+     "thinking": 0,
+     "ms": 11471
+    },
+    "proofread": {
+     "calls": 1,
+     "output": 3945,
+     "thinking": 3938,
+     "ms": 16003
+    }
+   },
+   "engine": {
+    "question board written": 0,
+    "first board playable": 0.3,
+    "solved": 7.7,
+    "lesson header written": 9,
+    "first lesson board written": 12.2,
+    "lesson written": 19.2,
+    "all boards built": 35.2,
+    "done": 35.8
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "f71ec4bae4dc",
+   "part": "t01-topic",
+   "lessonStarted": 0.01,
+   "firstPlayable": 3.74,
+   "done": 25.17,
+   "stall": 0,
+   "boards": 8,
+   "seconds": 261.2,
+   "words": 590,
+   "calls": 2,
+   "output": 6347,
+   "thinking": 3905,
+   "usd": 0.00413,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10133,
+     "cached": 5120,
+     "output": 6347,
+     "thinking": 3905,
+     "usd": 0.00413
+    }
+   },
+   "stages": {
+    "planner": {
+     "calls": 1,
+     "output": 2435,
+     "thinking": 0,
+     "ms": 9635
+    },
+    "proofread": {
+     "calls": 1,
+     "output": 3912,
+     "thinking": 3905,
+     "ms": 14256
+    }
+   },
+   "engine": {
+    "designed": 2.6,
+    "lesson header written": 2.6,
+    "solved": 2.7,
+    "first lesson board written": 3.3,
+    "first board playable": 3.4,
+    "lesson written": 9.6,
+    "all boards built": 23.9,
+    "done": 24.6
+   }
+  }
+ ],
+ "features": {
+  "assistant:plan": {
+   "status": 200,
+   "firstText": 0.03,
+   "ms": 0.03,
+   "events": [
+    "thread",
+    "doing",
+    "cards",
+    "refresh",
+    "text",
+    "open",
+    "open:/u/5b9436a7c03a?new=1",
+    "done"
+   ],
+   "text": "Starting your lesson: the question is on the board in a moment, and the solution follows it, checked by code.",
+   "usd": 0,
+   "by": {}
+  },
+  "assistant:remind": {
+   "status": 200,
+   "firstText": 0.46,
+   "ms": 0.77,
+   "events": [
+    "text",
+    "done"
+   ],
+   "text": "Reminders aren't something I can set up yet. Closest option: I can save a weekday review countdown plan on a course page, or start a quick drill on the Rydberg formula now. Want either?",
+   "usd": 0.00047,
+   "by": {
+    "agent": {
+     "events": 1,
+     "input": 3234,
+     "cached": 256,
+     "output": 45,
+     "thinking": 0,
+     "usd": 0.00047
+    }
+   }
+  },
+  "tutor": {
+   "status": 200,
+   "firstText": 0.37,
+   "ms": 1.29,
+   "text": "Good question — it comes from the force, not the ladder.\n\n- The nucleus pulls the electron with charge $Z$ times stronger, so the electron sits $Z$ times closer in.\n- Energy depends on charge × distance, so you get $Z$ from the charge and another $Z$ from the closeness: that's $Z^2$.\n\nFor He+</sup> that means $Z^2 = 2^2 = 4$ →  the gaps are 4× bigger → wavelengths 4× shorter.\n\n",
+   "usd": 0.00029,
+   "by": {
+    "tutor": {
+     "events": 1,
+     "input": 1643,
+     "cached": 384,
+     "output": 172,
+     "thinking": 0,
+     "usd": 0.00029
+    }
+   }
+  },
+  "quiz": {
+   "status": 200,
+   "error": null,
+   "ms": 6.52,
+   "questions": 2,
+   "fromBank": false,
+   "sample": "What is the wavelength (in nm) of the photon emitted when an electron in He+ transitions from n = 4 to n = 3?",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00135,
+   "by": {
+    "quiz": {
+     "events": 1,
+     "input": 664,
+     "cached": 256,
+     "output": 2142,
+     "thinking": 0,
+     "usd": 0.00135
+    }
+   }
+  },
+  "practice": {
+   "status": 200,
+   "error": null,
+   "ms": 11.46,
+   "questions": 2,
+   "fromBank": false,
+   "sample": "In a spectrum of a hydrogen-like ion, a transition from $n=4$ to $n=2$ emits a photon of wavelength 121.5 nm. The ion has a nuclear charge $Z$. Using the formul",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00225,
+   "by": {
+    "practice": {
+     "events": 1,
+     "input": 516,
+     "cached": 256,
+     "output": 3686,
+     "thinking": 0,
+     "usd": 0.00225
+    }
+   }
+  }
+ }
+}

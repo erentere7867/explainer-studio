@@ -14,6 +14,7 @@ import { securityHeaders, send, sendHtml } from './http.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLedger } from './ledger.mjs';
 import { openMemory } from './memory.mjs';
+import { openReminders } from './reminders.mjs';
 import { createAccountRoutes } from './routes/account.mjs';
 import { createAgentRoutes } from './routes/agent.mjs';
 import { createAuthRoutes } from './routes/auth.mjs';
@@ -22,6 +23,7 @@ import { createLearning } from './routes/learning.mjs';
 import { createLessonsRoutes } from './routes/lessons.mjs';
 import { createMediaRoutes } from './routes/media.mjs';
 import { createMemoryRoutes } from './routes/memory.mjs';
+import { createReminderRoutes } from './routes/reminders.mjs';
 import { createTutorRoutes } from './routes/tutor.mjs';
 import { createSseHub } from './sse.mjs';
 import { openThreads } from './threads.mjs';
@@ -43,7 +45,8 @@ const ledger = openLedger(appDb.db, { startCredits: config.START_CREDITS, dailyC
 const auth = createAuth({ db: appDb, password: config.PASSWORD, allowSignup: config.ALLOW_SIGNUP, trustProxy: config.TRUST_PROXY });
 appDb.migrateLegacy({ dataDir: config.DATA });
 
-const sse = createSseHub(), memory = openMemory(appDb.db);
+const sse = createSseHub(), memory = openMemory(appDb.db), reminders = openReminders(appDb.db, { push: sse.pushToUser });
+reminders.start();
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });
 const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, memory, resolveUser: (req) => auth.userOf(req)?.id || 'owner' });
 jobs.setLearning(learning);
@@ -62,7 +65,8 @@ const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
   createAccountRoutes({ db: appDb, ledger, config, sse }),
   createMemoryRoutes({ memory, jobs, learning }),
-  createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, threads: openThreads(appDb.db) }),
+  createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
+  createReminderRoutes({ reminders }),
   async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/practice') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
   createJobsRoutes({ config, ledger, sse, jobs, learning, memory }),
   createLessonsRoutes({ config, db: appDb, jobs, learning }),
@@ -102,6 +106,7 @@ function shutdown() {
   if (shutDown) return;
   shutDown = true;
   jobs.shutdown();
+  reminders.stop();
   try { server.close(); } catch {}
   try { appDb.close(); } catch {}
   Promise.allSettled([closePythonPool(), jobs.closeAsync()]).finally(() => process.exit(0));
