@@ -1,266 +1,321 @@
-// Code-verified practice quizzes, mistake diagnosis, and $0.00 parameterized question-bank templates.
-import { randomBytes } from 'node:crypto';
+// Practice questions written as programs. The model writes each question as a template with a program; everything a
+// student sees (the givens, the answer, the choices, the worked steps) comes from running that program, an independent
+// solve must reach the same answer before the question is shown, and the template is kept so later rounds with new
+// numbers cost nothing and are checked the same way.
+import { createHash, randomBytes } from 'node:crypto';
+import { evalExpr, exprNames } from '../plan/components.mjs';
 import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { LETTERS, formatOptions } from '../shared/text.mjs';
-import { inUnit, sameUnit } from '../shared/units.mjs';
-import { completeWithCap, parseJsonAnswer } from './provider.mjs';
+import { inUnit } from '../shared/units.mjs';
+import { leaked } from './check.mjs';
+import { lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
-import { verifyAnswer } from './solve.mjs';
-import { wrapSolver } from './solver-prompts.mjs';
 
-const QUIZ_SYSTEM = `Write self-contained STEM practice questions verified by Python, from the student's level up.
-Return ONLY valid JSON: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "numeric answer unit or empty", "concepts": ["1-3 lower-case concept names"], "python": "...", "explain": "2–4 short sentences", "params": {...}, "text_tpl": "...", "explain_tpl": "..." } ] }
+export const QUESTION_SYSTEM = `You write practice questions for a STEM student as small programs: every number the student sees comes from running the program. Write JSON Lines, one question per line, nothing else:
+{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"python":"m_h2o = fact('molar_mass', 2*1.008 + 16.00, 'g/mol')\\nn = fact('moles', mass / m_h2o, 'mol')\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', m_h2o / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', m_h2o, 'gave the molar mass instead of the moles')\\nanswer(n, unit='mol')","steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"concepts":["molar mass","moles"]}
+- text: the question as the student reads it, self-contained, with each quantity that varies written once as {{name}}. Constants and fixed data (atomic masses, g, c) are typed as digits. Math in $...$.
+- given: each {{name}} as [lowest, highest, step], a realistic range where every combination makes sense (an actual yield below the theoretical one, a smaller mass of a reagent than of the sample…). Names are lower-case words, never Python keywords or built-ins (not yield, sum, min, lambda).
+- python: the givens already exist as variables; never assign to them. math is imported; import sympy or fractions if needed. fact(name, value, unit) for each result a step shows, three mistake(name, value, says) for real student slips computed from the same givens ("says" finishes "That is what you get if you…"), and last answer(value, unit). No print, no comments.
+- A question answered by a choice (which reagent is limiting, which expression is the derivative): add "options" (2–4 choices) and decide the answer in code, e.g. compare each choice with a sympy result, then answer(choice="<the exact text of that option>"); a mistake's value is then the choice a slip leads to. Numeric questions have no "options": the app builds the choices from your mistakes.
+- A symbolic result (a derivative, an integral): ask for its value at given numbers, or make it a choice question.
+- steps: 2–4 short worked steps. Every {{name}} in the text or the steps is a given or a variable the program assigns (or a simple expression of them, like {{n-1}}); every other number is a constant typed in the text.
+- concepts: 1–3 lower-case concept names. One idea per question; no question that needs a figure.`;
 
-Rules:
-- Exact count requested; MC = 4 options without letters, open = [].
-- python: helpers fact(name, value, unit="", means=""), answer(value=None, option=None, unit=""), mistake(name, value, says). Call fact() for givens and intermediates in "explain". MC: compute value, pick closest option, call answer(value, option="B"). Open: answer(value, unit="..."). Do not print. Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy.
-- Mistakes: compute 2–3 real student errors in the answer's unit via mistake("id", val, "completes 'That is what you get if …'") using only question numbers; use them as MC distractors.
-- explain: only numbers from facts or question text. Plain formulas (H2O, kJ/mol, 10^-3); math in $...$.
-- REQUIRED for every quantitative question: include reusable "params": { "<name>": { "min", "max", "decimals" } | { "choices": [...] } }, "text_tpl", "explain_tpl" with {name} placeholders, and python reading P["name"] (with concrete default "text", "options", "explain" too) so the question bank can generate unlimited fresh numbers at zero cost.`;
+const VERIFY_SYSTEM = `Solve the question independently, from first principles, with one short Python program. Reply with JSON {"python": "..."}.
+In the program compute the answer and call answer(value, unit="...") for a numeric answer, or answer(choice="...") with the exact text of the right choice. If the question is impossible, ambiguous or self-contradictory as written (an actual yield above the theoretical one, missing data), call invalid("why") instead. math is imported; sympy and fractions may be imported. No print.`;
 
-const quizPrompt = ({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) => `THE QUESTION THE STUDENT STUDIED:
-${plan.source?.text || ''}
-${plan.source?.options?.length ? `Options: ${formatOptions(plan.source.options)}` : ''}
-${plan.source?.constants ? `Data given: ${plan.source.constants}` : ''}
-How it is solved: ${solved ? `${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap}` : plan.key_sentence}
-${asked.length ? `Questions already asked (do not repeat): ${asked.map((t) => `"${t.slice(0, 120)}"`).join('; ')}` : ''}
-${focus.length ? `Spaced review (day+ after lesson): test whether these stuck: ${focus.join(', ')}.\n` : ''}
-Write ${n} question${n === 1 ? '' : 's'}. Level ${level}/3 (1: same recipe, new numbers; 2: extra step or changed unknown; 3: new situation/reversed). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'mix of multiple choice and open numeric'}.`;
-
-const MISTAKE = `_mistakes = []
-def mistake(name, value, says):
-    try: v = float(value)
-    except (TypeError, ValueError): v = str(value)
-    _mistakes.append({"name": str(name), "value": v, "says": str(says)})
-    return value
-`;
-const program = (code) => wrapSolver(`${MISTAKE}${code}\nimport json as _json\nprint(_json.dumps({"mistakes": _mistakes}))\n`);
+const MAX = { questions: 8, steps: 4, options: 4, given: 4 };
 const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
-const optionValue = (o) => parseReply(o)?.value ?? null;
-const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const hash = (s) => createHash('sha256').update(s).digest('hex');
 
-function parseQuizStdout(stdout) {
-  const lines = stdout.trim().split('\n');
-  return { out: JSON.parse(lines.at(-1)), made: JSON.parse(lines.at(-2)).mistakes };
-}
-
-export function vetMistakes(list, q, { tol = 0.02, refused = [] } = {}) {
-  const values = questionValues(q), ok = [];
-  for (const m of Array.isArray(list) ? list : []) {
-    const says = String(m?.says || '').trim().replace(/^(?:that is what you get )?if\s+/i, '').replace(/[.\s]+$/, '');
-    let why = null, option = null;
-    if (!says || says.length > 160) why = 'no text, or too long';
-    else if (numbersIn(says).some((t) => !matchNumber(t, values).ok)) why = 'a number not in the question';
-    else if (typeof m.value === 'number') {
-      if (!Number.isFinite(m.value)) why = 'not a number';
-      else if (q.answer.value != null && near(m.value, q.answer.value, tol)) why = 'gives the right answer';
-      else if (q.options.length) {
-        const k = q.options.findIndex((o) => optionValue(o) != null && near(optionValue(o), m.value, tol));
-        if (k < 0) why = 'no option gives it';
-        else if (LETTERS[k] === q.answer.option) why = 'gives the right option';
-        else option = LETTERS[k];
-      }
-    } else {
-      const k = q.options.findIndex((o) => sameText(o, m.value));
-      if (k < 0 || LETTERS[k] === q.answer.option) why = 'no wrong option says it';
-      else option = LETTERS[k];
-    }
-    if (why) refused.push(`${m?.name} (${why})`);
-    else ok.push({ name: String(m.name || '').slice(0, 40), value: m.value, says, ...(option && { option }) });
-  }
-  const clash = (a, b) => (a.option ? a.option === b.option : typeof b.value === 'number' && near(a.value, b.value, tol));
-  return ok.filter((m) => { const twin = ok.some((x) => x !== m && clash(m, x)); if (twin) refused.push(`${m.name} (the same result as another)`); return !twin; });
-}
-
-export async function verifyQuestions(raw) {
-  const kept = [], dropped = [], refused = [], templates = [];
-  let proposed = 0;
-  const prepped = raw.map((q) => {
-    const specs = cleanParamSpecs(q?.params), defaults = specs ? defaultParams(specs) : null;
-    const fill = (a, b) => { const s = a || (specs && b ? b : ''); return defaults && /\{[A-Za-z_]\w*\}/.test(s) ? interpolate(s, defaults, specs) : s; };
-    let py = q?.python || '';
-    if (defaults && py && /\bP\s*\[|\bP\.get\s*\(/.test(py) && !/^\s*P\s*=/m.test(py)) py = `P = ${JSON.stringify(defaults)}\n${py}`;
-    return { q, text: fill(q?.text, q?.text_tpl), explain: fill(q?.explain, q?.explain_tpl), py };
-  });
-  const runs = await Promise.all(prepped.map(({ text, py }) => (text && py ? runPythonAsync(program(py), { timeout: 15e3 }) : null)));
-  prepped.forEach(({ q, text, explain }, i) => {
-    const options = Array.isArray(q?.options) ? q.options.map(String).slice(0, 6) : [], run = runs[i];
-    if (!run) return dropped.push({ q, why: 'missing text or program' });
-    if (!run.ok) return dropped.push({ q, why: run.error });
-    let out, made;
-    try { ({ out, made } = parseQuizStdout(run.stdout)); } catch { return dropped.push({ q, why: 'no output' }); }
-    const v = verifyAnswer({ options }, out.answer);
-    if (v.problem) return dropped.push({ q, why: v.problem });
-    if (q.unit && out.answer.unit && !sameUnit(q.unit, out.answer.unit)) return dropped.push({ q, why: `unit is ${q.unit}, the program computes ${out.answer.unit}` });
-    const unit = String(out.answer.unit || q.unit || '').slice(0, 20);
-    const concepts = [...new Set((Array.isArray(q?.concepts) ? q.concepts : []).map((c) => String(c || '').toLowerCase().trim()).filter((c) => c && c.length <= 50))].slice(0, 4);
-    const kept1 = { id: randomBytes(4).toString('hex'), text: String(text).slice(0, 1200), options, unit, ...(concepts.length && { concepts }),
-      explain: String(explain).slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || unit } };
-    proposed += Array.isArray(made) ? made.length : 0;
-    const verifiedQ = { ...kept1, mistakes: vetMistakes(made, kept1, { refused }) };
-    kept.push(verifiedQ);
-    const tpl = extractTemplate(q, verifiedQ);
-    if (tpl) templates.push(tpl);
-  });
-  return { kept, dropped, proposed, refused, templates };
-}
-
-function hashSeed(seed) {
-  if (typeof seed === 'number' && Number.isFinite(seed)) return seed >>> 0;
-  let h = 2166136261;
-  for (const ch of String(seed ?? 0)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return h >>> 0;
-}
-
-function mulberry32(seed) {
-  let a = hashSeed(seed);
+function rng(seed) {
+  let a = Number.parseInt(hash(String(seed)).slice(0, 8), 16);
   return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-function cleanParamSpecs(params) {
-  if (!params || typeof params !== 'object' || Array.isArray(params)) return null;
-  const entries = Object.entries(params);
-  if (!entries.length) return null;
-  const clean = {};
-  for (const [name, spec] of entries) {
-    if (!/^[A-Za-z_]\w*$/.test(name) || !spec || typeof spec !== 'object') return null;
-    if (Array.isArray(spec.choices)) {
-      const choices = spec.choices.filter((c) => (typeof c === 'number' ? Number.isFinite(c) : typeof c === 'string' || typeof c === 'boolean'));
-      if (!choices.length || choices.length !== spec.choices.length) return null;
-      clean[name] = { choices };
-    } else if (typeof spec.min === 'number' && Number.isFinite(spec.min) && typeof spec.max === 'number' && Number.isFinite(spec.max) && spec.max >= spec.min) {
-      clean[name] = { min: spec.min, max: spec.max, ...(Number.isInteger(spec.decimals) ? { decimals: Math.max(0, Math.min(10, spec.decimals)) } : {}) };
-    } else return null;
-  }
-  return clean;
+/** A number as a student reads it: n significant figures, a power of ten when it is very large or small. */
+export function sig(v, n = 3) {
+  if (!Number.isFinite(v)) return '?';
+  if (v === 0) return '0';
+  const a = Math.abs(v);
+  if (a >= 1e5 || a < 1e-3) { const [m, e] = v.toExponential(n - 1).split('e'); return `${m} × 10^${Number(e)}`; }
+  const whole = Math.floor(Math.log10(a)) + 1;
+  return whole >= n ? String(Math.round(v / 10 ** (whole - n)) * 10 ** (whole - n)) : v.toFixed(n - whole);
 }
 
-const defaultParams = (specs) => Object.fromEntries(Object.entries(specs).map(([k, s]) => [k, s.choices ? s.choices[0] : Number(((s.min + s.max) / 2).toFixed(s.decimals ?? 2))]));
-const formatParam = (val, spec) => (typeof val === 'number' && Number.isInteger(spec?.decimals) ? val.toFixed(spec.decimals) : String(val));
-const interpolate = (str, values, specs = {}) => String(str || '').replace(/\{([A-Za-z_]\w*)\}/g, (m, k) => (Object.hasOwn(values, k) ? formatParam(values[k], specs[k]) : m));
+/** The same, without trailing zeros: an answer or a worked value, not one of a row of aligned choices. */
+export function plain(v, n = 4) {
+  const s = sig(v, n), trimmed = s.replace(/(\.\d*?)0+(?=$|\s)/, '$1').replace(/\.(?=$|\s)/, '');
+  const value = Number(trimmed.replace(' × 10^', 'e'));
+  return Math.abs(value - v) <= 1e-9 * Math.abs(v) ? trimmed : s; // 75 stays 75; 1.9995 is 2.000, not 2
+}
 
-function sampleParams(specs, defaults, rng, { avoidDefaults = true } = {}) {
-  const out = {}, entries = Object.entries(specs);
-  for (const [name, spec] of entries) {
-    if (spec.choices) {
-      const alt = avoidDefaults && spec.choices.length > 1 ? spec.choices.filter((x) => x !== defaults[name]) : spec.choices;
-      out[name] = alt[Math.floor(rng() * alt.length)];
-    } else {
-      const dec = spec.decimals ?? 2, step = 10 ** -dec;
-      let val = defaults[name];
-      for (let t = 0; t < 5; t++) {
-        val = Math.min(spec.max, Math.max(spec.min, Number((spec.min + rng() * (spec.max - spec.min)).toFixed(dec))));
-        if (!avoidDefaults || val !== defaults[name] || spec.max - spec.min < step) break;
-      }
-      out[name] = val;
-    }
+// ── reading the model's template ────────────────────────────────────────────────────────────────
+const NAME = /^[a-z_][a-z0-9_]{0,30}$/i;
+const PLACE = /\{\{([^{}:]+?)(?::(\d))?\}\}/g, NAMED = /^[A-Za-z_]\w*$/;
+const RESERVED = new Set('false none true and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield sum min max abs round len range list dict set float int str print math fact mistake answer invalid'.split(' '));
+
+/** A template line as the model wrote it, checked and cleaned, or the reason it cannot be used. */
+export function readTemplate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
+  const text = clean(raw.text, 1200), python = String(raw.python ?? '').trim();
+  if (!text || !python) return { why: 'no text or no program' };
+  const given = {};
+  for (const [k, g] of Object.entries(raw.given && typeof raw.given === 'object' ? raw.given : {})) {
+    const [lo, hi, step] = Array.isArray(g) ? g.map(Number) : [];
+    if (!NAME.test(k) || RESERVED.has(k.toLowerCase())) return { why: `the given "${k}" is not a usable name (lower-case words, no Python keywords or built-ins)` };
+    if (![lo, hi, step].every(Number.isFinite) || hi < lo || step <= 0 || (hi - lo) / step > 1e6) return { why: `the given "${k}" is not [lowest, highest, step]` };
+    given[k] = [lo, hi, step];
   }
-  if (avoidDefaults && entries.every(([k]) => out[k] === defaults[k])) {
-    for (const [name, spec] of entries) {
-      if (spec.choices?.length > 1) { const alt = spec.choices.filter((x) => x !== defaults[name]); out[name] = alt[Math.floor(rng() * alt.length)]; break; }
-      if (!spec.choices) {
-        const dec = spec.decimals ?? 2, step = 10 ** -dec;
-        const up = Number((defaults[name] + step).toFixed(dec)), down = Number((defaults[name] - step).toFixed(dec));
-        out[name] = up <= spec.max ? up : down >= spec.min ? down : out[name];
-        if (out[name] !== defaults[name]) break;
-      }
-    }
+  if (Object.keys(given).length > MAX.given) return { why: 'too many givens' };
+  const placed = [...text.matchAll(PLACE)].map((m) => m[1].trim()).filter((k) => NAMED.test(k));
+  const missing = Object.keys(given).filter((k) => !placed.includes(k)), unknown = placed.filter((k) => !given[k]);
+  if (missing.length) return { why: `the text does not show ${missing.join(', ')}` };
+  if (unknown.length) return { why: `the text shows {{${unknown[0]}}}, which is not a given` };
+  const reassigned = Object.keys(given).find((k) => new RegExp(`^\\s*${k}\\s*(?:[-+*/]?=(?!=)|,[^=\\n]*=)`, 'm').test(python));
+  if (reassigned) return { why: `the program assigns to the given "${reassigned}"` };
+  if (/\bprint\s*\(|\binput\s*\(/.test(python)) return { why: 'the program prints or reads input' };
+  const options = Array.isArray(raw.options) ? [...new Set(raw.options.map((o) => clean(o, 200)).filter(Boolean))] : [];
+  if (options.length === 1 || options.length > MAX.options + 1) return { why: 'a choice question needs 2–4 choices' };
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map((s) => clean(s, 300)).filter(Boolean).slice(0, MAX.steps);
+  if (!steps.length) return { why: 'no worked steps' };
+  const concepts = [...new Set((Array.isArray(raw.concepts) ? raw.concepts : []).map((c) => clean(c, 50).toLowerCase()).filter(Boolean))].slice(0, 3);
+  const leak = [text, ...steps, ...options].map((s) => leaked(s)).find(Boolean);
+  if (leak) return { why: `leaked reasoning ("${leak}")` };
+  return { template: { v: 2, text, given, python, steps, options, concepts } };
+}
+
+// ── running it ──────────────────────────────────────────────────────────────────────────────────
+const PRELUDE = `import math, math as _math
+_facts, _mistakes, _answer, _scope = {}, [], {}, vars
+def _num(v):
+    try:
+        f = float(v)
+        return f if _math.isfinite(f) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+def _shown(v):
+    try:
+        import sympy as _sp
+        if isinstance(v, _sp.Basic) and not v.is_number: return "$" + _sp.latex(v) + "$"
+    except Exception:
+        pass
+    return None
+def fact(name, value, unit=""):
+    _facts[str(name)] = {"value": _num(value), "unit": str(unit), "shown": _shown(value)}
+    return value
+def mistake(name, value, says):
+    _mistakes.append({"name": str(name), "value": _num(value), "choice": str(value) if _num(value) is None else None, "says": str(says)})
+    return value
+def invalid(why=""):
+    _answer.update({"invalid": str(why) or "the question cannot be answered as written"})
+def answer(value=None, unit="", choice=None, option=None):
+    choice = choice if choice is not None else option
+    _answer.update({"value": None if value is None else _num(value), "unit": str(unit), "choice": None if choice is None else str(choice)})
+`;
+// The program's own variables can be shown too (a step may name them): every top-level number it computed.
+const EPILOGUE = `
+_vars = {}
+for _k, _v in list(_scope().items()):
+    if _k.startswith("_") or callable(_v) or isinstance(_v, (bool, str, bytes, list, tuple, dict, set, type)): continue
+    _n, _s = _num(_v), _shown(_v)
+    if _n is not None or _s: _vars[_k] = {"value": _n, "unit": "", "shown": _s}
+import json as _json
+print(_json.dumps({"facts": {**_vars, **_facts}, "mistakes": _mistakes, "answer": _answer}))
+`;
+
+/** The seed of a template's first variant: the same template always shows the same numbers first (replayable checks). */
+export const templateSeed = (template) => hash(JSON.stringify(template)).slice(0, 16);
+
+/** Values for the givens: a random draw on each given's grid (seeded, so a variant can be made again). */
+export function drawGiven(given, seed) {
+  const r = rng(seed), out = {};
+  for (const [k, [lo, hi, step]] of Object.entries(given)) {
+    const n = Math.floor((hi - lo) / step + 1e-9), places = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+    out[k] = +(lo + Math.floor(r() * (n + 1)) * step).toFixed(Math.min(places + 2, 10));
   }
   return out;
 }
 
-export function extractTemplate(rawQ, verifiedQ) {
-  const specs = rawQ && typeof rawQ === 'object' ? cleanParamSpecs(rawQ.params) : null;
-  if (!specs || typeof rawQ.text_tpl !== 'string' || !rawQ.text_tpl.trim() || typeof rawQ.python !== 'string' || !rawQ.python.trim()) return null;
-  return {
-    text_tpl: String(rawQ.text_tpl).slice(0, 1200),
-    explain_tpl: String(rawQ.explain_tpl || rawQ.explain || verifiedQ?.explain || '').slice(0, 800),
-    python: String(rawQ.python), params: specs, unit: String(verifiedQ?.unit ?? rawQ.unit ?? '').slice(0, 20),
-    kind: verifiedQ?.options?.length ? 'mc' : 'open',
-    sample_options: Array.isArray(rawQ.options) ? rawQ.options.map(String).slice(0, 6) : [],
-  };
+async function run(template, values) {
+  const code = `${PRELUDE}${Object.entries(values).map(([k, v]) => `${k} = ${v}\n`).join('')}${template.python}${EPILOGUE}`;
+  const r = await runPythonAsync(code, { timeout: 15e3 });
+  if (!r.ok) return { why: `the program failed: ${String(r.error).trim().split('\n').slice(-1)[0].slice(0, 200)}` };
+  try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { why: 'the program printed something else' }; }
 }
 
-export async function instantiateTemplate(tpl, { seed = Date.now(), avoidTexts = [] } = {}) {
-  const specs = tpl && typeof tpl === 'object' ? cleanParamSpecs(tpl.params) : null;
-  const textTpl = tpl?.text_tpl || tpl?.text;
-  if (!specs || typeof tpl.python !== 'string' || !tpl.python.trim() || typeof textTpl !== 'string' || !textTpl.trim()) return null;
-  const explainTpl = tpl.explain_tpl || tpl.explain || '', defaults = defaultParams(specs), baseSeed = hashSeed(seed);
-  const avoid = Array.isArray(avoidTexts) ? avoidTexts : [];
-  const isMc = tpl.kind ? tpl.kind === 'mc' : Boolean(tpl.options?.length || tpl.sample_options?.length);
-  const refOpts = (Array.isArray(tpl.sample_options) && tpl.sample_options.length ? tpl.sample_options : tpl.options) || [];
-  const tplUnit = String(tpl.unit || '').trim();
+const fill = (s, values, facts, places) => s.replace(PLACE, (m, raw, n) => {
+  const k = raw.trim();
+  if (k in values) return String(values[k]);
+  const f = facts[k];
+  if (f) return f.shown ?? (f.value == null ? m : `${plain(f.value, n ? Number(n) : 4)}${places === 'text' && f.unit ? ` ${f.unit}` : ''}`);
+  if (NAMED.test(k)) return m;
+  // A small expression of givens and the program's numbers ({{n-1}}), worked out here.
+  const scope = { ...Object.fromEntries(Object.entries(facts).filter(([, x]) => x.value != null).map(([key, x]) => [key, x.value])), ...values };
+  try { const v = exprNames(k).every((x) => x in scope) ? evalExpr(k, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : m; } catch { return m; }
+});
 
-  for (let attempt = 0; attempt <= 4; attempt++) {
-    const rng = mulberry32(attempt === 0 ? baseSeed : (baseSeed + Math.imul(attempt, 0x9E3779B9)) >>> 0);
-    const sampled = sampleParams(specs, defaults, rng, { avoidDefaults: attempt === 0 });
-    const text = interpolate(textTpl, sampled, specs).slice(0, 1200);
-    if (avoid.some((t) => sameText(t, text))) continue;
-    const explain = interpolate(explainTpl, sampled, specs).slice(0, 800);
-    const run = await runPythonAsync(program(`P = ${JSON.stringify(sampled)}\n${tpl.python}`), { timeout: 15e3 });
-    if (!run.ok) continue;
-    let out, made;
-    try { ({ out, made } = parseQuizStdout(run.stdout)); } catch { continue; }
-    if (tplUnit && out.answer?.unit && !sameUnit(tplUnit, out.answer.unit)) continue;
-    const unit = String(out.answer?.unit || tplUnit || '').slice(0, 20);
-    if (isMc) {
-      const ansVal = out.answer?.value;
-      if (typeof ansVal !== 'number' || !Number.isFinite(ansVal)) continue;
-      const optUnit = refOpts.length ? (refOpts.map((o) => parseReply(o)?.unit).find(Boolean) || '') : unit;
-      const fmtOpt = (val) => `${+Number(val).toPrecision(4)}${optUnit ? ` ${optUnit}` : ''}`, ansText = fmtOpt(ansVal);
-      const qVals = knownValues({ facts: out.facts, source: { text } }).values;
-      const distinct = (val, chosen) => Number.isFinite(val) && !near(val, ansVal, 0.025) && fmtOpt(val) !== ansText
-        && chosen.every((c) => !near(val, c, 0.025) && fmtOpt(val) !== fmtOpt(c));
-      const numericMistakes = (Array.isArray(made) ? made : []).filter((m) => typeof m?.value === 'number' && Number.isFinite(m.value));
-      const cleanMistakes = numericMistakes.filter((m) => { const s = String(m.says || '').trim(); return s && s.length <= 160 && !numbersIn(s).some((t) => !matchNumber(t, qVals).ok); });
-      const distractors = [];
-      const fallbacks = ansVal !== 0
-        ? [...[10, 0.1, 2, 0.5, 100, 0.01, 1.5, 0.25, 4, 0.2, 3, -1, -2, -0.5].map((f) => ansVal * f), ansVal + 1, ansVal - 1, ansVal + 2]
-        : [1, -1, 2, 0.5, 10, -10];
-      for (const val of [...cleanMistakes.map((m) => m.value), ...numericMistakes.map((m) => m.value), ...fallbacks]) {
-        if (distractors.length >= 3) break;
-        if (distinct(val, distractors)) distractors.push(val);
-      }
-      if (distractors.length < 3) continue;
-      const items = [{ text: ansText, isAns: true }, ...distractors.map((val) => ({ text: fmtOpt(val), isAns: false }))];
-      for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; }
-      const kept1 = { id: randomBytes(4).toString('hex'), text, options: items.map((x) => x.text), unit, explain, facts: out.facts,
-        answer: { option: LETTERS[items.findIndex((x) => x.isAns)], value: ansVal, unit }, fromTemplate: true };
-      return { ...kept1, mistakes: vetMistakes(made, kept1) };
-    }
-    const v = verifyAnswer({ options: [] }, out.answer);
-    if (v.problem) continue;
-    const kept1 = { id: randomBytes(4).toString('hex'), text, options: [], unit, explain, facts: out.facts,
-      answer: { option: null, value: v.value ?? null, unit: v.unit || unit }, fromTemplate: true };
-    return { ...kept1, mistakes: vetMistakes(made, kept1) };
+/**
+ * One question from a template and its givens: run, filled in and checked (no model call). The question carries
+ * everything grading needs; null with a reason when it cannot be shown.
+ */
+export async function instantiate(template, { seed = randomBytes(4).toString('hex'), kind = 'mixed', index = 0 } = {}) {
+  const values = drawGiven(template.given, seed), out = await run(template, values);
+  if (out.why) return { why: out.why };
+  const { facts = {}, mistakes = [], answer = {} } = out, text = fill(template.text, values, facts, 'text');
+  const steps = template.steps.map((s) => fill(s, values, facts, 'step'));
+  const left = [text, ...steps].join(' ').match(PLACE);
+  if (left) return { why: `${left[0]} is neither a given nor a fact` };
+  // A worked step may type only numbers the question itself shows (constants); the rest come from the program.
+  const known = knownValues({ facts: Object.fromEntries(Object.entries(facts).filter(([, f]) => f.value != null)), source: { text } }).values;
+  const typed = steps.flatMap((s) => numbersIn(s.replace(PLACE, ''))).find((t) => !matchNumber(t, known).ok);
+  if (typed) return { why: `a step types ${typed}, which the program did not compute` };
+  const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, facts, steps };
+  if (template.options.length) {
+    const k = template.options.findIndex((o) => o.toLowerCase() === String(answer.choice ?? '').trim().toLowerCase());
+    if (k < 0) return { why: `the program chose "${clean(answer.choice, 60)}", which is not one of the choices` };
+    const order = template.options.map((o, i) => ({ o, i, r: r() })).sort((a, b) => a.r - b.r);
+    q.options = order.map((x) => x.o);
+    q.answer = { option: LETTERS[order.findIndex((x) => x.i === k)], value: null, unit: '' };
+    q.mistakes = mistakes.filter((m) => m.choice).map((m) => ({ ...m, option: LETTERS[q.options.findIndex((o) => o.toLowerCase() === m.choice.trim().toLowerCase())] }))
+      .filter((m) => m.option && m.option !== q.answer.option);
+  } else {
+    if (answer.value == null) return { why: answer.choice ? 'a choice answer without choices' : 'the program gave no numeric answer' };
+    q.answer = { option: null, value: answer.value, unit: q.unit };
+    const distinct = (v, taken) => v != null && Number.isFinite(v) && taken.every((t) => !near(v, t, 0.03) && sig(v) !== sig(t));
+    const wrong = [];
+    for (const m of mistakes) if (wrong.length < 3 && distinct(m.value, [answer.value, ...wrong.map((x) => x.value)])) wrong.push(m);
+    q.mistakes = wrong;
+    const asMc = kind === 'mc' || (kind === 'mixed' && index % 2 === 0);
+    if (asMc && wrong.length >= 2) {
+      const opts = [{ v: answer.value, right: true }, ...wrong.map((m) => ({ v: m.value, m }))].map((x) => ({ ...x, r: r() })).sort((a, b) => a.r - b.r);
+      q.options = opts.map((x) => `${sig(x.v)}${q.unit ? ` ${q.unit}` : ''}`);
+      q.answer.option = LETTERS[opts.findIndex((x) => x.right)];
+      q.mistakes = wrong.map((m) => ({ ...m, option: LETTERS[opts.findIndex((x) => x.m === m)] }));
+    } else q.options = [];
   }
-  return null;
+  const says = (m) => clean(m.says, 160).replace(/^(?:that is what you get )?if (?:you )?/i, '').replace(/[.\s]+$/, '');
+  q.mistakes = q.mistakes.map((m) => ({ name: clean(m.name, 40), value: m.value ?? m.choice, says: says(m), ...(m.option && { option: m.option }) }))
+    .filter((m) => m.says && !leaked(m.says) && !numbersIn(m.says).some((t) => !matchNumber(t, known).ok));
+  q.explain = [...steps, `Answer: ${answerText(q)}.`].join('\n');
+  return { question: q, values };
 }
 
-async function runQuizPrompt(prompt, { llm, level = 1, n = 3, stage = 'quiz', log = console.log }) {
-  const r = await completeWithCap(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: prompt }],
-    json: true, maxTokens: Math.max(6144, n * 1500), effort: level >= 3 ? 'low' : 'none', log, wait: 10 * 60e3 }, { label: `${stage}:`, log });
-  const { questions = [] } = parseJsonAnswer(r.text);
-  const { kept, dropped, proposed, refused, templates } = await verifyQuestions(questions.slice(0, Math.max(5, n)));
-  if (dropped.length) log(`${stage}: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
-  if (refused.length) log(`${stage}: mistakes not named: ${refused.join('; ')}`);
-  return { questions: kept, templates, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
+// ── the independent check ───────────────────────────────────────────────────────────────────────
+/** Does an independent solve (a fresh program from the question's words alone) reach the same answer? */
+export async function crossCheck(q, { llm, log = () => {} }) {
+  const choice = q.options.length && q.answer.value == null;
+  const content = `${q.text}${choice ? `\nChoices: ${formatOptions(q.options)}` : q.unit ? `\n(Give the answer in ${q.unit}.)` : ''}`;
+  const r = await stream(llm, { stage: 'verify', system: VERIFY_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 2048, log });
+  let ans;
+  try {
+    const out = await run({ python: String(parseJsonAnswer(r.text).python || '') }, {});
+    if (out.why) return { ok: false, why: `the check could not run (${out.why})`, usage: r.usage };
+    ans = out.answer || {};
+    if (ans.invalid) return { ok: false, why: `an independent solve found the question unsound (${clean(ans.invalid, 100)})`, usage: r.usage };
+  } catch (e) { return { ok: false, why: `the check could not be read (${e.message.slice(0, 80)})`, usage: r.usage }; }
+  if (choice) {
+    const picked = q.options.findIndex((o) => o.toLowerCase() === String(ans.choice ?? '').trim().toLowerCase());
+    return { ok: LETTERS[picked] === q.answer.option, why: `an independent solve chose ${picked < 0 ? `"${clean(ans.choice, 40)}"` : LETTERS[picked]}`, usage: r.usage };
+  }
+  const v = ans.value == null ? null : (ans.unit && q.unit ? inUnit({ value: ans.value, unit: ans.unit }, q.unit) : null) ?? ans.value;
+  return { ok: v != null && near(v, q.answer.value, 0.01), why: `an independent solve got ${v == null ? 'no number' : sig(v, 4)}`, usage: r.usage };
 }
 
-export const makeRound = ({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) =>
-  runQuizPrompt(quizPrompt({ plan, solved, level, n, kind, asked, focus }), { llm, level, n, stage, log });
+// ── a round ─────────────────────────────────────────────────────────────────────────────────────
+const LEVELS = { 1: 'level 1 of 3: the same method with new numbers', 2: 'level 2 of 3: one extra step or a changed unknown', 3: 'level 3 of 3: a new situation or the method in reverse' };
 
-export const makeTopicRound = ({ topic = '', course = '', concepts = [], summary = '', formulas = [], level = 2, n = 4, kind = 'mixed', asked = [], stage = 'practice', llm, log = console.log }) =>
-  runQuizPrompt([
-    topic && `TOPIC: ${String(topic).slice(0, 200)}`,
-    course && `COURSE: ${String(course).slice(0, 100)}`,
-    concepts.length && `TARGET CONCEPTS: ${concepts.slice(0, 8).join(', ')}`,
-    summary && `CONTEXT: ${String(summary).slice(0, 600)}`,
-    formulas.length && `KEY FORMULAS: ${formulas.slice(0, 6).join(' ; ')}`,
-    asked.length && `Questions already asked (do not repeat): ${asked.slice(0, 8).map((t) => `"${t.slice(0, 100)}"`).join('; ')}`,
-    `Write ${n} distinct, self-contained STEM question${n === 1 ? '' : 's'} spanning ${concepts.length > 1 ? 'these concepts' : 'this topic'}. Level ${level}/3 (1: foundational; 2: standard exam; 3: multi-step/synthesis). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'mix of multiple choice and open numeric'}. Tag each with 1–3 lower-case "concepts" and include "params", "text_tpl", "explain_tpl" for every quantitative question.`,
-  ].filter(Boolean).join('\n'), { llm, level, n, stage, log });
+function addUsage(total, u) {
+  for (const k of ['input', 'cached', 'output', 'thinking']) total[k] = (total[k] || 0) + (u?.[k] || 0);
+  total.cost = total.cost === null || u?.cost == null ? null : (total.cost || 0) + u.cost;
+  return total;
+}
 
+/**
+ * Writes n questions for a request, as they stream: each template is run, filled, screened and cross-checked before
+ * onQuestion sees it. Shortfalls (rejected templates) are asked for once more. Returns the questions, the templates
+ * that passed (for the bank), the usage of every call, and why each rejected template failed.
+ */
+export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 'quiz', log = () => {}, onQuestion = () => {} }) {
+  const questions = [], templates = [], rejected = [], usage = {}, t0 = Date.now();
+  let calls = 0, index = 0, order = Promise.resolve();
+  // Reading and running a template (Python, milliseconds) happens in stream order; the cross-checks (model calls) run
+  // side by side, started in that order.
+  const prepare = async (raw) => {
+    const read = readTemplate(raw);
+    if (read.why) return void rejected.push(read.why);
+    const seed = templateSeed(read.template), made = await instantiate(read.template, { seed, kind, index: index++ });
+    if (made.why) return void rejected.push(made.why);
+    // The answer must move with the givens, or the template is a fixed answer dressed as a question.
+    if (Object.keys(read.template.given).length && made.question.answer.value != null) {
+      const other = await instantiate(read.template, { seed: `${seed}:again`, kind: 'open' });
+      if (other.question && near(other.question.answer.value, made.question.answer.value, 1e-9)) return void rejected.push('the answer does not depend on the givens');
+    }
+    return { template: read.template, question: made.question };
+  };
+  const take = (raw) => {
+    const ready = order.then(() => prepare(raw));
+    order = ready.catch(() => {});
+    return ready.then(async (p) => {
+      if (!p) return;
+      const check = await crossCheck(p.question, { llm, log });
+      calls++; addUsage(usage, check.usage);
+      if (!check.ok) return void rejected.push(check.why);
+      if (questions.length >= n) return;
+      questions.push(p.question);
+      templates.push({ ...p.template, kind: p.question.options.length ? 'mc' : 'open', unit: p.question.unit });
+      await onQuestion(p.question);
+    });
+  };
+  for (let attempt = 1; attempt <= 2 && questions.length < n; attempt++) {
+    const want = n - questions.length + (attempt === 1 ? 1 : 0), split = lineSplitter(), pending = [];
+    const content = `${request}\n\nWrite ${want} question${want === 1 ? '' : 's'}.${attempt > 1 && rejected.length ? ` Earlier ones were refused: ${[...new Set(rejected)].slice(-4).join('; ')}.` : ''}`;
+    // A whole record with a bad escape is repaired; a record cut short is never completed with invented text.
+    const line = (l) => {
+      const t = l.trim().replace(/,$/, '');
+      if (!t.startsWith('{')) return;
+      if (!t.endsWith('}')) return void rejected.push('a line cut short');
+      try { pending.push(take(parseJsonAnswer(t))); } catch { rejected.push('a line that is not JSON'); }
+    };
+    let r;
+    try { r = await stream(llm, { stage, system: QUESTION_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 1200 + 700 * want, log }, (d) => split.push(d).forEach(line)); }
+    catch (e) { if (attempt === 1 || e.needResponse) throw e; log(`${stage}: asking for the rest failed: ${e.message}`); break; }
+    split.end().forEach(line);
+    calls++; addUsage(usage, r.usage);
+    await Promise.all(pending);
+  }
+  if (rejected.length) log(`${stage}: ${questions.length} of ${n} kept; refused: ${rejected.join('; ')}`);
+  return { questions, templates, usage, calls, rejected, ms: Date.now() - t0 };
+}
+
+/** What a lesson's practice is about: its question, how it was solved, and the lesson's own program as a model. */
+export function lessonRequest({ plan, solved, level = 1, asked = [], focus = [], learner = '' }) {
+  const src = plan.source || {};
+  return [
+    `PRACTISE THE METHOD OF THIS ${plan.style === 'topic' ? 'LESSON' : 'QUESTION'}:`,
+    clean(src.text || plan.topic, 1500), src.options?.length ? `Options: ${formatOptions(src.options)}` : '', src.constants ? `Data given: ${clean(src.constants, 600)}` : '',
+    solved?.big_idea ? `How it is solved: ${solved.big_idea}. Steps: ${(solved.steps || []).join(' / ')}. Trap: ${solved.trap || ''}` : plan.key_sentence ? `Key idea: ${plan.key_sentence}` : '',
+    solved?.python ? `The lesson's program (adapt it):\n${String(solved.python).slice(0, 1500)}` : '',
+    focus.length ? `Test whether these stuck (spaced review): ${focus.join(', ')}.` : '',
+    asked.length ? `Already asked (do not repeat): ${asked.slice(-8).map((t) => `"${clean(t, 100)}"`).join('; ')}` : '',
+    learner ? `THE STUDENT: ${clean(learner, 600)}` : '',
+    `Difficulty: ${LEVELS[level] || LEVELS[1]}.`,
+  ].filter(Boolean).join('\n');
+}
+
+/** What a topic's practice is about, and what the student needs from it. */
+export function topicRequest({ topic = '', course = '', concepts = [], summary = '', formulas = [], level = 2, asked = [], learner = '' }) {
+  return [
+    `TOPIC: ${clean(topic, 200)}`, course ? `COURSE: ${clean(course, 100)}` : '', concepts.length ? `CONCEPTS: ${concepts.slice(0, 8).join(', ')}` : '',
+    summary ? `CONTEXT: ${clean(summary, 600)}` : '', formulas.length ? `KEY FORMULAS: ${formulas.slice(0, 6).join(' ; ')}` : '',
+    asked.length ? `Already asked (do not repeat): ${asked.slice(-8).map((t) => `"${clean(t, 100)}"`).join('; ')}` : '',
+    learner ? `THE STUDENT: ${clean(learner, 600)}` : '',
+    `Difficulty: ${LEVELS[level] || LEVELS[2]}. Spread the questions over the concepts.`,
+  ].filter(Boolean).join('\n');
+}
+
+// ── answering ───────────────────────────────────────────────────────────────────────────────────
 export function parseReply(s) {
   const t = String(s || '').trim();
   const opt = /^\(?([A-Ha-h])\)?[.)]?$/.exec(t);
@@ -270,6 +325,7 @@ export function parseReply(s) {
   const value = Number(m[1].replace(',', '.').replace('−', '-')) * 10 ** Number((m[2] || '0').replace('−', '-'));
   return Number.isFinite(value) ? { value, unit: m[3].trim() } : null;
 }
+const optionValue = (o) => parseReply(o)?.value ?? null;
 
 export function checkReply(q, reply, { tol = 0.02 } = {}) {
   const r = parseReply(reply);
@@ -296,23 +352,22 @@ export function checkReply(q, reply, { tol = 0.02 } = {}) {
   return p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol ? { correct: false, why: 'power of ten' } : { correct: false };
 }
 
-export const questionValues = (q) => knownValues({ facts: q.facts, source: { text: q.text, options: q.options } }).values;
-export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.options[LETTERS.indexOf(q.answer.option)]}`
-  : `${+Number(q.answer.value).toPrecision(4)}${q.unit ? ` ${q.unit}` : ''}`);
+export const questionValues = (q) => knownValues({ facts: Object.fromEntries(Object.entries(q.facts || {}).filter(([, f]) => f?.value != null)), source: { text: q.text, options: q.options } }).values;
+export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.options[LETTERS.indexOf(q.answer.option)]}` : `${plain(q.answer.value)}${q.unit ? ` ${q.unit}` : ''}`);
 export const publicQuestion = ({ id, text, options, unit }) => ({ id, text, options, unit });
 
-export async function drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level, n, min = n, asked = [], limit = 10 }) {
+/** Questions from the bank's checked templates (no model call). Only v2 templates: older ones could ignore their numbers. */
+export async function drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level, n, min = n, asked = [], limit = 10, kind = 'mixed' }) {
   if (!db?.findQuestionTemplates) return null;
-  const t0 = Date.now(), tpls = db.findQuestionTemplates({ sourceKey, concepts, level, limit });
+  const t0 = Date.now(), tpls = db.findQuestionTemplates({ sourceKey, concepts, level, limit }).filter((x) => x.template?.v === 2);
   if (!tpls.length) return null;
-  const questions = [], avoid = [...asked], maxTries = Math.max(tpls.length, n * 2);
-  for (let i = 0; i < maxTries && questions.length < n; i++) {
-    const entry = tpls[i % tpls.length];
-    const q = await instantiateTemplate(entry.template, { seed: Date.now() + i * 7919 + questions.length * 101, avoidTexts: avoid });
-    if (!q) continue;
+  const questions = [], seen = new Set(asked.map((t) => t.trim().toLowerCase()));
+  for (let i = 0; i < Math.max(tpls.length, n * 2) && questions.length < n; i++) {
+    const entry = tpls[i % tpls.length], made = await instantiate(entry.template, { kind, index: questions.length });
+    if (!made.question || seen.has(made.question.text.toLowerCase())) continue;
     db.bumpTemplateUse(entry.id);
-    avoid.push(q.text);
-    questions.push(q);
+    seen.add(made.question.text.toLowerCase());
+    questions.push(made.question);
   }
   if (questions.length < min) return null;
   const ms = Date.now() - t0;

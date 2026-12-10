@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3275,"output":40,"thinking":0,"cached":3072,"missed":203,"cost":0.000063666},"ms":569,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_MrTsqosMoY044e4EVCPD7427","type":"function","function":{"name":"list_lessons","arguments":"{\"state\": \"watched\"}"}}]}

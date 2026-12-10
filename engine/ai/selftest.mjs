@@ -1,6 +1,6 @@
 // npm test (part 2): the whole question -> plan pipeline, offline, with recorded model answers (no credits spent).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callStage, liveLesson } from './live.mjs';
@@ -814,98 +814,90 @@ await test('tutor: the prompt puts the fixed parts first and keeps the turn smal
   assert.ok(TUTOR_SYSTEM.length < 6000);
   assert.ok(record.length / 4 < 6000, `record ~${Math.round(record.length / 4)} tokens`);
 });
-await test('quiz: answers come from code; a question whose program fails or disagrees is dropped', async () => {
-  const { verifyQuestions, checkReply, parseReply } = await import('./quiz.mjs');
-  const prog = (v, opt) => `C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(${v}${opt ? `, option="${opt}"` : ''}, unit="kJ")`;
-  const { kept, dropped } = await verifyQuestions([
-    { text: 'C = 3.00 kJ/K, ΔT = 15 K. Heat?', options: ['30 kJ', '45 kJ', '60 kJ', '4.5 kJ'], python: prog('q', 'B'), unit: 'kJ', explain: 'q = C × ΔT = 45 kJ' },
-    { text: 'Open: heat?', options: [], python: prog('q'), unit: 'kJ' },
-    { text: 'Wrong option picked', options: ['30 kJ', '45 kJ'], python: prog('q', 'A') },
-    { text: 'Broken', options: [], python: 'answer(1/0)' },
-    { text: 'No option near', options: ['1 kJ', '2 kJ'], python: prog('q') },
-    { text: 'Unit clash', options: [], python: prog('q'), unit: 'J' },
-  ]);
-  assert.equal(kept.length, 2);
-  assert.equal(dropped.length, 4);
-  assert.match(dropped.at(-1).why, /unit is J, the program computes kJ/);
-  assert.equal(kept[0].answer.option, 'B');
-  assert.equal(kept[1].answer.value, 45);
+await test('quiz: a template is read strictly; its program, not the model, gives every number a student sees', async () => {
+  const { readTemplate, instantiate, checkReply, parseReply, sig } = await import('./quiz.mjs');
+  const water = { text: 'How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)', given: { mass: [20, 90, 1] },
+    python: "m = fact('molar_mass', 2*1.008 + 16.00, 'g/mol')\nn = fact('moles', mass / m, 'mol')\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom')\nmistake('flipped', m / mass, 'divided the molar mass by the mass')\nmistake('molar_mass', m, 'gave the molar mass')\nanswer(n, unit='mol')",
+    steps: ['Molar mass: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.', 'Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol.'], concepts: ['Moles'] };
+  const why = (patch) => readTemplate({ ...water, ...patch }).why;
+  assert.match(why({ text: 'How many moles are in 54 g of water?' }), /does not show mass/);
+  assert.match(why({ text: `${water.text} At {{temp}} K.` }), /\{\{temp\}\}, which is not a given/);
+  assert.match(why({ python: `mass = 50.0\n${water.python}` }), /assigns to the given "mass"/); // Dec 10: the program changed 54 g to 50 g
+  assert.match(why({ steps: ['Moles = mass / 18. Wait, check: is it 18.016?'] }), /leaked reasoning/);
+  assert.match(why({ options: ['only one'] }), /2–4 choices/);
+  const { template } = readTemplate(water);
+  assert.deepEqual(template.concepts, ['moles']);
+  const open = (await instantiate(template, { seed: 'a', kind: 'open' })).question, values = (await instantiate(template, { seed: 'a', kind: 'open' })).values;
+  assert.equal(open.text, `How many moles of water are in ${values.mass} g of water? (H = 1.008, O = 16.00)`);
+  assert.ok(Math.abs(open.answer.value - values.mass / 18.016) < 1e-9);
+  assert.deepEqual(open.options, []);
+  assert.match(open.explain, /= 18\.02 g\/mol\.\nMoles = \d+ g ÷ 18\.02 g\/mol = [\d.]+ mol\.\nAnswer: [\d.]+ mol\.$/);
+  assert.equal(checkReply(open, `${sig(values.mass / 18.016, 4)} mol`).correct, true);
+  assert.equal(checkReply(open, String(values.mass / 17.008)).mistake.name, 'one_h');
+  // Multiple choice: the choices are the answer and three computed slips, each slip tied to its option.
+  const mc = (await instantiate(template, { seed: 'a', kind: 'mc' })).question;
+  assert.equal(mc.options.length, 4);
+  assert.equal(mc.options[mc.answer.option.charCodeAt(0) - 65], `${sig(values.mass / 18.016)} mol`);
+  assert.deepEqual(mc.mistakes.map((m) => m.name).sort(), ['flipped', 'molar_mass', 'one_h']);
+  assert.equal(checkReply(mc, mc.answer.option).correct, true);
+  assert.equal(checkReply(mc, mc.mistakes[0].option).mistake.name, mc.mistakes[0].name);
+  // A step that types a number the program did not compute is refused; so is a placeholder nobody fills.
+  assert.match((await instantiate({ ...template, steps: ['Moles = {{mass}} ÷ 18.016 = 2.9 mol.'] })).why, /types 2\.9/);
+  assert.match((await instantiate({ ...template, steps: ['Moles = {{moles_of_water}} mol.'] })).why, /\{\{moles_of_water\}\} is neither/);
+  // A choice question: the program decides; the slips name the choices they lead to.
+  const limiting = readTemplate({ text: '{{n2}} g of N2 (28.0 g/mol) reacts with {{h2}} g of H2 (2.0 g/mol): N2 + 3 H2 → 2 NH3. Which is the limiting reagent?', given: { n2: [10, 30, 1], h2: [1, 9, 1] },
+    options: ['N2', 'H2', 'Neither, they are in exact ratio'],
+    python: "a = fact('mol_n2', n2 / 28.0, 'mol')\nb = fact('mol_h2', h2 / 2.0, 'mol')\nmistake('mass', 'N2' if n2 < h2 else 'H2', 'compared the masses instead of the moles')\nanswer(choice='Neither, they are in exact ratio' if abs(3*a - b) < 1e-9 else ('N2' if 3*a < b else 'H2'))",
+    steps: ['Moles of N2 = {{n2}} ÷ 28.0 = {{mol_n2}} mol; moles of H2 = {{h2}} ÷ 2.0 = {{mol_h2}} mol.', 'N2 needs 3 times its moles of H2.'] }).template;
+  const lq = (await instantiate(limiting, { seed: 'b' })).question;
+  assert.equal(lq.options.length, 3);
+  assert.ok(['A', 'B', 'C'].includes(lq.answer.option));
+  assert.ok(lq.mistakes.every((m) => m.option !== lq.answer.option));
   assert.deepEqual(parseReply('1.97e1 L'), { value: 19.7, unit: 'L' });
-  assert.deepEqual(parseReply('b)'), { option: 'B' });
-  assert.equal(checkReply(kept[0], 'B').correct, true);
-  assert.equal(checkReply(kept[0], '45').correct, true); // the number of the right option
-  assert.equal(checkReply(kept[1], '45.4 kJ').correct, true); // within 2%
-  assert.equal(checkReply(kept[1], '45 J').why, 'unit');
   assert.equal(checkReply({ options: [], unit: 'm^3', answer: { value: 0.001 } }, '1000 cm^3').correct, true); // prefixes obey powers
   assert.equal(checkReply({ options: [], unit: 'M', answer: { value: 1 } }, '1 m').correct, false); // m is not M
-  assert.equal(checkReply(kept[1], '4.5').why, 'power of ten');
-  assert.equal(checkReply(kept[1], '50').correct, false);
 });
-await test('quiz: a wrong reply that a computed mistake gives is named, in the unit and at any power of ten', async () => {
-  const { verifyQuestions, checkReply } = await import('./quiz.mjs');
-  const prog = (opt) => ['V = fact("V", 25.0, "mL")', 'c = fact("c", 0.100, "mol/L")', 'n = fact("n", c * V / 1000, "mol")',
-    'mistake("mL_not_L", c * V, "the 25.0 mL is not converted to litres")', 'mistake("divided", V / c / 1000, "the volume is divided by the concentration")',
-    'mistake("right", c * V / 1000, "nothing at all")', 'mistake("made_up", 31.4, "the 31.4 g is used")', `answer(n${opt ? `, option="${opt}"` : ''}, unit="mol")`].join('\n');
-  const text = '25.0 mL of 0.100 mol/L NaOH. How many moles of NaOH?';
-  const { kept: [open, mc], proposed, refused } = await verifyQuestions([{ text, options: [], unit: 'mol', python: prog() },
-    { text, options: ['2.5 mol', '0.0025 mol', '0.25 mol', '0.025 mol'], unit: 'mol', python: prog('B') }]);
-  // Kept: computed results that are not the answer and say no number nobody computed (31.4 is not in the question).
-  assert.deepEqual(open.mistakes.map((m) => m.name), ['mL_not_L', 'divided']);
-  assert.equal(proposed, 8);
-  assert.deepEqual(refused.slice(0, 2), ['right (gives the right answer)', 'made_up (a number not in the question)']);
-  const says = 'the 25.0 mL is not converted to litres';
-  for (const reply of ['2.5', '2.5 mol', '2.5e0 mol', '25 × 10^-1 mol']) assert.deepEqual(checkReply(open, reply), { correct: false, why: 'mistake', mistake: { name: 'mL_not_L', says } }, reply);
-  for (const reply of ['0.0025', '2.5e-3 mol', '2.5 mmol', '2500 µmol']) assert.equal(checkReply(open, reply).correct, true, reply); // never marked wrong
-  assert.equal(checkReply(open, '2.5 kg').mistake, undefined); // another unit: no diagnosis
-  assert.equal(checkReply(open, '0.025').why, 'power of ten'); // no mistake gives it: the generic hint
-  assert.equal(checkReply(open, '0.0025 kg').why, 'unit');
-  // Multiple choice: each distractor a mistake gives is tied to it; the right option and an option nobody explains are not.
-  assert.deepEqual(mc.mistakes.map((m) => [m.name, m.option]), [['mL_not_L', 'A'], ['divided', 'C']]);
-  assert.equal(checkReply(mc, 'A').mistake.says, says);
-  assert.equal(checkReply(mc, '0.25').mistake.name, 'divided'); // a number given for a choice: the option it matches
-  assert.deepEqual(checkReply(mc, 'B'), { correct: true, given: 'B' });
-  assert.deepEqual(checkReply(mc, 'D'), { correct: false, given: 'D' });
-  // Two mistakes with the same result cannot say which one was made: neither is named.
-  const { kept: [twin] } = await verifyQuestions([{ text, options: [], unit: 'mol', python: prog().replace('V / c / 1000', 'c * V') }]);
-  assert.deepEqual(twin.mistakes, []);
-});
-await test('quiz: a review round from a replayed model: programs run without blocking, failures dropped, mistakes kept', async () => {
-  const { makeRound, publicQuestion } = await import('./quiz.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'review-'));
-  const python = 'C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nmistake("plus", C + dT, "C and ΔT are added")\nanswer(q, unit="kJ")';
-  writeFileSync(join(dir, 'review-1.txt'), JSON.stringify({ questions: [
-    { text: 'A calorimeter with C = 3.00 kJ/K warms by 15 K. Heat?', options: [], unit: 'kJ', python, explain: 'q = C × ΔT = 45 kJ.' },
-    { text: 'Broken', options: [], python: 'answer(1/0)' }] }));
-  let ticks = 0;
-  const clock = setInterval(() => ticks++, 1); // the event loop keeps turning while the programs run
-  const r = await makeRound({ plan: good, llm: `replay:${dir}`, n: 1, focus: ['calorimetry'], stage: 'review', log: () => {} });
-  clearInterval(clock);
-  assert.ok(ticks > 0);
+await test('quiz: a round streams; a question is shown only after an independent solve agrees with its program', async () => {
+  const { writeRound, publicQuestion, drawFromBank } = await import('./quiz.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'quiz-round-'));
+  const heat = { text: 'A calorimeter with C = {{c}} kJ/K warms by {{dt}} K. How much heat does it absorb?', given: { c: [1, 5, 0.5], dt: [5, 20, 1] },
+    python: "q = fact('q', c * dt, 'kJ')\nmistake('plus', c + dt, 'added C and the temperature change')\nmistake('half', c * dt / 2, 'halved the product')\nmistake('square', c * dt * dt, 'squared the temperature change')\nanswer(q, unit='kJ')",
+    steps: ['q = C × ΔT = {{c}} kJ/K × {{dt}} K = {{q}} kJ.'], concepts: ['calorimetry'] };
+  const fixed = { ...heat, text: 'A calorimeter with C = {{c}} kJ/K warms by 10 K. How much heat?', given: { c: [1, 5, 0.5] }, python: "q = fact('q', 30.0, 'kJ')\nanswer(q, unit='kJ')", steps: ['q = {{q}} kJ.'] };
+  const lines = [JSON.stringify(heat), 'not json', JSON.stringify(fixed), JSON.stringify({ ...heat, python: `c = 2\n${heat.python}` })];
+  writeFileSync(join(dir, 'quiz-1.txt'), `%finish length\n${lines.join('\n')}\n{"text": "A cut line`);
+  // The independent solve reads the question's words: it agrees (the right program) or not (a wrong one).
+  const agree = JSON.stringify({ python: "import re\nanswer(1, unit='kJ')" });
+  writeFileSync(join(dir, 'verify-1.txt'), agree);
+  writeFileSync(join(dir, 'quiz-2.txt'), lines[2]); // the shortfall is asked for once more: refused again
+  const seen = [], logs = [];
+  let r = await writeRound({ request: 'TOPIC: calorimetry', llm: `replay:${dir}`, n: 1, stage: 'quiz', log: (m) => logs.push(m), onQuestion: (q) => seen.push(q) });
+  assert.equal(r.questions.length, 0); // the solve got 1 kJ: the question is not shown
+  assert.match(r.rejected.join(' | '), /an independent solve got 1\.000/);
+  assert.match(r.rejected.join(' | '), /a line cut short/);
+  assert.match(r.rejected.join(' | '), /the answer does not depend on the givens/);
+  assert.match(r.rejected.join(' | '), /assigns to the given "c"/);
+  // Again: an independent solve that reaches the program's answer for the numbers the student is shown.
+  const dir2 = mkdtempSync(join(tmpdir(), 'quiz-round-')); // replay counts calls per folder
+  const { readTemplate, instantiate, templateSeed } = await import('./quiz.mjs');
+  const tpl = readTemplate(heat).template, { values } = await instantiate(tpl, { seed: templateSeed(tpl) });
+  writeFileSync(join(dir2, 'quiz-1.txt'), JSON.stringify(heat));
+  writeFileSync(join(dir2, 'verify-1.txt'), JSON.stringify({ python: `answer(${values.c} * ${values.dt} * 1000, unit='J')` })); // its own unit: converted
+  r = await writeRound({ request: 'TOPIC: calorimetry', llm: `replay:${dir2}`, n: 1, stage: 'quiz', log: () => {}, onQuestion: (q) => seen.push(q) });
   assert.equal(r.questions.length, 1);
-  assert.equal(r.dropped, 1);
-  assert.equal(r.mistakes, 1);
-  assert.deepEqual(Object.keys(publicQuestion(r.questions[0])), ['id', 'text', 'options', 'unit']); // no answer, no mistakes
-});
-await test('quiz: a capped answer is never parsed — the round is asked again with twice the room', async () => {
-  const { makeRound } = await import('./quiz.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'quiz-cap-'));
-  const python = 'C = fact("C", 3.00, "kJ/K")\ndT = fact("dT", 15, "K")\nq = fact("q", C*dT, "kJ")\nanswer(q, unit="kJ")';
-  const good1 = { text: 'A calorimeter with C = 3.00 kJ/K warms by 15 K. Heat?', options: [], unit: 'kJ', python, explain: 'q = C × ΔT = 45 kJ.' };
-  // The first answer is capped inside the second question; its repairable salvage would keep a question marked CUT.
-  const cut1 = { ...good1, text: 'CUT VERSION — salvaged from the capped answer' };
-  const truncated = JSON.stringify({ questions: [cut1, { text: 'Harder', options: [], python: 'x = fact("x", 2)\nanswer(x' }] }).slice(0, -40);
-  writeFileSync(join(dir, 'review-1.txt'), `%finish MAX_TOKENS\n${truncated}`);
-  writeFileSync(join(dir, 'review-2.txt'), JSON.stringify({ questions: [good1] }));
-  let logged = '';
-  const r = await makeRound({ plan: good, llm: `replay:${dir}`, n: 1, stage: 'review', log: (m) => { logged += m; } });
-  assert.equal(r.questions.length, 1);
-  assert.match(r.questions[0].text, /calorimeter/); // the retry's question, never the salvaged cut one
-  assert.match(logged, /asking again/);
-  // Capped twice: nothing is used, however much of it looks repairable.
-  const dir2 = mkdtempSync(join(tmpdir(), 'quiz-cap2-'));
-  writeFileSync(join(dir2, 'review-1.txt'), `%finish MAX_TOKENS\n${truncated}`);
-  writeFileSync(join(dir2, 'review-2.txt'), `%finish length\n${truncated}`);
-  await assert.rejects(() => makeRound({ plan: good, llm: `replay:${dir2}`, n: 1, stage: 'review', log: () => {} }), /capped twice/);
+  assert.deepEqual(seen, r.questions);
+  assert.equal(r.questions[0].text, `A calorimeter with C = ${values.c} kJ/K warms by ${values.dt} K. How much heat does it absorb?`);
+  assert.equal(r.questions[0].options.length, 4); // the first of a mixed round is multiple choice when three slips are computed
+  assert.equal(r.templates[0].v, 2);
+  assert.equal(r.calls, 2);
+  // The bank serves only v2 templates (older ones could ignore their numbers) and records a $0 use.
+  const used = [], db = { findQuestionTemplates: () => [{ id: 'old', template: { text_tpl: 'x', python: 'answer(1)' } }, { id: 'new', template: { ...heat, v: 2, options: [] } }],
+    bumpTemplateUse: (id) => used.push(id), recordUsage: (u) => used.push(u.usd) };
+  const banked = await drawFromBank(db, { userId: 'u', sourceKey: 'k', concepts: [], level: 1, n: 2 });
+  assert.equal(banked.questions.length, 2);
+  assert.deepEqual(used, ['new', 'new', 0]);
+  assert.deepEqual(Object.keys(publicQuestion(banked.questions[0])), ['id', 'text', 'options', 'unit']); // no answer, no mistakes
+  for (const d of [dir, dir2]) rmSync(d, { recursive: true, force: true });
 });
 await test('tutor: thinking only for checking work; the learner profile rides on the turn, not the cached record', async () => {
   const { tutorEffort, tutorMessages } = await import('./tutor.mjs');
@@ -1478,43 +1470,6 @@ await test('v2 extract: streams lean JSONL questions incrementally via onQuestio
   assert.deepEqual(streamed, [{ id: 'q01', subject: 'chemistry' }, { id: 'q02', subject: 'chemistry' }]);
   assert.equal(res.questions.length, 2);
   assert.equal(res.questions[0].spoken, undefined);
-});
-
-await test('v2 parameterized quiz: extractTemplate and instantiateTemplate generate fresh verified variants', async () => {
-  const { extractTemplate, instantiateTemplate, verifyQuestions } = await import('./quiz.mjs');
-  const rawQ = {
-    text_tpl: 'A {n} mol ideal gas at {T} K occupies 2.00 L. Find P (R = 0.08206).',
-    explain_tpl: 'Use PV = nRT with n = {n} mol and T = {T} K.',
-    options: ['12.31 atm', '24.62 atm', '6.15 atm', '1.00 atm'],
-    unit: 'atm',
-    params: {
-      n: { choices: [1.0, 2.0, 3.0, 4.0] },
-      T: { min: 250, max: 350, decimals: 0 },
-    },
-    python: [
-      'n = fact("n", P["n"], "mol", "moles")',
-      'T = fact("T", P["T"], "K", "temperature")',
-      'ans = fact("pressure", n * 0.08206 * T / 2.0, "atm", "pressure")',
-      'mistake("forgot_V", n * 0.08206 * T, "forgot to divide by V = 2.00 L")',
-      'mistake("half_V", n * 0.08206 * T / 4.0, "divided by double the volume")',
-      'answer(ans, unit="atm")',
-    ].join('\n'),
-  };
-  const verified = await verifyQuestions([rawQ]);
-  assert.equal(verified.kept.length, 1);
-  assert.equal(verified.templates.length, 1);
-  const tpl = extractTemplate(rawQ, verified.kept[0]);
-  assert.ok(tpl && tpl.kind === 'mc');
-
-  const v1 = await instantiateTemplate(tpl, { seed: 111, avoidTexts: [verified.kept[0].text] });
-  const v2 = await instantiateTemplate(tpl, { seed: 222, avoidTexts: [verified.kept[0].text, v1.text] });
-  assert.ok(v1 && v2);
-  assert.equal(v1.fromTemplate, true);
-  assert.notEqual(v1.text, verified.kept[0].text);
-  assert.notEqual(v2.text, v1.text);
-  assert.equal(v1.options.length, 4);
-  assert.ok(['A', 'B', 'C', 'D'].includes(v1.answer.option));
-  assert.ok(v1.mistakes.length >= 1);
 });
 
 await test('v2 tutor: <calc vars=.../>, guided mode, lean Board Index, and async session IO', async () => {

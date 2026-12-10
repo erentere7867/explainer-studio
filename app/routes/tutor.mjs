@@ -102,7 +102,8 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
         const asked = quizzes.flatMap((r) => r.questions.map((q) => q.text)).slice(-12);
         const concepts = lessonConcepts({ plan: ctx.plan, question: job.questions?.find((x) => x.id === ctx.qid) });
         try {
-          const gen = await generateQuizSet({ db, userId: user.id, jobId: job.id, part, sourceKey: `${job.id}/${part}`, concepts, plan: ctx.plan, solved: ctx.solved, llm: config.QUIZ_MODEL, level, n: 3, min: body.fresh ? 1 : 3, asked, stage: 'quiz', limit: 10 });
+          const gen = await generateQuizSet({ db, userId: user.id, jobId: job.id, part, sourceKey: `${job.id}/${part}`, concepts, plan: ctx.plan, solved: ctx.solved, llm: config.QUIZ_MODEL,
+            level, n: 3, min: body.fresh ? 1 : 3, asked, learner: learning.profile(job, part), stage: 'quiz', limit: 10 });
           if (!gen) return reply(res, 502, { error: 'No question passed the check this time. Try again.' });
           const round = await serially(lockKey, async () => {
             const cur = await loadSessionAsync(dir, ctx.qid);
