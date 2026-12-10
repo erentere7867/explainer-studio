@@ -1,0 +1,674 @@
+{
+ "version": 1,
+ "topic": "Moles from mass: water",
+ "key_sentence": "Moles equal mass divided by molar mass, and for water the molar mass counts two hydrogens.",
+ "answer": {
+  "text": ""
+ },
+ "colors": {
+  "blue": "mass",
+  "orange": "molar mass",
+  "green": "moles",
+  "purple": "count of H atoms",
+  "grey": "check"
+ },
+ "concepts": [
+  "mole",
+  "molar mass",
+  "formula unit",
+  "avogadro"
+ ],
+ "label": "Question 1",
+ "style": "teach",
+ "options": {
+  "recap": true,
+  "pauses": true
+ },
+ "source": {
+  "text": "How many moles of water are in 36 g of water? (H = 1.008, O = 16.00)",
+  "options": [],
+  "constants": ""
+ },
+ "facts": {
+  "molar_mass_h2o": {
+   "value": 18.016,
+   "unit": "g/mol",
+   "means": "molar mass of water"
+  },
+  "moles_water": {
+   "value": 1.9982238010657196,
+   "unit": "mol",
+   "means": "moles in 36 g water"
+  },
+  "using_one_H": {
+   "value": 2.116650987770461,
+   "unit": "mol",
+   "means": "forgetting the second hydrogen",
+   "trap": true
+  }
+ },
+ "computed": {
+  "m_h": 1.008,
+  "m_o": 16,
+  "m_h2o": 18.016,
+  "mass": 36
+ },
+ "boards": [
+  {
+   "role": "question",
+   "title": "Question 1",
+   "beats": [
+    {
+     "say": "Question one. How many moles of water are in 36 grams of water?",
+     "cues": [
+      {
+       "do": "highlight",
+       "target": "q1",
+       "at": "36 grams"
+      }
+     ],
+     "show": [
+      {
+       "type": "text",
+       "text": "How many moles of water are in {blue#q1|36 g} of water? (H = 1.008, O = 16.00)"
+      }
+     ]
+    },
+    {
+     "say": "(H equals 1.008, O equals 16.00)"
+    },
+    {
+     "say": "In one line: given mass.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "In one line",
+       "text": "{blue|mass}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "concept",
+   "title": "Concept: what a mole is",
+   "beats": [
+    {
+     "say": "A mole is a counting word, like a dozen. A dozen eggs is 12 eggs; a mole is a fixed huge number, about 602 sextillion particles.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Mole",
+       "text": "1 mol = $6.022\\times10^{23}$ particles"
+      },
+      {
+       "type": "text",
+       "text": "A counting word, not a mass"
+      }
+     ]
+    },
+    {
+     "say": "It is written n, unit mol, and one mole of water holds two moles of hydrogen atoms and one mole of oxygen atoms.",
+     "show": [
+      {
+       "type": "molecule",
+       "atoms": [
+        {
+         "el": "O",
+         "p": [
+          0,
+          1,
+          0
+         ]
+        },
+        {
+         "el": "H",
+         "p": [
+          -1,
+          0,
+          0
+         ]
+        },
+        {
+         "el": "H",
+         "p": [
+          1,
+          0,
+          0
+         ]
+        }
+       ],
+       "bonds": [
+        [
+         0,
+         1
+        ],
+        [
+         0,
+         2
+        ]
+       ],
+       "height": 180
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "concept",
+   "title": "Concept: molar mass",
+   "beats": [
+    {
+     "say": "Molar mass is the mass of one mole. Written capital M, unit grams per mole. For water, that is 18.016 grams per mole.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "M_{\\ce{H2O}} = \\orange{18.016\\ \\text{g mol}^{-1}}"
+      },
+      {
+       "type": "text",
+       "text": "Words: the grams in one mole"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "picture",
+   "title": "Picture it: mass, molar mass, moles",
+   "beats": [
+    {
+     "say": "In the question, all you can see is a beaker of water marked 36 grams. Two things you cannot see are hiding here.",
+     "show": [
+      {
+       "type": "sketch",
+       "id": "ske",
+       "x": [
+        -1,
+        5
+       ],
+       "y": [
+        -1,
+        4
+       ],
+       "axes": false,
+       "shapes": [
+        {
+         "id": "beaker",
+         "kind": "rect",
+         "from": [
+          0,
+          0
+         ],
+         "to": [
+          2.4,
+          2.2
+         ],
+         "label": "36 g",
+         "color": "blue"
+        }
+       ]
+      },
+      {
+       "type": "math",
+       "tex": "\\blue{36\\ \\text{g}}"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "First hidden thing: the molar mass, the orange number from our concept board. Eighteen point zero one six grams for every mole.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\orange{M} = \\orange{18.016\\ \\text{g mol}^{-1}}"
+      },
+      {
+       "type": "text",
+       "text": "orange: grams per mole"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Second hidden thing: each molecule of water carries two hydrogens, one each side of the oxygen.",
+     "show": [
+      {
+       "type": "molecule",
+       "atoms": [
+        {
+         "el": "O",
+         "p": [
+          0,
+          0,
+          0
+         ],
+         "label": "O"
+        },
+        {
+         "el": "H",
+         "p": [
+          1,
+          0,
+          0
+         ],
+         "label": "H"
+        },
+        {
+         "el": "H",
+         "p": [
+          -1,
+          0,
+          0
+         ],
+         "label": "H"
+        }
+       ],
+       "height": 140
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "So one mole of water weighs about eighteen grams, not sixteen. The two hydrogens are part of the molar mass you measured.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "2\\times 1.008 + 16.00 = \\orange{18.016}"
+      },
+      {
+       "type": "text",
+       "text": "one O, two H, all blue-accounted?"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Now the puzzle. We hold 36 grams. How many moles sit in that cup, big or small?",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{36\\ \\text{g}} \\;=\\; ?\\ \\green{\\text{mol}}"
+      },
+      {
+       "type": "text",
+       "text": "guess: is the number more than one, or less?"
+      }
+     ],
+     "cues": [],
+     "pause": 6
+    },
+    {
+     "say": "Make your estimate now: 36 grams is about double 18 grams, so the count should be near two moles.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{36} \\div \\orange{18} \\approx \\green{2}"
+      },
+      {
+       "type": "text",
+       "text": "approximately: two moles"
+      }
+     ],
+     "cues": [],
+     "pause": 5
+    },
+    {
+     "say": "One more clue before we count exactly. Answer next beat.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Which two numbers take us from grams to moles?"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Right. 36 grams is about two lots of eighteen grams, so roughly two moles, a little over.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{36} \\div \\orange{18.016} \\approx \\green{1.998}"
+      }
+     ],
+     "cues": []
+    }
+   ]
+  },
+  {
+   "role": "idea",
+   "title": "The big idea",
+   "beats": [
+    {
+     "say": "Moles equal mass divided by molar mass. For water the molar mass counts two hydrogens, and that is where people slip.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Big idea",
+       "text": "**Moles equal mass divided by molar mass, and for water the molar mass counts two hydrogens.**"
+      },
+      {
+       "type": "text",
+       "text": "**Plan:** ① {orange|M} ② {green|n = m ÷ M} ③ {green|value}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 1 of 3 · What is water's molar mass?",
+   "beats": [
+    {
+     "say": "Count atoms. Water is H two O, so two hydrogens and one oxygen.",
+     "show": [
+      {
+       "type": "molecule",
+       "atoms": [
+        {
+         "el": "O",
+         "p": [
+          0,
+          1,
+          0
+         ],
+         "label": "O"
+        },
+        {
+         "el": "H",
+         "p": [
+          -1,
+          0,
+          0
+         ],
+         "label": "H×2"
+        },
+        {
+         "el": "H",
+         "p": [
+          1,
+          0,
+          0
+         ]
+        }
+       ],
+       "bonds": [
+        [
+         0,
+         1
+        ],
+        [
+         0,
+         2
+        ]
+       ]
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Two hydrogens at 1.008 gives 2.016, plus oxygen 16.00. Pause and add.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "2(1.008) + 16.00 =\\ ?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "18.016 grams per mole. Forget the second hydrogen and you would get 17.008, and that is the trap.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Step 1 result",
+       "text": "{orange|$M = 18.016$ g/mol}"
+      }
+     ]
+    }
+   ],
+   "derived": [
+    {
+     "name": "one_h_mass",
+     "expr": "1.008 + 16.00",
+     "unit": "g/mol"
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 2 of 3 · How do grams become moles?",
+   "beats": [
+    {
+     "say": "The molar mass is the bridge. One mole of water weighs 18.016 grams, so each 18.016 grams is one mole.",
+     "show": [
+      {
+       "type": "bars",
+       "id": "bridge",
+       "rows": [
+        {
+         "label": "1 mol H₂O",
+         "segments": [
+          {
+           "value": 1,
+           "label": "{orange|18.016 g per mol}"
+          }
+         ]
+        }
+       ],
+       "guide": true
+      }
+     ]
+    },
+    {
+     "say": "Estimate first. 36 grams is roughly twice 18 grams, so the answer should sit near 2 moles, not 20.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Estimate",
+       "text": "36 g ≈ 2 × 18 g → {green|≈ 2 mol}"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "That ratio is the formula: moles equal mass over molar mass.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{n} = \\dfrac{\\blue{m}}{\\orange{M}}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "step",
+   "title": "Step 3 of 3 · What is 36 ÷ 18.016?",
+   "beats": [
+    {
+     "say": "36 grams divided by 18.016 grams per mole. Pause and estimate: just under 2.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{n} = \\dfrac{\\blue{36\\ \\text{g}}}{\\orange{18.016\\ \\text{g mol}^{-1}}}=\\ ?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "1.998 moles, and the grams cancel to leave moles. Written to three significant figures, 2.00 moles.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Step 3 result",
+       "text": "{green|$n = 1.998$ mol}"
+      }
+     ]
+    }
+   ],
+   "derived": [
+    {
+     "name": "n_water",
+     "expr": "36 / 18.016",
+     "unit": "mol",
+     "means": "moles of water in 36 g"
+    }
+   ]
+  },
+  {
+   "role": "formula",
+   "title": "Where the formula comes from",
+   "beats": [
+    {
+     "say": "The concrete case is 36 grams over 18.016 grams per mole. In symbols it is n equals m over M: moles on top is mass in grams, on the bottom the molar mass in grams per mole.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{n} = \\dfrac{\\blue{m}}{\\orange{M}}"
+      },
+      {
+       "type": "list",
+       "items": [
+        "{green|n} = moles, unit mol",
+        "{blue|m} = mass, unit g",
+        "{orange|M} = molar mass, g per mol"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "answer",
+   "title": "Answer and sense check",
+   "beats": [
+    {
+     "say": "So there are 1.998 moles of water in 36 grams, about 2.00 moles.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Answer",
+       "text": "{green|$n \\approx 1.998$ mol, about 2.00 mol}"
+      }
+     ]
+    },
+    {
+     "say": "Sense check: near 2 moles, no units left over. Now the trap: using 17.008 grams per mole gives 2.12 moles, which is wrong because it drops a hydrogen.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Trap",
+       "text": "One H only → 2.12 mol ✗"
+      }
+     ],
+     "cues": []
+    }
+   ],
+   "derived": [
+    {
+     "name": "answer_mol",
+     "expr": "36 / 18.016",
+     "unit": "mol"
+    },
+    {
+     "name": "trap_moles",
+     "expr": "36 / 17.008",
+     "unit": "mol"
+    }
+   ]
+  },
+  {
+   "role": "spot",
+   "title": "Spot it next time",
+   "beats": [
+    {
+     "say": "Clues: a mass in grams and a count of moles wanted. Recipe: formula, add atoms, divide mass by molar mass, then check the size.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Recipe",
+       "text": "① write formula ② {orange|add atoms} ③ {green|m ÷ M} ④ {grey|check size}"
+      }
+     ]
+    },
+    {
+     "say": "Variant: 9 grams of water gives 0.5 moles, four times less mass, four times fewer moles.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Variant: {blue|9 g} → {green|0.5 mol}"
+      }
+     ]
+    }
+   ],
+   "derived": [
+    {
+     "name": "half_case",
+     "expr": "9 / 18.016",
+     "unit": "mol"
+    }
+   ]
+  },
+  {
+   "role": "recap",
+   "title": "Recap: say it back",
+   "beats": [
+    {
+     "say": "What is the molar mass of water? Pause.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "What is the molar mass of water?"
+       ]
+      }
+     ],
+     "pause": 6
+    },
+    {
+     "say": "18.016 grams per mole, two hydrogens and one oxygen.",
+     "show": [
+      {
+       "type": "text",
+       "text": "{orange|18.016 g/mol}"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "How many moles in 36 grams? Pause.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "How many moles in 36 grams?"
+       ]
+      }
+     ],
+     "pause": 6
+    },
+    {
+     "say": "Moles equal mass divided by molar mass, and for water the molar mass counts two hydrogens.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "In one line",
+       "text": "**Moles equal mass divided by molar mass, and for water the molar mass counts two hydrogens.**"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

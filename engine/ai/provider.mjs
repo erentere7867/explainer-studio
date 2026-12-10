@@ -1,7 +1,7 @@
 // Unified LLM client across gemini:, deepseek:, opencode:, openrouter:, openai:, replay:, and agent:.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -287,22 +287,54 @@ export async function stream(spec, req, onText = () => {}) {
   m.effort ??= req.effort;
   // DeepSeek reasons at "high" unless told otherwise: here reasoning is opt-in, so a call that names no effort is cheap.
   if (m.provider === 'deepseek') m.effort ??= 'none';
-  if (m.provider === 'replay' || m.provider === 'agent') {
-    const t0 = Date.now(), r = await recorded(m, req);
+  const replay = async (r, t0) => {
     if (req.signal?.aborted) throw req.signal.reason;
     const delay = Number(process.env.REPLAY_DELAY || 0);
     for (let i = 0; i < r.text.length; i += 24) {
       onText(r.text.slice(i, i + 24));
       if (delay) await new Promise((ok) => setTimeout(ok, delay));
     }
-    return { ...r, firstMs: 0, ms: Date.now() - t0 };
+    return { ...r, firstMs: r.firstMs ?? 0, ms: r.ms ?? Date.now() - t0 };
+  };
+  if (m.provider === 'replay' || m.provider === 'agent') { const t0 = Date.now(); return replay(await recorded(m, req), t0); }
+  const tape = cassette(m, req), t0 = Date.now();
+  if (tape?.hit) return logCall(m, req, await replay({ ...tape.hit, replayed: true }, t0));
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const { blocked, ...r } = await streamOnce(m, spec, req, onText);
+      if (r.toolCalls || r.text.trim()) { tape?.save(r); return logCall(m, req, r); }
+      if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
+      throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);
+    }
+  } catch (e) { logCall(m, req, { ms: Date.now() - t0, error: e.message.slice(0, 200) }); throw e; }
+}
+
+// Recorded answers (APP_CASSETTE=<folder>): a call whose request was seen before is answered from the recording, so an
+// eval re-runs harness changes on the model's earlier answers at $0. APP_CASSETTE_MODE=replay refuses to call the
+// model for an unseen request; record always calls it; the default does either.
+function cassette(m, req) {
+  const dir = process.env.APP_CASSETTE;
+  if (!dir) return null;
+  const mode = process.env.APP_CASSETTE_MODE || 'auto';
+  const msg = ({ role, content, tool_calls, tool_call_id, prefix, files }) => [role, content, tool_calls, tool_call_id, prefix,
+    (files || []).map((f) => createHash('sha256').update(f.data || '').digest('hex'))];
+  const key = createHash('sha256').update(JSON.stringify([m.provider, m.model, m.effort, req.system, req.messages.map(msg), req.tools, req.toolChoice,
+    req.json, req.maxTokens])).digest('hex').slice(0, 32);
+  const file = join(dir, `${key}.json`), hit = mode !== 'record' && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  if (!hit && mode === 'replay') throw Object.assign(new Error(`cassette: no recorded answer for this ${req.stage || 'model'} request`), { cassetteMiss: true });
+  return { hit, save: (r) => { mkdirSync(dir, { recursive: true }); writeFileSync(file, JSON.stringify({ stage: req.stage, ...r })); } };
+}
+
+// One JSON line per model call (APP_AI_LOG=<file>): what each feature costs and how long it takes, in calls.
+function logCall(m, req, r) {
+  const file = process.env.APP_AI_LOG;
+  if (file) {
+    const u = r.usage || {};
+    appendFileSync(file, `${JSON.stringify({ at: Date.now(), stage: req.stage || 'llm', model: `${m.provider}:${m.model}#${m.effort ?? ''}`,
+      input: u.input ?? null, cached: u.cached ?? null, output: u.output ?? null, thinking: u.thinking ?? null, cost: u.cost ?? null,
+      ms: r.ms ?? null, firstMs: r.firstMs ?? null, finish: r.finish ?? null, ...(r.replayed && { replayed: true }), ...(r.error && { error: r.error }) })}\n`);
   }
-  for (let attempt = 1; ; attempt++) {
-    const { blocked, ...r } = await streamOnce(m, spec, req, onText);
-    if (r.toolCalls || r.text.trim()) return r;
-    if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
-    throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);
-  }
+  return r;
 }
 
 /** A call whose answer is only needed whole. */

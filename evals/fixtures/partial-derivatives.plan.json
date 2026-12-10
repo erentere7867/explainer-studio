@@ -1,0 +1,456 @@
+{
+ "version": 1,
+ "topic": "Partial derivatives: two slopes on one hill",
+ "key_sentence": "A partial derivative is the slope when only one coordinate changes.",
+ "answer": {
+  "text": "∂V/∂x = 5 V/m, ∂V/∂y = 4 V/m; at (1,2) still 4 V/m"
+ },
+ "colors": {
+  "green": "the east (x) direction and its slope",
+  "blue": "the north (y) direction and its slope",
+  "orange": "the hiker's starting point"
+ },
+ "concepts": [
+  "partial derivative",
+  "scalar field",
+  "vector field",
+  "slope"
+ ],
+ "label": "Hills, slopes and partial derivatives",
+ "style": "topic",
+ "options": {
+  "recap": true,
+  "pauses": true
+ },
+ "source": {
+  "text": "Hills, slopes and partial derivatives\nPartial derivatives built from the slope of a hill, and one number per point (scalar field) versus one arrow per point (vector field)\nAfter this lesson the student can read a partial derivative as the slope of a hill when only one coordinate is allowed to change, compute each partial derivative of a linear height formula at a point, and say whether a given field is a scalar field or a vector field.\nslope of a straight line as rise over run, from high school\nthat a height can be given as a formula in two coordinates x and y\nvectors have size and direction; a vector can be drawn as an arrow, and arrows have components\nA hiker stands on a smooth hill. The height above sea level, in metres, is h = 2x + 3y for a point x metres east and y metres north of the car park. She faces due east and walks 1 metre. Then, back at the start, she faces due north and walks 1 metre.\nHer friend says: going east and going north climb the same amount, because both are 1 metre of walking. East the hill climbs 2 metres, north it climbs 3. Why does the same walking distance give different climbs, and how would you record both numbers without mixing them up?\nA flat map of the hill with the hiker's starting point marked, one green arrow pointing due east and one blue arrow pointing due north from that point, and the height formula written beside the map\nthe point where the hiker stands, a dot labelled with its x and y\nthe green arrow pointing due east, its length marked 1 m\nthe blue arrow pointing due north, its length marked 1 m\nthe height formula h = 2x + 3y, with the climb 2 written next to the green arrow and the climb 3 next to the blue arrow\nsketch\nSlope when only x moves\nOn the hill, hold y fixed and let only x grow. Height goes up 2 metres for every 1 metre east, everywhere, so the slope in the east direction is 2. That is just rise over run, the slope you already know, with the north coordinate frozen.\nthe partial derivative of h with respect to x, written ∂h/∂x, in metres per metre (no unit, a slope)\nSlope when only y moves\nNow hold x fixed and let only y grow. Height goes up 3 metres for every 1 metre north, so the slope in the north direction is 3. The curly d means 'only this coordinate changes' — it is a slope, not a new kind of fraction. For the formula h = ax + by the two partial derivatives are a and b, the coefficients in front of x and y.\nthe partial derivative of h with respect to y, ∂h/∂y\nOne number here or an arrow here\nAt each point the hill gives you one number, the height. Write it down for every point and you have a scalar field: one number per point. But the hill also pushes you in a direction, and a direction with a size is an arrow — write an arrow at every point and you have a vector field. Height is the scalar field; the direction and steepness of steepest climb is the vector field. The two partial derivatives are the pieces from which that arrow is built (that is the next lesson).\nscalar field (one number at each point) and vector field (one arrow at each point)\nWorked example: two slopes on a charged plate\nThe electric potential on a flat plate is V = 5x + 4y volts, with x and y in metres. Find ∂V/∂x and ∂V/∂y. What is the value of ∂V/∂y at the point x = 1 m, y = 2 m?\nSame map as the hill: V takes one number at every point (x, y), so it is a scalar field. Hold y fixed and read the number multiplying x for the east slope; hold x fixed and read the number multiplying y for the north slope; then put y = 2 into the north slope.\n∂V/∂y means I differentiate everything, so from V = 5x + 4y I get ∂V/∂y = 5 + 4 = 9.\nThe derivative of 4y is 4 and the derivative of 5x is 5, and both are sitting in the formula, so it feels right to collect them.\nTake V = 5x + 4y at the point x = 1, y = 1. Move north a little: y goes 1 to 1.1, x stays 1. V goes from 9 to 9.4, a rise of 0.4 over a run of 0.1, slope 4 — not 9. The 5x term never changed, so it cannot contribute to the north slope.\nFor ∂V/∂y, treat x as a frozen constant: the 5x term dies and only the coefficient of y survives. Here ∂V/∂y = 4.\nThe temperature in a room is T = 3x + 7y degrees, with x and y in metres. You stand still in x and walk 1 metre in y. How much does the temperature change, and is T a scalar field or a vector field?\nIt rises 7 degrees; T is a scalar field.\nOnly y moves, so the relevant partial derivative is the coefficient of y, which is 7; one number at each point means scalar field.\nA partial derivative is the slope when only one coordinate changes.\nBuilding the gradient arrow out of the two partial derivatives\npartial derivative\nscalar field\nvector field\nslope\nthe east (x) direction and its slope\nthe north (y) direction and its slope\nthe hiker's starting point",
+  "options": [],
+  "constants": ""
+ },
+ "facts": {
+  "dV_dx": {
+   "value": 5,
+   "unit": "V/m",
+   "means": "partial derivative with respect to x"
+  },
+  "dV_dy": {
+   "value": 4,
+   "unit": "V/m",
+   "means": "partial derivative with respect to y"
+  },
+  "dV_dy_at_point": {
+   "value": 4,
+   "unit": "V/m",
+   "means": "constant, so same at (1,2)"
+  },
+  "using_y_before_differentiating": {
+   "value": 8,
+   "unit": "V/m",
+   "means": "mistakenly using 4y at y=2 instead of differentiating first",
+   "trap": true
+  }
+ },
+ "computed": {
+  "dVdx": 5,
+  "dVdy": 4,
+  "value_at_point": 4
+ },
+ "boards": [
+  {
+   "role": "hook",
+   "title": "Why does one metre east climb less than one metre north?",
+   "beats": [
+    {
+     "say": "A hiker stands on a smooth hill. Her height above sea level is given by a formula: height equals 2 times x plus 3 times y, where x is metres east and y is metres north of the car park. She faces due east and walks one metre. Then, back at the start, she faces due north and walks one metre.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\text{height } h = 2x + 3y\\ \\ (\\text{m})"
+      },
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Puzzle",
+       "text": "A friend says: east and north both mean one metre of walking, so both climb the same. {green|East climbs 2}, {blue|north climbs 3}."
+      }
+     ]
+    },
+    {
+     "say": "The friend is wrong, and the numbers say so. Why does the same walking distance give different climbs, and how would you record both without mixing them up? Pause and make a guess.",
+     "pause": 5
+    }
+   ]
+  },
+  {
+   "role": "picture",
+   "title": "Picture it: a flat map of the hill",
+   "beats": [
+    {
+     "say": "Draw the hill as a flat map, seen from above. The hiker stands at an orange point, marked with its coordinates x and y.",
+     "show": [
+      {
+       "type": "sketch",
+       "id": "s",
+       "side": "right",
+       "x": [
+        0,
+        10
+       ],
+       "y": [
+        0,
+        6
+       ],
+       "shapes": [
+        {
+         "id": "start",
+         "kind": "point",
+         "at": [
+          3,
+          3
+         ],
+         "color": "orange",
+         "label": "start (x, y)"
+        },
+        {
+         "id": "east",
+         "kind": "arrow",
+         "from": [
+          3,
+          3
+         ],
+         "to": [
+          6,
+          3
+         ],
+         "color": "green",
+         "label": "1 m east"
+        },
+        {
+         "id": "north",
+         "kind": "arrow",
+         "from": [
+          3,
+          3
+         ],
+         "to": [
+          3,
+          5.5
+         ],
+         "color": "blue",
+         "label": "1 m north"
+        },
+        {
+         "id": "form",
+         "kind": "label",
+         "at": [
+          7,
+          5
+         ],
+         "label": "h = 2x + 3y"
+        },
+        {
+         "id": "c2",
+         "kind": "label",
+         "at": [
+          6.5,
+          2.4
+         ],
+         "label": "climb 2",
+         "color": "green"
+        },
+        {
+         "id": "c3",
+         "kind": "label",
+         "at": [
+          3.8,
+          5.2
+         ],
+         "label": "climb 3",
+         "color": "blue"
+        }
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "s.start",
+       "at": "orange point"
+      }
+     ]
+    },
+    {
+     "say": "From that point, the green arrow points due east, one metre long. Walking it, the hill climbs 2 metres, written beside the arrow.",
+     "show": [
+      {
+       "type": "text",
+       "text": "{green|green arrow} = east, 1 m walk → climb 2 m"
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "s.east",
+       "at": "green arrow"
+      },
+      {
+       "do": "reveal",
+       "target": "s.c2",
+       "at": "climbs 2 metres"
+      }
+     ]
+    },
+    {
+     "say": "The blue arrow points due north, also one metre long, and that walk climbs 3 metres. Same walk, different climb, and the formula sits beside the map. Which number belongs to which arrow, and how do we keep them apart?",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Keep them apart",
+       "text": "{green|east → 2}    {blue|north → 3}    same 1 m walk"
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "s.north",
+       "at": "blue arrow"
+      },
+      {
+       "do": "reveal",
+       "target": "s.c3",
+       "at": "climbs 3 metres"
+      },
+      {
+       "do": "reveal",
+       "target": "s.form",
+       "at": "formula sits beside"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "build",
+   "title": "Slope when only x moves",
+   "beats": [
+    {
+     "say": "Answer the puzzle one direction at a time. Stay on the hill and let only x grow, while y is held fixed. For every metre east, the height goes up by 2 metres, everywhere on the hill. That is rise over run, the slope you already know, with the north coordinate frozen.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{\\text{slope east}} = \\frac{\\text{rise}}{\\text{run}} = \\frac{\\green{2\\ \\text{m}}}{\\green{1\\ \\text{m}}} = \\green{2}"
+      },
+      {
+       "type": "text",
+       "text": "y frozen: the $3y$ term never moves"
+      }
+     ]
+    },
+    {
+     "say": "It has a name: the partial derivative of height with respect to x, written curly d h over curly d x. Metres over metres, so it is a slope with no unit. Here it is 2.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Name and symbol",
+       "text": "{green|$\\dfrac{\\partial h}{\\partial x} = 2$}   unit: m ÷ m, no unit"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "build",
+   "title": "Slope when only y moves",
+   "beats": [
+    {
+     "say": "Now the other direction. Hold x fixed and let only y grow. For every metre north the height goes up 3 metres, so the slope north is 3. That is the partial derivative of h with respect to y, written curly d h over curly d y.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{\\frac{\\partial h}{\\partial y}} = \\frac{\\blue{3\\ \\text{m}}}{\\blue{1\\ \\text{m}}} = \\blue{3}"
+      }
+     ]
+    },
+    {
+     "say": "The curly d is not a new kind of fraction. It is a signal: only this coordinate changes, the other one is frozen. Look at the formula h equals a x plus b y, and the two partial derivatives are simply a and b, the numbers in front of x and y.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Read it off the formula",
+       "text": "$h = ax + by$ → $\\dfrac{\\partial h}{\\partial x} = a$,  $\\dfrac{\\partial h}{\\partial y} = b$"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "build",
+   "title": "One number here, or an arrow here",
+   "beats": [
+    {
+     "say": "Now look back at the map. At every point the hill hands you one number, the height. Write that number down for every point and you have a scalar field: one number per point.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Scalar field",
+       "text": "one **number** at each point, e.g. the height"
+      }
+     ]
+    },
+    {
+     "say": "But the hill also leans, and a lean has a direction with a size, and a size with a direction is an arrow. Put an arrow at every point and you have a vector field. Height is the scalar field; the steepest climb's direction and steepness is the vector field. The two partial derivatives are the pieces the arrow is built from, and that is the next lesson.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Vector field",
+       "text": "one **arrow** at each point: direction + size"
+      }
+     ]
+    },
+    {
+     "say": "So here is the whole idea, now earned. A partial derivative is the slope when only one coordinate changes.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Key sentence",
+       "text": "A partial derivative is the slope when only one coordinate changes."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "example",
+   "title": "Worked example: two slopes on a charged plate",
+   "beats": [
+    {
+     "say": "Same map, new name. The electric potential on a flat plate is V equals 5x plus 4y volts, with x and y in metres. Find the partial of V with respect to x, the partial with respect to y, and the value of the y slope at x equals 1, y equals 2. V takes one number at every point, so it is a scalar field.",
+     "show": [
+      {
+       "type": "text",
+       "text": "$V = 5x + 4y$ (V), x, y in m. Find $\\partial V/\\partial x$, $\\partial V/\\partial y$, and $\\partial V/\\partial y$ at (1, 2)."
+      },
+      {
+       "type": "note",
+       "text": "one number at each point → scalar field"
+      }
+     ]
+    },
+    {
+     "say": "East slope: freeze y, the 4y term is dead, and the number in front of x is 5. North slope: freeze x, the 5x term dies, and the number in front of y is 4. Both are constant across the plate.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\green{\\frac{\\partial V}{\\partial x}} = 5\\ \\text{V/m} \\qquad \\blue{\\frac{\\partial V}{\\partial y}} = 4\\ \\text{V/m}"
+      }
+     ]
+    },
+    {
+     "say": "At the point, put y equals 2 into the north slope. The slope is 4 everywhere, so it is 4 there too. Does the size make sense? The plate climbs 5 volts east and 4 north for each metre: a gentle, steady tilt, and the east side is steeper.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Result",
+       "text": "{blue|$\\dfrac{\\partial V}{\\partial y}(1,2) = 4$ V/m}   ✓ steepest to the east"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "mistake",
+   "title": "The usual mistake",
+   "beats": [
+    {
+     "say": "Here is what many people write first: curly d V over curly d y equals 5 plus 4, equals 9. It is tempting, because 5 and 4 are both sitting in the formula and it feels right to collect them.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Tempting",
+       "text": "$\\dfrac{\\partial V}{\\partial y} = 5 + 4 = 9$ V/m"
+      }
+     ]
+    },
+    {
+     "say": "Break it with the numbers on the map. Start at x equals 1, y equals 1, where V is 9. Step north to y equals 1.1 with x still 1. V goes to 9.4, a rise of 0.4 over a run of 0.1, a slope of 4. The 5x term never moved, so it cannot feed the north slope.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\frac{9.4 - 9}{0.1} = \\blue{4},\\ \\text{not } 9"
+      },
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Right",
+       "text": "For {blue|$\\partial V/\\partial y$}: x frozen, the $5x$ term dies. {blue|Answer 4}."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "try",
+   "title": "Your turn",
+   "beats": [
+    {
+     "say": "Your turn. The temperature in a room is T equals 3x plus 7y degrees, x and y in metres. You stand still in x and walk one metre in y. How much does the temperature change, and is T a scalar field or a vector field? Pause and decide.",
+     "show": [
+      {
+       "type": "text",
+       "text": "$T = 3x + 7y$, 1 m in y only. Change? Field type?"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "It rises 7 degrees, and T is a scalar field. Only y moves, so the slope that matters is the number in front of y, which is 7. One number at each point means scalar field.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Answer",
+       "text": "+7 °C; {blue|$\\partial T/\\partial y = 7$}; T is a **scalar** field"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "recap",
+   "title": "Recap",
+   "beats": [
+    {
+     "say": "Three things. What it is: a slope with one coordinate frozen. How to use it: freeze the other term and read the number in front of the moving one. The mistake to avoid: never add the two coefficients together. A partial derivative is the slope when only one coordinate changes. Next, build the gradient arrow out of the two partial derivatives.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "**What:** slope with one coordinate frozen",
+        "**How:** freeze the other term, read its coefficient",
+        "**Not:** adding the coefficients"
+       ]
+      },
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "In one line",
+       "text": "A partial derivative is the slope when only one coordinate changes."
+      },
+      {
+       "type": "note",
+       "text": "Next: the gradient, built from both slopes"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
