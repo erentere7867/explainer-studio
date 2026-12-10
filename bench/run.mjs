@@ -216,8 +216,50 @@ async function quizRound(path, body, answerPath) {
     sample: questions[0]?.text?.slice(0, 160) || null, graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
 }
 
+// Every main flow, end to end, with a verdict: what a student does, and what must hold for it to count as working.
+async function flows(host) {
+  const { judge } = await import('../app/public/js/judge.js');
+  const { leaked } = await import('../engine/ai/check.mjs');
+  const jobCount = async () => ((await json('/api/jobs')).jobs || []).length;
+  const out = {};
+  const run = async (name, fn) => {
+    process.stdout.write(`flow ${name} ... `);
+    const r = await fn().catch((e) => ({ ok: false, why: e.message }));
+    out[name] = r;
+    console.log(r.ok ? `ok (${r.ms ?? 0} s, $${r.usd ?? 0})` : `FAILED: ${r.why}`);
+  };
+  const verdict = (r, why) => ({ ...r, ok: !why, why: why || null });
+  await run('answer-check', async () => {
+    const solved = ((await json('/api/jobs')).jobs || []).find((j) => j.id === host?.jobId)?.lessons?.[host?.part]?.solved;
+    if (!solved) return verdict({}, 'the lesson has no verified answer for the answer card');
+    const right = solved.option || String(solved.value), wrong = solved.option ? (solved.option === 'A' ? 'B' : 'A') : String(solved.value * 1.5);
+    return verdict({ solved }, judge(right, solved) !== true ? `the right answer "${right}" was not accepted` : judge(wrong, solved) !== false ? `the wrong answer "${wrong}" was accepted` : null);
+  });
+  await run('tutor', async () => {
+    const r = await tutorTurn(host.jobId, host.part, suite.features.tutor);
+    return verdict(r, r.status !== 200 ? `HTTP ${r.status}` : !r.text.trim() ? 'no answer' : leaked(r.text) ? `leaked reasoning: ${leaked(r.text)}` : null);
+  });
+  const quizVerdict = (r) => verdict(r, r.status !== 200 ? `HTTP ${r.status} ${r.error || ''}` : r.questions < 3 ? `${r.questions} of 3 questions` : !r.graded ? 'the answer was not graded' : null);
+  await run('quiz-me', async () => quizVerdict(await quizRound(`/api/tutor/${host.jobId}/${host.part}/quiz`, {}, `/api/tutor/${host.jobId}/${host.part}/quiz/answer`)));
+  await run('practice', async () => quizVerdict(await quizRound('/api/practice/round', suite.features.practice, '/api/practice/answer')));
+  await run('assistant-plan', async () => {
+    const before = await jobCount(), r = await agentTurn(suite.features.assistant.plan), after = await jobCount();
+    return verdict(r, after !== before || r.events.some((e) => e.startsWith('open:')) ? 'a planning message started a lesson' : !r.text.trim() ? 'no answer' : null);
+  });
+  await run('reminder-api', async () => {
+    const made = await json('/api/reminders', { method: 'POST', body: { text: 'Review molarity', at: Date.now() + 3600e3, tz: 'Europe/Istanbul' } });
+    const listed = (await json('/api/reminders')).items || [], gone = await json(`/api/reminders/${made.id}`, { method: 'DELETE' });
+    return verdict({}, made.status !== 201 ? `HTTP ${made.status} ${made.error || ''}` : !listed.some((x) => x.id === made.id) ? 'not listed' : !gone.ok ? 'not cancelled' : null);
+  });
+  await run('assistant-remind', async () => {
+    const r = await agentTurn(suite.features.assistant.remind), items = (await json('/api/reminders')).items || [];
+    return verdict({ ...r, reminders: items }, !items.some((x) => x.repeat === 'weekdays') ? 'no weekday reminder was set' : null);
+  });
+  return out;
+}
+
 // ---- run ------------------------------------------------------------------------------------------------------------
-const results = { label: flag('label', ''), at: new Date().toISOString(), engine: stub ? 'stub' : 'real', lessons: [], features: {} };
+const results = { label: flag('label', ''), at: new Date().toISOString(), engine: stub ? 'stub' : 'real', lessons: [], flows: {} };
 try {
   const signup = await json('/api/auth/register', { method: 'POST', body: { email: `bench-${Date.now()}@example.test`, password: randomBytes(9).toString('hex'), name: 'Bench' } });
   if (signup.status !== 201) throw new Error(`sign-up failed: ${signup.status} ${signup.error}`);
@@ -227,20 +269,8 @@ try {
     results.lessons.push(r);
     console.log(r.ok ? `first board ${r.firstPlayable} s, done ${r.done} s, ${r.boards} boards, $${r.usd}` : `FAILED: ${r.error}`);
   }
-  if (argv.includes('--features') && !stub) {
-    const host = results.lessons.find((l) => l.ok && l.id === suite.features.lesson) || results.lessons.find((l) => l.ok);
-    for (const [name, message] of Object.entries(suite.features.assistant)) {
-      process.stdout.write(`assistant ${name} ... `);
-      results.features[`assistant:${name}`] = await agentTurn(message).catch((e) => ({ error: e.message }));
-      console.log(JSON.stringify(results.features[`assistant:${name}`]).slice(0, 300));
-    }
-    if (host) {
-      results.features.tutor = await tutorTurn(host.jobId, host.part, suite.features.tutor).catch((e) => ({ error: e.message }));
-      results.features.quiz = await quizRound(`/api/tutor/${host.jobId}/${host.part}/quiz`, {}, `/api/tutor/${host.jobId}/${host.part}/quiz/answer`).catch((e) => ({ error: e.message }));
-    }
-    results.features.practice = await quizRound('/api/practice/round', suite.features.practice, '/api/practice/answer').catch((e) => ({ error: e.message }));
-    for (const k of ['tutor', 'quiz', 'practice']) console.log(`${k}: ${JSON.stringify(results.features[k]).slice(0, 300)}`);
-  }
+  const host = results.lessons.find((l) => l.ok && l.id === suite.features.lesson) || results.lessons.find((l) => l.ok);
+  if (argv.includes('--features') && !stub && host) results.flows = await flows(host);
 } finally {
   stop();
   rmSync(DATA, { recursive: true, force: true });
@@ -250,6 +280,7 @@ try {
 const col = (v, w = 9) => String(v ?? '–').padStart(w);
 console.log(`\n${'lesson'.padEnd(20)}${col('read')}${col('started')}${col('1st play')}${col('stall')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
 for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.read)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
+for (const [name, f] of Object.entries(results.flows)) console.log(`${name.padEnd(20)}${f.ok ? 'ok' : `FAILED: ${f.why}`}${f.usd ? `  $${f.usd}` : ''}`);
 const out = flag('json');
 if (out) writeFileSync(out, `${JSON.stringify(results, null, 1)}\n`);
-process.exit(results.lessons.every((l) => l.ok) ? 0 : 1);
+process.exit(results.lessons.every((l) => l.ok) && Object.values(results.flows).every((f) => f.ok) ? 0 : 1);

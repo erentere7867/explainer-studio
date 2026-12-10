@@ -1,0 +1,56 @@
+{
+ "label": "topic-card",
+ "at": "2026-12-10T21:25:25.310Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "93bfc01723fa",
+   "part": "t01-topic",
+   "read": null,
+   "lessonStarted": 0.04,
+   "firstPlayable": 0.68,
+   "done": 15.95,
+   "stall": 0,
+   "boards": 9,
+   "seconds": 209.7,
+   "words": 444,
+   "calls": 1,
+   "output": 1988,
+   "thinking": 0,
+   "usd": 0.00125,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 7709,
+     "cached": 5120,
+     "output": 1988,
+     "thinking": 0,
+     "usd": 0.00125
+    }
+   },
+   "stages": {
+    "planner": {
+     "calls": 1,
+     "output": 1988,
+     "thinking": 0,
+     "ms": 14187
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "designed": 3.9,
+    "lesson header written": 3.9,
+    "solved": 3.9,
+    "first lesson board written": 5.2,
+    "lesson written": 14.2,
+    "all boards built": 14.4,
+    "done": 15
+   }
+  }
+ ],
+ "features": {}
+}
