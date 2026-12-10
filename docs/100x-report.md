@@ -18,7 +18,7 @@ Starting point: commit `8cc5157` = `vps-testing` (`a82f8fb`) plus the uncommitte
 | Interfaces with the AI engineer | v1 written (§2), waiting for its additions |
 | Student-view benchmark + baseline | in progress |
 | Design | draft (§4) |
-| Build | not started |
+| Build | in progress: pipeline, reminders, push server side, benchmark done; see §6, §7 |
 
 ---
 
@@ -258,12 +258,22 @@ board before it are ready → join. A missing or failed answer board becomes a d
 |---|---|---|
 | `f8de3ac` | Study reminders (`app/reminders.mjs`, routes, tests); student-view benchmark + baseline | §3 |
 | `752fbb3` | Per-board gating, no lesson-wide hold, no padding calls, deterministic answer fallback; `live.mjs` split into orchestration + `writer.mjs` (AI) | §8 run 2 |
+| `90548c2` | Topic lessons open at once on an engine-made card (role `title`, the style's opener); `plan.budget` judged by the validator | run 4: topic first board 4.35 → 0.68 s |
+| `2ab2f67`, `db2d6a8` | Benchmark checks every main flow end to end with a verdict (`--features`); last-board arrival measured apart from filing | – |
+| (this commit) | Web Push server side for reminders (`app/push.mjs`, VAPID keys in app.sqlite, `/api/push/key`, `/api/push/subscription`, tests) | – |
 
 ## 7. Next
 
-1. Merge the AI side's `lessonBudget` and batched model check as they land; re-measure.
-2. Topic lessons: an instant opening board (proposed to the AI side, schema change).
-3. Stuck model calls: stream idle timeout (AI side, proposed).
+0. **Web Push client (unfinished):** `app/public/sw.js` (show the notification on `push`, open/focus the app on
+   `notificationclick`), serve `/sw.js` from the root with `no-cache` (add it to `PUBLIC_FILE` in
+   `app/routes/media.mjs`), `app/public/js/notify.js` (`Notification.requestPermission()` first, inside the tap, then
+   register `/sw.js`, subscribe with the key from `GET /api/push/key`, `POST /api/push/subscription`), and a
+   "Reminders" row in Settings (`openSettings` in `app/public/js/sheets.js`). The server side is done and tested.
+1. Merge the AI side's `lessonBudget` (into `writer.mjs` `lessonRequest`, copied into `plan.budget`), its stream
+   idle timeout and its batched model check as they land; re-run `bench/run.mjs --features`; record the numbers.
+2. Not done, considered: lesson output under the data folder instead of the repo's `out/` (removes `OUT_PREFIX`;
+   needs a one-time move of the 13 production lessons); `lesson.json` instead of a generated `lesson.mjs`;
+   `migrateLegacy` (finished one-time migration, but four app-test fixtures load jobs through it).
 4. Code structure: the job manager and the engine subprocess protocol; cut what the new pipeline made dead.
 5. End-to-end check of every main flow on the real model; final numbers.
 
@@ -275,7 +285,7 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | one-step typed | 0.62 → 0.62 | 25.0 → **14.2** | 11 → 12 | 859 → 617 | 0.00433 → **0.00217** |
 | MC He+ (`teach`) | 0.54 → 0.61 | 29.3 → **18.3** | 12 → 14 | 594 → 717 | 0.00506 → **0.00287** |
 | open incline (`explain`) | 0.66 → 0.84 | 36.6 → **17.5** | 7 → 7 | 470 → 451 | 0.00520 → **0.00213** |
-| topic chain rule | 3.74 → 4.35 | 25.2 → **12.6** | 8 → 8 | 590 → 566 | 0.00413 → **0.00175** |
+| topic chain rule | 3.74 → **0.68** (run 4, card) | 25.2 → **12.6** | 8 → 9 | 590 → 444 | 0.00413 → **0.00125** |
 
 ## 8. Paid model runs
 
@@ -284,4 +294,5 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | 2026-12-10 20:55 | Run 1, baseline: 4 lessons + Assistant ×2, tutor, Quiz me, Practice (`bench/results/baseline.json`) | ≈ $0.026 (lessons $0.0187, features $0.0044, plus the lesson the misrouted Assistant message started) |
 | 2026-12-10 21:13 | Run 2, per-board gating: 4 lessons (`02-per-board-gating.json`) | $0.0089 |
 | 2026-12-10 21:17 | Run 3, photo upload: 1 lesson (`03-photo.json`) | $0.0034 |
-| | Balance check 20:54 UTC: $3.44 | |
+| 2026-12-10 21:25 | Run 4, topic card: 1 lesson (`04-topic-card.json`) | $0.0013 |
+| | Balance check 20:54 UTC: $3.44; this session's paid runs total ≈ $0.04 | |

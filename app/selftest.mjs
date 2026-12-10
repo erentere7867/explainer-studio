@@ -993,7 +993,7 @@ try {
   // Per student, sorted by the next fire; sent once when due; a repeat moves on; what fired stays a day in `recent`;
   // one missed by more than 12 hours (the server was down) is not sent late.
   let now = Date.UTC(2026, 11, 10, 12);
-  const sent = [], rm = openReminders(new DatabaseSync(':memory:'), { push: (uid, event, r) => sent.push([uid, event, r.text]), now: () => now });
+  const sent = [], rm = openReminders(new DatabaseSync(':memory:'), { deliver: (uid, r) => sent.push([uid, 'reminder', r.text]), now: () => now });
   rm.add('s1', { text: 'Review molarity', at: now + 3600e3 });
   const drill = rm.add('s1', { text: 'Weekday drill', at: now + 600e3, repeat: 'weekdays', tz: 'Europe/Istanbul', courseId: 'c1' });
   rm.add('s2', { text: 'Not yours', at: now + 60e3 });
@@ -1012,6 +1012,37 @@ try {
   assert.deepEqual([sent, rm.list('s1'), rm.recent('s1').map((r) => r.text)], [[], [], ['Review molarity']]);
   rm.stop();
   console.log('ok app: study reminders fire once when due, repeat at the same local time across a clock change, and skip what an outage missed');
+}
+
+// ── notifications for reminders (app/push.mjs) ──────────────────────────────────────────────────────────────────
+{
+  const { openPush } = await import('./push.mjs');
+  const { createECDH, randomBytes: rb } = await import('node:crypto');
+  const webpush = await import('web-push');
+  const device = (n) => ({ endpoint: `https://push.example.test/${n}`, keys: { p256dh: (() => { const e = createECDH('prime256v1'); e.generateKeys(); return e.getPublicKey('base64url'); })(), auth: rb(16).toString('base64url') } });
+  const db = new DatabaseSync(':memory:'), sent = [];
+  let answer = () => Promise.resolve();
+  const push = openPush(db, { send: (sub, body, opts) => { sent.push({ sub, body: JSON.parse(body), opts }); return answer(sub); }, log: () => {} });
+  assert.equal(openPush(db).publicKey, push.publicKey); // one key pair, kept
+  assert.throws(() => push.subscribe('s1', { endpoint: 'http://insecure.test/x', keys: {} }), /not a push subscription/);
+  const [a, b] = [device('a'), device('b')];
+  push.subscribe('s1', a); push.subscribe('s1', b); push.subscribe('s2', device('c'));
+  assert.equal(await push.notify('s1', { title: 'Study reminder', body: 'Review molarity', url: '/' }), 2);
+  assert.deepEqual(sent.map((x) => [x.sub.endpoint, x.body.body]), [[a.endpoint, 'Review molarity'], [b.endpoint, 'Review molarity']]);
+  // The request the push service gets: the payload encrypted for the device, signed with the server's key.
+  const req = webpush.generateRequestDetails(a, JSON.stringify(sent[0].body), sent[0].opts);
+  assert.equal(req.headers['Content-Encoding'], 'aes128gcm');
+  assert.match(req.headers.Authorization, new RegExp(`^vapid t=[\\w-]+\\.[\\w-]+\\.[\\w-]+, k=${push.publicKey}$`));
+  // A device the push service no longer knows is dropped; another failure keeps it.
+  answer = (sub) => (sub.endpoint === a.endpoint ? Promise.reject(Object.assign(new Error('gone'), { statusCode: 410 })) : Promise.reject(Object.assign(new Error('busy'), { statusCode: 503 })));
+  assert.equal(await push.notify('s1', { title: 't', body: 'b' }), 0);
+  sent.length = 0; answer = () => Promise.resolve();
+  assert.equal(await push.notify('s1', { title: 't', body: 'b' }), 1);
+  assert.deepEqual(sent.map((x) => x.sub.endpoint), [b.endpoint]);
+  assert.deepEqual([push.unsubscribe('s2', b.endpoint), push.unsubscribe('s1', b.endpoint), await push.notify('s1', {})], [false, true, 0]);
+  for (let i = 0; i < 12; i++) push.subscribe('s3', device(`d${i}`));
+  assert.equal(await push.notify('s3', {}), 10); // the oldest devices go past the limit
+  console.log('ok app: reminders reach the student\'s devices as notifications; a device the push service forgot is dropped');
 }
 
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─

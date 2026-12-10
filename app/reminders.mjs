@@ -1,7 +1,8 @@
-// Study reminders: one-off or repeating, kept in SQLite, fired by one timer armed for the next due reminder and sent
-// to the student's open pages as an SSE `reminder` event. A fired reminder stays listed under `recent` for a day, so a
-// page opened later can still show it. Repeats keep their local time of day: give `tz` as an IANA zone name to stay
-// right across daylight-saving changes; minutes behind UTC (Date#getTimezoneOffset) give a fixed offset.
+// Study reminders: one-off or repeating, kept in SQLite, fired by one timer armed for the next due reminder and
+// handed to `deliver` (the server sends it to the student's open pages and, as a notification, to their devices). A
+// fired reminder stays listed under `recent` for a day. Repeats keep their local time of day: give `tz` as an IANA
+// zone name to stay right across daylight-saving changes; minutes behind UTC (Date#getTimezoneOffset) give a fixed
+// offset.
 import { randomBytes } from 'node:crypto';
 import { httpError } from './http.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
@@ -30,7 +31,7 @@ export function nextFire(at, repeat, tz, now) {
   }
 }
 
-export function openReminders(dbArg, { push = () => {}, now = Date.now } = {}) {
+export function openReminders(dbArg, { deliver = () => {}, now = Date.now } = {}) {
   const { db, q } = openSqlite(dbArg);
   db.exec(`CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, course_id TEXT,
       repeat TEXT, tz TEXT NOT NULL, next_at INTEGER, fired_at INTEGER, created_at INTEGER NOT NULL);
@@ -64,7 +65,7 @@ export function openReminders(dbArg, { push = () => {}, now = Date.now } = {}) {
     const t = now();
     for (const r of st.due.all(t)) {
       const late = t - r.next_at > LATE_MS, tz = /^-?\d+$/.test(r.tz) ? Number(r.tz) : r.tz;
-      if (!late) push(r.user_id, 'reminder', { id: r.id, text: r.text, at: r.next_at, courseId: r.course_id || null });
+      if (!late) deliver(r.user_id, { id: r.id, text: r.text, at: r.next_at, courseId: r.course_id || null });
       st.fired.run(r.repeat ? nextFire(r.next_at, r.repeat, tz, t) : null, late ? r.fired_at : t, r.id);
     }
     st.prune.run(t - RECENT_MS);

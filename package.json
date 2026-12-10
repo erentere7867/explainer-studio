@@ -24,6 +24,7 @@
     "perfect-freehand": "^1.2.3",
     "playwright": "1.63.0",
     "three": "0.170.0",
-    "undici": "^6.21.3"
+    "undici": "^6.21.3",
+    "web-push": "^4.0.0"
   }
 }

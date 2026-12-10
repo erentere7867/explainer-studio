@@ -14,6 +14,7 @@ import { securityHeaders, send, sendHtml } from './http.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLedger } from './ledger.mjs';
 import { openMemory } from './memory.mjs';
+import { openPush } from './push.mjs';
 import { openReminders } from './reminders.mjs';
 import { createAccountRoutes } from './routes/account.mjs';
 import { createAgentRoutes } from './routes/agent.mjs';
@@ -45,7 +46,12 @@ const ledger = openLedger(appDb.db, { startCredits: config.START_CREDITS, dailyC
 const auth = createAuth({ db: appDb, password: config.PASSWORD, allowSignup: config.ALLOW_SIGNUP, trustProxy: config.TRUST_PROXY });
 appDb.migrateLegacy({ dataDir: config.DATA });
 
-const sse = createSseHub(), memory = openMemory(appDb.db), reminders = openReminders(appDb.db, { push: sse.pushToUser });
+const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb.db);
+// A reminder goes to the student's open pages and, as a notification, to their devices.
+const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
+  sse.pushToUser(uid, 'reminder', r);
+  push.notify(uid, { title: 'Study reminder', body: r.text, url: r.courseId ? `/#/c/${r.courseId}` : '/', tag: `reminder-${r.id}` });
+} });
 reminders.start();
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });
 const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, memory, resolveUser: (req) => auth.userOf(req)?.id || 'owner' });
@@ -66,7 +72,7 @@ const authedHandlers = [
   createAccountRoutes({ db: appDb, ledger, config, sse }),
   createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
-  createReminderRoutes({ reminders }),
+  createReminderRoutes({ reminders, push }),
   async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/practice') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
   createJobsRoutes({ config, ledger, sse, jobs, learning, memory }),
   createLessonsRoutes({ config, db: appDb, jobs, learning }),
