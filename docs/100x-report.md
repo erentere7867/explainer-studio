@@ -151,8 +151,59 @@ shared or backend files:
 
 ## 3. Baseline (measured before any change)
 
-Pending: student-view benchmark (time to first playable board in the browser's live stream, total build time),
-model calls, tokens and cost per lesson, and per-feature cost (Assistant, Practice, Quiz me, tutor).
+**How it is measured** (`bench/run.mjs`, results in `bench/results/baseline.json`): an isolated app server (own port,
+own empty data folder, fake narration so the slow Kokoro TTS is excluded) driven through the HTTP API exactly as the
+client does it. A typed question goes to `POST /api/jobs`, a topic to `POST /api/topics`. "First playable" is the
+moment the first board's segment *and its audio* have arrived over the live stream the browser reads
+(`/lesson/<job>/<part>/live.events`). "Stall" replays the boards at their real durations from that moment and adds
+up the waits. "Whole lesson" is when the last board arrived. Cost is read from the server's own usage ledger.
+DeepSeek V4.1 Flash for every stage, off-peak, 2026-12-10 20:55 UTC.
+
+| Lesson (style) | first playable s | stall s | whole lesson s | boards | lesson length s | words | calls | output tok (of which thinking) | cost $ |
+|---|---|---|---|---|---|---|---|---|---|
+| one-step typed problem (default `teach`) | 0.62 | 0 | 25.0 | **11** | **410** | 859 | 7 | 5,750 (1,437) | 0.00433 |
+| MC, He+ emission (`teach`) | 0.54 | 0 | 29.3 | 12 | 293 | 594 | 3 | 7,615 (4,326) | 0.00506 |
+| open, incline (`explain`) | 0.66 | 0 | 36.6 | 7 | 221 | 470 | 4 | 7,863 (5,637) | 0.00520 |
+| topic, chain rule | 3.74 | 0 | 25.2 | 8 | 261 | 590 | 2 | 6,347 (3,905) | 0.00413 |
+
+Where a lesson's time and tokens go (engine stages):
+
+| Lesson | solve | write | proofread (after the whole lesson is written, holds boards 3+) |
+|---|---|---|---|
+| one-step | 4 calls, 9.3 s, 1,483 tok | 11.0 s, 3,029 tok (+1 board repair, 381 tok) | 3.5 s, 857 tok |
+| MC He+ | 1 call, 4.3 s, 933 tok | 10.0 s, 2,788 tok | **13.3 s, 3,894 tok** |
+| open incline | 2 calls, 8.9 s, 2,131 tok | 11.5 s, 1,787 tok | **16.0 s, 3,945 tok** |
+| topic | – | 9.6 s, 2,435 tok | **14.3 s, 3,912 tok** |
+
+Other features (one request each, same run):
+
+| Feature | first text s | total s | cost $ | result |
+|---|---|---|---|---|
+| Assistant: "exam on December 22, what should I study" | 0.03 | 0.03 | 0 (+ the lesson it started) | **misrouted: started a paid lesson** (`directProblem`) |
+| Assistant: "Remind me every weekday at 7pm…" | 0.46 | 0.77 | 0.00047 | "Reminders aren't something I can set up yet" |
+| Tutor question on a board | 0.37 | 1.29 | 0.00029 | answered |
+| Quiz me (3 asked) | – | 6.52 | 0.00135 | 2 questions survived the check |
+| Practice (3 asked) | – | 11.46 | 0.00225 | 2 questions survived the check |
+| Answer check (typed answer vs verified) | – | 0 | 0 | client-side, no call |
+
+**What the numbers say**
+- The student already sees a board in ~0.6 s for questions (the deterministic question board) and nothing stalls
+  *with fast narration*: the question board plays while the solver and writer work. With the real (slow) TTS the
+  lesson-wide hold is what made the Dec 10 page wait to 238 s; the hold must go regardless.
+- The waste is in **length** and in **the tail after writing**: a one-step `150 km / 2.5 h` problem became 11 boards
+  and 6.8 minutes of narration; the whole-lesson proofread costs 13–16 s and about half of every lesson's output
+  tokens (almost all of it thinking), even for lessons whose numbers the code already verified.
+- Topic lessons have no instant first board (3.7 s).
+
+## 3.1 Targets (from the brief, made concrete)
+
+| Metric (student view, fake narration) | Baseline | Target |
+|---|---|---|
+| First playable board, questions / topics | 0.6 s / 3.7 s | ≤ 1 s / ≤ 2 s |
+| Whole lesson playable | 25–37 s | ≤ 12 s (2–3x) |
+| Model cost per lesson | $0.0041–0.0052 | ≤ $0.002 (2–3x) |
+| Mid-lesson stall | 0 s | 0 s, also with slow narration (no lesson-wide hold) |
+| Length of a one-step problem | 11 boards, 410 s | ≤ 5 boards, ≤ 90 s |
 
 ## 4. Design (draft)
 
