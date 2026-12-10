@@ -61,12 +61,22 @@ export function streakOf(days, today) {
 const dayOf = (at, tz = 0) => Math.floor((at - tz * 60e3) / DAY);
 
 const SYNONYMS = {
+  // Chemistry
   'limiting reactant': 'limiting reagent', 'molecular weight': 'molar mass', 'molar weight': 'molar mass', 'molecular mass': 'molar mass',
   'formula mass': 'molar mass', 'formula weight': 'molar mass', 'oxidation number': 'oxidation state', 'ideal gas equation': 'ideal gas law',
   'pv nrt': 'ideal gas law', 'converting unit': 'unit conversion', 'conversion of unit': 'unit conversion', 'percentage yield': 'percent yield',
   'percent by mass': 'mass percent', 'mass percentage': 'mass percent', 'molar concentration': 'molarity', kc: 'equilibrium constant',
   keq: 'equilibrium constant', 'first law': 'first law of thermodynamics', 'δh': 'enthalpy change', 'δu': 'internal energy change',
   'δg': 'gibbs energy change', 'δs': 'entropy change',
+  // Calculus & Linear Algebra
+  'u substitution': 'integration by substitution', 'u-substitution': 'integration by substitution', 'product rule of differentiation': 'product rule',
+  'chain rule of differentiation': 'chain rule', 'ibp': 'integration by parts', 'eigen value': 'eigenvalue', 'eigen vector': 'eigenvector',
+  'dot product': 'scalar product', 'cross product': 'vector product', 'l hopital rule': 'lhopitals rule', "l'hopital's rule": 'lhopitals rule',
+  // Physics, Circuits & Statistics
+  'newton second law': 'newtons second law', "newton's 2nd law": 'newtons second law', 'f ma': 'newtons second law',
+  'conservation of mechanical energy': 'conservation of energy', 'kvl': 'kirchhoffs voltage law', 'kcl': 'kirchhoffs current law',
+  'ohms law': 'ohm law', "ohm's law": 'ohm law', 'normal distribution': 'gaussian distribution', 'conditional prob': 'conditional probability',
+  'bayes rule': 'bayes theorem', "bayes' theorem": 'bayes theorem',
 };
 const PLURAL = { gases: 'gas', series: 'series', species: 'species' };
 const singular = (w) => PLURAL[w] ?? (w.length > 4 && w.endsWith('ies') ? `${w.slice(0, -3)}y`
@@ -129,17 +139,21 @@ export function profileText(items, max = 120) {
 }
 
 const MISTAKE_RULES = [
-  ['Sign / Direction', /\b(sign|negative|positive|direction|opposite|exothermic|endothermic|reversed?|flipped|minus|plus instead)\b/i],
-  ['Unit Conversion', /\b(unit\s*conver\w*|convert(?:ed|ing|sion)?\b|wrong\s*unit|not\s*converted|mL\s*(?:to|instead|not)\s*L|L\s*(?:to|instead|not)\s*mL|°C\s*(?:to|instead|not)\s*K|celsius\s*(?:to|instead|not)\s*kelvin|kelvin\s*(?:not|instead)|kJ\s*(?:to|instead|not)\s*J|J\s*(?:to|instead|not)\s*kJ)\b/i],
+  ['Sign / Direction', /\b(sign|negative|positive|direction|opposite|exothermic|endothermic|reversed?|flipped|minus|plus instead|counterclockwise|clockwise)\b/i],
+  ['Unit Conversion', /\b(unit\s*conver\w*|convert(?:ed|ing|sion)?\b|wrong\s*unit|not\s*converted|radian|degree|mL\s*(?:to|instead|not)\s*L|L\s*(?:to|instead|not)\s*mL|°C\s*(?:to|instead|not)\s*K|celsius\s*(?:to|instead|not)\s*kelvin|kelvin\s*(?:not|instead)|kJ\s*(?:to|instead|not)\s*J|J\s*(?:to|instead|not)\s*kJ)\b/i],
+  ['Calculus / Differentiation & Integration', /\b(chain\s*rule|product\s*rule|quotient\s*rule|derivative|integrat\w*|antiderivative|bounds?|limits?\s*of\s*integration|du\b|dx\b|inner\s*derivative|power\s*rule)\b/i],
+  ['Circuits / Kirchhoff / Resistance', /\b(series|parallel\s*(?:resistor|circuit|branch|capacit\w*)|resistor|capacitor|kirchhoff|voltage\s*drop|current\s*divider|ohm|impedance|kvl|kcl)\b/i],
+  ['Vector / Trig / Components', /\b(sin|cos|tan|component|angle|theta|θ|projection|perpendicular|parallel|vector|dot\s*product|cross\s*product|incline|friction|normal\s*force)\b/i],
   ['Stoichiometry / Mole Ratio', /\b(stoich\w*|mole\s*ratio|limiting|excess|coefficient|molar\s*mass|avogadro|1\s*:\s*\d+)\b/i],
-  ['Constants / Ideal Gas', /\b(ideal\s*gas|gas\s*constant|R\s*=|0\.082\d*|8\.314\d*|STP|PV\s*=\s*nRT|Faraday|Planck|Boltzmann)\b/i],
+  ['Probability / Statistics', /\b(bayes|conditional|independent|mutually\s*exclusive|variance|std\s*dev|standard\s*deviation|permutation|combination|complement|1\s*-\s*p|z-score)\b/i],
+  ['Constants / Ideal Gas', /\b(ideal\s*gas|gas\s*constant|R\s*=|0\.082\d*|8\.314\d*|STP|PV\s*=\s*nRT|Faraday|Planck|Boltzmann|gravity|9\.8)\b/i],
   ['Power of 10 / Rounding', /\b(power\s*of\s*10|exponent|10\^|scientific|round(?:ed|ing)?|decimal|sig\s*fig|percent(?:age)?|factor\s*of\s*10|off\s*by\s*10)\b/i],
-  ['Algebra / Rearranging', /\b(algebra|rearrang\w*|invert(?:ed)?|reciprocal|divided?\s*instead|multipl(?:y|ied)\s*instead|solved?\s*for|quadratic|square\s*root)\b/i],
+  ['Algebra / Rearranging', /\b(algebra|rearrang\w*|invert(?:ed)?|reciprocal|divided?\s*instead|multipl(?:y|ied)\s*instead|solved?\s*for|quadratic|square\s*root|matrix|determinant|transpose)\b/i],
   ['Formula / Substitution', /\b(formula|substitut\w*|equation|missing\s*term|forgot\s*(?:the\s*)?(?:factor|half|2|square)|left\s*out|wrong\s*formula)\b/i],
-  ['Concept / Definition', /\b(concept|defin\w*|oxid\w*|reduc\w*|acid|base|conjugate|equilibrium|entropy|enthalpy|gibbs|le\s*chatelier)\b/i],
-  ['Unit Conversion', /\b(unit|mL|dL|cm|mm|km|kg|mg|μg|kJ|atm|kPa|MPa|Pa|torr|mmHg|kelvin|celsius|°C|litres?|liters?)\b/i],
+  ['Concept / Definition', /\b(concept|defin\w*|oxid\w*|reduc\w*|acid|base|conjugate|equilibrium|entropy|enthalpy|gibbs|le\s*chatelier|eigen|momentum|impulse|work-energy)\b/i],
+  ['Unit Conversion', /\b(unit|mL|dL|cm|mm|km|kg|mg|μg|kJ|atm|kPa|MPa|Pa|torr|mmHg|kelvin|celsius|°C|litres?|liters?|rad|deg|mA|kΩ|μF)\b/i],
 ];
-const classifyMistake = (s) => {
+export const classifyMistake = (s) => {
   const t = String(s || '').trim();
   return (t && MISTAKE_RULES.find(([, re]) => re.test(t))?.[0]) || 'Calculation Slip';
 };
@@ -203,17 +217,20 @@ export function openLearner(fileOrDb) {
     }).filter(Boolean).slice(0, limit);
   };
 
-  const mistakeRadar = (user, limit = 5, { states: preStates = null } = {}) => {
+  const mistakeRadar = (user, limit = 5, { states: preStates = null, filterConcepts = null } = {}) => {
+    const scope = filterConcepts ? new Set([...filterConcepts].map(normalizeConcept).filter(Boolean)) : null;
     const buckets = new Map(), seen = new Set();
     const add = (mistakeText, conceptList = [], at = 0) => {
       const text = String(mistakeText || '').trim();
       if (!text) return;
+      const normList = conceptList.map(normalizeConcept).filter(Boolean);
+      if (scope && !normList.some((c) => scope.has(c))) return;
       const category = classifyMistake(text);
       const entry = buckets.get(category) || { category, count: 0, example: text, concepts: new Set(), latestAt: at };
       buckets.set(category, entry);
       entry.count++;
       if (at > entry.latestAt) { entry.latestAt = at; entry.example = text; }
-      for (const c of conceptList) { const nc = normalizeConcept(c); if (nc) { entry.concepts.add(nc); seen.add(`${nc}::${text}`); } }
+      for (const nc of normList) { entry.concepts.add(nc); seen.add(`${nc}::${text}`); }
     };
     for (const ev of st.mistakeEvents.all(user)) {
       const data = safeJsonParse(ev.data, {});

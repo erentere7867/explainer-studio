@@ -13,9 +13,9 @@ import { runPythonAsync } from './python.mjs';
 import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
 
 export { unitKey };
-export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'high' };
-const CAP = 16384, TOOL_RUNS = 4;
-const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 80000);
+export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'low' };
+const CAP = 16384, VERIFIER_CAP = 4096, TOOL_RUNS = 4;
+const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 40000);
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
 const atEffort = (spec, effort) => `${spec.split('#')[0]}#${effort}`;
 const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[−–—‐]/g, '-');
@@ -39,7 +39,7 @@ function optionQuantity(s) {
 export const optionValue = (s) => optionQuantity(s)?.value ?? null;
 
 export function verifyAnswer(q, ans) {
-  if (!ans || (!ans.option && ans.value == null)) return { problem: 'the program did not call answer()' };
+  if (!ans || (!ans.option && ans.value == null)) return { problem: ans?.text ? `the answer is not a finite number (${String(ans.text).slice(0, 80)}): call answer() with its numeric value` : 'the program did not call answer()' };
   if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
   const quantities = q.options.map(optionQuantity);
   let option = ans.option;
@@ -227,7 +227,10 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     summary.question = { id: r.q.id, text: r.q.text, options: r.q.options || [] };
     writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, null, 1));
     const v = r.verified;
-    emit('solved', { option: v.option ?? null, value: v.value ?? null, unit: v.unit || '', agreement });
+    const brief = (x, n) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+    emit('solved', { option: v.option ?? null, value: v.value ?? null, unit: v.unit || '', agreement,
+      asked: brief(r.solved?.asked, 200), idea: brief(r.solved?.big_idea, 240), trap: brief(r.solved?.trap, 240),
+      steps: (Array.isArray(r.solved?.steps) ? r.solved.steps : []).map((x) => brief(x, 160)).filter(Boolean).slice(0, 5) });
     log(`${r.q.id}: answer ${v.option ?? ''}${v.value != null ? ` (${+v.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(r.run.facts).length} facts; ${agreement}`);
     return { q: r.q, solved: r.solved, run: { facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, verified: v, calls: ctx.calls, summary };
   };
@@ -272,14 +275,22 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
   if (mode === 'single') {
     agreement = 'single';
     chosen = await attempt('solver', firstLlm);
-    if (!passes(chosen) && fallback) chosen = await attempt('solver-fallback', fallback);
+    if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate('the single solve failed'); }
   } else if (q.key) {
     chosen = await attempt('solver', firstLlm);
     agreement = 'key';
     if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate(chosen.problem ? 'the solve failed' : `solver answered ${chosen.verified.option}, key says ${q.key}`); }
   } else if (mode === 'adaptive') {
+    // An open question always needs a second, independent solve: start it with the first instead of after it.
+    const second = !q.options?.length ? attempt('solver-b', firstLlm, { second: true }) : null;
+    second?.catch(() => {});
     chosen = await attempt('solver', firstLlm);
-    if (passes(chosen) && chosen.rounds === 1 && chosen.verified.option != null && !chosen.corrected) agreement = 'verified-single';
+    if (second && !passes(chosen)) { await second.catch(() => {}); agreement = 'escalated'; chosen = await escalate('the solve failed'); }
+    else if (second) {
+      const b = await second;
+      agreement = 'agree';
+      if (!passes(b) || !sameAnswer(chosen, b)) { agreement = 'escalated'; chosen = await escalate(!passes(b) ? 'the verification solve failed' : `the two solves disagree (${said(chosen)} and ${said(b)})`); }
+    } else if (passes(chosen) && chosen.rounds === 1 && chosen.verified.option != null && !chosen.corrected) agreement = 'verified-single';
     else if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate('the solve failed'); }
     else {
       const b = await attempt('solver-b', firstLlm, { second: true });
@@ -351,7 +362,7 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
           convo.push({ role: 'tool', tool_call_id: tc.id, name: tc.function?.name, content });
         }
       }
-    } else text = (await ask(ctx, track, model, sys, msgs)).text;
+    } else text = (await ask(ctx, track, model, sys, msgs, isVerifier ? { maxTokens: VERIFIER_CAP } : {})).text;
     let problem = null, feedback = '';
     try {
       const solved = parseJsonAnswer(text);

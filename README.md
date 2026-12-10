@@ -35,6 +35,10 @@ node engine/cli.mjs render   lessons/<lesson> --only q01           # render vide
 node engine/cli.mjs preview  lessons/<lesson>                      # preview built pages in Chromium
 node engine/cli.mjs validate lessons/<lesson>                      # validate JSON plans (offline)
 
+# Benchmark (real model, fake narration, fresh caches; see docs/OVERHAUL.md)
+node --env-file=.env engine/ai/bench.mjs --json after.json         # time to first board, calls, tokens, cost, repairs
+node engine/ai/bench.mjs --compare before.json after.json          # side by side
+
 # Verification & schema export
 npm test                                                           # plan + AI + app selftests
 npm run schema                                                     # regenerate engine/plan/plan.schema.json
@@ -43,10 +47,11 @@ npm run validate lessons/kim101e-plan                              # validate re
 
 ## Platform Features
 
+- **Today & Three Looks** (`app/public/js/today.js`, `app/public/js/sheets.js`, `app/public/css/app.css`): the home page opens on today's plan and why (nearest exam, shakiest idea, due reviews, course-plan steps), with the exam countdown, the course's idea map and the lesson to resume. Settings › Style switches the whole app between Studio (default, light or dark), Board (pure black with the lesson boards' inks) and Lab (graph paper, monospaced figures); lessons themselves look the same in every style.
 - **Courses & Multi-Exam Schedules** (`app/memory.mjs`, `engine/ai/course.mjs`, `app/public/js/courses.js`): organize uploads and topic lessons by course, auto-file uploads, track multiple upcoming exams per course, and see per-course mastery and due reviews.
 - **Study Assistant** (`app/agent.mjs`, `app/threads.mjs`, `engine/ai/agent.mjs`, `app/routes/agent.mjs`, `app/public/js/agent.js`): ongoing NDJSON-streaming conversation with 15 tools (manage courses/exams, start topic lessons, find/open lessons, inspect memory/preferences, check due concepts, launch drills) persisted per user.
 - **Persistent Student Memory & Onboarding** (`app/memory.mjs`, `app/routes/memory.mjs`, `app/public/js/memory.js`): first-run onboarding (`#/welcome`) and editable profile (`#/memory`) storing study level, major, pace, order, tutor language, courses, and standing preferences injected into lessons, tutor, and assistant.
-- **Live Streaming Question & Topic Lessons** (`engine/ai/live.mjs`, `engine/ai/topic.mjs`, `engine/ai/solve.mjs`, `app/jobs/`): upload a photo, scan, PDF, or text—or name a topic to learn from zero. Lessons stream JSONL boards over SSE (`/api/events`, `/lesson/.../live.events`) so board 1 plays while later boards are written, validated, repaired, and narrated. Opening a question prefetches its verified solution in the background.
+- **Live Streaming Question & Topic Lessons** (`engine/ai/live.mjs`, `engine/ai/topic.mjs`, `engine/ai/solve.mjs`, `app/jobs/`): upload a photo, scan, PDF, or text—or name a topic to learn from zero. Lessons stream JSONL boards over SSE (`/api/events`, `/lesson/.../live.events`) so board 1 plays while later boards are written, validated, repaired, and narrated.
 - **Board-Aware Tutor & Apple Pencil Ink** (`engine/ai/tutor.mjs`, `app/routes/tutor.mjs`, `app/public/js/tutor.js`, `app/public/js/board.js`, `app/public/js/ink.js`, `app/public/js/ink-erase.js`): Pencil always writes on the 1920×1080 board (pen, highlighter, stroke/precise eraser, undo); loop to circle-and-ask; upload photos of handwritten paper work for step-by-step grading (`<verdict>`, `<seek>`); toggle Direct vs. Guided mode; tutor streams animated SVG marks (`<circle>`, `<underline>`, `<arrow>`, `<tick>`, `<cross>`, `<note>`) and verified `<calc>` numbers.
 - **Mid-Lesson Detours, Slower Versions & Printable Study Sheets** (`engine/ai/change.mjs`, `app/public/js/lesson.js`, `app/public/js/sheet.js`): generate "Another way" or "Slower" boards on demand without mutating the original lesson; print or save boards with ink and tutor explanations as a PDF (`#/s/<job>/<part>`).
 - **Exam Cheat Sheets** (`app/routes/jobs.mjs`, `app/public/js/cheat.js`): aggregate key sentences, verified answers, core formulas, constants, common traps, and readiness estimates across an upload (`#/cheat/<job>`), with Markdown copy and print layout.
@@ -67,7 +72,7 @@ npm run validate lessons/kim101e-plan                              # validate re
 | `app/jobs.mjs`, `app/jobs/{runner,live,media}.mjs`, `app/state.mjs`, `app/stub-engine.mjs` | Job lifecycle, subprocess lanes & watchdog, live SSE feed, media covers/snapshots, event-to-state reducer, offline test stub. |
 | `app/agent.mjs`, `app/threads.mjs`, `app/memory.mjs`, `app/learner.mjs`, `app/quiz-service.mjs` | Study assistant tool runner, thread store, student profile/courses/exams/preferences, mastery & spaced-repetition engine, shared quiz/bank/grading service. |
 | `app/routes/` | Modular route handlers: `auth`, `account`, `jobs`, `lessons`, `tutor`, `learning`, `memory`, `agent`, `media`. |
-| `app/public/` | Zero-framework ES module client (`js/main.js`, `dom.js`, `store.js`, `reply.js`, `top.js`, `sheets.js`, `home.js`, `ask.js`, `courses.js`, `agent.js`, `memory.js`, `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `tutor.js`, `quiz.js`, `review.js`, `cheat.js`, `sheet.js`) and design tokens (`css/app.css`). |
+| `app/public/` | Zero-framework ES module client (`js/main.js`, `dom.js`, `store.js`, `reply.js`, `top.js`, `sheets.js`, `home.js`, `today.js`, `ask.js`, `courses.js`, `agent.js`, `memory.js`, `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `tutor.js`, `quiz.js`, `review.js`, `cheat.js`, `sheet.js`) and design tokens with the Studio, Board and Lab looks (`css/app.css`). |
 | `services/` | `tts-worker/` (Modal L4 Libra-TTS + Qwen3-ForcedAligner), `kokoro-worker/` (CPU Kokoro-82M), `python-sandbox/` (Docker image). |
 | `lessons/kim101e-plan/`, `evals/` | Reference validated lesson plan and evaluation fixtures. |
 
@@ -75,7 +80,9 @@ npm run validate lessons/kim101e-plan                              # validate re
 
 - **Models**: `APP_SOLVER`, `APP_PLANNER`, `APP_TUTOR`, `APP_EXTRACT` (default `deepseek:deepseek-flash`; also supports `openrouter:<model>@<host>`, `gemini:<model>`, `openai:<model>@<url>`, `replay:<dir>`, `agent:<dir>`).
 - **Solver & streaming**: `APP_SOLVER_MODE=adaptive|agree|single` (default `adaptive`), `APP_SOLVER_TOOLS=1|0`, `APP_STREAM=1|0`, `APP_WATCHDOG_MINUTES=10`.
+- **Topic lessons**: designed and written in one streamed call; the header carries a Python program for every number the lesson works out. Topic lessons are shared across students by topic, level and depth.
+- **Proofreading**: topic lessons, and question lessons showing a number the code did not compute, are checked before their later boards publish (`APP_PROOFREAD=off` disables it).
 - **Narration**: `TTS_PROVIDER=modal|gemini`, `TTS_WORKER_URL`, `TTS_WORKER_TOKEN`, `APP_TTS_MODEL=libra-tts|kokoro|gemini-...|fake`, `KOKORO_WORKER_URL`, `KOKORO_WORKER_TOKEN`, `APP_TTS_CACHE_DAYS=14`, `MODAL_L4_PER_HOUR`.
-- **App & security**: `APP_PASSWORD`, `APP_DATA`, `PORT` (default 8788), `TRUST_PROXY=1` (only behind a trusted reverse proxy), `APP_ALLOW_PLAN_SWITCH=1` (off by default), `APP_ENGINE=app/stub-engine.mjs` (offline testing).
+- **App & security**: `APP_PASSWORD`, `APP_DATA`, `PORT` (default 8788), `TRUST_PROXY=1` (only behind a trusted reverse proxy), `APP_ALLOW_PLAN_SWITCH=1` (off by default), `APP_ENGINE=app/stub-engine.mjs` (offline testing; add `STUB_LESSON=<a finished lesson folder>` to have every stub lesson play that lesson's boards and audio).
 
 Generated Python runs inside Bubblewrap (`bwrap`) on Linux; the web server refuses to execute untrusted solver/quiz code outside a sandbox. See [docs/lesson-plan.md](docs/lesson-plan.md) for the lesson-plan format and [.claude/skills/explain/SKILL.md](.claude/skills/explain/SKILL.md) for the teaching method.

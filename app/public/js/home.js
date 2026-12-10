@@ -1,15 +1,16 @@
-// Home view (#/) and upload / question-set view (#/u/<id>).
-import { ago, cleanOptText, cleanQText, edgeFade, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
-import { ask as askAgent } from './agent.js';
-import { askBox } from './ask.js';
-import { courseGrid, editCourses, nextExam, shortDate } from './courses.js';
+// Home Study Desk (#/) and Upload / Lecture Study Guide view (#/u/<id>).
+import { courseGrid, editCourses, shortDate } from './courses.js';
+import { ago, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
-import { reviewHome, when } from './review.js';
+import { inlineReply } from './reply.js';
 import { confirmSheet, openLibrary, qLabel, renamePrompt, sheet, typePicker } from './sheets.js';
+import {
+  LABEL, addExam, courseOf, friendly, getSetting, hrefOf, job as jobOf,
+  loadReviewOverview, moveJob, nounOf, removeJob, renameJob,
+  setSetting, startLesson, startTopicLesson, store, subscribe, titleOf, whyFailed,
+} from './store.js';
+import { createToday } from './today.js';
 import { topBar } from './top.js';
-import { LABEL, courseOf, currentSettings, friendly, getSetting, hrefOf, job as jobOf, moveJob, nounOf, prefetch, recentLessons, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf, whyFailed } from './store.js';
-
-const TRIES = ['Find the derivative of x² sin x', 'Why does a buffer resist a change in pH?', 'A 2 kg block slides down a 30° incline. Find its acceleration.'];
 
 function statusChip(l) {
   if (l.status === 'done') return l.resume?.done ? h('span', { class: 'chip good' }, icon('check'), 'Watched') : null;
@@ -24,72 +25,65 @@ function installHint() {
   try { dismissed = localStorage.getItem('es-install-hint') === 'no'; } catch {}
   if (standalone || !ios || dismissed) return null;
   const box = h('div', { class: 'install' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }),
-    h('div', { class: 'grow' }, h('b', {}, 'Keep it on your Home Screen'), 'Tap ', icon('share', 'share'), ' Share, then “Add to Home Screen”. It opens full screen, like an app.'),
+    h('div', { class: 'grow' }, h('b', {}, 'Keep it on your Home Screen'), 'Tap ', icon('share', 'share'), ' Share, then “Add to Home Screen” for full-screen Apple Pencil study.'),
     h('button', { class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => { try { localStorage.setItem('es-install-hint', 'no'); } catch {} box.remove(); } }, icon('close')));
   return box;
-}
-
-function todayStrip(overview) {
-  const cell = (label, big, text, path, extra = null) => h('button', { class: 'today-cell', onclick: () => go(path) },
-    h('span', { class: 'label' }, label), extra, big == null ? null : h('span', { class: 'big mono' }, big), h('span', { class: 'text' }, text));
-  const r = recentLessons().find((x) => x.lesson.status !== 'failed' && !x.lesson.resume?.done);
-  const due = overview?.due?.length || 0, exam = nextExam(), l = r?.lesson, done = l?.status === 'done';
-  const cells = [
-    r ? cell(done ? 'Continue' : 'Being made', null,
-      h('span', {}, h('b', {}, rich(cleanQText(r.question?.text?.split('\n')[0] || r.job.name))),
-        h('small', { class: 'mono' }, done ? (l.resume?.t ? `${fmt(l.resume.t)} of ${fmt(l.seconds)}` : fmt(l.seconds)) : l.stage || 'Building')),
-      `/l/${r.job.id}/${r.part}`,
-      h('span', { class: 'shot' }, done ? h('img', { src: `/lesson/${r.job.id}/${r.part}/thumb/${l.boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy' }) : null, h('span', { class: 'play' }, icon('play')))) : null,
-    due ? cell('Review', due, `${due === 1 ? 'idea is' : 'ideas are'} due today`, '/review')
-      : overview?.concepts?.some((c) => c.lessons?.length) ? cell('Review', null, h('span', {}, h('b', {}, 'Nothing due'), h('small', {}, overview.next ? `Next review ${when(overview.next)}. Practise anyway` : 'Practise anyway')), '/review')
-      : null,
-    exam ? cell('Next exam', exam.days, `${exam.days === 1 ? 'day' : 'days'} to ${exam.course.name} · ${shortDate(exam.course.exam)}`, `/c/${exam.course.id}`) : null,
-  ].filter(Boolean);
-  return cells.length > 1 || (cells.length && !exam) ? h('div', { class: 'today' }, cells) : null;
 }
 
 export function homeView(root) {
   const body = h('main', { class: 'page home' });
   const acct = topBar({ title: h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio') });
   root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
-  let filter = '', overview = null, topKey = null, lastRecentKey = null;
-  const find = h('input', { class: 'input', type: 'search', placeholder: 'Find a lesson', 'aria-label': 'Find a lesson', oninput: (e) => { filter = e.target.value.toLowerCase(); drawUploads(); } });
-  const uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' }), findRow = h('div', { class: 'field', hidden: true }, find);
-  const uploadsHead = h('span', { class: 'muted small tabular' });
-  const today = h('section', { class: 'section', 'aria-label': 'Today' }), courses = h('section', { class: 'section' });
-  const review = reviewHome({ onData: (d) => { overview = d; drawTop(); } });
-  const ask = askBox({ placeholder: 'Ask anything, or name a topic to learn', onAsk: (t) => askAgent(t, currentSettings()) }), askText = ask.querySelector('textarea');
-  const tries = h('div', { class: 'tries ask-tries', hidden: true }, TRIES.map((t) => h('button', { class: 'chip try',
-    onclick: () => { ask.querySelector('.ask-file:not([hidden]) button')?.click(); askText.value = t; askText.dispatchEvent(new Event('input')); askText.focus(); } }, t)));
-  const continueSec = h('section', { class: 'section', hidden: true });
-  const uploadsSec = h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Your lessons'), uploadsHead), findRow, uploads, empty);
-  fill(body, h('div', { class: 'hello' }, h('h1', {}, 'What do you want to learn?')), ask, tries, installHint(), today, courses, continueSec, review, uploadsSec);
 
-  function drawTop() {
-    const r = recentLessons().find((x) => x.lesson.status !== 'failed' && !x.lesson.resume?.done);
-    const key = JSON.stringify([r && [r.job.id, r.part, r.lesson.status, r.lesson.stage, Math.round(r.lesson.resume?.t || 0)], overview?.due?.length, overview?.concepts?.length,
-      store.memory?.courses, store.jobs.map((j) => [j.id, j.courseId, Object.keys(j.lessons || {}).length])]);
-    if (key === topKey) return;
-    topKey = key;
-    const strip = todayStrip(overview);
-    today.hidden = !strip;
-    fill(today, strip);
-    fill(courses, h('div', { class: 'section-head' }, h('h2', {}, 'Courses'),
-      store.memory?.courses.length ? h('button', { class: 'link', onclick: editCourses }, 'Edit courses') : null), courseGrid(overview));
-    courses.hidden = !store.memory;
+  let filter = '', tab = 'all', overview = null, coursesKey = '';
+  const today = createToday();
+  const coursesSec = h('section', { class: 'section', hidden: true });
+  const find = h('input', { class: 'input search-sm', type: 'search', placeholder: 'Filter library…', 'aria-label': 'Filter library', oninput: (e) => { filter = e.target.value.toLowerCase(); drawLibrary(); } });
+  const tabsEl = h('div', { class: 'seg lib-tabs', role: 'group', 'aria-label': 'Library filter' });
+  const uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' });
+  const libHead = h('div', { class: 'section-head wrap' }), libTools = h('div', { class: 'lib-tools' }, tabsEl, find);
+  const libSec = h('section', { class: 'section', hidden: true }, libHead, libTools, uploads, empty);
+
+  fill(body, today.el, installHint(), coursesSec, libSec);
+
+  const drawTabs = () => {
+    const items = [['all', 'All'], ['lessons', 'Lessons'], ['notes', 'Notes & Slides'], ['sets', 'Question Sets']];
+    fill(tabsEl, items.map(([k, label]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { tab = k; drawTabs(); drawLibrary(); } }, label)));
+  };
+  drawTabs();
+
+  function drawCourses() {
+    const key = JSON.stringify([store.memory?.courses, store.memory?.plans?.length, overview?.concepts?.length, overview?.due?.length, store.jobs.map((j) => [j.id, j.courseId, j.rev])]);
+    if (key === coursesKey) return;
+    coursesKey = key;
+    coursesSec.hidden = !store.memory;
+    if (!store.memory) return;
+    fill(coursesSec, h('div', { class: 'section-head' }, h('h2', {}, 'Courses'),
+      h('div', { class: 'head-actions' },
+        store.memory.courses.length ? h('button', { class: 'btn quiet sm', onclick: () => go('/courses') }, 'View all') : null,
+        h('button', { class: 'btn secondary sm', onclick: editCourses }, icon('plus'), store.memory.courses.length ? 'Edit' : 'Add course'))),
+    courseGrid(overview));
   }
 
   const cardCache = new Map();
-  const drawUploads = () => {
-    const list = store.jobs.filter((j) => !filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''} ${courseOf(j)?.name || ''}`.toLowerCase().includes(filter));
-    findRow.hidden = store.jobs.length <= 8;
-    uploadsSec.hidden = store.loaded && !store.jobs.length;
-    tries.hidden = !store.loaded || !!store.jobs.length;
-    uploadsHead.textContent = store.jobs.length ? `${store.jobs.length}` : '';
+  function matchesTab(j) {
+    if (tab === 'notes') return j.kind === 'notes';
+    if (tab === 'lessons') return j.kind === 'topic' || Object.values(j.lessons || {}).some((l) => l.status !== 'failed');
+    if (tab === 'sets') return j.kind !== 'topic' && j.kind !== 'notes';
+    return true;
+  }
+
+  function drawLibrary() {
+    const hasAny = store.jobs.length > 0;
+    libSec.hidden = !hasAny;
+    if (!hasAny) return;
+    find.hidden = store.jobs.length <= 6;
+    const list = store.jobs.filter((j) => matchesTab(j) && (!filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''} ${courseOf(j)?.name || ''}`.toLowerCase().includes(filter)));
+    fill(libHead, h('h2', {}, 'Library'), h('span', { class: 'muted small tabular' }, `${list.length} of ${store.jobs.length}`));
     uploads.hidden = !list.length;
-    empty.hidden = !!list.length || !store.loaded;
+    empty.hidden = !!list.length;
     if (!list.length) {
-      empty.replaceChildren(...(store.jobs.length ? [h('b', {}, 'No match'), 'Try another word.'] : [h('b', {}, 'Nothing here yet'), 'Your lessons and questions will be kept here.']));
+      empty.replaceChildren(h('b', {}, 'No matching items'), 'Try switching tabs or clearing your filter.');
       uploads.replaceChildren();
       return;
     }
@@ -102,55 +96,43 @@ export function homeView(root) {
       cardCache.set(j.id, { rev, el });
       return el;
     }));
-  };
+  }
 
-  const draw = () => {
-    acct.sync();
-    drawTop();
-    const recent = recentLessons().filter((r) => r.lesson.status !== 'failed').slice(0, 8);
-    const recentKey = recent.map((r) => `${r.job.id}:${r.part}:${r.job.rev || 0}:${r.lesson.resume?.t || 0}`).join('|');
-    if (recentKey !== lastRecentKey) {
-      lastRecentKey = recentKey;
-      continueSec.hidden = !recent.length;
-      if (recent.length) fill(continueSec, h('div', { class: 'section-head' }, h('h2', {}, 'Recent lessons')), edgeFade(h('div', { class: 'rail' }, recent.map(resumeCard))));
-      else continueSec.replaceChildren();
-    }
-    drawUploads();
-  };
+  const draw = () => { acct.sync(); today.draw(overview); drawCourses(); drawLibrary(); };
   draw();
-  if (matchMedia('(hover: hover) and (pointer: fine)').matches) askText.focus({ preventScroll: true });
+  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) today.focus();
   return subscribe(draw);
-}
-
-export function resumeCard({ job, part, lesson: l, question: q }) {
-  const done = l.status === 'done', pct = done && l.seconds ? Math.min(100, (100 * (l.resume?.t || 0)) / l.seconds) : l.progress || 0;
-  return h('button', { class: 'resume', onclick: () => go(`/l/${job.id}/${part}`) },
-    h('div', { class: 'shot' },
-      done ? h('img', { src: `/lesson/${job.id}/${part}/thumb/${l.boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy' }) : h('div', { class: 'skeleton', style: { position: 'absolute', inset: 0, opacity: 0.12 } }),
-      h('div', { class: 'progress' }, h('i', { style: { width: `${pct}%` } })), h('span', { class: 'play' }, icon('play'))),
-    h('div', { class: 'meta' },
-      h('b', {}, `${qLabel(l.qid, q)} · `, rich(cleanQText(q?.text?.split('\n')[0] || job.name))),
-      h('span', {}, done ? `${LABEL[l.explanation]} · ${l.resume?.t ? `${fmt(l.resume.t)} of ${fmt(l.seconds)}` : fmt(l.seconds)}` : `${LABEL[l.explanation]} · ${l.stage || 'Building'}`)));
 }
 
 export function uploadCard(j) {
   const lessons = Object.values(j.lessons || {}), building = lessons.some((l) => ['queued', 'running'].includes(l.status));
-  const n = j.questions?.length || 0, title = titleOf(j), shot = Object.entries(j.lessons || {}).find(([, l]) => l.status === 'done');
+  const n = j.kind === 'notes' ? (j.topics?.length || 0) : (j.questions?.length || 0);
+  const title = titleOf(j), shot = Object.entries(j.lessons || {}).find(([, l]) => l.status === 'done');
   const more = h('button', { class: 'icon-btn more', 'aria-label': `More for ${title}`, onclick: () => menu(more, [
     { label: 'Rename', icon: 'edit', onclick: () => renamePrompt({ title: 'Rename', label: 'Name', value: titleOf(j), onSave: (v) => renameJob(j.id, v) }) },
     ...(store.memory?.courses.length ? [{ label: 'Move to a course', icon: 'library', onclick: () => courseSheet(j) }] : []),
-    { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: nounOf(j) === 'lesson' ? 'Lesson' : 'Question set' }) }, icon('more'));
+    { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: nounOf(j) }) }, icon('more'));
+
+  const kindTag = j.kind === 'notes' ? h('span', { class: 'chip accent' }, icon('notes'), 'Study Guide')
+    : j.kind === 'topic' ? h('span', { class: 'chip' }, 'Topic lesson') : null;
+  const subParts = [
+    courseOf(j)?.name || j.subject,
+    j.kind === 'notes' ? plural(n, 'module') : j.kind === 'topic' ? null : plural(n, 'question'),
+    lessons.length && j.kind !== 'topic' ? plural(lessons.length, 'lesson') : null,
+    ago(j.opened || j.created),
+  ].filter(Boolean).join(' · ');
+
   return h('div', { class: 'upload-wrap' },
     h('button', { class: 'upload', onclick: () => go(hrefOf(j)) },
       shot ? h('div', { class: 'cover board' }, h('img', { src: `/lesson/${j.id}/${shot[0]}/thumb/${shot[1].boards?.[0]?.id || 's0'}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('play')) }))
-        : h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('file')) }) : icon(j.kind === 'topic' ? 'sparkle' : 'text')),
+        : h('div', { class: 'cover' }, j.file ? h('img', { src: `/api/jobs/${j.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon(j.kind === 'notes' ? 'notes' : 'file')) }) : icon(j.kind === 'notes' ? 'notes' : j.kind === 'topic' ? 'sparkle' : 'text')),
       h('div', { class: 'info' }, h('b', {}, rich(title)),
         h('div', { class: 'line' },
           j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading')
-            : j.status === 'failed' ? h('span', { class: 'chip bad' }, j.kind === 'topic' ? 'Could not be made' : 'Could not read') : null,
+            : j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : kindTag,
           building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
-          h('span', { class: 'facts' }, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : plural(n, 'question'),
-            lessons.length && j.kind !== 'topic' ? plural(lessons.length, 'lesson') : null, ago(j.opened || j.created)].filter(Boolean).join(' · '))))),
+          h('span', { class: 'facts' }, subParts)))),
     more);
 }
 
@@ -171,7 +153,7 @@ function courseChip(j) {
   if (!store.memory?.courses.length) return null;
   const c = courseOf(j);
   return h('button', { class: 'chip filed', 'aria-label': c ? `Filed under ${c.name}. Change` : 'File under a course', onclick: () => courseSheet(j) },
-    icon('library'), h('span', {}, c ? c.name : 'File under a course'), j.filed === 'auto' && c ? h('small', {}, 'filed for you') : null);
+    icon('library'), h('span', {}, c ? c.name : 'File under a course'), j.filed === 'auto' && c ? h('small', {}, 'auto-filed') : null);
 }
 
 const removeSheet = (j, building) => {
@@ -180,12 +162,86 @@ const removeSheet = (j, building) => {
     title: `Remove this ${nounOf(j)}?`,
     disabled: building,
     message: building ? 'A lesson is still being made for it. Remove it once that is done.'
-      : `“${titleOf(j)}” and its ${plural(n, 'lesson')}, your writing on the boards, your tutor conversations and learning history for it will be deleted. Aggregate usage totals remain. This cannot be undone.`,
+      : `“${titleOf(j)}” and its ${plural(n, 'lesson')}, board ink, tutor chats, and learning history for it will be deleted.`,
     onConfirm: async () => { await removeJob(j.id); toast('Removed.'); },
   });
 };
 
 const hasLessonsOrSolved = (j) => Boolean(Object.values(j.lessons || {}).some((l) => l.status === 'done') || (j.questions || []).some((q) => q.solved || q.summary || q.answer));
+
+// Structured Lecture Notes / Slides / Syllabus Breakdown view
+function renderNotesGuide(j) {
+  const n = j.notes || {}, topics = j.topics || j.questions || [], course = courseOf(j);
+  const exams = (n.exams || []).filter((e) => e.date);
+  const examCard = exams.length ? h('section', { class: 'card guide-block' },
+    h('div', { class: 'guide-head' }, icon('clock'), h('h2', {}, 'Exam dates detected in syllabus')),
+    h('div', { class: 'detected-exams' }, exams.map((e) => {
+      const btn = h('button', {
+        class: 'btn secondary sm',
+        disabled: !course,
+        title: course ? `Add to ${course.name}` : 'File under a course first',
+        onclick: async () => {
+          btn.disabled = true;
+          try { await addExam(course.id, { kind: e.kind, title: e.title, date: e.date }); btn.textContent = 'Added'; toast(`Saved ${e.title || e.kind} to ${course.name}.`); }
+          catch (err) { btn.disabled = false; toast(friendly(err)); }
+        },
+      }, icon('plus'), course ? `Add to ${course.name}` : 'File to a course first');
+      return h('div', { class: 'detected-exam' },
+        h('div', {}, h('b', {}, e.title || e.kind), h('span', { class: 'muted small' }, ` · ${shortDate(e.date)}`)),
+        btn);
+    }))) : null;
+
+  const insights = (n.formulas?.length || n.traps?.length) ? h('div', { class: 'guide-cols' },
+    n.formulas?.length ? h('section', { class: 'card guide-block' },
+      h('div', { class: 'guide-head' }, icon('layers'), h('h2', {}, 'Key formulas')),
+      h('ul', { class: 'cheat-formulas' }, n.formulas.map((f) => h('li', { class: 'msg-body' }, ...inlineReply(f))))) : null,
+    n.traps?.length ? h('section', { class: 'card guide-block' },
+      h('div', { class: 'guide-head' }, icon('help'), h('h2', {}, 'Watch out for')),
+      h('ul', { class: 'guide-traps' }, n.traps.map((t) => h('li', {}, ...inlineReply(t))))) : null) : null;
+
+  const topicCards = topics.map((t, i) => {
+    const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === t.id && l.status !== 'failed');
+    const existing = lessons[0];
+    const watchBtn = h('button', {
+      class: 'btn primary sm',
+      onclick: async () => {
+        if (existing) return go(`/l/${j.id}/${existing[0]}`);
+        watchBtn.disabled = true; watchBtn.textContent = 'Starting…';
+        try { go(`/l/${j.id}/${await startLesson(j.id, t.id, 'topic')}`); }
+        catch (e) { watchBtn.disabled = false; watchBtn.textContent = 'Watch lesson'; toast(friendly(e)); }
+      },
+    }, icon('play'), existing ? (existing[1].status === 'done' ? 'Open lesson' : 'Opening…') : 'Watch board lesson');
+    const drillBtn = h('button', {
+      class: 'btn secondary sm',
+      onclick: () => go(`/review?mode=diagnostic&topic=${encodeURIComponent(t.title)}${j.courseId ? `&course=${j.courseId}` : ''}`),
+    }, icon('quiz'), 'Quick drill');
+    return h('article', { class: 'card module-card' },
+      h('div', { class: 'module-top' },
+        h('span', { class: 'qn' }, `${i + 1}`),
+        h('div', { class: 'module-copy' },
+          h('b', {}, rich(t.title || t.teach?.topic || '')),
+          t.summary ? h('p', { class: 'muted small' }, rich(t.summary)) : null,
+          t.concepts?.length ? h('div', { class: 'module-tags' }, t.concepts.map((c) => h('span', { class: 'chip' }, c))) : null)),
+      h('div', { class: 'module-actions' }, existing ? statusChip(existing[1]) : null, drillBtn, watchBtn));
+  });
+
+  return [
+    h('section', { class: 'card guide-hero' },
+      h('div', { class: 'guide-hero-top' },
+        h('div', { class: 'guide-hero-copy' },
+          h('span', { class: 'eyebrow' }, j.subject ? `${j.subject} · Lecture Study Guide` : 'Lecture Study Guide'),
+          h('h1', {}, rich(titleOf(j))),
+          n.summary ? h('p', { class: 'muted' }, rich(n.summary)) : null),
+        h('div', { class: 'guide-hero-cta' },
+          h('button', { class: 'btn primary', onclick: () => go(`/review?mode=diagnostic&job=${j.id}${j.courseId ? `&course=${j.courseId}` : ''}`) }, icon('quiz'), 'Quiz me on this'),
+          course ? h('button', { class: 'btn secondary', onclick: () => go(`/cheat/course/${course.id}`) }, icon('notes'), 'Course cheat sheet') : null))),
+    examCard,
+    insights,
+    h('section', { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', {}, 'Micro-lesson modules'), h('span', { class: 'muted small' }, `${plural(topics.length, 'module')} · Watch any or drill first`)),
+      h('div', { class: 'modules-list' }, topicCards)),
+  ];
+}
 
 export function uploadView(root, id, params) {
   const body = h('main', { class: 'page' }), title = h('div', { class: 'stack' }), from = courseOf(jobOf(id));
@@ -198,22 +254,27 @@ export function uploadView(root, id, params) {
     acct.sync();
     const j = jobOf(id);
     if (!j) return fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This is not in your library.') : null);
-    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, j.kind === 'topic' ? 'Topic lesson' : j.questions?.length ? plural(j.questions.length, 'question') : null].filter(Boolean).join(' · ')));
+    const kindSub = j.kind === 'notes' ? plural(j.topics?.length || 0, 'module') : j.kind === 'topic' ? 'Topic lesson' : j.questions?.length ? plural(j.questions.length, 'question') : null;
+    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, kindSub].filter(Boolean).join(' · ')));
     seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
-    if (j.status !== 'reading' && j.status !== 'queued' && params.get('new') && j.questions?.length === 1) {
+    if (j.kind !== 'notes' && j.status !== 'reading' && j.status !== 'queued' && params.get('new') && j.questions?.length === 1) {
       const part = Object.keys(j.lessons || {}).find((p) => !seen.has(p));
       if (part) return go(`/l/${id}/${part}`, { replace: true });
     }
     const reading = j.status === 'reading' || j.status === 'queued', hasQ = (j.questions?.length || 0) > 0;
     if (reading && !hasQ) {
-      return fill(body, h('div', { class: 'card reading' }, h('b', {}, j.kind === 'topic' ? 'Preparing your lesson…' : 'Reading the questions…'),
-        h('p', { class: 'muted', style: { margin: 0 } }, j.kind === 'topic' ? 'This takes a few seconds.' : 'Listing every question in your photo or file. This takes a few seconds.'),
+      return fill(body, h('div', { class: 'card reading' }, h('b', {}, j.kind === 'topic' ? 'Preparing your lesson…' : 'Reading your material…'),
+        h('p', { class: 'muted', style: { margin: 0 } }, 'Detecting questions, lecture modules, formulas, and exam dates.'),
         h('div', { class: 'progress busy' }, h('i'))));
     }
     if (j.status === 'failed' && !hasQ) {
-      return fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, j.kind === 'topic' ? 'This lesson could not be prepared' : 'Could not read this'),
+      return fill(body, h('div', { class: 'card reading' }, h('b', { class: 'error' }, j.kind === 'topic' ? 'This lesson could not be prepared' : 'Could not read this file'),
         h('p', { class: 'muted' }, j.kind === 'topic' ? whyFailed(j.error) : j.error),
-        h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(from ? `/c/${from.id}` : '/') }, j.kind === 'topic' ? 'Ask for it again' : 'Back'))));
+        h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(from ? `/c/${from.id}` : '/') }, 'Back'))));
+    }
+    if (j.kind === 'notes') {
+      const streamBanner = reading ? h('div', { class: 'card reading-banner', role: 'status' }, h('i', { class: 'dot pulse' }), h('span', {}, 'Extracting more modules…'), h('div', { class: 'progress busy' }, h('i'))) : null;
+      return fill(body, j.status === 'ready' ? courseChip(j) : null, ...renderNotesGuide(j), streamBanner);
     }
     const actions = hasLessonsOrSolved(j) ? h('div', { class: 'upload-actions' },
       h('span', { class: 'muted small' }, 'Formulas, verified answers & common traps'),
@@ -228,10 +289,9 @@ export function uploadView(root, id, params) {
 function questionCard(j, q, opened) {
   let type = q.teach ? 'topic' : getSetting('explanation') || 'teach';
   const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === q.id);
-  const triggerPrefetch = () => { if (!q.teach && !lessons.some(([, l]) => l.status !== 'failed') && !j.prefetch?.[q.id]) prefetch(j.id, q.id); };
   const text = h('div', {
     class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`,
-    onclick: (e) => { e.currentTarget.classList.toggle('clamp'); if (opened.has(q.id)) opened.delete(q.id); else { opened.add(q.id); triggerPrefetch(); } },
+    onclick: (e) => { e.currentTarget.classList.toggle('clamp'); if (opened.has(q.id)) opened.delete(q.id); else opened.add(q.id); },
   }, q.teach ? [h('b', {}, q.teach.topic), q.teach.knows ? h('div', { class: 'muted small' }, `Starting from: ${q.teach.knows}`) : null] : rich(cleanQText(q.text)),
   q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(cleanOptText(o))))) : null);
   const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
@@ -250,7 +310,7 @@ function questionCard(j, q, opened) {
     note.hidden = !!exists() || !fail;
     if (!note.hidden) note.textContent = `This lesson could not be made. ${whyFailed(fail[1].error)}`;
   };
-  if (!q.teach) picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); triggerPrefetch(); }));
+  if (!q.teach) picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); }));
   drawStart();
   const made = lessons.filter(([, l]) => l.status !== 'failed');
   return h('article', { class: 'card q' },
@@ -259,4 +319,10 @@ function questionCard(j, q, opened) {
       icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
     h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, note, err, start)));
+}
+
+export async function launchTopicGap({ topic, knows = '', courseId = null }) {
+  toast(`Starting verified lesson on “${topic}”…`);
+  const { id, part } = await startTopicLesson({ topic, knows, depth: 'standard', courseId });
+  go(`/l/${id}/${part}`);
 }

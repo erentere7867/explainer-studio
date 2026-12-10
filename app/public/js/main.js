@@ -13,8 +13,8 @@ import { listen, loadAccount, loadMemory, loadReviewOverview, loadSettings, stor
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
 
-const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['review', '/review', 'replay', 'Review'], ['assistant', '/a', 'tutor', 'Assistant']];
-const PLACE_OF = { home: 'home', u: 'home', s: 'home', cheat: 'home', memory: 'home', courses: 'courses', c: 'courses', review: 'review', a: 'assistant' };
+const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['review', '/review', 'quiz', 'Practice'], ['assistant', '/a', 'tutor', 'Assistant']];
+const PLACE_OF = { home: 'home', u: 'home', s: 'home', cheat: 'courses', memory: 'home', courses: 'courses', c: 'courses', review: 'review', practice: 'review', a: 'assistant' };
 const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
@@ -56,11 +56,12 @@ function route() {
   if ((m = /^\/l\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = lessonView(app, m[1], m[2]);
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
   else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
+  else if ((m = /^\/cheat\/course\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1], { kind: 'course' });
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
   else if (path === '/courses') leave = coursesView(app);
   else if (/^\/a(\/[a-f0-9]{12}|\/new)?$/.test(path)) leave = agentView(app);
-  else if (path === '/review') leave = reviewView(app, params);
+  else if (path === '/review' || path === '/practice') leave = reviewView(app, params);
   else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) { leave = welcomeView(app); welcome = true; }
   else if (store.memory && path === '/memory') leave = memoryView(app);
   else { leave = homeView(app); onHome = path !== '/welcome'; }

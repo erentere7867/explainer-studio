@@ -35,7 +35,12 @@
           "say": "The bomb is rigid, so all energy leaves as heat. The cylinder pushes back the air, costing work, so less leaves as heat. Bomb heat is everything. Cylinder heat is everything minus the pushing.",
           "show": [
             { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
-            { "type": "piston", "id": "cyl", "side": "right", "pressure": { "label": "1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "color": "orange" }, "expansion": { "label": "ΔV = ?", "color": "purple" } }
+            { "type": "sketch", "id": "cyl", "side": "right", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "cylinder", "kind": "rect", "from": [0.6, 0.8], "to": [3.8, 3.1], "color": "orange", "fill": true, "label": "Cylinder" },
+              { "id": "pressure", "kind": "arrow", "from": [2.2, 4.7], "to": [2.2, 3.8], "color": "grey", "label": "1 atm" },
+              { "id": "expansion", "kind": "rect", "from": [0.6, 3.1], "to": [3.8, 3.7], "color": "purple", "dashed": true, "fill": true, "label": "ΔV = ?" },
+              { "id": "heat", "kind": "arrow", "from": [3.9, 1.8], "to": [5.5, 1.8], "color": "orange", "label": "72.16 kJ" }
+            ] }
           ],
           "cues": [
             { "do": "reveal", "target": "cyl.pressure", "at": "pushes back the air" },

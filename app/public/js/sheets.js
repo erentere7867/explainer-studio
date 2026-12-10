@@ -1,17 +1,17 @@
 // Modal sheets (settings, help, new question, account, concept detail, confirm/rename) and the library drawer.
-import { cleanQText, fill, h, icon, rich, toast } from './dom.js';
+import { cleanQText, fill, h, icon, rich } from './dom.js';
 import { go } from './main.js';
-import { LABEL, LONG, api, currentSettings, fetchConceptDetail, friendly, getSetting, loadAccount, logout, refresh, setSetting, setTheme, store, switchPlan, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, currentSettings, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 
-export function sheet({ title, body, foot, label }) {
+export function sheet({ title, body, foot, label, cls = '' }) {
   const prev = document.activeElement;
   const close = () => { wrap.remove(); document.removeEventListener('keydown', esc); prev?.focus?.(); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const wrap = h('div', { class: 'sheet-wrap' },
     h('div', { class: 'scrim', onclick: close }),
-    h('section', { class: 'sheet', tabindex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': label || title },
+    h('section', { class: `sheet ${cls}`.trim(), tabindex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': label || title },
       h('header', { class: 'sheet-head' }, h('h2', {}, title), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('close'))),
       h('div', { class: 'sheet-body' }, body),
       foot ? h('footer', { class: 'sheet-foot' }, foot) : null));
@@ -40,57 +40,79 @@ export function renamePrompt({ title, label, value, onSave }) {
   setTimeout(() => { input.focus(); input.select(); }, 80);
 }
 
-// Settings
+// Settings: one row per choice (what it is, then its control), grouped by what it changes.
+const LOOK_INFO = [['studio', 'Studio', 'Calm and familiar. Light or dark.'], ['board', 'Board', 'Black, like your lesson boards.'], ['lab', 'Lab', 'Grid paper and numbers.']];
+const HINTS = {
+  voice: 'Who narrates your next lessons.', tone: 'How the narrator sounds.',
+  pauses: 'The lesson stops so you can predict or try a step.', pauseLength: '1× waits as long as the lesson suggests.',
+  recap: 'A few quick questions after the last board.', pencilOnly: 'Fingers scroll and tap; only the Pencil writes.',
+};
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const rowText = (label, hint) => h('span', { class: 'set-text' }, h('b', {}, label), hint ? h('small', {}, hint) : null);
+
 function control(s, onChange) {
   const v = getSetting(s.key) ?? s.default;
   if (s.type === 'boolean') {
-    return h('label', { class: 'switch' }, h('span', {}, s.label),
-      h('input', { type: 'checkbox', role: 'switch', checked: !!v, onchange: (e) => { setSetting(s.key, e.target.checked); onChange?.(e.target.checked); } }));
+    return h('label', { class: 'set-row' }, rowText(s.label, HINTS[s.key]),
+      h('input', { type: 'checkbox', role: 'switch', class: 'toggle', checked: !!v, onchange: (e) => { setSetting(s.key, e.target.checked); onChange?.(e.target.checked); } }));
   }
   if (s.type === 'number') {
-    const out = h('output', {}, `${v}×`);
-    return h('label', { class: 'range-row' }, h('span', { class: 'top' }, h('span', {}, s.label), out),
+    const out = h('output', { class: 'tabular' }, `${v}×`);
+    return h('div', { class: 'set-row stack' }, h('span', { class: 'set-text' }, h('span', { class: 'set-line' }, h('b', {}, s.label), out), HINTS[s.key] ? h('small', {}, HINTS[s.key]) : null),
       h('input', { type: 'range', 'aria-label': s.label, min: s.min, max: s.max, step: s.step, value: v,
-        oninput: (e) => { out.textContent = `${e.target.value}×`; setSetting(s.key, Number(e.target.value)); } }),
-      s.hint ? h('small', { class: 'muted small' }, s.hint) : null);
+        oninput: (e) => { out.textContent = `${e.target.value}×`; setSetting(s.key, Number(e.target.value)); } }));
   }
   if (s.key === 'gaps') {
-    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': s.label }), hint = h('small', { class: 'muted small' }, s.choices[v]?.hint || '');
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': s.label }), hint = h('small', {}, cap(s.choices[v]?.hint || ''));
     const draw = () => fill(seg, Object.entries(s.choices).map(([k, c]) => h('button', { 'aria-pressed': String(getSetting(s.key) === k),
-      onclick: () => { setSetting(s.key, k); hint.textContent = c.hint || ''; draw(); } }, c.label)));
+      onclick: () => { setSetting(s.key, k); hint.textContent = cap(c.hint || ''); draw(); } }, cap(c.label))));
     draw();
-    return h('div', { class: 'field' }, h('span', {}, s.label), seg, hint);
+    return h('div', { class: 'set-row' }, h('span', { class: 'set-text' }, h('b', {}, s.label), hint), seg);
   }
   const custom = s.allowText && !(v in s.choices);
   const text = s.allowText ? h('input', { class: 'input', type: 'text', value: custom ? v : '', placeholder: 'Describe the tone, e.g. relaxed older student',
-    hidden: !custom, maxlength: 200, oninput: (e) => setSetting(s.key, e.target.value) }) : null;
-  const hint = h('small', {}, s.choices[v]?.hint || (custom ? s.hint : '') || '');
-  const sel = h('select', { class: 'input', onchange: (e) => {
-    if (e.target.value === '__custom') { text.hidden = false; text.focus(); setSetting(s.key, text.value || 'warm'); hint.textContent = s.hint || ''; }
-    else { if (text) text.hidden = true; setSetting(s.key, e.target.value); hint.textContent = s.choices[e.target.value]?.hint || ''; }
-  } }, Object.entries(s.choices).map(([k, c]) => h('option', { value: k, selected: k === v }, s.key === 'voice' && c.hint ? `${c.label} — ${c.hint}` : c.label[0].toUpperCase() + c.label.slice(1))),
-  s.allowText ? h('option', { value: '__custom', selected: custom }, 'Custom…') : null);
-  return h('label', { class: 'field' }, h('span', {}, s.label), sel, text, s.key === 'voice' || s.key === 'tone' ? null : hint);
+    'aria-label': `Your own ${s.label.toLowerCase()}`, hidden: !custom, maxlength: 200, oninput: (e) => setSetting(s.key, e.target.value) }) : null;
+  const sel = h('select', { class: 'input', 'aria-label': s.label, onchange: (e) => {
+    if (e.target.value === '__custom') { text.hidden = false; text.focus(); setSetting(s.key, text.value || 'warm'); }
+    else { if (text) text.hidden = true; setSetting(s.key, e.target.value); }
+  } }, Object.entries(s.choices).map(([k, c]) => h('option', { value: k, selected: k === v }, s.key === 'voice' && c.hint ? `${c.label} · ${c.hint}` : cap(c.label))),
+  s.allowText ? h('option', { value: '__custom', selected: custom }, 'Your own…') : null);
+  return h('div', { class: 'set-row' }, rowText(s.label, HINTS[s.key]), h('span', { class: 'set-ctl' }, sel, text));
+}
+
+function lookPicker(onPick) {
+  const box = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Style' });
+  const draw = () => fill(box, LOOK_INFO.map(([id, name, line]) => h('button', { class: `look ${id}`, role: 'radio', 'aria-checked': String(look() === id),
+    onclick: () => { setLook(id); draw(); onPick(); } },
+  h('span', { class: 'look-pic', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('b')),
+  h('span', { class: 'look-name' }, name, look() === id ? icon('check') : null), h('small', {}, line))));
+  draw();
+  return box;
 }
 
 export function openSettings({ onPencilOnlyChange } = {}) {
   const by = (keys) => keys.map((k) => store.settings.find((s) => s.key === k)).filter(Boolean).map((s) => control(s));
-  const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Appearance' });
-  const drawTheme = () => fill(themeSeg, [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, label]) =>
+  const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Brightness' });
+  const drawTheme = () => fill(themeSeg, [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) =>
     h('button', { 'aria-pressed': String(theme() === k), onclick: () => { setTheme(k); drawTheme(); } }, label)));
   drawTheme();
+  const themeRow = h('div', { class: 'set-row' }, rowText('Brightness', 'Studio comes light or dark.'), themeSeg);
+  const darkNote = h('p', { class: 'set-note' }, 'Board and Lab are always dark. Lessons look the same in every style.');
+  const syncLook = () => { const studio = look() === 'studio'; themeRow.hidden = !studio; darkNote.hidden = studio; };
+  syncLook();
+  const section = (title, ...kids) => h('section', { class: 'set-sec' }, h('h3', {}, title), ...kids);
+  const link = (label, hint, onclick) => h('button', { class: 'set-row link', onclick }, rowText(label, hint), icon('chevron'));
   const close = sheet({
-    title: 'Settings',
-    body: [
-      h('div', { class: 'group' }, h('h3', {}, 'Voice'), h('div', { class: 'rows' }, by(['voice', 'tone', 'speed', 'gaps']))),
-      h('div', { class: 'group' }, h('h3', {}, 'Lesson'), h('div', { class: 'rows' }, by(['subtitles', 'pauses', 'pauseLength', 'recap']))),
-      h('div', { class: 'group' }, h('h3', {}, 'Board'), h('div', { class: 'rows' }, control({ key: 'pencilOnly', type: 'boolean', label: 'Write with Apple Pencil only' }, onPencilOnlyChange))),
-      h('div', { class: 'group' }, h('h3', {}, 'Appearance'), h('div', { class: 'rows' }, h('div', { class: 'field' }, themeSeg))),
-      h('button', { class: 'btn secondary', onclick: () => { close(); openHelp(); } }, icon('help'), 'How it works'),
-      h('p', { class: 'muted small', style: { margin: 0 } }, 'Voice and lesson settings apply to the next lesson you make. Playback speed and subtitles of the lesson you are watching are in its controls.'),
-    ],
-    foot: [h('form', { method: 'post', action: '/logout', class: 'grow' }, h('button', { class: 'btn quiet sm', type: 'submit' }, icon('logout'), 'Sign out')),
-      h('button', { class: 'btn primary', onclick: () => close() }, 'Done')],
+    title: 'Settings', cls: 'wide',
+    body: h('div', { class: 'settings' },
+      section('Style', lookPicker(syncLook), h('div', { class: 'set-list' }, themeRow), darkNote),
+      section('Narration', h('p', { class: 'set-note' }, 'For the next lesson you make. The lesson you are watching keeps its own.'), h('div', { class: 'set-list' }, by(['voice', 'tone', 'speed', 'gaps']))),
+      section('Lessons', h('div', { class: 'set-list' }, by(['subtitles', 'pauses', 'pauseLength', 'recap']))),
+      section('Writing', h('div', { class: 'set-list' }, control({ key: 'pencilOnly', type: 'boolean', label: 'Write with Apple Pencil only' }, onPencilOnlyChange))),
+      section('Help', h('div', { class: 'set-list' },
+        link('How it works', 'Pauses, writing, circling to ask, the study sheet', () => { close(); openHelp(); }),
+        link('Keyboard keys', 'For the lesson player', () => { close(); const done = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => done() }, 'Done') }); })))),
+    foot: [h('span', { class: 'grow' }, h('button', { class: 'btn quiet sm', onclick: logout }, icon('logout'), 'Sign out')), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')],
   });
 }
 
@@ -230,55 +252,52 @@ function formatDue(ms) {
   return d <= 0 ? 'Due today' : d === 1 ? 'Due tomorrow' : d < 7 ? `Due in ${d} days` : `Due ${new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 }
 
-const usageMeter = (label, used, limit, unlimited = false) => {
-  const pct = unlimited ? 100 : (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
-  return h('div', { class: `usage-bar ${!unlimited && limit > 0 && used >= limit ? 'full' : ''}` },
-    h('div', { class: 'usage-head' }, h('span', {}, label), h('b', { class: 'tabular' }, unlimited ? `${used ?? 0} used · Unlimited` : `${used ?? 0} / ${limit ?? 0}`)),
-    h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })));
-};
-
 const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
 
 export function openAccountSheet() {
-  const wrapBody = h('div', { class: 'account-sheet' }), err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
-  let busyPlan = null;
+  const wrapBody = h('div', { class: 'account-sheet' });
+  let overview = null, devMetrics = null;
   const draw = () => {
     const acc = store.account;
-    if (!acc) return fill(wrapBody, skel(72), skel(140));
-    const planId = (acc.plan?.id || 'free').toLowerCase(), isOwner = planId === 'owner' || acc.user?.role === 'owner';
-    const u = acc.usage || {}, plans = Array.isArray(acc.plans) ? acc.plans : [];
-    const avg = (arr) => (arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : null);
-    const liveMetrics = (store.jobs || []).flatMap((j) => Object.values(j.lessons || {}))
-      .map((l) => ({ first: l.end?.firstBoard ?? l.timeline?.['first board'] ?? null, stall: l.end?.stall ?? l.timeline?.['mid-lesson stall'] ?? null }))
-      .filter((m) => m.stall != null || m.first != null);
-    const avgFirst = avg(liveMetrics.map((m) => m.first).filter((x) => typeof x === 'number'));
-    const avgStall = avg(liveMetrics.map((m) => m.stall).filter((x) => typeof x === 'number'));
+    if (!acc) return fill(wrapBody, skel(72), skel(120));
+    const isOwner = (acc.plan?.id || '').toLowerCase() === 'owner' || acc.user?.role === 'owner';
+    const counts = overview?.counts || {}, streak = overview?.streak || 0;
+    const totalLessons = (store.jobs || []).reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status === 'done').length, 0);
+    const stat = (val, label) => h('div', { class: 'stat-tile' }, h('b', { class: 'tabular' }, val), h('span', {}, label));
+    const devBox = isOwner ? h('details', { class: 'dev-disclosure' },
+      h('summary', {}, 'Harness & cache telemetry (30d)'),
+      devMetrics ? h('div', { class: 'dev-metrics' },
+        h('div', { class: 'dev-kpis' },
+          stat(`${devMetrics.promptCachePct ?? 0}%`, 'KV cache hit'),
+          stat(`$${Number(devMetrics.totalUsd || 0).toFixed(4)}`, 'API spend'),
+          stat(`${devMetrics.bank?.uses ?? 0}`, '$0 bank hits'),
+          stat(`${devMetrics.lessonCache?.lessons ?? 0}`, 'Cached lessons')),
+        devMetrics.stages?.length ? h('div', { class: 'dev-stages' }, devMetrics.stages.map((s) =>
+          h('div', { class: 'dev-stage-row' },
+            h('span', { class: 'mono' }, s.kind),
+            h('span', { class: 'muted small tabular' }, `${s.calls}× · ${s.promptCachePct}% cached · ${Math.round(s.avgMs / 100) / 10}s`),
+            h('b', { class: 'mono small' }, `$${Number(s.usd || 0).toFixed(4)}`)))) : null)
+        : h('p', { class: 'muted small' }, 'Loading telemetry…')) : null;
     fill(wrapBody,
       h('div', { class: 'account-head card' },
-        h('div', { class: 'account-id' }, h('b', {}, acc.user?.email || (isOwner ? 'Owner' : 'Student')), h('span', { class: 'muted small' }, isOwner ? 'Workspace owner · Full access' : 'Signed in')),
-        h('span', { class: `chip ${isOwner || planId === 'pro' ? 'good' : 'accent'}` }, acc.plan?.name || 'Free')),
-      h('div', { class: 'group' }, h('h3', {}, 'Usage & Savings'), h('div', { class: 'usage-list' },
-        usageMeter('Monthly Lessons', u.lessonsMonth ?? 0, acc.plan?.monthlyLessons ?? null, isOwner || acc.plan?.monthlyLessons == null),
-        usageMeter('Daily Tutor Turns', u.tutorDay ?? 0, acc.plan?.dailyTutorTurns ?? null, isOwner || acc.plan?.dailyTutorTurns == null),
-        liveMetrics.length ? h('div', { class: 'savings-stat' }, h('span', { class: 'savings-badge' }, icon('clock'), 'Playback smoothness'),
-          h('b', { class: 'tabular' }, [avgFirst != null && `avg ${avgFirst}s first board`, avgStall != null && `${avgStall}s wait`].filter(Boolean).join(' · '))) : null,
-        h('div', { class: 'savings-stat' }, h('span', { class: 'savings-badge' }, icon('sparkle'), 'Smart Cache + Question Bank'),
-          h('b', { class: 'tabular' }, `$${Number(u.savedUsd || 0).toFixed(2)} est. saved`, h('small', { class: 'muted' }, ` (${u.lessonsCachedMonth ?? 0} cached · ${u.bankHitsMonth ?? 0} banked)`))))),
-      !isOwner && plans.length ? h('div', { class: 'group' }, h('h3', {}, 'Plan'), h('div', { class: 'plan-grid' }, plans.map((p) => {
-        const active = planId === p.id;
-        return h('div', { class: `plan-card ${active ? 'active' : ''}` },
-          h('div', { class: 'plan-top' }, h('b', {}, p.name), p.price ? h('span', { class: 'muted small tabular' }, p.price) : null),
-          h('ul', { class: 'plan-features' }, (p.features || []).slice(0, 3).map((f) => h('li', {}, f))),
-          acc.canSwitchPlan ? h('button', { class: `btn sm block ${active ? 'quiet' : 'primary'}`, disabled: active || busyPlan !== null, onclick: async () => {
-            err.hidden = true; busyPlan = p.id; draw();
-            try { await switchPlan(p.id); toast(`Switched to ${p.name}.`); } catch (e) { err.textContent = friendly(e); err.hidden = false; } finally { busyPlan = null; draw(); }
-          } }, busyPlan === p.id ? 'Switching…' : active ? 'Current plan' : `Switch to ${p.name}`) : (active ? h('span', { class: 'chip good' }, 'Current plan') : null));
-      }))) : null, err);
+        h('div', { class: 'account-id' }, h('b', {}, acc.user?.name || acc.user?.email || 'Student'), h('span', { class: 'muted small' }, acc.user?.email || 'Signed in')),
+        h('button', { class: 'btn secondary sm', onclick: () => { close(); go('/memory'); } }, 'Study profile')),
+      h('div', { class: 'group' }, h('h3', {}, 'Your Study Progress'),
+        h('div', { class: 'stats-grid' },
+          stat(streak ? `${streak}d` : '0d', 'Study streak'),
+          stat(String(counts.secure || 0), 'Ideas secured'),
+          stat(String(totalLessons), 'Lessons built'),
+          stat(String(overview?.mistakeRadar?.length || 0), 'Slip patterns'))),
+      devBox);
   };
-  const close = sheet({ title: 'Account & Plan', body: wrapBody,
+  const close = sheet({ title: 'Profile & Progress', body: wrapBody,
     foot: [h('button', { class: 'btn quiet sm grow', onclick: logout }, icon('logout'), 'Sign out'), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] });
   draw();
   if (!store.account) loadAccount().then(draw);
+  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
+  if (store.account?.user?.role === 'owner' || store.account?.plan?.id === 'owner') {
+    fetchDevMetrics(30).then((m) => { devMetrics = m; draw(); }).catch(() => {});
+  }
   return close;
 }
 

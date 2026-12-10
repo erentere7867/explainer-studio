@@ -109,16 +109,17 @@ const SPEECH_RULES = [
   [/\\times|×/g, ' times '], [/\\cdot|·/g, ' dot '], [/\\div|÷/g, ' divided by '], [/\\pm|±/g, ' plus or minus '], [/\\approx|≈/g, ' approximately '],
   [/\\(?:to|rightarrow|Rightarrow)|[→⇒]/g, ' yields '], [/\\Delta|[Δ∆]/g, 'delta '],
   [/([A-Za-z])'\(([^)]+)\)/g, '$1 prime of $2'], [/([A-Za-z])'(?![A-Za-z])/g, '$1 prime '], [/([A-Za-z0-9)])\s*\(\s*x\s*\)/g, '$1 of x'],
-  [/\bd([tx])\b/g, 'd $1'], [/(?<=[A-Za-z0-9₀-₉+\-−⁺⁻])\((aq|g|s|l)\)/g, (_, st) => STATES[st]],
+  [/\bd([a-z])\s*\/\s*d([a-z])\b/g, 'd $1 by d $2'], [/\bd([tx])\b/g, 'd $1'], [/(?<=[A-Za-z0-9₀-₉+\-−⁺⁻])\((aq|g|s|l)\)/g, (_, st) => STATES[st]],
   [/([−-]?\d+(?:\.\d+)?)\s*(?:×|\*)\s*10\s*\^\s*\{?\s*([−-]?\d+)\s*\}?/g, (_, m, e) => speakNumeric(`${m} × 10^${e}`)],
   [/\b10\s*\^\s*\{?\s*([−-]?\d+)\s*\}?/g, (_, e) => { const n = Number(String(e).replace(/−/g, '-')); return `10 to the ${n < 0 ? `minus ${-n}` : n}`; }],
   [/°\s*C\b/g, 'degrees Celsius'], [/°\s*F\b/g, 'degrees Fahrenheit'], [/°/g, ' degrees'],
   [/\bK\s*\^\s*-1\b/g, 'per kelvin'], [/\bs\s*\^\s*-2\b/g, 'per second squared'], [/\bs\s*\^\s*-1\b/g, 'per second'], [/\bmol\s*\^\s*-1\b/g, 'per mole'],
-  [/([A-Za-z)])\^\{?\s*([2-9]|n|k)\s*\}?/g, (_, b, e) => `${b} ${ORD_POW[e] || `to the power of ${e}`}`],
+  [/\bm\s*\/\s*s\s*(?:\^\s*2\b|²)/g, 'meters per second squared'], [/\bm\s*\/\s*s\b/g, 'meters per second'],
+  [/([A-Za-z)])\^(?:\{\s*([2-9]|n|k)\s*\}|([2-9]|n|k)\b)/g, (_, b, e1, e2) => `${b} ${ORD_POW[e1 ?? e2] || `to the power of ${e1 ?? e2}`} `],
   [/\^\s*2\b|²/g, ' squared'], [/\^\s*3\b|³/g, ' cubed'], [/√([A-Za-z])/g, 'square root of $1'], [/√/g, 'square root of '],
   [/ν/g, 'nu'], [/π/g, 'pi'], [/θ/g, 'theta'], [/λ/g, 'lambda'], [/[µμ]/g, 'micro'], [/←/g, ' from '], [/⇌/g, ' in equilibrium with '],
   [/≤/g, ' less than or equal to '], [/≥/g, ' greater than or equal to '], [/≠/g, ' not equal to '], [/∑/g, 'sum '], [/∫/g, 'integral '],
-  [/=\s*\?/g, ' equals what?'], [/−(?=\d)/g, 'minus '], [/−/g, ' minus '],
+  [/=\s*\?/g, ' equals what?'], [/\s*(?<![<>!=])=(?!=)\s*/g, ' equals '], [/(?<=[\w)])\s+[-−]\s+(?=[\w(])/g, ' minus '], [/\s*\+\s*/g, ' plus '], [/−(?=\d)/g, 'minus '], [/−/g, ' minus '],
 ];
 
 export function synthesizeReading(q) {

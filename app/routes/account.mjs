@@ -20,6 +20,12 @@ export function createAccountRoutes({ db, ledger, plans = defaultPlans, config, 
       const { plan, credits, usage } = plans.accountSummary(db, ledger, user, opts);
       return reply(res, 200, { plan, credits, usage, events: db.listUsageEvents(user.id, 100) });
     }
+    if (p === '/api/dev/metrics' && req.method === 'GET') {
+      if (user.role !== 'owner' && user.id !== 'owner') return reply(res, 403, { error: 'owner only' });
+      const days = Math.max(0, Math.min(365, Number(url.searchParams.get('days')) || 30));
+      const since = days ? Date.now() - days * 86400e3 : 0;
+      return reply(res, 200, db.harnessMetrics ? db.harnessMetrics(since) : {});
+    }
     return false;
   };
 }

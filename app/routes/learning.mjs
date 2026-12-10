@@ -1,7 +1,8 @@
 // Learner hooks (watch, tutor, quiz, changes) and spaced-repetition review routes.
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { publicQuestion } from '../../engine/ai/quiz.mjs';
+import { answerText, checkReply, publicQuestion, questionValues } from '../../engine/ai/quiz.mjs';
+import { vetEvents } from '../../engine/ai/tutor.mjs';
 import { clampTz, readJson, send } from '../http.mjs';
 import { DAY, boardConcepts, confidence, jobEntries, lessonConcepts, lookupJob, mastery, normalizeConcept, openLearner, statusOf, two } from '../learner.mjs';
 import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
@@ -9,7 +10,7 @@ import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
 const ROUND = { lessons: 3, questions: 4, perLesson: 2, keep: 3 * DAY };
 const outcome = (correct, tries) => (correct ? (tries > 1 ? 0.6 : 1) : 0);
 
-export function createLearning({ data, user, jobs, context, llm, log = console.log, db = null, resolveUser = null }) {
+export function createLearning({ data, user, jobs, context, llm, log = console.log, db = null, memory = null, resolveUser = null }) {
   const learner = openLearner(db?.db || join(data, 'app.sqlite'));
   const known = new Map(), firstMistake = new Map(), writing = new Map();
 
@@ -99,7 +100,8 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     return made;
   }
 
-  const prepare = (uid) => { for (const l of lessonsDue(uid, Date.now(), DAY)) questionsFor(uid, l).catch((e) => log(`review: ${e.message}`)); };
+  // On-demand generation only (default off for eager background LLM pre-writing so unused review rounds cost $0.00).
+  const prepare = (uid) => { if (process.env.APP_PREWRITE_REVIEW === '1') for (const l of lessonsDue(uid, Date.now(), DAY)) questionsFor(uid, l).catch((e) => log(`review: ${e.message}`)); };
 
   async function makeReview(uid, { practice = false, focus = null, mistakeCategory = null } = {}) {
     const targeted = Boolean((Array.isArray(focus) ? focus.length : focus) || mistakeCategory);
@@ -136,6 +138,113 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     return { due, next: later.length ? Math.min(...later) : null, streak: learner.streak(uid, { t, tz }), counts, concepts, readiness, mistakeRadar, recommendedNext };
   }
 
+  // Standalone Topic Diagnostic, Course Drill, or Timed Mock Exam — $0.00 question_bank first, lean LLM fallback populates bank forever.
+  async function makePractice(uid, { mode = 'diagnostic', topic = '', courseId = '', jobId = '', concepts = [], count = null, level = 2, durationMin = null } = {}) {
+    const cleanMode = ['diagnostic', 'drill', 'exam'].includes(mode) ? mode : 'diagnostic';
+    const want = Math.max(2, Math.min(10, Number(count) || (cleanMode === 'exam' ? 6 : 4)));
+    const lvl = Math.max(1, Math.min(3, Number(level) || 2));
+    const userJobs = jobsForUser(uid);
+    const course = courseId && memory?.course ? memory.course(uid, courseId) : null;
+    const targetJob = jobId ? userJobs.find((j) => j.id === jobId) : null;
+    const courseJobs = course ? userJobs.filter((j) => j.courseId === course.id && !j.deleting) : [];
+
+    const conceptSet = new Set((Array.isArray(concepts) ? concepts : [concepts]).map(normalizeConcept).filter(Boolean));
+    let summary = '', formulas = [];
+    if (targetJob) {
+      if (targetJob.kind === 'notes') {
+        summary = targetJob.notes?.summary || '';
+        formulas = targetJob.notes?.formulas || [];
+        for (const t of targetJob.topics || []) for (const c of t.concepts || []) conceptSet.add(normalizeConcept(c));
+      } else {
+        for (const q of targetJob.questions || []) for (const c of lessonConcepts({ question: q })) conceptSet.add(c);
+      }
+    }
+    if (course) {
+      for (const j of courseJobs) {
+        if (j.kind === 'notes') {
+          if (!summary && j.notes?.summary) summary = j.notes.summary;
+          formulas.push(...(j.notes?.formulas || []).slice(0, 4));
+          for (const t of j.topics || []) for (const c of t.concepts || []) conceptSet.add(normalizeConcept(c));
+        } else {
+          for (const q of j.questions || []) for (const c of lessonConcepts({ question: q })) conceptSet.add(c);
+        }
+      }
+    }
+    const cleanTopic = String(topic || '').trim().slice(0, 160) || targetJob?.title || course?.name || '';
+    if (!cleanTopic && !conceptSet.size) return null;
+
+    const conceptList = [...conceptSet].filter(Boolean).slice(0, 12);
+    const bankConcepts = conceptList.length ? conceptList : [normalizeConcept(cleanTopic)].filter(Boolean);
+    const asked = learner.asked(uid, 20).map((x) => x.text).slice(0, 12);
+    const sourceKey = targetJob ? `notes:${targetJob.id}` : course ? `course:${course.id}` : `topic:${bankConcepts[0] || cleanTopic.toLowerCase().slice(0, 40)}`;
+    const gen = await generateQuizSet({
+      db, userId: uid, jobId: targetJob?.id || null, part: null, sourceKey, concepts: bankConcepts,
+      topic: cleanTopic, course: course?.name || targetJob?.subject || '', summary, formulas: [...new Set(formulas)].slice(0, 8),
+      llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, n: want, partialBank: true, asked,
+      stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), log,
+    });
+    if (!gen?.questions?.length) throw new Error('no verified practice questions could be generated');
+    const questions = gen.questions.map((q) => ({
+      ...q,
+      concepts: q.concepts?.length ? q.concepts.map(normalizeConcept).filter(Boolean) : bankConcepts.slice(0, 2),
+      job: targetJob?.id || null, part: null,
+    }));
+    const durationSec = cleanMode === 'exam' ? Math.max(120, Math.min(7200, (Number(durationMin) || Math.max(5, questions.length * 3)) * 60)) : 0;
+    return {
+      id: randomBytes(5).toString('hex'), at: Date.now(), mode: cleanMode, topic: cleanTopic, courseId: course?.id || '',
+      courseName: course?.name || '', durationSec, submitted: false, fromBank: gen.fromBank,
+      concepts: [...new Set(questions.flatMap((q) => q.concepts || []))], questions,
+    };
+  }
+
+  function submitPracticeExam(uid, round, answers = {}, elapsedSec = 0) {
+    if (round.report) return round.report;
+    const results = [], byConcept = new Map(), mistakeMap = new Map();
+    let score = 0;
+    for (const q of round.questions) {
+      const raw = String(answers?.[q.id] ?? '').trim().slice(0, 60);
+      const checked = raw ? checkReply(q, raw) : { correct: false, why: 'blank' };
+      const correct = Boolean(checked.correct);
+      if (correct) score++;
+      const mistake = checked.mistake?.says || null;
+      const concepts = q.concepts?.length ? q.concepts : (round.concepts?.slice(0, 1) || []);
+      const masteryDelta = learner.record(uid, {
+        kind: 'review', job: q.job || null, part: q.part || null, concepts,
+        o: correct ? 1 : 0, ref: `${round.id}/${q.id}`,
+        data: { correct, tries: raw ? 1 : 0, ...(mistake && { mistake }), mode: 'exam' },
+      }) || [];
+      for (const c of concepts) {
+        const e = byConcept.get(c) || { concept: c, right: 0, total: 0 };
+        e.total++; if (correct) e.right++;
+        byConcept.set(c, e);
+      }
+      if (mistake) mistakeMap.set(mistake, (mistakeMap.get(mistake) || 0) + 1);
+      results.push({
+        id: q.id, text: q.text, options: q.options, unit: q.unit, concepts, given: raw,
+        correct, why: checked.why || null, mistake, answer: answerText(q),
+        explain: vetEvents([{ type: 'text', text: q.explain }], { scope: {}, values: questionValues(q) }),
+        mastery: masteryDelta,
+      });
+    }
+    const conceptBreakdown = [...byConcept.values()].map((x) => ({ ...x, pct: Math.round((x.right / x.total) * 100) })).sort((a, b) => a.pct - b.pct);
+    const weakConcepts = conceptBreakdown.filter((x) => x.pct < 100);
+    const teachGaps = weakConcepts.slice(0, 4).map((x) => ({
+      concept: x.concept, topic: x.concept, courseId: round.courseId || '',
+      knows: `Missed ${x.total - x.right} of ${x.total} on ${round.courseName || round.topic || 'practice exam'}`,
+    }));
+    const report = {
+      round: round.id, mode: round.mode, topic: round.topic, courseId: round.courseId, courseName: round.courseName,
+      score, total: round.questions.length, pct: Math.round((score / Math.max(1, round.questions.length)) * 100),
+      elapsedSec: Math.max(0, Math.round(Number(elapsedSec) || 0)), durationSec: round.durationSec,
+      results, conceptBreakdown, weakConcepts, teachGaps,
+      mistakes: [...mistakeMap.entries()].map(([mistake, count]) => ({ mistake, count })).sort((a, b) => b.count - a.count),
+    };
+    round.submitted = true;
+    round.report = report;
+    learner.saveRound(uid, round, 'served');
+    return report;
+  }
+
   async function route(req, res, url, userArg = null) {
     const p = url.pathname, uid = uidOf(req, userArg);
     if (p === '/api/review' && req.method === 'GET') return send(res, 200, overview(clampTz(url.searchParams.get('tz')), uid));
@@ -148,19 +257,38 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       learner.saveRound(uid, round, 'served');
       return send(res, 200, { round: round.id, concepts: round.concepts, ...(round.fromBank && { fromBank: true }), questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })) });
     }
-    if (p === '/api/review/answer' && req.method === 'POST') {
+    if ((p === '/api/review/answer' || p === '/api/practice/answer') && req.method === 'POST') {
       const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
       if (!q) return send(res, 404, { error: 'no such question' });
       if (q.final) return send(res, 200, q.final);
       const { result, done, reply } = gradeQuizAnswer(q, body);
       if (done) {
-        reply.mastery = learner.record(uid, { kind: 'review', job: q.job, part: q.part, concepts: q.concepts, o: outcome(result.correct, q.tries),
-          ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, mistake: q.mistake } }) || [];
+        const cs = q.concepts?.length ? q.concepts : (round.concepts?.slice(0, 1) || []);
+        reply.mastery = cs.length ? (learner.record(uid, { kind: 'review', job: q.job || null, part: q.part || null, concepts: cs, o: outcome(result.correct, q.tries),
+          ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, mistake: q.mistake, ...(round.mode && { mode: round.mode }) } }) || []) : [];
         q.final = reply;
       }
       learner.saveRound(uid, round, 'served');
-      if (round.questions.every((x) => x.final)) prepare(uid);
+      if (p === '/api/review/answer' && round.questions.every((x) => x.final)) prepare(uid);
       return send(res, 200, reply);
+    }
+    if (p === '/api/practice/round' && req.method === 'POST') {
+      const body = await readJson(req, 32 * 1024);
+      let round;
+      try { round = await makePractice(uid, body); }
+      catch (e) { log(`practice: ${e.message}`); return send(res, 502, { error: 'Could not generate verified questions right now. Try again.' }); }
+      if (!round) return send(res, 400, { error: 'Provide a topic, course, or concept to practise.' });
+      learner.saveRound(uid, round, 'served');
+      return send(res, 200, {
+        round: round.id, mode: round.mode, topic: round.topic, courseId: round.courseId, courseName: round.courseName,
+        durationSec: round.durationSec, concepts: round.concepts, ...(round.fromBank && { fromBank: true }),
+        questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })),
+      });
+    }
+    if (p === '/api/practice/submit' && req.method === 'POST') {
+      const body = await readJson(req, 64 * 1024), round = learner.round(uid, body.round);
+      if (!round) return send(res, 404, { error: 'no such exam round' });
+      return send(res, 200, submitPracticeExam(uid, round, body.answers || {}, body.elapsedSec || 0));
     }
     const cd = /^\/api\/learning\/concepts\/(.+)$/.exec(p);
     if (cd && req.method === 'GET') return send(res, 200, learner.conceptDetail(uid, decodeURIComponent(cd[1]), jobsForUser(uid)));

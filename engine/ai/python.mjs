@@ -226,6 +226,12 @@ function dispatchPool() {
   }
 }
 
+/** Starts a sandbox worker ahead of the first program (its container and sympy import take ~0.6 s), so the solver's
+ * first run does not pay for it. A no-op unless the warm Docker pool is in use. */
+export function warmPython() {
+  if (process.env.EXPLAINER_PYTHON_SANDBOX === 'docker' && !poolWorkers.length) spawnWorker();
+}
+
 export async function closePythonPool() {
   while (poolQueue.length) { const job = poolQueue.shift(); if (!job.settled) { job.settled = true; job.resolve({ ok: false, error: 'python sandbox pool closed' }); } }
   const workers = poolWorkers.splice(0);

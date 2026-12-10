@@ -14,6 +14,7 @@ Return one concise JSON object:
   "asked": "one short plain sentence of what is asked",
   "big_idea": "one short sentence of the core principle",
   "steps": ["2–4 brief step questions the lesson answers"],
+  "visual": "optional ≤10-word idea for the single clearest diagram/graph/sketch",
   "trap": "one short sentence naming the likely mistake",
   "python": "a concise Python program (~10–25 lines)"
 }
@@ -27,7 +28,7 @@ ${PYTHON_LIMITS}`;
 
 export const VERIFIER_SYSTEM = `You are an independent verification solver for chemistry, physics and maths exam questions.
 When original material is attached, read all numbers, units, options and figure details directly from it.
-Solve from first principles, definitions, balances and units before comparing with options. Return ONLY: {"python": "..."}
+Solve from first principles, definitions, balances and units before comparing with options. Return ONLY valid JSON: {"python": "..."}
 
 Python rules:
 - Helpers: answer(value=None, option=None, unit=""); fact(name, value, unit="", means="") optional. Do not print yourself.
@@ -72,18 +73,15 @@ def _record(name, value, unit="", means="", is_trap=False):
 def fact(name, value, unit="", means=""): return _record(name, value, unit, means, False)
 def trap(name, value, unit="", means=""): return _record(name, value, unit, means, True)
 def answer(value=None, option=None, unit=""):
-    if value is None: v = None
-    else:
+    v, text = None, None
+    if value is not None:
         try:
             if isinstance(value, str) and "/" in value: value = _Fraction("/".join(p.strip() for p in value.split("/")))
             v = float(value)
-            if not _math.isfinite(v):
-                if option is None: raise ValueError("answer must be finite")
-                v = None
+            if not _math.isfinite(v): v, text = None, str(value)
         except (TypeError, ValueError, OverflowError, ZeroDivisionError):
-            if option is None: raise
-            v = None
-    _answer.update({"value": v, "option": option, "unit": unit})
+            v, text = None, str(value)
+    _answer.update({"value": v, "option": option, "unit": unit, **({"text": text} if text is not None and option is None else {})})
 `;
 
 const EPILOGUE = `

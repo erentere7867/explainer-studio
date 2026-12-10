@@ -12,9 +12,16 @@ import { EXPECTED, STEPS } from '../state.mjs';
 
 const parseConstants = (raw) => (!raw ? [] : Array.isArray(raw) ? raw : String(raw).split(/\n|;\s*/).map((l) => l.trim()).filter(Boolean));
 
+const stripBoardMarkup = (s) => String(s || '')
+  .replace(/\{[a-z]+(?:#[\w-]+)?\|([^}]*)\}/gi, '$1')
+  .replace(/==([^=]+)==/g, '$1')
+  .replace(/\^\^/g, '')
+  .replace(/\\(?:blue|orange|green|purple|grey|yellow|pink)\{([^}]*)\}/g, '$1')
+  .trim();
+
 function extractFormulas(plan, solvedData) {
   const formulas = [], seen = new Set();
-  const push = (v) => { const s = String(v || '').trim(); if (s && !seen.has(s) && formulas.length < 4) { seen.add(s); formulas.push(s); } };
+  const push = (v) => { const s = stripBoardMarkup(v); if (s && !seen.has(s) && formulas.length < 4) { seen.add(s); formulas.push(s); } };
   for (const b of plan?.boards || []) for (const beat of b.beats || []) for (const blk of beat.show || []) {
     if (blk.type === 'math' && blk.tex) push(`$${blk.tex}$`);
     else if (blk.type === 'box' && blk.kind === 'rule' && blk.text) push(blk.text);
@@ -47,7 +54,50 @@ async function compileCheatsheet({ config, jobs, learning, job, user }) {
   return { jobId: job.id, title: job.title || job.name || 'Exam Cheat Sheet', subject: job.subject || '', readiness: learning?.readinessFor?.(user.id, job) || null, constants: parseConstants(job.constants), questions: items };
 }
 
-export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
+export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory = null }) {
+  async function compileCourseCheatsheet(courseId, user) {
+    const course = memory?.course?.(user.id, courseId);
+    if (!course) return null;
+    const cJobs = jobs.listForUser(user).filter((j) => j.courseId === courseId && !j.deleting);
+    const constants = [], formulas = [], traps = [], questions = [], conceptSet = new Set();
+    const seenConst = new Set(), seenForm = new Set(), seenTrap = new Set();
+    const addUnique = (arr, set, v, max) => { const s = String(v || '').trim(); if (s && !set.has(s) && arr.length < max) { set.add(s); arr.push(s); } };
+    for (const j of cJobs) {
+      for (const c of parseConstants(j.constants)) addUnique(constants, seenConst, c, 24);
+      if (j.kind === 'notes' && j.notes) {
+        for (const f of j.notes.formulas || []) addUnique(formulas, seenForm, f, 30);
+        for (const t of j.notes.traps || []) addUnique(traps, seenTrap, t, 20);
+        for (const t of j.topics || []) for (const c of t.concepts || []) conceptSet.add(c);
+      }
+      const sub = await compileCheatsheet({ config, jobs, learning, job: j, user });
+      for (const item of sub.questions || []) {
+        for (const f of item.formulas || []) addUnique(formulas, seenForm, f, 30);
+        if (item.trap) addUnique(traps, seenTrap, item.trap, 20);
+        questions.push({ ...item, jobId: j.id, jobTitle: j.title || j.name || '' });
+      }
+      for (const q of j.questions || []) for (const c of q.concepts || []) conceptSet.add(c);
+    }
+    const overview = learning?.overview ? learning.overview(0, user.id) : null;
+    const jobIds = new Set(cJobs.map((j) => j.id));
+    const cConcepts = (overview?.concepts || []).filter((c) => (c.jobs || []).some((id) => jobIds.has(id)) || conceptSet.has(c.concept));
+    for (const c of cConcepts) conceptSet.add(c.concept);
+    const personalTraps = (overview?.mistakeRadar || []).filter((m) => !conceptSet.size || (m.concepts || []).some((c) => conceptSet.has(c)));
+    const breakdown = { secure: 0, learning: 0, shaky: 0, new: 0 };
+    let wSum = 0, wTot = 0;
+    for (const c of cConcepts) {
+      breakdown[c.status] = (breakdown[c.status] || 0) + 1;
+      const w = 0.25 + 0.75 * (c.confidence || 0);
+      wSum += (c.status === 'new' ? 0.25 : c.status === 'secure' ? Math.max(c.mastery, 0.85) : c.mastery) * w;
+      wTot += w;
+    }
+    const pct = wTot > 0 ? Math.max(0, Math.min(100, Math.round((wSum / wTot) * 100))) : null;
+    const readiness = pct != null ? { pct, percent: pct, label: pct >= 80 ? 'Exam ready' : pct >= 55 ? 'Building momentum' : 'Needs practice', breakdown } : null;
+    return {
+      courseId: course.id, title: course.name, subject: course.name, exam: course.exam || '', exams: course.exams || [],
+      readiness, constants, formulas, traps, personalTraps, questions,
+    };
+  }
+
   return async function handleJobsRoute(req, res, url, user) {
     const p = url.pathname;
     if (p === '/api/settings' && req.method === 'GET') {
@@ -98,11 +148,26 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning }) {
       const r = await jobs.deleteJob(job);
       return reply(res, r.ok ? 200 : (r.status || 409), r.ok ? { ok: true } : { error: r.error });
     }
-    const pf = /^\/api\/jobs\/([a-f0-9]{12})\/questions\/([\w-]{1,24})\/prefetch$/.exec(p);
-    if (pf && req.method === 'POST') {
-      const job = jobs.get(pf[1]);
-      if (!jobs.canAccess(user, job) || job.deleting || job.status !== 'ready' || !job.questions?.some((q) => q.id === pf[2])) return reply(res, 404, { error: 'no such question' });
-      return reply(res, 200, { state: await jobs.prefetch(job, pf[2]) });
+    if (p === '/api/topics' && req.method === 'POST') {
+      const body = await readJson(req, 32 * 1024);
+      const topic = clip(body.topic, 160);
+      if (topic.length < 3) return reply(res, 400, { error: 'name the topic to learn' });
+      const uploadLimit = config.UPLOADS_PER_HOUR || 5;
+      if (!ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} new lessons an hour at most; try again later` });
+      const courseId = body.courseId ? String(body.courseId) : null;
+      const courseObj = courseId ? memory?.course?.(user.id, courseId) : null;
+      const r = await jobs.createTopic(user, {
+        topic, course: courseObj?.name || clip(body.course || '', 80), knows: clip(body.knows || '', 300),
+        depth: body.depth || 'standard', settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
+        courseId: courseObj ? courseObj.id : null,
+      });
+      return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJob(r.job) })
+        : reply(res, r.status || 400, { error: r.error || 'the lesson could not be started' });
+    }
+    const ccs = /^\/api\/courses\/([a-f0-9]{12})\/cheatsheet$/.exec(p);
+    if (ccs && req.method === 'GET') {
+      const data = await compileCourseCheatsheet(ccs[1], user);
+      return data ? reply(res, 200, data) : reply(res, 404, { error: 'no such course' });
     }
     const cs = /^\/api\/jobs\/([a-f0-9]{12})\/cheatsheet$/.exec(p);
     if (cs && req.method === 'GET') {

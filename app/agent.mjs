@@ -17,13 +17,14 @@ Rules
 Requests
 - Exams: add_exam / update_exam / remove_exam (add missing course first via add_course; moving an exam updates the course's next exam).
 - Preferences/notes: pace/order/language → set_teaching; lasting facts (prereqs lacked, standing constraints, textbooks, goals) → remember (also unasked when relevant; never save one-off wishes, plans, or today's topic). Rewrite an existing note on the same subject rather than duplicating; remove/rewrite when asked to forget.
-- Study plans/schedules: write directly in chat (one line/day from today to exam eve, e.g. "Mon 14 Dec: ...", 1–2 topics building from prerequisites to mixed review; ask first only if exam/topics unknown; mention once it lives in chat, not a saved calendar; skip study_status if they have no lessons).
-- Pasted problem/exercise: call explain_question once for a problem given in the latest message (never solve it in chat, never redo an earlier lesson, never invent or offer a practice problem for explain_question). Failed lessons retry via "Try again" on their page. Answer quick facts/definitions in chat.
+- Study plans/schedules: save an actionable day-by-day countdown plan onto the student's course page via save_study_plan (add missing course first via add_course; build from prerequisites to weak drills to a Timed Mock Exam on exam-2 days; ask first only if exam/topics unknown).
+- Pasted problem/exercise: call explain_question once for a problem given in the latest message, with from_message (never copy the problem, never solve it in chat, never redo an earlier lesson, never invent or offer a practice problem for explain_question). Failed lessons retry via "Try again" on their page. Answer quick facts/definitions in chat.
 - "Teach me ..." / topic with no problem: call teach_topic (3–6 min lesson on one idea). Need what they know + desired depth from notes/profile/chat; ask at most one ask_student per missing item (e.g. "From zero", "I know the basics", "Only the hard part"). Split broad subjects to their first building block and state what comes next.
+- "Quiz me / test me / diagnostic / mock exam": call start_practice with a topic or course_id (works even before any video lesson!).
 - "What should I do today" / weak areas / readiness: study_status (+ list_lessons if linking lessons), ordered: due reviews → unfinished lessons for nearest exam → weak concepts.
 - Referencing existing lessons/uploads/courses/review/memory: write your answer and call show (≤4 cards, most useful first) in the same step (ends turn). Do not call show again for items already returned by mutation tools.
 - Deleting a course: say to use "Remove" on its course page and show the course.
-- Unsupported features (bulk playlists, flashcard decks, quizzes without a lesson): state briefly it's not available yet, then offer the closest supported action (explain in chat or write a study plan). Every option/offer must match your tools or chat; don't offer review/today's plan to a student with no lessons.
+- Unsupported features (bulk playlists, Anki export): state briefly it's not available yet, then offer the closest supported action (save a study plan, start a diagnostic quiz, or teach the first topic). Every option/offer must match your tools or chat.
 
 Style
 - Short and plain (1–3 sentences or brief list, except study plans). No headings, tables, emoji, praise, or filler.
@@ -32,8 +33,8 @@ Style
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
-const COURSE = str('Course id from <student>.'), KIND = str('Exam kind.', { enum: Object.keys(KINDS) });
-const DATE = str('Exam date (YYYY-MM-DD).'), TITLE = str('Optional exam title (e.g. "Midterm 2").');
+const COURSE = str('Course id.'), KIND = str('Kind.', { enum: Object.keys(KINDS) });
+const DATE = str('YYYY-MM-DD.'), TITLE = str('Optional title.');
 
 const bad = (message) => httpError(400, message);
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 864e5);
@@ -69,8 +70,8 @@ function lessonRows(c) {
 export const TOOLS = [
   {
     name: 'ask_student',
-    description: 'Ask one clarifying question with 2–4 short option buttons and wait for the student\'s answer.',
-    parameters: obj({ question: str('Short one-sentence question.'), options: { type: 'array', items: str('Short option.'), minItems: 2, maxItems: 4 } }, ['question', 'options']),
+    description: 'Ask 1 clarifying question with 2–4 option buttons and wait.',
+    parameters: obj({ question: str('1-sentence question.'), options: { type: 'array', items: str('Option.'), minItems: 2, maxItems: 4 } }, ['question', 'options']),
     run({ question, options }) {
       const q = clip(question, 240, true), opts = [...new Set((Array.isArray(options) ? options : []).map((o) => clip(o, 80, true)).filter(Boolean))].slice(0, 4);
       if (!q) throw bad('give the question');
@@ -79,10 +80,10 @@ export const TOOLS = [
   },
   {
     name: 'show', closes: true,
-    description: 'Show up to 4 clickable cards (lesson, upload, course, review, memory) alongside your final reply.',
+    description: 'Show ≤4 clickable cards alongside your final reply.',
     parameters: obj({ items: { type: 'array', minItems: 1, maxItems: 4, items: obj({
-      type: str('Card kind.', { enum: ['lesson', 'upload', 'course', 'review', 'memory'] }),
-      id: str('Id from list_lessons/courses, optional concept for review, omit for memory.'),
+      type: str('Kind.', { enum: ['lesson', 'upload', 'course', 'review', 'memory'] }),
+      id: str('Id or review concept.'),
     }, ['type']) } }, ['items']),
     run({ items }, c) {
       const cards = [], missed = [];
@@ -102,8 +103,8 @@ export const TOOLS = [
   },
   {
     name: 'list_lessons',
-    description: 'List the student\'s lessons and uploads newest first; optionally filter by course, title words, or state.',
-    parameters: obj({ course_id: COURSE, query: str('Title words.'), state: str('Filter state.', { enum: ['unfinished', 'watched', 'being made'] }) }),
+    description: 'List student lessons/uploads newest first.',
+    parameters: obj({ course_id: COURSE, query: str('Title filter.'), state: str('State.', { enum: ['unfinished', 'watched', 'being made'] }) }),
     run({ course_id, query, state }, c) {
       const course = course_id ? courseFor(c, course_id) : null, words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
       const all = lessonRows(c), rows = all.filter((r) => (!course || r.courseId === course.id) && words.every((w) => r.title.toLowerCase().includes(w))
@@ -115,7 +116,7 @@ export const TOOLS = [
   },
   {
     name: 'study_status',
-    description: 'Get due review count, weakest concepts, repeated mistake categories, streak, readiness, and suggested next step.',
+    description: 'Get due reviews, weak concepts, Mistake Radar, streak, readiness, and next step.',
     parameters: obj({}),
     run(_a, c) {
       const o = c.learning.overview(c.tz, c.uid);
@@ -220,13 +221,14 @@ export const TOOLS = [
   },
   {
     name: 'explain_question',
-    description: 'Start a narrated video lesson for a verbatim problem pasted by the student (all numbers, units, options intact).',
-    parameters: obj({ question: str('Full verbatim problem text.'), style: str('teach | explain | quick; omit for default.', { enum: Object.keys(QUESTION_STYLES) }), course_id: str('Optional course id.') }, ['question']),
-    async run({ question, style, course_id }, c) {
-      const text = String(question ?? '').trim();
+    description: 'Start a video lesson for a problem. When the problem is in the student\'s latest message, set from_message (do not copy it).',
+    parameters: obj({ from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' }, question: str('Problem text, only when it is not in the latest message.'),
+      style: str('Style.', { enum: Object.keys(QUESTION_STYLES) }), course_id: COURSE }),
+    async run({ from_message, question, style, course_id }, c) {
+      const text = String((from_message && c.message) || question || '').trim();
       if (text.length < 8) throw bad('pass the whole problem text');
       const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
-      if (!c.ledger.upload(c.uid, perHour)) throw bad(`the student has reached ${perHour} new questions an hour; they can try again later`);
+      if (!c.ledger.upload(c.uid, perHour)) throw bad(`New lessons are limited to ${perHour} an hour. Try again a little later.`);
       const job = await c.jobs.createText(c.user, { text, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course ? course.id : null });
       return { content: `Started [${job.id}]. The question is being read and its lesson written; the card opens it. Tell the student it will be ready in a moment.`, ui: { ...card({ type: 'upload', job: job.id, fresh: true }), refresh: 'jobs' } };
     },
@@ -248,22 +250,63 @@ export const TOOLS = [
   },
   {
     name: 'teach_topic',
-    description: 'Start a narrated video lesson teaching one topic from scratch (hook, picture, builds, worked example, mistake, try, recap) when no problem is attached.',
+    description: 'Start a video lesson teaching one topic from scratch.',
     parameters: obj({
-      topic: str('One specific topic name (e.g. "Line integrals of a vector field").'),
-      knows: str('1–2 specific sentences on what the student already knows and lacks.'),
-      depth: str('short | standard | deep.', { enum: ['short', 'standard', 'deep'] }),
-      course_id: str('Optional course id.'),
+      topic: str('One specific topic.'),
+      knows: str('1–2 sentences on prior knowledge.'),
+      depth: str('Depth.', { enum: ['short', 'standard', 'deep'] }),
+      course_id: COURSE,
     }, ['topic', 'knows']),
     async run({ topic, knows, depth, course_id }, c) {
       const what = clip(topic, 1000);
       if (what.length < 3) throw bad('name the topic to teach');
       if (what.length > 160) throw bad('name one topic in a few words; a long request is not a topic');
       const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
-      if (!c.ledger.upload(c.uid, perHour)) throw bad(`the student has reached ${perHour} new lessons an hour; they can try again later`);
+      if (!c.ledger.upload(c.uid, perHour)) throw bad(`New lessons are limited to ${perHour} an hour. Try again a little later.`);
       const r = await c.jobs.createTopic(c.user, { topic: what, knows, depth, course: course?.name || '', courseId: course ? course.id : null, settings: c.settings });
       if (!r.ok) throw bad(r.error || 'the lesson could not be started');
       return { content: `Started [${r.job.id}/${r.part}]: a lesson on "${what}"${r.cached ? ', ready now' : ' is being written; the first board plays in about half a minute'}. The card opens it. Say in one sentence what it covers.`, ui: { ...card({ type: 'lesson', job: r.job.id, part: r.part, fresh: true }), refresh: 'jobs' } };
+    },
+  },
+  {
+    name: 'save_study_plan',
+    description: 'Save a clickable exam study plan onto a course (keeps done steps).',
+    parameters: obj({
+      course_id: COURSE,
+      items: {
+        type: 'array', minItems: 1, maxItems: 20,
+        items: obj({
+          title: str('Step title (≤100 chars).'),
+          kind: str('Kind.', { enum: ['lesson', 'drill', 'mock', 'review', 'notes'] }),
+          target_date: DATE,
+          topic: str('Optional topic.'),
+        }, ['title', 'kind']),
+      },
+    }, ['course_id', 'items']),
+    run({ course_id, items }, c) {
+      const course = courseFor(c, course_id);
+      const saved = c.memory.replacePlan(c.uid, course.id, (Array.isArray(items) ? items : []).map((it) => ({
+        title: it.title, kind: it.kind, targetDate: it.target_date || '', topic: it.topic || '',
+      })), { keepDone: true });
+      return { content: `Saved ${saved.length} study step(s) to ${course.name}. The course card opens the interactive plan.`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
+    },
+  },
+  {
+    name: 'start_practice',
+    description: 'Open an instant verified diagnostic, drill, or timed mock exam.',
+    parameters: obj({
+      mode: str('Mode.', { enum: ['diagnostic', 'drill', 'exam'] }),
+      topic: str('Topic.'),
+      course_id: COURSE,
+    }, ['mode']),
+    run({ mode, topic, course_id }, c) {
+      const course = course_id ? courseFor(c, course_id) : null;
+      const cleanTopic = clip(topic || '', 120);
+      if (!course && !cleanTopic) throw bad('give a topic or a course_id');
+      return {
+        content: `Opened a verified ${mode === 'exam' ? 'timed mock exam' : 'diagnostic practice'} card for ${cleanTopic || course.name}.`,
+        ui: { ...card({ type: 'practice', mode, ...(cleanTopic && { topic: cleanTopic }), ...(course && { courseId: course.id, courseName: course.name }) }) },
+      };
     },
   },
 ];
@@ -290,8 +333,9 @@ export const DOING = {
   add_exam: 'Saving the exam', update_exam: 'Changing the exam', remove_exam: 'Removing the exam', add_course: 'Adding the course',
   rename_course: 'Renaming the course', set_teaching: 'Saving how you are taught', remember: 'Updating what I remember',
   search_conversation: 'Looking back through what we said', explain_question: 'Starting the lesson', teach_topic: 'Planning the lesson',
+  save_study_plan: 'Saving your study plan', start_practice: 'Preparing verified practice',
 };
 
-export const contextFor = ({ user, tz = 0, settings = {}, memory, jobs, learning, ledger, config, threads }) => ({
-  user, uid: user.id, tz, today: dayOf(tz), settings, memory, jobs, learning, ledger, config, threads,
+export const contextFor = ({ user, tz = 0, settings = {}, memory, jobs, learning, ledger, config, threads, message = '' }) => ({
+  user, uid: user.id, tz, today: dayOf(tz), settings, memory, jobs, learning, ledger, config, threads, message,
 });

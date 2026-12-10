@@ -1,0 +1,95 @@
+{
+ "about": "Fixed lesson benchmark cases (engine/ai/bench.mjs). Question cases carry the reader's fields so every pipeline starts from the same input; `--prepare` fills them once with the real reader.",
+ "constants": "c = 2.998×10^8 m s^-1; g = 9.8 m s^-2; h = 6.626×10^-34 J s; R_H = 2.179×10^-18 J; N_A = 6.02×10^23; 1 cal = 4.184 J; 1 m = 10^9 nm = 10^10 Å = 10^12 pm; 1 atm = 760 mmHg = 760 torr = 101325 Pa = 101.325 kPa = 1.01325 bar; R = 0.08206 L atm mol^-1 K^-1 = 0.08314 L bar mol^-1 K^-1 = 8.314 J mol^-1 K^-1 = 8.314 L kPa mol^-1 K^-1; water: c = 4.184 J g^-1 K^-1, Kf = 1.86 K kg mol^-1, Kb = 0.512 K kg mol^-1; 1 N = 1 kg m s^-2; 1 J = 1 N m = 1 kg m^2 s^-2; 1 W = 1 J s^-1. Atomic masses from the periodic table on the paper (H 1.008, C 12.01, N 14.01, O 16.00, F 19.00, Na 22.99, Mg 24.31, Al 26.98, S 32.06, Cl 35.45, K 39.10, Ca 40.08, Mn 54.94, Br 79.90, Rb 85.47, Ag 107.9, Ce 140.1).",
+ "cases": [
+  {
+   "id": "mc-he-emission",
+   "kind": "question",
+   "style": "teach",
+   "q": {
+    "id": "q01",
+    "text": "Determine the wavelength of the line in the emission spectrum of He+ produced by an electron transition from n = 5 to n = 2.",
+    "options": [
+     "78.6 nm",
+     "91.5 nm",
+     "108.5 nm",
+     "128.4 nm",
+     "139.6 nm"
+    ],
+    "spoken": "Determine the wavelength of the line in the emission spectrum of He plus produced by an electron transition from n equals 5 to n equals 2.",
+    "quantities": [],
+    "topic": "atomic emission spectra",
+    "concepts": [
+     "rydberg formula",
+     "hydrogen-like ions",
+     "electron transitions",
+     "wavelength calculation"
+    ]
+   }
+  },
+  {
+   "id": "mc-mixing",
+   "kind": "question",
+   "style": "explain",
+   "q": {
+    "id": "q02",
+    "text": "46.2 mL of 0.568 M calcium nitrate (Ca(NO3)2) solution is mixed with 80.5 mL of 1.396 M calcium nitrate solution. How many mL of the prepared mixture should be taken to obtain 100 mL of 0.5 M calcium nitrate solution?",
+    "options": [
+     "45.7",
+     "91.6",
+     "68.7",
+     "11.5",
+     "22.9"
+    ],
+    "topic": "solution dilution and mixing",
+    "concepts": [
+     "molarity",
+     "moles of solute",
+     "dilution equation",
+     "mixing solutions"
+    ],
+    "number": 46
+   }
+  },
+  {
+   "id": "open-incline",
+   "kind": "question",
+   "style": "explain",
+   "q": {
+    "id": "q03",
+    "text": "A 2.50 kg block is released from rest on a frictionless ramp inclined at 30.0° to the horizontal. How fast is it moving after sliding 3.00 m down the ramp?",
+    "options": [],
+    "spoken": "A 2.50 kilogram block is released from rest on a frictionless ramp inclined at 30.0 degrees to the horizontal. How fast is it moving after sliding 3.00 meters down the ramp?",
+    "quantities": [],
+    "topic": "kinematics and energy on an incline",
+    "concepts": [
+     "conservation of energy",
+     "inclined plane",
+     "acceleration"
+    ]
+   }
+  },
+  {
+   "id": "topic-specific-heat",
+   "kind": "topic",
+   "style": "topic",
+   "topic": {
+    "topic": "Specific heat capacity",
+    "course": "Physics 101",
+    "knows": "High school physics: energy, temperature, mass",
+    "depth": "standard"
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "kind": "topic",
+   "style": "topic",
+   "topic": {
+    "topic": "The chain rule for derivatives",
+    "course": "Calculus I",
+    "knows": "Derivatives of powers, sin and exp; no composite functions yet",
+    "depth": "standard"
+   }
+  }
+ ]
+}

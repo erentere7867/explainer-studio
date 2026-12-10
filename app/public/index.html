@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Explainer Studio</title>
-<meta name="theme-color" content="#f4f3ee" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#161716" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f6f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,9 +17,17 @@
 <link rel="stylesheet" href="/css/app.css">
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
+<link rel="stylesheet" href="/node_modules/@fontsource/jetbrains-mono/500.css">
 <script>
-  // The theme before the first paint (no flash): saved choice, else the system's.
-  try { const t = localStorage.getItem('es-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+  // Zero-flash appearance: the saved look (Studio, Board or Lab; see setLook in store.js) and Studio's Light / Dark / System.
+  try {
+    const d = document.documentElement, t = localStorage.getItem('es-theme'), l = localStorage.getItem('es-look');
+    if (t !== 'system') d.dataset.theme = t === 'light' ? 'light' : 'dark';
+    if (l === 'board' || l === 'lab') {
+      d.dataset.look = l;
+      for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = l === 'board' ? '#000000' : '#0d0d0c';
+    }
+  } catch { document.documentElement.dataset.theme = 'dark'; }
 </script>
 </head>
 <body>

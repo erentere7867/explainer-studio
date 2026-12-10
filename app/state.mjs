@@ -21,8 +21,12 @@ export function applyEvent(l, e, now = Date.now()) {
     if (l.built) timeline['first board'] ??= at;
     bump(30 + (60 * l.built) / (l.total || Math.max(EXPECTED[l.explanation] || EXPECTED.teach, l.built + 1)));
   } else if (e.type === 'solved') {
-    l.solved = { option: e.option ?? null, value: e.value ?? null, unit: e.unit ?? null, agreement: e.agreement ?? null };
+    l.solved = { option: e.option ?? null, value: e.value ?? null, unit: e.unit ?? null, agreement: e.agreement ?? null,
+      ...(e.asked && { asked: e.asked }), ...(e.idea && { idea: e.idea }), ...(e.trap && { trap: e.trap }), ...(e.steps?.length && { steps: e.steps }) };
     timeline.solved ??= at; bump(25);
+  } else if (e.type === 'designed') {
+    l.design = { ...(e.title && { title: e.title }), ...(e.goal && { goal: e.goal }), ...(e.next && { next: e.next }) };
+    timeline.designed ??= at; bump(15);
   } else if (e.type === 'cost') {
     const u = (l.usage ||= { calls: 0, input: 0, cached: 0, output: 0, thinking: 0, usd: 0, stages: {} });
     u.calls++;

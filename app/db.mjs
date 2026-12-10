@@ -80,6 +80,7 @@ export function openAppDb(file) {
     findExactCache: q('SELECT * FROM lesson_cache WHERE exact_fp = ? AND style = ? AND cache_version = ? ORDER BY created_at DESC'),
     findLooseCache: q('SELECT * FROM lesson_cache WHERE loose_fp = ? AND style = ? AND cache_version = ? ORDER BY created_at DESC'),
     deleteCacheByJob: q('DELETE FROM lesson_cache WHERE source_job = ?'),
+    deleteCacheByKey: q('DELETE FROM lesson_cache WHERE key = ?'),
     putTemplate: q('INSERT INTO question_bank (id, source_key, concepts_json, level, kind, template_json, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(id) DO UPDATE SET source_key=excluded.source_key, concepts_json=excluded.concepts_json, level=excluded.level, kind=excluded.kind, template_json=excluded.template_json'),
     deleteTplConcepts: q('DELETE FROM question_bank_concepts WHERE template_id = ?'),
     insertTplConcept: q('INSERT OR IGNORE INTO question_bank_concepts (template_id, concept) VALUES (?, ?)'),
@@ -92,6 +93,9 @@ export function openAppDb(file) {
     usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
     anonymizeUsageByJob: q('UPDATE usage_events SET job_id = NULL, part = NULL WHERE job_id = ?'),
     listUsageEvents: q('SELECT id, user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, credits, from_cache, ms, at FROM usage_events WHERE user_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
+    stageMetrics: q('SELECT kind, COUNT(*) AS calls, SUM(CASE WHEN from_cache = 1 THEN 1 ELSE 0 END) AS cache_hits, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cached_tokens), 0) AS cached_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(thinking_tokens), 0) AS thinking_tokens, COALESCE(SUM(usd), 0) AS usd, COALESCE(AVG(ms), 0) AS avg_ms FROM usage_events WHERE at >= ? GROUP BY kind ORDER BY usd DESC'),
+    bankStats: q('SELECT COUNT(*) AS templates, COALESCE(SUM(uses), 0) AS uses FROM question_bank'),
+    cacheStats: q('SELECT COUNT(*) AS lessons FROM lesson_cache'),
   };
   const mapJob = (row) => { const d = row && safeJsonParse(row.data_json, null); return d && typeof d === 'object' ? { ...d, userId: row.user_id } : null; };
 
@@ -150,6 +154,7 @@ export function openAppDb(file) {
     putLessonCache({ key, fp, style, cacheVersion, sourceJob, sourcePart, planPath, audioSig = null }) {
       st.putLessonCache.run(key, fp.exact, fp.loose, JSON.stringify(fp.words || []), style, Number(cacheVersion), sourceJob, sourcePart, planPath, audioSig, Date.now());
     },
+    deleteLessonCache: (key) => st.deleteCacheByKey.run(String(key || '')),
     findLessonCache({ fp, style, cacheVersion, audioSig = null }) {
       if (!fp?.exact) return null;
       const version = Number(cacheVersion), exactRows = st.findExactCache.all(fp.exact, style, version);
@@ -239,6 +244,24 @@ export function openAppDb(file) {
       return summary;
     },
     listUsageEvents: (userId, limit = 50) => st.listUsageEvents.all(String(userId || 'owner'), Math.max(1, Number(limit) || 50)),
+    harnessMetrics(since = 0) {
+      const stages = st.stageMetrics.all(Number(since) || 0).map((r) => ({
+        kind: r.kind, calls: r.calls, cacheHits: r.cache_hits,
+        inputTokens: r.input_tokens, cachedTokens: r.cached_tokens,
+        promptCachePct: r.input_tokens > 0 ? Math.round((r.cached_tokens / r.input_tokens) * 1000) / 10 : 0,
+        outputTokens: r.output_tokens, thinkingTokens: r.thinking_tokens,
+        usd: Number((r.usd || 0).toFixed(5)), avgMs: Math.round(r.avg_ms || 0),
+      }));
+      const totalIn = stages.reduce((a, s) => a + s.inputTokens, 0), totalCached = stages.reduce((a, s) => a + s.cachedTokens, 0);
+      const totalUsd = Number(stages.reduce((a, s) => a + s.usd, 0).toFixed(5));
+      return {
+        promptCachePct: totalIn > 0 ? Math.round((totalCached / totalIn) * 1000) / 10 : 0,
+        totalInputTokens: totalIn, totalCachedTokens: totalCached, totalUsd,
+        bank: st.bankStats.get() || { templates: 0, uses: 0 },
+        lessonCache: st.cacheStats.get() || { lessons: 0 },
+        stages,
+      };
+    },
 
     migrateLegacy({ dataDir } = {}) {
       let jobsImported = 0;

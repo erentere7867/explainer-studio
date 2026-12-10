@@ -3,7 +3,7 @@ import { createBoard, createInkBar } from './board.js';
 import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, toast } from './dom.js';
 import { go } from './main.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
-import { LONG, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, store, subscribe, whyFailed } from './store.js';
+import { LONG, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, startTopicLesson, store, subscribe, whyFailed } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -91,7 +91,7 @@ export function lessonView(root, jobId, part) {
     info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur), playing: st.playing, building: st.building, said: st.said } : null),
     pause: () => P?.pause(), onOpen: () => setTutor(true), onClose: () => setTutor(false), onChange: (kind, request) => change(kind, request),
     onSeek: (idx) => { const b = boards[idx]; if (!b || !P) return false; P.seek(b.t + 0.01); P.play(); return true; },
-    boardTitle: (idx) => boards[idx]?.title || '', topic: jobOf(jobId)?.kind === 'topic' || lesson()?.explanation === 'topic',
+    boardTitle: (idx) => boards[idx]?.title || '',
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
@@ -112,7 +112,7 @@ export function lessonView(root, jobId, part) {
   const changesUrl = `/api/jobs/${jobId}/lessons/${part}/changes`, offKey = `es-off-${jobId}-${part}`;
   let changes = [];
   const isOff = (c) => pref(offKey, []).includes(c.id);
-  async function apply(c) { let after = c.after; for (const [i, seg] of c.segs.entries()) { await P.change(seg, after, { replace: c.kind === 'slower' && i === 0 }); after = seg.id; } }
+  async function apply(c) { let after = c.after; for (const [i, seg] of c.segs.entries()) { await P.change(seg, after, { replace: (c.kind === 'slower' || c.kind === 'edit') && i === 0 }); after = seg.id; } }
   async function loadChanges() {
     if (lesson()?.status !== 'done') return;
     try { ({ changes } = await (await fetch(changesUrl)).json()); } catch { changes = []; }
@@ -122,26 +122,41 @@ export function lessonView(root, jobId, part) {
   const lessonBoard = (id) => changes.find((c) => c.segs.some((x) => x.id === id))?.after ?? id;
 
   async function change(kind, request) {
-    if (lesson()?.status !== 'done' || !P) return toast('Boards can be added once the whole lesson is ready.');
+    if (lesson()?.status !== 'done' || !P) return toast('Boards can be modified once the lesson finishes building.');
     const id = lessonBoard(boards[current()].id), n = Number(id.slice(1)) + 1;
     P.pause();
-    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')),
-      kind === 'slower' ? ` Writing board ${n} again, more slowly…` : ` Writing a new board after board ${n}…`,
-      h('div', { class: 'small' }, 'Its numbers are checked against the computed facts before it is read aloud.'));
+    const pendingLabel = {
+      edit: ` Editing board ${n}…`,
+      slower: ` Rewriting board ${n} more slowly…`,
+      example: ` Writing a fresh worked example after board ${n}…`,
+      detour: ` Writing a clarifying board after board ${n}…`,
+    }[kind] || ` Updating board ${n}…`;
+    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')), pendingLabel,
+      h('div', { class: 'small' }, 'Every number is verified by code against the lesson facts before narration.'));
     try {
       const j = await apiJson(changesUrl, 'POST', { kind, board: id, request });
       changes.push(j.change); versionsBtn.hidden = false; await apply(j.change);
       const first = j.change.segs[0].id;
-      note.replaceChildren(icon('check'), kind === 'slower' ? ` Board ${n} has a slower version: “${j.change.title}”.` : ` Added “${j.change.title}” after board ${n}.`,
-        h('div', {}, h('button', { class: 'btn soft sm offer', onclick: () => { const b = boards.find((x) => x.id === first); if (b) { P.seek(b.t + 0.01); P.play(); } } }, icon('play'), 'Watch it now')));
-    } catch (e) { note.replaceChildren(friendly(e) || 'The new board could not be made just now.'); }
+      const doneLabel = {
+        edit: ` Updated board ${n}: “${j.change.title}”.`,
+        slower: ` Board ${n} now has a slower version: “${j.change.title}”.`,
+        example: ` Added worked example “${j.change.title}” after board ${n}.`,
+        detour: ` Added “${j.change.title}” after board ${n}.`,
+      }[kind] || ` Updated board ${n}: “${j.change.title}”.`;
+      const jump = () => { const b = boards.find((x) => x.id === first); if (b) { P.seek(b.t + 0.01); P.play(); } };
+      const targetBoard = boards.find((x) => x.id === first);
+      if (targetBoard) P.seek(targetBoard.t + 0.01);
+      note.replaceChildren(icon('check'), doneLabel,
+        h('div', {}, h('button', { class: 'btn soft sm offer', onclick: jump }, icon('play'), 'Play this board')));
+    } catch (e) { note.replaceChildren(friendly(e) || 'The modified board could not be made just now.'); }
     tutor.scroll();
   }
 
   function openVersions() {
     const off = new Set(pref(offKey, []));
+    const tagOf = { edit: 'Edited: ', slower: 'Slower: ', example: 'Example: ', detour: 'Added: ' };
     const rows = changes.map((c) => h('label', { class: 'version' },
-      h('span', {}, h('b', {}, c.kind === 'slower' ? 'Slower: ' : 'Added: '), c.title, h('span', { class: 'muted small' }, ` · board ${Number(c.after.slice(1)) + 1}`)),
+      h('span', {}, h('b', {}, tagOf[c.kind] || 'Added: '), c.title, h('span', { class: 'muted small' }, ` · board ${Number(c.after.slice(1)) + 1}`)),
       h('input', { type: 'checkbox', checked: !off.has(c.id), onchange: (e) => (e.target.checked ? off.delete(c.id) : off.add(c.id)) })));
     const close = sheet({ title: 'Versions of this lesson',
       body: h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'The original lesson is always kept. Choose which of your added boards play.'), ...rows),
@@ -206,6 +221,7 @@ export function lessonView(root, jobId, part) {
       if (store.loaded) { controls.classList.add('off'); titleBox.replaceChildren(h('b', {}, 'Lesson not found')); screen.replaceChildren(progressCard({ status: 'failed', error: 'This lesson is not in your library.' })); }
       return;
     }
+    tutor.setLesson({ topic: l.explanation === 'topic', solved: l.solved, design: l.design });
     const revKey = `${j.rev || 0}:${l.status}:${l.built || 0}:${l.step || ''}:${l.progress || 0}`;
     if (revKey === lastDrawRev && shown === 'page') return;
     lastDrawRev = revKey;
@@ -351,13 +367,25 @@ export function lessonView(root, jobId, part) {
     const watched = boards.filter((b) => Number(b.id.slice(1)) < 1000);
     const trail = watched.length > 1 ? h('div', { class: 'trail', 'aria-hidden': 'true', style: { '--n': watched.length } },
       watched.map((b, i) => h('span', { style: { '--i': i } }, h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', onerror: (e) => e.target.remove() }))), scribble('tick', { cls: 'done' })) : null;
+    // A topic lesson knows what to learn after it: one tap starts that lesson, carrying what the student now knows
+    // (a lesson someone else made at the same level and depth plays at once).
+    const teach = j?.questions?.find((x) => x.id === l.qid)?.teach || {}, upNext = l.explanation === 'topic' && l.design?.next;
+    const learnNext = async (btn) => {
+      btn.disabled = true;
+      const knows = [teach.knows?.replace(/[\s.]+$/, ''), `Has just learned ${teach.topic || l.design.title}`].filter(Boolean).join('. ');
+      try {
+        const r = await startTopicLesson({ topic: upNext, knows: `${knows}.`, depth: teach.depth, course: teach.course, courseId: j.courseId || null });
+        go(`/l/${r.id}/${r.part}`);
+      } catch (e) { toast(friendly(e)); btn.disabled = false; }
+    };
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' },
       trail, h('h3', {}, 'That is the lesson'),
       h('p', { class: 'covered' }, `${plural(boards.length, 'board')} · ${fmt(s.dur)}`, cached ? h('span', { class: 'chip cache-pill' }, 'Instant cache') : null),
       h('p', {}, l.explanation === 'topic' ? 'Try it yourself while it is fresh: the quiz asks a few questions on this topic.' : 'Try it yourself while it is fresh: the quiz asks a few questions like this one.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: () => { ending?.remove(); ending = null; setTutor(true); tutor.quiz(); } }, icon('quiz'), 'Quiz me'),
-        next && l.explanation !== 'topic' ? h('button', { class: 'btn secondary', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null),
+        next && l.explanation !== 'topic' ? h('button', { class: 'btn secondary', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null,
+        upNext ? h('button', { class: 'btn secondary next', onclick: (e) => learnNext(e.currentTarget) }, h('span', {}, `Next: ${upNext}`), icon('chevron')) : null),
       h('div', { class: 'row' },
         h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${jobId}/${part}`) }, icon('notes'), 'Study sheet'),
         h('button', { class: 'btn quiet sm', onclick: () => { ending?.remove(); ending = null; P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));

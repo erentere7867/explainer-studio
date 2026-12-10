@@ -63,7 +63,8 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
   }
 }
 
-export const forModel = (messages) => messages.map(({ role, content, tool_calls, tool_call_id, name, reasoning_content }) => ({
+// Strip reasoning_content from completed prior turns (per DeepSeek spec: keep CoT only inside the active turn's tool loop).
+export const forModel = (messages) => messages.map(({ role, content, tool_calls, tool_call_id, name }) => ({
   role, content: content ?? '', ...(tool_calls && { tool_calls }), ...(tool_call_id && { tool_call_id }),
-  ...(role === 'tool' && name && { name }), ...(reasoning_content && { reasoning_content }),
+  ...(role === 'tool' && name && { name }),
 }));
