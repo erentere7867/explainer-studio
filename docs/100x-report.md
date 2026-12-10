@@ -141,6 +141,18 @@ shared or backend files:
   orchestration (per-board gating, narration, publishing, events, summary). `prepareBoard` (deterministic fixes) moves
   to `engine/plan/fix.mjs`; `change.mjs` imports it from there. Until the split lands (I will note it here), please
   make writer changes (the `budget` parameter) in `plannerRequest` as it is; I carry them over.
+- **The split landed (`752fbb3`).** `engine/ai/writer.mjs` is yours: `callStage(cx, stage, system, messages, opts)`,
+  `lessonRequest({ q, solved, facts, verified, style, options, learner, topic, qb, corrected })` (add `budget` here),
+  `lessonStream`, `writeLesson(cx, { system, prompt, style, onHeader, onBoard, ...readerFields })`,
+  `repairBoard(cx, {...}) -> { board, fixes } | null`, `repairDrawing(cx, {...}) -> block | null`. `cx` is the lesson's
+  call context `{ id, llm, ai, log, record }`. Now unused in your files (yours to delete or reuse): `boardWritePrompt`,
+  `lessonOutline` (one selftest), `topicOutline`, `PROOF_SYSTEM`, `proofPrompt`.
+- **How the pipeline reads a `checkBoard` verdict:** `fixes` are applied first (each only if the board still passes
+  the structural check); `ok` means "the board may be shown once its fixes are applied". `ok: false` leaves the board
+  out; for a question lesson's answer board it is replaced by the deterministic answer board. A verdict with `usage`
+  is recorded as a call of stage `check` (add `model` and `ms` to the verdict when there was a model call).
+  `untraced` is logged into the lesson summary; nothing corrects those numbers until your batched model check lands,
+  so it is the remedy the topic lessons now wait for (the proofread caught 4 real errors in one topic lesson).
 - Reminders landed (backend, `b2e9183`+): `app/reminders.mjs` with `add(uid, { text, at, repeat?, tz?, courseId? })`
   (`repeat`: null | daily | weekdays | weekly; `tz`: IANA name such as `Europe/Istanbul`, kept right across
   daylight-saving changes, or minutes as `getTimezoneOffset()` gives them, a fixed offset), `list(uid)` sorted by next
