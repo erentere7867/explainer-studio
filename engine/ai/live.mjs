@@ -16,7 +16,7 @@ import { ttsUsage } from '../tts.mjs';
 import { checkBoard } from './check.mjs';
 import { totals } from './prices.mjs';
 import { runPythonAsync, warmPython } from './python.mjs';
-import { answerBoard, questionBoard } from './question-board.mjs';
+import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
 import { solve, verifyAnswer } from './solve.mjs';
 import { wrapSolver } from './solver-prompts.mjs';
 import { designSummary, readTopicHeader, topicSource } from './topic.mjs';
@@ -112,19 +112,14 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   const source = { text: q.text, options: q.options || [], constants: constants || '' };
   warmPython();
   try {
-    let qb = null, sol;
-    if (topic) {
-      emit('stage', { stage: 'designing', label: 'Planning the lesson' });
-      sol = { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {}, computed: {} }, verified: { option: null }, summary: {}, calls: [] };
-    } else {
-      emit('stage', { stage: 'solving', label: 'Solving it with code' });
-      const solving = solve({ q, constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log });
-      solving.catch(() => {});
-      qb = questionBoard(q, { style, options, label });
-      if (qb) { mark('question board written'); place(0, { board: qb.board, held: qb.held, written: since() }); }
-      sol = await solving;
-      mark('solved');
-    }
+    // The opening board (the question read out, or the topic's card) needs no model call: it plays while the rest is made.
+    emit('stage', topic ? { stage: 'designing', label: 'Planning the lesson' } : { stage: 'solving', label: 'Solving it with code' });
+    const solving = !topic && solve({ q, constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log });
+    if (solving) solving.catch(() => {});
+    const qb = topic ? topicBoard(topic, { style, options }) : questionBoard(q, { style, options, label });
+    if (qb) { mark('opening board written'); place(0, { board: qb.board, held: qb.held, written: since() }); }
+    const sol = topic ? { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {}, computed: {} }, verified: { option: null }, summary: {}, calls: [] } : await solving;
+    if (!topic) mark('solved');
     summary.solver = sol.summary.solver;
     summary.calls.push(...sol.calls);
     if (sol.summary.corrected) summary.corrected = sol.summary.corrected;

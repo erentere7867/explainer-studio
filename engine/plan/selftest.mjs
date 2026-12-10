@@ -14,7 +14,9 @@ import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './v
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
-import { questionBoard, questionNumberOf, synthesizeReading } from '../ai/question-board.mjs';
+import { questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+
+const questionBoardOf = (t) => topicBoard(t).board;
 
 const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
 let n = 0;
@@ -1179,5 +1181,19 @@ await test('a full column is split over the two columns without a model call', a
   const tooMuch = mk(16);
   assert.equal(fixBoard(tooMuch, 0, report).length, 0); // does not fit in two columns either: left for the writer
   assert.ok(tooMuch.boards[0].beats[0].show.every((b) => !b.side));
+});
+test('a lesson\'s length is judged by its own budget; the engine\'s opening card is outside the template', () => {
+  const words = (plan) => validatePlan(plan).warnings.concat(validatePlan(plan).errors).filter((e) => /spoken words/.test(e.message)).map((e) => e.message);
+  // The reference lesson is long for a teach lesson's lower bound only when its budget says it should be short.
+  assert.deepEqual(words(ref), []);
+  const short = { ...structuredClone(ref), budget: { boards: [3, 5], words: [120, 260] } };
+  assert.match(words(short)[0], /this lesson's budget is about 120–260/);
+  // A topic lesson may open with the engine's card; the template's own first board (the hook) comes right after it.
+  const { title, goal, knows, plan: _, hook, example, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
+  const card = questionBoardOf({ topic: 'Derivatives', knows: '' });
+  const order = (plan) => { const r = validatePlan(plan); assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3))); return r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)).map((e) => e.message); };
+  assert.deepEqual(order({ ...topic, boards: [card, ...topic.boards] }), []);
+  assert.deepEqual(order(topic), []);
+  assert.match(order({ ...topic, boards: [topic.boards[1], card, ...topic.boards] })[0] || '', /title/);
 });
 console.log(`${n} passed`);

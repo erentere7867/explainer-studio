@@ -539,7 +539,10 @@ await test('live: a topic lesson is designed and written in one streamed call; i
     label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['planner']); // no design, review, solve or verify call
   assert.equal(r.plan.label, 'Speed at one instant');
-  assert.deepEqual(r.plan.boards.map((b) => b.role), boards.map((b) => b.role));
+  // The topic's card opens the lesson at once (no model call); the writer's boards follow it.
+  assert.deepEqual(r.plan.boards.map((b) => b.role), ['title', ...boards.map((b) => b.role)]);
+  assert.deepEqual([r.plan.boards[0].title, r.plan.boards[0].beats[0].say], ['Derivatives', 'Today: Derivatives. It builds on the basics you already know, and at the end you will use it yourself.']);
+  assert.equal(r.summary.boards[0].role, 'title');
   assert.equal(r.plan.facts.v3.value, 6);
   for (const k of ['plan', 'hook', 'example', 'goal', 'knows', 'next', 'title']) assert.ok(!(k in r.plan), `the design field "${k}" stays out of the lesson plan`);
   // The boards wrote the worked-out numbers as placeholders; the engine filled them in from the program.

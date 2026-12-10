@@ -18,6 +18,7 @@ export const ROLES = {
   build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
   example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
   mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
+  title: 'The opening card of a topic lesson, made by the engine from the request (never written by the model): the topic and what it builds on.',
   try: 'The student\'s turn: one short question that uses the idea in a slightly new way, a pause, then the answer and the one-line reason.',
 };
 
@@ -56,7 +57,7 @@ export const STYLES = {
     },
   },
   topic: {
-    name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', asks: 'topic',
+    name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', opener: 'title', asks: 'topic',
     brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
     required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
     ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
@@ -132,6 +133,8 @@ const cue = obj({ do: { enum: Object.keys(CUES) }, target: str, at: str,
   hold: { anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { const: 'forever' }] } }, ['do', 'target']);
 const derived = { type: 'array', items: obj({ name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, expr: str, unit: { type: 'string' }, means: { type: 'string' } }, ['name', 'expr']) };
 
+const span = { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 2, maxItems: 2 };
+
 export const planSchema = obj({
   version: { const: 1 },
   style: { enum: Object.keys(STYLES) },
@@ -141,6 +144,7 @@ export const planSchema = obj({
   concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
   options: obj({ recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
+  budget: obj({ boards: span, words: span }), // the lesson's length, sized to the problem (prompts.mjs lessonBudget)
   source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' }, trap: { type: 'boolean' } }, ['value']) },
   computed: { type: 'object', additionalProperties: { type: 'number' } },

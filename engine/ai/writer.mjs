@@ -68,7 +68,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
       if (!obj.role) return events;
     }
     if (!obj.role || !Array.isArray(obj.beats)) { log(`${id}: a line that is not a board was skipped`); return events; }
-    if (qb && obj.role === 'question') { log(`${id}: duplicate question board skipped`); return events; }
+    if (qb && obj.role === qb.board.role) { log(`${id}: duplicate ${obj.role} board skipped`); return events; }
     out.taken++;
     events.push({ board: boards.push(obj) - 1 });
     return events;

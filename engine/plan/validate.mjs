@@ -278,8 +278,9 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   const err = (path, message, fix) => errors.push({ path, message, fix });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
   let rank = 0, last = null;
-  const counts = {};
+  const counts = {}, opener = plan.boards[0]?.role === style.opener ? 1 : 0; // the engine's opening card is outside the template
   plan.boards.forEach((b, i) => {
+    if (i < opener) return;
     const r = style.ranks[b.role], path = `boards[${i}] ("${b.title}")`;
     counts[b.role] = (counts[b.role] || 0) + 1;
     if (!r) return err(path, `role "${b.role}" is not part of the ${style.name} style`, `use one of: ${Object.keys(style.ranks).join(', ')}`);
@@ -289,7 +290,7 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   for (const [role, n] of Object.entries(style.required)) if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
   for (const [role, n] of Object.entries(style.max || {})) if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, `merge ${role} boards: each board can carry two short ${role === 'step' ? 'calculations' : 'points'}`);
   const first = style.first || 'question';
-  if (plan.boards[0]?.role !== first) err('boards[0]', `the first board must be the ${first}`, style.roleText(first));
+  if (plan.boards[opener]?.role !== first) err(`boards[${opener}]`, `the first board must be the ${first}`, style.roleText(first));
   const lastBoard = plan.boards.at(-1);
   if (Array.isArray(lastBoard?.beats) && lastBoard.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 
@@ -305,9 +306,10 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   }
   if (ctx.known) for (const e of ctx.known.errors) err(e.path, e.message, e.fix);
   else warn('facts', 'no computed facts: the numbers in this lesson are not verified');
-  const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60, [lo, hi] = style.words;
-  if (totalWords > hi * 1.1) (plan.style === 'teach' ? warn : err)('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style allows about ${lo}–${hi}`, 'cut words, not steps: say each thing once, let the board carry what it shows, drop filler and repeated summaries; keep the full question reading');
-  else if (totalWords < lo * 0.8) warn('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); the ${style.name} style expects about ${lo}–${hi}`, 'explain the steps more fully');
+  const minutes = (totalWords / WORDS_PER_SECOND + pauseSecs + plan.boards.length * SCENE_GAP) / 60, [lo, hi] = plan.budget?.words || style.words;
+  const range = plan.budget?.words ? 'this lesson\'s budget is' : `the ${style.name} style allows`;
+  if (totalWords > hi * 1.1) (plan.style === 'teach' ? warn : err)('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); ${range} about ${lo}–${hi}`, 'cut words, not steps: say each thing once, let the board carry what it shows, drop filler and repeated summaries; keep the full question reading');
+  else if (totalWords < lo * 0.8) warn('boards', `${totalWords} spoken words (about ${minutes.toFixed(1)} min); ${range} about ${lo}–${hi}`, 'explain the steps more fully');
   return { errors, warnings, stats: { style: plan.style, boards: plan.boards.length, words: totalWords, pauses, minutes: +minutes.toFixed(1), keyCount, numbersChecked: ctx.known ? boards.reduce((a, b) => a + (b.numbersChecked || 0), 0) : 0 } };
 }
 
