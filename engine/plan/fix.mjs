@@ -807,6 +807,15 @@ function checkBoard(plan, bi, ctx, verified) {
   return r;
 }
 
+/** The harness's own fixes for one board as it arrives (none changes what it teaches); returns what was fixed. */
+export function prepareBoard(plan, board) {
+  const coerced = coerceBoardText(board);
+  if (!Array.isArray(board.beats) || board.beats.some((beat) => !beat || typeof beat !== 'object'
+    || (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return coerced;
+  const derived = [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => (b && b !== board ? b.derived || [] : []))];
+  return [...coerced, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true })];
+}
+
 export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
   const cueChanges = cueRecovery ? recoverBoardCues(plan.boards[bi], bi, { invalidTargetsOnly: true }) : [];
   let report = checkBoard(plan, bi, ctx, verified);

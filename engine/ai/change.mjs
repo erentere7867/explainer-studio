@@ -5,9 +5,9 @@ import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
 import { formatReport, lessonContext } from '../plan/validate.mjs';
-import { settleBoard } from '../plan/fix.mjs';
+import { prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatOptions } from '../shared/text.mjs';
-import { MAX_TOKENS, prepareBoard } from './live.mjs';
+import { MAX_TOKENS } from './writer.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
 import { capHit, complete, parseJsonAnswer } from './provider.mjs';
 

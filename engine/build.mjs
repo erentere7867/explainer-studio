@@ -268,6 +268,11 @@ function finishLessonFiles(lesson, part, outDir, tl, sceneHtml) {
   writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
 }
 
+/** Starts a board's narration ahead of its segment: the TTS cache keeps the clip for buildSegment. */
+export async function warmNarration(lesson, scene, { log = console.log } = {}) {
+  if (lesson.voice?.model !== 'fake') await synthAll([scene.beats.map((b) => spoken(b.say)).join('\n\n')], lesson.voice, { log });
+}
+
 export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
   const { pcm, cut, matched } = await narrate(lesson, part.scenes.flatMap((s) => s.beats), { log });
   const { tl, sceneHtml, audio } = layout(lesson, part.scenes, cut);

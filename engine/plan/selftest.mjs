@@ -12,7 +12,7 @@ import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } 
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
-import { prepareBoard } from '../ai/live.mjs';
+import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { questionBoard, questionNumberOf, synthesizeReading } from '../ai/question-board.mjs';
 

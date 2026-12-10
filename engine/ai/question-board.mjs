@@ -213,3 +213,21 @@ export function questionBoard(q, { style = 'teach', options = {}, label = '' } =
   }
   return null;
 }
+
+/**
+ * The verified answer as a board, with no model call: the option picked with the rest struck, or the computed value
+ * in an answer box. A question lesson ends on it when the writer's own answer board is missing or failed its check.
+ */
+export function answerBoard(plan, verified) {
+  const options = plan.source?.options || [];
+  if (verified.option) {
+    return { role: 'answer', title: 'The answer', beats: [{ say: `The answer is option ${verified.option}.`,
+      show: [{ type: 'options', id: 'o', items: options.map(stripOptionLabel) }], cues: [{ do: 'answer', target: `o.${verified.option}`, at: `option ${verified.option}` }] }] };
+  }
+  if (!Number.isFinite(verified.value)) return null;
+  const v = verified.value, a = Math.abs(v), unit = verified.unit || '';
+  const [man, exp] = a && (a >= 1e6 || a < 1e-3) ? v.toExponential(3).split('e').map(Number) : [+v.toPrecision(4), 0];
+  const number = exp ? `${man} × 10^${exp}` : String(man), shownValue = exp ? `$${man} \\times 10^{${exp}}$` : String(man);
+  const said = `${speakNumeric(number)}${unit ? ` ${speakUnit(unit, number)}` : ''}`;
+  return { role: 'answer', title: 'The answer', beats: [{ say: `The answer is ${said}.`, show: [{ type: 'box', kind: 'answer', text: `${shownValue}${unit ? ` ${unit}` : ''}` }] }] };
+}

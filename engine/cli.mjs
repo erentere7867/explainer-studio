@@ -104,7 +104,7 @@ if (cmd === 'live') {
   const { values } = settings, q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const explanation = q.teach ? 'topic' : values.explanation, id = partId(q.id, explanation), outDir = outOf(id);
-  const check = argv.includes('--check') ? (dir, timeline) => {
+  const snapshot = argv.includes('--check') ? (dir, timeline) => {
     say('stage', { stage: 'checking', label: 'Checking the boards' });
     return withBrowser(async (b, server) => {
       const problems = await checkPart(b, server, dir, timeline, id);
@@ -118,7 +118,7 @@ if (cmd === 'live') {
     const r = await liveLesson({
       q, constants: set.constants, files, style: explanation, options: settings.options, learner: lesson.learner || null, topic: q.teach || null,
       lesson: { ...lesson, short: lesson.short || lesson.title }, label: q.teach ? String(q.teach.topic).slice(0, 60) : `Question ${questionNumberOf(q)}`,
-      llm: values.planner, solverLlm: values.solver, ...solvedDirs(), outDir, check,
+      llm: values.planner, solverLlm: values.solver, ...solvedDirs(), outDir, snapshot,
     });
     writeFileSync(join(lessonDir, `${id}.json`), `${JSON.stringify(r.plan, null, 1)}\n`);
     const t = r.summary.totals;

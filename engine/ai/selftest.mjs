@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { callStage, liveLesson } from './live.mjs';
+import { liveLesson } from './live.mjs';
+import { callStage } from './writer.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
 import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
@@ -190,16 +191,12 @@ await test('live: an empty capped repair makes one DeepSeek request', async () =
     { choices: [{ delta: { content: ++calls === 1 ? '' : '{}' }, finish_reason: calls === 1 ? 'length' : 'stop' }] },
   ), { headers: { 'content-type': 'text/event-stream' } }).persist();
   try {
-    const req = { qid: 'test', ai: mkdtempSync(join(tmpdir(), 'repair-cap-')), model: 'deepseek:deepseek-flash',
-      system: '', messages: [], count: {}, opts: { maxTokens: 10 }, log: () => {} };
-    const attempt = async () => {
-      const result = await callStage({ ...req, stage: 'board-repair' }).catch((e) => e);
-      assert.equal(calls, 1);
-      assert.match(result.message, /capped/);
-    };
-    await attempt();
+    const cx = { id: 'test', llm: 'deepseek:deepseek-flash', ai: mkdtempSync(join(tmpdir(), 'repair-cap-')), log: () => {}, record: () => {} };
+    const result = await callStage(cx, 'board-repair', '', [], { maxTokens: 10 }).catch((e) => e);
+    assert.equal(calls, 1);
+    assert.match(result.message, /capped/);
     calls = 0;
-    assert.equal((await callStage({ ...req, stage: 'board-write' })).text, '{}');
+    assert.equal((await callStage(cx, 'drawing-repair', '', [], { maxTokens: 10 })).text, '{}'); // other stages ask again with more room
     assert.equal(calls, 2);
   } finally {
     EnvHttpProxyAgent.prototype.dispatch = dispatch;
@@ -343,7 +340,7 @@ await test('model names: provider, model, reasoning effort', () => {
   assert.equal(parseModel('openai:m@https://x.example/v1').url, 'https://x.example/v1');
 });
 await test('live: a writer that pretty-prints one JSON object, or writes the question board again, still streams', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const { boards, ...header } = good;
   const base = { label: 'Question 1', style: 'teach', options: {}, verified: { option: 'E' }, source: { text: q.text, options: q.options }, facts: {} };
   const pretty = lessonStream(base);
@@ -418,7 +415,7 @@ for (const [badBlock, error] of [
   let checked;
   events.length = 0;
   const r = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir: out, log: () => {},
-    check: (_dir, timeline) => { checked = timeline.dur; return []; } });
+    snapshot: (_dir, timeline) => { checked = timeline.dur; return []; } });
   const stages = r.summary.calls.map((c) => c.stage);
   // The typed events, as the server reads them: stages in order, the answer, one cost per call, every board, the end.
   assert.deepEqual(events.filter((e) => e.type === 'stage').map((e) => e.stage), ['solving', 'writing', 'recording', 'checking']);
@@ -558,88 +555,64 @@ await test('live: a topic lesson is designed and written in one streamed call; i
   assert.match(system, /THE HEADER \(first line\) carries the design/);
   assert.match(system, /"example":\{"question":"A car's distance is s = t² metres/);
 });
-await test('live: a topic lesson is proofread before its later boards publish; a fix lands only if the board still checks out', async () => {
-  const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
-  const dir = mkdtempSync(join(tmpdir(), 'topic-proof-'));
-  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
-  const tryAt = boards.findIndex((b) => b.role === 'try'), said = boards[tryAt].beats[0].say, words = said.split(' ').slice(0, 4).join(' ');
-  writeFileSync(join(dir, 'proofread-1.txt'), JSON.stringify({ fixes: [
-    { board: tryAt + 1, find: words, replace: `${words} (checked)`, why: 'a test fix' }, // lands
-    { board: tryAt + 1, find: 'not on this board', replace: 'x' }, // no such text
-    { board: 1, find: boards[0].beats[0].say.split(' ').slice(0, 3).join(' '), replace: 'Too late' }, // already published
-    { board: tryAt + 1, find: words, replace: `${words} {{no_such_fact}}` }, // the board check refuses it
-  ] }));
-  const logs = [];
-  const topic = { topic: 'Derivatives', knows: 'speed is distance over time', depth: 'standard' };
-  process.env.REPLAY_DELAY = '2'; // stream as a model does, so the first boards are out before the check (as in real runs)
-  let r;
-  try {
-    r = await liveLesson({ q: { id: 't01', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
-      label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
-  } finally { delete process.env.REPLAY_DELAY; }
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['planner', 'proofread']);
-  assert.deepEqual(r.summary.proofread.map((x) => [x.board, x.replace]), [[tryAt + 1, `${words} (checked)`]]);
-  assert.ok(r.plan.boards[tryAt].beats[0].say.startsWith(`${words} (checked)`));
-  assert.ok(!r.plan.boards[0].beats[0].say.startsWith('Too late'));
-  assert.ok(logs.some((m) => /board \d+ has no "not on this board"/.test(m)));
-  assert.ok(logs.some((m) => /was refused by the board check/.test(m)));
-  // The page plays the corrected board: its narration was recorded again before it was published.
-  const seg = JSON.parse(readFileSync(join(dir, 'out', 'seg', `${tryAt}.json`), 'utf8'));
-  assert.match(JSON.stringify(seg), /\(checked\)/);
-});
-await test('live: a question lesson is proofread only when a board shows a number the code did not compute', async () => {
-  const run = async (plan, proof) => {
-    const dir = mkdtempSync(join(tmpdir(), 'question-proof-'));
-    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-    writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
-    if (proof) writeFileSync(join(dir, 'proofread-1.txt'), JSON.stringify(proof));
-    const logs = [];
-    const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
-    return { r, logs };
-  };
-  // Every number traces to the solver's facts: no proofread call at all.
-  const clean = await run(good, null);
-  assert.ok(!clean.r.summary.calls.some((c) => c.stage === 'proofread') && !clean.logs.some((m) => /proofread/.test(m)));
-  // A typed 74.61 (the facts say 74.16) is unverified: the lesson is checked and the number corrected before it plays.
+await test('live: every board passes its content check before it is shown; a fix lands only if the board still checks out', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-check-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   const typo = structuredClone(good);
   typo.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}';
-  const { r } = await run(typo, { fixes: [{ board: 5, find: '74.61', replace: '74.16', why: 'the facts give 74.16 kJ' }] });
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'proofread']);
-  assert.equal(r.plan.boards[4].beats[4].show[0].tex, 'q = 74.16\\ \\text{kJ}');
-});
-await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
-  const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');
-  assert.deepEqual(missingRoles(['question', 'idea', 'step'], 'quick', {}, 'spot'), ['answer']);
-  assert.deepEqual(missingRoles(['question', 'idea', 'step', 'answer'], 'quick'), ['spot']);
-  assert.deepEqual(missingRoles(['question', 'concept'], 'teach', {}, 'concept'), []); // a concept may come before the picture
-  const { boards, ...header } = good;
-  const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-  const run = async (written) => {
-    const dir = mkdtempSync(join(tmpdir(), 'live-complete-'));
-    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
-    // The writer leaves out the answer (between the steps and "spot") and the recap (the last board).
-    writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => !['answer', 'recap'].includes(b.role))].map((b) => JSON.stringify(b)).join('\n'));
-    written.forEach((b, i) => writeFileSync(join(dir, `board-write-${i + 1}.txt`), JSON.stringify(b)));
-    const outDir = join(dir, 'out');
-    const result = await liveLesson({ q, constants, lesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} }).catch((e) => e);
-    return { result, outDir, dir };
+  writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(typo));
+  const answerAt = typo.boards.findIndex((b) => b.role === 'answer'), spotAt = typo.boards.findIndex((b) => b.role === 'spot'), checked = [];
+  const check = async (plan, board, { bi }) => {
+    checked.push(bi);
+    if (bi === 4) return { ok: true, fixes: [{ find: '74.61', replace: '74.16', why: 'the facts give 74.16 kJ' }, { find: 'not on this board', replace: 'x' }] };
+    if (bi === 2) return { ok: true, fixes: [{ find: board.beats[0].say.split(' ').slice(0, 3).join(' '), replace: '{{no_such_fact}}' }] };
+    if (bi === spotAt || bi === answerAt) return { ok: false, fixes: [], why: 'leaked reasoning: "Wait, check"' };
+    return { ok: true, fixes: [] };
   };
-  // The answer board without its cue, as a cheap writer might write it: the harness adds the cue on the options.
-  const answer = structuredClone(boards.find((b) => b.role === 'answer'));
-  delete answer.beats[0].cues;
-  const ok = await run([answer, boards.at(-1)]);
-  assert.ok(!(ok.result instanceof Error), ok.result.message);
-  assert.deepEqual(ok.result.plan.boards.map((b) => b.role), boards.map((b) => b.role)); // each where it belongs
-  assert.deepEqual(ok.result.summary.written.map((w) => w.role), ['answer', 'recap']);
-  assert.deepEqual(ok.result.summary.lesson.errors, []);
-  assert.match(readFileSync(join(ok.outDir, 'ai', 'board-write-1.prompt.txt'), 'utf8'), /WRITE the missing board \(after "Step 4 of 4 · Cubic metres to litres", before "How to spot[^"]*"\): role "answer"[\s\S]*pick option E/);
-  assert.equal(liveFeed(ok.outDir).status, 'done');
-  // When the answer board cannot be written, the lesson fails, and what played keeps playing.
-  const bad = await run([]);
-  assert.match(bad.result.message, /"answer" board/);
-  const feed = liveFeed(bad.outDir);
-  assert.equal(feed.status, 'failed');
-  assert.ok(feed.segments.length > 5);
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), check, log: (m) => logs.push(m) });
+  assert.deepEqual(checked.sort((a, b) => a - b), typo.boards.slice(1).map((_, i) => i + 1)); // every written board, not the question board
+  assert.equal(r.plan.boards[4].beats[4].show[0].tex, 'q = 74.16\\ \\text{kJ}');
+  assert.ok(logs.some((m) => /board 5 has no "not on this board"/.test(m)) && logs.some((m) => /a fix to board 3 was refused by the board check/.test(m)));
+  // A failed board is left out; a failed answer board becomes the verified answer, with no model call.
+  assert.ok(!r.plan.boards.some((b) => b.role === 'spot'));
+  const answer = r.plan.boards.find((b) => b.role === 'answer');
+  assert.equal(answer.title, 'The answer');
+  assert.deepEqual(answer.beats[0].cues, [{ do: 'answer', target: 'o.E', at: 'option E' }]);
+  assert.deepEqual(r.summary.held.map((h) => h.role), ['answer', 'spot']);
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.deepEqual(r.summary.lesson.errors, []);
+  assert.match(readFileSync(join(dir, 'out', 'seg', '4.json'), 'utf8'), /74\.16/); // the page plays the fixed board
+});
+await test('live: a board is shown as soon as it and the boards before it are ready, not when the lesson is written', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-gate-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1)].map((b) => JSON.stringify(b)).join('\n'));
+  // Board 4's check is slow: the boards after it wait for it, the ones before it do not.
+  const check = async (plan, board, { bi }) => { if (bi === 3) await new Promise((ok) => setTimeout(ok, 400)); return { ok: true, fixes: [] }; };
+  process.env.REPLAY_DELAY = '2'; // stream as a model does
+  let r;
+  try { r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), check, log: () => {} }); }
+  finally { delete process.env.REPLAY_DELAY; }
+  const shown = r.summary.boards;
+  assert.deepEqual(shown.map((b) => b.bi), boards.map((_, i) => i)); // in the order written
+  assert.ok(shown[1].ready < r.summary.timeline['lesson written'], 'the first lesson board plays while the rest is written');
+  assert.ok(shown[3].ready - shown[3].written >= 0.4 && shown[4].ready >= shown[3].ready);
+});
+await test('live: no model call writes a board the writer left out: a missing answer becomes the verified answer board, other gaps are reported', async () => {
+  const { liveFeed } = await import('./live.mjs');
+  const { boards, ...header } = good;
+  const dir = mkdtempSync(join(tmpdir(), 'live-missing-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1).filter((b) => !['answer', 'recap'].includes(b.role))].map((b) => JSON.stringify(b)).join('\n'));
+  const outDir = join(dir, 'out');
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {} });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.deepEqual([r.plan.boards.at(-1).role, r.plan.boards.at(-1).title], ['answer', 'The answer']);
+  assert.deepEqual(r.summary.lesson.errors, []);
+  assert.ok(r.summary.lesson.shape.some((e) => /"recap"/.test(e.message)));
+  assert.equal(liveFeed(outDir).status, 'done');
 });
 
 await test('live: a cue for an existing wrong option is repaired before publishing', async () => {
@@ -751,7 +724,7 @@ await test('live: a question with the reader\'s fields gets its board at once, f
       { text: '72.16 kJ of heat', spoken: '72.16 kilojoules of heat', means: 'heat at constant pressure', kind: 'given' }, { text: 'volume expansion', spoken: 'volume expansion', means: 'volume change', kind: 'unknown' }] };
   const outDir = join(dir, 'out');
   const r = await liveLesson({ q: { ...q, ...fields }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' },
-    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {}, check: async () => { throw new Error('no browser'); } });
+    label: 'Question 1', llm: `replay:${dir}`, outDir, log: () => {}, snapshot: async () => { throw new Error('no browser'); } });
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']); // no question board call
   assert.equal(liveFeed(outDir).status, 'done'); // the board pictures failed after it played: still done
   assert.equal(r.plan.boards[0].beats[0].say.startsWith('Question one. A reaction occurs'), true);
@@ -1271,7 +1244,7 @@ await test('reader: the spoken question, its quantities, topic and concepts are 
 });
 
 await test('live: after the boards played, a wrong or missing answer fails the lesson; its shape does not', async () => {
-  const { isBlocking } = await import('./live.mjs');
+  const { isBlockingLessonError: isBlocking } = await import('../plan/validate.mjs');
   assert.ok(isBlocking({ path: 'answer', message: 'the answer is option B but no "answer" cue picks it' }));
   assert.ok(isBlocking({ path: 'boards', message: 'the Quick solve style needs a "answer" board' }));
   assert.ok(!isBlocking({ path: 'boards[0]', message: 'the first board must be the question' }));
@@ -1307,7 +1280,7 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   assert.match(prompt, /add "concepts"/); // the reader named none: the writer does
   assert.doesNotMatch(plannerPrompt({ ...q, concepts: ['enthalpy'] }, solved, facts, verified, 'teach'), /concepts|\nSTUDENT \(/);
   assert.doesNotMatch(plannerSystem('teach'), /\nSTUDENT \(/); // the cached prefix is the same for every student
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const base = { label: 'Question 1', style: 'teach', options: {}, verified, source: { text: q.text }, facts };
   const theirs = lessonStream({ ...base, concepts: ['enthalpy', 'work'] });
   theirs.push(JSON.stringify({ topic: 't', concepts: ['Other'] }));
@@ -1695,7 +1668,7 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
 await test('libra-tts voice/style mapping and printed Question N propagation into plan labels', async () => {
   const { LIBRA_VOICES, LIBRA_ALL_STYLES, libraStyle, libraVoice } = await import('../tts.mjs');
   const { plannerPrompt } = await import('./prompts.mjs');
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
 
   for (const v of Object.keys(LIBRA_VOICES)) assert.equal(libraVoice(v.toUpperCase()), v);
   assert.equal(libraVoice('Charon'), 'aliya');
@@ -1724,7 +1697,7 @@ await test('libra-tts voice/style mapping and printed Question N propagation int
 });
 
 await test('live: a broken JSON Lines record is repaired when it ended cleanly, and never consumes the boards after it', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
   const brokenIdea = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
   const repairedIdea = { role: 'idea', title: 'The big idea', beats: [{ say: 'Count all pairs.' }] };
@@ -1750,7 +1723,7 @@ await test('live: a broken JSON Lines record is repaired when it ended cleanly, 
 });
 
 await test('live: recovery finds the next complete board after indented or wrapped JSON Lines damage', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
   const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
   const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
@@ -1773,7 +1746,7 @@ await test('live: recovery finds the next complete board after indented or wrapp
 });
 
 await test('live: one-line headers do not break multiline board framing', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
   const idea = { role: 'idea', title: 'Explain pairs', beats: [{ say: 'Count pairs.' }] };
   const nested = { role: 'step', title: 'Nested board', beats: [{ say: 'Do not promote this.' }] };
@@ -1786,7 +1759,7 @@ await test('live: one-line headers do not break multiline board framing', async 
 });
 
 await test('live: recovery repairs a missing list bracket in a later board', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
   const broken = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
   const step = '{"role":"step","title":"Count pairs","beats":[{"say":"Count.","show":[{"type":"text","text":"Pair"},"cues":[]}]}';
@@ -1802,7 +1775,7 @@ await test('live: recovery repairs a missing list bracket in a later board', asy
 });
 
 await test('live: factory-alarm boards nested inside beats are not promoted', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
   const nested = { role: 'step', title: 'Calculate a rate', beats: [{ say: 'Use the conditional rate.' }] };
   const payload = '{"topic":"Alarms","boards":[{"role":"idea","title":"The big idea","beats":[{"say":"Start here."},' +
@@ -1814,7 +1787,7 @@ await test('live: factory-alarm boards nested inside beats are not promoted', as
 });
 
 await test('live: lessonStream.pushDelta streams header and boards incrementally inside one JSON object', async () => {
-  const { lessonStream } = await import('./live.mjs');
+  const { lessonStream } = await import('./writer.mjs');
   const stream = lessonStream({
     label: 'Question 9',
     style: 'quick',
