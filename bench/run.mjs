@@ -175,7 +175,7 @@ async function lessonCase(c) {
   const cost = usageSince(usage0);
   return {
     id: c.id, ok: status === 'done', error: status === 'done' ? null : error || lesson.error || status, jobId, part,
-    read: seen.read ?? null, lessonStarted, firstPlayable, done, stall: round(stall, 1),
+    read: seen.read ?? null, lessonStarted, firstPlayable, lastBoard: segs.at(-1)?.at ?? null, done, stall: round(stall, 1),
     boards: segs.length, seconds: round(segs.reduce((a, s) => a + s.dur, 0), 1),
     words: (plan?.boards || []).reduce((n, b) => n + (b.beats || []).reduce((m, x) => m + String(x.say || '').split(/\s+/).filter(Boolean).length, 0), 0),
     calls: summary?.calls?.length ?? lesson.usage?.calls ?? null, output: summary?.totals?.output ?? lesson.usage?.output ?? null,
@@ -278,8 +278,8 @@ try {
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);
-console.log(`\n${'lesson'.padEnd(20)}${col('read')}${col('started')}${col('1st play')}${col('stall')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
-for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.read)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
+console.log(`\n${'lesson'.padEnd(20)}${col('read')}${col('started')}${col('1st play')}${col('stall')}${col('last bd')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
+for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.read)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.lastBoard)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
 for (const [name, f] of Object.entries(results.flows)) console.log(`${name.padEnd(20)}${f.ok ? 'ok' : `FAILED: ${f.why}`}${f.usd ? `  $${f.usd}` : ''}`);
 const out = flag('json');
 if (out) writeFileSync(out, `${JSON.stringify(results, null, 1)}\n`);
