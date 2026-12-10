@@ -1999,4 +1999,26 @@ await test('efficiency & live edits: single low solver, edit/example board chang
   assert.equal(off.attrs.request, longReq);
   assert.equal(off.body, 'Simplify this board');
 });
+
+await test('check: leaked reasoning fails a board or an explanation; teaching phrasing does not', async () => {
+  const { checkBoard, leaked } = await import('./check.mjs');
+  // The Dec 10 practice explanation: second thoughts and a recalculation, shown to a student.
+  const dec10 = 'Since 1.5 = 1.5, they are in stoichiometric amounts? Wait, check: need 1.5 mol H2. Actually, if they are exactly in ratio, neither is limiting. Let\'s recalc: 14.0 g / 28.0 = 0.5 mol.';
+  assert.ok(leaked(dec10));
+  for (const ok of ['What actually happens to the atoms is that they rearrange.', 'There is no solution with a negative mass.', 'Let me check your work: the first line is right.'])
+    assert.equal(leaked(ok), null, ok);
+  assert.equal(leaked('Wait, let\'s think about what that means.', { spoken: true }), null); // a teacher may say it
+  assert.ok(leaked('Wait, let\'s think about what that means.')); // written in an explanation it is a second thought
+  assert.ok(leaked('So the moles are 2.1. Actually, no: I made a mistake, it is 2.0.', { spoken: true }));
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const clean = await checkBoard(plan, plan.boards[4], { bi: 4 });
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.fixes, []);
+  const typed = structuredClone(plan.boards[4]);
+  typed.beats[0].say = 'The heat is 74.61 kilojoules. Let\'s recalc: no, it is a bit less.';
+  const bad = await checkBoard(plan, typed, { bi: 4 });
+  assert.equal(bad.ok, false);
+  assert.match(bad.why, /leaked reasoning/);
+  assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
+});
 console.log(`${n} passed`);

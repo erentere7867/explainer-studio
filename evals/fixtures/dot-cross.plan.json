@@ -1,0 +1,538 @@
+{
+ "version": 1,
+ "topic": "Dot and cross product of vectors",
+ "key_sentence": "The dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane.",
+ "answer": {
+  "text": "|F| = 10 N, along −z (into the page)"
+ },
+ "colors": {
+  "blue": "the force or velocity vector",
+  "orange": "the direction of motion or the second vector",
+  "green": "the perpendicular part or the out-of-plane direction",
+  "grey": "grey"
+ },
+ "concepts": [
+  "dot product",
+  "cross product",
+  "components",
+  "angle between vectors",
+  "right-hand rule"
+ ],
+ "label": "Two ways to multiply vectors",
+ "style": "topic",
+ "options": {
+  "recap": true,
+  "pauses": true
+ },
+ "source": {
+  "text": "Two ways to multiply vectors\nDot and cross product of vectors, built from components and an angle, for a student starting electromagnetic theory\nAfter this lesson the student can compute a dot product and a cross product from components, say what geometric thing each one measures, and choose the right product for a given physical question.\nvectors have components along x and y\nthe Pythagorean theorem and basic trigonometry (sin, cos of 30, 60, 90)\nforce and work from high school mechanics: work is force times distance along the motion\nYou drag a box along the floor with a rope. The rope pulls at 60 degrees above the floor with 100 N of force, and the box slides 10 m along the floor.\nThe force is 100 N and the distance is 10 m, so is the work 1000 J? Pulling at an angle still pulls, doesn't it?\nOne arrow for the force at 60 degrees above a horizontal floor line, with a dashed drop line showing the part of the force along the floor; beside it the same two arrows redrawn tail to tail in a small square grid of x and y axes\nthe floor line, horizontal\nthe blue force arrow at 60 degrees from the floor\nthe dashed drop from the arrow tip down to the floor, marking the along-floor part\nthe small grid with the same two arrows tail to tail, blue force and orange floor direction\nsketch\nOnly the along part counts\nWhen a force and a motion point in different directions, only the part of the force along the motion does work. Here that part is 100 times cos 60 degrees, so 50 N, and the work is 50 times 10, so 500 J, not 1000 J.\nthe along-part rule, no symbol yet\nMultiply the lengths, times the angle\nFor any two vectors, take their lengths, multiply, and multiply by the cosine of the angle between them, measured tail to tail. That single number is the dot product. It is largest when they point the same way, zero when they are at right angles, and negative when the angle is wider than a right angle.\ndot product, written A dot B, a scalar with no unit of its own (units of the two vectors multiplied)\nSame numbers, no angle needed\nWrite each vector as components. Multiply matching components and add: A dot B equals A_x B_x plus A_y B_y. This gives the same number as the lengths-and-cosine recipe, so you never have to measure an angle.\ncomponent formula for the dot product\nWorked example: force at an angle on a moving charge\nA charge moves with velocity v = (3, 4, 0) m/s in a magnetic field B = (0, 0, 2) T. The magnetic force on it is q times (v cross B), and here q = 1 C. Find the force vector's size in newtons and its direction along z (state whether it is +z or −z).\nOn the small grid, draw the velocity arrow 3 right and 4 up, and the field arrow pointing out of the page along z. The cross product needs only the x and y parts of v, because B has no x or y part. Remember z points out of the page, so the right-hand rule will tell you whether the force comes out of the page (+z) or goes into it (−z).\nThe work is just 100 N times 10 m, so 1000 J. The angle doesn't matter because the force still pulls.\nBoth numbers are given and multiplying them is what work meant in the simple case where the pull was straight along the floor, so it feels like the same rule.\nPull the rope straight up instead: 100 N upward, box slides 10 m sideways. The box gains no energy from that pull, so the work is zero, not 1000 J.\nMultiply the lengths and the cosine of the angle between them; only the part along the motion does work.\nTwo vectors are at right angles, both 5 units long. What is their dot product, and what is the size of their cross product?\nDot product 0; cross product size 25.\nCosine of 90 degrees is 0 and sine of 90 degrees is 1, so the dot product keeps nothing and the cross product keeps everything.\nThe dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane.\nUsing the cross product to write the magnetic force law F = q v cross B, and the dot product to define electric flux\ndot product\ncross product\ncomponents\nangle between vectors\nright-hand rule\nthe force or velocity vector\nthe direction of motion or the second vector\nthe perpendicular part or the out-of-plane direction",
+  "options": [],
+  "constants": ""
+ },
+ "facts": {
+  "force_vector": {
+   "value": "[8.0, -6.0, 0.0]",
+   "unit": "N",
+   "means": "q(v x B)"
+  },
+  "force_magnitude": {
+   "value": 10,
+   "unit": "N",
+   "means": ""
+  },
+  "z_component": {
+   "value": 0,
+   "unit": "N",
+   "means": "component along z"
+  },
+  "direction_xy": {
+   "value": "[0.8, -0.6]",
+   "unit": "",
+   "means": "unit vector in xy-plane"
+  },
+  "sign_error": {
+   "value": -10,
+   "unit": "N",
+   "means": "reversing v x B direction",
+   "trap": true
+  }
+ },
+ "computed": {
+  "q": 1,
+  "mag": 10
+ },
+ "boards": [
+  {
+   "role": "hook",
+   "title": "100 N over 10 m: is the work 1000 J?",
+   "beats": [
+    {
+     "say": "You drag a heavy box across the floor with a rope. The rope pulls with 100 newtons, but it is tilted up at 60 degrees above the floor, and the box slides 10 metres along the floor.",
+     "show": [
+      {
+       "type": "text",
+       "text": "Rope: {blue|100 N} at 60° above the floor"
+      },
+      {
+       "type": "text",
+       "text": "Box slides: {orange|10 m} along the floor"
+      }
+     ]
+    },
+    {
+     "say": "Force times distance along the motion gives the work, you have done that since mechanics. So is the work 100 times 10, a thousand joules? Pulling at an angle still pulls, doesn't it? Pause and commit to a number.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Puzzle",
+       "text": "Is the work $100 \\times 10 = 1000$ J?"
+      }
+     ],
+     "pause": 5
+    }
+   ]
+  },
+  {
+   "role": "picture",
+   "title": "Picture it: split the pull into two parts",
+   "beats": [
+    {
+     "say": "Here is the whole picture. Along the floor runs a horizontal line, the direction the box actually slides.",
+     "show": [
+      {
+       "type": "sketch",
+       "id": "sk",
+       "x": [
+        0,
+        6
+       ],
+       "y": [
+        0,
+        4
+       ],
+       "shapes": [
+        {
+         "id": "floor",
+         "kind": "arrow",
+         "from": [
+          0.5,
+          0.7
+         ],
+         "to": [
+          5.5,
+          0.7
+         ],
+         "color": "orange",
+         "label": "motion"
+        },
+        {
+         "id": "angle60",
+         "kind": "angle",
+         "at": [
+          0.5,
+          0.7
+         ],
+         "start": 0,
+         "end": 60,
+         "r": 0.9,
+         "color": "grey"
+        }
+       ]
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Now the blue force arrow leaves the floor at 60 degrees, a hundred newtons of pull along the rope.",
+     "show": [
+      {
+       "type": "text",
+       "side": "right",
+       "text": "{blue|F = 100 N at 60°}"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Drop a dashed line from the arrow tip straight down to the floor. That foot marks the part of the pull lying along the motion, the only part that does work.",
+     "show": [
+      {
+       "type": "math",
+       "side": "right",
+       "tex": "F_{\\parallel} = 100\\cos 60^\\circ = 50\\ \\text{N}"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "Beside it, the same two arrows are redrawn tail to tail in a small grid of x and y axes, blue force and orange floor direction, with the angle between them.",
+     "show": [
+      {
+       "type": "text",
+       "side": "right",
+       "text": "Work $= 50 \\times 10 = 500$ J, not 1000 J"
+      }
+     ],
+     "cues": []
+    },
+    {
+     "say": "So the two products do different jobs. The dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "side": "right",
+       "title": "Key sentence",
+       "text": "The dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane."
+      }
+     ],
+     "cues": []
+    }
+   ],
+   "derived": []
+  },
+  {
+   "role": "build",
+   "title": "Only the along part counts",
+   "beats": [
+    {
+     "say": "So back to the box. Only the part of the force along the motion does work. That part is the whole 100 newtons times the cosine of 60 degrees. Cosine of 60 is a half, so 50 newtons. Fifty newtons over 10 metres is 500 joules.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\blue{100}\\cos 60^\\circ = \\green{50}\\ \\text{N}"
+      },
+      {
+       "type": "math",
+       "tex": "W = \\green{50}\\times\\orange{10} = 500\\ \\text{J}"
+      }
+     ]
+    },
+    {
+     "say": "So the answer to the puzzle is no: 500 joules, not a thousand. Notice what just happened. Two vectors, an angle between them, and the rule keeps the along part: multiply the lengths by the cosine of the angle. Hold onto that rule; it gets a name in a moment.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "The along-part rule",
+       "text": "length × length × cos(angle between them)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "build",
+   "title": "Multiply the lengths, times the angle",
+   "beats": [
+    {
+     "say": "For any two vectors, take their lengths, multiply them, and multiply by the cosine of the angle between them, measured tail to tail. One number comes out. That number is the dot product.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\vec{A}\\cdot\\vec{B} = |\\vec{A}|\\,|\\vec{B}|\\cos\\theta"
+      }
+     ]
+    },
+    {
+     "say": "Watch what it does as the angle changes. Pointing the same way, cosine is 1, so the dot is as big as it can be. At right angles cosine is 0, so the dot is 0. Past a right angle cosine goes negative, so the dot goes negative. And its units are the units of the two vectors multiplied: newton metres here, which is joules.",
+     "show": [
+      {
+       "type": "table",
+       "rows": [
+        [
+         "angle",
+         "dot product"
+        ],
+        [
+         "0°",
+         "largest, + $|A||B|$"
+        ],
+        [
+         "90°",
+         "0"
+        ],
+        [
+         "150°",
+         "negative"
+        ]
+       ]
+      },
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Name",
+       "text": "**dot product**, $\\vec{A}\\cdot\\vec{B}$ (a scalar)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "build",
+   "title": "Same numbers, no angle needed",
+   "beats": [
+    {
+     "say": "You already write vectors as components along x and y, and the dot product works straight from those. Multiply the matching components and add. A dot B equals A x times B x, plus A y times B y.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\vec{A}\\cdot\\vec{B} = A_xB_x + A_yB_y"
+      },
+      {
+       "type": "math",
+       "tex": "\\vec{A}=(3,4),\\ \\vec{B}=(3,4)\\ \\Rightarrow\\ 9 + 16 = 25"
+      }
+     ]
+    },
+    {
+     "say": "Check it on our force and motion. Along the floor is 5 units, the force has components 5 and 8.66. Matching parts: 5 times 5 is 25, plus 8.66 times 0 is 0, so 25, which is 5 times 5. Exactly what the lengths and cosine gave, with no protractor.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "rule",
+       "title": "Why it helps",
+       "text": "same answer as lengths × cosine, no angle to measure"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "example",
+   "title": "Worked example: force on a moving charge",
+   "beats": [
+    {
+     "say": "Now a physics case where the angle is a right angle, so the dot product would give nothing. A charge moves with velocity 3, 4, 0 metres per second in a magnetic field of 0, 0, 2 tesla. The magnetic force is the charge times v cross B, with the charge 1 coulomb. Find the force's size and whether it points along plus z or minus z.",
+     "show": [
+      {
+       "type": "text",
+       "text": "$\\vec{v} = (\\blue{3}, \\blue{4}, 0)$ m/s   $\\vec{B} = (0, 0, 2)$ T   $q = 1$ C"
+      },
+      {
+       "type": "math",
+       "tex": "\\vec{F} = q\\,\\vec{v}\\times\\vec{B}"
+      }
+     ]
+    },
+    {
+     "say": "On the small grid: the blue velocity arrow is 3 right and 4 up, and the field arrow points out of the page along z. The field has no x or y part, so only the x and y parts of the velocity can become sideways to it. Remember, z points out of the page.",
+     "show": [
+      {
+       "type": "sketch",
+       "id": "g",
+       "side": "right",
+       "x": [
+        -1,
+        6
+       ],
+       "y": [
+        -1,
+        6
+       ],
+       "shapes": [
+        {
+         "id": "ax",
+         "kind": "segment",
+         "from": [
+          0,
+          0
+         ],
+         "to": [
+          5.5,
+          0
+         ],
+         "color": "grey",
+         "label": "x"
+        },
+        {
+         "id": "ay",
+         "kind": "segment",
+         "from": [
+          0,
+          0
+         ],
+         "to": [
+          0,
+          5.5
+         ],
+         "color": "grey",
+         "label": "y"
+        },
+        {
+         "id": "v",
+         "kind": "arrow",
+         "from": [
+          0,
+          0
+         ],
+         "to": [
+          3,
+          4
+         ],
+         "color": "blue",
+         "label": "v"
+        },
+        {
+         "id": "b",
+         "kind": "arrow",
+         "from": [
+          4.5,
+          1.5
+         ],
+         "to": [
+          4.5,
+          3
+         ],
+         "color": "orange",
+         "label": "B (out of page)"
+        }
+       ]
+      }
+     ],
+     "cues": [
+      {
+       "do": "reveal",
+       "target": "g.v",
+       "at": "3 right and 4 up"
+      },
+      {
+       "do": "reveal",
+       "target": "g.b",
+       "at": "points out of the page"
+      }
+     ]
+    },
+    {
+     "say": "Cross the x and y parts only: 4 times 2 minus 0 times 0 is 8, and 0 times 0 minus 3 times 2 is minus 6. So the force vector before the charge is 8, minus 6, 0. Its z part is zero.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "\\vec{v}\\times\\vec{B} = (4\\cdot 2 - 0, \\ 0 - 3\\cdot 2, \\ 0) = (8, -6, 0)"
+      }
+     ]
+    },
+    {
+     "say": "With a charge of 1 coulomb, the force is that vector itself. Its size is the square root of 64 plus 36, the square root of 100, so 10 newtons. The z part is zero, so the right-hand rule gives no out-of-page direction for this setup: the force lies in the page, along 0.8 and minus 0.6.",
+     "show": [
+      {
+       "type": "math",
+       "tex": "|\\vec{F}| = \\sqrt{8^2 + 6^2} = \\sqrt{100} = 10\\ \\text{N}"
+      },
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Result",
+       "text": "{green|$|\\vec{F}| = 10$ N}, z-part 0 N, along $(0.8, -0.6)$ in the plane"
+      }
+     ]
+    },
+    {
+     "say": "Does the size make sense? The velocity is at right angles to the field, so the cross product keeps everything: 5 metres per second times 2 tesla is 10 newtons. And nothing along the motion, which is why a magnetic force never does work on a charge.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Check",
+       "text": "$v \\perp B$: cross product keeps all → $5 \\times 2 = 10$ N ✓"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "mistake",
+   "title": "The usual mistake",
+   "beats": [
+    {
+     "say": "Here is what people write first: the work is 100 newtons times 10 metres, 1000 joules. The angle doesn't matter because the force still pulls. It is tempting because both numbers are given and multiplying them is exactly what work meant when the pull was straight along the floor.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "warn",
+       "title": "Tempting",
+       "text": "$100\\,\\text{N} \\times 10\\,\\text{m} = 1000$ J"
+      }
+     ]
+    },
+    {
+     "say": "Here is what breaks it. Pull the rope straight up instead: 100 newtons upward, and the box still slides 10 metres sideways. The box gains no energy from that vertical pull at all. So the work is zero, not 1000 joules.",
+     "show": [
+      {
+       "type": "text",
+       "text": "pull straight up, slide sideways → work **0 J**"
+      }
+     ]
+    },
+    {
+     "say": "The right idea: multiply the lengths and the cosine of the angle between them. Only the part along the motion does work.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "Right",
+       "text": "$|\\vec{A}||\\vec{B}|\\cos\\theta$: only the {orange|along} part counts"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "try",
+   "title": "Your turn",
+   "beats": [
+    {
+     "say": "Your turn. Two vectors are at right angles, both 5 units long. What is their dot product, and how big is their cross product? Pause and work it out.",
+     "show": [
+      {
+       "type": "text",
+       "text": "$|\\vec{A}| = |\\vec{B}| = 5$, angle $90^\\circ$"
+      }
+     ],
+     "pause": 5
+    },
+    {
+     "say": "Dot product zero, cross product size 25. The cosine of 90 degrees is zero, so the dot product keeps nothing. The sine of 90 degrees is one, so the cross product keeps everything: 5 times 5 times 1.",
+     "show": [
+      {
+       "type": "box",
+       "kind": "answer",
+       "title": "Answer",
+       "text": "$\\vec{A}\\cdot\\vec{B} = 0$,  $|\\vec{A}\\times\\vec{B}| = 25$"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "recap",
+   "title": "Recap",
+   "beats": [
+    {
+     "say": "So the dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane. To use either, multiply the matching components and remember what the angle does at 0 and 90 degrees. The mistake to avoid: multiplying two lengths and ignoring the angle, which gave us 1000 instead of 500. Next, use the cross product to write the magnetic force law, F equals q v cross B, and the dot product to define electric flux.",
+     "show": [
+      {
+       "type": "list",
+       "items": [
+        "**Dot:** $|\\vec{A}||\\vec{B}|\\cos\\theta$, a scalar",
+        "**Cross:** $|\\vec{A}||\\vec{B}|\\sin\\theta$, sideways, out of plane",
+        "**Not:** multiply lengths, ignore the angle"
+       ]
+      },
+      {
+       "type": "box",
+       "kind": "idea",
+       "title": "In one line",
+       "text": "The dot product keeps the along part; the cross product keeps the sideways part and turns it out of the plane."
+      },
+      {
+       "type": "note",
+       "text": "Next: F = q v × B, and electric flux"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
