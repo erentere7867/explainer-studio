@@ -908,6 +908,9 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .agent-ask .opts { display: grid; gap: var(--s2); grid-template-columns: 1fr; }
 .agent-ask .opt { min-height: var(--touch); padding: var(--s2) var(--s4); text-align: left; font: inherit; font-weight: 500; color: var(--ink); background: transparent; border: 1px solid var(--line-2); border-radius: var(--r-md); cursor: pointer; transition: border-color var(--fast), background var(--fast); }
 .agent-ask .opt:hover { border-color: var(--ink); background: var(--surface-2); }
+.agent-ask .opt.primary { background: var(--cta); color: var(--on-cta); border-color: var(--cta); }
+.agent-ask .opt.primary:hover { background: var(--cta); border-color: var(--ink); }
+.agent-confirm p { margin: 0; }
 .agent-ask .own { display: flex; align-items: center; gap: var(--s1); border-bottom: 1px solid var(--line-2); }
 .agent-ask .own:focus-within { border-color: var(--ink); }
 .agent-ask .own input { flex: 1; min-width: 0; height: var(--touch); border: 0; outline: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); }

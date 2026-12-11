@@ -904,7 +904,7 @@ try {
     const started = await tool('explain_question').run({ question: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', style: 'explain', course_id: phys.id }, A);
     assert.deepEqual(started.ui, { cards: [{ type: 'upload', job: 'cccccccccccc', fresh: true }], refresh: 'jobs', open: '/u/cccccccccccc?new=1' });
     const args = { from_message: true }, asks = tool('explain_question').confirm(args, { ...A, message: 'A ball is thrown up at 12 m/s. How high does it go?\n(g = 9.8)', lessonsLeft: () => 12 });
-    assert.deepEqual(asks, { title: 'A ball is thrown up at 12 m/s. How high does it go?', detail: 'Video lesson · Quick solve · about 1.5–3 min · the answer is checked by code',
+    assert.deepEqual(asks, { title: 'A ball is thrown up at 12 m/s. How high does it go?', detail: 'Video lesson · Quick solve · as long as the problem needs · the answer is checked by code',
       cost: 'Uses 1 of your lessons this month (12 left)', yes: 'Start the lesson', no: 'Not now' });
     assert.deepEqual(args, { from_message: false, question: 'A ball is thrown up at 12 m/s. How high does it go?\n(g = 9.8)' }); // what runs once the student says yes
     assert.throws(() => tool('explain_question').confirm({ question: 'Find x if 2x = 4, then 3x.' }, { ...A, lessonsLeft: () => 0 }), /no lessons left this month.*free practice/);

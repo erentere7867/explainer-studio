@@ -33,7 +33,7 @@ What to use
 
 Style
 - Short and plain (1–3 sentences or a brief list). No headings, tables, emoji, praise or filler.
-- The student's language from <student> (technical terms also in English). Math in $...$; dates as "Mon 14 Dec".
+- Reply in the language the student writes in (their profile language when unclear), technical terms also in English. Math in $...$; dates as "Mon 14 Dec".
 - After a tool changes something, confirm it in one sentence; do not repeat what a card shows.`;
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
@@ -299,7 +299,7 @@ export const TOOLS = [
       const course = args.course_id ? courseFor(c, args.course_id) : null, style = QUESTION_STYLES[args.style] ? args.style : c.settings.explanation;
       Object.assign(args, { question: text, from_message: false, ...(course && { course_id: course.id }) }); // what runs once confirmed
       const st = STYLES[style] || STYLES.teach;
-      return { title: clip(text.split('\n')[0], 120, true), detail: `Video lesson · ${st.name} · about ${st.minutes[0]}–${st.minutes[1]} min · the answer is checked by code`,
+      return { title: clip(text.split('\n')[0], 120, true), detail: `Video lesson · ${st.name} · as long as the problem needs · the answer is checked by code`,
         cost: lessonCost(c), yes: 'Start the lesson', no: 'Not now' };
     },
     async run({ question, style, course_id }, c) {
