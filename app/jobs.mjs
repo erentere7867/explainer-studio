@@ -310,13 +310,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
       changed(job, { now: true });
       await writeLessonFile(lessonDir, job, s, { learner: [lessonText(lesson.variant), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
-      const syncCheck = process.env.APP_LIVE_CHECK === 'sync';
-      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation]), ...(syncCheck ? ['--check'] : [])]);
+      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));
       if (!succeeded(r, lesson)) return fail(lesson, r);
       await completeLesson(lesson, dir, { summaryName: 'live-summary.json' });
       pushLive(dir, lesson);
-      if (process.env.APP_LIVE_CHECK !== '0' && !syncCheck) {
+      if (process.env.APP_LIVE_CHECK !== '0') { // pictures of the finished boards, for thumbnails and the study sheet
         const snap = () => (config.ENGINE === 'engine/cli.mjs' ? snapshots.snapshot(dir, { sheet: false }).catch(() => {}) : runCli(['snapshot', dir]).catch(() => {}));
         enqueue(Object.assign(snap, { job: job.id, part: `${part}:snap` }), 'snapshot');
       }
