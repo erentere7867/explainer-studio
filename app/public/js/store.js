@@ -121,6 +121,7 @@ export function listen() {
     on('library', (d) => setLibrary(d.jobs));
     on('job', upsert);
     on('removed', (d) => remove(d.id));
+    on('reminder', (r) => window.dispatchEvent(new CustomEvent('reminder', { detail: r })));
     on('status', (d) => {
       if (!d) return;
       if (d.account) { store.account = d.account; emit(); }

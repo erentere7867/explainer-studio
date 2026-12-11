@@ -5,7 +5,7 @@ import { liveFeedAsync } from '../../engine/ai/live.mjs';
 import { reply, send, sendHtml, serveFile } from '../http.mjs';
 
 const exists = (file) => access(file).then(() => true, () => false);
-const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
+const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
@@ -43,7 +43,8 @@ export function createMediaRoutes({ config, jobs }) {
     const pub = PUBLIC_FILE.exec(url.pathname);
     if (pub) {
       const file = join(PUBLIC, pub[1]);
-      await serveFile(req, res, file, pub[1].startsWith('css/') ? { cacheControl: await appCache(url, file) } : {});
+      // The service worker is checked on every visit, so a deploy reaches it at once.
+      await serveFile(req, res, file, pub[1].startsWith('css/') ? { cacheControl: await appCache(url, file) } : pub[1] === 'sw.js' ? { cacheControl: 'no-cache' } : {});
       return true;
     }
     const font = FONT.exec(url.pathname);

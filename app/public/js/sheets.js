@@ -1,6 +1,7 @@
 // Modal sheets (settings, help, new question, account, concept detail, confirm/rename) and the library drawer.
 import { cleanQText, fill, h, icon, rich } from './dom.js';
 import { go } from './main.js';
+import { canNotify, notifying, setNotifying } from './notify.js';
 import { LABEL, LONG, api, currentSettings, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
@@ -90,6 +91,19 @@ function lookPicker(onPick) {
   return box;
 }
 
+// Study reminders as notifications on this device: the switch shows what the device really does.
+function notificationRow() {
+  const hint = h('small', {}, canNotify() ? 'Study reminders arrive even when the app is closed.' : 'On iPad and iPhone, add the app to the Home Screen first.');
+  const input = h('input', { type: 'checkbox', role: 'switch', class: 'toggle', disabled: !canNotify(), onchange: async () => {
+    input.disabled = true;
+    const why = await setNotifying(input.checked).catch((e) => e.message);
+    if (why) { input.checked = !input.checked; hint.textContent = why; }
+    input.disabled = false;
+  } });
+  notifying().then((on) => { input.checked = on; });
+  return h('label', { class: 'set-row' }, h('span', { class: 'set-text' }, h('b', {}, 'Notifications on this device'), hint), input);
+}
+
 export function openSettings({ onPencilOnlyChange } = {}) {
   const by = (keys) => keys.map((k) => store.settings.find((s) => s.key === k)).filter(Boolean).map((s) => control(s));
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Brightness' });
@@ -109,6 +123,7 @@ export function openSettings({ onPencilOnlyChange } = {}) {
       section('Narration', h('p', { class: 'set-note' }, 'For the next lesson you make. The lesson you are watching keeps its own.'), h('div', { class: 'set-list' }, by(['voice', 'tone', 'speed', 'gaps']))),
       section('Lessons', h('div', { class: 'set-list' }, by(['subtitles', 'pauses', 'pauseLength', 'recap']))),
       section('Writing', h('div', { class: 'set-list' }, control({ key: 'pencilOnly', type: 'boolean', label: 'Write with Apple Pencil only' }, onPencilOnlyChange))),
+      section('Reminders', h('div', { class: 'set-list' }, notificationRow())),
       section('Help', h('div', { class: 'set-list' },
         link('How it works', 'Pauses, writing, circling to ask, the study sheet', () => { close(); openHelp(); }),
         link('Keyboard keys', 'For the lesson player', () => { close(); const done = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => done() }, 'Done') }); })))),
