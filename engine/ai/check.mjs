@@ -37,7 +37,8 @@ function checkPrompt(plan, facts, items) {
 }
 
 // Boards that need a model's eye wait here a moment for the boards written just after them, and go in one call.
-const batches = new WeakMap();
+// Once the writer has finished (flushChecks), nothing more is coming: what waits goes at once, and so does what follows.
+const batches = new WeakMap(), ended = new WeakSet();
 async function flush(plan, batch, { llm, facts, log }) {
   if (batch.sent) return;
   batch.sent = true;
@@ -79,9 +80,16 @@ export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.b
   if (leak || !llm || !(plan.style === 'topic' ? board.role !== 'hook' : untraced.length)) return verdict;
   return new Promise((resolve, reject) => {
     let batch = batches.get(plan);
-    if (!batch) batches.set(plan, (batch = { items: [], sent: false, timer: null }));
+    if (!batch) batches.set(plan, (batch = { items: [], sent: false, timer: null, opts: { llm, facts, log } }));
     batch.items.push({ bi: at, board, verdict, resolve, reject });
-    if (batch.items.length >= 3) flush(plan, batch, { llm, facts, log });
-    else batch.timer ??= setTimeout(() => flush(plan, batch, { llm, facts, log }), wait);
+    if (batch.items.length >= 3 || ended.has(plan)) flush(plan, batch, batch.opts);
+    else batch.timer ??= setTimeout(() => flush(plan, batch, batch.opts), wait);
   });
+}
+
+/** The lesson's writer is done: boards waiting for company are checked now, and later ones without waiting. */
+export function flushChecks(plan) {
+  ended.add(plan);
+  const batch = batches.get(plan);
+  if (batch) flush(plan, batch, batch.opts);
 }

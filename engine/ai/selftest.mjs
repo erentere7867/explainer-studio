@@ -1976,6 +1976,15 @@ await test('check: boards code cannot judge are read by a model, a few to a call
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
   const traced = await checkBoard(plan, plan.boards[0], { bi: 0, llm: 'replay:/nonexistent-must-not-call' });
   assert.deepEqual([traced.ok, traced.usage], [true, null]);
+  // The writer is done: a board waiting for company goes at once (no 10-second wait here), and so does a later one.
+  const { flushChecks } = await import('./check.mjs');
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  const lastPlan = { ...topic, boards: topic.boards.slice(0, 2) }, t0 = Date.now();
+  const waiting = checkBoard(lastPlan, topic.boards[2], { bi: 2, llm: `replay:${dir}`, wait: 10e3 });
+  flushChecks(lastPlan);
+  assert.ok((await waiting).usage && Date.now() - t0 < 5e3);
+  assert.ok((await checkBoard(lastPlan, topic.boards[1], { bi: 1, llm: `replay:${dir}`, wait: 10e3 })).usage && Date.now() - t0 < 5e3);
   // The model cannot be reached: the boards keep their deterministic verdicts.
   const lost = await checkBoard({ ...topic, boards: [] }, topic.boards[2], { bi: 2, llm: `replay:${join(dir, 'none')}`, wait: 5 });
   assert.deepEqual([lost.ok, lost.fixes, lost.usage], [true, [], null]);

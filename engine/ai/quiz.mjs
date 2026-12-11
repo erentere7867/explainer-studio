@@ -16,8 +16,8 @@ export const QUESTION_SYSTEM = `You write practice questions for a STEM student 
 - text: the question as the student reads it, self-contained, with each quantity that varies written once as {{name}}. Constants and fixed data (atomic masses, g, c) are typed as digits. Math in $...$.
 - given: each {{name}} as [lowest, highest, step], a realistic range where every combination makes sense (an actual yield below the theoretical one, a smaller mass of a reagent than of the sample…). Names are lower-case words, never Python keywords or built-ins (not yield, sum, min, lambda).
 - python: the givens already exist as variables; never assign to them. math is imported; import sympy or fractions if needed. fact(name, value, unit) for each result a step shows, three mistake(name, value, says) for real student slips computed from the same givens ("says" finishes "That is what you get if you…"), and last answer(value, unit). No print, no comments.
-- A question answered by a choice (which reagent is limiting, which expression is the derivative): add "options" (2–4 choices) and decide the answer in code, e.g. compare each choice with a sympy result, then answer(choice="<the exact text of that option>"); a mistake's value is then the choice a slip leads to. Numeric questions have no "options": the app builds the choices from your mistakes.
-- A symbolic result (a derivative, an integral): ask for its value at given numbers, or make it a choice question.
+- A question answered by a choice (which reagent is limiting, which expression is the derivative): add "options" (2–4 choices); the program gets them as the list "options" and decides in code, then answer(choice=options[k]); a mistake's value is then the option a slip leads to. Numeric questions have no "options": the app builds the choices from your mistakes.
+- A symbolic result (a derivative, an integral) is best asked as its value at given numbers; as a choice question, compute it with sympy and pick the option equal to it.
 - steps: 2–4 short worked steps. Every {{name}} in the text or the steps is a given or a variable the program assigns (or a simple expression of them, like {{n-1}}); every other number is a constant typed in the text.
 - concepts: 1–3 lower-case concept names. One idea per question; no question that needs a figure.`;
 
@@ -26,6 +26,8 @@ In the program compute the answer and call answer(value, unit="...") for a numer
 
 const MAX = { questions: 8, steps: 4, options: 4, given: 4 };
 const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
+const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
+const sameChoice = (option, choice) => choice != null && bare(option) === bare(choice);
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -139,7 +141,8 @@ export function drawGiven(given, seed) {
 }
 
 async function run(template, values) {
-  const code = `${PRELUDE}${Object.entries(values).map(([k, v]) => `${k} = ${v}\n`).join('')}${template.python}${EPILOGUE}`;
+  const choices = template.options?.length ? `options = ${JSON.stringify(template.options)}\n` : '';
+  const code = `${PRELUDE}${choices}${Object.entries(values).map(([k, v]) => `${k} = ${v}\n`).join('')}${template.python}${EPILOGUE}`;
   const r = await runPythonAsync(code, { timeout: 15e3 });
   if (!r.ok) return { why: `the program failed: ${String(r.error).trim().split('\n').slice(-1)[0].slice(0, 200)}` };
   try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { why: 'the program printed something else' }; }
@@ -153,7 +156,8 @@ const fill = (s, values, facts, places) => s.replace(PLACE, (m, raw, n) => {
   if (NAMED.test(k)) return m;
   // A small expression of givens and the program's numbers ({{n-1}}), worked out here.
   const scope = { ...Object.fromEntries(Object.entries(facts).filter(([, x]) => x.value != null).map(([key, x]) => [key, x.value])), ...values };
-  try { const v = exprNames(k).every((x) => x in scope) ? evalExpr(k, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : m; } catch { return m; }
+  const expr = k.replace(/\*\*/g, '^');
+  try { const v = exprNames(expr).every((x) => x in scope) ? evalExpr(expr, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : m; } catch { return m; }
 });
 
 /**
@@ -173,12 +177,12 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
   if (typed) return { why: `a step types ${typed}, which the program did not compute` };
   const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, facts, steps };
   if (template.options.length) {
-    const k = template.options.findIndex((o) => o.toLowerCase() === String(answer.choice ?? '').trim().toLowerCase());
+    const k = template.options.findIndex((o) => sameChoice(o, answer.choice));
     if (k < 0) return { why: `the program chose "${clean(answer.choice, 60)}", which is not one of the choices` };
     const order = template.options.map((o, i) => ({ o, i, r: r() })).sort((a, b) => a.r - b.r);
     q.options = order.map((x) => x.o);
     q.answer = { option: LETTERS[order.findIndex((x) => x.i === k)], value: null, unit: '' };
-    q.mistakes = mistakes.filter((m) => m.choice).map((m) => ({ ...m, option: LETTERS[q.options.findIndex((o) => o.toLowerCase() === m.choice.trim().toLowerCase())] }))
+    q.mistakes = mistakes.filter((m) => m.choice).map((m) => ({ ...m, option: LETTERS[q.options.findIndex((o) => sameChoice(o, m.choice))] }))
       .filter((m) => m.option && m.option !== q.answer.option);
   } else {
     if (answer.value == null) return { why: answer.choice ? 'a choice answer without choices' : 'the program gave no numeric answer' };
@@ -216,7 +220,7 @@ export async function crossCheck(q, { llm, log = () => {} }) {
     if (ans.invalid) return { ok: false, why: `an independent solve found the question unsound (${clean(ans.invalid, 100)})`, usage: r.usage };
   } catch (e) { return { ok: false, why: `the check could not be read (${e.message.slice(0, 80)})`, usage: r.usage }; }
   if (choice) {
-    const picked = q.options.findIndex((o) => o.toLowerCase() === String(ans.choice ?? '').trim().toLowerCase());
+    const picked = q.options.findIndex((o) => sameChoice(o, ans.choice));
     return { ok: LETTERS[picked] === q.answer.option, why: `an independent solve chose ${picked < 0 ? `"${clean(ans.choice, 40)}"` : LETTERS[picked]}`, usage: r.usage };
   }
   const v = ans.value == null ? null : (ans.unit && q.unit ? inUnit({ value: ans.value, unit: ans.unit }, q.unit) : null) ?? ans.value;
