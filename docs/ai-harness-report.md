@@ -94,18 +94,24 @@ to solve unless asked). Tools that spend the student's lessons (`explain_questio
 the loop does not run them, it returns a card (what, how long, lessons left) and waits; `{ confirm, action }` runs the
 tool with no model call, and a new message declines it. Code does what the model is bad at: `plan_study` takes topics
 in teaching order and computes dated steps (lesson, practice next day, practise-again for weak ideas, reviews, mock exam
-two days before, last review the day before, about four days a topic); `schedule_reminder` turns the student's local
-time into an instant with their IANA zone; `recent_mistakes`/`explain_mistake` read the student's own rounds and hand
-the model the checked worked solution. The `<student>` block adds a coarse "where they stand" line. Replies stream
+two days before, last review the day before, about four days a topic); `reminder` (set) turns the student's local
+time into an instant with their IANA zone; `mistakes` lists the student's own wrong answers and, with a ref, hands
+the model the checked worked solution. Each record family is one tool with an action (`exam`, `course`, `reminder`,
+`mistakes`): 15 tools. The `<student>` block adds a coarse "where they stand" line. Replies stream
 sentence by sentence; a sentence of leaked reasoning is dropped.
 
 **Board content check** (`engine/ai/check.mjs`). Deterministic first (leaked reasoning, untraced numbers). A model
-(low effort) reads what code cannot judge: topic boards after the hook, question boards with an untraced number.
-Boards arriving within 1.5 s (or three) share a call; `flushChecks(plan)` ends the wait when the writer is done.
-Fixes are exact find → replace; `drop` for a board wrong beyond a fix; a failed call leaves deterministic verdicts.
+reads every teaching board (a wrong formula or explanation carries no wrong number) without reasoning, with the
+untraced numbers named; a topic's example and try are read at low effort. Setup boards (question, title, picture, hook)
+go to the model only with an untraced number. Boards arriving within 1.5 s (or three) share a call; `flushChecks(plan)`
+ends the wait when the writer is done. Fixes are exact find → replace, and a fix that brings a number nothing computed is
+refused; `drop` for a board wrong beyond a fix. A call that fails marks its boards unchecked: a question's answer board
+with an untraced number gives way to the verified answer board, any other board goes out and is counted in lesson
+health (`lesson_runs.unchecked`).
 
 **Tutor** (`engine/ai/tutor.mjs`, `app/routes/tutor.mjs`). Numbers one arithmetic step from known values count as
-computed (and join them); split closing tags never reach the text; a leading praise phrase is removed.
+computed (and join them); split closing tags never reach the text. Praise is ruled out by the prompt and measured by the eval; the reply
+streams from its first word.
 
 ## 4. Decisions
 
@@ -119,8 +125,16 @@ computed (and join them); split closing tags never reach the text; a leading pra
 - 2026-12-11: dates in plans and reminders are computed in code; the model only names topics and local times.
 - 2026-12-11: the board model check runs at low effort (no-reasoning proofreading found 2 of 4 real errors in Dec 10
   measurements) and is batched, so a lesson pays about one check per three boards, not one per board.
-- 2026-12-11: a check call that fails leaves the deterministic verdict (fail open), as the old proofread did; a board
-  is held only when something is known to be wrong.
+- 2026-12-11 (superseded below): a check call that fails leaves the deterministic verdict (fail open).
+- 2026-12-11 (`claude/finish-rebuild`): the model check reads every teaching board, not only boards with an untraced
+  number, at no reasoning; a failed check is recorded as unchecked, and an answer board that rests on an untraced number
+  falls back to the verified one. Expected cost: about one no-reasoning call per three boards, mostly input.
+- 2026-12-11 (`claude/finish-rebuild`): question templates are written steps first, then the program that assigns every
+  {{name}} the steps use; the typed-number check reads the template's own digits, so a filled value or {{n-1}} never
+  counts as typed. Offline replay of the 118 recorded v2 templates: 86 → 94 reach the cross-check.
+- 2026-12-11 (`claude/finish-rebuild`): the solver's multiple-choice rule asked the model to pick the option letter,
+  so it worked the arithmetic out in its reasoning first; the harness already matches a computed value to the closest
+  option within 1.5%, and the rule now says so.
 
 ## 5. Done
 

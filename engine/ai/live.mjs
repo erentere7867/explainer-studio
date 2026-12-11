@@ -13,7 +13,7 @@ import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fi
 import { formatReport, isBlockingLessonError, lessonContext, liveBoardReport, validateBoard, validateLesson } from '../plan/validate.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { ttsUsage } from '../tts.mjs';
-import { checkBoard, flushChecks } from './check.mjs';
+import { checkBoard, flushChecks, untracedNumbers } from './check.mjs';
 import { totals } from './prices.mjs';
 import { runPythonAsync, warmPython } from './python.mjs';
 import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
@@ -217,12 +217,24 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       const verdict = await check(plan, a.board, { facts, bi, llm, log });
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.untraced?.length) note('untraced', { board: bi + 1, numbers: verdict.untraced });
+      // Unread by the model: a question's answer resting on a number nothing computed gives way to the verified one;
+      // any other board goes out, recorded as unchecked.
+      if (verdict.unchecked) {
+        note('unchecked', { board: bi + 1, role: a.board.role });
+        if (!topic && a.board.role === 'answer' && verdict.untraced?.length) Object.assign(verdict, { ok: false, why: 'the check could not read it and it has numbers nothing computed' });
+      }
       let { board } = a;
       for (const f of verdict.fixes || []) {
         const after = replaceInBoard(board, f.find, f.replace);
         if (!after) { log(`${q.id}: check: board ${bi + 1} has no "${String(f.find).slice(0, 60)}"`); continue; }
         plan.boards[bi] = after;
-        if (liveBoardReport(validateBoard(plan, bi, a.ctx)).errors.length) { plan.boards[bi] = board; log(`${q.id}: check: a fix to board ${bi + 1} was refused by the board check`); continue; }
+        // A fix is taken only if the board still passes its checks and the fix brings no number nothing computed.
+        const before = new Set(untracedNumbers(plan, board, { facts, bi })), added = untracedNumbers(plan, after, { facts, bi }).filter((t) => !before.has(t));
+        if (added.length || liveBoardReport(validateBoard(plan, bi, a.ctx)).errors.length) {
+          plan.boards[bi] = board;
+          log(`${q.id}: check: a fix to board ${bi + 1} was refused (${added.length ? `it brings ${added.join(', ')}, which nothing computed` : 'by the board check'})`);
+          continue;
+        }
         board = accepted[bi] = after;
         note('checked', { board: bi + 1, find: f.find, replace: f.replace, why: String(f.why || '') });
         log(`${q.id}: check: board ${bi + 1}: "${f.find}" -> "${f.replace}" (${f.why || 'no reason given'})`);

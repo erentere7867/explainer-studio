@@ -95,7 +95,7 @@ async function measured(fn) {
 
 // ── the judge: an independent solve of every question a student is asked ──────────────────────────────
 const JUDGE = `You check the answer key of a practice question. Solve it yourself from first principles and prove the answer with one Python program. Reply with JSON {"python": "..."}.
-Python: compute every number; for a numeric answer call answer(value, unit="..."); for multiple choice compute the value or decide in code, then answer(value, option="B") (numeric options) or answer(option="B"). Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy, numpy. Do not print.`;
+Python: compute every number; for a numeric answer call answer(value, unit="..."); for multiple choice with numeric options call answer(value, unit="...") too (the closest option is matched), and decide a conceptual one in code: answer(option="B"). Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy, numpy. Do not print.`;
 const letters = 'ABCDEFGH';
 async function judge(q) {
   const messages = [{ role: 'user', content: `${q.text}\n${q.options?.length ? `Options: ${q.options.map((o, i) => `${letters[i]}) ${o}`).join('   ')}` : `(open question${q.unit ? `; answer in ${q.unit}` : ''})`}` }];
@@ -269,7 +269,11 @@ async function agent(c) {
     }
     return {};
   });
-  const used = agentMessages().slice(seen).flatMap((m) => (m.tool_calls || []).map((tc) => tc.function?.name));
+  // A tool with an action counts by its name and as name.action ("reminder.cancel").
+  const used = agentMessages().slice(seen).flatMap((m) => (m.tool_calls || []).flatMap((tc) => {
+    let action; try { action = JSON.parse(tc.function?.arguments || '{}').action; } catch {}
+    return [tc.function?.name, ...(action ? [`${tc.function?.name}.${action}`] : [])];
+  }));
   const made = (await api('GET', '/api/jobs')).jobs.length - jobsBefore;
   const said = turns.flatMap((t) => t.events.filter((e) => e.type === 'text').map((e) => e.delta)).join('');
   const why = [

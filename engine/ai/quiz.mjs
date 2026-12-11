@@ -12,17 +12,17 @@ import { lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
 
 export const QUESTION_SYSTEM = `You write practice questions for a STEM student as small programs: every number the student sees comes from running the program. Write JSON Lines, one question per line, nothing else:
-{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"python":"m_h2o = fact('molar_mass', 2*1.008 + 16.00, 'g/mol')\\nn = fact('moles', mass / m_h2o, 'mol')\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', m_h2o / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', m_h2o, 'gave the molar mass instead of the moles')\\nanswer(n, unit='mol')","steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"concepts":["molar mass","moles"]}
-- text: the question as the student reads it, self-contained, with each quantity that varies written once as {{name}}. Constants and fixed data (atomic masses, g, c) are typed as digits. Math in $...$.
+{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"python":"molar_mass = 2*1.008 + 16.00\\nmoles = mass / molar_mass\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', molar_mass / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', molar_mass, 'gave the molar mass instead of the moles')\\nanswer(moles, unit='mol')","concepts":["molar mass","moles"]}
+- text: the question as the student reads it, self-contained, with each quantity that varies written once as {{name}}. Constants and fixed data (atomic masses, g, c) are typed as digits. A value the program works out from them (a component, a converted unit) may be shown as {{name}} too. Math in $...$.
 - given: each {{name}} as [lowest, highest, step], a realistic range where every combination makes sense (an actual yield below the theoretical one, a smaller mass of a reagent than of the sample…). Names are lower-case words, never Python keywords or built-ins (not yield, sum, min, lambda).
-- python: the givens already exist as variables; never assign to them. math is imported; import sympy or fractions if needed. fact(name, value, unit) for each result a step shows, three mistake(name, value, says) for real student slips computed from the same givens ("says" finishes "That is what you get if you…"), and last answer(value, unit). No print, no comments.
+- steps: 2–4 short worked steps, written before the program, the last one reaching the answer. A {{name}} in a step is a given or a value the program assigns; any other number in a step is a constant from the text, written as the text has it (2 × 16.00 and 2 × 9.8, never 32.00 or 19.6). A small expression of them ({{n-1}}, {{a*x0+b}}) is worked out for you.
+- python: the program that computes the steps, in their order: assign every {{name}} the steps use to a variable of that exact name. The givens already exist as variables; never assign to them. Everything in math is imported (sqrt, cos, pi…); import sympy or fractions if needed. Three mistake(name, value, says) for real student slips computed from the same givens ("says" finishes "That is what you get if you…"), and last answer(value, unit). fact(name, value, unit) gives a shown value a unit. No print, no comments.
 - A question answered by a choice (which reagent is limiting, which expression is the derivative): add "options" (2–4 choices); the program gets them as the list "options" and decides in code, then answer(choice=options[k]); a mistake's value is then the option a slip leads to. Numeric questions have no "options": the app builds the choices from your mistakes.
 - A symbolic result (a derivative, an integral) is best asked as its value at given numbers; as a choice question, compute it with sympy and pick the option equal to it.
-- steps: 2–4 short worked steps, the last one reaching {{answer}}. Every {{name}} in the text or the steps is a given or a variable the program assigns (or a simple expression of them, like {{n-1}}); every other number is a constant typed in the text.
 - concepts: 1–3 lower-case concept names. One idea per question; no question that needs a figure.`;
 
 const VERIFY_SYSTEM = `Solve the question independently, from first principles, with one short Python program. Reply with JSON {"python": "..."}.
-In the program compute the answer and call answer(value, unit="...") for a numeric answer, or answer(choice="...") with the exact text of the right choice. If the question is impossible, ambiguous or self-contradictory as written (an actual yield above the theoretical one, missing data), call invalid("why") instead. math is imported; sympy and fractions may be imported. No print.`;
+In the program compute the answer and call answer(value, unit="...") for a numeric answer, or answer(choice="...") with the exact text of the right choice. If the question is impossible, ambiguous or self-contradictory as written (an actual yield above the theoretical one, missing data), call invalid("why") instead. Everything in math is imported; sympy and fractions may be imported. No print.`;
 
 const MAX = { questions: 8, steps: 4, options: 4, given: 4 };
 const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
@@ -75,9 +75,8 @@ export function readTemplate(raw) {
   }
   if (Object.keys(given).length > MAX.given) return { why: 'too many givens' };
   const placed = [...text.matchAll(PLACE)].map((m) => m[1].trim()).filter((k) => NAMED.test(k));
-  const missing = Object.keys(given).filter((k) => !placed.includes(k)), unknown = placed.filter((k) => !given[k]);
+  const missing = Object.keys(given).filter((k) => !placed.includes(k));
   if (missing.length) return { why: `the text does not show ${missing.join(', ')}` };
-  if (unknown.length) return { why: `the text shows {{${unknown[0]}}}, which is not a given` };
   const reassigned = Object.keys(given).find((k) => new RegExp(`^\\s*${k}\\s*(?:[-+*/]?=(?!=)|,[^=\\n]*=)`, 'm').test(python));
   if (reassigned) return { why: `the program assigns to the given "${reassigned}"` };
   if (/\bprint\s*\(|\binput\s*\(/.test(python)) return { why: 'the program prints or reads input' };
@@ -93,6 +92,8 @@ export function readTemplate(raw) {
 
 // ── running it ──────────────────────────────────────────────────────────────────────────────────
 const PRELUDE = `import math, math as _math
+from math import *
+_math_names = set(dir(_math))
 def _exact(f):
     def g(x):
         v = f(x)
@@ -130,7 +131,7 @@ def answer(value=None, unit="", choice=None, option=None):
 const EPILOGUE = `
 _vars = {}
 for _k, _v in list(_scope().items()):
-    if _k.startswith("_") or callable(_v) or isinstance(_v, (bool, str, bytes, list, tuple, dict, set, type)): continue
+    if _k.startswith("_") or callable(_v) or isinstance(_v, (bool, str, bytes, list, tuple, dict, set, type)) or _k in _math_names: continue
     _n, _s = _num(_v), _shown(_v)
     if _n is not None or _s: _vars[_k] = {"value": _n, "unit": "", "shown": _s}
 import json as _json
@@ -185,7 +186,8 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
   // A worked step may type only numbers the question itself shows (constants); the rest come from the program.
   const known = knownValues({ facts: Object.fromEntries(Object.entries(facts).filter(([, f]) => f.value != null)), source: { text } }).values;
   const worked = workedNumbers(steps, known); // "3 · 2 + 7 = 13" written out in a step is arithmetic, checked here
-  const typed = steps.flatMap((s) => numbersIn(s.replace(PLACE, ''))).find((t) => !matchNumber(t, known).ok && !worked.has(t));
+  // Only digits the template itself types count: a filled value or a worked-out {{n-1}} is the program's.
+  const typed = template.steps.flatMap((s) => numbersIn(s.replace(PLACE, ' @ '))).find((t) => !matchNumber(t, known).ok && !worked.has(t));
   if (typed) return { why: `a step types ${typed}, which the program did not compute` };
   const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, facts, steps };
   if (template.options.length) {

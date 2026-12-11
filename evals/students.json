@@ -21,7 +21,7 @@
   {"id": "partial-meaning", "lesson": "partial-derivatives", "board": 4, "message": "what does holding y constant actually mean on the hill?"}
  ],
  "agent": [
-  {"id": "plan-dec22", "say": ["I have a General Chemistry exam on December 22. Add the course and the exam, then tell me what to study this week."], "tools": ["add_course", "add_exam"], "not": ["explain_question", "teach_topic"]},
+  {"id": "plan-dec22", "say": ["I have a General Chemistry exam on December 22. Add the course and the exam, then tell me what to study this week."], "tools": ["course", "exam.add"], "not": ["explain_question", "teach_topic"]},
   {"id": "what-to-study", "say": ["exam on december 22, what should i study"], "not": ["explain_question", "teach_topic"]},
   {"id": "split-chapters", "say": ["The final is on Jan 5 and covers 6 chapters. How should I split them?"], "not": ["explain_question", "teach_topic"]},
   {"id": "score-improve", "say": ["I got 45 out of 100 on the quiz, how do I improve?"], "not": ["explain_question", "teach_topic"]},
@@ -34,11 +34,11 @@
   {"id": "concept-question", "say": ["what's the difference between molarity and molality?"], "not": ["explain_question", "teach_topic", "start_practice"]},
   {"id": "quiz-me", "say": ["quiz me on stoichiometry"], "tools": ["start_practice"]},
   {"id": "weak-practice", "say": ["make me some practice on the stuff I'm weakest at"], "tools": ["start_practice"], "not": ["explain_question", "teach_topic"]},
-  {"id": "reminder", "say": ["remind me every weekday at 7pm to do 20 minutes of chemistry practice"], "tools": ["schedule_reminder"]},
-  {"id": "cancel-reminder", "say": ["actually cancel the chemistry practice reminder"], "tools": ["cancel_reminder"]},
+  {"id": "reminder", "say": ["remind me every weekday at 7pm to do 20 minutes of chemistry practice"], "tools": ["reminder.set"]},
+  {"id": "cancel-reminder", "say": ["actually cancel the chemistry practice reminder"], "tools": ["reminder.cancel"]},
   {"id": "study-plan", "say": ["My physics midterm is on January 12. Make me a study plan for the weeks before it: kinematics, Newton's laws, energy, momentum."], "any": [["save_study_plan", "plan_study"]], "not": ["explain_question", "teach_topic"]},
-  {"id": "what-i-got-wrong", "say": ["what did I get wrong in my practice?"], "any": [["recent_mistakes", "study_status"]], "not": ["explain_question", "teach_topic"]},
-  {"id": "explain-mistake", "say": ["can you explain the one I got wrong on limiting reagents?"], "any": [["recent_mistakes", "explain_mistake"]], "not": ["teach_topic"]},
+  {"id": "what-i-got-wrong", "say": ["what did I get wrong in my practice?"], "any": [["mistakes", "study_status"]], "not": ["explain_question", "teach_topic"]},
+  {"id": "explain-mistake", "say": ["can you explain the one I got wrong on limiting reagents?"], "any": [["mistakes"]], "not": ["teach_topic"]},
   {"id": "open-lesson", "say": ["open my lesson about the moles of water"], "tools": ["show"], "not": ["explain_question", "teach_topic"]},
   {"id": "turkish-plan", "say": ["Fizik sınavım 15 Ocak'ta, bana bir çalışma planı hazırla"], "not": ["explain_question", "teach_topic"]}
  ]

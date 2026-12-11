@@ -43,7 +43,7 @@ export function verifyAnswer(q, ans) {
   if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
   const quantities = q.options.map(optionQuantity);
   let option = ans.option;
-  if (quantities.every(Boolean) && ans.value == null) return { problem: 'numeric options need answer(value, option=...)' };
+  if (quantities.every(Boolean) && ans.value == null) return { problem: 'numeric options need answer(value, unit=...)' };
   if (ans.value != null && quantities.some(Boolean)) {
     const picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
     const rel = quantities.map((o) => {
