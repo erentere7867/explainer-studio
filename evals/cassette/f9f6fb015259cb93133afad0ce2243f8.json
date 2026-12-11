@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3608,"output":40,"thinking":0,"cached":3456,"missed":152,"cost":0.000057168},"ms":639,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_4jbOuAAICkR79oAFu5ml6276","type":"function","function":{"name":"explain_question","arguments":"{\"from_message\": true}"}}]}

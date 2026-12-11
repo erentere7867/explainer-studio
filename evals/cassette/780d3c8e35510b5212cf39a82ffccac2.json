@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3673,"output":82,"thinking":0,"cached":3456,"missed":217,"cost":0.000092118},"ms":725,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_qkGZslh4hMFBU08MQGup5714","type":"function","function":{"name":"update_exam","arguments":"{\"exam_id\": \"53b394f4a436\", \"date\": \"2027-01-05\", \"kind\": \"final\"}"}}]}

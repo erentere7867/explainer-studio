@@ -262,21 +262,34 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
   // side by side, started in that order.
   const prepare = async (raw) => {
     const read = readTemplate(raw);
-    if (read.why) return void rejected.push(read.why);
+    if (read.why) return { why: read.why };
     const seed = templateSeed(read.template), made = await instantiate(read.template, { seed, kind, index: index++ });
-    if (made.why) return void rejected.push(made.why);
+    if (made.why) return { why: made.why };
     // The answer must move with the givens, or the template is a fixed answer dressed as a question.
     if (Object.keys(read.template.given).length && made.question.answer.value != null) {
       const other = await instantiate(read.template, { seed: `${seed}:again`, kind: 'open' });
-      if (other.question && near(other.question.answer.value, made.question.answer.value, 1e-9)) return void rejected.push('the answer does not depend on the givens');
+      if (other.question && near(other.question.answer.value, made.question.answer.value, 1e-9)) return { why: 'the answer does not depend on the givens' };
     }
     return { template: read.template, question: made.question };
   };
-  const take = (raw) => {
+  // A template refused for something fixable (a step naming a variable the program lacks, a slip in its code) goes back
+  // once with what was wrong: the same cached prefix, a few hundred tokens out, instead of a whole new question.
+  const repair = async (raw, why) => {
+    const r = await stream(llm, { stage: `${stage}-repair`, system: QUESTION_SYSTEM, log, maxTokens: 1500, messages: [{ role: 'user', content: `${request}\n\nWrite 1 question.` },
+      { role: 'assistant', content: JSON.stringify(raw) }, { role: 'user', content: `That question cannot be used: ${why}. Write it again as one corrected JSON line.` }] });
+    calls++; addUsage(usage, r.usage);
+    const fixed = r.text.split('\n').map((l) => l.trim()).find((l) => l.startsWith('{') && l.endsWith('}'));
+    return fixed ? parseJsonAnswer(fixed) : null;
+  };
+  const take = (raw, repaired = false) => {
     const ready = order.then(() => prepare(raw));
     order = ready.catch(() => {});
     return ready.then(async (p) => {
-      if (!p) return;
+      if (p.why) {
+        if (repaired || questions.length >= n) return void rejected.push(p.why);
+        const again = await repair(raw, p.why).catch((e) => { if (e.needResponse) throw e; return null; });
+        return again ? take(again, true) : void rejected.push(p.why);
+      }
       const check = await crossCheck(p.question, { llm, log });
       calls++; addUsage(usage, check.usage);
       if (!check.ok) return void rejected.push(check.why);

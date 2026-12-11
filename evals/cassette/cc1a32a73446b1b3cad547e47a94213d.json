@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Let me check what's already on file.","finish":"tool_calls","usage":{"input":3544,"output":30,"thinking":0,"cached":3328,"missed":216,"cost":0.000060384},"ms":569,"firstMs":419,"reasoning":null,"toolCalls":[{"id":"call_00_zbThc9HE6PRLFzBFYNVA7126","type":"function","function":{"name":"list_exams","arguments":"{}"}}]}

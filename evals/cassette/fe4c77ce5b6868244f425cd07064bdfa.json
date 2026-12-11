@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"T = 40 + 273.15\\nP = 95e3\\nV = 4.5e-3\\nn = P*V/(8.314*T)\\nanswer(round(n, 3), unit='mol')\"}","finish":"stop","usage":{"input":195,"output":57,"thinking":0,"cached":0,"missed":195,"cost":0.00006345},"ms":738,"firstMs":504,"reasoning":null}

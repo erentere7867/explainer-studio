@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3562,"output":64,"thinking":0,"cached":3328,"missed":234,"cost":0.000083484},"ms":553,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_QFYu9VMLqYam2l7LLauY6095","type":"function","function":{"name":"explain_question","arguments":"{\"from_message\": true, \"course_id\": \"cb4ca62c2b28\"}"}}]}

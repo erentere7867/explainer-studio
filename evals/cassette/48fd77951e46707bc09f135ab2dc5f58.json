@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Go ahead — send the two subjects (or course names) and their exam dates, and I'll add the courses and exams, then build the study plans.","finish":"stop","usage":{"input":3753,"output":32,"thinking":0,"cached":3584,"missed":169,"cost":0.00005530199999999999},"ms":974,"firstMs":782,"reasoning":null}

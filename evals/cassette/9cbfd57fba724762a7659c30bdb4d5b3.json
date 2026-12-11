@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3522,"output":39,"thinking":0,"cached":3328,"missed":194,"cost":0.000062484},"ms":808,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_iKiBAFw1bdSAZ4R0QcLD4371","type":"function","function":{"name":"add_course","arguments":"{\"name\": \"General Chemistry\"}"}}]}

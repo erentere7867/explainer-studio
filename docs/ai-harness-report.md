@@ -162,4 +162,6 @@ baseline round; calculus 2/4 kept.
 | 2026-12-10 21:10 | Quiz me reproduction on the Dec 10 lesson (1 call, recorded) | $0.0016 |
 | 2026-12-10 20:55 | Baseline live eval: 40 model calls $0.0173 + judge 24 calls $0.0186 | $0.036 |
 | 2026-12-10 22:00 | New generator live trials (36 calls) | $0.015 |
-| | **Total so far** | **≈ $0.053** |
+| 2026-12-11 05:54 | Calculus trial after the `options` fix (7 calls) | $0.0017 |
+| 2026-12-11 11:20 | Live eval run 1 on the rebuilt harness: 97 model calls $0.016 + judge 24 calls $0.0067 | $0.023 |
+| | **Total so far** | **≈ $0.078** |
