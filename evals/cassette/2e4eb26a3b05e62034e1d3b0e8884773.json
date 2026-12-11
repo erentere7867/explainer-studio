@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\nv=40; theta=math.radians(40); g=9.8\\nh=(v*math.sin(theta))**2/(2*g)\\nanswer(round(h,2), unit='m')\"}","finish":"stop","usage":{"input":197,"output":52,"thinking":0,"cached":0,"missed":197,"cost":0.00006075},"ms":631,"firstMs":436,"reasoning":null}

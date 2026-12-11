@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"from math import sin, pi\\nv=15\\ntheta=45*pi/180\\ng=9.8\\nt=2*v*sin(theta)/g\\nanswer(round(t,4), unit='s')\"}","finish":"stop","usage":{"input":202,"output":52,"thinking":0,"cached":0,"missed":202,"cost":0.0000615},"ms":844,"firstMs":616,"reasoning":null}

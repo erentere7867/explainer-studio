@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3221,"output":36,"thinking":0,"cached":3072,"missed":149,"cost":0.000053166},"ms":794,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_t30GlZy23oRpixGvIhwM8568","type":"function","function":{"name":"exam","arguments":"{\"action\": \"list\"}"}}]}

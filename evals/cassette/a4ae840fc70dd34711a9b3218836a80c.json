@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Go ahead: give me each course name and its exam date (and the topics if you want a study plan), and I'll add them and build the plans.","finish":"stop","usage":{"input":3448,"output":33,"thinking":0,"cached":3200,"missed":248,"cost":0.00006659999999999999},"ms":903,"firstMs":609,"reasoning":null}

@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\nh=90.0\\ng=9.8\\nt=math.sqrt(2*h/g)\\nanswer(round(t, 2), unit=\\\"s\\\")\"}","finish":"stop","usage":{"input":200,"output":43,"thinking":0,"cached":0,"missed":200,"cost":0.000055799999999999994},"ms":747,"firstMs":466,"reasoning":null}

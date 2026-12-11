@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"R=1.097e7\\nn1,n2=3,5\\ninv=R*(1/n1**2-1/n2**2)\\nlam=1/inv*1e9\\nanswer(lam, unit='nm')\"}","finish":"stop","usage":{"input":200,"output":56,"thinking":0,"cached":0,"missed":200,"cost":0.0000636},"ms":1192,"firstMs":885,"reasoning":null}

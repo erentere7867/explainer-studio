@@ -1,0 +1,82 @@
+{
+ "label": "photo-fix-2",
+ "at": "2026-12-11T18:39:02.416Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "photo-mc",
+   "ok": true,
+   "error": null,
+   "jobId": "899732616b75",
+   "part": "q01",
+   "read": 1.88,
+   "lessonStarted": 1.93,
+   "firstPlayable": 2.44,
+   "lastBoard": 18.29,
+   "done": 19.24,
+   "stall": 0,
+   "boards": 12,
+   "seconds": 281.5,
+   "words": 524,
+   "calls": 7,
+   "output": 3361,
+   "thinking": 380,
+   "usd": 0.00285,
+   "by": {
+    "extract": {
+     "events": 1,
+     "input": 993,
+     "cached": 768,
+     "output": 271,
+     "thinking": 0,
+     "usd": 0.0002
+    },
+    "lesson": {
+     "events": 1,
+     "input": 12448,
+     "cached": 5504,
+     "output": 3361,
+     "thinking": 380,
+     "usd": 0.00265
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 704,
+     "thinking": 258,
+     "ms": 2866
+    },
+    "solver-b": {
+     "calls": 1,
+     "output": 221,
+     "thinking": 122,
+     "ms": 2217
+    },
+    "check": {
+     "calls": 4,
+     "output": 40,
+     "thinking": 0,
+     "ms": 4398
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2396,
+     "thinking": 0,
+     "ms": 9914
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 5.2,
+    "lesson header written": 7.5,
+    "first lesson board written": 8.7,
+    "lesson written": 15.1,
+    "all boards built": 16.1,
+    "done": 16.8
+   }
+  }
+ ],
+ "flows": {}
+}

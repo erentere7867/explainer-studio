@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\nP=118000\\nV=17\\nT=35+273.15\\nn=P*V/(8.314*T)\\nanswer(n, unit='mol')\"}","finish":"stop","usage":{"input":184,"output":44,"thinking":0,"cached":0,"missed":184,"cost":0.000054},"ms":565,"firstMs":318,"reasoning":null}

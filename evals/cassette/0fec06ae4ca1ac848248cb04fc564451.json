@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"def answer(value, unit='L'):\\n    return value\\n\\nn = 2\\nV1 = 30\\nT1 = 15 + 273.15\\nT2 = 80 + 273.15\\nV2 = V1 * T2 / T1\\nanswer(round(V2, 2), unit='L')\"}","finish":"stop","usage":{"input":191,"output":79,"thinking":0,"cached":0,"missed":191,"cost":0.00007604999999999999},"ms":794,"firstMs":471,"reasoning":null}

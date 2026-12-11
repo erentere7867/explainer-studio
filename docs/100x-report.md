@@ -19,6 +19,7 @@ Starting point: commit `8cc5157` = `vps-testing` (`a82f8fb`) plus the uncommitte
 | Student-view benchmark + baseline | done (§3), re-run after each step (§7.1) |
 | Design | written (§4) |
 | Build | done for the backend (§6); final medians §7.1; open items are on the AI side (§7) |
+| Finish: `claude/finish-rebuild` merged and measured on the real model | done 2026-12-11 (§10), branch `claude/finish-measured` |
 
 ---
 
@@ -459,6 +460,7 @@ the student waited before the second board); it is the AI side's open item.
 | 2026-12-11 11:50 | One MC lesson kept, to see which numbers were untraced | $0.0030 |
 | 2026-12-11 11:52 | Runs 11 ×4 (5 lessons each) and run 12 (5 lessons + 7 flows) | ≈ $0.056 |
 | 2026-12-11 16:02 | Runs 13 ×2: 5 lessons + 7 flows each (`13-final-{1,2}.json`) | $0.0295 |
+| 2026-12-11 18:14–18:45 | §10: eval ×2 (+ judge), 26 bench lessons, board-check probes (48 lessons), cross-check probes | ≈ $0.21 |
 | | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.25 | |
 
 ---
@@ -502,3 +504,79 @@ Every main flow passed end to end on the real model in both final runs. The MC l
 3. Run the lesson-health metrics on real students for a week and set alerts on p90 first board, stalls and fallbacks.
 4. The engine in-process (a worker per lesson instead of a subprocess) once the pipeline's interfaces settle: ~0.3 s
    off every first board and one protocol less.
+
+---
+
+## 10. Finish: `claude/finish-rebuild` merged and measured (2026-12-11, 18:10–18:50 UTC, off-peak)
+
+Branch `claude/finish-measured` (worktree `/home/ubuntu/es-wt/finish`) = `claude/100x-overhaul` (`0c91319`, its last
+4 commits pushed from this VPS first) + `origin/claude/finish-rebuild` (`f2ee3ce`, merged clean). Tests: 239 ok after
+the merge and after every fix below. The cloud session's work (`docs/ai-harness-report.md`) was not redone; these
+are the paid checks it could not run, what they showed, and the fixes.
+
+### 10.1 What the runs showed, and the fixes
+
+1. **Board check: high recall, harmful precision.** Probe: the q01 lesson (12 boards, with its computed facts and the
+   question as asked) checked 4× clean and 4× each with a planted wrong formula (force = P ÷ A on board 7;
+   energy lost = heat − work on board 3). The no-reasoning check caught **8/8** plants but changed correct boards in
+   **every** lesson, several into errors: ΔH = ΔU + PΔV made a minus, "ten litre cubes fit along each edge" made
+   centimetres, a deliberate "trap" warning flipped. The pipeline's guard only refuses a change that brings a new
+   number, so these would go out. **Fix** (`engine/ai/check.mjs`): the no-reasoning read is now a screen; what it
+   flags goes to one low-reasoning read of the flagged boards only (`CONFIRM_SYSTEM`), and only the changes that read
+   keeps are applied; if it fails, nothing changes and the boards are marked unchecked. The prompt now says a wrong
+   method shown on purpose is teaching, and wording is never an error. A single low-reasoning pass over every board
+   was also measured: 0 false changes and 8/8, but $0.0025–0.0049 a lesson (more than the rest of the lesson), so not
+   taken.
+2. **Practice: one wrong key.** "17 L at 118 kPa, R = 8.314 J/(mol·K)" was keyed 783 mol (right: 0.783, which was
+   even a distractor). The "independent" cross-check is the same model at no reasoning and repeats the writer's slip:
+   it agreed with the wrong key 3 times in 10. **Fix** (`engine/ai/quiz.mjs`): the cross-check reasons (low effort):
+   0 in 10, about +$0.00014 and +0.8 s a question. `atEffort` moved to `provider.mjs`, so a spec's own `#effort`
+   cannot override the effort a stage needs.
+3. **Photo multiple-choice lessons got worse with the new MC rule** (the harness, not the model, picks the option):
+   options read from a photo come as LaTeX (`$95.8\ \mathrm{g}$`), which `optionQuantity` could not read, so the
+   solve failed ("no valid option chosen"), took 3 rounds and a second solve ($0.00387 and 24.4 s, was $0.00238 and
+   16.3 s). The solver's re-typed copy of a photo question also counted as a "correction" when only its formatting
+   differed, forcing a second solve. **Fix** (`engine/ai/solve.mjs`): options and the re-typed question are compared
+   as plain text. 6 photo lessons since: 1 solve each, no second solve, done in 15.8–19.9 s.
+4. The eval now reports the tutor's first readable sentence and takes `--fresh` (every request live, real timings).
+
+### 10.2 Numbers
+
+**Assistant, Practice, Quiz me, tutor** (`engine/ai/eval.mjs`, live; `evals/results/finish-{before,after}.json`;
+"before" = merged branch as received, "after" = with the fixes; the Assistant was not re-run, nothing of it changed):
+
+| Feature | Before | After |
+|---|---|---|
+| Assistant (20 cases) | **20/20 pass** (Dec 10 baseline: 7 of 19 failed), $0.00026/case, median 2.0 s | – |
+| Practice (5 rounds incl. atomic spectra, chain rule) | 18/20 kept, **1 wrong key**, $0.0020/round, first question 2.9 s | **20/20 kept, 0 wrong keys**, $0.0029/round, first question 3.8 s |
+| — atomic emission spectra / chain rule | 4/4, 3/4 | 4/4, 4/4 |
+| Quiz me (5 rounds incl. He⁺ emission, partial derivatives) | 15/15, 0 wrong, $0.0012, median 4.1 s | 15/15, 0 wrong, $0.0013, median 6.4 s |
+| Tutor (6 turns) | 6/6, first words 0.90 s | 5/6 (one retyped number, 3.997 for 3.996, flagged unverified as designed), first words 0.57 s, **first sentence 0.69 s**, whole reply 1.5 s |
+
+**Lessons** (`bench/run.mjs`, fake narration, medians; before = 6 runs on `claude/100x-overhaul`, merged = 1 run of
+the branch as received, after = 3 runs with the check fix; photo after = 3 runs with the solver fix):
+
+| Lesson | Before (100x) | Merged | After |
+|---|---|---|---|
+| MC (He⁺ emission): solver reasoning tokens | 1717/332/1623/308/446/519 (median 446, two ~1,700 swings) | 686 | 402/338/355: no swing |
+| MC: cost, done | $0.00219, 14.9 s | $0.00266, 16.2 s | $0.00241, 15.7 s |
+| Photo MC: cost, done | $0.00238, 16.3 s | $0.00277, 16.5 s | $0.00342, 16.5 s (solve fixed; the extra is the board check, which now reads every teaching board) |
+| One-step / open / topic: cost | $0.00106 / $0.00182 / $0.00162 | $0.0012 / $0.00217 / $0.00166 | $0.00111 / $0.00214 / $0.00277 |
+
+**Board check per lesson:** merged (no-reasoning read of every teaching board) $0.00176 over 5 lessons = $0.00035 a
+lesson, **17% of lesson cost** (the cloud session estimated 10–15%). After the fix, across 15 lessons the confirm read
+ran once (on real lessons the screen rarely flags), adding $0.0003 per 5 lessons; probe lessons cost $0.0004–0.0006
+clean, $0.0007–0.0013 with a planted error. Planted errors: **before 8/8 caught, false changes in 4 of 4 clean
+lessons (some making correct boards wrong); after 7/8 caught, 0 false changes**. The topic lesson's own
+low-reasoning check of its worked example swings 135–3,300 reasoning tokens (it did before this work too: 2,537 in
+run 13-2): that, not the confirm, is the topic's higher median here.
+
+### 10.3 What is still open
+
+1. The topic example check's reasoning swing ($0.0002–0.0021 a lesson): give it the example's computed values so it
+   checks rather than re-derives, or bound it.
+2. The first Practice question now waits for a reasoning cross-check (+0.9 s): stream the question while its check
+   runs, and withdraw it if the check disagrees, if the extra wait matters to students.
+3. The tutor retyped a computed number one digit off once in 6; the flag shows it, but the reply should quote the
+   computed value (prompt or tag-level fix).
+

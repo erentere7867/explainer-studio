@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"invalid('actual yield 38 g exceeds theoretical yield 32 g, giving percent yield above 100%, which is impossible')\"}","finish":"stop","usage":{"input":172,"output":30,"thinking":0,"cached":0,"missed":172,"cost":0.000043799999999999994},"ms":745,"firstMs":578,"reasoning":null}

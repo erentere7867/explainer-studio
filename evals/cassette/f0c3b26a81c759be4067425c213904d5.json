@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"from sympy import *\\nh=50\\ng=9.8\\nv=7\\nt=sqrt(2*h/g)\\nd=v*t\\nanswer(d, unit=\\\"m\\\")\"}","finish":"stop","usage":{"input":197,"output":45,"thinking":0,"cached":0,"missed":197,"cost":0.00005655},"ms":606,"firstMs":334,"reasoning":null}

@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\nR=1.097e7\\nlam=1/(R*(1/4-1/25))\\nanswer(round(lam*1e9,3), unit='nm')\"}","finish":"stop","usage":{"input":217,"output":47,"thinking":0,"cached":0,"missed":217,"cost":0.00006075},"ms":556,"firstMs":383,"reasoning":null}

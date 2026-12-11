@@ -1,0 +1,1763 @@
+{
+ "label": "finish-after",
+ "at": "2026-12-11T18:45:39.143Z",
+ "live": true,
+ "peak": false,
+ "summary": {
+  "practice": {
+   "cases": 5,
+   "failed": 0,
+   "units": 5,
+   "calls": 39,
+   "output": 21353,
+   "thinking": 8045,
+   "input": 22101,
+   "cached": 11520,
+   "cost": 0.01443,
+   "costPer": 0.002887,
+   "callsPer": 7.8,
+   "msMedian": 9108,
+   "firstMedian": 3775,
+   "sentenceMedian": null,
+   "questions": 20,
+   "wrongKeys": 0,
+   "unjudged": 0,
+   "leaks": 0,
+   "replayed": 0,
+   "failedCalls": 0
+  },
+  "quiz": {
+   "cases": 4,
+   "failed": 0,
+   "units": 5,
+   "calls": 23,
+   "output": 9542,
+   "thinking": 2915,
+   "input": 14060,
+   "cached": 8448,
+   "cost": 0.00659,
+   "costPer": 0.001318,
+   "callsPer": 4.6,
+   "msMedian": 6412,
+   "firstMedian": null,
+   "sentenceMedian": null,
+   "questions": 15,
+   "wrongKeys": 0,
+   "unjudged": 0,
+   "leaks": 0,
+   "replayed": 0,
+   "failedCalls": 0
+  },
+  "tutor": {
+   "cases": 6,
+   "failed": 1,
+   "units": 6,
+   "calls": 6,
+   "output": 968,
+   "thinking": 0,
+   "input": 13179,
+   "cached": 11134,
+   "cost": 0.00092,
+   "costPer": 0.000153,
+   "callsPer": 1,
+   "msMedian": 1465,
+   "firstMedian": 574,
+   "sentenceMedian": 685,
+   "replayed": 0,
+   "failedCalls": 0
+  }
+ },
+ "judge": {
+  "calls": 35,
+  "input": 8161,
+  "cached": 512,
+  "output": 13104,
+  "thinking": 10653,
+  "cost": 0.009011,
+  "modelMs": 68427,
+  "replayed": 0,
+  "failedCalls": 0
+ },
+ "refusals": [
+  "practice: 4 of 4 kept; refused: an independent solve chose \"Cl2\"; an independent solve found the question unsound (actual yield exceeds theoretical yield)",
+  "practice: 4 of 4 kept; refused: the answer does not depend on the givens; the check could not run (the program failed: ImportError: cannot import name 'round' from 'math' (/usr/local/lib/python3.12/lib-dynload/math.cpython-312-aarch64-linux-gnu.so))",
+  "quiz: 3 of 3 kept; refused: an independent solve got 1.162 × 10^-23",
+  "quiz: 3 of 3 kept; refused: the program failed: NameError: name 'options' is not defined",
+  "quiz: 3 of 3 kept; refused: an independent solve chose \"B) the wind velocity at each point on th\"; the text does not show a, b"
+ ],
+ "results": {
+  "practice": [
+   {
+    "id": "limiting-reagent",
+    "asked": 4,
+    "got": 4,
+    "first": 3775,
+    "ms": 12436,
+    "calls": 10,
+    "input": 5619,
+    "cached": 2816,
+    "output": 4252,
+    "thinking": 893,
+    "cost": 0.00298,
+    "modelMs": 19383,
+    "replayed": 0,
+    "failedCalls": 0,
+    "questions": [
+     {
+      "text": "For the reaction $\\mathrm{N_2 + 3H_2 \\to 2NH_3}$, 1 mol of $\\mathrm{N_2}$ reacts with 7 mol of $\\mathrm{H_2}$. How many moles of $\\mathrm{NH_3}$ can form?",
+      "options": [
+       "21.0 mol",
+       "6.67 mol",
+       "2.00 mol"
+      ],
+      "key": "C) 2.00 mol",
+      "explain": "From $\\mathrm{N_2}$: 1 mol × 2 = 2 mol $\\mathrm{NH_3}$.\nFrom $\\mathrm{H_2}$: 7 mol × 2/3 = 4.667 mol $\\mathrm{NH_3}$.\n$\\mathrm{H_2}$ gives the smaller amount, so 2 mol $\\mathrm{NH_3}$ forms.\nAnswer: C) 2.00 mol.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "C) 2.00 mol",
+       "explain": [
+        {
+         "type": "text",
+         "text": "From $\\mathrm{N_2}$: 1 mol × 2 = 2 mol $\\mathrm{NH_3}$.\nFrom $\\mathrm{H_2}$: 7 mol × 2/3 = 4.667 mol $\\mathrm{NH_3}$.\n$\\mathrm{H_2}$ gives the smaller amount, so 2 mol $\\mathrm{NH_3}$ forms.\nAnswer: C) 2.00 mol."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "limiting reagent",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797100982793
+        }
+       ]
+      },
+      "judge": {
+       "option": "C",
+       "value": 2,
+       "unit": "mol"
+      },
+      "right": true
+     },
+     {
+      "text": "For the reaction $\\mathrm{2H_2 + O_2 \\to 2H_2O}$, 8 g of $\\mathrm{H_2}$ reacts with 36 g of $\\mathrm{O_2}$. What is the theoretical yield of water, in grams? (H = 1.008, O = 16.00)",
+      "options": [
+       "20.3 g",
+       "71.5 g",
+       "112 g",
+       "40.5 g"
+      ],
+      "key": "D) 40.5 g",
+      "explain": "Moles of $\\mathrm{H_2}$ = 8 g ÷ 2.016 g/mol = 3.968 mol; these give 3.968 mol $\\mathrm{H_2O}$.\nMoles of $\\mathrm{O_2}$ = 36 g ÷ 32.00 g/mol = 1.125 mol; these give 2.25 mol $\\mathrm{H_2O}$.\n$\\mathrm{O_2}$ gives less water, so 2.25 mol × 18.016 g/mol = 40.54 g $\\mathrm{H_2O}$.\nAnswer: D) 40.5 g.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "D) 40.5 g",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Moles of $\\mathrm{H_2}$ = 8 g ÷ 2.016 g/mol = 3.968 mol; these give 3.968 mol $\\mathrm{H_2O}$.\nMoles of $\\mathrm{O_2}$ = 36 g ÷ 32.00 g/mol = 1.125 mol; these give 2.25 mol $\\mathrm{H_2O}$.\n$\\mathrm{O_2}$ gives less water, so 2.25 mol × 18.016 g/mol = 40.54 g $\\mathrm{H_2O}$.\nAnswer: D) 40.5 g."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "limiting reagent",
+         "before": 0.2500000003133804,
+         "after": 0.1666666668059468,
+         "status": "shaky",
+         "due": 1797100982798
+        }
+       ]
+      },
+      "judge": {
+       "option": "D",
+       "value": 40.535999999999994,
+       "unit": "g"
+      },
+      "right": true
+     },
+     {
+      "text": "18 g of $\\mathrm{Zn}$ reacts with excess HCl: $\\mathrm{Zn + 2HCl \\to ZnCl_2 + H_2}$. If the percent yield of $\\mathrm{H_2}$ is 65 %, what mass of $\\mathrm{H_2}$ is actually collected? (Zn = 65.38, H = 1.008)",
+      "options": [
+       "0.361 g",
+       "0.555 g",
+       "0.854 g",
+       "36.1 g"
+      ],
+      "key": "A) 0.361 g",
+      "explain": "Moles of Zn = 18 g ÷ 65.38 g/mol = 0.2753 mol, so the theoretical $\\mathrm{H_2}$ is 0.2753 mol × (2 × 1.008) g/mol = 0.5550 g.\nActual mass = 65 % of 0.5550 g = 0.5550 × 0.65 = 0.3608 g.\nAnswer: A) 0.361 g.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "A) 0.361 g",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Moles of Zn = 18 g ÷ 65.38 g/mol = 0.2753 mol, so the theoretical $\\mathrm{H_2}$ is 0.2753 mol × (2 × 1.008) g/mol = 0.5550 g.\nActual mass = 65 % of 0.5550 g = 0.5550 × 0.65 = 0.3608 g.\nAnswer: A) 0.361 g."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "percent yield",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797100982803
+        }
+       ]
+      },
+      "judge": {
+       "option": "A",
+       "value": 0.36077087794432555,
+       "unit": "g"
+      },
+      "right": true
+     },
+     {
+      "text": "Nitrogen and hydrogen react as $\\mathrm{N_2 + 3H_2 \\rightarrow 2NH_3}$. If 5 mol of N₂ and 9 mol of H₂ are mixed, which reagent limits the reaction?",
+      "options": [
+       "H2",
+       "N2"
+      ],
+      "key": "A) H2",
+      "explain": "H₂ needed for all the N₂: 3 × 5 = 15 mol.\nH₂ needed is 15 mol, but only 9 mol of H₂ is present, and 9 < 15, so H₂ runs out first.\nAnswer: A) H2.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "A) H2",
+       "explain": [
+        {
+         "type": "text",
+         "text": "H₂ needed for all the N₂: 3 × 5 = 15 mol.\nH₂ needed is 15 mol, but only 9 mol of H₂ is present, and 9 < 15, so H₂ runs out first.\nAnswer: A) H2."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "limiting reagent",
+         "before": 0.16666666725164334,
+         "after": 0.12500000032904937,
+         "status": "shaky",
+         "due": 1797100982806
+        }
+       ]
+      },
+      "judge": {
+       "option": "A",
+       "value": null,
+       "unit": ""
+      },
+      "right": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "projectile-motion",
+    "asked": 4,
+    "got": 4,
+    "first": 3009,
+    "ms": 6360,
+    "calls": 6,
+    "input": 2110,
+    "cached": 768,
+    "output": 2379,
+    "thinking": 693,
+    "cost": 0.001631,
+    "modelMs": 11093,
+    "replayed": 0,
+    "failedCalls": 0,
+    "questions": [
+     {
+      "text": "A ball is thrown horizontally from a cliff of height 20 m with a speed of 14 m/s. How far from the base of the cliff does it land? (Use $g = 9.8$ m/s²)",
+      "options": [
+       "28.3 m",
+       "20.0 m",
+       "57.1 m"
+      ],
+      "key": "A) 28.3 m",
+      "explain": "Time to fall: $t = \\sqrt{2h/g} = \\sqrt{2 \\times 20 / 9.8} = 2.020$ s.\nHorizontal distance: $x = vt = 14 \\times 2.020 = 28.28$ m.\nAnswer: A) 28.3 m.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "A) 28.3 m",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Time to fall: $t = \\sqrt{2h/g} = \\sqrt{2 \\times 20 / 9.8} = 2.020$ s.\nHorizontal distance: $x = vt = 14 \\times 2.020 = 28.28$ m.\nAnswer: A) 28.3 m."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "projectile motion",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797100997567
+        }
+       ]
+      },
+      "judge": {
+       "option": "A",
+       "value": 28.284271247461902,
+       "unit": "m"
+      },
+      "right": true
+     },
+     {
+      "text": "A projectile is launched at $10$ m/s at an angle of 25° above the horizontal. What is the maximum height it reaches? (Use $g = 9.8$ m/s²)",
+      "options": [],
+      "key": "0.9113 m",
+      "explain": "Vertical component: $v_y = v\\sin\\theta = 10 \\times \\sin(25°) = 4.226$ m/s.\nMaximum height: $H = v_y^2/(2g) = 4.226^2 / (2 \\times 9.8) = 0.9113$ m.\nAnswer: 0.9113 m.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "0.9113 m",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Vertical component: $v_y = v\\sin\\theta = 10 \\times \\sin(25°) = 4.226$ m/s.\nMaximum height: $H = v_y^2/(2g) = 4.226^2 / (2 \\times 9.8) = 0.9113$ m.\nAnswer: 0.9113 m."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "projectile motion",
+         "before": 0.2500000001880282,
+         "after": 0.16666666675023475,
+         "status": "shaky",
+         "due": 1797100997570
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 0.9112560977384202,
+       "unit": "m"
+      },
+      "right": true
+     },
+     {
+      "text": "A projectile is launched at $10$ m/s at an angle of 25° above the horizontal. What is its total time of flight before it returns to the launch height? (Use $g = 9.8$ m/s²)",
+      "options": [
+       "2.04 s",
+       "0.862 s",
+       "0.431 s",
+       "1.85 s"
+      ],
+      "key": "B) 0.862 s",
+      "explain": "Vertical component: $v_y = v\\sin\\theta = 10 \\times \\sin(25°) = 4.226$ m/s.\nTime to peak: $t_{up} = v_y/g = 4.226/9.8 = 0.4312$ s.\nTotal time: $T = 2t_{up} = 2 \\times 0.4312 = 0.8625$ s.\nAnswer: B) 0.862 s.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "B) 0.862 s",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Vertical component: $v_y = v\\sin\\theta = 10 \\times \\sin(25°) = 4.226$ m/s.\nTime to peak: $t_{up} = v_y/g = 4.226/9.8 = 0.4312$ s.\nTotal time: $T = 2t_{up} = 2 \\times 0.4312 = 0.8625$ s.\nAnswer: B) 0.862 s."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "projectile motion",
+         "before": 0.16666666691737095,
+         "after": 0.12500000014102117,
+         "status": "shaky",
+         "due": 1797100997573
+        }
+       ]
+      },
+      "judge": {
+       "option": "B",
+       "value": 0.862486248450407,
+       "unit": "s"
+      },
+      "right": true
+     },
+     {
+      "text": "A ball is kicked from level ground at $40$ m/s at an angle of 55° above the horizontal. What horizontal distance does it travel before landing? (Use $g = 9.8$ m/s²)",
+      "options": [],
+      "key": "153.4 m",
+      "explain": "Vertical component: $v_y = v\\sin\\theta = 40 \\times \\sin(55°) = 32.77$ m/s.\nTime of flight: $T = 2v_y/g = 2 \\times 32.77/9.8 = 6.687$ s.\nRange: $R = v\\cos\\theta \\times T = 22.94 \\times 6.687 = 153.4$ m.\nAnswer: 153.4 m.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "153.4 m",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Vertical component: $v_y = v\\sin\\theta = 40 \\times \\sin(55°) = 32.77$ m/s.\nTime of flight: $T = 2v_y/g = 2 \\times 32.77/9.8 = 6.687$ s.\nRange: $R = v\\cos\\theta \\times T = 22.94 \\times 6.687 = 153.4$ m.\nAnswer: 153.4 m."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "projectile motion",
+         "before": 0.12500000023503527,
+         "after": 0.10000000015042257,
+         "status": "shaky",
+         "due": 1797100997575
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 153.4192033936177,
+       "unit": "m"
+      },
+      "right": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "chain-rule",
+    "asked": 4,
+    "got": 4,
+    "first": 2501,
+    "ms": 9108,
+    "calls": 7,
+    "input": 3813,
+    "cached": 1792,
+    "output": 3675,
+    "thinking": 1467,
+    "cost": 0.002514,
+    "modelMs": 16875,
+    "replayed": 0,
+    "failedCalls": 0,
+    "questions": [
+     {
+      "text": "For $f(x) = (2x + 5)^{ 2 }$, what is $f'(1)$?",
+      "options": [
+       "28.0",
+       "98.0",
+       "14.0"
+      ],
+      "key": "A) 28.0",
+      "explain": "Let $u = 2x + 5$, so $f = u^{ 2 }$.\nChain rule: $f'(x) = 2u^{ 1 }\\cdot 2$.\nAt $x = 1$: $u = 7$, so $f' = 2 \\times 7 \\times 2 = 28$.\nAnswer: A) 28.0.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "A) 28.0",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Let $u = 2x + 5$, so $f = u^{ 2 }$.\nChain rule: $f'(x) = 2u^{ 1 }\\cdot 2$.\nAt $x = 1$: $u = 7$, so $f' = 2 \\times 7 \\times 2 = 28$.\nAnswer: A) 28.0."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "chain rule for derivative",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101013317
+        }
+       ]
+      },
+      "judge": {
+       "option": "A",
+       "value": 28,
+       "unit": ""
+      },
+      "right": true
+     },
+     {
+      "text": "For $h(x) = \\cos(2x)$, what is $h'(1.9)$? (Give the value to 3 decimal places.)",
+      "options": [
+       "-1.22",
+       "1.58",
+       "0.612",
+       "1.22"
+      ],
+      "key": "D) 1.22",
+      "explain": "The outer derivative of $\\cos u$ is $-\\sin u$.\nChain rule: $h'(x) = -\\sin(2x)\\cdot 2$.\nAt $x = 1.9$: $h' = -2\\sin(3.8) = 1.224$.\nAnswer: D) 1.22.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "D) 1.22",
+       "explain": [
+        {
+         "type": "text",
+         "text": "The outer derivative of $\\cos u$ is $-\\sin u$.\nChain rule: $h'(x) = -\\sin(2x)\\cdot 2$.\nAt $x = 1.9$: $h' = -2\\sin(3.8) = 1.224$.\nAnswer: D) 1.22."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "chain rule for derivative",
+         "before": 0.2500000001880282,
+         "after": 0.16666666675023475,
+         "status": "shaky",
+         "due": 1797101013320
+        }
+       ]
+      },
+      "judge": {
+       "option": "D",
+       "value": 1.224,
+       "unit": ""
+      },
+      "right": true
+     },
+     {
+      "text": "For $g(x) = \\sqrt{ 9x + 5 }$, what is $g'(2)$?",
+      "options": [],
+      "key": "0.9383",
+      "explain": "Write $g = (9x + 5)^{1/2}$.\nChain rule: $g'(x) = \\tfrac{1}{2}(9x + 5)^{-1/2}\\cdot 9$.\nAt $x = 2$: $9x + 5 = 23$, so $g' = \\tfrac{ 9 }{2\\sqrt{ 23 }} = 0.9383$.\nAnswer: 0.9383.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "0.9383",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Write $g = (9x + 5)^{1/2}$.\nChain rule: $g'(x) = \\tfrac{1}{2}(9x + 5)^{-1/2}\\cdot 9$.\nAt $x = 2$: $9x + 5 = "
+        },
+        {
+         "type": "text",
+         "text": "23",
+         "flag": "unverified"
+        },
+        {
+         "type": "text",
+         "text": "$, so $g' = \\tfrac{ 9 }{2\\sqrt{ "
+        },
+        {
+         "type": "text",
+         "text": "23",
+         "flag": "unverified"
+        },
+        {
+         "type": "text",
+         "text": " }} = 0.9383$.\nAnswer: 0.9383."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "chain rule for derivative",
+         "before": 0.16666666691737095,
+         "after": 0.12500000014102117,
+         "status": "shaky",
+         "due": 1797101013323
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 0.9383148632568366,
+       "unit": ""
+      },
+      "right": true
+     },
+     {
+      "text": "For $y = e^{ 2x^{2} }$, what is $\\dfrac{dy}{dx}$ at $x = 1$?",
+      "options": [],
+      "key": "29.56",
+      "explain": "The outer derivative of $e^{u}$ is $e^{u}$ itself.\nInside $u = 2x^{2}$ has derivative $4x$, so $\\dfrac{dy}{dx} = e^{ 2x^{2} }\\cdot 4x$.\nAt $x = 1$: exponent is $2$, so $\\dfrac{dy}{dx} = 4\\,e^{ 2 } = 29.56$.\nAnswer: 29.56.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "29.56",
+       "explain": [
+        {
+         "type": "text",
+         "text": "The outer derivative of $e^{u}$ is $e^{u}$ itself.\nInside $u = 2x^{2}$ has derivative $4x$, so $\\dfrac{dy}{dx} = e^{ 2x^{2} }\\cdot 4x$.\nAt $x = 1$: exponent is $2$, so $\\dfrac{dy}{dx} = 4\\,e^{ 2 } = 29.56$.\nAnswer: 29.56."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "chain rule for derivative",
+         "before": 0.12500000023503527,
+         "after": 0.10000000015042257,
+         "status": "shaky",
+         "due": 1797101013325
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 29.5562243957226,
+       "unit": ""
+      },
+      "right": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "ideal-gas",
+    "asked": 4,
+    "got": 4,
+    "first": 3890,
+    "ms": 7605,
+    "calls": 6,
+    "input": 2262,
+    "cached": 768,
+    "output": 3254,
+    "thinking": 1114,
+    "cost": 0.002179,
+    "modelMs": 13586,
+    "replayed": 0,
+    "failedCalls": 0,
+    "questions": [
+     {
+      "text": "A sample of gas has a volume of $9$ L at a pressure of $140$ kPa and a temperature of $31$ °C. How many moles of gas are in the sample? (R = 8.314 J/(mol·K))",
+      "options": [
+       "498 mol",
+       "4.98 × 10^-4 mol",
+       "4.89 mol",
+       "0.498 mol"
+      ],
+      "key": "D) 0.498 mol",
+      "explain": "Convert: $T = 31 + 273.15 = 304.1$ K and $P = 140 \\times 1000 = 1.4 × 10^5$ Pa.\nConvert volume: $9$ L $= 9 \\times 10^{-3} = 0.009$ m³.\n$n = PV/(RT) = 1.4 × 10^5 \\times 0.009 / (8.314 \\times 304.1) = 0.4983$ mol.\nAnswer: D) 0.498 mol.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "D) 0.498 mol",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Convert: $T = 31 + 273.15 = 304.1$ K and $P = 140 \\times 1000 = 1.4 × 10^5$ Pa.\nConvert volume: $9$ L $= 9 \\times 10^{-3} = 0.009$ m³.\n$n = PV/(RT) = 1.4 × 10^5 \\times 0.009 / (8.314 \\times 304.1) = 0.4983$ mol.\nAnswer: D) 0.498 mol."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "ideal gas law",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101028329
+        },
+        {
+         "concept": "unit conversion",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101028329
+        }
+       ]
+      },
+      "judge": {
+       "option": "D",
+       "value": 0.49827913763383297,
+       "unit": "mol"
+      },
+      "right": true
+     },
+     {
+      "text": "A gas occupies $700$ mL at $30$ °C and $1.3$ atm. What is its volume at STP (0 °C and 1 atm)?",
+      "options": [],
+      "key": "0.8199 L",
+      "explain": "Convert: $T_1 = 30 + 273.15 = 303.1$ K, $V_1 = 700 / 1000 = 0.7$ L.\nAt STP $T_2 = 273.15$ K, $P_2 = 1$ atm.\n$V_2 = V_1 P_1 T_2/(P_2 T_1) = 0.7 \\times 1.3 \\times 273.15 / (1 \\times 303.1) = 0.8199$ L.\nAnswer: 0.8199 L.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "0.8199 L",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Convert: $T_1 = 30 + 273.15 = 303.1$ K, $V_1 = 700 / 1000 = 0.7$ L.\nAt STP $T_2 = 273.15$ K, $P_2 = 1$ atm.\n$V_2 = V_1 P_1 T_2/(P_2 T_1) = 0.7 \\times 1.3 \\times 273.15 / (1 \\times 303.1) = 0.8199$ L.\nAnswer: 0.8199 L."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "ideal gas law",
+         "before": 0.2500000001253521,
+         "after": 0.16666666672237873,
+         "status": "shaky",
+         "due": 1797101028331
+        },
+        {
+         "concept": "unit conversion",
+         "before": 0.2500000001253521,
+         "after": 0.16666666672237873,
+         "status": "shaky",
+         "due": 1797101028331
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 819.9455714992578,
+       "unit": "mL"
+      },
+      "right": true
+     },
+     {
+      "text": "What is the pressure, in kPa, of $28$ g of oxygen gas ($\\mathrm{O_2}$, molar mass 32.00 g/mol) in a $2.5$ L container at $300$ K? (R = 8.314 J/(mol·K))",
+      "options": [
+       "27900 kPa",
+       "873 kPa",
+       "8.73 × 10^5 kPa",
+       "0.873 kPa"
+      ],
+      "key": "B) 873 kPa",
+      "explain": "Moles of $\\mathrm{O_2}$: $n = 28 / 32.00 = 0.875$ mol.\nConvert volume: $2.5$ L $= 0.0025$ m³.\n$P = nRT/V = 0.875 \\times 8.314 \\times 300 / 0.0025 = 873.0$ kPa.\nAnswer: B) 873 kPa.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "B) 873 kPa",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Moles of $\\mathrm{O_2}$: $n = 28 / 32.00 = 0.875$ mol.\nConvert volume: $2.5$ L $= 0.0025$ m³.\n$P = nRT/V = 0.875 \\times 8.314 \\times 300 / 0.0025 = 873.0$ kPa.\nAnswer: B) 873 kPa."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "ideal gas law",
+         "before": 0.1666666668895149,
+         "after": 0.12500000012535215,
+         "status": "shaky",
+         "due": 1797101028334
+        },
+        {
+         "concept": "unit conversion",
+         "before": 0.1666666668895149,
+         "after": 0.12500000012535215,
+         "status": "shaky",
+         "due": 1797101028334
+        }
+       ]
+      },
+      "judge": {
+       "option": "B",
+       "value": 872.97,
+       "unit": "kPa"
+      },
+      "right": true
+     },
+     {
+      "text": "$1.5$ g of an unknown gas occupies $600$ mL at $100$ kPa and $20$ °C. What is its molar mass? (R = 8.314 J/(mol·K))",
+      "options": [],
+      "key": "60.93 g/mol",
+      "explain": "Convert: $T = 20 + 273.15 = 293.1$ K, $P = 100 \\times 1000 = 1 × 10^5$ Pa, $V = 600 \\times 10^{-6} = 6 × 10^-4$ m³.\nMoles: $n = PV/(RT) = 1 × 10^5 \\times 6 × 10^-4 / (8.314 \\times 293.1) = 0.02462$ mol.\nMolar mass: $M = 1.5 / 0.02462 = 60.93$ g/mol.\nAnswer: 60.93 g/mol.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "60.93 g/mol",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Convert: $T = 20 + 273.15 = 293.1$ K, $P = 100 \\times 1000 = 1 × 10^5$ Pa, $V = 600 \\times 10^{-6} = 6 × 10^-4$ m³.\nMoles: $n = PV/(RT) = 1 × 10^5 \\times 6 × 10^-4 / (8.314 \\times 293.1) = 0.02462$ mol.\nMolar mass: $M = 1.5 / 0.02462 = 60.93$ g/mol.\nAnswer: 60.93 g/mol."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "ideal gas law",
+         "before": 0.12500000021936625,
+         "after": 0.1000000001403944,
+         "status": "shaky",
+         "due": 1797101028336
+        },
+        {
+         "concept": "molar mass",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101028336
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 60.931227500000006,
+       "unit": "g/mol"
+      },
+      "right": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "emission-spectra",
+    "asked": 4,
+    "got": 4,
+    "first": 4337,
+    "ms": 25678,
+    "calls": 10,
+    "input": 8297,
+    "cached": 5376,
+    "output": 7793,
+    "thinking": 3878,
+    "cost": 0.00513,
+    "modelMs": 33919,
+    "replayed": 0,
+    "failedCalls": 0,
+    "questions": [
+     {
+      "text": "What is the wavelength, in nm, of the photon emitted when a hydrogen atom's electron drops from $n = 6$ to $n = 3$? (Rydberg constant $R = 1.097 \\times 10^{7}\\ \\text{m}^{-1}$)",
+      "options": [],
+      "key": "1094 nm",
+      "explain": "$\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{3^2} - \\dfrac{1}{6^2}\\right) = 9.142 × 10^5\\ \\text{m}^{-1}$.\n$\\lambda = \\dfrac{1}{9.142 × 10^5}\\ \\text{m} = 1094$ nm.\nAnswer: 1094 nm.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "1094 nm",
+       "explain": [
+        {
+         "type": "text",
+         "text": "$\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{3^2} - \\dfrac{1}{6^2}\\right) = 9.142 × 10^5\\ \\text{m}^{-1}$.\n$\\lambda = \\dfrac{1}{9.142 × 10^5}\\ \\text{m} = 1094$ nm.\nAnswer: 1094 nm."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "rydberg equation",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101062081
+        },
+        {
+         "concept": "atomic emission spectra",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101062081
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 1093.8924339106654,
+       "unit": "nm"
+      },
+      "right": true
+     },
+     {
+      "text": "A hydrogen atom absorbs a photon and its electron moves from $n = 1$ to $n = 3$. What is the energy of the absorbed photon, in eV? (Rydberg constant $R = 1.097 \\times 10^{7}\\ \\text{m}^{-1}$, $h = 6.626 \\times 10^{-34}\\ \\text{J}\\cdot\\text{s}$, $c = 3.00 \\times 10^{8}\\ \\text{m/s}$, $1\\ \\text{eV} = 1.602 \\times 10^{-19}\\ \\text{J}$)",
+      "options": [],
+      "key": "12.10 eV",
+      "explain": "$\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{1^2} - \\dfrac{1}{3^2}\\right) = 9.751 × 10^6\\ \\text{m}^{-1}$, so $\\lambda = 1.026 × 10^-7\\ \\text{m}$.\n$E = \\dfrac{hc}{\\lambda} = 1.938 × 10^-18\\ \\text{J}$.\n$E = \\dfrac{1.938 × 10^-18}{1.602 \\times 10^{-19}} = 12.10$ eV.\nAnswer: 12.10 eV.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "12.10 eV",
+       "explain": [
+        {
+         "type": "text",
+         "text": "$\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{1^2} - \\dfrac{1}{3^2}\\right) = 9.751 × 10^6\\ \\text{m}^{-1}$, so $\\lambda = 1.026 × 10^-7\\ \\text{m}$.\n$E = \\dfrac{hc}{\\lambda} = 1.938 × 10^-"
+        },
+        {
+         "type": "text",
+         "text": "18",
+         "flag": "unverified"
+        },
+        {
+         "type": "text",
+         "text": "\\ \\text{J}$.\n$E = \\dfrac{1.938 × 10^-"
+        },
+        {
+         "type": "text",
+         "text": "18",
+         "flag": "unverified"
+        },
+        {
+         "type": "text",
+         "text": "}{1.602 \\times 10^{-19}} = 12.10$ eV.\nAnswer: 12.10 eV."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "rydberg equation",
+         "before": 0.2500000001880282,
+         "after": 0.16666666675023475,
+         "status": "shaky",
+         "due": 1797101062084
+        },
+        {
+         "concept": "photon energy",
+         "before": null,
+         "after": 0.25,
+         "status": "shaky",
+         "due": 1797101062084
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 12.09941240116521,
+       "unit": "eV"
+      },
+      "right": true
+     },
+     {
+      "text": "A photon of wavelength $93$ nm is absorbed by a hydrogen atom in its ground state ($n = 1$). To what level $n$ does the electron jump? (Rydberg constant $R = 1.097 \\times 10^{7}\\ \\text{m}^{-1}$)",
+      "options": [
+       "1.01",
+       "0.711",
+       "50.5",
+       "7.00"
+      ],
+      "key": "D) 7.00",
+      "explain": "$\\dfrac{1}{\\lambda} = \\dfrac{1}{93 \\times 10^{-9}\\ \\text{m}} = 1.075 × 10^7\\ \\text{m}^{-1}$.\n$\\dfrac{1}{7.105^2} = \\dfrac{1}{1^2} - \\dfrac{1.075 × 10^7}{R} = 0.01981$.\n$n = \\dfrac{1}{\\sqrt{0.01981}} = 7.105$.\nAnswer: D) 7.00.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "D) 7.00",
+       "explain": [
+        {
+         "type": "text",
+         "text": "$\\dfrac{1}{\\lambda} = \\dfrac{1}{93 \\times 10^{-9}\\ \\text{m}} = 1.075 × 10^7\\ \\text{m}^{-1}$.\n$\\dfrac{1}{7.105^2} = \\dfrac{1}{1^2} - \\dfrac{1.075 × 10^7}{R} = 0.01981$.\n$n = \\dfrac{1}{\\sqrt{0.01981}} = 7.105$.\nAnswer: D) 7.00."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "rydberg equation",
+         "before": 0.16666666686165887,
+         "after": 0.12500000010968312,
+         "status": "shaky",
+         "due": 1797101062086
+        },
+        {
+         "concept": "atomic emission spectra",
+         "before": 0.2500000003133804,
+         "after": 0.1666666668059468,
+         "status": "shaky",
+         "due": 1797101062086
+        }
+       ]
+      },
+      "judge": {
+       "option": "D",
+       "value": 7.10495990278536,
+       "unit": ""
+      },
+      "right": true
+     },
+     {
+      "text": "A hydrogen atom emits a photon when its electron falls from the $n = 3$ level to the $n = 2$ level. What is the wavelength of the emitted photon? Use $R = 1.097 \\times 10^{7}$ m$^{-1}$ and give your answer in nm.",
+      "options": [],
+      "key": "656.3 nm",
+      "explain": "Rydberg equation: $\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{2^2} - \\dfrac{1}{n_i^2}\\right) = 1.097 \\times 10^{7}\\left(\\dfrac{1}{4} - \\dfrac{1}{3^2}\\right)$.\n$\\dfrac{1}{\\lambda} = 1.524 × 10^6$ m$^{-1}$, so $\\lambda = 6.563 × 10^-7$ m.\n$\\lambda = 6.563 × 10^-7\\times 10^{9}$ = 656.3 nm.\nAnswer: 656.3 nm.",
+      "leak": null,
+      "shown": {
+       "correct": false,
+       "why": null,
+       "mistake": null,
+       "done": true,
+       "answer": "656.3 nm",
+       "explain": [
+        {
+         "type": "text",
+         "text": "Rydberg equation: $\\dfrac{1}{\\lambda} = R\\left(\\dfrac{1}{2^2} - \\dfrac{1}{n_i^2}\\right) = 1.097 \\times 10^{7}\\left(\\dfrac{1}{4} - \\dfrac{1}{3^2}\\right)$.\n$\\dfrac{1}{\\lambda} = 1.524 × 10^6$ m$^{-1}$, so $\\lambda = 6.563 × 10^-7$ m.\n$\\lambda = 6.563 × 10^-7\\times 10^{9}$ = 656.3 nm.\nAnswer: 656.3 nm."
+        }
+       ],
+       "mastery": [
+        {
+         "concept": "atomic emission spectra",
+         "before": 0.16666666691737095,
+         "after": 0.12500000014102117,
+         "status": "shaky",
+         "due": 1797101062088
+        },
+        {
+         "concept": "rydberg equation",
+         "before": 0.12500000020369723,
+         "after": 0.10000000013036622,
+         "status": "shaky",
+         "due": 1797101062088
+        }
+       ]
+      },
+      "judge": {
+       "option": null,
+       "value": 656.3354603463993,
+       "unit": "nm"
+      },
+      "right": true
+     }
+    ],
+    "ok": true
+   }
+  ],
+  "quiz": [
+   {
+    "id": "water-moles",
+    "rounds": [
+     {
+      "n": 1,
+      "fromBank": false,
+      "error": null,
+      "got": 3,
+      "ms": 5374,
+      "calls": 5,
+      "input": 1972,
+      "cached": 896,
+      "output": 1897,
+      "thinking": 779,
+      "cost": 0.001302,
+      "modelMs": 8264,
+      "replayed": 0,
+      "failedCalls": 0,
+      "questions": [
+       {
+        "text": "How many moles of carbon dioxide are in 16 g of CO₂? (C = 12.01, O = 16.00)",
+        "options": [
+         "0.364 mol",
+         "0.571 mol",
+         "44.0 mol",
+         "2.75 mol"
+        ],
+        "key": "A) 0.364 mol",
+        "explain": "Molar mass of CO₂: 12.01 + 2 × 16.00 = 44.01 g/mol.\nMoles = 16 g ÷ 44.01 g/mol = 0.3636 mol.\nAnswer: A) 0.364 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "A) 0.364 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of CO₂: 12.01 + 2 × 16.00 = 44.01 g/mol.\nMoles = 16 g ÷ 44.01 g/mol = 0.3636 mol.\nAnswer: A) 0.364 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": "A",
+         "value": 0.3635537377868666,
+         "unit": "mol"
+        },
+        "right": true
+       },
+       {
+        "text": "How many moles of sodium chloride are in 50 g of NaCl? (Na = 22.99, Cl = 35.45)",
+        "options": [
+         "0.856 mol",
+         "1.41 mol",
+         "1.17 mol",
+         "58.4 mol"
+        ],
+        "key": "A) 0.856 mol",
+        "explain": "Molar mass of NaCl: 22.99 + 35.45 = 58.44 g/mol.\nMoles = 50 g ÷ 58.44 g/mol = 0.8556 mol.\nAnswer: A) 0.856 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "A) 0.856 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of NaCl: 22.99 + 35.45 = 58.44 g/mol.\nMoles = 50 g ÷ 58.44 g/mol = 0.8556 mol.\nAnswer: A) 0.856 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": "A",
+         "value": 0.8555783709787816,
+         "unit": "mol"
+        },
+        "right": true
+       },
+       {
+        "text": "How many moles of glucose are in 30 g of glucose, C₆H₁₂O₆? (C = 12.01, H = 1.008, O = 16.00)",
+        "options": [],
+        "key": "0.1665 mol",
+        "explain": "Molar mass of glucose: 6 × 12.01 + 12 × 1.008 + 6 × 16.00 = 180.2 g/mol.\nMoles = 30 g ÷ 180.2 g/mol = 0.1665 mol.\nAnswer: 0.1665 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "0.1665 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of glucose: 6 × 12.01 + 12 × 1.008 + 6 × 16.00 = 180.2 g/mol.\nMoles = 30 g ÷ 180.2 g/mol = 0.1665 mol.\nAnswer: 0.1665 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 0.16652234729900753,
+         "unit": "mol"
+        },
+        "right": true
+       }
+      ],
+      "ok": true
+     },
+     {
+      "n": 2,
+      "fromBank": true,
+      "error": null,
+      "got": 3,
+      "ms": 37,
+      "calls": 0,
+      "input": 0,
+      "cached": 0,
+      "output": 0,
+      "thinking": 0,
+      "cost": 0,
+      "modelMs": 0,
+      "replayed": 0,
+      "failedCalls": 0,
+      "questions": [
+       {
+        "text": "How many moles of carbon dioxide are in 66 g of CO₂? (C = 12.01, O = 16.00)",
+        "options": [
+         "2.36 mol",
+         "44.0 mol",
+         "0.667 mol",
+         "1.50 mol"
+        ],
+        "key": "D) 1.50 mol",
+        "explain": "Molar mass of CO₂: 12.01 + 2 × 16.00 = 44.01 g/mol.\nMoles = 66 g ÷ 44.01 g/mol = 1.500 mol.\nAnswer: D) 1.50 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "D) 1.50 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of CO₂: 12.01 + 2 × 16.00 = 44.01 g/mol.\nMoles = 66 g ÷ 44.01 g/mol = 1.500 mol.\nAnswer: D) 1.50 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": "D",
+         "value": 1.499659168370825,
+         "unit": "mol"
+        },
+        "right": true
+       },
+       {
+        "text": "How many moles of sodium chloride are in 115 g of NaCl? (Na = 22.99, Cl = 35.45)",
+        "options": [],
+        "key": "1.968 mol",
+        "explain": "Molar mass of NaCl: 22.99 + 35.45 = 58.44 g/mol.\nMoles = 115 g ÷ 58.44 g/mol = 1.968 mol.\nAnswer: 1.968 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "1.968 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of NaCl: 22.99 + 35.45 = 58.44 g/mol.\nMoles = 115 g ÷ 58.44 g/mol = 1.968 mol.\nAnswer: 1.968 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 1.967830253251198,
+         "unit": "mol"
+        },
+        "right": true
+       },
+       {
+        "text": "How many moles of glucose are in 50 g of glucose, C₆H₁₂O₆? (C = 12.01, H = 1.008, O = 16.00)",
+        "options": [
+         "3.60 mol",
+         "0.298 mol",
+         "180 mol",
+         "0.278 mol"
+        ],
+        "key": "D) 0.278 mol",
+        "explain": "Molar mass of glucose: 6 × 12.01 + 12 × 1.008 + 6 × 16.00 = 180.2 g/mol.\nMoles = 50 g ÷ 180.2 g/mol = 0.2775 mol.\nAnswer: D) 0.278 mol.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "D) 0.278 mol",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Molar mass of glucose: 6 × 12.01 + 12 × 1.008 + 6 × 16.00 = 180.2 g/mol.\nMoles = 50 g ÷ 180.2 g/mol = 0.2775 mol.\nAnswer: D) 0.278 mol."
+          }
+         ]
+        },
+        "judge": {
+         "option": "D",
+         "value": 0.27753724549834585,
+         "unit": "mol"
+        },
+        "right": true
+       }
+      ],
+      "ok": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "dot-cross",
+    "rounds": [
+     {
+      "n": 1,
+      "fromBank": false,
+      "error": null,
+      "got": 3,
+      "ms": 6412,
+      "calls": 6,
+      "input": 4845,
+      "cached": 3200,
+      "output": 1863,
+      "thinking": 278,
+      "cost": 0.001374,
+      "modelMs": 10223,
+      "replayed": 0,
+      "failedCalls": 0,
+      "questions": [
+       {
+        "text": "A rope pulls a box along the floor with a force of 130 N at 60° above the floor, and the box slides 13 m along the floor. What is the work done by the rope?",
+        "options": [
+         "1460 J",
+         "845 J",
+         "1690 J"
+        ],
+        "key": "B) 845 J",
+        "explain": "Along-floor component of the force: 130 × cos 60° = 65 N.\nWork = along component × distance = 65 × 13 = 845 J.\nAnswer: B) 845 J.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "B) 845 J",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Along-floor component of the force: 130 × cos 60° = 65 N.\nWork = along component × distance = 65 × 13 = 845 J.\nAnswer: B) 845 J."
+          }
+         ]
+        },
+        "judge": {
+         "option": "B",
+         "value": 845.0000000000002,
+         "unit": "J"
+        },
+        "right": true
+       },
+       {
+        "text": "A force vector is $\\vec{F} = (8, 2)$ N and a displacement vector is $\\vec{d} = (7, 6)$ m. What is the dot product $\\vec{F}\\cdot\\vec{d}$?",
+        "options": [],
+        "key": "68 N m",
+        "explain": "Multiply matching components: $8 \\times 7 = 56$ and $2 \\times 6 = 12$.\nAdd them: $\\vec{F}\\cdot\\vec{d} = 56 + 12 = 68$.\nAnswer: 68 N m.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "68 N m",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Multiply matching components: $8 \\times 7 = 56$ and $2 \\times 6 = 12$.\nAdd them: $\\vec{F}\\cdot\\vec{d} = 56 + 12 = 68$.\nAnswer: 68 N m."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 68,
+         "unit": "N*m"
+        },
+        "right": true
+       },
+       {
+        "text": "Two vectors each of magnitude 6 meet at an angle of 60°. What is the magnitude of their cross product?",
+        "options": [],
+        "key": "31.18",
+        "explain": "$|\\vec{a}\\times\\vec{b}| = ab\\sin\\theta$.\n$= 6 \\times 6 \\times sin 60° = 31.18$.\nAnswer: 31.18.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "31.18",
+         "explain": [
+          {
+           "type": "text",
+           "text": "$|\\vec{a}\\times\\vec{b}| = ab\\sin\\theta$.\n$= 6 \\times 6 \\times sin 60° = 31.18$.\nAnswer: 31.18."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 31.17691453623979,
+         "unit": ""
+        },
+        "right": true
+       }
+      ],
+      "ok": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "partial-derivatives",
+    "rounds": [
+     {
+      "n": 1,
+      "fromBank": false,
+      "error": null,
+      "got": 3,
+      "ms": 7857,
+      "calls": 7,
+      "input": 5108,
+      "cached": 3328,
+      "output": 2021,
+      "thinking": 367,
+      "cost": 0.00149,
+      "modelMs": 11310,
+      "replayed": 0,
+      "failedCalls": 0,
+      "questions": [
+       {
+        "text": "A hiker stands on a hill whose height in metres is $h = 9x + 4y$, where $x$ is metres east and $y$ is metres north of the car park. Holding $y$ fixed, what is the partial derivative $\\partial h/\\partial x$?",
+        "options": [
+         "4.00",
+         "0",
+         "9.00",
+         "13.0"
+        ],
+        "key": "C) 9.00",
+        "explain": "Holding $y$ fixed, $y$ contributes nothing to the change in $h$.\nDifferentiating with respect to $x$: $\\partial h/\\partial x = 9$.\nAnswer: C) 9.00.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "C) 9.00",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Holding $y$ fixed, $y$ contributes nothing to the change in $h$.\nDifferentiating with respect to $x$: $\\partial h/\\partial x = 9$.\nAnswer: C) 9.00."
+          }
+         ]
+        },
+        "judge": {
+         "option": "C",
+         "value": 9,
+         "unit": "m/m"
+        },
+        "right": true
+       },
+       {
+        "text": "A scalar field is given by $h = 2x + 5y$, with $x$ metres east and $y$ metres north. Starting at $x = 4$ m, $y = 6$ m, the hiker walks 1 metre due north, so only $y$ changes. By how many metres does her height change?",
+        "options": [],
+        "key": "5 m",
+        "explain": "Only $y$ changes, so the climb is $\\partial h/\\partial y = 5$ metres per metre north.\nWalking 1 metre north changes the height by $5 \\times 1 = 5$ m.\nAnswer: 5 m.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "5 m",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Only $y$ changes, so the climb is $\\partial h/\\partial y = 5$ metres per metre north.\nWalking 1 metre north changes the height by $5 \\times 1 = 5$ m.\nAnswer: 5 m."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 5,
+         "unit": "m"
+        },
+        "right": true
+       },
+       {
+        "text": "The height of a hill in metres is $h = 3x + 7y$, where $x$ is metres east and $y$ is metres north of the car park. A hiker stands at $(2, 1)$. What is the slope of the hill in the due-east direction at that point?",
+        "options": [
+         "7.00 metres per metre",
+         "10.0 metres per metre",
+         "13.0 metres per metre",
+         "3.00 metres per metre"
+        ],
+        "key": "D) 3.00 metres per metre",
+        "explain": "Walking due east changes only $x$; $y$ stays fixed, so the slope is $\\partial h/\\partial x$.\nDifferentiate with respect to $x$, treating $y$ as a constant: $\\partial h/\\partial x = 3$.\nThe point's coordinates do not change this slope, so the due-east slope at $(2, 1)$ is 3.\nAnswer: D) 3.00 metres per metre.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "D) 3.00 metres per metre",
+         "explain": [
+          {
+           "type": "text",
+           "text": "Walking due east changes only $x$; $y$ stays fixed, so the slope is $\\partial h/\\partial x$.\nDifferentiate with respect to $x$, treating $y$ as a constant: $\\partial h/\\partial x = 3$.\nThe point's coordinates do not change this slope, so the due-east slope at $(2, 1)$ is 3.\nAnswer: D) 3.00 metres per metre."
+          }
+         ]
+        },
+        "judge": {
+         "option": "D",
+         "value": 3,
+         "unit": "metres per metre"
+        },
+        "right": true
+       }
+      ],
+      "ok": true
+     }
+    ],
+    "ok": true
+   },
+   {
+    "id": "he-emission",
+    "rounds": [
+     {
+      "n": 1,
+      "fromBank": false,
+      "error": null,
+      "got": 3,
+      "ms": 7173,
+      "calls": 5,
+      "input": 2135,
+      "cached": 1024,
+      "output": 3761,
+      "thinking": 1491,
+      "cost": 0.002426,
+      "modelMs": 13778,
+      "replayed": 0,
+      "failedCalls": 0,
+      "questions": [
+       {
+        "text": "Determine the wavelength of the line in the emission spectrum of He+ produced by an electron transition from n = 4 to n = 2. (R_H = 2.179×10^-18 J, h = 6.626×10^-34 J s, c = 2.998×10^8 m s^-1)",
+        "options": [
+         "122 nm",
+         "486 nm",
+         "72.9 nm"
+        ],
+        "key": "A) 122 nm",
+        "explain": "For He+, Z = 2, so the energy levels are scaled by Z² = 4: ΔE = 4 × 2.179×10^-18 × (1/2² − 1/4²) = 1.634 × 10^-18 J.\nThe wavelength follows from E = hc/λ: λ = 6.626×10^-34 × 2.998×10^8 ÷ 1.634 × 10^-18 = 1.216 × 10^-7 m.\nIn nanometres: 1.216 × 10^-7 × 10^-9 m = 121.6 nm.\nAnswer: A) 122 nm.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "A) 122 nm",
+         "explain": [
+          {
+           "type": "text",
+           "text": "For He+, Z = 2, so the energy levels are scaled by Z² = 4: ΔE = 4 × 2.179×10^-18 × (1/2² − 1/4²) = 1.634 × 10^-18 J.\nThe wavelength follows from E = hc/λ: λ = 6.626×10^-"
+          },
+          {
+           "type": "text",
+           "text": "34",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " × 2.998×10^8 ÷ 1.634 × 10^-18 = 1.216 × 10^-7 m.\nIn nanometres: 1.216 × 10^-7 × 10^-9 m = 121.6 nm.\nAnswer: A) 122 nm."
+          }
+         ]
+        },
+        "judge": {
+         "option": "A",
+         "value": 121.55268777726785,
+         "unit": "nm"
+        },
+        "right": true
+       },
+       {
+        "text": "Determine the wavelength of the line in the emission spectrum of Li2+ produced by an electron transition from n = 3 to n = 2. (R_H = 2.179×10^-18 J, h = 6.626×10^-34 J s, c = 2.998×10^8 m s^-1)",
+        "options": [],
+        "key": "72.93 nm",
+        "explain": "For Li2+, Z = 3, so the energy levels are scaled by Z² = 9: ΔE = 9 × 2.179×10^-18 × (1/2² − 1/3²) = 2.724 × 10^-18 J.\nThe wavelength follows from E = hc/λ: λ = 6.626×10^-34 × 2.998×10^8 ÷ 2.724 × 10^-18 = 7.293 × 10^-8 m.\nIn nanometres: 72.93 nm.\nAnswer: 72.93 nm.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "72.93 nm",
+         "explain": [
+          {
+           "type": "text",
+           "text": "For Li2+, Z = 3, so the energy levels are scaled by Z² = 9: ΔE = 9 × 2.179×10^-18 × (1/2² − 1/3²) = 2.724 × 10^-18 J.\nThe wavelength follows from E = hc/λ: λ = 6.626×10^-"
+          },
+          {
+           "type": "text",
+           "text": "34",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " × 2.998×10^8 ÷ 2.724 × 10^-18 = 7.293 × 10^-8 m.\nIn nanometres: 72.93 nm.\nAnswer: 72.93 nm."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 72.9316126663607,
+         "unit": "nm"
+        },
+        "right": true
+       },
+       {
+        "text": "An electron in He+ drops from n = 4 to n = 2, emitting one photon. What is the energy of that photon? (R_H = 2.179×10^-18 J)",
+        "options": [],
+        "key": "1.634 × 10^-18 J",
+        "explain": "For He+, Z = 2, so the levels are scaled by Z² = 4.\nΔE = 4 × 2.179×10^-18 × (1/2² − 1/4²) = 1.634 × 10^-18 J.\nThat energy leaves with the photon: 1.634 × 10^-18 J.\nAnswer: 1.634 × 10^-18 J.",
+        "leak": null,
+        "shown": {
+         "correct": false,
+         "why": null,
+         "mistake": null,
+         "done": true,
+         "answer": "1.634 × 10^-18 J",
+         "explain": [
+          {
+           "type": "text",
+           "text": "For He+, Z = 2, so the levels are scaled by Z² = 4.\nΔE = 4 × 2.179×10^-"
+          },
+          {
+           "type": "text",
+           "text": "18",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " × (1/2² − 1/4²) = 1.634 × 10^-"
+          },
+          {
+           "type": "text",
+           "text": "18",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " J.\nThat energy leaves with the photon: 1.634 × 10^-"
+          },
+          {
+           "type": "text",
+           "text": "18",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " J.\nAnswer: 1.634 × 10^-"
+          },
+          {
+           "type": "text",
+           "text": "18",
+           "flag": "unverified"
+          },
+          {
+           "type": "text",
+           "text": " J."
+          }
+         ]
+        },
+        "judge": {
+         "option": null,
+         "value": 1.63425e-18,
+         "unit": "J"
+        },
+        "right": true
+       }
+      ],
+      "ok": true
+     }
+    ],
+    "ok": true
+   }
+  ],
+  "tutor": [
+   {
+    "id": "why-times-two",
+    "first": 574,
+    "sentence": 685,
+    "ms": 1161,
+    "calls": 1,
+    "input": 1796,
+    "cached": 1662,
+    "output": 133,
+    "thinking": 0,
+    "cost": 0.000105,
+    "modelMs": 1153,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": "Because water's formula is H₂O: each molecule has **two** hydrogen atoms, so both masses get counted. One H is 1.008 g/mol, so the hydrogens give 2 × 1.008 = 2.016. Add the oxygen: 2.016 + 16.00 = 18.016 g/mol .\n\nIf you forgot the 2, you would get 17.008 g/mol and then 36 ÷ 17.008 = 2.12 mol instead of about 2.00 mol.",
+    "leak": null,
+    "praise": null,
+    "unverified": [],
+    "error": null,
+    "ok": true
+   },
+   {
+    "id": "lost-on-step",
+    "first": 661,
+    "sentence": 926,
+    "ms": 1615,
+    "calls": 1,
+    "input": 1938,
+    "cached": 1408,
+    "output": 151,
+    "thinking": 0,
+    "cost": 0.000174,
+    "modelMs": 1608,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": "Think of molar mass as a **price tag:** 18.016 g buys you 1 mole of water. You have 36 g, so the question is \"how many 18.016 g portions fit in 36 g?\" — that is a division, not a multiplication.\n\nPicture it concretely: if each bag of sand weighed 18.016 g, and you had 36 g of sand, you'd count about two bags. Moles are just bags.\n\n so on this board the bridge is that conversion: grams ÷ (grams per mole) = moles, and the units cancel to leave mol.\n\nThe formula board writes the same thing as $n = m/M$.",
+    "leak": null,
+    "praise": null,
+    "unverified": [],
+    "error": null,
+    "ok": true
+   },
+   {
+    "id": "what-if-72g",
+    "first": 478,
+    "sentence": 636,
+    "ms": 1280,
+    "calls": 1,
+    "input": 2055,
+    "cached": 1536,
+    "output": 148,
+    "thinking": 0,
+    "cost": 0.000171,
+    "modelMs": 1274,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": "Double the mass, double the moles — because 72 g holds twice as many 18.016 g portions.\n\n3.996 mol\n\nSo 72 g of water is about 3.997 mol. The trap stays the same ratio-wise: with only one H you'd get 72 ÷ 17.008 = 4.23 mol, still wrong.\n\n",
+    "leak": null,
+    "praise": null,
+    "unverified": [
+     "3.997"
+    ],
+    "error": null,
+    "ok": false
+   },
+   {
+    "id": "check-wrong-work",
+    "first": 608,
+    "sentence": 619,
+    "ms": 1438,
+    "calls": 1,
+    "input": 2168,
+    "cached": 1664,
+    "output": 154,
+    "thinking": 0,
+    "cost": 0.000173,
+    "modelMs": 1433,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": " Not quite: 17.008 g/mol leaves out the **second** hydrogen.  Water is H₂O, so $M = 2(1.008) + 16.00 = 18.016$ g/mol. Then $n = 36/18.016 \\approx 1.998$ mol, about 2.00 mol. Hint: count the atoms in the formula before dividing. \n\n",
+    "leak": null,
+    "praise": null,
+    "unverified": [],
+    "error": null,
+    "ok": true
+   },
+   {
+    "id": "dot-vs-cross",
+    "first": 508,
+    "sentence": 607,
+    "ms": 1465,
+    "calls": 1,
+    "input": 2481,
+    "cached": 2304,
+    "output": 208,
+    "thinking": 0,
+    "cost": 0.000158,
+    "modelMs": 1459,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": " **Dot product** keeps the along part → a plain number, no direction. Use it for **work** ($\\vec{F}\\cdot\\vec{d}$) and **flux** ($\\vec{E}\\cdot\\vec{A}$): how much of one vector lies along the other.\n\n **Cross product** keeps the sideways part, turned out of the plane by the right-hand rule → a new vector, perpendicular to both. Use it when the effect is sideways to the cause: magnetic force $q\\,\\vec{v}\\times\\vec{B}$, torque.\n\nQuick test: \"does only the component *along* matter?\" → dot. \"Is the result a new direction, at right angles to both?\" → cross.\n\n",
+    "leak": null,
+    "praise": null,
+    "unverified": [],
+    "error": null,
+    "ok": true
+   },
+   {
+    "id": "partial-meaning",
+    "first": 513,
+    "sentence": 686,
+    "ms": 1523,
+    "calls": 1,
+    "input": 2741,
+    "cached": 2560,
+    "output": 174,
+    "thinking": 0,
+    "cost": 0.000139,
+    "modelMs": 1517,
+    "replayed": 0,
+    "failedCalls": 0,
+    "text": "Hold y constant means your north–south position is frozen — you can only walk east–west. On the hill that's walking along one east–west line, never straying off it.\n\nSo height changes only because x changes:  one metre east gives the climb, and that climb is $\\partial h/\\partial x$.\n\nOn this board it's the mirror: x frozen, walk due north, and the climb is $\\partial h/\\partial y$.\n\n",
+    "leak": null,
+    "praise": null,
+    "unverified": [],
+    "error": null,
+    "ok": true
+   }
+  ],
+  "agent": []
+ }
+}

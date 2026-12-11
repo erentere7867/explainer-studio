@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\ndef answer(value=None, unit=None, choice=None):\\n    pass\\n\\ndy = 5*math.cos(5*1)\\nanswer(round(dy, 3))\"}","finish":"stop","usage":{"input":175,"output":48,"thinking":0,"cached":0,"missed":175,"cost":0.000055049999999999996},"ms":1085,"firstMs":555,"reasoning":null}

@@ -1,0 +1,335 @@
+{
+ "label": "after-2",
+ "at": "2026-12-11T18:32:33.959Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "photo-mc",
+   "ok": true,
+   "error": null,
+   "jobId": "849e3ef830db",
+   "part": "q01",
+   "read": 1.47,
+   "lessonStarted": 1.47,
+   "firstPlayable": 2.02,
+   "lastBoard": 25.31,
+   "done": 26.61,
+   "stall": 0,
+   "boards": 12,
+   "seconds": 341.5,
+   "words": 675,
+   "calls": 12,
+   "output": 5273,
+   "thinking": 1151,
+   "usd": 0.00439,
+   "by": {
+    "extract": {
+     "events": 1,
+     "input": 993,
+     "cached": 768,
+     "output": 284,
+     "thinking": 0,
+     "usd": 0.00021
+    },
+    "lesson": {
+     "events": 1,
+     "input": 19704,
+     "cached": 9472,
+     "output": 5273,
+     "thinking": 1151,
+     "usd": 0.00418
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 3,
+     "output": 1697,
+     "thinking": 844,
+     "ms": 7945
+    },
+    "solver-b": {
+     "calls": 2,
+     "output": 492,
+     "thinking": 307,
+     "ms": 2830
+    },
+    "check": {
+     "calls": 6,
+     "output": 60,
+     "thinking": 0,
+     "ms": 3301
+    },
+    "planner": {
+     "calls": 1,
+     "output": 3024,
+     "thinking": 0,
+     "ms": 11691
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 10.9,
+    "lesson header written": 12.1,
+    "first lesson board written": 13.5,
+    "lesson written": 22.6,
+    "all boards built": 23.6,
+    "done": 24.6
+   }
+  },
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "4fa3cb533222",
+   "part": "q01",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.58,
+   "lastBoard": 6.77,
+   "done": 7.34,
+   "stall": 0,
+   "boards": 5,
+   "seconds": 91.3,
+   "words": 177,
+   "calls": 5,
+   "output": 1261,
+   "thinking": 291,
+   "usd": 0.00106,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 7160,
+     "cached": 4224,
+     "output": 1261,
+     "thinking": 291,
+     "usd": 0.00106
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 57,
+     "thinking": 37,
+     "ms": 827
+    },
+    "solver": {
+     "calls": 1,
+     "output": 430,
+     "thinking": 254,
+     "ms": 2302
+    },
+    "check": {
+     "calls": 2,
+     "output": 20,
+     "thinking": 0,
+     "ms": 1190
+    },
+    "planner": {
+     "calls": 1,
+     "output": 754,
+     "thinking": 0,
+     "ms": 3218
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 2.4,
+    "lesson header written": 3.2,
+    "first lesson board written": 3.8,
+    "lesson written": 5.6,
+    "all boards built": 6.4,
+    "done": 6.8
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "c14271616ee4",
+   "part": "q01",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.53,
+   "lastBoard": 15.64,
+   "done": 16.65,
+   "stall": 0,
+   "boards": 11,
+   "seconds": 279.7,
+   "words": 557,
+   "calls": 7,
+   "output": 3562,
+   "thinking": 338,
+   "usd": 0.00275,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 11974,
+     "cached": 4992,
+     "output": 3562,
+     "thinking": 338,
+     "usd": 0.00275
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 693,
+     "thinking": 338,
+     "ms": 3346
+    },
+    "check": {
+     "calls": 5,
+     "output": 50,
+     "thinking": 0,
+     "ms": 3039
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2819,
+     "thinking": 0,
+     "ms": 11128
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 3.4,
+    "lesson header written": 4.5,
+    "first lesson board written": 7.7,
+    "lesson written": 14.5,
+    "all boards built": 15.3,
+    "done": 16.1
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "85e48aae28c3",
+   "part": "q01-explain",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.53,
+   "lastBoard": 11.17,
+   "done": 11.95,
+   "stall": 0,
+   "boards": 6,
+   "seconds": 178.2,
+   "words": 380,
+   "calls": 6,
+   "output": 2650,
+   "thinking": 459,
+   "usd": 0.00207,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 9279,
+     "cached": 4096,
+     "output": 2650,
+     "thinking": 459,
+     "usd": 0.00207
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 111,
+     "thinking": 64,
+     "ms": 1225
+    },
+    "solver": {
+     "calls": 1,
+     "output": 696,
+     "thinking": 395,
+     "ms": 3414
+    },
+    "check": {
+     "calls": 3,
+     "output": 30,
+     "thinking": 0,
+     "ms": 1667
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1813,
+     "thinking": 0,
+     "ms": 6469
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 3.5,
+    "lesson header written": 4.4,
+    "first lesson board written": 6.3,
+    "lesson written": 10,
+    "all boards built": 10.9,
+    "done": 11.4
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "10847ec32d7c",
+   "part": "t01-topic",
+   "read": null,
+   "lessonStarted": 0.01,
+   "firstPlayable": 0.51,
+   "lastBoard": 14.8,
+   "done": 15.78,
+   "stall": 0,
+   "boards": 9,
+   "seconds": 277.9,
+   "words": 626,
+   "calls": 7,
+   "output": 3579,
+   "thinking": 684,
+   "usd": 0.00277,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 14415,
+     "cached": 7296,
+     "output": 3579,
+     "thinking": 684,
+     "usd": 0.00277
+    }
+   },
+   "stages": {
+    "check": {
+     "calls": 5,
+     "output": 736,
+     "thinking": 684,
+     "ms": 6818
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2460,
+     "thinking": 0,
+     "ms": 10436
+    },
+    "board-repair": {
+     "calls": 1,
+     "output": 383,
+     "thinking": 0,
+     "ms": 2330
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "designed": 3.3,
+    "lesson header written": 3.3,
+    "solved": 3.5,
+    "first lesson board written": 4.1,
+    "lesson written": 10.5,
+    "all boards built": 14.5,
+    "done": 15.2
+   }
+  }
+ ],
+ "flows": {}
+}
