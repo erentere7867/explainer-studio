@@ -30,16 +30,16 @@ export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) =>
 const lessonKey = (q, constants) => (q.teach ? topicKey(q.teach) : questionFingerprint(q, constants));
 
 export function createJobManager({ config, db, ledger, sse, memory = null }) {
-  const { ROOT, DATA, SHARED_SOLVED, OUT_PREFIX, WATCHDOG_MS } = config;
+  const { ROOT, DATA, OUT, SHARED_SOLVED, WATCHDOG_MS } = config;
   const ENGINE = resolve(ROOT, config.ENGINE), activeUserSettings = userSettingsFor(config.NARRATOR), libraNarration = isLibraModel(config.NARRATOR);
 
   let learning = null, revClock = 0, announceTimer = null;
   const jobs = new Map(), jobsByUser = new Map(), pubCache = createLruCache(500);
   const lastStatus = new Map(), toAnnounce = new Set();
-  const snapshots = createSnapshotPool({ idleMs: Number(process.env.APP_BROWSER_IDLE_MS) || 45000 });
+  const snapshots = createSnapshotPool({ out: OUT, idleMs: Number(process.env.APP_BROWSER_IDLE_MS) || 45000 });
 
   const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
-  const partDir = (jobId, part) => join(ROOT, 'out', `${OUT_PREFIX}${lessonFolder(jobId, part)}`, part);
+  const partDir = (jobId, part) => join(OUT, lessonFolder(jobId, part), part);
   const savedArgs = (command, dir, part) => [command, dir, '--only', part, '--live-plan'];
   const indexJob = (job) => { if (!job?.id) return; const uid = job.userId || 'owner'; (jobsByUser.get(uid) || (jobsByUser.set(uid, new Set()), jobsByUser.get(uid))).add(job.id); };
   const unindexJob = (id, uid) => { const s = jobsByUser.get(uid); if (s) { s.delete(id); if (!s.size) jobsByUser.delete(uid); } };
@@ -51,7 +51,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   const { pushLive, watchLive } = createLiveWatcher({ partDir });
   const { enqueue, openLog, position, queueStats, runCli, runCmd, killAll } = createRunner({
-    root: ROOT, dataDir: DATA, engine: ENGINE, outPrefix: OUT_PREFIX, watchdogMs: WATCHDOG_MS, parallel: config.PARALLEL || 3,
+    root: ROOT, dataDir: DATA, engine: ENGINE, outDir: OUT, watchdogMs: WATCHDOG_MS, parallel: config.PARALLEL || 3,
     onQueueShift: (jobId) => { if (jobs.has(jobId)) announce(jobId); },
     onTaskFail: (task, e) => {
       const job = jobs.get(task.job), part = String(task.part || '').split(':')[0], lesson = part && job?.lessons?.[part];
@@ -510,7 +510,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const folders = [...Object.keys(job.lessons || {}), 'solve'].map((part) => lessonFolder(job.id, part));
     await Promise.all([
       purgeUnreferencedSharedSolutions(job),
-      ...folders.flatMap((f) => [join(DATA, 'lessons', f), join(ROOT, 'out', `${OUT_PREFIX}${f}`)]).concat(join(DATA, 'jobs', job.id)).map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })),
+      ...folders.flatMap((f) => [join(DATA, 'lessons', f), join(OUT, f)]).concat(join(DATA, 'jobs', job.id)).map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })),
     ]);
     return { ok: true };
   }
@@ -550,7 +550,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     partDir, publicJob, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
     createText, createUpload, createTopic, startLesson, startVideo, deleteJob,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd), runCmd, watchLive, tutorContext, backfillBoards,
-    pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ root: ROOT, dataDir: DATA, outPrefix: OUT_PREFIX, hasJob: (id) => jobs.has(id), maxAgeMs }),
+    pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ out: OUT, dataDir: DATA, hasJob: (id) => jobs.has(id), maxAgeMs }),
     shutdown, closeAsync: () => snapshots.close(),
   };
 }

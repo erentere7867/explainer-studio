@@ -1,0 +1,479 @@
+{
+ "label": "run7",
+ "at": "2026-12-11T11:10:54.972Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "photo-mc",
+   "ok": true,
+   "error": null,
+   "jobId": "25159289424a",
+   "part": "q01",
+   "read": 1.83,
+   "lessonStarted": 1.83,
+   "firstPlayable": 2.36,
+   "lastBoard": 17.53,
+   "done": 18.59,
+   "stall": 0,
+   "boards": 11,
+   "seconds": 302.4,
+   "words": 598,
+   "calls": 5,
+   "output": 3951,
+   "thinking": 577,
+   "usd": 0.00306,
+   "by": {
+    "extract": {
+     "events": 1,
+     "input": 993,
+     "cached": 768,
+     "output": 284,
+     "thinking": 0,
+     "usd": 0.00021
+    },
+    "lesson": {
+     "events": 1,
+     "input": 11728,
+     "cached": 5376,
+     "output": 3951,
+     "thinking": 577,
+     "usd": 0.00286
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 689,
+     "thinking": 300,
+     "ms": 3798
+    },
+    "drawing-repair": {
+     "calls": 1,
+     "output": 169,
+     "thinking": 0,
+     "ms": 879
+    },
+    "check": {
+     "calls": 2,
+     "output": 299,
+     "thinking": 277,
+     "ms": 2310
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2794,
+     "thinking": 0,
+     "ms": 11368
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 3.9,
+    "lesson header written": 4.9,
+    "first lesson board written": 7,
+    "lesson written": 15.3,
+    "all boards built": 15.4,
+    "done": 16.2
+   }
+  },
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "ad0cc208b4c5",
+   "part": "q01",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.53,
+   "lastBoard": 10.62,
+   "done": 11.34,
+   "stall": 0,
+   "boards": 6,
+   "seconds": 146,
+   "words": 276,
+   "calls": 4,
+   "output": 1995,
+   "thinking": 525,
+   "usd": 0.00144,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 6886,
+     "cached": 3840,
+     "output": 1995,
+     "thinking": 525,
+     "usd": 0.00144
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 94,
+     "thinking": 48,
+     "ms": 864
+    },
+    "solver": {
+     "calls": 1,
+     "output": 462,
+     "thinking": 297,
+     "ms": 2458
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1248,
+     "thinking": 0,
+     "ms": 6473
+    },
+    "check": {
+     "calls": 1,
+     "output": 191,
+     "thinking": 180,
+     "ms": 1229
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 2.5,
+    "lesson header written": 4.1,
+    "first lesson board written": 5.6,
+    "lesson written": 9,
+    "all boards built": 10.3,
+    "done": 10.7
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "bb4f339cf9d0",
+   "part": "q01",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.52,
+   "lastBoard": 15.29,
+   "done": 16.29,
+   "stall": 0,
+   "boards": 10,
+   "seconds": 285.5,
+   "words": 553,
+   "calls": 3,
+   "output": 3345,
+   "thinking": 682,
+   "usd": 0.00225,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 8477,
+     "cached": 3840,
+     "output": 3345,
+     "thinking": 682,
+     "usd": 0.00225
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 914,
+     "thinking": 534,
+     "ms": 4603
+    },
+    "check": {
+     "calls": 1,
+     "output": 201,
+     "thinking": 148,
+     "ms": 1357
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2230,
+     "thinking": 0,
+     "ms": 10118
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 4.7,
+    "lesson header written": 5.9,
+    "first lesson board written": 7.7,
+    "lesson written": 14.8,
+    "all boards built": 15,
+    "done": 15.7
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "5a9d172831e1",
+   "part": "q01-explain",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.54,
+   "lastBoard": 12.23,
+   "done": 13.14,
+   "stall": 0,
+   "boards": 7,
+   "seconds": 227.8,
+   "words": 494,
+   "calls": 3,
+   "output": 2592,
+   "thinking": 564,
+   "usd": 0.00177,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 7382,
+     "cached": 3328,
+     "output": 2592,
+     "thinking": 564,
+     "usd": 0.00177
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 145,
+     "thinking": 93,
+     "ms": 1258
+    },
+    "solver": {
+     "calls": 1,
+     "output": 811,
+     "thinking": 471,
+     "ms": 4381
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1636,
+     "thinking": 0,
+     "ms": 7283
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 4.5,
+    "lesson header written": 5.6,
+    "first lesson board written": 7.4,
+    "lesson written": 11.8,
+    "all boards built": 11.9,
+    "done": 12.5
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "4d3b442cc833",
+   "part": "t01-topic",
+   "read": null,
+   "lessonStarted": 0.01,
+   "firstPlayable": 0.5,
+   "lastBoard": 66.07,
+   "done": 67.04,
+   "stall": 3,
+   "boards": 9,
+   "seconds": 276,
+   "words": 598,
+   "calls": 4,
+   "output": 4666,
+   "thinking": 2240,
+   "usd": 0.00306,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 11895,
+     "cached": 7168,
+     "output": 4666,
+     "thinking": 2240,
+     "usd": 0.00306
+    }
+   },
+   "stages": {
+    "drawing-repair": {
+     "calls": 1,
+     "output": 99,
+     "thinking": 0,
+     "ms": 708
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2305,
+     "thinking": 0,
+     "ms": 10740
+    },
+    "check": {
+     "calls": 2,
+     "output": 2262,
+     "thinking": 2240,
+     "ms": 41525
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "designed": 2.7,
+    "lesson header written": 2.7,
+    "solved": 2.7,
+    "first lesson board written": 3.7,
+    "lesson written": 10.8,
+    "all boards built": 65.8,
+    "done": 66.5
+   }
+  }
+ ],
+ "flows": {
+  "answer-check": {
+   "solved": {
+    "option": "C",
+    "value": 108.52107479272475,
+    "unit": "nm",
+    "agreement": "verified-single",
+    "asked": "Find the wavelength emitted when He+ electron drops from n=5 to n=2.",
+    "idea": "Hydrogenic emission wavelengths follow the Rydberg formula with nuclear charge Z=2 for He+.",
+    "trap": "Forgetting the Z^2 factor for He+ and using the hydrogen wavelength.",
+    "steps": [
+     "Compute the Rydberg term 1/2^2 - 1/5^2.",
+     "Include He+ charge factor Z^2=4 in the Rydberg formula.",
+     "Invert 1/λ to get λ and convert to nm."
+    ]
+   },
+   "ok": true,
+   "why": null
+  },
+  "tutor": {
+   "status": 200,
+   "firstText": 0.77,
+   "ms": 1.87,
+   "text": "For He⁺ the nuclear charge is $Z=2$, and the electron feels that pull in **two ways** at once: the force on it scales with $Z$, and its distance from the nucleus also shrinks by $Z$. Multiply the two effects and you get $Z^2$.\n\nSmaller orbit means the electron sits deeper in the well, so the energy gap between levels is $Z^2 = 4$ times larger.  Bigger gap → shorter wavelength, which is why 108.5 n",
+   "usd": 0.00036,
+   "by": {
+    "tutor": {
+     "events": 1,
+     "input": 1576,
+     "cached": 0,
+     "output": 210,
+     "thinking": 0,
+     "usd": 0.00036
+    }
+   },
+   "ok": true,
+   "why": null
+  },
+  "quiz-me": {
+   "status": 200,
+   "error": null,
+   "ms": 10.85,
+   "questions": 1,
+   "fromBank": false,
+   "sample": "Find the wavelength of the photon emitted when an electron in He$^+$ drops from $n = 4$ to $n = 2$. (Rydberg constant $R = 1.097\\times10^7\\ \\text{m}^{-1}$; He$^",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00194,
+   "by": {
+    "quiz": {
+     "events": 1,
+     "input": 2513,
+     "cached": 1664,
+     "output": 3013,
+     "thinking": 0,
+     "usd": 0.00194
+    }
+   },
+   "ok": false,
+   "why": "1 of 3 questions"
+  },
+  "practice": {
+   "status": 200,
+   "error": null,
+   "firstQuestion": 11.75,
+   "ms": 15.99,
+   "questions": 2,
+   "sample": "Light of wavelength $94$ nm shines on a hydrogen atom in its ground state. What is the highest $n$ level that can be reached, given that the atom can only absor",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00187,
+   "by": {
+    "practice": {
+     "events": 1,
+     "input": 2253,
+     "cached": 1152,
+     "output": 2829,
+     "thinking": 0,
+     "usd": 0.00187
+    }
+   },
+   "ok": false,
+   "why": "2 of 3 questions"
+  },
+  "assistant-plan": {
+   "status": 200,
+   "firstText": null,
+   "ms": 0.9,
+   "events": [
+    "thread",
+    "ask",
+    "done"
+   ],
+   "text": "",
+   "usd": 0.00009,
+   "by": {
+    "agent": {
+     "events": 1,
+     "input": 3480,
+     "cached": 3328,
+     "output": 91,
+     "thinking": 0,
+     "usd": 0.00009
+    }
+   },
+   "ok": false,
+   "why": "no answer"
+  },
+  "reminder-api": {
+   "ok": true,
+   "why": null
+  },
+  "assistant-remind": {
+   "status": 200,
+   "firstText": 1.98,
+   "ms": 2.18,
+   "events": [
+    "doing",
+    "cards",
+    "text",
+    "done"
+   ],
+   "text": "I've set a weekday 7pm reminder to review the Rydberg formula, starting today.\n\nFor the 22 Dec exam I still need two things: which course it's for (none is saved yet) and which topics it covers — then I can build a study plan up to the date.",
+   "usd": 0.00016,
+   "by": {
+    "agent": {
+     "events": 1,
+     "input": 7344,
+     "cached": 7040,
+     "output": 148,
+     "thinking": 0,
+     "usd": 0.00016
+    }
+   },
+   "reminders": [
+    {
+     "id": "ac3d38c1f47a",
+     "text": "Review the Rydberg formula",
+     "at": 1797015600000,
+     "repeat": "weekdays",
+     "courseId": null
+    }
+   ],
+   "ok": true,
+   "why": null
+  }
+ }
+}

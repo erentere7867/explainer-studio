@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEvent } from '../../engine/events.mjs';
 
-export function createRunner({ root, dataDir, engine, outPrefix, watchdogMs, parallel = 3, onTaskFail, onQueueShift }) {
+export function createRunner({ root, dataDir, engine, outDir, watchdogMs, parallel = 3, onTaskFail, onQueueShift }) {
   const children = new Set();
   const lines = { model: { items: [], running: 0, limit: parallel }, narrate: { items: [], running: 0, limit: 2 }, snapshot: { items: [], running: 0, limit: 2 }, render: { items: [], running: 0, limit: 1 } };
 
@@ -40,7 +40,7 @@ export function createRunner({ root, dataDir, engine, outPrefix, watchdogMs, par
 
   function runCli(args, { onEvent = () => {}, log = null, signal } = {}) {
     return new Promise((done) => {
-      const child = spawn(process.execPath, [engine, ...args], { cwd: root, env: { ...process.env, EXPLAINER_OUT_PREFIX: outPrefix }, signal });
+      const child = spawn(process.execPath, [engine, ...args], { cwd: root, env: { ...process.env, EXPLAINER_OUT_DIR: outDir }, signal });
       children.add(child);
       log?.write(`--- ${new Date().toISOString()} ${args.join(' ')}\n`);
       let last = Date.now(), stalled = false, lastError = null;

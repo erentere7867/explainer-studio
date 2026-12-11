@@ -37,10 +37,10 @@ export function ensureCoverBackground(dataDir, job, runCmd) {
   if (!existsSync(cover)) makeCover(join(dir, job.file), cover, runCmd).catch(() => {});
 }
 
-export async function pruneOrphans({ root, dataDir, outPrefix, hasJob, maxAgeMs = 2 * 3600e3 }) {
-  const cutoff = Date.now() - maxAgeMs, prefix = outPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export async function pruneOrphans({ out, dataDir, hasJob, maxAgeMs = 2 * 3600e3 }) {
+  const cutoff = Date.now() - maxAgeMs;
   let removed = 0;
-  for (const [dir, re] of [[join(root, 'out'), new RegExp(`^${prefix}job-([a-f0-9]{12})(?:-|$)`)], [join(dataDir, 'jobs'), /^([a-f0-9]{12})$/]]) {
+  for (const [dir, re] of [[out, /^job-([a-f0-9]{12})(?:-|$)/], [join(dataDir, 'jobs'), /^([a-f0-9]{12})$/]]) {
     for (const name of await readdir(dir).catch(() => [])) {
       const m = re.exec(name);
       if (!m || hasJob(m[1])) continue;

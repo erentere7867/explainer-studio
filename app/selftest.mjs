@@ -451,7 +451,7 @@ const { openLedger } = await import('./ledger.mjs');
     sharedSolved: join(tmp, 'shared'), settings: { solver: `replay:${join(tmp, 'none')}`, planner: `replay:${join(tmp, 'none')}` } })};\n`);
   const cli = async (...args) => {
     const child = spawn(process.execPath, [fileURLToPath(new URL('../engine/cli.mjs', import.meta.url)), ...args], { stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, EXPLAINER_OUT_PREFIX: 'selftest-' } });
+      env: { ...process.env, EXPLAINER_OUT_DIR: join(tmp, 'out') } });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     const [code] = await once(child, 'exit');
@@ -470,7 +470,6 @@ const { openLedger } = await import('./ledger.mjs');
   assert.notEqual(nothing.code, 0);
   assert.deepEqual(nothing.events.map((e) => e.type), ['failed']);
   rmSync(tmp, { recursive: true, force: true });
-  rmSync(fileURLToPath(new URL(`../out/selftest-${tmp.split('/').pop()}`, import.meta.url)), { recursive: true, force: true });
   console.log('ok cli: solve and check say how they went in events (stage, solved, done; failed with the exit status)');
 }
 
@@ -507,14 +506,6 @@ function stream(path, headers = {}) {
       waiting.add(w);
       check();
     }) };
-}
-
-const OUT = fileURLToPath(new URL('../out', import.meta.url));
-/** Remove the lesson folders an app instance on this data dir wrote under out/ (they share its config's prefix). */
-function clearOut(data) {
-  const prefix = loadConfig({ APP_DATA: data }).OUT_PREFIX;
-  assert.ok(prefix, 'a test instance always has its own output prefix');
-  for (const d of readdirSync(OUT)) if (d.startsWith(prefix)) rmSync(join(OUT, d), { recursive: true, force: true });
 }
 
 const pdata = mkdtempSync(join(tmpdir(), 'explainer-platform-test-'));
@@ -651,7 +642,6 @@ try {
   throw e;
 } finally {
   if (app) await stop();
-  clearOut(pdata);
   rmSync(pdata, { recursive: true, force: true });
 }
 
@@ -1087,9 +1077,8 @@ try {
   const { questionFingerprint } = await import('../engine/ai/solve.mjs');
   const v2Data = mkdtempSync(join(tmpdir(), 'explainer-v2-test-'));
   const legId = '111122223333';
-  const outPrefix = loadConfig({ APP_DATA: v2Data }).OUT_PREFIX;
   const legDir = join(v2Data, 'jobs', legId);
-  const legOut = fileURLToPath(new URL(`../out/${outPrefix}job-${legId}-q01-quick/q01-quick`, import.meta.url));
+  const legOut = join(loadConfig({ APP_DATA: v2Data }).OUT, `job-${legId}-q01-quick`, 'q01-quick');
   const legPlanDir = join(v2Data, 'lessons', `job-${legId}`);
   const tplDir = join(v2Data, 'replay');
   mkdirSync(legDir, { recursive: true });
@@ -1673,7 +1662,6 @@ try {
     throw e;
   } finally {
     await stopV2();
-    clearOut(v2Data);
     rmSync(v2Data, { recursive: true, force: true });
   }
 }

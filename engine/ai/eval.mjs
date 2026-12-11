@@ -8,7 +8,7 @@
 //   node --env-file=<.env> engine/ai/eval.mjs --live …
 //     calls the model for requests not recorded yet (and records them)
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -193,7 +193,7 @@ async function lessonFor(name, spec) {
   }
   if (!part) throw new Error(`the stub lesson for ${name} was not made`);
   // The stub plays any lesson: give it this one's plan (and its solution), where the tutor looks for them.
-  const outDir = join(ROOT, 'out', `${createHash('sha256').update(data).digest('hex').slice(0, 8)}-job-${job}-${part}`, part);
+  const outDir = join(data, 'out', `job-${job}-${part}`, part); // the app keeps its lessons in its data folder
   writeFileSync(join(outDir, 'ai', 'plan.json'), JSON.stringify(plan));
   if (spec.solved) {
     const dir = join(data, 'jobs', job, 'solved');
@@ -335,7 +335,5 @@ const out = flag('json');
 if (out) writeFileSync(out, `${JSON.stringify({ label: flag('label', ''), at: new Date().toISOString(), live, peak: isPeak(), summary, judge: judgeCalls, results }, null, 1)}\n`);
 if (!argv.includes('--keep')) {
   rmSync(data, { recursive: true, force: true });
-  const prefix = `${createHash('sha256').update(data).digest('hex').slice(0, 8)}-`;
-  for (const d of existsSync(join(ROOT, 'out')) ? readdirSync(join(ROOT, 'out')) : []) if (d.startsWith(prefix)) rmSync(join(ROOT, 'out', d), { recursive: true, force: true });
 } else console.log(`kept: ${data}`);
 process.exit(exitCode || (Object.values(summary).some((s) => s.failed) ? 1 : 0));

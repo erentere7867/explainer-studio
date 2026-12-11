@@ -8,7 +8,7 @@
 //
 // Every run starts with an empty data folder, so no lesson, solution or question bank is reused.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,7 +26,6 @@ const round = (x, n = 2) => (x == null ? null : +x.toFixed(n));
 
 // ---- the server ---------------------------------------------------------------------------------------------------
 const DATA = mkdtempSync(join(tmpdir(), 'es-bench-'));
-const OUT_PREFIX = `${createHash('sha256').update(DATA).digest('hex').slice(0, 8)}-`;
 const server = spawn(process.execPath, ['app/server.mjs'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_PASSWORD: randomBytes(12).toString('hex'), APP_TTS_MODEL: 'fake',
@@ -163,7 +162,7 @@ async function lessonCase(c) {
     lesson = jobs.find((j) => j.id === jobId)?.lessons?.[part] || {};
     if (['done', 'failed'].includes(lesson.status)) break;
   }
-  const dir = join(ROOT, 'out', `${OUT_PREFIX}job-${jobId}-${part}`, part);
+  const dir = join(DATA, 'out', `job-${jobId}-${part}`, part);
   const summary = existsSync(join(dir, 'ai', 'live-summary.json')) ? JSON.parse(readFileSync(join(dir, 'ai', 'live-summary.json'), 'utf8')) : null;
   const plan = existsSync(join(dir, 'ai', 'plan.json')) ? JSON.parse(readFileSync(join(dir, 'ai', 'plan.json'), 'utf8')) : null;
   const stages = {};
@@ -193,6 +192,7 @@ async function agentTurn(message) {
   const code = await readStream(res, (e) => {
     seen.push(e.type);
     if (e.type === 'text') { firstText ??= at(); text += e.delta || ''; }
+    if (e.type === 'ask' || e.type === 'confirm') { firstText ??= at(); text += `[${e.type}: ${e.question || e.title || ''}${e.options ? ` (${e.options.join(' / ')})` : ''}]`; }
     if (e.type === 'open') seen.push(`open:${e.to}`);
     return true;
   }, true);
@@ -214,6 +214,21 @@ async function quizRound(path, body, answerPath) {
   const answered = questions[0] ? await json(answerPath, { method: 'POST', body: { round: r.round, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } }) : null;
   return { status: r.status, error: r.error || null, ms: at(), questions: questions.length, fromBank: Boolean(r.fromBank),
     sample: questions[0]?.text?.slice(0, 160) || null, graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
+}
+
+// Practice as the page reads it: streamed, each question as it passes its checks.
+async function practiceRound(body) {
+  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000), usage0 = lastUsageId(), questions = [];
+  let roundId = null, firstQuestion = null, error = null;
+  const status = await readStream(await api('/api/practice/round', { method: 'POST', body: { ...body, stream: true } }), (e) => {
+    if (e.type === 'round') roundId = e.round;
+    else if (e.type === 'question') { firstQuestion ??= at(); questions.push(e.question); }
+    else if (e.type === 'error') error = e.error;
+    return true;
+  }, true);
+  const answered = questions[0] ? await json('/api/practice/answer', { method: 'POST', body: { round: roundId, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } }) : null;
+  return { status, error, firstQuestion, ms: at(), questions: questions.length, sample: questions[0]?.text?.slice(0, 160) || null,
+    graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
 }
 
 // Every main flow, end to end, with a verdict: what a student does, and what must hold for it to count as working.
@@ -241,7 +256,7 @@ async function flows(host) {
   });
   const quizVerdict = (r) => verdict(r, r.status !== 200 ? `HTTP ${r.status} ${r.error || ''}` : r.questions < 3 ? `${r.questions} of 3 questions` : !r.graded ? 'the answer was not graded' : null);
   await run('quiz-me', async () => quizVerdict(await quizRound(`/api/tutor/${host.jobId}/${host.part}/quiz`, {}, `/api/tutor/${host.jobId}/${host.part}/quiz/answer`)));
-  await run('practice', async () => quizVerdict(await quizRound('/api/practice/round', suite.features.practice, '/api/practice/answer')));
+  await run('practice', async () => quizVerdict(await practiceRound(suite.features.practice)));
   await run('assistant-plan', async () => {
     const before = await jobCount(), r = await agentTurn(suite.features.assistant.plan), after = await jobCount();
     return verdict(r, after !== before || r.events.some((e) => e.startsWith('open:')) ? 'a planning message started a lesson' : !r.text.trim() ? 'no answer' : null);
@@ -273,8 +288,7 @@ try {
   if (argv.includes('--features') && !stub && host) results.flows = await flows(host);
 } finally {
   stop();
-  rmSync(DATA, { recursive: true, force: true });
-  if (!argv.includes('--keep')) for (const l of results.lessons) if (l.jobId) rmSync(join(ROOT, 'out', `${OUT_PREFIX}job-${l.jobId}-${l.part}`), { recursive: true, force: true });
+  if (argv.includes('--keep')) console.log(`kept: ${DATA}`); else rmSync(DATA, { recursive: true, force: true });
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);

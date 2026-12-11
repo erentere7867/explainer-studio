@@ -15,15 +15,15 @@ import { emit, parseEvent, setEventSink } from './events.mjs';
 const argv = process.argv.slice(2), cmd = argv[0];
 const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 ? dflt : argv[i + 1]; };
 
-async function withBrowser(fn) {
-  const server = await serve(), b = await browser();
+async function withBrowser(out, fn) {
+  const server = await serve(out), b = await browser();
   try { return await fn(b, server); } finally { await b.close(); server.close(); }
 }
 
 if (cmd === 'snapshot') {
   const dir = argv[1] && resolve(argv[1]);
   if (!dir || !existsSync(join(dir, 'index.html'))) { console.error('snapshot needs built directory containing index.html'); process.exit(2); }
-  const problems = await withBrowser((b, server) => snapshotPart(b, server, dir, { sheet: argv.includes('--sheet') }));
+  const problems = await withBrowser(resolve(dir, '..', '..'), (b, server) => snapshotPart(b, server, dir, { sheet: argv.includes('--sheet') }));
   if (problems.length) console.log(problems.join('\n'));
   process.exit(0);
 }
@@ -44,11 +44,11 @@ try { settings = resolveSettings(lesson, { ...Object.fromEntries(Object.entries(
 catch (e) { console.error(e.message); process.exit(2); }
 Object.assign(lesson, { voice: settings.voice, pace: settings.pace, pauseScale: settings.pauseScale, subtitles: settings.subtitles });
 
-const name = (process.env.EXPLAINER_OUT_PREFIX || '').replace(/[^\w-]/g, '') + basename(lessonDir) + settings.suffix;
+const OUT = process.env.EXPLAINER_OUT_DIR || join(ROOT, 'out'), name = basename(lessonDir) + settings.suffix;
 const only = flag('only')?.split(',');
 const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'questions.json'].includes(f)).sort().map((f) => f.replace(/\.(mjs|json)$/, '')))];
 const ids = only ? all.filter((p) => only.includes(p)) : all;
-const outOf = (id) => join(ROOT, 'out', name, id);
+const outOf = (id) => join(OUT, name, id);
 
 async function loadPart(id) {
   const json = join(lessonDir, `${id}.json`);
@@ -106,7 +106,7 @@ if (cmd === 'live') {
   const explanation = q.teach ? 'topic' : values.explanation, id = partId(q.id, explanation), outDir = outOf(id);
   const snapshot = argv.includes('--check') ? (dir, timeline) => {
     say('stage', { stage: 'checking', label: 'Checking the boards' });
-    return withBrowser(async (b, server) => {
+    return withBrowser(OUT, async (b, server) => {
       const problems = await checkPart(b, server, dir, timeline, id);
       console.log(problems.length ? problems.join('\n') : 'check: every board fits');
       return problems;
@@ -172,7 +172,7 @@ if (cmd === 'validate') {
 }
 
 if (cmd === 'preview') {
-  const server = await serve(8123);
+  const server = await serve(OUT, 8123);
   console.log(`Open http://127.0.0.1:${server.address().port}/out/${name}/<part>/index.html (parts: ${all.join(', ')})`);
 } else {
   try {
@@ -192,7 +192,7 @@ if (cmd === 'preview') {
     if (cmd === 'check') say('stage', { stage: 'checking', label: 'Checking the boards' });
     if (cmd !== 'build') {
       const problems = [], range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
-      await withBrowser((b, server) => pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
+      await withBrowser(OUT, (b, server) => pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
         if (cmd === 'check') problems.push(...await checkPart(b, server, outOf(id), timelines[id], id));
         else await renderPart(b, server, outOf(id), { boards });
       }));

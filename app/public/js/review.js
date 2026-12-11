@@ -6,7 +6,7 @@ import { quizCard } from './quiz.js';
 import { inlineReply, renderReply } from './reply.js';
 import { openConceptSheet, qLabel } from './sheets.js';
 import {
-  answerPractice, apiJson, friendly, loadReviewOverview, startPracticeRound,
+  answerPractice, apiJson, friendly, loadReviewOverview, startPracticeRound, streamPracticeRound,
   store, submitPracticeExam,
 } from './store.js';
 import { topBar } from './top.js';
@@ -304,10 +304,21 @@ export function reviewView(root, params) {
       const t = topicIn.value.trim();
       if (!t && !selectedCourse && !jobParam) { err.textContent = 'Enter a topic or pick a course.'; err.hidden = false; return; }
       goBtn.disabled = true; goBtn.lastChild.textContent = 'Generating verified questions…';
+      // The round opens with its first checked question; the rest join it as they pass their checks.
+      let view = null;
       try {
-        const r = await startPracticeRound({ mode: 'diagnostic', topic: t || undefined, courseId: selectedCourse || undefined, jobId: jobParam || undefined, count: 4, level });
-        if (alive) renderInteractivePractice(r, { endpoint: 'practice' });
-      } catch (e) { err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start 4-Question Diagnostic'; }
+        await streamPracticeRound({ mode: 'diagnostic', topic: t || undefined, courseId: selectedCourse || undefined, jobId: jobParam || undefined, count: 4, level }, (e) => {
+          if (!alive) return;
+          if (e.type === 'round') view = renderInteractivePractice({ ...e, questions: [] }, { endpoint: 'practice', streaming: true });
+          else if (e.type === 'question') view?.add(e.question);
+          else if (e.type === 'done') view?.done(e);
+          else if (e.type === 'error') { if (!view) throw new Error(e.error); view.done({}, e.error); }
+        });
+        if (!view) throw new Error('Could not generate verified questions right now. Try again.');
+      } catch (e) {
+        if (view) return view.done({}, friendly(e)); // the round shows what it has and why it stopped
+        err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start 4-Question Diagnostic';
+      }
     }
 
     const quickTopics = ['Limiting reagent & percent yield', 'Integration by parts', 'Newton’s laws on inclines', 'First law of thermodynamics'];
@@ -327,10 +338,39 @@ export function reviewView(root, params) {
     if (autoStart && (topicParam || courseParam || jobParam)) launch();
   }
 
-  function renderInteractivePractice(r, { endpoint = 'review', title = null } = {}) {
-    const list = h('div', { class: 'review-cards' });
-    let left = r.questions.length, right = 0;
+  // A round of questions to answer. A streamed round (`streaming`) starts with what has passed its checks so far:
+  // `add` appends each next question and `done` closes it; the end card comes once it is closed and all are answered.
+  function renderInteractivePractice(r, { endpoint = 'review', title = null, streaming = false } = {}) {
+    const list = h('div', { class: 'review-cards' }), note = h('p', { class: 'muted' }), questions = [], total = streaming ? null : r.questions.length;
+    let closed = false, answered = 0, right = 0;
     const missedConcepts = new Set();
+    const describe = (problem = null) => {
+      note.textContent = problem ? `${problem}${questions.length ? '' : ' Go back and try again.'}`
+        : closed ? `${plural(questions.length, 'Python-verified question')}${r.concepts?.length ? ` on ${r.concepts.join(', ')}` : ''}. Two tries each.`
+          : `${plural(questions.length, 'verified question')} ready; checking the next…`;
+    };
+    const end = async () => {
+      const d = await load().catch(() => null);
+      if (!alive) return;
+      if (d) lastOverview = d;
+      const all = right === questions.length;
+      const teachAll = missedConcepts.size ? h('button', {
+        class: 'btn primary',
+        onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          try { await launchTopicGap({ topic: [...missedConcepts][0], knows: `Missed during ${r.topic || 'practice'}`, courseId: r.courseId || null }); }
+          catch (err) { e.currentTarget.disabled = false; toast(friendly(err)); }
+        },
+      }, icon('play'), `Teach me ${[...missedConcepts][0]}`) : null;
+      list.append(h('div', { class: `card review-end ${all ? 'all' : ''}` },
+        h('b', { class: 'score' }, h('span', {}, `${right} of ${questions.length} right`), all ? scribble('ring') : null),
+        h('p', { class: 'muted' }, all ? 'Mastery moved up across every question.' : 'Turn any missed concept into a focused 4-minute board lesson.'),
+        h('div', { class: 'go' },
+          h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice'),
+          teachAll,
+          h('button', { class: 'btn secondary', onclick: () => (endpoint === 'practice' ? renderDiagnosticSetup() : startSpacedRound(true)) }, icon('quiz'), 'More practice'))));
+      list.lastChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
     const finished = async (v, card, q) => {
       (v.mastery || []).forEach((m) => card.append(moved(m)));
       if (v.correct) right++;
@@ -346,36 +386,27 @@ export function reviewView(root, params) {
         }, icon('play'), `Teach me ${q.concepts?.[0] || 'this gap'} on the board`);
         card.append(teachBtn);
       }
-      if (--left) return;
-      const d = await load().catch(() => null);
-      if (!alive) return;
-      if (d) lastOverview = d;
-      const all = right === r.questions.length;
-      const teachAll = missedConcepts.size ? h('button', {
-        class: 'btn primary',
-        onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          try { await launchTopicGap({ topic: [...missedConcepts][0], knows: `Missed during ${r.topic || 'practice'}`, courseId: r.courseId || null }); }
-          catch (err) { e.currentTarget.disabled = false; toast(friendly(err)); }
-        },
-      }, icon('play'), `Teach me ${[...missedConcepts][0]}`) : null;
-      list.append(h('div', { class: `card review-end ${all ? 'all' : ''}` },
-        h('b', { class: 'score' }, h('span', {}, `${right} of ${r.questions.length} right`), all ? scribble('ring') : null),
-        h('p', { class: 'muted' }, all ? 'Mastery moved up across every question.' : 'Turn any missed concept into a focused 4-minute board lesson.'),
-        h('div', { class: 'go' },
-          h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice'),
-          teachAll,
-          h('button', { class: 'btn secondary', onclick: () => (endpoint === 'practice' ? renderDiagnosticSetup() : startSpacedRound(true)) }, icon('quiz'), 'More practice'))));
-      list.lastChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (++answered === questions.length && closed) await end();
     };
-
-    r.questions.forEach((q, i) => list.append(quizCard({
-      q, label: `Question ${i + 1} of ${r.questions.length}${q.concepts?.length ? ` · ${q.concepts.join(', ')}` : ''}`,
-      onDone: (v, card) => finished(v, card, q),
-      answer: (reply, reveal) => (endpoint === 'practice'
-        ? answerPractice({ round: r.round, id: q.id, reply, reveal })
-        : apiJson('/api/review/answer', 'POST', { round: r.round, id: q.id, reply, reveal })),
-    })));
+    const add = (q) => {
+      questions.push(q);
+      list.append(quizCard({
+        q, label: `Question ${questions.length}${total ? ` of ${total}` : ''}${q.concepts?.length ? ` · ${q.concepts.join(', ')}` : ''}`,
+        onDone: (v, card) => finished(v, card, q),
+        answer: (reply, reveal) => (endpoint === 'practice'
+          ? answerPractice({ round: r.round, id: q.id, reply, reveal })
+          : apiJson('/api/review/answer', 'POST', { round: r.round, id: q.id, reply, reveal })),
+      }));
+      describe();
+    };
+    const done = (meta = {}, problem = null) => {
+      if (closed) return;
+      closed = true;
+      Object.assign(r, meta);
+      describe(problem);
+      if (!questions.length) list.append(h('div', { class: 'go' }, h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice')));
+      else if (answered === questions.length) end();
+    };
 
     fill(stageEl,
       h('div', { class: 'review-head' },
@@ -383,8 +414,11 @@ export function reviewView(root, params) {
           h('h1', {}, title || r.topic || (endpoint === 'practice' ? 'Diagnostic Practice' : 'Review')),
           r.fromBank ? h('span', { class: 'badge-instant' }, icon('sparkle'), 'Instant · Verified') : null,
           h('button', { class: 'btn quiet sm', onclick: () => (targetedReview ? go('/review') : renderHub()) }, icon('left'), 'Back')),
-        h('p', { class: 'muted' }, `${plural(r.questions.length, 'Python-verified question')}${r.concepts?.length ? ` on ${r.concepts.join(', ')}` : ''}. Two tries each.`)),
+        note),
       list);
+    for (const q of r.questions) add(q);
+    if (!streaming) done();
+    return { add, done, count: () => questions.length };
   }
 
   async function startSpacedRound(practice, btn = null, err = null) {
