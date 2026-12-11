@@ -1,0 +1,323 @@
+{
+ "label": "medians-4",
+ "at": "2026-12-11T11:58:42.480Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "photo-mc",
+   "ok": true,
+   "error": null,
+   "jobId": "b71a82401d8d",
+   "part": "q01",
+   "read": 1.56,
+   "lessonStarted": 1.56,
+   "firstPlayable": 2.11,
+   "lastBoard": 14.72,
+   "done": 15.63,
+   "stall": 0,
+   "boards": 11,
+   "seconds": 249.1,
+   "words": 471,
+   "calls": 4,
+   "output": 2799,
+   "thinking": 225,
+   "usd": 0.00227,
+   "by": {
+    "extract": {
+     "events": 1,
+     "input": 993,
+     "cached": 768,
+     "output": 259,
+     "thinking": 0,
+     "usd": 0.00019
+    },
+    "lesson": {
+     "events": 1,
+     "input": 9323,
+     "cached": 4224,
+     "output": 2799,
+     "thinking": 225,
+     "usd": 0.00207
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 662,
+     "thinking": 225,
+     "ms": 3332
+    },
+    "check": {
+     "calls": 2,
+     "output": 20,
+     "thinking": 0,
+     "ms": 1018
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2117,
+     "thinking": 0,
+     "ms": 8624
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 3.4,
+    "lesson header written": 4.5,
+    "first lesson board written": 6,
+    "lesson written": 12,
+    "all boards built": 12.9,
+    "done": 13.5
+   }
+  },
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "0d60f5e1dae5",
+   "part": "q01",
+   "read": 0.07,
+   "lessonStarted": 0.07,
+   "firstPlayable": 0.6,
+   "lastBoard": 7.12,
+   "done": 7.75,
+   "stall": 0,
+   "boards": 6,
+   "seconds": 107.1,
+   "words": 201,
+   "calls": 3,
+   "output": 1370,
+   "thinking": 354,
+   "usd": 0.001,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 5876,
+     "cached": 3712,
+     "output": 1370,
+     "thinking": 354,
+     "usd": 0.001
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 43,
+     "thinking": 24,
+     "ms": 969
+    },
+    "solver": {
+     "calls": 1,
+     "output": 519,
+     "thinking": 330,
+     "ms": 2953
+    },
+    "planner": {
+     "calls": 1,
+     "output": 808,
+     "thinking": 0,
+     "ms": 3622
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 3,
+    "lesson header written": 3.9,
+    "first lesson board written": 4.4,
+    "lesson written": 6.7,
+    "all boards built": 6.8,
+    "done": 7.1
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "311aa6a7cb35",
+   "part": "q01",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.58,
+   "lastBoard": 16.24,
+   "done": 17.35,
+   "stall": 0,
+   "boards": 12,
+   "seconds": 326.4,
+   "words": 637,
+   "calls": 5,
+   "output": 3612,
+   "thinking": 308,
+   "usd": 0.00257,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10630,
+     "cached": 4352,
+     "output": 3612,
+     "thinking": 308,
+     "usd": 0.00257
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 739,
+     "thinking": 308,
+     "ms": 3870
+    },
+    "check": {
+     "calls": 3,
+     "output": 30,
+     "thinking": 0,
+     "ms": 1858
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2843,
+     "thinking": 0,
+     "ms": 11812
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 3.9,
+    "lesson header written": 5.1,
+    "first lesson board written": 6.5,
+    "lesson written": 15.8,
+    "all boards built": 15.9,
+    "done": 16.7
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "19cf7afdefcc",
+   "part": "q01-explain",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.64,
+   "lastBoard": 17.62,
+   "done": 18.33,
+   "stall": 0,
+   "boards": 8,
+   "seconds": 152.3,
+   "words": 314,
+   "calls": 6,
+   "output": 2886,
+   "thinking": 541,
+   "usd": 0.00217,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 9786,
+     "cached": 5248,
+     "output": 2886,
+     "thinking": 541,
+     "usd": 0.00217
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 137,
+     "thinking": 85,
+     "ms": 1111
+    },
+    "solver": {
+     "calls": 1,
+     "output": 817,
+     "thinking": 456,
+     "ms": 4393
+    },
+    "check": {
+     "calls": 2,
+     "output": 20,
+     "thinking": 0,
+     "ms": 1204
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1708,
+     "thinking": 0,
+     "ms": 11360
+    },
+    "board-repair": {
+     "calls": 1,
+     "output": 204,
+     "thinking": 0,
+     "ms": 1242
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 4.5,
+    "lesson header written": 5.7,
+    "first lesson board written": 8.3,
+    "lesson written": 15.8,
+    "all boards built": 17.3,
+    "done": 17.7
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "285f678c952a",
+   "part": "t01-topic",
+   "read": null,
+   "lessonStarted": 0.01,
+   "firstPlayable": 0.53,
+   "lastBoard": 8.92,
+   "done": 9.77,
+   "stall": 0,
+   "boards": 9,
+   "seconds": 218.5,
+   "words": 451,
+   "calls": 2,
+   "output": 2084,
+   "thinking": 0,
+   "usd": 0.00138,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 8493,
+     "cached": 5248,
+     "output": 2084,
+     "thinking": 0,
+     "usd": 0.00138
+    }
+   },
+   "stages": {
+    "check": {
+     "calls": 1,
+     "output": 10,
+     "thinking": 0,
+     "ms": 597
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2074,
+     "thinking": 0,
+     "ms": 8401
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "designed": 2.5,
+    "lesson header written": 2.5,
+    "solved": 2.5,
+    "first lesson board written": 3,
+    "lesson written": 8.4,
+    "all boards built": 8.6,
+    "done": 9.2
+   }
+  }
+ ],
+ "flows": {}
+}
