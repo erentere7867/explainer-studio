@@ -20,7 +20,7 @@ const only = flag('only'), qid = only.replace(/-.*/, '');
 const asked = typeof lesson.questions === 'string' && existsSync(lesson.questions) ? JSON.parse(readFileSync(lesson.questions, 'utf8')).questions?.find((x) => x.id === qid) : null;
 const explanation = asked?.teach ? 'topic' : flag('explanation') || lesson.settings?.explanation || 'teach';
 const part = cmd === 'live' ? partId(qid, explanation) : only;
-const outOf = (id) => join(ROOT, 'out', `${(process.env.EXPLAINER_OUT_PREFIX || '').replace(/[^\w-]/g, '')}${basename(lessonDir)}`, id);
+const outOf = (id) => join(process.env.EXPLAINER_OUT_DIR || join(ROOT, 'out'), basename(lessonDir), id);
 const step = Number(process.env.STUB_STEP_MS ?? 150), solveMs = Number(process.env.STUB_SOLVE_MS ?? step);
 const write = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeAtomicSync(file, text); };
 const ANALYSIS = { idea: 'Moles of gas fix the volume at a given temperature and pressure.', steps: ['How many moles are there?', 'What volume do they fill?'], trap: 'Using the temperature in °C instead of kelvin.' };

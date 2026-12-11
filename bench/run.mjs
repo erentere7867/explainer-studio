@@ -8,7 +8,7 @@
 //
 // Every run starts with an empty data folder, so no lesson, solution or question bank is reused.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,7 +26,6 @@ const round = (x, n = 2) => (x == null ? null : +x.toFixed(n));
 
 // ---- the server ---------------------------------------------------------------------------------------------------
 const DATA = mkdtempSync(join(tmpdir(), 'es-bench-'));
-const OUT_PREFIX = `${createHash('sha256').update(DATA).digest('hex').slice(0, 8)}-`;
 const server = spawn(process.execPath, ['app/server.mjs'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_PASSWORD: randomBytes(12).toString('hex'), APP_TTS_MODEL: 'fake',
@@ -163,7 +162,7 @@ async function lessonCase(c) {
     lesson = jobs.find((j) => j.id === jobId)?.lessons?.[part] || {};
     if (['done', 'failed'].includes(lesson.status)) break;
   }
-  const dir = join(ROOT, 'out', `${OUT_PREFIX}job-${jobId}-${part}`, part);
+  const dir = join(DATA, 'out', `job-${jobId}-${part}`, part);
   const summary = existsSync(join(dir, 'ai', 'live-summary.json')) ? JSON.parse(readFileSync(join(dir, 'ai', 'live-summary.json'), 'utf8')) : null;
   const plan = existsSync(join(dir, 'ai', 'plan.json')) ? JSON.parse(readFileSync(join(dir, 'ai', 'plan.json'), 'utf8')) : null;
   const stages = {};
@@ -273,8 +272,7 @@ try {
   if (argv.includes('--features') && !stub && host) results.flows = await flows(host);
 } finally {
   stop();
-  rmSync(DATA, { recursive: true, force: true });
-  if (!argv.includes('--keep')) for (const l of results.lessons) if (l.jobId) rmSync(join(ROOT, 'out', `${OUT_PREFIX}job-${l.jobId}-${l.part}`), { recursive: true, force: true });
+  if (argv.includes('--keep')) console.log(`kept: ${DATA}`); else rmSync(DATA, { recursive: true, force: true });
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SETTINGS } from '../engine/settings.mjs';
@@ -41,7 +40,7 @@ export function loadConfig(env = process.env) {
     NARRATOR: env.APP_TTS_MODEL || defaultNarrator,
 
     SHARED_SOLVED: join(DATA, 'solved'),
-    OUT_PREFIX: DATA === join(ROOT, 'app-data') ? '' : `${createHash('sha256').update(DATA).digest('hex').slice(0, 8)}-`,
+    OUT: join(DATA, 'out'),
     PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),
     UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 5),
     ACTIVE_LESSONS: Math.max(1, Number(env.APP_ACTIVE_LESSONS) || 10),

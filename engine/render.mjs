@@ -11,17 +11,26 @@ export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FPS = 30;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
 
-export function serve(port = 0) {
+/**
+ * The static server a headless browser opens lesson pages from: the lessons under `out` at /out, and the engine and
+ * packages they load. Nothing else is served (the checkout holds .env).
+ */
+export function serve(out, port = 0) {
+  const roots = { out, engine: join(ROOT, 'engine'), node_modules: join(ROOT, 'node_modules') };
   const server = createServer((req, res) => {
     let pathname;
     try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return res.writeHead(400).end(); }
-    const path = resolve(ROOT, pathname.replace(/^\/+/, '')), rel = relative(ROOT, path);
-    if (rel.startsWith('..') || isAbsolute(rel) || !existsSync(path) || statSync(path).isDirectory()) return res.writeHead(404).end();
+    const [, top = '', ...rest] = pathname.split('/'), base = Object.hasOwn(roots, top) ? roots[top] : null;
+    const path = base && resolve(base, rest.join('/')), rel = base && relative(base, path);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(path) || statSync(path).isDirectory()) return res.writeHead(404).end();
     res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream' });
     createReadStream(path).pipe(res);
   });
+  server.pageOf = (dir) => `http://127.0.0.1:${server.address().port}/out/${relative(out, dir)}/index.html`;
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
 }
+
+const shortName = (dir) => dir.split(/[\\/]/).slice(-2).join('/');
 
 export async function browser() {
   const { chromium } = createRequire(import.meta.url)('playwright');
@@ -34,7 +43,7 @@ async function openPart(b, server, dir) {
   page.setDefaultTimeout(180e3);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto(`http://127.0.0.1:${server.address().port}/${relative(ROOT, dir)}/index.html`);
+  await page.goto(server.pageOf(dir));
   await page.evaluate(() => window.ready);
   if (errors.length) throw new Error(`${dir}: page errors:\n${errors.join('\n')}`);
   return page;
@@ -54,11 +63,11 @@ export async function renderPart(b, server, dir, { log = console.log, boards } =
     const name = `${String(f).padStart(6, '0')}.jpg`;
     await page.screenshot({ path: join(fdir, name), type: 'jpeg', quality: 93 });
     list += `file 'frames/${name}'\nduration ${(((frames[i + 1] ?? f1 + 1) - f) / FPS).toFixed(4)}\n`;
-    if (i % 500 === 0) log(`${relative(ROOT, dir)}: frame ${i}/${frames.length}`);
+    if (i % 500 === 0) log(`${shortName(dir)}: frame ${i}/${frames.length}`);
   }
   writeFileSync(join(dir, 'frames.txt'), `${list}file 'frames/${String(frames.at(-1)).padStart(6, '0')}.jpg'\n`);
   await page.close();
-  log(`${relative(ROOT, dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
+  log(`${shortName(dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
   await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
     '-ss', String(t0), '-i', join(dir, existsSync(join(dir, 'audio.wav')) ? 'audio.wav' : 'audio.m4a'), '-map', '0:v', '-map', '1:a',
     '-vf', `fps=${FPS},format=yuv420p`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000',
@@ -80,7 +89,7 @@ export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
           || [...e.querySelectorAll('.katex-display, .opts, .tbl, svg')].some((c) => c.scrollWidth > e.clientWidth + 2);
       }).map((e) => e.id);
     }, s.id);
-    if (over.length) problems.push(`${relative(ROOT, dir)} ${s.id}: off the board: ${over.join(', ')}`);
+    if (over.length) problems.push(`${shortName(dir)} ${s.id}: off the board: ${over.join(', ')}`);
     const early = await page.evaluate((id) => {
       const out = [];
       for (const o of window.TL.ops.filter((x) => x.op === 'show' && document.getElementById(id).contains(document.getElementById(x.id)))) {
@@ -91,7 +100,7 @@ export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
       }
       return out;
     }, s.id);
-    if (early.length) problems.push(`${relative(ROOT, dir)} ${s.id}: visible before its reveal cue: ${early.join(', ')}`);
+    if (early.length) problems.push(`${shortName(dir)} ${s.id}: visible before its reveal cue: ${early.join(', ')}`);
     await page.evaluate((t) => window.seek(t), s.t1 - 0.01);
     await page.screenshot({ path: join(dir, 'check', `${s.id}.jpg`), type: 'jpeg', quality: 80 });
   }
@@ -105,7 +114,7 @@ export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
   return problems;
 }
 
-export function createSnapshotPool({ idleMs = 45000 } = {}) {
+export function createSnapshotPool({ out, idleMs = 45000 }) {
   let srv = null, br = null, launching = null, idleTimer = null, closing = false, chain = Promise.resolve();
   const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
   const release = async () => {
@@ -122,7 +131,7 @@ export function createSnapshotPool({ idleMs = 45000 } = {}) {
     if (br?.isConnected() && srv?.listening) return Promise.resolve({ b: br, server: srv });
     return (launching ||= (async () => {
       await release();
-      [srv, br] = await Promise.all([serve(), browser()]);
+      [srv, br] = await Promise.all([serve(out), browser()]);
       const nextBr = br; br.once('disconnected', () => { if (br === nextBr) br = null; });
       return { b: br, server: srv };
     })().finally(() => { launching = null; }));
