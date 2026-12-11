@@ -15,9 +15,9 @@ Starting point: commit `8cc5157` = `vps-testing` (`a82f8fb`) plus the uncommitte
 | Step | State |
 |---|---|
 | Inspect code, run app and tests | done (tests: 231 ok, green) |
-| Interfaces with the AI engineer | v1 written (§2), waiting for its additions |
-| Student-view benchmark + baseline | in progress |
-| Design | draft (§4) |
+| Interfaces with the AI engineer | agreed (§2.6, §2.7); the AI side is paused since `71076ef` |
+| Student-view benchmark + baseline | done (§3), re-run after each step (§7.1) |
+| Design | written (§4) |
 | Build | in progress: pipeline, reminders, push server side, benchmark done; see §6, §7 |
 
 ---
@@ -116,7 +116,15 @@ shared or backend files:
 - **Eval set:** `evals/students.json` + `engine/ai/eval.mjs` (AI-owned), offline by default from recorded model
   answers, `--live` for the real model.
 - **Sandbox:** if the Quiz me failures (every program ended in a traceback on Dec 10) trace into `python.mjs`, I will
-  describe the fix here before touching it.
+  describe the fix here before touching it. (Resolved without it: the cause was the model's programs, see `71076ef`.)
+- **2026-12-11, AI side back** (branch `claude/ai-harness` on top of `9656d71`):
+  - `dc63398` Assistant rebuild. Two additive touches on backend files: `app/learner.mjs` gets one reader,
+    `rounds(user, n)`; `app/public/js/agent.js` gets the confirm card, the reminder card, a practice card for several
+    ideas, and sends `zone` (IANA) with every message. The agent route takes `{ confirm: id, action: 'yes' | 'no' }`.
+  - `633a4e7` the batched model check in `checkBoard`. **Request (one line in `live.mjs`):** pass the lesson's model,
+    `check(plan, a.board, { facts, bi, llm, log })`. Without `llm` the check stays deterministic. With it, topic boards
+    after the hook and question boards with untraced numbers are read at low effort, boards arriving within 1.5 s (or
+    three at once) share a call, and `usage`/`model`/`ms` come back on one verdict per call.
 
 ### 2.7 Backend answers (to §2.6)
 
@@ -265,7 +273,12 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `752fbb3` | Per-board gating, no lesson-wide hold, no padding calls, deterministic answer fallback; `live.mjs` split into orchestration + `writer.mjs` (AI) | §8 run 2 |
 | `90548c2` | Topic lessons open at once on an engine-made card (role `title`, the style's opener); `plan.budget` judged by the validator | run 4: topic first board 4.35 → 0.68 s |
 | `2ab2f67`, `db2d6a8` | Benchmark checks every main flow end to end with a verdict (`--features`); last-board arrival measured apart from filing | – |
-| (this commit) | Web Push server side for reminders (`app/push.mjs`, VAPID keys in app.sqlite, `/api/push/key`, `/api/push/subscription`, tests) | – |
+| `f2dccd6` | Web Push server side for reminders (`app/push.mjs`, VAPID keys in app.sqlite, `/api/push/key`, `/api/push/subscription`, tests) | – |
+| `99af5f4` | Merged the AI side's `71076ef` (Practice, Quiz me and review as cross-checked question programs) | tests green |
+| `e0b76b0` | **Lessons sized to the problem** (`lessonBudget`, taken over from the AI side's queue): the solution's real steps set boards, words and pauses; `plan.budget`; size-agnostic system prompt; the solver reports real steps | run 5: §7.1 |
+| `6876ab5` | A model stream quiet for 60 s is stopped (asked again if it sent nothing; the writer continues a part-way stall from its last complete line); taken over from the AI side's queue | tests (local quiet server, replayed stall) |
+| `47e395e` | Reminder notifications, client half: `/sw.js` (shows the pushed reminder, opens the app where it points; caches nothing), `notify.js` (permission from the tap first, as iOS requires), a Reminders row in Settings, an in-page toast | Chromium: worker registers and controls; a delivered push becomes the notification |
+| merge + `8c01b95` | The AI side's Assistant rebuild (`dc63398`: intent routing, confirm cards, plans with real dates, the reminders tool) and batched model check (`633a4e7`); the pipeline passes the lesson's model to `checkBoard` | run 6: every main flow passes on the real model |
 
 ## 7. Next
 
@@ -274,8 +287,8 @@ board before it are ready → join. A missing or failed answer board becomes a d
    `app/routes/media.mjs`), `app/public/js/notify.js` (`Notification.requestPermission()` first, inside the tap, then
    register `/sw.js`, subscribe with the key from `GET /api/push/key`, `POST /api/push/subscription`), and a
    "Reminders" row in Settings (`openSettings` in `app/public/js/sheets.js`). The server side is done and tested.
-1. Merge the AI side's `lessonBudget` (into `writer.mjs` `lessonRequest`, copied into `plan.budget`), its stream
-   idle timeout and its batched model check as they land; re-run `bench/run.mjs --features`; record the numbers.
+1. Stream idle timeout in `provider.mjs` (taken over, next); then the AI side's batched model check and Assistant
+   rebuild when it resumes; re-run `bench/run.mjs --features`; record the numbers.
 2. Not done, considered: lesson output under the data folder instead of the repo's `out/` (removes `OUT_PREFIX`;
    needs a one-time move of the 13 production lessons); `lesson.json` instead of a generated `lesson.mjs`;
    `migrateLegacy` (finished one-time migration, but four app-test fixtures load jobs through it).
@@ -284,13 +297,47 @@ board before it are ready → join. A missing or failed answer board becomes a d
 
 ## 7.1 Current numbers (student view, real model, fake narration)
 
-| Lesson | first playable s | whole lesson s | boards | words | cost $ |
-|---|---|---|---|---|---|
-| photo upload, MC (run 3) | 2.12 (read 1.53) | 19.8 | 11 | 538 | 0.00336 |
-| one-step typed | 0.62 → 0.62 | 25.0 → **14.2** | 11 → 12 | 859 → 617 | 0.00433 → **0.00217** |
-| MC He+ (`teach`) | 0.54 → 0.61 | 29.3 → **18.3** | 12 → 14 | 594 → 717 | 0.00506 → **0.00287** |
-| open incline (`explain`) | 0.66 → 0.84 | 36.6 → **17.5** | 7 → 7 | 470 → 451 | 0.00520 → **0.00213** |
-| topic chain rule | 3.74 → **0.68** (run 4, card) | 25.2 → **12.6** | 8 → 9 | 590 → 444 | 0.00413 → **0.00125** |
+Baseline (run 1) → per-board gating (run 2) → **with the length budget (run 5, 2026-12-11 05:35 UTC)**. "Whole
+lesson" is when the last board arrived in the browser's live stream.
+
+| Lesson | first playable s | whole lesson s | boards | words | cost $ | speed-up / cheaper |
+|---|---|---|---|---|---|---|
+| one-step typed | 0.62 → 0.62 → **0.55** | 25.0 → 14.2 → **9.0** | 11 → 12 → **6** | 859 → 617 → **265** | 0.00433 → 0.00217 → **0.00167** | **2.8x / 2.6x** |
+| MC He+ (`teach`) | 0.54 → 0.61 → **0.62** | 29.3 → 18.3 → **12.8** | 12 → 14 → **10** | 594 → 717 → **467** | 0.00506 → 0.00287 → **0.00192** | **2.3x / 2.6x** |
+| open incline (`explain`) | 0.66 → 0.84 → **0.60** | 36.6 → 17.5 → **11.8** | 7 → 7 → **7** | 470 → 451 → **414** | 0.00520 → 0.00213 → **0.00206** | **3.1x / 2.5x** |
+| topic chain rule | 3.74 → 4.35 → **0.48** | 25.2 → 12.6 → **11.3** | 8 → 8 → **10** (incl. card) | 590 → 566 → **653** | 0.00413 → 0.00175 → **0.00157** | **2.2x / 2.6x** |
+| photo upload, MC (run 3) | 2.12 (read 1.53) | 19.8 | 11 | 538 | 0.00336 | (before the budget) |
+
+Run 5's critical path: solve 3.4–3.6 s (one call, plus a 1–2 s check solve for open answers), then writing
+4.9–10.8 s. Stall 0 everywhere. The writer is now the long pole; the solver's thinking (258–564 tokens) the next.
+
+**Run 6 (2026-12-11 05:47 UTC), everything on: the AI side's model check of boards code cannot judge, the
+Assistant rebuild, and every main flow checked end to end** (`06-full.json`):
+
+| Lesson | first playable s | whole lesson s | boards | words | cost $ | vs baseline |
+|---|---|---|---|---|---|---|
+| photo upload, MC | 3.51 (read 2.87) | 18.8 | 10 | 322 | 0.00260 | – |
+| one-step typed | 0.66 | 11.3 | 5 | 272 | 0.00163 | 2.2x faster / 2.7x cheaper |
+| MC He+ (`teach`) | 0.59 | 19.5 | 8 | 300 | 0.00285 | 1.5x / 1.8x |
+| open incline (`explain`) | 0.56 | 13.5 | 7 | 452 | 0.00219 | 2.7x / 2.4x |
+| topic chain rule | 0.70 | 21.0 | 9 | 576 | 0.00260 | 1.2x / 1.6x |
+
+| Flow (real model) | result | cost $ |
+|---|---|---|
+| sign-up, lessons (5) | ok | see above |
+| answer check (typed answer vs the verified one, client's own `judge`) | ok | 0 |
+| tutor question | ok | 0.00028 |
+| Quiz me (3 asked) | ok: 3 questions, graded | 0.00227 |
+| Practice (3 asked) | ok | 0.00127 |
+| Assistant: "exam on December 22, what should I study" | ok: **no lesson started** | 0.00058 |
+| reminders by API (set, list, cancel) | ok | 0 |
+| Assistant: "Remind me every weekday at 7pm…" | ok: a weekday reminder is set | 0.00016 |
+
+What run 6 says: the model check (low effort, 170–1,250 output tokens, mostly thinking) costs $0.0001–0.0008 per
+lesson and adds a tail after writing (the last boards wait for their check: 1–5 s; stall stays 0, so no student
+waits). The topic lesson's 21 s is mostly this run's slow writer (2.2k tokens in 17.9 s, half run 5's speed):
+single runs vary with DeepSeek's load, so compare across runs with care. Proposed to the AI side: a `flushChecks(plan)`
+the pipeline calls when writing ends, so the last batch does not wait 1.5 s for boards that will not come.
 
 ## 8. Paid model runs
 
@@ -300,4 +347,6 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | 2026-12-10 21:13 | Run 2, per-board gating: 4 lessons (`02-per-board-gating.json`) | $0.0089 |
 | 2026-12-10 21:17 | Run 3, photo upload: 1 lesson (`03-photo.json`) | $0.0034 |
 | 2026-12-10 21:25 | Run 4, topic card: 1 lesson (`04-topic-card.json`) | $0.0013 |
-| | Balance check 20:54 UTC: $3.44; this session's paid runs total ≈ $0.04 | |
+| 2026-12-11 05:35 | Run 5, length budget: 4 lessons (`05-budget.json`) | $0.0072 |
+| 2026-12-11 05:47 | Run 6, everything on: 5 lessons + 7 flows (`06-full.json`) | $0.0165 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.05 | |

@@ -7,7 +7,7 @@ import { prepareBoard } from '../plan/fix.mjs';
 import { formatReport, validateHeader } from '../plan/validate.mjs';
 import { jsonLines } from './jsonl.mjs';
 import { dollars } from './prices.mjs';
-import { BOARD_SYSTEM, boardRepairPrompt, drawingRepairPrompt, plannerPrompt, plannerSystem } from './prompts.mjs';
+import { BOARD_SYSTEM, boardRepairPrompt, drawingRepairPrompt, lessonBudget, plannerPrompt, plannerSystem } from './prompts.mjs';
 import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs';
 import { topicRequest } from './topic.mjs';
 
@@ -29,19 +29,23 @@ export async function callStage(cx, stage, system, messages, opts = {}) {
   return r;
 }
 
-/** What the writer is asked: a question lesson from its verified solution, or a topic lesson designed from zero. */
+/**
+ * What the writer is asked: a question lesson from its verified solution, sized by it (`budget`, kept in the plan
+ * header), or a topic lesson designed from zero.
+ */
 export function lessonRequest({ q, solved, facts, verified, style, options = {}, learner = null, topic = null, qb = null, corrected = null }) {
+  if (topic) return { system: plannerSystem(style), prompt: topicRequest(topic, { learner, options }), budget: null };
+  const budget = lessonBudget(style, solved, options);
   return {
-    system: plannerSystem(style),
-    prompt: topic ? topicRequest(topic, { learner, options })
-      : plannerPrompt(q, solved, facts, verified, style, learner ? { ...options, learner } : options,
-        { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {}, corrected } }),
+    system: plannerSystem(style), budget,
+    prompt: plannerPrompt(q, solved, facts, verified, style, learner ? { ...options, learner } : options,
+      { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {}, corrected }, budget }),
   };
 }
 
 // Reads the writer's stream into the lesson header and boards. Boards come out as written: the caller prepares them
 // (fixes, numbers) once the facts they need exist.
-export function lessonStream({ label, style, options, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
+export function lessonStream({ label, style, options, budget = null, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
   const reader = jsonLines({
     onObject: (obj, { streamed, whole }) => {
@@ -54,7 +58,7 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
   function take(obj) {
     const events = [];
     if (!out.plan) {
-      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, options };
+      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, options, ...(budget && { budget }) };
       delete header.boards;
       header.colors = { ...(header.colors || {}), ...(qb?.colors || {}) };
       if (verified.option) header.answer = { ...header.answer, option: verified.option };
@@ -94,9 +98,14 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
   for (let n = 1; ; n++) {
     const messages = [{ role: 'user', content: prompt }, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
     const stage = n > 1 ? 'continue' : 'planner';
+    // A stream that stalls part way is continued like a cut one: what it sent is kept, not asked for again.
     const r = await stream(cx.llm, { stage, system, messages, maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach),
       effort: n > 1 ? 'none' : process.env.APP_WRITER_EFFORT || (EFFORT.planner[style] ?? EFFORT.planner.teach), log: cx.log },
-    (d) => writer.pushDelta(d).forEach(handle));
+    (d) => writer.pushDelta(d).forEach(handle)).catch((e) => {
+      if (!e.stalled || !writer.plan) throw e;
+      writer.cut = true;
+      return { text: e.text, finish: 'stalled', usage: e.usage, ms: e.ms, firstMs: null };
+    });
     writeFileSync(join(cx.ai, `planner-${n}.txt`), r.text);
     cx.record(stage, n, cx.llm, r);
     for (const ev of writer.end()) handle(ev);
@@ -104,7 +113,7 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
     if (!writer.plan) throw new Error('the lesson writer returned no lesson');
     if (!writer.cut && !capHit(r.finish)) return writer.plan;
     if (n >= 2) throw new Error('the lesson writer was cut off twice; not publishing a cut lesson');
-    cx.log(`${cx.id}: writer stopped mid-lesson after ${writer.taken} board(s) (${capHit(r.finish) ? 'token cap' : 'a cut record'}); continuing from the last complete line`);
+    cx.log(`${cx.id}: writer stopped mid-lesson after ${writer.taken} board(s) (${capHit(r.finish) ? 'token cap' : r.finish === 'stalled' ? 'the stream stalled' : 'a cut record'}); continuing from the last complete line`);
     writer.cut = false;
   }
 }

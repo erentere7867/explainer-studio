@@ -2,7 +2,7 @@
 import { agentView } from './agent.js';
 import { cheatView } from './cheat.js';
 import { courseView, coursesView } from './courses.js';
-import { h, icon } from './dom.js';
+import { h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { memoryView, welcomeView } from './memory.js';
@@ -92,3 +92,4 @@ for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev
 await Promise.all([loadSettings(), loadAccount(), loadMemory()]);
 route();
 listen();
+window.addEventListener('reminder', ({ detail: r }) => toast(`Reminder: ${r.text}`, 0));

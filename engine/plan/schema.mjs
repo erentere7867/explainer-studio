@@ -144,7 +144,7 @@ export const planSchema = obj({
   concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
   options: obj({ recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
-  budget: obj({ boards: span, words: span }), // the lesson's length, sized to the problem (prompts.mjs lessonBudget)
+  budget: obj({ roles: { type: 'array', items: { enum: Object.keys(ROLES) } }, boards: span, words: span, pauses: span }), // sized to the problem (prompts.mjs lessonBudget)
   source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' }, trap: { type: 'boolean' } }, ['value']) },
   computed: { type: 'object', additionalProperties: { type: 'number' } },

@@ -220,7 +220,7 @@ await test('live: untraced numbers and pacing are logged without repairs or repl
   assert.equal(r.plan.boards[4].beats[4].show[0].tex, plan.boards[4].beats[4].show[0].tex);
   assert.ok(logs.some((m) => /74\.61 is not a computed value/.test(m)));
   assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
-  assert.ok(logs.some((m) => /pauses; the Teach/.test(m)));
+  assert.ok(logs.some((m) => /1 pauses; this lesson's budget is 4–6/.test(m))); // the solution's 4 steps size the lesson
 });
 await test('live: malformed header derived entries are not saved or sent to the tutor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-header-derived-'));
@@ -528,6 +528,50 @@ await test('live: a writer cut off mid-board is continued word for word from its
   assert.ok(logs.some((m) => /continuing from the last complete line/.test(m)));
   assert.equal(readFileSync(join(dir, 'out', 'ai', 'planner-2.txt'), 'utf8'), lines.slice(cutAt).join('\n')); // only the rest was written
 });
+await test('provider: a stream that goes quiet is stopped; asked again if it sent nothing, otherwise handed back with what it sent', async () => {
+  const { createServer } = await import('node:http');
+  const { stream } = await import('./provider.mjs');
+  let requests = 0, mode = 'quiet-first';
+  const server = createServer((req, res) => {
+    requests++;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const event = (content, finish = null) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`);
+    if (mode === 'quiet-first' && requests === 1) return; // headers, then nothing
+    event('{"ok":');
+    if (mode === 'quiet-later') return; // part of the answer, then nothing
+    event('true}', 'stop'); res.end('data: [DONE]\n\n');
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const env = { stall: process.env.APP_STALL_MS, key: process.env.OPENAI_API_KEY };
+  Object.assign(process.env, { APP_STALL_MS: '300', OPENAI_API_KEY: 'test' });
+  const model = `openai:test@http://127.0.0.1:${server.address().port}/v1`, logs = [];
+  try {
+    const r = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }], json: true, log: (m) => logs.push(m) });
+    assert.deepEqual([r.text, requests], ['{"ok":true}', 2]);
+    assert.match(logs[0], /sent nothing for 0.3 s: the call was stopped; asking again/);
+    mode = 'quiet-later'; requests = 0;
+    const got = [], e = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }] }, (d) => got.push(d)).catch((x) => x);
+    assert.deepEqual([e.stalled, e.text, got.join(''), requests], [true, '{"ok":', '{"ok":', 1]); // not asked again: the caller has part of it
+    assert.ok(e.usage.estimated && e.usage.output > 0);
+  } finally {
+    server.closeAllConnections(); server.close();
+    for (const [k, v] of [['APP_STALL_MS', env.stall], ['OPENAI_API_KEY', env.key]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+await test('live: a writer whose stream stalls part way is continued from its last complete line, nothing written twice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-stalled-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  const lines = [header, ...boards.slice(1)].map((x) => JSON.stringify(x));
+  const at = 5, half = lines[at].slice(0, 40);
+  writeFileSync(join(dir, 'planner-1.txt'), `%finish stalled\n${lines.slice(0, at).join('\n')}\n${half}`);
+  writeFileSync(join(dir, 'continue-1.txt'), lines.slice(at).join('\n'));
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  assert.deepEqual(r.summary.calls.map((c) => [c.stage, c.finish]), [['solver', undefined], ['planner', 'stalled'], ['continue', undefined]]);
+  assert.deepEqual(r.plan.boards.map((b) => b.title), boards.map((b) => b.title));
+  assert.ok(logs.some((m) => /after 4 board\(s\) \(the stream stalled\); continuing from the last complete line/.test(m)));
+});
 await test('live: a topic lesson is designed and written in one streamed call; its program computes the numbers its boards show', async () => {
   const { plannerSystem, SHARED_CORE_SYSTEM } = await import('./prompts.mjs');
   const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
@@ -602,6 +646,7 @@ await test('live: a board is shown as soon as it and the boards before it are re
   assert.deepEqual(shown.map((b) => b.bi), boards.map((_, i) => i)); // in the order written
   assert.ok(shown[1].ready < r.summary.timeline['lesson written'], 'the first lesson board plays while the rest is written');
   assert.ok(shown[3].ready - shown[3].written >= 0.4 && shown[4].ready >= shown[3].ready);
+  assert.deepEqual([r.plan.budget.boards, r.plan.budget.words, r.plan.budget.pauses], [[7, 11], [560, 756], [4, 6]]); // the solver's 4 steps size it
 });
 await test('live: no model call writes a board the writer left out: a missing answer becomes the verified answer board, other gaps are reported', async () => {
   const { liveFeed } = await import('./live.mjs');
@@ -1248,6 +1293,27 @@ await test('live: after the boards played, a wrong or missing answer fails the l
   assert.ok(!isBlocking({ path: 'key_sentence', message: 'the key sentence is said word for word 1 time(s); this style needs 2' }));
 });
 
+await test('length: a lesson is sized by its solution; a one-step problem gets five boards, no picture or recap', async () => {
+  const { lessonBudget, lessonOutline, plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const { validatePlan } = await import('../plan/validate.mjs');
+  const one = { asked: 'the speed', big_idea: 'speed is distance over time', trap: 'dividing the wrong way', steps: ['What is 150 km over 2.5 h?'] };
+  const budget = lessonBudget('teach', one);
+  assert.deepEqual(budget, { roles: ['question', 'idea', 'step', 'answer', 'spot'], boards: [5, 5], words: [290, 392], pauses: [1, 3] });
+  assert.deepEqual(lessonOutline('teach', {}, one).map((e) => e.role), budget.roles);
+  const three = lessonBudget('explain', { steps: ['a?', 'b?', 'c?'] });
+  assert.deepEqual([three.boards, three.words], [[5, 8], [375, 506]]);
+  assert.equal(lessonBudget('topic', one), null); // a topic lesson keeps its style's own range
+  const prompt = plannerPrompt({ id: 'q01', text: 'A car travels 150 km in 2.5 hours. What is its average speed?', options: [] }, one, {}, { option: null, value: 60, unit: 'km/h' }, 'teach');
+  assert.match(prompt, /LENGTH \(sized to this problem; say each thing once\): 5–5 boards in all, the question board included; about 290–392 spoken words; 1–3 pauses\./);
+  assert.doesNotMatch(prompt, /picture|recap/i);
+  // The system prompt (one cached prefix for every lesson size) leaves the length to the request.
+  assert.doesNotMatch(plannerSystem('teach'), /800|1500|Required:/);
+  // The validator asks for the boards the budget names, not the whole template.
+  const { boards, ...header } = good;
+  const short = { ...header, budget, boards: boards.filter((b) => budget.roles.includes(b.role)) };
+  assert.deepEqual(validatePlan(short).errors.filter((e) => /needs a "(picture|recap)"/.test(e.message)), []);
+  assert.ok(validatePlan({ ...short, budget: undefined }).errors.some((e) => /needs a "picture"/.test(e.message)));
+});
 await test('prompts: facts as a board writes them', async () => {
   const { boardNumber, factTable, plannerPrompt } = await import('./prompts.mjs');
   assert.equal(boardNumber(1.9864748e-25), '1.9864748 × 10^-25');

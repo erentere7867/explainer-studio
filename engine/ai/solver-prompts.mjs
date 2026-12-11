@@ -13,7 +13,7 @@ Return one concise JSON object:
   "question": omit unless fixing a real error/missing figure detail: { "text": "...", "options": ["...", ...] or [] },
   "asked": "one short plain sentence of what is asked",
   "big_idea": "one short sentence of the core principle",
-  "steps": ["2–4 brief step questions the lesson answers"],
+  "steps": ["the solution's real steps as brief questions, one per calculation: 1 for a one-step problem, at most 5"],
   "visual": "optional ≤10-word idea for the single clearest diagram/graph/sketch",
   "trap": "one short sentence naming the likely mistake",
   "python": "a concise Python program (~10–25 lines)"

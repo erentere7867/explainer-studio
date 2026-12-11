@@ -213,7 +213,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const vet = async (bi, a, written) => {
       if (!a) return null;
       narrate(bi, a);
-      const verdict = await check(plan, a.board, { facts, bi });
+      const verdict = await check(plan, a.board, { facts, bi, llm, log });
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.untraced?.length) note('untraced', { board: bi + 1, numbers: verdict.untraced });
       let { board } = a;
