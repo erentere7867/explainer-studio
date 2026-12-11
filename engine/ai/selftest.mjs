@@ -2018,4 +2018,33 @@ await test('check: leaked reasoning fails a board or an explanation; teaching ph
   assert.match(bad.why, /leaked reasoning/);
   assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
 });
+
+await test('check: boards code cannot judge are read by a model, a few to a call, and its fixes come back per board', async () => {
+  const { checkBoard } = await import('./check.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'check-'));
+  const board = (role, title, say, text = '') => ({ role, title, beats: [{ say, ...(text && { show: [{ type: 'text', id: 't', text }] }) }] });
+  const topic = { style: 'topic', key_sentence: 'Heat needed is mass times specific heat times the rise.', facts: { q_water: { value: 4184, unit: 'J' }, ratio: { value: 4, unit: '' } }, boards: [] };
+  topic.boards = [board('hook', 'Why does the sand burn your feet?', 'At noon the sand is hot but the sea is cool.'),
+    board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
+    board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J')];
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
+    { board: 2, find: 'not on the board', replace: 'x', why: 'ignored by the pipeline' }], drop: [] }));
+  const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
+  const [hook, picture, build] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
+  assert.deepEqual([hook.ok, hook.usage], [true, null]); // the hook is not sent: no worked-out numbers yet
+  assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
+  assert.equal(picture.fixes.length, 1); // passed on as written: the pipeline applies only what it finds
+  assert.ok(picture.usage && picture.model === `replay:${dir}` && !build.usage); // one call, its usage on one verdict
+  // A board the model calls wrong beyond a fix is not shown; a question lesson's fully traced board needs no call.
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [{ board: 2, why: 'claims oil heats slower' }] }));
+  const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 1) }, topic.boards[1], opts(1));
+  assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const traced = await checkBoard(plan, plan.boards[0], { bi: 0, llm: 'replay:/nonexistent-must-not-call' });
+  assert.deepEqual([traced.ok, traced.usage], [true, null]);
+  // The model cannot be reached: the boards keep their deterministic verdicts.
+  const lost = await checkBoard({ ...topic, boards: [] }, topic.boards[2], { bi: 2, llm: `replay:${join(dir, 'none')}`, wait: 5 });
+  assert.deepEqual([lost.ok, lost.fixes, lost.usage], [true, [], null]);
+  rmSync(dir, { recursive: true, force: true });
+});
 console.log(`${n} passed`);

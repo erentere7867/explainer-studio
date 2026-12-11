@@ -15,14 +15,13 @@ import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonC
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
-import { SYSTEM, TOOLS, contextFor, studentBlock } from './agent.mjs';
+import { SYSTEM, TOOLS, contextFor, localTime, studentBlock, studyPlan } from './agent.mjs';
 import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
 import { instantiate, readTemplate, templateSeed } from '../engine/ai/quiz.mjs';
 import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { judge, readAnswer } from './public/js/judge.js';
-import { directProblem } from './routes/agent.mjs';
 import { readTypedQuestion } from '../engine/ai/extract.mjs';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
@@ -71,12 +70,8 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
     'Lecture 4 notes: entropy is a state function and the second law says it never decreases in an isolated system.']) {
     assert.equal(readTypedQuestion(ambiguous), null, ambiguous);
   }
-  assert.ok(directProblem('Calculate the pH of a 0.025 M NaOH solution at 25 °C.'));
-  for (const chat of ['My exam is on 14 Dec, how many days until then?', 'quiz me on 5 questions about gas laws', 'teach me the chain rule']) {
-    assert.equal(directProblem(chat), null, chat);
-  }
 }
-console.log('ok app: typed answers are checked against the verified one; one typed problem starts its lesson directly');
+console.log('ok app: typed answers are checked against the verified one; one typed problem is read without a model call');
 
 // A review question as the model writes it (a template and its program, one computed slip), and the independent solve
 // that agrees with it (used below, and by the server's review).
@@ -830,7 +825,9 @@ try {
         createTopic: async (u, o) => { taught.push([u.id, o]); return o.topic === 'Full' ? { ok: false, error: '10 lessons are already waiting' } : { ok: true, job: { id: 'dddddddddddd' }, part: 't01-topic' }; } } });
     const A = ctxFor('a'), tool = (name) => TOOLS.find((t) => t.name === name), today = A.today;
     assert.deepEqual(TOOLS.map((t) => t.name), ['ask_student', 'show', 'list_lessons', 'study_status', 'list_exams', 'add_exam', 'update_exam', 'remove_exam', 'add_course', 'rename_course',
-      'set_teaching', 'remember', 'explain_question', 'search_conversation', 'teach_topic', 'save_study_plan', 'start_practice']); // the order is part of the cached prefix: new tools go at the end
+      'set_teaching', 'remember', 'explain_question', 'search_conversation', 'teach_topic', 'plan_study', 'start_practice', 'schedule_reminder', 'list_reminders', 'cancel_reminder',
+      'recent_mistakes', 'explain_mistake']); // the order is part of the cached prefix: new tools go at the end
+    assert.deepEqual(TOOLS.filter((t) => t.confirm).map((t) => t.name), ['explain_question', 'teach_topic']); // only what spends the student's lessons waits for a yes
     for (const t of TOOLS) assert.ok(t.description && t.parameters.type === 'object' && typeof t.run === 'function', t.name);
     const added = tool('add_exam').run({ course_id: phys.id, kind: 'midterm', date: '2099-03-01' }, A);
     assert.match(added.content, /^Saved for Physics I: Midterm on 2099-03-01 \(in \d+ days\) \[[a-f0-9]+\]\.$/);
@@ -900,10 +897,16 @@ try {
     const shown = tool('show').run({ items: [{ type: 'lesson', id: 'aaaaaaaaaaaa/q01-teach' }, { type: 'upload', id: 'bbbbbbbbbbbb' }, { type: 'course', id: otherCourse.id }, { type: 'review' }] }, A);
     assert.deepEqual(shown.ui.cards, [{ type: 'lesson', job: 'aaaaaaaaaaaa', part: 'q01-teach' }, { type: 'review' }]);
     assert.match(shown.content, /Not found, not shown: bbbbbbbbbbbb, /);
-    assert.equal(tool('study_status').run({}, A), 'Nothing learned yet: no lesson has been finished, so there is nothing to review.');
+    assert.equal(tool('study_status').run({}, A), 'Nothing learned yet: no lesson has been finished and nothing practised, so there is nothing to review.');
     // A question becomes an upload of the student's, in their usual style unless one is named, and counts against the hourly limit.
     const started = await tool('explain_question').run({ question: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', style: 'explain', course_id: phys.id }, A);
-    assert.deepEqual(started.ui, { cards: [{ type: 'upload', job: 'cccccccccccc', fresh: true }], refresh: 'jobs' });
+    assert.deepEqual(started.ui, { cards: [{ type: 'upload', job: 'cccccccccccc', fresh: true }], refresh: 'jobs', open: '/u/cccccccccccc?new=1' });
+    const args = { from_message: true }, asks = tool('explain_question').confirm(args, { ...A, message: 'A ball is thrown up at 12 m/s. How high does it go?\n(g = 9.8)', lessonsLeft: () => 12 });
+    assert.deepEqual(asks, { title: 'A ball is thrown up at 12 m/s. How high does it go?', detail: 'Video lesson · Quick solve · about 1.5–3 min · the answer is checked by code',
+      cost: 'Uses 1 of your lessons this month (12 left)', yes: 'Start the lesson', no: 'Not now' });
+    assert.deepEqual(args, { from_message: false, question: 'A ball is thrown up at 12 m/s. How high does it go?\n(g = 9.8)' }); // what runs once the student says yes
+    assert.throws(() => tool('explain_question').confirm({ question: 'Find x if 2x = 4, then 3x.' }, { ...A, lessonsLeft: () => 0 }), /no lessons left this month.*free practice/);
+    assert.equal(tool('teach_topic').confirm({ topic: 'Entropy', knows: 'Knows heat and temperature.' }, A).cost, null); // the owner: no allowance to count
     assert.deepEqual(made[0], ['a', { text: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', settings: { explanation: 'explain' }, courseId: phys.id }]);
     await tool('explain_question').run({ question: 'Find the derivative of x^2 sin x', style: 'made-up' }, A);
     assert.deepEqual(made[1][1], { text: 'Find the derivative of x^2 sin x', settings: { explanation: 'quick' }, courseId: null });
@@ -912,7 +915,7 @@ try {
     assert.equal(made.length, 2);
     // A topic becomes a lesson of the student's with what they know and how deep, filed under their own course only.
     const topic = await tool('teach_topic').run({ topic: '  Line integrals of a\nvector field ', knows: 'Knows single integrals; no vectors.', depth: 'deep', course_id: phys.id }, ctxFor('a'));
-    assert.deepEqual(topic.ui, { cards: [{ type: 'lesson', job: 'dddddddddddd', part: 't01-topic', fresh: true }], refresh: 'jobs' });
+    assert.deepEqual(topic.ui, { cards: [{ type: 'lesson', job: 'dddddddddddd', part: 't01-topic', fresh: true }], refresh: 'jobs', open: '/l/dddddddddddd/t01-topic' });
     assert.deepEqual(taught[0], ['a', { topic: 'Line integrals of a vector field', knows: 'Knows single integrals; no vectors.', depth: 'deep', course: phys.name, courseId: phys.id, settings: { explanation: 'quick' } }]);
     await assert.rejects(tool('teach_topic').run({ topic: 'x', knows: '' }, ctxFor('a')), /name the topic/);
     await assert.rejects(tool('teach_topic').run({ topic: 'Curl', knows: '', course_id: otherCourse.id }, ctxFor('a')), /no course/);
@@ -921,21 +924,45 @@ try {
     const asked = tool('ask_student').run({ question: 'Which?', options: ['One', 'One', 'Two', 'Three', 'Four', 'Five'] }, A);
     assert.deepEqual([asked.wait, asked.ui.ask.options], [true, ['One', 'Two', 'Three', 'Four']]);
     // Persistent study plan and standalone practice tools act only on the student's own courses.
-    const planned = tool('save_study_plan').run({
-      course_id: phys.id,
-      items: [
-        { title: 'Review Newton laws', kind: 'lesson', target_date: '2099-03-01', topic: 'Newton laws' },
-        { title: 'Timed Mock Exam', kind: 'mock', target_date: '2099-03-05' },
-      ],
-    }, A);
-    assert.match(planned.content, /Saved 2 study step\(s\) to Physics I/);
+    const planned = tool('plan_study').run({ course_id: phys.id, topics: ['Kinematics', "Newton's laws", 'Energy', 'Momentum'] }, A);
+    assert.match(planned.content, /^Saved 11 dated steps to Physics I \(11 in its plan now\), Fri 20 Feb to Sat 7 Mar, before the midterm on Sun 8 Mar\. First: Fri 20 Feb: Learn: Kinematics; /);
     assert.deepEqual(planned.ui, { cards: [{ type: 'course', id: phys.id }], refresh: 'memory' });
-    assert.equal(mem.plan('a', phys.id).length, 2);
-    assert.throws(() => tool('save_study_plan').run({ course_id: otherCourse.id, items: [{ title: 'Sneak', kind: 'drill' }] }, A), /no course/);
+    const plan = mem.plan('a', phys.id);
+    assert.deepEqual(plan.map((x) => x.kind), ['lesson', 'drill', 'lesson', 'drill', 'review', 'lesson', 'drill', 'lesson', 'drill', 'mock', 'review'].slice(0, plan.length));
+    assert.ok(plan.every((x, i) => !i || x.targetDate >= plan[i - 1].targetDate) && plan.at(-2).kind === 'mock' && plan.at(-2).targetDate === '2099-03-06');
+    assert.throws(() => tool('plan_study').run({ course_id: otherCourse.id, topics: ['Sneak'] }, A), /no course/);
+    // Without an exam: two weeks from today; a weak idea is practised twice; rest days are kept free.
+    const weekPlan = studyPlan({ topics: [{ title: 'Vectors' }, { title: 'Forces', weak: true }], today: '2099-01-05', restDays: [0] });
+    assert.deepEqual(weekPlan.map((x) => [x.kind, x.title, x.targetDate]), [['lesson', 'Learn: Vectors', '2099-01-05'], ['drill', 'Practise: Vectors', '2099-01-06'],
+      ['lesson', 'Learn: Forces', '2099-01-12'], ['drill', 'Practise: Forces', '2099-01-13'], ['drill', 'Practise again: Forces', '2099-01-15']]);
+    assert.ok(weekPlan.every((x) => new Date(`${x.targetDate}T00:00:00Z`).getUTCDay() !== 0));
     const prac = tool('start_practice').run({ mode: 'exam', course_id: phys.id, topic: 'Kinematics' }, A);
     assert.match(prac.content, /timed mock exam/);
     assert.deepEqual(prac.ui, { cards: [{ type: 'practice', mode: 'exam', topic: 'Kinematics', courseId: phys.id, courseName: 'Physics I' }] });
     assert.throws(() => tool('start_practice').run({ mode: 'diagnostic' }, A), /topic or a course_id/);
+    assert.throws(() => tool('start_practice').run({ mode: 'drill', weak: true }, A), /no weak ideas yet/);
+    const shaky = { overview: () => ({ concepts: [{ concept: 'friction', status: 'shaky', mastery: 0.2 }, { concept: 'vectors', status: 'secure', mastery: 0.9 }, { concept: 'torque', status: 'learning', mastery: 0.5 }] }) };
+    assert.deepEqual(tool('start_practice').run({ mode: 'drill', weak: true }, { ...A, learning: shaky }).ui.cards, [{ type: 'review', concepts: ['friction', 'torque'], label: 'Your weakest ideas' }]);
+    // Reminders: the student's local time (here Istanbul, UTC+3) becomes an instant; repeats are named back.
+    const set = [], fakeReminders = { add: (uid, r) => { set.push([uid, r]); return { id: 'r1', at: r.at }; }, list: () => [{ id: 'r1', text: 'Chemistry practice', at: Date.UTC(2099, 2, 2, 16), repeat: 'weekdays' }], cancel: (uid, id) => id === 'r1' };
+    const R = { ...A, zone: 'Europe/Istanbul', reminders: fakeReminders };
+    const reminded = tool('schedule_reminder').run({ text: 'Chemistry practice', time: '2099-03-02T19:00', repeat: 'weekdays' }, R);
+    assert.deepEqual(set[0], ['a', { text: 'Chemistry practice', at: Date.UTC(2099, 2, 2, 16), repeat: 'weekdays', tz: 'Europe/Istanbul', courseId: null }]);
+    assert.equal(reminded.content, 'Reminder set [r1]: "Chemistry practice", Mon 2 Mar, 19:00, then every weekday.');
+    assert.deepEqual(reminded.ui.cards, [{ type: 'reminder', id: 'r1', text: 'Chemistry practice', when: 'Mon 2 Mar, 19:00, then every weekday' }]);
+    assert.throws(() => tool('schedule_reminder').run({ text: 'x', time: 'tomorrow evening' }, R), /YYYY-MM-DDTHH:MM/);
+    assert.equal(localTime('2099-07-01T19:00', 'Europe/Berlin'), Date.UTC(2099, 6, 1, 17)); // summer time: the offset at that moment
+    assert.equal(tool('list_reminders').run({}, R), '- [r1] "Chemistry practice": next Mon 2 Mar, 19:00, every weekday');
+    assert.equal(tool('cancel_reminder').run({ reminder_id: 'r1' }, R), 'Reminder cancelled.');
+    assert.throws(() => tool('cancel_reminder').run({ reminder_id: 'nope' }, R), /no reminder with that id/);
+    // Mistakes: listed with their refs, and one explained from its checked solution only.
+    const wrong = { mistakes: () => [{ ref: 'rnd/q1', at: Date.UTC(2099, 2, 1), text: 'How many moles in 54 g of water?', slip: 'used one hydrogen atom', concepts: ['moles'] }],
+      mistake: (uid, ref) => (ref === 'rnd/q1' ? { text: 'How many moles in 54 g of water?', options: [], answer: '2.997 mol', steps: 'Moles = 54 g ÷ 18.02 g/mol = 2.997 mol.', slip: 'used one hydrogen atom', concepts: ['moles'] } : null) };
+    assert.equal(tool('recent_mistakes').run({}, { ...A, learning: wrong }), '- [rnd/q1] Sun 1 Mar: "How many moles in 54 g of water?"; their slip: used one hydrogen atom (moles)');
+    const why = tool('explain_mistake').run({ ref: 'rnd/q1' }, { ...A, learning: wrong });
+    assert.match(why.content, /RIGHT ANSWER \(computed by code\): 2\.997 mol\nWORKED STEPS:\nMoles = 54 g ÷ 18\.02 g\/mol = 2\.997 mol\.\nTHEIR SLIP: that is what you get if you used one hydrogen atom/);
+    assert.deepEqual(why.ui.cards, [{ type: 'review', concept: 'moles' }]);
+    assert.throws(() => tool('explain_mistake').run({ ref: 'other/q9' }, { ...A, learning: wrong }), /no question with that ref/);
     // What the agent is told about the student: today, the courses with ids and upcoming exams, never another student's.
     const block = studentBlock(mem.get('a'), today, 'They asked about exams.');
     assert.match(block, new RegExp(`^<student>\\nToday: \\w+ ${today}\\.\\nProfile: not given\\. Pace: slower\\.`));
@@ -956,6 +983,10 @@ try {
     th.save(t1.id, [{ ...open, pending: undefined, said: 'A', content: 'The student chose: A' }, { role: 'assistant', content: 'Fine.' }]);
     assert.deepEqual(th.get('a', t1.id).messages.map((m) => [m.seq, m.role, m.pending]), [[0, 'user', undefined], [1, 'assistant', undefined], [2, 'tool', undefined], [3, 'assistant', undefined]]);
     assert.deepEqual(shownItems(th.get('a', t1.id).messages), [{ role: 'user', text: 'hi' }, { role: 'agent', ask: { question: 'Which?', options: ['A'], open: false } }, { role: 'user', text: 'A' }, { role: 'agent', text: 'Fine.' }]);
+    const conf = { id: 'c1', title: 'Find x', detail: 'Video lesson', cost: null, yes: 'Start the lesson', no: 'Not now' };
+    assert.deepEqual(shownItems([{ role: 'tool', name: 'explain_question', pending: true, ui: { confirm: conf } }]), [{ role: 'agent', confirm: { ...conf, open: true } }]);
+    assert.deepEqual(shownItems([{ role: 'tool', name: 'explain_question', said: 'Start the lesson', ui: { confirm: conf, cards: [{ type: 'upload', job: 'j' }] } }]),
+      [{ role: 'agent', confirm: { ...conf, open: false } }, { role: 'user', text: 'Start the lesson' }, { role: 'agent', cards: [{ type: 'upload', job: 'j' }] }]);
     // A message the model never answered is taken back; where the student came back after a long while is marked.
     th.save(t1.id, [{ role: 'user', content: 'lost' }]);
     th.cut(t1.id, 4);
@@ -1290,13 +1321,37 @@ try {
       assert.deepEqual(seen.items.map((i) => i.text || (i.cards ? 'cards' : `ask:${i.ask.open}`)),
         ['Add a thermo quiz on 2 Feb 2100', 'cards', 'Saved: the quiz is on 2 Feb.', 'Explain entropy', 'ask:false', 'Chat', 'Entropy counts the ways energy can be spread.']);
       assert.deepEqual((await (await callAs(aliceCk, '/api/agent/threads')).json()).threads.map((t) => [t.id, t.title]), [[tid, 'Add a thermo quiz on 2 Feb 2100']]);
+      // A lesson waits for the student's yes: the model's call becomes a card; "Not now" starts nothing and "Start the lesson"
+      // starts and opens it, neither with another model call; a choice already made is refused.
+      const lessonCall = (id) => ({ tool_calls: [call(id, 'explain_question', { from_message: true })] });
+      const problem = 'A ball is thrown straight up at 12 m/s. How high does it rise? (g = 9.8 m/s^2)';
+      const choose = async (id, action) => {
+        const r = await callAs(aliceCk, `/api/agent/threads/${tid}`, json('POST', { confirm: id, action, tz: 0 }));
+        return { status: r.status, events: r.status === 200 ? (await r.text()).trim().split('\n').map((l) => JSON.parse(l)) : [] };
+      };
+      const lessonsOf = async () => (await (await callAs(aliceCk, '/api/jobs')).json()).jobs.length;
+      rec(5, lessonCall('c1'));
+      const offered = await say(aliceCk, problem, tid);
+      assert.deepEqual([types(offered), offered.events.at(-1).stopped], [['doing', 'confirm', 'done'], 'wait']);
+      assert.deepEqual([offered.events[1].title, offered.events[1].actions.map((a) => a.id)], [problem, ['yes', 'no']]);
+      assert.match(offered.events[1].cost, /^Uses 1 of your lessons this month \(\d+ left\)$/);
+      const before0 = await lessonsOf(), declined = await choose('c1', 'no');
+      assert.deepEqual([declined.events.map((e) => e.type), await lessonsOf()], [['text', 'done'], before0]);
+      assert.equal((await choose('c1', 'yes')).status, 409);
+      rec(6, lessonCall('c2'));
+      await say(aliceCk, problem, tid);
+      const accepted = await choose('c2', 'yes');
+      assert.deepEqual(accepted.events.map((e) => e.type), ['cards', 'refresh', 'text', 'open', 'done']);
+      assert.match(accepted.events.find((e) => e.type === 'open').to, /^\/u\/[a-f0-9]{12}\?new=1$/);
+      assert.equal(await lessonsOf(), before0 + 1);
+      assert.ok((await (await callAs(aliceCk, `/api/agent/threads/${tid}`)).json()).items.filter((i) => i.confirm).every((i) => !i.confirm.open));
       // Another student: cannot read, continue or delete the thread, and a tool given this student's course id refuses.
       assert.deepEqual((await (await callAs(bobCk, '/api/agent/threads')).json()).threads, []);
       assert.equal((await callAs(bobCk, `/api/agent/threads/${tid}`)).status, 404);
       assert.equal((await say(bobCk, 'hello', tid)).status, 404);
       assert.equal((await callAs(bobCk, `/api/agent/threads/${tid}`, { method: 'DELETE' })).status, 404);
-      rec(5, { tool_calls: [call('b1', 'add_exam', { course_id: thermo.id, kind: 'final', date: '2100-03-03' }), call('b2', 'update_exam', { exam_id: finalId, date: '2100-03-03' })] });
-      rec(6, 'You have no such course.');
+      rec(7, { tool_calls: [call('b1', 'add_exam', { course_id: thermo.id, kind: 'final', date: '2100-03-03' }), call('b2', 'update_exam', { exam_id: finalId, date: '2100-03-03' })] });
+      rec(8, 'You have no such course.');
       const bob = await say(bobCk, 'Add a final to Thermodynamics');
       assert.deepEqual([types(bob).filter((t) => t !== 'text'), words(bob)], [['thread', 'doing', 'doing', 'done'], 'You have no such course.']);
       const after = await (await callAs(aliceCk, '/api/memory')).json();
@@ -1319,7 +1374,7 @@ try {
       assert.equal((await callAs(aliceCk, `/api/agent/threads/${tid}`)).status, 404);
       // Each turn is recorded as usage of the student's own.
       const usageDb = new DatabaseSync(join(v2Data, 'app.sqlite'), { readOnly: true });
-      assert.equal(usageDb.prepare("SELECT COUNT(*) AS n FROM usage_events WHERE kind = 'agent'").get().n, 4);
+      assert.equal(usageDb.prepare("SELECT COUNT(*) AS n FROM usage_events WHERE kind = 'agent'").get().n, 6); // the two answers to cards made no model call
       usageDb.close();
     }
     assert.equal((await callAs(bobCk, '/api/jobs')).json ? (await (await callAs(bobCk, '/api/jobs')).json()).jobs.length : -1, 0);
