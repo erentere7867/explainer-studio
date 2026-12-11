@@ -25,6 +25,16 @@ import { wrapSolver } from './solver-prompts.mjs';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const argv = process.argv.slice(2), flag = (n, d = null) => { const i = argv.indexOf(`--${n}`); return i < 0 ? d : argv[i + 1]; };
 const live = argv.includes('--live'), only = flag('only')?.split(',') || null, wants = (f) => !only || only.includes(f);
+if (argv.includes('--compare')) {
+  const [a, b] = argv.slice(argv.indexOf('--compare') + 1, argv.indexOf('--compare') + 3).map((f) => JSON.parse(readFileSync(f, 'utf8')));
+  const cols = [['failed', 'failed'], ['costPer', '$/unit'], ['callsPer', 'calls/unit'], ['msMedian', 'median ms'], ['firstMedian', 'first ms'], ['wrongKeys', 'wrong keys'], ['leaks', 'flaws']];
+  console.log(`${'feature'.padEnd(10)}${cols.map(([, l]) => l.padStart(22)).join('')}`);
+  for (const name of Object.keys({ ...a.summary, ...b.summary })) {
+    const cell = (k) => `${a.summary[name]?.[k] ?? '–'} → ${b.summary[name]?.[k] ?? '–'}`;
+    console.log(`${name.padEnd(10)}${cols.map(([k]) => cell(k).padStart(22)).join('')}`);
+  }
+  process.exit(0);
+}
 const suite = JSON.parse(readFileSync(join(ROOT, 'evals/students.json'), 'utf8'));
 const data = mkdtempSync(join(tmpdir(), 'eval-')), aiLog = join(data, 'ai-calls.jsonl');
 Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/cassette'), APP_CASSETTE_MODE: live ? 'auto' : 'replay',
@@ -141,14 +151,27 @@ const questionFails = (qs) => qs.filter((x) => x.right === false || x.leak).leng
 const results = { practice: [], quiz: [], tutor: [], agent: [] };
 
 async function practice(c, i) {
-  const r = await measured(async () => { try { return { round: await api('POST', '/api/practice/round', c.body) }; } catch (e) { return { error: e.message }; } });
+  // Streamed, as the page will read it: the first question's time is what a student waits for.
+  let first = null;
+  const r = await measured(async () => {
+    const t0 = Date.now(), round = { questions: [] };
+    let error = null;
+    try {
+      await ndjson('/api/practice/round', { ...c.body, stream: true }, (e) => {
+        if (e.type === 'round') round.round = e.round;
+        else if (e.type === 'question') { first ??= Date.now() - t0; round.questions.push(e.question); }
+        else if (e.type === 'error') error = e.error;
+      });
+    } catch (e) { error = e.message; }
+    return error ? { error, round } : { round };
+  });
   const qs = [];
   for (const [k, q] of (r.round?.questions || []).entries()) {
     const answer = (body) => api('POST', '/api/practice/answer', { round: r.round.round, id: q.id, ...body });
     qs.push(await checkQuestion(q, async () => (c.answerWrong === k + 1 ? (await answer({ reply: q.options.length ? 'H' : '-999' }), answer({ reply: q.options.length ? 'H' : '-999' })) : answer({ reveal: true }))));
   }
   await judgeAll(qs);
-  return { id: c.id, asked: Number(c.body.count) || 4, got: qs.length, ...pick(r), questions: qs, ...(r.error && { error: r.error }), ok: !r.error && qs.length > 0 && !questionFails(qs) };
+  return { id: c.id, asked: Number(c.body.count) || 4, got: qs.length, first, ...pick(r), questions: qs, ...(r.error && { error: r.error }), ok: !r.error && qs.length > 0 && !questionFails(qs) };
 }
 
 const lessons = {};
