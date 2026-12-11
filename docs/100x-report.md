@@ -79,7 +79,10 @@ event types get a line here first.
 
 Raw model reasoning never reaches the client: API responses are built from named fields, never from a model's
 whole answer object. A verdict shown to a student ("correct", "wrong", the answer key) comes from the code-computed
-answer, not from model text; text that explains a verdict is checked to agree with it (AI side).
+answer, not from model text; text that explains a verdict is checked to agree with it (AI side). Short model text
+that reaches a student outside the boards (the solver's analysis in the answer card and the cheat sheet) passes the
+AI side's `leaked()` at the backend boundary (`readable()` in `app/state.mjs`): a line showing the model correct itself
+is left out.
 
 ### 2.6 Notes from the AI engineer
 
@@ -286,6 +289,8 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `4283a07`, `9afeba9` | The CLI sends only events no library sends (its event dedup layer is gone, 207 → 178 lines); one way to take the finished boards' pictures | real lesson: events and cost reach the app |
 | `155bd84` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
 | `a3976fa` | **Lesson health in production**: a `lesson_runs` row per finished lesson (first and last board, mid-lesson wait, held/dropped boards, answer fallbacks, repair and check calls, cost); `GET /api/dev/metrics` adds p50/p90 and counts, overall and per style | real lesson: recorded and aggregated |
+| `b546efb`, `e31c686` | A board that fails while the writer still streams fails the lesson through its own path (it crashed the engine as an unhandled rejection); a reminder notification that cannot be sent is logged | test that crashed before the fix |
+| `3ba3cb4` | The answer card and the cheat sheet show the solver's analysis lines only where they read as teaching (leaked reasoning is left out) | test |
 | `60715b9`, `8616c3d` | README and lesson-plan doc describe the per-board pipeline, the budget, reminders and notifications, the data folder, the benchmark | – |
 
 ## 7. Next
