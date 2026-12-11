@@ -215,6 +215,21 @@ async function quizRound(path, body, answerPath) {
     sample: questions[0]?.text?.slice(0, 160) || null, graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
 }
 
+// Practice as the page reads it: streamed, each question as it passes its checks.
+async function practiceRound(body) {
+  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000), usage0 = lastUsageId(), questions = [];
+  let roundId = null, firstQuestion = null, error = null;
+  const status = await readStream(await api('/api/practice/round', { method: 'POST', body: { ...body, stream: true } }), (e) => {
+    if (e.type === 'round') roundId = e.round;
+    else if (e.type === 'question') { firstQuestion ??= at(); questions.push(e.question); }
+    else if (e.type === 'error') error = e.error;
+    return true;
+  }, true);
+  const answered = questions[0] ? await json('/api/practice/answer', { method: 'POST', body: { round: roundId, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } }) : null;
+  return { status, error, firstQuestion, ms: at(), questions: questions.length, sample: questions[0]?.text?.slice(0, 160) || null,
+    graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
+}
+
 // Every main flow, end to end, with a verdict: what a student does, and what must hold for it to count as working.
 async function flows(host) {
   const { judge } = await import('../app/public/js/judge.js');
@@ -240,7 +255,7 @@ async function flows(host) {
   });
   const quizVerdict = (r) => verdict(r, r.status !== 200 ? `HTTP ${r.status} ${r.error || ''}` : r.questions < 3 ? `${r.questions} of 3 questions` : !r.graded ? 'the answer was not graded' : null);
   await run('quiz-me', async () => quizVerdict(await quizRound(`/api/tutor/${host.jobId}/${host.part}/quiz`, {}, `/api/tutor/${host.jobId}/${host.part}/quiz/answer`)));
-  await run('practice', async () => quizVerdict(await quizRound('/api/practice/round', suite.features.practice, '/api/practice/answer')));
+  await run('practice', async () => quizVerdict(await practiceRound(suite.features.practice)));
   await run('assistant-plan', async () => {
     const before = await jobCount(), r = await agentTurn(suite.features.assistant.plan), after = await jobCount();
     return verdict(r, after !== before || r.events.some((e) => e.startsWith('open:')) ? 'a planning message started a lesson' : !r.text.trim() ? 'no answer' : null);
