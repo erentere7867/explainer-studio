@@ -331,8 +331,11 @@ for (const [name, s] of Object.entries(summary)) {
   console.log(`${name.padEnd(10)} ${String(s.cases).padStart(5)} ${String(s.failed).padStart(4)}  ${String(s.callsPer).padStart(10)}  ${dollars(s.costPer).padStart(8)}  ${String(s.msMedian ?? '–').padStart(9)}  ${String(s.firstMedian ?? '–').padStart(8)}  ${String(s.questions ?? '–').padStart(9)} ${String(s.wrongKeys ?? '–').padStart(5)} ${String(s.leaks ?? '–').padStart(5)}`);
 }
 console.log(`judge: ${judgeCalls.calls} calls, ${dollars(judgeCalls.cost)}${judgeCalls.replayed ? ` (${judgeCalls.replayed} replayed)` : ''}`);
+// Why the generator's templates were refused (the server's log), for low-yield rounds.
+const refusals = serverLog.join('').split('\n').filter((l) => /refused:/.test(l)).map((l) => l.trim());
+for (const l of refusals) console.log(`  ${l.slice(0, 400)}`);
 const out = flag('json');
-if (out) writeFileSync(out, `${JSON.stringify({ label: flag('label', ''), at: new Date().toISOString(), live, peak: isPeak(), summary, judge: judgeCalls, results }, null, 1)}\n`);
+if (out) writeFileSync(out, `${JSON.stringify({ label: flag('label', ''), at: new Date().toISOString(), live, peak: isPeak(), summary, judge: judgeCalls, refusals, results }, null, 1)}\n`);
 if (!argv.includes('--keep')) {
   rmSync(data, { recursive: true, force: true });
 } else console.log(`kept: ${data}`);

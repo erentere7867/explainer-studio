@@ -36,17 +36,19 @@ function checkPrompt(plan, facts, items) {
   ].filter(Boolean).join('\n\n');
 }
 
-// Boards that need a model's eye wait here a moment for the boards written just after them, and go in one call.
-// Once the writer has finished (flushChecks), nothing more is coming: what waits goes at once, and so does what follows.
+// Boards that need a model's eye wait here a moment for the boards written just after them, and go in one call; each
+// effort has its own batch. Once the writer has finished (flushChecks), what waits goes at once, and so does what follows.
 const batches = new WeakMap(), ended = new WeakSet();
-async function flush(plan, batch, { llm, facts, log }) {
+const batchesOf = (plan) => batches.get(plan) || (batches.set(plan, new Map()), batches.get(plan));
+async function flush(plan, batch) {
   if (batch.sent) return;
   batch.sent = true;
   clearTimeout(batch.timer);
-  if (batches.get(plan) === batch) batches.delete(plan);
-  const t0 = Date.now();
+  const open = batchesOf(plan);
+  if (open.get(batch.effort) === batch) open.delete(batch.effort);
+  const { llm, facts, log } = batch.opts, t0 = Date.now();
   try {
-    const r = await stream(llm, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144, effort: 'low', log });
+    const r = await stream(llm, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144, effort: batch.effort, log });
     const out = parseJsonAnswer(r.text), ms = Date.now() - t0;
     const fixes = Array.isArray(out?.fixes) ? out.fixes : [], drops = Array.isArray(out?.drop) ? out.drop : [];
     batch.items.forEach((it, k) => {
@@ -63,13 +65,19 @@ async function flush(plan, batch, { llm, facts, log }) {
   }
 }
 
+// Where a lesson works things out (a topic's builds, worked example and the student's turn; a question board the code
+// did not compute), the check reasons at low effort: those boards play a minute or more after the lesson starts. The
+// picture, which plays right after the hook, and the mistake and recap boards are read without reasoning.
+const WORKED = new Set(['build', 'example', 'try']);
+const effortFor = (plan, board, untraced) => (plan.style !== 'topic' || WORKED.has(board.role) || untraced.length ? 'low' : 'none');
+
 /**
  * The content check of one lesson board before it is published (the pipeline gates every board on it).
  * ok: false = do not show the board as it is (`why` says what is wrong); `fixes` are exact find → replace patches.
  * Deterministic first: leaked reasoning fails a board; `untraced` lists numbers the code did not compute. With an
  * `llm`, a model also reads the boards code cannot judge (every board of a topic lesson after its hook; a question
- * lesson's boards with an untraced number); boards arriving within `wait` ms (or three at once) share one call, and
- * that call's usage, model and time come back on one of their verdicts.
+ * lesson's boards with an untraced number), reasoning only where numbers are worked out; boards arriving within `wait`
+ * ms (or three at once) share one call, and that call's usage, model and time come back on one of their verdicts.
  */
 export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 1500 } = {}) {
   const at = bi >= 0 ? bi : (plan.boards || []).length;
@@ -78,18 +86,18 @@ export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.b
   const untraced = [...new Set(checkBoardNumbers(board, at, values).errors.map((e) => e.number))];
   const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(leak && { why: `leaked reasoning: "${leak}"` }) };
   if (leak || !llm || !(plan.style === 'topic' ? board.role !== 'hook' : untraced.length)) return verdict;
+  const effort = effortFor(plan, board, untraced), open = batchesOf(plan);
   return new Promise((resolve, reject) => {
-    let batch = batches.get(plan);
-    if (!batch) batches.set(plan, (batch = { items: [], sent: false, timer: null, opts: { llm, facts, log } }));
+    let batch = open.get(effort);
+    if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log } }));
     batch.items.push({ bi: at, board, verdict, resolve, reject });
-    if (batch.items.length >= 3 || ended.has(plan)) flush(plan, batch, batch.opts);
-    else batch.timer ??= setTimeout(() => flush(plan, batch, batch.opts), wait);
+    if (batch.items.length >= 3 || ended.has(plan)) flush(plan, batch);
+    else batch.timer ??= setTimeout(() => flush(plan, batch), wait);
   });
 }
 
 /** The lesson's writer is done: boards waiting for company are checked now, and later ones without waiting. */
 export function flushChecks(plan) {
   ended.add(plan);
-  const batch = batches.get(plan);
-  if (batch) flush(plan, batch, batch.opts);
+  for (const batch of [...batchesOf(plan).values()]) flush(plan, batch);
 }
