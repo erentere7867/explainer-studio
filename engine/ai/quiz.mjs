@@ -18,7 +18,7 @@ export const QUESTION_SYSTEM = `You write practice questions for a STEM student 
 - python: the givens already exist as variables; never assign to them. math is imported; import sympy or fractions if needed. fact(name, value, unit) for each result a step shows, three mistake(name, value, says) for real student slips computed from the same givens ("says" finishes "That is what you get if you…"), and last answer(value, unit). No print, no comments.
 - A question answered by a choice (which reagent is limiting, which expression is the derivative): add "options" (2–4 choices); the program gets them as the list "options" and decides in code, then answer(choice=options[k]); a mistake's value is then the option a slip leads to. Numeric questions have no "options": the app builds the choices from your mistakes.
 - A symbolic result (a derivative, an integral) is best asked as its value at given numbers; as a choice question, compute it with sympy and pick the option equal to it.
-- steps: 2–4 short worked steps. Every {{name}} in the text or the steps is a given or a variable the program assigns (or a simple expression of them, like {{n-1}}); every other number is a constant typed in the text.
+- steps: 2–4 short worked steps, the last one reaching {{answer}}. Every {{name}} in the text or the steps is a given or a variable the program assigns (or a simple expression of them, like {{n-1}}); every other number is a constant typed in the text.
 - concepts: 1–3 lower-case concept names. One idea per question; no question that needs a figure.`;
 
 const VERIFY_SYSTEM = `Solve the question independently, from first principles, with one short Python program. Reply with JSON {"python": "..."}.
@@ -29,6 +29,8 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12
 const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
 const sameChoice = (option, choice) => choice != null && bare(option) === bare(choice);
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+// A TeX command escaped twice in JSON ("\\\\cos") arrives as "\\cos", a line break in TeX: read it as meant.
+const tex = (s, n) => clean(s, n).replace(/\\\\(?=[A-Za-z])/g, '\\');
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 
 function rng(seed) {
@@ -55,13 +57,13 @@ export function plain(v, n = 4) {
 
 // ── reading the model's template ────────────────────────────────────────────────────────────────
 const NAME = /^[a-z_][a-z0-9_]{0,30}$/i;
-const PLACE = /\{\{([^{}:]+?)(?::(\d))?\}\}/g, NAMED = /^[A-Za-z_]\w*$/;
+const PLACE = /\{\{([^{}:]*?)(?::(\d))?\}\}/g, NAMED = /^[A-Za-z_]\w*$/;
 const RESERVED = new Set('false none true and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield sum min max abs round len range list dict set float int str print math fact mistake answer invalid'.split(' '));
 
 /** A template line as the model wrote it, checked and cleaned, or the reason it cannot be used. */
 export function readTemplate(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
-  const text = clean(raw.text, 1200), python = String(raw.python ?? '').trim();
+  const text = tex(raw.text, 1200), python = String(raw.python ?? '').trim();
   if (!text || !python) return { why: 'no text or no program' };
   const given = {};
   for (const [k, g] of Object.entries(raw.given && typeof raw.given === 'object' ? raw.given : {})) {
@@ -78,9 +80,9 @@ export function readTemplate(raw) {
   const reassigned = Object.keys(given).find((k) => new RegExp(`^\\s*${k}\\s*(?:[-+*/]?=(?!=)|,[^=\\n]*=)`, 'm').test(python));
   if (reassigned) return { why: `the program assigns to the given "${reassigned}"` };
   if (/\bprint\s*\(|\binput\s*\(/.test(python)) return { why: 'the program prints or reads input' };
-  const options = Array.isArray(raw.options) ? [...new Set(raw.options.map((o) => clean(o, 200)).filter(Boolean))] : [];
+  const options = Array.isArray(raw.options) ? [...new Set(raw.options.map((o) => tex(o, 200)).filter(Boolean))] : [];
   if (options.length === 1 || options.length > MAX.options + 1) return { why: 'a choice question needs 2–4 choices' };
-  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map((s) => clean(s, 300)).filter(Boolean).slice(0, MAX.steps);
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map((s) => tex(s, 300)).filter(Boolean).slice(0, MAX.steps);
   if (!steps.length) return { why: 'no worked steps' };
   const concepts = [...new Set((Array.isArray(raw.concepts) ? raw.concepts : []).map((c) => clean(c, 50).toLowerCase()).filter(Boolean))].slice(0, 3);
   const leak = [text, ...steps, ...options].map((s) => leaked(s)).find(Boolean);
@@ -90,6 +92,13 @@ export function readTemplate(raw) {
 
 // ── running it ──────────────────────────────────────────────────────────────────────────────────
 const PRELUDE = `import math, math as _math
+def _exact(f):
+    def g(x):
+        v = f(x)
+        r = round(v)
+        return float(r) if abs(v - r) < 1e-12 else v
+    return g
+math.sin, math.cos, math.tan = _exact(math.sin), _exact(math.cos), _exact(math.tan)
 _facts, _mistakes, _answer, _scope = {}, [], {}, vars
 def _num(v):
     try:
@@ -149,7 +158,7 @@ async function run(template, values) {
 }
 
 const fill = (s, values, facts, places) => s.replace(PLACE, (m, raw, n) => {
-  const k = raw.trim();
+  const k = raw.trim() || 'answer'; // an empty {{}} is where the answer goes
   if (k in values) return String(values[k]);
   const f = facts[k];
   if (f) return f.shown ?? (f.value == null ? m : `${plain(f.value, n ? Number(n) : 4)}${places === 'text' && f.unit ? ` ${f.unit}` : ''}`);
@@ -167,9 +176,10 @@ const fill = (s, values, facts, places) => s.replace(PLACE, (m, raw, n) => {
 export async function instantiate(template, { seed = randomBytes(4).toString('hex'), kind = 'mixed', index = 0 } = {}) {
   const values = drawGiven(template.given, seed), out = await run(template, values);
   if (out.why) return { why: out.why };
-  const { facts = {}, mistakes = [], answer = {} } = out, text = fill(template.text, values, facts, 'text');
+  const { facts: computed = {}, mistakes = [], answer = {} } = out, text = fill(template.text, values, computed, 'text');
+  const facts = answer.value != null ? { ...computed, answer: { value: answer.value, unit: answer.unit || '', shown: null } } : computed;
   const steps = template.steps.map((s) => fill(s, values, facts, 'step'));
-  const left = [text, ...steps].join(' ').match(PLACE);
+  const left = /\{\{[^{}]*\}\}/.exec([text, ...steps].join(' '));
   if (left) return { why: `${left[0]} is neither a given nor a fact` };
   // A worked step may type only numbers the question itself shows (constants); the rest come from the program.
   const known = knownValues({ facts: Object.fromEntries(Object.entries(facts).filter(([, f]) => f.value != null)), source: { text } }).values;

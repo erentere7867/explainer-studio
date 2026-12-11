@@ -863,8 +863,15 @@ await test('quiz: a template is read strictly; its program, not the model, gives
   assert.equal(checkReply(mc, mc.answer.option).correct, true);
   assert.equal(checkReply(mc, mc.mistakes[0].option).mistake.name, mc.mistakes[0].name);
   // A step that types a number the program did not compute is refused; so is a placeholder nobody fills.
-  assert.match((await instantiate({ ...template, steps: ['Moles = {{mass}} ÷ 18.016 = 2.9 mol.'] })).why, /types 2\.9/);
+  assert.match((await instantiate({ ...template, steps: ['Moles = {{mass}} ÷ 18.016 = 2.9 mol.'] }, { seed: 'a' })).why, /types 2\.9/); // seed a: 2.9 is not this variant's answer
   assert.match((await instantiate({ ...template, steps: ['Moles = {{moles_of_water}} mol.'] })).why, /\{\{moles_of_water\}\} is neither/);
+  const reached = (await instantiate({ ...template, steps: ['Moles = {{mass}} g ÷ {{molar_mass}} g/mol ≈ {{}} mol.', 'So it is {{answer}} mol.'] }, { seed: 'a' })).question;
+  assert.match(reached.explain, /≈ [\d.]+ mol\.\nSo it is [\d.]+ mol\./);
+  const escaped = readTemplate({ ...water, steps: ['$\\\\dfrac{m}{M} = {{moles}}$ mol.'] }).template;
+  assert.equal(escaped.steps[0], '$\\dfrac{m}{M} = {{moles}}$ mol.');
+  const right = readTemplate({ text: 'Vectors of {{a}} and {{b}} units are at 90 degrees. Their dot product?', given: { a: [2, 9, 1], b: [2, 9, 1] },
+    python: 'answer(a * b * math.cos(math.radians(90)))', steps: ['$ab\\cos 90^\\circ = {{answer}}$.'], concepts: [] }).template;
+  assert.equal((await instantiate(right, { seed: 'a', kind: 'open' })).question.answer.value, 0); // not 3e-15
   // A choice question: the program decides; the slips name the choices they lead to.
   const limiting = readTemplate({ text: '{{n2}} g of N2 (28.0 g/mol) reacts with {{h2}} g of H2 (2.0 g/mol): N2 + 3 H2 → 2 NH3. Which is the limiting reagent?', given: { n2: [10, 30, 1], h2: [1, 9, 1] },
     options: ['N2', 'H2', 'Neither, they are in exact ratio'],

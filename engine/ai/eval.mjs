@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { inUnit } from '../shared/units.mjs';
 import { leaked } from './check.mjs';
+import { parseReply } from './quiz.mjs';
 import { dollars, isPeak } from './prices.mjs';
 import { parseJsonAnswer, stream } from './provider.mjs';
 import { closePythonPool, runPythonAsync } from './python.mjs';
@@ -43,7 +44,7 @@ Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/
 // ── the app, as a student sees it ─────────────────────────────────────────────────────────────────
 const server = spawn(process.execPath, ['app/server.mjs'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, APP_DATA: data, PORT: '', HOST: '127.0.0.1', APP_PASSWORD: randomBytes(9).toString('hex'), APP_ENGINE: 'app/stub-engine.mjs',
-    STUB_STEP_MS: '20', STUB_SOLVE_MS: '20', APP_UPLOADS_PER_HOUR: '100', APP_LIVE_CHECK: '0' } });
+    STUB_STEP_MS: '20', STUB_SOLVE_MS: '20', APP_UPLOADS_PER_HOUR: '100', APP_LIVE_CHECK: '0', APP_ALLOW_PLAN_SWITCH: '1' } });
 const serverLog = [];
 const base = await new Promise((ok, fail) => {
   server.stdout.on('data', (d) => { serverLog.push(String(d)); const m = /on port (\d+)/.exec(String(d)); if (m) ok(`http://127.0.0.1:${m[1]}`); });
@@ -118,9 +119,7 @@ async function judge(q) {
 /** The key a student is shown ("B) 2.78 mol" or "2.775 mol"), read back. */
 function shownKey(text) {
   const opt = /^([A-H])\)/.exec(String(text || ''));
-  if (opt) return { option: opt[1] };
-  const m = /^\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(.*)$/i.exec(String(text || ''));
-  return m ? { value: Number(m[1]), unit: m[2].trim() } : null;
+  return opt ? { option: opt[1] } : parseReply(text); // "2.78 mol", "1.2 × 10^24", …
 }
 function agrees(key, j) {
   if (!key || !j || j.error) return null;
@@ -290,6 +289,7 @@ const pick = (r) => Object.fromEntries(['ms', 'calls', 'input', 'cached', 'outpu
 let exitCode = 0;
 try {
   await api('POST', '/api/auth/register', { email: 'student@eval.test', password: randomBytes(9).toString('hex'), name: 'Eval Student' });
+  await api('PATCH', '/api/account/plan', { plan: 'pro' }); // the eval's ~40 turns a day are more than the free plan's 30
   console.log(`eval ${live ? 'LIVE (model calls for unrecorded requests)' : 'replay ($0)'}${live && isPeak() ? ' — PEAK PRICING' : ''}; app at ${base}`);
   const suites = [['practice', practice], ['quiz', quiz], ['tutor', tutor], ['agent', agent]];
   for (const [name, run] of suites) {
