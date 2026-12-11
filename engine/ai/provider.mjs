@@ -238,15 +238,41 @@ async function recorded(m, req) {
   return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null } };
 }
 
-// One call over the provider's streaming endpoint: text as it arrives, tool calls, usage, time to first token.
+// A stream that sends nothing for this long has stalled (DeepSeek streams its reasoning too, so a thinking model is
+// never quiet that long): the call is stopped instead of waiting out the 20-minute socket timeout.
+const stallMs = () => Number(process.env.APP_STALL_MS) || 60e3;
+
+async function* watched(body, alive) { for await (const chunk of body) { alive(); yield chunk; } }
+
+// One call over the provider's streaming endpoint: text as it arrives, tool calls, usage, time to first token. A
+// stalled call throws with `stalled: true` and the text it had sent so far.
 async function streamOnce(m, spec, req, emit) {
   const { url, headers, body, parsed } = await buildRequest(m, req, true);
   const stage = req.stage || 'llm', t0 = Date.now();
   let firstMs = null, text = '', usage = {}, finish = null, reasoning = '', blocked = null;
   const toolCalls = [];
   const say = (d) => { if (!d) return; firstMs ??= Date.now() - t0; text += d; emit(d); };
-  const { res } = await withHeartbeat(() => fetchWithRetry(url, headers, body, { retries: req.retry === false ? 0 : 3, delayMs: 5e3, signal: req.signal, log: req.log }), { stage });
-  await withHeartbeat(() => consumeSse(res.body, (data) => {
+  const quiet = new AbortController(), signal = req.signal ? AbortSignal.any([req.signal, quiet.signal]) : quiet.signal;
+  let timer;
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), stallMs()); };
+  alive();
+  try {
+    await withHeartbeat(async () => {
+      const { res } = await fetchWithRetry(url, headers, body, { retries: req.retry === false ? 0 : 3, delayMs: 5e3, signal, log: req.log });
+      alive();
+      await consumeSse(watched(res.body, alive), read);
+    }, { stage });
+  } catch (e) {
+    if (!quiet.signal.aborted || req.signal?.aborted) throw e;
+    // The usage report never came: the call is billed by an estimate from what was sent and received.
+    const guess = { input: Math.round(JSON.stringify(body.messages ?? body.contents ?? '').length / 4), cached: 0, output: Math.round((text.length + reasoning.length) / 4), thinking: Math.round(reasoning.length / 4), estimated: true };
+    throw Object.assign(new Error(`${m.model} sent nothing for ${stallMs() / 1000} s: the call was stopped`),
+      { stalled: true, text, ms: Date.now() - t0, usage: { ...guess, cost: costOf(spec, guess) } });
+  } finally { clearTimeout(timer); }
+  const calls = toolCalls.filter(Boolean);
+  return { text, finish, blocked, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0, reasoning: reasoning || null, ...(calls.length && { toolCalls: calls }) };
+
+  function read(data) {
     if (!data || data === '[DONE]') return;
     const j = JSON.parse(data);
     if (m.provider === 'gemini') {
@@ -273,14 +299,14 @@ async function streamOnce(m, spec, req, emit) {
       if (c?.finish_reason) finish = c.finish_reason;
       if (j.usage) usage = openaiUsage(spec, j.usage);
     }
-  }), { stage });
-  const calls = toolCalls.filter(Boolean);
-  return { text, finish, blocked, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0, reasoning: reasoning || null, ...(calls.length && { toolCalls: calls }) };
+  }
 }
 
 /**
  * Every model call goes through here, streamed: onText gets the text as it arrives. An empty JSON answer from
- * DeepSeek (it happens) is asked again once; any other empty answer is an error.
+ * DeepSeek (it happens) is asked again once; any other empty answer is an error. A call that stalls before sending
+ * any text is asked again once; one that stalls part way throws (`stalled`, with `text` so far) for its caller to
+ * continue from what it has.
  */
 export async function stream(spec, req, onText = () => {}) {
   const m = parseModel(spec);
@@ -296,12 +322,23 @@ export async function stream(spec, req, onText = () => {}) {
     }
     return { ...r, firstMs: r.firstMs ?? 0, ms: r.ms ?? Date.now() - t0 };
   };
-  if (m.provider === 'replay' || m.provider === 'agent') { const t0 = Date.now(); return replay(await recorded(m, req), t0); }
+  if (m.provider === 'replay' || m.provider === 'agent') {
+    const t0 = Date.now(), r = await replay(await recorded(m, req), t0);
+    if (r.finish === 'stalled') throw Object.assign(new Error(`${m.model} stalled (recorded)`), { stalled: true, text: r.text, ms: r.ms, usage: r.usage });
+    return r;
+  }
   const tape = cassette(m, req), t0 = Date.now();
   if (tape?.hit) return logCall(m, req, await replay({ ...tape.hit, replayed: true }, t0));
   try {
     for (let attempt = 1; ; attempt++) {
-      const { blocked, ...r } = await streamOnce(m, spec, req, onText);
+      let sent = false, once;
+      try { once = await streamOnce(m, spec, req, (d) => { sent = true; onText(d); }); }
+      catch (e) {
+        if (!e.stalled || sent || attempt > 1) throw e;
+        req.log?.(`${e.message}; asking again`);
+        continue;
+      }
+      const { blocked, ...r } = once;
       if (r.toolCalls || r.text.trim()) { tape?.save(r); return logCall(m, req, r); }
       if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
       throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);

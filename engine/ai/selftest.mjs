@@ -528,6 +528,50 @@ await test('live: a writer cut off mid-board is continued word for word from its
   assert.ok(logs.some((m) => /continuing from the last complete line/.test(m)));
   assert.equal(readFileSync(join(dir, 'out', 'ai', 'planner-2.txt'), 'utf8'), lines.slice(cutAt).join('\n')); // only the rest was written
 });
+await test('provider: a stream that goes quiet is stopped; asked again if it sent nothing, otherwise handed back with what it sent', async () => {
+  const { createServer } = await import('node:http');
+  const { stream } = await import('./provider.mjs');
+  let requests = 0, mode = 'quiet-first';
+  const server = createServer((req, res) => {
+    requests++;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const event = (content, finish = null) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`);
+    if (mode === 'quiet-first' && requests === 1) return; // headers, then nothing
+    event('{"ok":');
+    if (mode === 'quiet-later') return; // part of the answer, then nothing
+    event('true}', 'stop'); res.end('data: [DONE]\n\n');
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const env = { stall: process.env.APP_STALL_MS, key: process.env.OPENAI_API_KEY };
+  Object.assign(process.env, { APP_STALL_MS: '300', OPENAI_API_KEY: 'test' });
+  const model = `openai:test@http://127.0.0.1:${server.address().port}/v1`, logs = [];
+  try {
+    const r = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }], json: true, log: (m) => logs.push(m) });
+    assert.deepEqual([r.text, requests], ['{"ok":true}', 2]);
+    assert.match(logs[0], /sent nothing for 0.3 s: the call was stopped; asking again/);
+    mode = 'quiet-later'; requests = 0;
+    const got = [], e = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }] }, (d) => got.push(d)).catch((x) => x);
+    assert.deepEqual([e.stalled, e.text, got.join(''), requests], [true, '{"ok":', '{"ok":', 1]); // not asked again: the caller has part of it
+    assert.ok(e.usage.estimated && e.usage.output > 0);
+  } finally {
+    server.closeAllConnections(); server.close();
+    for (const [k, v] of [['APP_STALL_MS', env.stall], ['OPENAI_API_KEY', env.key]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+await test('live: a writer whose stream stalls part way is continued from its last complete line, nothing written twice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-stalled-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  const lines = [header, ...boards.slice(1)].map((x) => JSON.stringify(x));
+  const at = 5, half = lines[at].slice(0, 40);
+  writeFileSync(join(dir, 'planner-1.txt'), `%finish stalled\n${lines.slice(0, at).join('\n')}\n${half}`);
+  writeFileSync(join(dir, 'continue-1.txt'), lines.slice(at).join('\n'));
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  assert.deepEqual(r.summary.calls.map((c) => [c.stage, c.finish]), [['solver', undefined], ['planner', 'stalled'], ['continue', undefined]]);
+  assert.deepEqual(r.plan.boards.map((b) => b.title), boards.map((b) => b.title));
+  assert.ok(logs.some((m) => /after 4 board\(s\) \(the stream stalled\); continuing from the last complete line/.test(m)));
+});
 await test('live: a topic lesson is designed and written in one streamed call; its program computes the numbers its boards show', async () => {
   const { plannerSystem, SHARED_CORE_SYSTEM } = await import('./prompts.mjs');
   const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));

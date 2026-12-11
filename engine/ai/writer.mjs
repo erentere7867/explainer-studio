@@ -98,9 +98,14 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
   for (let n = 1; ; n++) {
     const messages = [{ role: 'user', content: prompt }, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
     const stage = n > 1 ? 'continue' : 'planner';
+    // A stream that stalls part way is continued like a cut one: what it sent is kept, not asked for again.
     const r = await stream(cx.llm, { stage, system, messages, maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach),
       effort: n > 1 ? 'none' : process.env.APP_WRITER_EFFORT || (EFFORT.planner[style] ?? EFFORT.planner.teach), log: cx.log },
-    (d) => writer.pushDelta(d).forEach(handle));
+    (d) => writer.pushDelta(d).forEach(handle)).catch((e) => {
+      if (!e.stalled || !writer.plan) throw e;
+      writer.cut = true;
+      return { text: e.text, finish: 'stalled', usage: e.usage, ms: e.ms, firstMs: null };
+    });
     writeFileSync(join(cx.ai, `planner-${n}.txt`), r.text);
     cx.record(stage, n, cx.llm, r);
     for (const ev of writer.end()) handle(ev);
@@ -108,7 +113,7 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
     if (!writer.plan) throw new Error('the lesson writer returned no lesson');
     if (!writer.cut && !capHit(r.finish)) return writer.plan;
     if (n >= 2) throw new Error('the lesson writer was cut off twice; not publishing a cut lesson');
-    cx.log(`${cx.id}: writer stopped mid-lesson after ${writer.taken} board(s) (${capHit(r.finish) ? 'token cap' : 'a cut record'}); continuing from the last complete line`);
+    cx.log(`${cx.id}: writer stopped mid-lesson after ${writer.taken} board(s) (${capHit(r.finish) ? 'token cap' : r.finish === 'stalled' ? 'the stream stalled' : 'a cut record'}); continuing from the last complete line`);
     writer.cut = false;
   }
 }
