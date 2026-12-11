@@ -82,20 +82,20 @@ function checkPrompt(plan, facts, items) {
   ].filter(Boolean).join('\n\n');
 }
 
-// Boards that need a model's eye wait here a moment for the boards written just after them, and go in one call; each
-// effort has its own batch. Once the writer has finished (flushChecks), what waits goes at once, and so does what follows.
+// Boards wait here a moment for the boards written just after them, and go in one call; each effort has its own batch.
+// Once the writer has finished (flushChecks), what waits goes at once, and so does what follows.
 const batches = new WeakMap(), ended = new WeakSet();
 const batchesOf = (plan) => batches.get(plan) || (batches.set(plan, new Map()), batches.get(plan));
 async function flush(plan, batch) {
   if (batch.sent) return;
   batch.sent = true;
   clearTimeout(batch.timer);
-  const open = batchesOf(plan);
-  if (open.get(batch.effort) === batch) open.delete(batch.effort);
+  const open = batchesOf(plan), { effort } = batch;
+  if (open.get(effort) === batch) open.delete(effort);
   const { llm, facts, log } = batch.opts, t0 = Date.now();
   // A check gates publication: a call that has not answered in DEADLINE (a provider latency spike) is asked once more.
   const ask = () => stream(llm, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144,
-    effort: batch.effort, log, signal: AbortSignal.timeout(DEADLINE[batch.effort]) });
+    effort, log, signal: AbortSignal.timeout(DEADLINE[effort]) });
   try {
     const r = await ask().catch((e) => { if (e.needResponse) throw e; log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
     const out = parseJsonAnswer(r.text), ms = Date.now() - t0;
@@ -109,39 +109,42 @@ async function flush(plan, batch) {
     });
   } catch (e) {
     if (e.needResponse) return batch.items.forEach((it) => it.reject(e)); // a hand-written answer is needed: say so
-    log(`check: the model check could not run (${clip(e.message, 160)}); the boards keep their deterministic checks`);
-    for (const it of batch.items) it.resolve(it.verdict);
+    log(`check: the model check could not run (${clip(e.message, 160)})`);
+    for (const it of batch.items) it.resolve({ ...it.verdict, unchecked: true }); // the caller decides what may go out unread
   }
 }
 
 // The check gates publication, so its worst case is what a student waits for: it reads without reasoning, given the
-// exact numbers and phrases code could not settle. Only a topic's worked example and the student's turn (they play
-// minutes in, and work a new case out from scratch) are read with low reasoning.
-const WORKED = new Set(['example', 'try']);
+// exact numbers code could not settle. A topic's worked example and the student's turn (they play minutes in, and work
+// a new case out from scratch) are read with low reasoning. Boards that set a lesson up rather than teach (the question
+// as asked, the engine's title card, a drawing of the question, the opening situation) are read only for a number
+// nothing computed.
+const WORKED = new Set(['example', 'try']), SETUP = new Set(['question', 'title', 'picture', 'hook']);
 const DEADLINE = { none: 15e3, low: 45e3 };
-const effortFor = (plan, board) => (plan.style === 'topic' && WORKED.has(board.role) ? 'low' : 'none');
-// Quantities said in words, which no number check sees: the errors a proofread found ("ten times faster", "a fifth").
-const QUANTITY_WORDS = /\b(?:twice|double[ds]?|triple[ds]?|halve[ds]?|half|thirds?|quarters?|fifths?|tenths?|hundredths?|hundred|thousand|million|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|fifty|hundred)\s+(?:times|degrees|percent))\b/i;
+
+/** Numbers on a board that neither the code nor the board's own written arithmetic accounts for. */
+export function untracedNumbers(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board) } = {}) {
+  const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string');
+  const { values } = knownValues({ ...plan, facts, boards: [...(plan.boards || []).slice(0, at), board] });
+  const worked = workedNumbers([...said, ...boardTexts(board)], values);
+  return [...new Set(checkBoardNumbers(board, at, values).errors.map((e) => e.number))].filter((t) => !worked.has(t));
+}
 
 /**
  * The content check of one lesson board before it is published (the pipeline gates every board on it).
- * ok: false = do not show the board as it is (`why` says what is wrong); `fixes` are exact find → replace patches.
- * Deterministic first: leaked reasoning fails a board; `untraced` lists numbers neither the code nor the board's own
- * written arithmetic accounts for. With an `llm`, a model reads only boards code could not settle (an untraced number;
- * on a topic board after the hook, also a quantity in words), reasoning where the lesson works things out; boards
+ * ok: false = do not show the board as it is (`why` says what is wrong); `fixes` are exact find → replace patches;
+ * unchecked: the model could not read it. Deterministic first: leaked reasoning fails a board; `untraced` lists numbers
+ * neither the code nor the board's own written arithmetic accounts for. With an `llm`, a model reads every teaching
+ * board (a wrong formula or explanation carries no wrong number), and any board with an untraced number; boards
  * arriving within `wait` ms (or three at once) share one call, whose usage, model and time come back on one verdict.
  */
 export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 1500 } = {}) {
-  const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string'), shown = boardTexts(board);
-  const leak = said.map((x) => leaked(x, { spoken: true })).find(Boolean) || shown.map((t) => leaked(t)).find(Boolean);
-  const { values } = knownValues({ ...plan, facts, boards: [...(plan.boards || []).slice(0, at), board] });
-  const worked = workedNumbers([...said, ...shown], values);
-  const untraced = [...new Set(checkBoardNumbers(board, at, values).errors.map((e) => e.number))].filter((t) => !worked.has(t));
+  const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string');
+  const leak = said.map((x) => leaked(x, { spoken: true })).find(Boolean) || boardTexts(board).map((t) => leaked(t)).find(Boolean);
+  const untraced = untracedNumbers(plan, board, { facts, bi: at });
   const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(leak && { why: `leaked reasoning: "${leak}"` }) };
-  // A model reads only what code could not settle: a number nothing computed, or (on a topic board) a quantity in words.
-  const unsettled = untraced.length || (plan.style === 'topic' && board.role !== 'hook' && QUANTITY_WORDS.test([...said, ...shown].join(' ')));
-  if (leak || !llm || !unsettled) return verdict;
-  const effort = effortFor(plan, board), open = batchesOf(plan);
+  if (leak || !llm || (SETUP.has(board.role) && !untraced.length)) return verdict;
+  const effort = plan.style === 'topic' && WORKED.has(board.role) ? 'low' : 'none', open = batchesOf(plan);
   return new Promise((resolve, reject) => {
     let batch = open.get(effort);
     if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log } }));

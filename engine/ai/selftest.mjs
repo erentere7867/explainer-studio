@@ -611,22 +611,26 @@ await test('live: every board passes its content check before it is shown; a fix
   const answerAt = typo.boards.findIndex((b) => b.role === 'answer'), spotAt = typo.boards.findIndex((b) => b.role === 'spot'), checked = [];
   const check = async (plan, board, { bi }) => {
     checked.push(bi);
-    if (bi === 4) return { ok: true, fixes: [{ find: '74.61', replace: '74.16', why: 'the facts give 74.16 kJ' }, { find: 'not on this board', replace: 'x' }] };
+    if (bi === 4) return { ok: true, fixes: [{ find: '74.61', replace: '74.16', why: 'the facts give 74.16 kJ' }, { find: 'not on this board', replace: 'x' }, { find: '74.16', replace: '75.31' }] };
     if (bi === 2) return { ok: true, fixes: [{ find: board.beats[0].say.split(' ').slice(0, 3).join(' '), replace: '{{no_such_fact}}' }] };
-    if (bi === spotAt || bi === answerAt) return { ok: false, fixes: [], why: 'leaked reasoning: "Wait, check"' };
+    if (bi === spotAt) return { ok: false, fixes: [], why: 'leaked reasoning: "Wait, check"' };
+    if (bi === answerAt) return { ok: true, fixes: [], unchecked: true, untraced: ['3.7'] }; // the model could not read it
     return { ok: true, fixes: [] };
   };
   const logs = [];
   const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), check, log: (m) => logs.push(m) });
   assert.deepEqual(checked.sort((a, b) => a - b), typo.boards.slice(1).map((_, i) => i + 1)); // every written board, not the question board
   assert.equal(r.plan.boards[4].beats[4].show[0].tex, 'q = 74.16\\ \\text{kJ}');
-  assert.ok(logs.some((m) => /board 5 has no "not on this board"/.test(m)) && logs.some((m) => /a fix to board 3 was refused by the board check/.test(m)));
-  // A failed board is left out; a failed answer board becomes the verified answer, with no model call.
+  assert.ok(logs.some((m) => /board 5 has no "not on this board"/.test(m)) && logs.some((m) => /a fix to board 3 was refused \(by the board check\)/.test(m)));
+  assert.ok(logs.some((m) => /a fix to board 5 was refused \(it brings 75\.31, which nothing computed\)/.test(m))); // a check's own new number is not trusted
+  // A failed board is left out; an answer board the check could not read, with a number nothing computed, becomes the
+  // verified answer, with no model call.
   assert.ok(!r.plan.boards.some((b) => b.role === 'spot'));
   const answer = r.plan.boards.find((b) => b.role === 'answer');
   assert.equal(answer.title, 'The answer');
   assert.deepEqual(answer.beats[0].cues, [{ do: 'answer', target: 'o.E', at: 'option E' }]);
   assert.deepEqual(r.summary.held.map((h) => h.role), ['answer', 'spot']);
+  assert.deepEqual(r.summary.unchecked, [{ board: answerAt + 1, role: 'answer' }]);
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
   assert.deepEqual(r.summary.lesson.errors, []);
   assert.match(readFileSync(join(dir, 'out', 'seg', '4.json'), 'utf8'), /74\.16/); // the page plays the fixed board
@@ -857,7 +861,6 @@ await test('quiz: a template is read strictly; its program, not the model, gives
     steps: ['Molar mass: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.', 'Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol.'], concepts: ['Moles'] };
   const why = (patch) => readTemplate({ ...water, ...patch }).why;
   assert.match(why({ text: 'How many moles are in 54 g of water?' }), /does not show mass/);
-  assert.match(why({ text: `${water.text} At {{temp}} K.` }), /\{\{temp\}\}, which is not a given/);
   assert.match(why({ python: `mass = 50.0\n${water.python}` }), /assigns to the given "mass"/); // Dec 10: the program changed 54 g to 50 g
   assert.match(why({ steps: ['Moles = mass / 18. Wait, check: is it 18.016?'] }), /leaked reasoning/);
   assert.match(why({ options: ['only one'] }), /2–4 choices/);
@@ -880,6 +883,15 @@ await test('quiz: a template is read strictly; its program, not the model, gives
   // A step that types a number the program did not compute is refused; so is a placeholder nobody fills.
   assert.match((await instantiate({ ...template, steps: ['Moles = {{mass}} ÷ 18.016 = 2.9 mol.'] }, { seed: 'a' })).why, /types 2\.9/); // seed a: 2.9 is not this variant's answer
   assert.match((await instantiate({ ...template, steps: ['Moles = {{moles_of_water}} mol.'] })).why, /\{\{moles_of_water\}\} is neither/);
+  assert.match((await instantiate(readTemplate({ ...water, text: `${water.text} At {{temp}} K.` }).template)).why, /\{\{temp\}\} is neither/);
+  // The text may show a value the program works out; a filled value or a worked-out {{expression}} is never "typed";
+  // the program may use math names bare.
+  const tilted = readTemplate({ text: 'A ramp rises at {{deg}}°, so $\\sin\\theta = {{s}}$. A {{m}} kg box on it: the pull along the ramp? (g = 9.8)',
+    given: { deg: [10, 40, 5], m: [2, 9, 1] }, steps: ['Along the ramp: {{m}} × 9.8 × {{s}} = {{f}} N.', 'Twice the mass: {{2*m}} kg, half the angle: {{deg/2}}°, a step back: (-{{m}}).'],
+    python: "s = round(sin(radians(deg)), 3)\nf = m * 9.8 * s\nanswer(f, unit='N')", concepts: [] }).template;
+  const tq = (await instantiate(tilted, { seed: 'b', kind: 'open' })).question;
+  assert.match(tq.text, /\\sin\\theta = 0\.\d+\$/);
+  assert.ok(!('pi' in tq.facts) && !('e' in tq.facts)); // math's own names are not the program's numbers
   const reached = (await instantiate({ ...template, steps: ['Moles = {{mass}} g ÷ {{molar_mass}} g/mol ≈ {{}} mol.', 'So it is {{answer}} mol.'] }, { seed: 'a' })).question;
   assert.match(reached.explain, /≈ [\d.]+ mol\.\nSo it is [\d.]+ mol\./);
   const escaped = readTemplate({ ...water, steps: ['$\\\\dfrac{m}{M} = {{moles}}$ mol.'] }).template;
@@ -2049,7 +2061,7 @@ await test('check: leaked reasoning fails a board or an explanation; teaching ph
   assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
 });
 
-await test('check: only boards code cannot settle are read by a model, a few to a call; their fixes come back per board', async () => {
+await test('check: every teaching board is read by a model, a few to a call; a setup board only for a number nothing computed', async () => {
   const { checkBoard, flushChecks, workedNumbers } = await import('./check.mjs');
   // Written arithmetic from known numbers settles a number; a sum of mixed units or a wrong result does not.
   const known = [54, 18.016, 3, 2, 7, 6, 18].map((value) => ({ name: 'k', value }));
@@ -2063,8 +2075,8 @@ await test('check: only boards code cannot settle are read by a model, a few to 
     board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
     board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
-  // Nothing to settle (the hook; a picture with no number and no quantity in words): no call. The build ("ten times") and
-  // the mistake ("half") are read together without reasoning; a worked example has its own call, with reasoning.
+  // Setup boards with every number traced (the hook, the picture): no call. The build and the mistake teach (a wrong idea
+  // carries no wrong number) and are read together without reasoning; a worked example has its own call, with reasoning.
   writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
     { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
@@ -2076,7 +2088,7 @@ await test('check: only boards code cannot settle are read by a model, a few to 
   assert.ok(Boolean(build.usage) !== Boolean(mistake.usage)); // one call, its usage on one verdict
   const example = await checkBoard(topic, board('example', 'Worked example', 'Twice the mass needs twice the heat.'), opts(4));
   assert.ok(example.usage); // its own call (check-2)
-  // A board the model calls wrong beyond a fix is not shown; a question lesson's fully traced board needs no call.
+  // A board the model calls wrong beyond a fix is not shown; the question as asked, every number traced, needs no call.
   writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [{ board: 3, why: 'claims oil heats slower' }] }));
   const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], opts(2));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
@@ -2091,9 +2103,9 @@ await test('check: only boards code cannot settle are read by a model, a few to 
   flushChecks(lastPlan);
   assert.ok((await waiting).usage && Date.now() - t0 < 5e3);
   assert.ok((await checkBoard(lastPlan, topic.boards[3], { bi: 3, llm: `replay:${dir}`, wait: 10e3 })).usage && Date.now() - t0 < 5e3);
-  // The model cannot be reached: the boards keep their deterministic verdicts.
+  // The model cannot be reached: the boards keep their deterministic verdicts, marked unchecked (the pipeline decides).
   const lost = await checkBoard({ ...topic, boards: [] }, topic.boards[2], { bi: 2, llm: `replay:${join(dir, 'none')}`, wait: 5 });
-  assert.deepEqual([lost.ok, lost.fixes, lost.usage], [true, [], null]);
+  assert.deepEqual([lost.ok, lost.fixes, lost.usage, lost.unchecked], [true, [], null, true]);
   rmSync(dir, { recursive: true, force: true });
 });
 await test('tutor: a closing tag split across chunks never shows; one written arithmetic step on known numbers counts as computed', async () => {
