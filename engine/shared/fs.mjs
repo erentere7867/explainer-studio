@@ -1,7 +1,9 @@
 // Shared atomic file I/O, JSON reading, per-key serialization, ffmpeg piping, and bounded LRU cache.
 import { spawn } from 'node:child_process';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 let tmpSeq = 0;
 
@@ -55,4 +57,10 @@ export function ffmpegPipe(args, input, { stdout = false } = {}) {
     p.stdin.on('error', () => {});
     p.stdin.end(input);
   });
+}
+
+/** A lesson folder's settings: lesson.json (what the app writes) or lesson.mjs (a hand-written lesson); null if neither. */
+export async function loadLessonFile(dir) {
+  if (existsSync(join(dir, 'lesson.json'))) return JSON.parse(readFileSync(join(dir, 'lesson.json'), 'utf8'));
+  return existsSync(join(dir, 'lesson.mjs')) ? (await import(pathToFileURL(join(dir, 'lesson.mjs')))).default : null;
 }

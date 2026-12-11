@@ -10,6 +10,23 @@ const normEmail = (e) => String(e || '').trim().toLowerCase();
 const normConcepts = (list) => [...new Set((list || []).map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))];
 const FALLBACK_LESSON_USD = 0.015, FALLBACK_QUIZ_USD = 0.002;
 
+const pct = (xs, p, digits = 2) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? +v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(digits) : null; };
+/** Lesson health over finished lessons: when students got the first and last board, how often they waited mid-lesson,
+ * how often a board was held back, dropped or replaced, and what a lesson cost. Overall and per style. */
+function lessonHealth(rows) {
+  const sum = (list) => ({
+    lessons: list.length,
+    firstBoard: { p50: pct(list.map((r) => r.first_board), 0.5), p90: pct(list.map((r) => r.first_board), 0.9) },
+    lastBoard: { p50: pct(list.map((r) => r.last_board), 0.5), p90: pct(list.map((r) => r.last_board), 0.9) },
+    stalled: list.filter((r) => r.stall > 0.5).length,
+    held: list.reduce((a, r) => a + (r.held || 0), 0), dropped: list.reduce((a, r) => a + (r.dropped || 0), 0), fallbacks: list.reduce((a, r) => a + (r.fallbacks || 0), 0),
+    repairs: list.reduce((a, r) => a + (r.repairs || 0), 0), checks: list.reduce((a, r) => a + (r.checks || 0), 0),
+    usd: { p50: pct(list.map((r) => r.usd), 0.5, 5), p90: pct(list.map((r) => r.usd), 0.9, 5) },
+  });
+  const styles = [...new Set(rows.map((r) => r.style || 'unknown'))];
+  return { ...sum(rows), byStyle: Object.fromEntries(styles.map((s) => [s, sum(rows.filter((r) => (r.style || 'unknown') === s))])) };
+}
+
 export function openAppDb(file) {
   const { db, q, tx, checkpoint, close } = openSqlite(file, { cacheKb: 16000, mmapMb: 64, foreignKeys: true });
   db.exec(`
@@ -33,6 +50,8 @@ export function openAppDb(file) {
     CREATE INDEX IF NOT EXISTS idx_usage_user_at ON usage_events(user_id, at);
     CREATE INDEX IF NOT EXISTS idx_usage_user_kind_at ON usage_events(user_id, kind, at);
     CREATE INDEX IF NOT EXISTS idx_usage_job ON usage_events(job_id);
+    CREATE TABLE IF NOT EXISTS lesson_runs (job_id TEXT NOT NULL, part TEXT NOT NULL, user_id TEXT NOT NULL, style TEXT, first_board REAL, last_board REAL, stall REAL, boards INTEGER, held INTEGER, dropped INTEGER, fallbacks INTEGER, repairs INTEGER, checks INTEGER, usd REAL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_lesson_runs_at ON lesson_runs(at);
     CREATE TABLE IF NOT EXISTS usage_rollups (user_id TEXT PRIMARY KEY, total_usd REAL NOT NULL DEFAULT 0, lesson_usd_sum REAL NOT NULL DEFAULT 0, lesson_paid_count INTEGER NOT NULL DEFAULT 0, quiz_usd_sum REAL NOT NULL DEFAULT 0, quiz_paid_count INTEGER NOT NULL DEFAULT 0, cache_lessons INTEGER NOT NULL DEFAULT 0, cache_quizzes INTEGER NOT NULL DEFAULT 0, saved_usd_explicit REAL NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, thinking_tokens INTEGER NOT NULL DEFAULT 0);
   `);
   if (!q('PRAGMA table_info(lesson_cache)').all().some((c) => c.name === 'audio_sig')) db.exec('ALTER TABLE lesson_cache ADD COLUMN audio_sig TEXT');
@@ -93,6 +112,8 @@ export function openAppDb(file) {
     usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
     anonymizeUsageByJob: q('UPDATE usage_events SET job_id = NULL, part = NULL WHERE job_id = ?'),
     listUsageEvents: q('SELECT id, user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, credits, from_cache, ms, at FROM usage_events WHERE user_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
+    insertLessonRun: q('INSERT INTO lesson_runs (job_id, part, user_id, style, first_board, last_board, stall, boards, held, dropped, fallbacks, repairs, checks, usd, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    lessonRuns: q('SELECT style, first_board, last_board, stall, held, dropped, fallbacks, repairs, checks, usd FROM lesson_runs WHERE at >= ? ORDER BY at DESC LIMIT 5000'),
     stageMetrics: q('SELECT kind, COUNT(*) AS calls, SUM(CASE WHEN from_cache = 1 THEN 1 ELSE 0 END) AS cache_hits, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cached_tokens), 0) AS cached_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(thinking_tokens), 0) AS thinking_tokens, COALESCE(SUM(usd), 0) AS usd, COALESCE(AVG(ms), 0) AS avg_ms FROM usage_events WHERE at >= ? GROUP BY kind ORDER BY usd DESC'),
     bankStats: q('SELECT COUNT(*) AS templates, COALESCE(SUM(uses), 0) AS uses FROM question_bank'),
     cacheStats: q('SELECT COUNT(*) AS lessons FROM lesson_cache'),
@@ -260,7 +281,15 @@ export function openAppDb(file) {
         bank: st.bankStats.get() || { templates: 0, uses: 0 },
         lessonCache: st.cacheStats.get() || { lessons: 0 },
         stages,
+        lessons: lessonHealth(st.lessonRuns.all(Number(since) || 0)),
       };
+    },
+
+    /** How a finished lesson went, from its pipeline summary: what a student waited for and what it took to make. */
+    recordLessonRun({ jobId, part, userId, style, firstBoard = null, summary, at = Date.now() }) {
+      const boards = (summary.boards || []).filter(Boolean), stages = (summary.calls || []).map((c) => c.stage), n = (k) => (summary[k] || []).length;
+      st.insertLessonRun.run(jobId, part, String(userId || 'owner'), style || null, firstBoard, boards.at(-1)?.ready ?? null, summary.stall?.midLesson ?? null, boards.length,
+        n('held'), n('dropped'), n('fallback'), stages.filter((s) => /repair$/.test(s)).length, stages.filter((s) => s === 'check').length, summary.cost?.total ?? null, at);
     },
 
     migrateLegacy({ dataDir } = {}) {

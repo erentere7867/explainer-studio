@@ -469,6 +469,12 @@ const { openLedger } = await import('./ledger.mjs');
   const nothing = await cli('check', tmp, '--only', 'q09');
   assert.notEqual(nothing.code, 0);
   assert.deepEqual(nothing.events.map((e) => e.type), ['failed']);
+  // The app writes plain JSON settings; a hand-written lesson keeps its module; JSON wins when both are there.
+  const { loadLessonFile } = await import('../engine/shared/fs.mjs');
+  assert.equal((await loadLessonFile(tmp)).title, 'T');
+  writeFileSync(join(tmp, 'lesson.json'), JSON.stringify({ title: 'from the app' }));
+  assert.equal((await loadLessonFile(tmp)).title, 'from the app');
+  assert.equal(await loadLessonFile(join(tmp, 'shared')), null);
   rmSync(tmp, { recursive: true, force: true });
   console.log('ok cli: solve and check say how they went in events (stage, solved, done; failed with the exit status)');
 }
@@ -1069,6 +1075,20 @@ try {
   for (let i = 0; i < 12; i++) push.subscribe('s3', device(`d${i}`));
   assert.equal(await push.notify('s3', {}), 10); // the oldest devices go past the limit
   console.log('ok app: reminders reach the student\'s devices as notifications; a device the push service forgot is dropped');
+}
+
+// ── lesson health for the owner (app/db.mjs) ────────────────────────────────────────────────────────────────────
+{
+  const hdb = openAppDb(join(mkdtempSync(join(tmpdir(), 'explainer-health-')), 'app.sqlite'));
+  const summary = (last, stall, extra = {}) => ({ boards: [{ ready: 0.3 }, null, { ready: last }], stall: { midLesson: stall },
+    calls: [{ stage: 'solver' }, { stage: 'planner' }, { stage: 'check' }, { stage: 'board-repair' }], cost: { total: 0.002 }, ...extra });
+  hdb.recordLessonRun({ jobId: 'a00000000001', part: 'q01', userId: 'u', style: 'teach', firstBoard: 0.6, summary: summary(12, 0) });
+  hdb.recordLessonRun({ jobId: 'a00000000002', part: 't01-topic', userId: 'u', style: 'topic', firstBoard: 0.7, summary: summary(66, 3, { held: [{}], fallback: [{}] }) });
+  const h = hdb.harnessMetrics(0).lessons;
+  assert.deepEqual([h.lessons, h.stalled, h.held, h.fallbacks, h.repairs, h.checks, h.usd.p50], [2, 1, 1, 1, 2, 2, 0.002]);
+  assert.deepEqual([h.firstBoard.p50, h.lastBoard.p90, h.byStyle.topic.lastBoard.p50, h.byStyle.teach.stalled], [0.7, 66, 66, 0]);
+  hdb.close();
+  console.log('ok app: each finished lesson leaves its health (first and last board, waits, held boards, fallbacks, cost) for the owner\'s metrics');
 }
 
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─

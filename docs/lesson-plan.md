@@ -128,10 +128,12 @@ exactly one known value is that close). What is still refused is repaired with o
 (`BOARD_SYSTEM`: the format, the number rule, the board, its errors and the lesson's facts, about 2.5k tokens).
 
 A streamed lesson is written from an outline the harness builds (`lessonOutline`: the type's roles in order, one step
-board per step of the solver's analysis), with thinking off; a required board that does not arrive, or one that had
-to be dropped, is written by the harness with the same small call in its place. Only a missing or wrong answer fails
-a lesson that played; the rest of the lesson-wide checks are reported as its shape. `node engine/ai/bench-writer.mjs`
-replays recorded lesson streams through all of this, with no model call, and counts what would still need a call.
+board per step of the solver's analysis) and sized by its solution (`lessonBudget`: a one-step problem gets question,
+idea, step, answer and takeaway; longer solutions grow within the style's range; kept as `plan.budget`), with thinking
+off. Each board is settled on its own, passes the content check (`engine/ai/check.mjs`) and is published as soon as it
+and the boards before it are ready. No call writes a board the writer left out: a question lesson whose answer board
+is missing or failed its check ends on a deterministic answer board (`answerBoard`); anything else missing is reported
+as the lesson's shape. Only a missing or wrong answer fails a lesson that played.
 
 ## From a question to a lesson (engine/ai/)
 

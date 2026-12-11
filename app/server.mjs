@@ -50,7 +50,8 @@ const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb
 // A reminder goes to the student's open pages and, as a notification, to their devices.
 const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
   sse.pushToUser(uid, 'reminder', r);
-  push.notify(uid, { title: 'Study reminder', body: r.text, url: r.courseId ? `/#/c/${r.courseId}` : '/', tag: `reminder-${r.id}` });
+  push.notify(uid, { title: 'Study reminder', body: r.text, url: r.courseId ? `/#/c/${r.courseId}` : '/', tag: `reminder-${r.id}` })
+    .catch((e) => console.error(`reminder ${r.id}: notification not sent: ${e.message}`));
 } });
 reminders.start();
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });

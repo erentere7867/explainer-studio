@@ -2,12 +2,12 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { liveFeed } from '../engine/ai/live.mjs';
 import { designSummary } from '../engine/ai/topic.mjs';
 import { emit } from '../engine/events.mjs';
 import { partId } from '../engine/settings.mjs';
-import { writeAtomicSync } from '../engine/shared/fs.mjs';
+import { loadLessonFile, writeAtomicSync } from '../engine/shared/fs.mjs';
 import { escapeInlineJson } from '../engine/shared/text.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -15,7 +15,7 @@ if (process.argv[2] === 'snapshot') process.exit(0);
 const [cmd, lessonArg, ...rest] = process.argv.slice(2);
 const flag = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
 const lessonDir = resolve(lessonArg);
-const lesson = existsSync(join(lessonDir, 'lesson.mjs')) ? (await import(pathToFileURL(join(lessonDir, 'lesson.mjs')))).default : {};
+const lesson = (await loadLessonFile(lessonDir)) || {};
 const only = flag('only'), qid = only.replace(/-.*/, '');
 const asked = typeof lesson.questions === 'string' && existsSync(lesson.questions) ? JSON.parse(readFileSync(lesson.questions, 'utf8')).questions?.find((x) => x.id === qid) : null;
 const explanation = asked?.teach ? 'topic' : flag('explanation') || lesson.settings?.explanation || 'teach';

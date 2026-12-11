@@ -282,6 +282,11 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `f42447a` | **Lessons live in the data folder** (`APP_DATA/out`), not in the code checkout; no hash-prefix hack; the page server Chromium uses for snapshots and video serves only `/out`, `/engine`, `/node_modules` (it served the whole checkout, `.env` included); `deploy/move-lessons.mjs` moves an install's lessons (idempotent, run by `deploy/vps.sh`) | tests; migration tried twice on a scratch install |
 | `685001f` | When the writer is done, boards waiting for the content check are checked at once (the AI side's `flushChecks`) | – |
 | `8cf2658` | **Practice shows its first question as it passes its checks** (the page reads the AI side's streamed round) | Chromium, real model: first question 4.1 s, all four 7.6 s (a whole round took 11.5 s before) |
+| `223a1fe` | The app hands the engine its lesson settings as JSON (`lesson.json`), not as a generated JS module the engine imported and ran | tests; a hand-written `lesson.mjs` still works |
+| `4283a07`, `9afeba9` | The CLI sends only events no library sends (its event dedup layer is gone, 207 → 178 lines); one way to take the finished boards' pictures | real lesson: events and cost reach the app |
+| `155bd84` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
+| `a3976fa` | **Lesson health in production**: a `lesson_runs` row per finished lesson (first and last board, mid-lesson wait, held/dropped boards, answer fallbacks, repair and check calls, cost); `GET /api/dev/metrics` adds p50/p90 and counts, overall and per style | real lesson: recorded and aggregated |
+| `60715b9`, `8616c3d` | README and lesson-plan doc describe the per-board pipeline, the budget, reminders and notifications, the data folder, the benchmark | – |
 
 ## 7. Next
 
@@ -354,6 +359,33 @@ Flows: answer check, tutor ($0.00036), reminders by API and by the Assistant ($0
 questions ($0.00194) and Practice 2 of 3 (first question 11.75 s, $0.00187): reported to the AI side. The Assistant
 answered the planning message with a question card (no lesson started); the bench now counts that as an answer.
 
+**Final numbers: medians over 4 fresh runs** (runs 8 and 9, 2026-12-11 11:28–11:34 UTC, every component on: the
+length budget, per-board gating, the AI side's model check with reasoning only where it pays, flushChecks;
+`08-lessons.json`, `09-final-{1,2,3}.json`). Each run is a new server and data folder, so no cache is reused.
+
+| Lesson | first playable s | whole lesson s (range) | stall | boards | words | cost $ (range) | vs baseline: faster / cheaper |
+|---|---|---|---|---|---|---|---|
+| one-step typed | 0.62 | 9.6 (8.4–33.8) | 0 | 6 | 268 | 0.00139 (0.00113–0.00165) | **2.6x / 3.1x** |
+| open incline (`explain`) | 0.59 | 15.2 (12.8–17.4) | 0 | 7 | 424 | 0.00255 (0.00201–0.00274) | **2.4x / 2.0x** |
+| MC He+ (`teach`) | 0.59 | 18.1 (16.8–20.4) | 0 | 11 | 484 | 0.00354 (0.00315–0.00359) | 1.6x / 1.4x |
+| topic chain rule | 0.54 | 14.8 (12.5–23.4) | 0 | 10 | 602 | 0.00320 (0.00278–0.00405) | 1.7x / 1.3x |
+| photo upload, MC | 2.45 | 18.3 (16.5–20.0) | 0 | 11 | 506 | 0.00319 (0.00259–0.00400) | – |
+
+Output tokens per lesson, median (baseline → now): one-step 5,750 → 1,837; open 7,863 → 4,045; MC 7,615 → 5,244;
+topic 6,347 → 4,517. What is left in MC and topic lessons is the model check's reasoning (about 1.9k tokens, ~$0.0012
+per lesson); their writing (2.2–2.4k) and solving (~1.1k) are lean. Without the model check (run 5) the same four
+lessons were 2.2–3.1x faster and 2.5–2.6x cheaper. The check is the AI side's quality layer (the proofread it
+replaces caught 4 real errors in one topic lesson); proposed to it: question lessons write worked numbers as `{{fact}}`
+or declared `derived` values, which code traces, so the model check rarely runs. One-step's 33.8 s outlier is a single
+slow writer call (DeepSeek load).
+
+**Run 10 (2026-12-11 11:38 UTC, after the AI side's question fix `b4a47c9`, full flows, `10-full.json`):** lessons
+7.1–25.1 s to the last board, $0.00098–0.00432; the content check's reasoning ran long in this run (2.7–3.2k tokens,
+11–16 s per lesson) and the MC lesson stalled 6.1 s waiting for it. Quiz me failed ("no question passed the check",
+HTTP 502) and Practice gave 1 of 3 on the atomic-spectra lesson; the answer check, tutor, Assistant planning and both
+reminder flows passed. Both open issues are the AI side's (check reasoning variance; question yield), reported with
+the data.
+
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
@@ -366,4 +398,51 @@ answered the planning message with a question card (no lesson started); the benc
 | 2026-12-11 05:47 | Run 6, everything on: 5 lessons + 7 flows (`06-full.json`) | $0.0165 |
 | 2026-12-11 11:05 | Practice page in Chromium: 3 rounds (one generated, one from the bank, one generated) | ≈ $0.004 |
 | 2026-12-11 11:10 | Run 7: 5 lessons + 7 flows (`07-full.json`) | $0.0188 |
-| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.075 | |
+| 2026-12-11 11:20 | Real lesson through the CLI (event check) and 2 topic lessons for screenshots | ≈ $0.006 |
+| 2026-12-11 11:28 | Run 8: 5 lessons (`08-lessons.json`) | $0.0145 |
+| 2026-12-11 11:30 | Runs 9 ×3: 5 lessons each (`09-final-{1,2,3}.json`) | $0.042 |
+| 2026-12-11 11:38 | Run 10: 5 lessons + 7 flows (`10-full.json`) | $0.0201 |
+| 2026-12-11 11:45 | One real lesson for the lesson-health check | $0.0014 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.16 | |
+
+---
+
+## 9. Summary: what changed, and what I would do next
+
+**What changed (backend, with the AI side's work merged in):**
+- **The lesson pipeline is per board.** Each board is settled, content-checked and published as soon as it and the
+  boards before it are ready; the lesson-wide hold (the Dec 10 page waited 238 s for a board ready at 14 s) and the
+  whole-lesson proofread are gone. No model call pads a lesson with boards the writer left out; a question lesson
+  always ends on its verified answer (deterministic when needed). A board that fails while the writer still streams
+  fails the lesson cleanly.
+- **Lessons are sized to the problem** (`lessonBudget`): a one-step problem is 5–6 boards and ~270 words instead of
+  11 boards and 859 words; the cached system prompt no longer names a length.
+- **Nothing opens on a blank screen:** questions open on the deterministic question board (~0.6 s), topics on a
+  card made from the request (3.7 s → ~0.5 s), photo uploads in ~2.4 s; Practice shows its first question as it
+  passes its checks (4.1 s instead of the whole round's ~10 s).
+- **Stuck calls end:** a model stream quiet for 60 s is stopped and continued from its last complete line.
+- **Study reminders** (one-off or repeating, kept at their local time across clock changes) reach the student's
+  open pages and, by Web Push, their devices; the Assistant sets them.
+- **Data and infrastructure:** lessons live in the data folder (not the code checkout); the snapshot page server no
+  longer serves the checkout (it exposed `.env`); the engine is configured with JSON, not a generated module; lesson
+  health (first/last board, waits, held boards, fallbacks, cost) is recorded for every lesson and shown in the
+  owner's metrics.
+- **Measurement:** a student-view benchmark (`bench/run.mjs`) that times what the browser receives and checks every
+  main flow end to end with a verdict; the old benchmark timed engine logs.
+- **Size:** the lesson pipeline got smaller while doing more: `live.mjs` 539 → 355 lines plus the 147-line `writer.mjs`
+  it split into (the AI side's), the CLI 205 → 178; backend-owned files overall +709 / −610 lines, which includes
+  ~260 lines of new features (reminders, Web Push, lesson health, the topic card and answer board).
+
+**Numbers (medians of 4 fresh runs, §7.1):** one-step 2.6x faster / 3.1x cheaper; open 2.4x / 2.0x; MC 1.6x / 1.4x;
+topic 1.7x / 1.3x. Without the AI side's model check the same lessons were 2.2–3.1x / 2.5–2.6x (run 5): the check
+is now the main remaining cost and latency in MC and topic lessons.
+
+**What I would do next:**
+1. With the AI side: make the content check rarely needed (question lessons write worked numbers as traced
+   `{{fact}}`/`derived` values) and bounded when needed; it decides the remaining 2–3x for MC and topic lessons and
+   is the only source of mid-lesson waits left.
+2. Narration on a GPU worker: with the per-board pipeline, narration is now the only thing between a written board
+   and the student; Kokoro on this CPU is ~1x real time.
+3. Run the lesson-health metrics on real students for a week and set alerts on p90 first board, stalls and fallbacks.
+4. The engine in-process (a worker per lesson instead of a subprocess) once the pipeline's interfaces settle: ~0.3 s
+   off every first board and one protocol less.

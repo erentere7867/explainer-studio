@@ -195,12 +195,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   async function writeLessonFile(dir, job, settings, extra = {}) {
     await mkdir(dir, { recursive: true });
     const { explanation: _, ...rest } = settings;
-    await writeAtomic(join(dir, 'lesson.mjs'), `export default ${JSON.stringify({
+    await writeAtomic(join(dir, 'lesson.json'), JSON.stringify({
       title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio',
       questions: join(DATA, 'jobs', job.id, 'questions.json'),
       settings: { ...rest, solver: config.SOLVER_MODEL, planner: config.PLANNER_MODEL, ...(config.TTS_MODEL && { ttsModel: config.TTS_MODEL }) },
       solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED, ...extra,
-    }, null, 1)};\n`);
+    }, null, 1));
   }
 
   function chargeCost(userObj, cost, ref) {
@@ -289,6 +289,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const info = await pageInfo(join(dir, 'index.html'));
       Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: info.seconds, boards: info.boards, took: Math.round((Date.now() - lesson.started) / 1000), ...extra });
       const summary = await readJsonSafe(join(dir, 'ai', summaryName)), corrected = summary?.corrected?.after || (summary?.corrected && summary.question);
+      if (!isReused && summary) db?.recordLessonRun?.({ jobId: job.id, part, userId: job.userId || 'owner', style: lesson.explanation, firstBoard: lesson.timeline?.['first board'] ?? null, summary });
       const q = job.questions.find((x) => x.id === qid);
       if (corrected && q) Object.assign(q, { text: corrected.text, options: corrected.options, corrected: true });
       const planPath = existsSync(copy) ? copy : plan;
@@ -310,13 +311,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
       changed(job, { now: true });
       await writeLessonFile(lessonDir, job, s, { learner: [lessonText(lesson.variant), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
-      const syncCheck = process.env.APP_LIVE_CHECK === 'sync';
-      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation]), ...(syncCheck ? ['--check'] : [])]);
+      const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));
       if (!succeeded(r, lesson)) return fail(lesson, r);
       await completeLesson(lesson, dir, { summaryName: 'live-summary.json' });
       pushLive(dir, lesson);
-      if (process.env.APP_LIVE_CHECK !== '0' && !syncCheck) {
+      if (process.env.APP_LIVE_CHECK !== '0') { // pictures of the finished boards, for thumbnails and the study sheet
         const snap = () => (config.ENGINE === 'engine/cli.mjs' ? snapshots.snapshot(dir, { sheet: false }).catch(() => {}) : runCli(['snapshot', dir]).catch(() => {}));
         enqueue(Object.assign(snap, { job: job.id, part: `${part}:snap` }), 'snapshot');
       }

@@ -233,7 +233,9 @@ export function answerBoard(plan, verified) {
   return { role: 'answer', title: 'The answer', beats: [{ say: `The answer is ${said}.`, show: [{ type: 'box', kind: 'answer', text: `${shownValue}${unit ? ` ${unit}` : ''}` }] }] };
 }
 
-const BUILDS_ON = { zero: 'We start from the very beginning', basics: 'It builds on the basics you already know', solid: 'We skip the basics and spend the time on the hard part' };
+// What the lesson builds on, by the student's level: [said, shown].
+const BUILDS_ON = { zero: ['We start from the very beginning', 'From the very beginning'], basics: ['It builds on the basics you already know', 'Builds on the basics'],
+  solid: ['We skip the basics and spend the time on the hard part', 'Straight to the hard part'] };
 
 /**
  * The opening card of a topic lesson, made from the request alone so it plays at once while the lesson is written:
@@ -243,9 +245,9 @@ const BUILDS_ON = { zero: 'We start from the very beginning', basics: 'It builds
 export function topicBoard(topic, { style = 'topic', options = {} } = {}) {
   const words = String(topic?.topic || '').replace(/\s+/g, ' ').trim(), name = words.charAt(0).toUpperCase() + words.slice(1);
   if (!name || name.length > 80 || /[\d=^$\\{}<>_*|]/.test(name)) return null;
-  const builds = BUILDS_ON[knowsLevel(topic.knows)];
-  const board = { role: 'title', title: name, beats: [{ say: `Today: ${name}. ${builds}, and at the end you will use it yourself.`,
-    show: [{ type: 'text', text: `**${name}**` }, { type: 'text', text: `${builds}.` }] }] };
+  const [said, shown] = BUILDS_ON[knowsLevel(topic.knows)];
+  const board = { role: 'title', title: 'Today\'s topic', beats: [{ say: `Today: ${name}. ${said}, and at the end you try it yourself.`,
+    show: [{ type: 'text', text: `**${name}**` }, { type: 'list', items: [shown, 'At the end: you try it yourself'] }] }] };
   const draft = { version: 1, style, options, label: name, topic: name, colors: {}, key_sentence: '-', answer: { text: '-' }, source: { text: name, options: [] }, facts: {}, boards: [board] };
   speakSymbols(draft); normalize(draft);
   const r = validateBoard(draft, 0);
