@@ -1077,6 +1077,20 @@ try {
   console.log('ok app: reminders reach the student\'s devices as notifications; a device the push service forgot is dropped');
 }
 
+// ── lesson health for the owner (app/db.mjs) ────────────────────────────────────────────────────────────────────
+{
+  const hdb = openAppDb(join(mkdtempSync(join(tmpdir(), 'explainer-health-')), 'app.sqlite'));
+  const summary = (last, stall, extra = {}) => ({ boards: [{ ready: 0.3 }, null, { ready: last }], stall: { midLesson: stall },
+    calls: [{ stage: 'solver' }, { stage: 'planner' }, { stage: 'check' }, { stage: 'board-repair' }], cost: { total: 0.002 }, ...extra });
+  hdb.recordLessonRun({ jobId: 'a00000000001', part: 'q01', userId: 'u', style: 'teach', firstBoard: 0.6, summary: summary(12, 0) });
+  hdb.recordLessonRun({ jobId: 'a00000000002', part: 't01-topic', userId: 'u', style: 'topic', firstBoard: 0.7, summary: summary(66, 3, { held: [{}], fallback: [{}] }) });
+  const h = hdb.harnessMetrics(0).lessons;
+  assert.deepEqual([h.lessons, h.stalled, h.held, h.fallbacks, h.repairs, h.checks, h.usd.p50], [2, 1, 1, 1, 2, 2, 0.002]);
+  assert.deepEqual([h.firstBoard.p50, h.lastBoard.p90, h.byStyle.topic.lastBoard.p50, h.byStyle.teach.stalled], [0.7, 66, 66, 0]);
+  hdb.close();
+  console.log('ok app: each finished lesson leaves its health (first and last board, waits, held boards, fallbacks, cost) for the owner\'s metrics');
+}
+
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
   const { CACHE_VERSION } = await import('./ledger.mjs');

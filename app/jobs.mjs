@@ -289,6 +289,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const info = await pageInfo(join(dir, 'index.html'));
       Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: info.seconds, boards: info.boards, took: Math.round((Date.now() - lesson.started) / 1000), ...extra });
       const summary = await readJsonSafe(join(dir, 'ai', summaryName)), corrected = summary?.corrected?.after || (summary?.corrected && summary.question);
+      if (!isReused && summary) db?.recordLessonRun?.({ jobId: job.id, part, userId: job.userId || 'owner', style: lesson.explanation, firstBoard: lesson.timeline?.['first board'] ?? null, summary });
       const q = job.questions.find((x) => x.id === qid);
       if (corrected && q) Object.assign(q, { text: corrected.text, options: corrected.options, corrected: true });
       const planPath = existsSync(copy) ? copy : plan;
