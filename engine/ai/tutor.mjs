@@ -20,7 +20,7 @@ const WITH_BODY = new Set(['note', 'offer']);
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated board lesson (1920×1080). You see the lesson (THE LESSON) and current board state (SCREEN: visible ids/positions, current narration, student Pencil ink ink:1, ink:2...). You also receive a crop/photo when checking work or explaining circled regions.
 
 Rules:
-- Brief: 2–5 short plain sentences unless asked for more. One idea at a time, reusing the lesson's words, colours and symbols (picture → words → symbol).
+- Brief: 2–5 short plain sentences unless asked for more. Start with the answer itself: no praise or preamble ("Good question"). One idea at a time, reusing the lesson's words, colours and symbols (picture → words → symbol).
 - "I didn't understand here": explain the current point another way (simpler words, smaller step, everyday picture); do not repeat narration.
 - Point at the board with 1–4 inline tags placed right before the words describing them (target = id from SCREEN):
   <circle target="id"/> <underline target="id"/> <box target="id"/> <highlight target="id"/>
@@ -108,7 +108,7 @@ export function tagStream() {
       if (lt > 0) { out.push({ type: 'text', text: buf.slice(0, lt) }); buf = buf.slice(lt); continue; }
       const open = /^<([a-z]+)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*(\/?)>/.exec(buf);
       if (!open) {
-        if (!final && /^<[a-z]*(?:\s+[a-z]*\s*=?\s*"?[^"<>]*"?)*\s*\/?$/.test(buf) && buf.length < 300) return out;
+        if (!final && (/^<[a-z]*(?:\s+[a-z]*\s*=?\s*"?[^"<>]*"?)*\s*\/?$/.test(buf) || /^<\/[a-z]*$/.test(buf)) && buf.length < 300) return out;
         const closing = /^<\/[a-z]+>/.exec(buf);
         if (closing) { buf = buf.slice(closing[0].length); continue; }
         out.push({ type: 'text', text: '<' }); buf = buf.slice(1); continue;
@@ -146,13 +146,26 @@ function parseCalcVars(raw) {
   return overrides;
 }
 
+// A number written by hand is still computed when one arithmetic step on known values (or a small factor) gives it:
+// "2 × 1.008 = 2.016", then "16.00 + 2.016 = 18.016". Each one found joins the known values, so a chain of written
+// steps checks out step by step. Numbers with fewer than two significant figures are left to matchNumber.
+function oneStep(t, values) {
+  const n = Number(t), sigDigits = t.replace(/^-?0*\.?0*/, '').replace('.', '').length, digits = t.includes('.') ? t.split('.')[1].length : 0;
+  if (!Number.isFinite(n) || sigDigits < 2) return false;
+  const tol = 0.5 * 10 ** -digits * 1.0001, xs = [...new Set([...values.map((v) => v.value).filter((v) => Number.isFinite(v) && v !== 0), 2, 3, 4, 10, 100, 1000])].slice(-80);
+  for (const a of xs) for (const b of xs) for (const r of [a + b, a - b, a * b, a / b]) {
+    if (Math.abs(Math.abs(r) - Math.abs(n)) <= tol) { values.push({ name: 'worked', value: n }); return true; }
+  }
+  return false;
+}
+
 export function vetEvents(events, { scope, values, boardCount = 0 }) {
   const out = [];
   for (const e of events) {
     if (e.type === 'text') {
       let at = 0;
       for (const m of e.text.matchAll(/\d+(?:[.,]\d+)*/g)) {
-        if (!numbersIn(m[0]).some((t) => !matchNumber(t, values).ok)) continue;
+        if (!numbersIn(m[0]).some((t) => !matchNumber(t, values).ok && !oneStep(t, values))) continue;
         if (m.index > at) out.push({ type: 'text', text: e.text.slice(at, m.index) });
         out.push({ type: 'text', text: m[0], flag: 'unverified' });
         at = m.index + m[0].length;

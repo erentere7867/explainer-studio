@@ -346,8 +346,10 @@ try {
   assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // the profile, on this turn only
   const answer = await json(tutor + '/quiz/answer', 'POST', { round: 1, id: 'a', reply: '2' });
   assert.equal(answer.status, 200, await answer.text());
-  writeFileSync(join(data, 'tutor-1.txt'), 'Here is an explanation.');
-  assert.match(await (await turn).text(), /"type":"done"/);
+  writeFileSync(join(data, 'tutor-1.txt'), 'Great question! Here is an explanation.');
+  const streamed = await (await turn).text();
+  assert.match(streamed, /"type":"done"/);
+  assert.equal(streamed.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Here is an explanation.'); // praise taken off
   const saved = await (await api(tutor)).json();
   assert.equal(saved.turns.length, 2);
   const persisted = JSON.parse(readFileSync(join(dir, 'tutor', `${qid}.json`), 'utf8'));

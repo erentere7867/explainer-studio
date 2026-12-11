@@ -10,6 +10,7 @@ import { quotaCheck } from '../plans.mjs';
 import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
 
 const serially = createSerial();
+const PRAISE = /^\s*(?:(?:a |what a |such a )?(?:really |very )?(?:great|good|nice|excellent|awesome|fantastic|wonderful|smart|sharp)\s+(?:question|point|thinking|observation|catch|one)|(?:that'?s|this is)\s+(?:a |an )?(?:really |very )?(?:great|good|nice|excellent|important|smart)\s+(?:question|point))\s*[!.:,—–-]+\s*/i;
 
 export function createTutorRoutes({ config, db, ledger, jobs, learning, memory = null }) {
   const tutorBusy = new Set();
@@ -60,10 +61,31 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
         });
         startNdjson(res);
         const shown = [], vet = { scope: calcScope(ctx.plan), values: turnValues(ctx.plan, screen, message), boardCount: ctx.plan?.boards?.length || 0 }, tags = tagStream();
-        const send1 = (e) => { if (e.type === 'dropped') return console.log(`tutor ${job.id}/${ctx.qid}: note not drawn (${e.why}): ${e.body}`); shown.push(e); res.write(`${JSON.stringify(e)}\n`); };
+        const out1 = (e) => { shown.push(e); res.write(`${JSON.stringify(e)}\n`); };
+        // The opening words wait for their first sentence: praise before the answer ("Good question —") is taken off.
+        let lead = [], opened = false;
+        const open1 = () => {
+          opened = true;
+          const text = lead.filter((x) => x.type === 'text' && !x.flag).map((x) => x.text).join(''), cut = PRAISE.exec(text)?.[0].length || 0;
+          let left = cut;
+          for (const x of lead) {
+            if (left > 0 && x.type === 'text' && !x.flag) { const k = Math.min(left, x.text.length); left -= k; x.text = x.text.slice(k); if (!x.text) continue; }
+            if (cut && x === lead.find((y) => y.type === 'text' && y.text)) x.text = x.text[0].toUpperCase() + x.text.slice(1);
+            out1(x);
+          }
+          lead = [];
+        };
+        const send1 = (e) => {
+          if (e.type === 'dropped') return console.log(`tutor ${job.id}/${ctx.qid}: note not drawn (${e.why}): ${e.body}`);
+          if (opened) return out1(e);
+          lead.push(e);
+          const text = lead.filter((x) => x.type === 'text').map((x) => x.text).join('');
+          if (e.type === 'tag' || text.length > 80 || /[.!?—–]\s/.test(text)) open1();
+        };
         const r = await stream(config.TUTOR_MODEL, { stage: 'tutor', system: TUTOR_SYSTEM, messages, maxTokens: 2048, effort: tutorEffort({ intent, image }), signal: abort.signal, wait: 10 * 60e3 },
           (d) => vetEvents(tags.push(d), vet).forEach(send1));
         vetEvents(tags.end(), vet).forEach(send1);
+        if (!opened) open1();
         const at = Date.now(), said = intent === 'check' && source === 'photo' ? 'Check my work (photo)' : ({ lost: "I didn't understand here.", check: 'Check my work.' }[intent] ?? 'Explain this.');
         await serially(lockKey, async () => {
           const session = await loadSessionAsync(dir, ctx.qid);
