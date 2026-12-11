@@ -1981,4 +1981,13 @@ await test('check: boards code cannot judge are read by a model, a few to a call
   assert.deepEqual([lost.ok, lost.fixes, lost.usage], [true, [], null]);
   rmSync(dir, { recursive: true, force: true });
 });
+
+await test('tutor: a closing tag split across chunks never shows; one written arithmetic step on known numbers counts as computed', async () => {
+  const { tagStream, vetEvents } = await import('./tutor.mjs');
+  const ts = tagStream(), evs = [...ts.push('Molar mass: <underline target="m">18.016 g/mol</under'), ...ts.push('line>. Done.'), ...ts.end()];
+  assert.equal(evs.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Molar mass: 18.016 g/mol. Done.');
+  const values = [{ name: 'H', value: 1.008 }, { name: 'O', value: 16.0 }];
+  const out = vetEvents([{ type: 'text', text: 'Two hydrogens weigh 2 × 1.008 = 2.016, so the molar mass is 16.00 + 2.016 = 18.016 g/mol, not 17.3.' }], { scope: {}, values });
+  assert.deepEqual(out.filter((e) => e.flag === 'unverified').map((e) => e.text), ['17.3']); // the chain checks out; a number nothing gives does not
+});
 console.log(`${n} passed`);

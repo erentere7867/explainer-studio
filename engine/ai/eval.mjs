@@ -120,11 +120,16 @@ function agrees(key, j) {
   return Math.abs(v - key.value) <= 0.02 * Math.max(Math.abs(key.value), 1e-12);
 }
 const textOf = (pieces) => (Array.isArray(pieces) ? pieces.map((p) => p.text || '').join('') : String(pieces || ''));
+/** Something a student must never see in text: leaked reasoning, a placeholder left unfilled, or raw markup. */
+const flawOf = (text) => {
+  const t = String(text || ''), plain = t.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]*\$/g, ''); // math may hold braces and < signs
+  return leaked(t) || /\{\{[^{}]*\}\}/.exec(t)?.[0] || /\{[A-Za-z_][\w*+\-/ ]*\}/.exec(plain)?.[0] || /<\/?[a-z]+(?:\s[^>]*)?\/?>/i.exec(plain)?.[0] || null;
+};
 
 /** One question as a student meets it: its key and explanation (asked for, or after wrong tries), judged. */
 async function checkQuestion(q, reveal) {
   const shown = await reveal(), explain = textOf(shown.explain), key = shownKey(shown.answer);
-  return { text: q.text, options: q.options, key: shown.answer, explain, leak: leaked(`${q.text}\n${(q.options || []).join('\n')}\n${explain}`), shown };
+  return { text: q.text, options: q.options, key: shown.answer, explain, leak: flawOf(`${q.text}\n${(q.options || []).join('\n')}\n${explain}`), shown };
 }
 async function judgeAll(qs) {
   for (const x of qs) { x.judge = await judge(x); x.right = agrees(shownKey(x.key), x.judge); }
@@ -136,14 +141,14 @@ const questionFails = (qs) => qs.filter((x) => x.right === false || x.leak).leng
 const results = { practice: [], quiz: [], tutor: [], agent: [] };
 
 async function practice(c, i) {
-  const r = await measured(async () => ({ round: await api('POST', '/api/practice/round', c.body) }));
+  const r = await measured(async () => { try { return { round: await api('POST', '/api/practice/round', c.body) }; } catch (e) { return { error: e.message }; } });
   const qs = [];
   for (const [k, q] of (r.round?.questions || []).entries()) {
     const answer = (body) => api('POST', '/api/practice/answer', { round: r.round.round, id: q.id, ...body });
     qs.push(await checkQuestion(q, async () => (c.answerWrong === k + 1 ? (await answer({ reply: q.options.length ? 'H' : '-999' }), answer({ reply: q.options.length ? 'H' : '-999' })) : answer({ reveal: true }))));
   }
   await judgeAll(qs);
-  return { id: c.id, asked: Number(c.body.count) || 4, got: qs.length, ...pick(r), questions: qs, ok: qs.length > 0 && !questionFails(qs) };
+  return { id: c.id, asked: Number(c.body.count) || 4, got: qs.length, ...pick(r), questions: qs, ...(r.error && { error: r.error }), ok: !r.error && qs.length > 0 && !questionFails(qs) };
 }
 
 const lessons = {};
@@ -211,7 +216,7 @@ async function tutor(c) {
   const unverified = events.filter((e) => e.flag === 'unverified').map((e) => e.text);
   const praise = /^\W*(?:great|nice|good|excellent|awesome|fantastic)\b/i.test(text) ? text.slice(0, 30) : null;
   const error = events.find((e) => e.type === 'error')?.error || null;
-  return { id: c.id, first, ...pick(r), text, leak: leaked(text), praise, unverified, error, ok: !error && !leaked(text) && !praise && !unverified.length };
+  return { id: c.id, first, ...pick(r), text, leak: flawOf(text), praise, unverified, error, ok: !error && !flawOf(text) && !praise && !unverified.length };
 }
 
 function agentMessages() {
@@ -251,7 +256,7 @@ async function agent(c) {
     ...(c.any || []).filter((g) => !g.some((t) => used.includes(t))).map((g) => `called none of ${g.join('/')}`),
     ...(c.lesson && !made ? ['no lesson was started'] : []), ...(c.noLesson && made ? ['a lesson was started'] : []),
     ...turns.flatMap((t) => t.events.filter((e) => e.type === 'error').map((e) => `error: ${e.error}`)),
-    ...(leaked(said) ? [`leaked "${leaked(said)}"`] : []),
+    ...(flawOf(said) ? [`showed "${flawOf(said)}"`] : []),
   ];
   return { id: c.id, used, lessons: made, first: turns[0]?.first ?? null, turns: turns.length, ...pick(r), said: said.slice(0, 600), why, ok: !why.length };
 }
