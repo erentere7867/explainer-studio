@@ -4,7 +4,7 @@
 import { forModel, runTurn } from '../../engine/ai/agent.mjs';
 import { leaked } from '../../engine/ai/check.mjs';
 import { complete } from '../../engine/ai/provider.mjs';
-import { DOING, SYSTEM, TOOLS, contextFor, standingLine, studentBlock } from '../agent.mjs';
+import { SYSTEM, TOOLS, contextFor, doing, standingLine, studentBlock } from '../agent.mjs';
 import { clampTz, readJson, reply, startNdjson } from '../http.mjs';
 import { accountSummary, quotaCheck } from '../plans.mjs';
 
@@ -145,7 +145,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
         onEvent(e) {
           if (e.type === 'text') { buffered += e.delta; flush(false); return; }
           flush(true);
-          if (e.type === 'tool') { if (DOING[e.name]) emit({ type: 'doing', label: DOING[e.name] }); }
+          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) emit({ type: 'doing', label }); }
           else if (e.type === 'ui') {
             const cards = fresh(e.ui.cards);
             if (cards.length) emit({ type: 'cards', cards });

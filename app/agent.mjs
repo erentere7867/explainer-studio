@@ -20,12 +20,12 @@ Rules
 What to use
 - A problem or exercise the student wants solved or explained: explain_question with from_message when it is in their latest message. Never solve it in chat. The app asks the student before it starts a lesson, so call it whenever a lesson is what they want.
 - "Teach me …", a topic to learn from the start: teach_topic (one idea; for a broad subject, its first building block, and say what comes next). It too is confirmed by the student.
-- Exams and courses: add_course, add_exam, update_exam, remove_exam (add a missing course first).
+- Courses and exams: course, exam (add a missing course first).
 - A plan or schedule for an exam, or what to study over the coming days: plan_study with the topics in teaching order (from the student, their notes, or the usual syllabus of the course); the app works out the dates. Ask first only if the exam date or the topics are unknown.
 - "What should I do today", readiness, weak spots: study_status, then a short answer (due reviews first, then the nearest exam's plan, then weak ideas).
 - Practice, quiz me, test me, mock exam: start_practice (weak: true for their weakest ideas).
-- Reminders: schedule_reminder, list_reminders, cancel_reminder.
-- What they got wrong: recent_mistakes. Explaining one: explain_mistake, then explain it in 2–4 sentences using only the numbers it gives.
+- Reminders: reminder.
+- What they got wrong: mistakes; explaining one: mistakes with its ref, then explain it in 2–4 sentences using only the numbers it gives.
 - Their lessons, uploads, courses, reviews or memory: answer and call show in the same step (≤4 cards).
 - Lasting facts about the student (prerequisites they lack, constraints, textbook, goals): remember; pace, order, language: set_teaching.
 - A quick fact or definition: answer in chat, without calculations.
@@ -203,61 +203,40 @@ export const TOOLS = [
     },
   },
   {
-    name: 'list_exams',
-    description: 'List all saved exams including past ones (upcoming exams are already in <student>).',
-    parameters: obj({}),
-    run(_a, c) {
-      const names = new Map(c.memory.courses(c.uid, c.today).map((x) => [x.id, x.name])), all = c.memory.exams(c.uid);
-      return all.length ? all.map((e) => `- ${names.get(e.courseId)}: ${examLine(e, c.today)}`).join('\n') : 'No exams saved.';
-    },
-  },
-  {
-    name: 'add_exam',
-    description: 'Save a new exam (midterm, final, quiz, exam) for one of the student\'s courses.',
-    parameters: obj({ course_id: COURSE, kind: KIND, date: DATE, title: TITLE }, ['course_id', 'kind', 'date']),
-    run({ course_id, kind, date, title }, c) {
-      const course = courseFor(c, course_id), e = c.memory.addExam(c.uid, course.id, { kind, date, ...(title && { title }) });
-      return { content: `Saved for ${course.name}: ${examLine(e, c.today)}.`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'update_exam',
-    description: 'Update date, kind, or title of a saved exam (pass only changed fields).',
-    parameters: obj({ exam_id: str('Exam id.'), date: DATE, kind: KIND, title: TITLE }, ['exam_id']),
-    run({ exam_id, ...patch }, c) {
+    name: 'exam',
+    description: 'Exams: add one to a course, change or remove a saved one (pass only what changes), or list all including past ones (upcoming exams are already in <student>).',
+    parameters: obj({ action: str('What to do.', { enum: ['add', 'change', 'remove', 'list'] }), exam_id: str('Exam id (change, remove).'), course_id: COURSE, kind: KIND, date: DATE, title: TITLE }, ['action']),
+    run({ action, exam_id, course_id, ...patch }, c) {
+      const courseName = (id) => c.memory.course(c.uid, id, c.today).name, done = (content, courseId) => ({ content, ui: { ...card({ type: 'course', id: courseId }), refresh: 'memory' } });
+      if (action === 'list') {
+        const all = c.memory.exams(c.uid);
+        return all.length ? all.map((e) => `- ${courseName(e.courseId)}: ${examLine(e, c.today)}`).join('\n') : 'No exams saved.';
+      }
+      if (action === 'add') {
+        if (!course_id || !patch.kind || !patch.date) throw bad('a new exam needs course_id, kind and date');
+        const course = courseFor(c, course_id), e = c.memory.addExam(c.uid, course.id, { kind: patch.kind, date: patch.date, ...(patch.title && { title: patch.title }) });
+        return done(`Saved for ${course.name}: ${examLine(e, c.today)}.`, course.id);
+      }
+      const old = c.memory.exams(c.uid).find((x) => x.id === String(exam_id ?? ''));
+      if (!old) throw bad('no exam with that id; use an id from the <student> block or action "list"');
+      if (action === 'remove') {
+        if (!c.memory.removeExam(c.uid, old.id)) throw bad('the exam could not be removed');
+        return done(`Removed: ${examName(old)} on ${old.date}.`, old.courseId);
+      }
+      if (action !== 'change') throw bad('action is add, change, remove or list');
       const fields = Object.fromEntries(['date', 'kind', 'title'].filter((k) => patch[k] != null).map((k) => [k, patch[k]]));
       if (!Object.keys(fields).length) throw bad('say what changes: date, kind or title');
-      const e = c.memory.setExam(c.uid, String(exam_id), fields);
-      if (!e) throw bad('no exam with that id; use an id from the <student> block or list_exams');
-      return { content: `Changed: ${c.memory.course(c.uid, e.courseId, c.today).name}, ${examLine(e, c.today)}.`, ui: { ...card({ type: 'course', id: e.courseId }), refresh: 'memory' } };
+      const e = c.memory.setExam(c.uid, old.id, fields);
+      return done(`Changed: ${courseName(e.courseId)}, ${examLine(e, c.today)}.`, e.courseId);
     },
   },
   {
-    name: 'remove_exam',
-    description: 'Delete a saved exam.',
-    parameters: obj({ exam_id: str('Exam id.') }, ['exam_id']),
-    run({ exam_id }, c) {
-      const e = c.memory.exams(c.uid).find((x) => x.id === String(exam_id));
-      if (!e || !c.memory.removeExam(c.uid, e.id)) throw bad('no exam with that id; use an id from the <student> block or list_exams');
-      return { content: `Removed: ${examName(e)} on ${e.date}.`, ui: { ...card({ type: 'course', id: e.courseId }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'add_course',
-    description: 'Add a course named as the student calls it and return its id.',
-    parameters: obj({ name: str('Course name.') }, ['name']),
-    run({ name }, c) {
-      const course = c.memory.addCourse(c.uid, { name }, c.tz);
-      return { content: `Added the course ${course.name} [${course.id}].`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'rename_course',
-    description: 'Rename an existing course.',
-    parameters: obj({ course_id: COURSE, name: str('New course name.') }, ['course_id', 'name']),
-    run({ course_id, name }, c) {
-      const course = c.memory.updateCourse(c.uid, courseFor(c, course_id).id, { name }, c.tz);
-      return { content: `The course is now called ${course.name}.`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
+    name: 'course',
+    description: 'Add a course, named as the student calls it (returns its id), or rename one (course_id given).',
+    parameters: obj({ name: str('Course name.'), course_id: str('Course id, to rename it.') }, ['name']),
+    run({ name, course_id }, c) {
+      const course = course_id ? c.memory.updateCourse(c.uid, courseFor(c, course_id).id, { name }, c.tz) : c.memory.addCourse(c.uid, { name }, c.tz);
+      return { content: course_id ? `The course is now called ${course.name}.` : `Added the course ${course.name} [${course.id}].`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
     },
   },
   {
@@ -406,17 +385,29 @@ export const TOOLS = [
     },
   },
   {
-    name: 'schedule_reminder',
-    description: 'Set a study reminder: a notification at a local date and time, once or repeating.',
+    name: 'reminder',
+    description: 'Reminders: set one (a notification at a local date and time, once or repeating), list them soonest first, or cancel one.',
     parameters: obj({
+      action: str('What to do.', { enum: ['set', 'list', 'cancel'] }),
       text: str('What to do, as the reminder says it (≤120 characters).'),
       time: str('First time, the student\'s local time: YYYY-MM-DDTHH:MM.'),
       repeat: str('Repeat.', { enum: ['none', ...REPEATS] }),
       course_id: COURSE,
-    }, ['text', 'time']),
-    run({ text, time, repeat, course_id }, c) {
+      reminder_id: str('Reminder id (cancel).'),
+    }, ['action']),
+    run({ action, text, time, repeat, course_id, reminder_id }, c) {
       if (!c.reminders) throw bad('reminders are not available here');
+      if (action === 'list') {
+        const all = c.reminders.list(c.uid);
+        return all.length ? all.map((r) => `- [${r.id}] "${r.text}": next ${localText(r.at, zoneOf(c))}${r.repeat ? `, ${repeatText(r.repeat)}` : ''}`).join('\n') : 'No reminders set.';
+      }
+      if (action === 'cancel') {
+        if (!c.reminders.cancel(c.uid, String(reminder_id ?? ''))) throw bad('no reminder with that id; use action "list"');
+        return 'Reminder cancelled.';
+      }
+      if (action !== 'set') throw bad('action is set, list or cancel');
       const at = localTime(time, zoneOf(c)), every = REPEATS.includes(repeat) ? repeat : null;
+      if (!clip(text, 120, true)) throw bad('say what the reminder is for');
       if (at == null) throw bad('give the time as YYYY-MM-DDTHH:MM in the student\'s local time');
       const course = course_id ? courseFor(c, course_id) : null;
       const r = c.reminders.add(c.uid, { text, at, repeat: every, tz: zoneOf(c), courseId: course?.id || null });
@@ -425,40 +416,17 @@ export const TOOLS = [
     },
   },
   {
-    name: 'list_reminders',
-    description: 'List the student\'s reminders, soonest first.',
-    parameters: obj({}),
-    run(_a, c) {
-      const all = c.reminders?.list(c.uid) || [];
-      return all.length ? all.map((r) => `- [${r.id}] "${r.text}": next ${localText(r.at, zoneOf(c))}${r.repeat ? `, ${repeatText(r.repeat)}` : ''}`).join('\n') : 'No reminders set.';
-    },
-  },
-  {
-    name: 'cancel_reminder',
-    description: 'Cancel a reminder.',
-    parameters: obj({ reminder_id: str('Reminder id.') }, ['reminder_id']),
-    run({ reminder_id }, c) {
-      if (!c.reminders?.cancel(c.uid, String(reminder_id))) throw bad('no reminder with that id; use list_reminders');
-      return 'Reminder cancelled.';
-    },
-  },
-  {
-    name: 'recent_mistakes',
-    description: 'List questions the student recently got wrong in practice, reviews and quizzes, newest first.',
-    parameters: obj({ limit: { type: 'integer', description: 'How many (default 6).' } }),
-    run({ limit }, c) {
-      const list = c.learning?.mistakes?.(c.uid, Math.max(1, Math.min(12, Number(limit) || 6))) || [];
-      if (!list.length) return 'No wrong answers recorded yet.';
-      return list.map((m) => `- [${m.ref}] ${shortDay(dayOf(c.tz, m.at))}: "${clip(m.text, 140, true)}"${m.slip ? `; their slip: ${m.slip}` : ''}${m.concepts?.length ? ` (${m.concepts.join(', ')})` : ''}`).join('\n');
-    },
-  },
-  {
-    name: 'explain_mistake',
-    description: 'Get the checked worked solution of a question the student got wrong (ref from recent_mistakes), to explain their mistake.',
-    parameters: obj({ ref: str('The mistake\'s ref.') }, ['ref']),
-    run({ ref }, c) {
-      const m = c.learning?.mistake?.(c.uid, String(ref || ''));
-      if (!m) throw bad('no question with that ref; use recent_mistakes');
+    name: 'mistakes',
+    description: 'Questions the student recently got wrong in practice, reviews and quizzes, newest first; with a ref, the checked worked solution of that one, to explain their mistake.',
+    parameters: obj({ ref: str('A mistake\'s ref, for its worked solution.'), limit: { type: 'integer', description: 'How many to list (default 6).' } }),
+    run({ ref, limit }, c) {
+      if (!ref) {
+        const list = c.learning?.mistakes?.(c.uid, Math.max(1, Math.min(12, Number(limit) || 6))) || [];
+        if (!list.length) return 'No wrong answers recorded yet.';
+        return list.map((m) => `- [${m.ref}] ${shortDay(dayOf(c.tz, m.at))}: "${clip(m.text, 140, true)}"${m.slip ? `; their slip: ${m.slip}` : ''}${m.concepts?.length ? ` (${m.concepts.join(', ')})` : ''}`).join('\n');
+      }
+      const m = c.learning?.mistake?.(c.uid, String(ref));
+      if (!m) throw bad('no question with that ref; list the mistakes first');
       return {
         content: [`QUESTION: ${m.text}`, m.options?.length ? `Choices: ${m.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('  ')}` : '',
           `RIGHT ANSWER (computed by code): ${m.answer}`, `WORKED STEPS:\n${m.steps}`, m.slip ? `THEIR SLIP: that is what you get if you ${m.slip}` : 'Their slip was not identified.',
@@ -496,15 +464,16 @@ export function standingLine(overview, reminders = []) {
   return parts.length ? `Where they stand: ${parts.join('; ')}.` : null;
 }
 
-export const DOING = {
-  list_lessons: 'Looking through your lessons', study_status: 'Checking what is due', list_exams: 'Checking your exams',
-  add_exam: 'Saving the exam', update_exam: 'Changing the exam', remove_exam: 'Removing the exam', add_course: 'Adding the course',
-  rename_course: 'Renaming the course', set_teaching: 'Saving how you are taught', remember: 'Updating what I remember',
+const DOING = {
+  list_lessons: 'Looking through your lessons', study_status: 'Checking what is due', 'exam.list': 'Checking your exams',
+  'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam', course: 'Saving the course',
+  set_teaching: 'Saving how you are taught', remember: 'Updating what I remember',
   search_conversation: 'Looking back through what we said', explain_question: 'Preparing the lesson', teach_topic: 'Planning the lesson',
-  plan_study: 'Working out your study plan', start_practice: 'Preparing checked practice', schedule_reminder: 'Setting the reminder',
-  list_reminders: 'Checking your reminders', cancel_reminder: 'Cancelling the reminder', recent_mistakes: 'Looking at what you got wrong',
-  explain_mistake: 'Working through that question',
+  plan_study: 'Working out your study plan', start_practice: 'Preparing checked practice', 'reminder.set': 'Setting the reminder',
+  'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', mistakes: 'Looking at what you got wrong',
 };
+/** What the student sees while a tool runs (null: nothing to show). */
+export const doing = (name, args = {}) => DOING[`${name}.${args?.action}`] || DOING[name] || null;
 
 export const contextFor = ({ user, tz = 0, zone = '', settings = {}, memory, jobs, learning, ledger, config, threads, reminders = null, lessonsLeft = null, message = '' }) => ({
   user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), settings, memory, jobs, learning, ledger, config, threads, reminders, lessonsLeft, message,
