@@ -282,6 +282,9 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `f42447a` | **Lessons live in the data folder** (`APP_DATA/out`), not in the code checkout; no hash-prefix hack; the page server Chromium uses for snapshots and video serves only `/out`, `/engine`, `/node_modules` (it served the whole checkout, `.env` included); `deploy/move-lessons.mjs` moves an install's lessons (idempotent, run by `deploy/vps.sh`) | tests; migration tried twice on a scratch install |
 | `685001f` | When the writer is done, boards waiting for the content check are checked at once (the AI side's `flushChecks`) | – |
 | `8cf2658` | **Practice shows its first question as it passes its checks** (the page reads the AI side's streamed round) | Chromium, real model: first question 4.1 s, all four 7.6 s (a whole round took 11.5 s before) |
+| `223a1fe` | The app hands the engine its lesson settings as JSON (`lesson.json`), not as a generated JS module the engine imported and ran | tests; a hand-written `lesson.mjs` still works |
+| `4283a07`, `9afeba9` | The CLI sends only events no library sends (its event dedup layer is gone, 207 → 178 lines); one way to take the finished boards' pictures | real lesson: events and cost reach the app |
+| `29a3e5c` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
 
 ## 7. Next
 
@@ -354,6 +357,26 @@ Flows: answer check, tutor ($0.00036), reminders by API and by the Assistant ($0
 questions ($0.00194) and Practice 2 of 3 (first question 11.75 s, $0.00187): reported to the AI side. The Assistant
 answered the planning message with a question card (no lesson started); the bench now counts that as an answer.
 
+**Final numbers: medians over 4 fresh runs** (runs 8 and 9, 2026-12-11 11:28–11:34 UTC, every component on: the
+length budget, per-board gating, the AI side's model check with reasoning only where it pays, flushChecks;
+`08-lessons.json`, `09-final-{1,2,3}.json`). Each run is a new server and data folder, so no cache is reused.
+
+| Lesson | first playable s | whole lesson s (range) | stall | boards | words | cost $ (range) | vs baseline: faster / cheaper |
+|---|---|---|---|---|---|---|---|
+| one-step typed | 0.62 | 9.6 (8.4–33.8) | 0 | 6 | 268 | 0.00139 (0.00113–0.00165) | **2.6x / 3.1x** |
+| open incline (`explain`) | 0.59 | 15.2 (12.8–17.4) | 0 | 7 | 424 | 0.00255 (0.00201–0.00274) | **2.4x / 2.0x** |
+| MC He+ (`teach`) | 0.59 | 18.1 (16.8–20.4) | 0 | 11 | 484 | 0.00354 (0.00315–0.00359) | 1.6x / 1.4x |
+| topic chain rule | 0.54 | 14.8 (12.5–23.4) | 0 | 10 | 602 | 0.00320 (0.00278–0.00405) | 1.7x / 1.3x |
+| photo upload, MC | 2.45 | 18.3 (16.5–20.0) | 0 | 11 | 506 | 0.00319 (0.00259–0.00400) | – |
+
+Output tokens per lesson, median (baseline → now): one-step 5,750 → 1,837; open 7,863 → 4,045; MC 7,615 → 5,244;
+topic 6,347 → 4,517. What is left in MC and topic lessons is the model check's reasoning (about 1.9k tokens, ~$0.0012
+per lesson); their writing (2.2–2.4k) and solving (~1.1k) are lean. Without the model check (run 5) the same four
+lessons were 2.2–3.1x faster and 2.5–2.6x cheaper. The check is the AI side's quality layer (the proofread it
+replaces caught 4 real errors in one topic lesson); proposed to it: question lessons write worked numbers as `{{fact}}`
+or declared `derived` values, which code traces, so the model check rarely runs. One-step's 33.8 s outlier is a single
+slow writer call (DeepSeek load).
+
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
@@ -366,4 +389,7 @@ answered the planning message with a question card (no lesson started); the benc
 | 2026-12-11 05:47 | Run 6, everything on: 5 lessons + 7 flows (`06-full.json`) | $0.0165 |
 | 2026-12-11 11:05 | Practice page in Chromium: 3 rounds (one generated, one from the bank, one generated) | ≈ $0.004 |
 | 2026-12-11 11:10 | Run 7: 5 lessons + 7 flows (`07-full.json`) | $0.0188 |
-| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.075 | |
+| 2026-12-11 11:20 | Real lesson through the CLI (event check) and 2 topic lessons for screenshots | ≈ $0.006 |
+| 2026-12-11 11:28 | Run 8: 5 lessons (`08-lessons.json`) | $0.0145 |
+| 2026-12-11 11:30 | Runs 9 ×3: 5 lessons each (`09-final-{1,2,3}.json`) | $0.042 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.14 | |
