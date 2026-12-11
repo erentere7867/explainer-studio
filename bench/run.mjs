@@ -192,6 +192,7 @@ async function agentTurn(message) {
   const code = await readStream(res, (e) => {
     seen.push(e.type);
     if (e.type === 'text') { firstText ??= at(); text += e.delta || ''; }
+    if (e.type === 'ask' || e.type === 'confirm') { firstText ??= at(); text += `[${e.type}: ${e.question || e.title || ''}${e.options ? ` (${e.options.join(' / ')})` : ''}]`; }
     if (e.type === 'open') seen.push(`open:${e.to}`);
     return true;
   }, true);
