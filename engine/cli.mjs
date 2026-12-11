@@ -10,7 +10,7 @@ import { ttsUsage } from './tts.mjs';
 import { partId, resolveSettings } from './settings.mjs';
 import { dollars, totals } from './ai/prices.mjs';
 import { closePythonPool } from './ai/python.mjs';
-import { emit, parseEvent, setEventSink } from './events.mjs';
+import { emit } from './events.mjs';
 import { loadLessonFile } from './shared/fs.mjs';
 
 const argv = process.argv.slice(2), cmd = argv[0];
@@ -76,45 +76,23 @@ async function questionSet() {
 }
 const solvedDirs = () => ({ cacheDir: lesson.solved ? resolve(ROOT, lesson.solved) : join(lessonDir, 'solved'), sharedDir: lesson.sharedSolved ? resolve(ROOT, lesson.sharedSolved) : null });
 
-const sentByLibraries = new Set(), sentCosts = new Set(), sentCostStages = new Set();
-let ours = false;
-const costKey = (c) => JSON.stringify([c.stage, c.model, c.input ?? null, c.cached ?? null, c.output ?? null, c.thinking ?? null, c.usd ?? c.cost ?? null, c.ms ?? null]);
-const forward = setEventSink((line) => {
-  if (!ours) {
-    const e = parseEvent(line);
-    sentByLibraries.add(e?.type);
-    if (e?.type === 'cost') { sentCosts.add(costKey(e)); sentCostStages.add(e.stage); }
-  }
-  forward(line);
-});
-const say = (type, data) => { ours = true; try { emit(type, data); } finally { ours = false; } };
-const sayUnlessSent = (type, data) => { if (!sentByLibraries.has(type)) say(type, data); };
-function sayCosts(calls, tts = null, ttsModel = null) {
-  for (const c of calls) {
-    const ev = { stage: c.stage, model: c.model, input: c.input ?? 0, cached: c.cached ?? 0, output: c.output ?? 0, thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms ?? null };
-    if (!sentCosts.has(costKey(ev))) say('cost', ev);
-  }
-  if (tts?.clips && !sentCostStages.has('tts')) say('cost', { stage: 'tts', model: ttsModel, input: 0, cached: 0, output: 0, thinking: 0, usd: tts.cost ?? null, ms: null });
-}
-const saySolved = (q, verified, solver) => sayUnlessSent('solved', {
-  option: verified?.option ?? null, value: verified?.value ?? null, unit: verified?.unit ?? null,
-  agreement: solver?.cached ? 'cached' : q.key ? 'key' : 'single',
-});
+// Progress events: the lesson pipeline and the solver send their own (stages, the answer, every call's cost, the end);
+// the commands here add only what no library sends.
+const ttsCost = () => ttsUsage.clips && emit('cost', { stage: 'tts', model: settings.voice.model, input: 0, cached: 0, output: 0, thinking: 0, usd: ttsUsage.cost ?? null, ms: null });
 
 if (cmd === 'live') {
-  const [{ liveFeed, liveLesson }, { questionNumberOf }, { set, files }] = await Promise.all([import('./ai/live.mjs'), import('./ai/question-board.mjs'), questionSet()]);
+  const [{ liveLesson }, { questionNumberOf }, { set, files }] = await Promise.all([import('./ai/live.mjs'), import('./ai/question-board.mjs'), questionSet()]);
   const { values } = settings, q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const explanation = q.teach ? 'topic' : values.explanation, id = partId(q.id, explanation), outDir = outOf(id);
   const snapshot = argv.includes('--check') ? (dir, timeline) => {
-    say('stage', { stage: 'checking', label: 'Checking the boards' });
+    emit('stage', { stage: 'checking', label: 'Checking the boards' });
     return withBrowser(OUT, async (b, server) => {
       const problems = await checkPart(b, server, dir, timeline, id);
       console.log(problems.length ? problems.join('\n') : 'check: every board fits');
       return problems;
     });
   } : null;
-  if (!q.teach) say('stage', { stage: 'solving', label: 'Solving it with code' });
   let exitCode = 0;
   try {
     const r = await liveLesson({
@@ -126,12 +104,7 @@ if (cmd === 'live') {
     const t = r.summary.totals;
     console.log(`${q.id}: live lesson done: ${r.plan.boards.length} boards, ${r.summary.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens; first board playable at ${r.summary.timeline['first board playable']} s, mid-lesson wait ${r.summary.stall?.midLesson ?? 0} s, done at ${r.summary.timeline.done} s; cost ${dollars(r.summary.cost.total)} (models ${dollars(r.summary.cost.model)}, narration ${dollars(r.summary.cost.tts)})`);
     console.log('plan accepted');
-    const feed = liveFeed(outDir);
-    sayCosts(r.summary.calls, r.summary.tts, settings.voice.model);
-    saySolved(q, { ...r.summary.solver?.answer, option: r.plan.answer?.option ?? r.summary.solver?.answer?.option }, r.summary.solver);
-    sayUnlessSent('done', { boards: feed.built, seconds: +feed.segments.reduce((a, x) => a + x.dur, 0).toFixed(1), usd: r.summary.cost.total });
-  } catch (e) {
-    sayUnlessSent('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: liveFeed(outDir)?.built ?? 0 });
+  } catch (e) { // the pipeline has already said it failed, and how far it got
     if (e.needResponse) { console.log(`${id}: waiting for a model answer: ${e.needResponse}`); exitCode = 3; }
     else { console.error(`${id}: error: ${e.message}`); exitCode = 1; }
   } finally { await closePythonPool(); }
@@ -142,18 +115,16 @@ if (cmd === 'solve') {
   const [{ solve }, { set, files }] = await Promise.all([import('./ai/solve.mjs'), questionSet()]);
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
-  say('stage', { stage: 'solving', label: 'Solving it with code' });
+  emit('stage', { stage: 'solving', label: 'Solving it with code' });
   const t0 = Date.now();
   let exitCode = 0;
   try {
     const r = await solve({ q, constants: set.constants, files, llm: settings.values.solver, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', ...solvedDirs(), outDir: outOf(q.id) });
     const t = totals(r.calls);
     console.log(`${q.id}: solved${r.summary.solver?.cached ? ' (from the cache)' : ''} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens, ${dollars(t.cost)}`);
-    sayCosts(r.calls);
-    saySolved(q, r.verified, r.summary.solver);
-    sayUnlessSent('done', { boards: 0, seconds: +((Date.now() - t0) / 1000).toFixed(1), usd: t.cost ?? null });
+    emit('done', { boards: 0, seconds: +((Date.now() - t0) / 1000).toFixed(1), usd: t.cost ?? null });
   } catch (e) {
-    sayUnlessSent('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: 0 });
+    emit('failed', { error: e.needResponse ? 'waiting for a model answer' : e.message, published: 0 });
     console.error(`${q.id}: ${e.needResponse ? `waiting for a model answer: ${e.needResponse}` : `error: ${e.message}`}`);
     exitCode = e.needResponse ? 3 : 1;
   } finally {
@@ -179,7 +150,7 @@ if (cmd === 'preview') {
 } else {
   try {
     if (!ids.length) throw new Error(`no lesson part ${only ? only.join(', ') : ''} in ${lessonDir}`);
-    say('stage', { stage: 'recording', label: 'Recording the narration' });
+    emit('stage', { stage: 'recording', label: 'Recording the narration' });
     const timelines = {};
     for (const id of ids) {
       const page = join(outOf(id), 'index.html'), live = join(outOf(id), 'live.json');
@@ -191,7 +162,7 @@ if (cmd === 'preview') {
       timelines[id] = await buildPart(lesson, await loadPart(id), outOf(id));
       console.log(`built ${id}: ${timelines[id].dur.toFixed(1)} s`);
     }
-    if (cmd === 'check') say('stage', { stage: 'checking', label: 'Checking the boards' });
+    if (cmd === 'check') emit('stage', { stage: 'checking', label: 'Checking the boards' });
     if (cmd !== 'build') {
       const problems = [], range = flag('boards')?.split('-').map(Number), boards = range && [range[0], range[1] ?? range[0]];
       await withBrowser(OUT, (b, server) => pool(ids, cmd === 'render' ? Number(flag('jobs', 3)) : 4, async (id) => {
@@ -200,8 +171,8 @@ if (cmd === 'preview') {
       }));
       if (cmd === 'check') console.log(problems.length ? problems.join('\n') : 'check: every board fits');
     }
-    sayCosts([], ttsUsage, settings.voice.model);
+    ttsCost();
     const tls = Object.values(timelines);
-    say('done', { boards: tls.reduce((a, t) => a + t.scenes.length, 0), seconds: +tls.reduce((a, t) => a + t.dur, 0).toFixed(1), usd: ttsUsage.clips ? ttsUsage.cost : 0 });
-  } catch (e) { say('failed', { error: e.message, published: 0 }); throw e; }
+    emit('done', { boards: tls.reduce((a, t) => a + t.scenes.length, 0), seconds: +tls.reduce((a, t) => a + t.dur, 0).toFixed(1), usd: ttsUsage.clips ? ttsUsage.cost : 0 });
+  } catch (e) { emit('failed', { error: e.message, published: 0 }); throw e; }
 }
