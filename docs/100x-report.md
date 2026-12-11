@@ -15,10 +15,10 @@ Starting point: commit `8cc5157` = `vps-testing` (`a82f8fb`) plus the uncommitte
 | Step | State |
 |---|---|
 | Inspect code, run app and tests | done (tests: 231 ok, green) |
-| Interfaces with the AI engineer | agreed (§2.6, §2.7); the AI side is paused since `71076ef` |
+| Interfaces with the AI engineer | agreed (§2.6, §2.7); both sessions active, branches merged both ways |
 | Student-view benchmark + baseline | done (§3), re-run after each step (§7.1) |
 | Design | written (§4) |
-| Build | in progress: pipeline, reminders, push server side, benchmark done; see §6, §7 |
+| Build | pipeline, length budget, stall timeout, reminders + push, data layout, streamed practice page done (§6); open items §7 |
 
 ---
 
@@ -279,21 +279,21 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `6876ab5` | A model stream quiet for 60 s is stopped (asked again if it sent nothing; the writer continues a part-way stall from its last complete line); taken over from the AI side's queue | tests (local quiet server, replayed stall) |
 | `47e395e` | Reminder notifications, client half: `/sw.js` (shows the pushed reminder, opens the app where it points; caches nothing), `notify.js` (permission from the tap first, as iOS requires), a Reminders row in Settings, an in-page toast | Chromium: worker registers and controls; a delivered push becomes the notification |
 | merge + `8c01b95` | The AI side's Assistant rebuild (`dc63398`: intent routing, confirm cards, plans with real dates, the reminders tool) and batched model check (`633a4e7`); the pipeline passes the lesson's model to `checkBoard` | run 6: every main flow passes on the real model |
+| `f42447a` | **Lessons live in the data folder** (`APP_DATA/out`), not in the code checkout; no hash-prefix hack; the page server Chromium uses for snapshots and video serves only `/out`, `/engine`, `/node_modules` (it served the whole checkout, `.env` included); `deploy/move-lessons.mjs` moves an install's lessons (idempotent, run by `deploy/vps.sh`) | tests; migration tried twice on a scratch install |
+| `685001f` | When the writer is done, boards waiting for the content check are checked at once (the AI side's `flushChecks`) | – |
+| `8cf2658` | **Practice shows its first question as it passes its checks** (the page reads the AI side's streamed round) | Chromium, real model: first question 4.1 s, all four 7.6 s (a whole round took 11.5 s before) |
 
 ## 7. Next
 
-0. **Web Push client (unfinished):** `app/public/sw.js` (show the notification on `push`, open/focus the app on
-   `notificationclick`), serve `/sw.js` from the root with `no-cache` (add it to `PUBLIC_FILE` in
-   `app/routes/media.mjs`), `app/public/js/notify.js` (`Notification.requestPermission()` first, inside the tap, then
-   register `/sw.js`, subscribe with the key from `GET /api/push/key`, `POST /api/push/subscription`), and a
-   "Reminders" row in Settings (`openSettings` in `app/public/js/sheets.js`). The server side is done and tested.
-1. Stream idle timeout in `provider.mjs` (taken over, next); then the AI side's batched model check and Assistant
-   rebuild when it resumes; re-run `bench/run.mjs --features`; record the numbers.
-2. Not done, considered: lesson output under the data folder instead of the repo's `out/` (removes `OUT_PREFIX`;
-   needs a one-time move of the 13 production lessons); `lesson.json` instead of a generated `lesson.mjs`;
-   `migrateLegacy` (finished one-time migration, but four app-test fixtures load jobs through it).
-4. Code structure: the job manager and the engine subprocess protocol; cut what the new pipeline made dead.
-5. End-to-end check of every main flow on the real model; final numbers.
+1. **The content check's latency (AI side, reported after run 7):** a topic lesson's model check took 41.5 s for
+   2 calls (2,240 thinking tokens), so its later boards waited until 65.8 s and the student stalled 3 s. Proposed:
+   no reasoning for boards without worked numbers, or a cap on it. Re-run `bench/run.mjs --features` when it lands.
+2. Short question rounds (AI side, run 7): Quiz me 1 of 3, Practice 2 of 3 (both 3 of 3 in run 6).
+3. Not done, considered: `lesson.json` instead of a generated `lesson.mjs` (the CLI imports a module the app
+   writes); `migrateLegacy` (a finished one-time migration, but four app-test fixtures load jobs through it); the
+   engine in-process instead of a subprocess per lesson (~0.3 s, more test churn than it is worth now).
+4. Deploying this branch: run `deploy/vps.sh` (it moves the existing lessons into `app-data/out`); set
+   `APP_PUSH_SUBJECT` to a contact URL or `mailto:` for Web Push.
 
 ## 7.1 Current numbers (student view, real model, fake narration)
 
@@ -337,7 +337,22 @@ What run 6 says: the model check (low effort, 170–1,250 output tokens, mostly 
 lesson and adds a tail after writing (the last boards wait for their check: 1–5 s; stall stays 0, so no student
 waits). The topic lesson's 21 s is mostly this run's slow writer (2.2k tokens in 17.9 s, half run 5's speed):
 single runs vary with DeepSeek's load, so compare across runs with care. Proposed to the AI side: a `flushChecks(plan)`
-the pipeline calls when writing ends, so the last batch does not wait 1.5 s for boards that will not come.
+the pipeline calls when writing ends, so the last batch does not wait 1.5 s for boards that will not come (done,
+`685001f`).
+
+**Run 7 (2026-12-11 11:10 UTC), the same with `flushChecks`, the data-folder layout and streamed practice** (`07-full.json`):
+
+| Lesson | first playable s | whole lesson s | stall s | boards | words | cost $ | vs baseline (speed / cost) |
+|---|---|---|---|---|---|---|---|
+| photo upload, MC | 2.36 (read 1.83) | 17.5 | 0 | 11 | 598 | 0.00306 | – |
+| one-step typed | 0.53 | 10.6 | 0 | 6 | 276 | 0.00144 | 2.4x / 3.0x |
+| MC He+ (`teach`) | 0.52 | 15.3 | 0 | 10 | 553 | 0.00225 | 1.9x / 2.2x |
+| open incline (`explain`) | 0.54 | 12.2 | 0 | 7 | 494 | 0.00177 | 3.0x / 2.9x |
+| topic chain rule | 0.50 | **66.1** | **3** | 9 | 598 | 0.00306 | 0.4x / 1.3x: the model check took 41.5 s |
+
+Flows: answer check, tutor ($0.00036), reminders by API and by the Assistant ($0.00016) passed. Quiz me gave 1 of 3
+questions ($0.00194) and Practice 2 of 3 (first question 11.75 s, $0.00187): reported to the AI side. The Assistant
+answered the planning message with a question card (no lesson started); the bench now counts that as an answer.
 
 ## 8. Paid model runs
 
@@ -349,4 +364,6 @@ the pipeline calls when writing ends, so the last batch does not wait 1.5 s for 
 | 2026-12-10 21:25 | Run 4, topic card: 1 lesson (`04-topic-card.json`) | $0.0013 |
 | 2026-12-11 05:35 | Run 5, length budget: 4 lessons (`05-budget.json`) | $0.0072 |
 | 2026-12-11 05:47 | Run 6, everything on: 5 lessons + 7 flows (`06-full.json`) | $0.0165 |
-| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.05 | |
+| 2026-12-11 11:05 | Practice page in Chromium: 3 rounds (one generated, one from the bank, one generated) | ≈ $0.004 |
+| 2026-12-11 11:10 | Run 7: 5 lessons + 7 flows (`07-full.json`) | $0.0188 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.075 | |
