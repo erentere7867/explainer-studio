@@ -19,8 +19,13 @@ const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 40000);
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
 const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[−–—‐]/g, '-');
 
+// Options read from a photo often come as LaTeX ($95.8\ \mathrm{g}$, $3.1 \times 10^{3}$ L): read them as plain text.
+const plainMath = (s) => String(s).replace(/\$/g, '').replace(/\\(?:mathrm|text|textrm|rm)\{([^{}]*)\}/g, '$1').replace(/\\times/g, '×')
+  .replace(/\\(?:cdot)/g, '·').replace(/\^\{([^{}]*)\}/g, '^$1').replace(/\^\\circ/g, '°').replace(/\\%/g, '%').replace(/\\mu\s*/g, 'µ')
+  .replace(/\\[,;:! ]|~/g, ' ').replace(/\s+/g, ' ').trim();
+
 function optionQuantity(s) {
-  const text = String(s).replace(/−/g, '-');
+  const text = plainMath(s).replace(/−/g, '-');
   const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(.*)$/s.exec(text);
   if (fraction) {
     const unit = fraction[3].trim();
@@ -368,7 +373,10 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
       if (isVerifier) { if (!solved?.python) throw new Error('missing "python"'); }
       else for (const k of ['asked', 'big_idea', 'steps', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
       const fixed = solved.question, q = ctx.q;
-      if (sent.length && fixed?.text && (fixed.text.trim() !== q.text.trim() || JSON.stringify(fixed.options || []) !== JSON.stringify(q.options || []))) {
+      // A copy that differs only in how it is written (LaTeX or plain, spacing) is the same question, not a correction.
+      const same = (a, b) => fold(plainMath(a)).replace(/\s+/g, '') === fold(plainMath(b)).replace(/\s+/g, '');
+      if (sent.length && fixed?.text && (!same(fixed.text, q.text) || (fixed.options || []).length !== (q.options || []).length
+        || (fixed.options || []).some((o, i) => !same(o, q.options[i])))) {
         result.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
         result.q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
         ctx.log(`${q.id}: ${track} corrected the question from the original`);

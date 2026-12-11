@@ -5,8 +5,8 @@
 //
 //   node engine/ai/eval.mjs [--only practice,quiz,tutor,agent] [--json out.json] [--label name] [--keep]
 //     replays recorded model answers (evals/cassette) at $0; a request never recorded fails its case
-//   node --env-file=<.env> engine/ai/eval.mjs --live …
-//     calls the model for requests not recorded yet (and records them)
+//   node --env-file=<.env> engine/ai/eval.mjs --live [--fresh] …
+//     calls the model for requests not recorded yet (and records them); --fresh calls it for every request (real timings)
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +38,7 @@ if (argv.includes('--compare')) {
 }
 const suite = JSON.parse(readFileSync(join(ROOT, 'evals/students.json'), 'utf8'));
 const data = mkdtempSync(join(tmpdir(), 'eval-')), aiLog = join(data, 'ai-calls.jsonl');
-Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/cassette'), APP_CASSETTE_MODE: live ? 'auto' : 'replay',
+Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/cassette'), APP_CASSETTE_MODE: argv.includes('--fresh') ? 'record' : live ? 'auto' : 'replay',
   EXPLAINER_PYTHON_SANDBOX: process.env.EXPLAINER_PYTHON_SANDBOX || 'docker' });
 
 // ── the app, as a student sees it ─────────────────────────────────────────────────────────────────
@@ -225,12 +225,13 @@ function screenOf(plan, n) {
 async function tutor(c) {
   const spec = suite.quiz.find((x) => x.id === c.lesson), { job, part, plan } = await lessonFor(c.lesson, spec);
   const events = [];
-  let first = null;
+  let first = null, sentence = null, sofar = '';
   const r = await measured(async () => {
     const t0 = Date.now();
     try {
+      // first: the first words on screen; sentence: the first whole sentence a student can read.
       await ndjson(`/api/tutor/${job}/${part}`, { message: c.message || '', intent: c.intent || null, screen: screenOf(plan, c.board), where: `board ${c.board}`, tz: 0 },
-        (e) => { events.push(e); if (first == null && e.type === 'text') first = Date.now() - t0; });
+        (e) => { events.push(e); if (e.type !== 'text') return; first ??= Date.now() - t0; sofar += e.text; if (sentence == null && /[.!?:](?:\s|$)/.test(sofar.trim().slice(3))) sentence = Date.now() - t0; });
     } catch (e) { events.push({ type: 'error', error: e.message }); }
     return {};
   });
@@ -238,7 +239,7 @@ async function tutor(c) {
   const unverified = events.filter((e) => e.flag === 'unverified').map((e) => e.text);
   const praise = /^\W*(?:great|nice|good|excellent|awesome|fantastic)\b/i.test(text) ? text.slice(0, 30) : null;
   const error = events.find((e) => e.type === 'error')?.error || null;
-  return { id: c.id, first, ...pick(r), text, leak: flawOf(text), praise, unverified, error, ok: !error && !flawOf(text) && !praise && !unverified.length };
+  return { id: c.id, first, sentence: sentence ?? (text ? r.ms : null), ...pick(r), text, leak: flawOf(text), praise, unverified, error, ok: !error && !flawOf(text) && !praise && !unverified.length };
 }
 
 function agentMessages() {
@@ -325,7 +326,7 @@ for (const name of Object.keys(results)) {
   summary[name] = {
     cases: results[name].length, failed: results[name].filter((r) => !r.ok).length, units: rows.length,
     calls: sum('calls'), output: sum('output'), thinking: sum('thinking'), input: sum('input'), cached: sum('cached'), cost: +sum('cost').toFixed(5),
-    costPer: +(sum('cost') / rows.length).toFixed(6), callsPer: +(sum('calls') / rows.length).toFixed(2), msMedian: mid('ms'), firstMedian: mid('first'),
+    costPer: +(sum('cost') / rows.length).toFixed(6), callsPer: +(sum('calls') / rows.length).toFixed(2), msMedian: mid('ms'), firstMedian: mid('first'), sentenceMedian: mid('sentence'),
     ...(qs.length && { questions: qs.length, wrongKeys: qs.filter((x) => x.right === false).length, unjudged: qs.filter((x) => x.right == null).length, leaks: qs.filter((x) => x.leak).length }),
     replayed: sum('replayed'), failedCalls: sum('failedCalls'),
   };
@@ -334,6 +335,7 @@ console.log('\nfeature    cases fail  calls/unit  $/unit    median ms  first ms 
 for (const [name, s] of Object.entries(summary)) {
   console.log(`${name.padEnd(10)} ${String(s.cases).padStart(5)} ${String(s.failed).padStart(4)}  ${String(s.callsPer).padStart(10)}  ${dollars(s.costPer).padStart(8)}  ${String(s.msMedian ?? '–').padStart(9)}  ${String(s.firstMedian ?? '–').padStart(8)}  ${String(s.questions ?? '–').padStart(9)} ${String(s.wrongKeys ?? '–').padStart(5)} ${String(s.leaks ?? '–').padStart(5)}`);
 }
+if (summary.tutor?.sentenceMedian != null) console.log(`tutor: first sentence readable at ${summary.tutor.sentenceMedian} ms (median)`);
 console.log(`judge: ${judgeCalls.calls} calls, ${dollars(judgeCalls.cost)}${judgeCalls.replayed ? ` (${judgeCalls.replayed} replayed)` : ''}`);
 // Why the generator's templates were refused (the server's log), for low-yield rounds.
 const refusals = serverLog.join('').split('\n').filter((l) => /refused:/.test(l)).map((l) => l.trim());

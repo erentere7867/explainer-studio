@@ -47,6 +47,10 @@ await test('options are read as numbers', () => {
   assert.equal(optionValue('3.1 × 10^3 L'), 3100);
   assert.equal(optionValue('3,1e3 L'), 3100);
   assert.equal(optionValue('Silver'), null);
+  // Options read from a photo as LaTeX are numbers too (the harness matches a computed value to them).
+  assert.equal(optionValue('$95.8\\ \\mathrm{g}$'), 95.8);
+  assert.equal(optionValue('$3.1 \\times 10^{3}\\,\\text{L}$'), 3100);
+  assert.deepEqual(verifyAnswer({ options: ['$12.0\\ \\mathrm{g}$', '$47.9\\ \\mathrm{g}$', '$95.8\\ \\mathrm{g}$'] }, { value: 47.874, unit: 'g' }), { option: 'B', value: 47.874, unit: 'g' });
 });
 await test('fraction options are compared by their value, not their numerator', () => {
   assert.equal(optionValue('198/17 minutes'), 198 / 17);
