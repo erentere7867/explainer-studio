@@ -18,7 +18,7 @@ Starting point: commit `8cc5157` = `vps-testing` (`a82f8fb`) plus the uncommitte
 | Interfaces with the AI engineer | agreed (§2.6, §2.7); both sessions active, branches merged both ways |
 | Student-view benchmark + baseline | done (§3), re-run after each step (§7.1) |
 | Design | written (§4) |
-| Build | pipeline, length budget, stall timeout, reminders + push, data layout, streamed practice page done (§6); open items §7 |
+| Build | done for the backend (§6); final medians §7.1; open items are on the AI side (§7) |
 
 ---
 
@@ -290,15 +290,21 @@ board before it are ready → join. A missing or failed answer board becomes a d
 
 ## 7. Next
 
-1. **The content check's latency (AI side, reported after run 7):** a topic lesson's model check took 41.5 s for
-   2 calls (2,240 thinking tokens), so its later boards waited until 65.8 s and the student stalled 3 s. Proposed:
-   no reasoning for boards without worked numbers, or a cap on it. Re-run `bench/run.mjs --features` when it lands.
-2. Short question rounds (AI side, run 7): Quiz me 1 of 3, Practice 2 of 3 (both 3 of 3 in run 6).
-3. Not done, considered: `lesson.json` instead of a generated `lesson.mjs` (the CLI imports a module the app
-   writes); `migrateLegacy` (a finished one-time migration, but four app-test fixtures load jobs through it); the
-   engine in-process instead of a subprocess per lesson (~0.3 s, more test churn than it is worth now).
-4. Deploying this branch: run `deploy/vps.sh` (it moves the existing lessons into `app-data/out`); set
-   `APP_PUSH_SUBJECT` to a contact URL or `mailto:` for Web Push.
+Open (AI side, reported with data, 2026-12-11 12:05 UTC):
+1. Multiple-choice solver reasoning swings 300–1,700 thinking tokens (3.9–16.1 s): MC lessons' remaining cost and the
+   only mid-lesson wait left (5.4 s when the solve outlasts the question board).
+2. A short per-call deadline for small model calls (one no-reasoning check call took ~38 s for 33 tokens).
+3. Question yield in Practice and Quiz me varies by run (run 12: 0 of 3 and 2 of 3 on atomic spectra).
+
+Backend, not done (considered, with reasons):
+- `migrateLegacy`: a finished one-time migration, but four app-test fixtures load jobs through it.
+- The engine in-process (a worker instead of a subprocess per lesson): ~0.3 s off each first board, at the cost of the
+  stub engine and the restart/watchdog tests; worth it once the pipeline's interfaces settle.
+- Unit-aware number tracing (1.085e-7 m from 108.52 nm): declared `derived` values cover it more safely.
+
+Deploying this branch: run `deploy/vps.sh` (it moves the existing lessons into `app-data/out` with the app stopped);
+set `APP_PUSH_SUBJECT` to a contact URL or `mailto:` for Web Push; the app must be served over HTTPS for the
+notifications (it already is for the Home Screen install).
 
 ## 7.1 Current numbers (student view, real model, fake narration)
 
