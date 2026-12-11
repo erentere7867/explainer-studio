@@ -30,7 +30,13 @@ function cardFor(c) {
     const label = c.mode === 'exam' ? `Timed Mock Exam · ${c.courseName || c.topic || 'Practice'}` : `Verified Diagnostic · ${c.topic || c.courseName || 'Practice'}`;
     return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'Countdown timer · Score & gap breakdown' : '4 Python-verified questions · Instant feedback');
   }
+  if (c.type === 'review' && c.concepts?.length) {
+    const q = new URLSearchParams(c.concepts.map((x) => ['concept', x]));
+    if (c.label) q.set('label', c.label);
+    return row(`/review?${q}`, 'replay', `Practise ${c.label || c.concepts.join(', ')}`, c.concepts.join(' · '));
+  }
   if (c.type === 'review') return row(c.concept ? `/review?concept=${encodeURIComponent(c.concept)}` : '/review', 'replay', c.concept ? `Practise ${c.concept}` : 'Daily review', 'Spaced repetition questions');
+  if (c.type === 'reminder') return h('div', { class: 'agent-card' }, h('span', { class: 'glyph' }, icon('clock')), h('span', { class: 'what' }, h('b', {}, c.text), h('small', {}, c.when)));
   if (c.type === 'memory' && c.changes?.length) {
     const d = c.changes[0], more = c.changes.length - 1;
     return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated study memory', remove: 'Forgot' }[d.action] || 'Study profile', `${d.text}${more ? ` · and ${more} more` : ''}`, 'wraps');
@@ -117,11 +123,21 @@ export function agentView(root) {
     } else el.classList.add('closed');
     add(el);
   }
+  function showConfirm({ id, title, detail, cost, yes, no, open = true }) {
+    const el = h('div', { class: 'agent-ask agent-confirm' }, h('p', { class: 'q' }, rich(title)), h('p', { class: 'muted small' }, detail), cost ? h('p', { class: 'small' }, cost) : null);
+    if (open) {
+      el.append(h('div', { class: 'opts' },
+        h('button', { class: 'opt primary', onclick: () => say(yes, undefined, here, { confirm: id, action: 'yes' }) }, yes),
+        h('button', { class: 'opt', onclick: () => say(no, undefined, here, { confirm: id, action: 'no' }) }, no)));
+      pendingAsk = el;
+    } else el.classList.add('closed');
+    add(el);
+  }
   const closeAsk = () => { if (!pendingAsk) return; pendingAsk.classList.add('closed'); pendingAsk.querySelectorAll('.opts, .own').forEach((x) => x.remove()); pendingAsk = null; };
   const status = h('div', { class: 'agent-doing', hidden: true }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'label' }));
   const doing = (label) => { status.hidden = label == null; status.querySelector('.label').textContent = label || ''; if (label != null) { log.append(status); down(); } };
 
-  async function say(message, settings = currentSettings(), course = null) {
+  async function say(message, settings = currentSettings(), course = null, choice = null) {
     if (busy) return;
     log.querySelector('.agent-welcome')?.remove();
     here = course; busy = true; sync(); closeAsk(); form.classList.add('busy');
@@ -131,7 +147,7 @@ export function agentView(root) {
     abort = new AbortController();
     try {
       const r = await fetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-        body: JSON.stringify({ message, tz: new Date().getTimezoneOffset(), settings, ...(course && { course }) }) });
+        body: JSON.stringify({ ...(choice || { message }), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, settings, ...(course && { course }) }) });
       if (r.status === 401) { location.reload(); return; }
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`), { unsent: true });
       reached = true;
@@ -140,6 +156,7 @@ export function agentView(root) {
         else if (e.type === 'doing') { live = null; buf = ''; doing(e.label); }
         else if (e.type === 'cards') { live = null; buf = ''; showCards(e.cards); }
         else if (e.type === 'ask') { live = null; buf = ''; doing(null); showAsk(e); }
+        else if (e.type === 'confirm') { live = null; buf = ''; doing(null); showConfirm(e); }
         else if (e.type === 'refresh') { if (e.what === 'memory') loadMemory().then(redraw); else refresh(); }
         else if (e.type === 'open') { opening = e.to; }
         else if (e.type === 'error') failed = e;
@@ -175,6 +192,7 @@ export function agentView(root) {
       if (it.role === 'gap') add(h('div', { class: 'agent-gap' }, day(it.at)));
       else if (it.cards) showCards(it.cards);
       else if (it.ask) showAsk(it.ask);
+      else if (it.confirm) showConfirm(it.confirm);
       else if (it.role === 'user') mine(it.text);
       else theirs(it.text);
     }

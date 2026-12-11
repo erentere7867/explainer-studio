@@ -246,6 +246,21 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     return report;
   }
 
+  // What the student got wrong lately in practice, review and mock-exam rounds (newest first), and one of them in full.
+  function mistakes(uid, n = 6) {
+    const out = [];
+    for (const round of learner.rounds(uid, 30)) for (const q of round.questions || []) {
+      const r = round.report?.results?.find((x) => x.id === q.id);
+      if (!(r ? r.correct === false && r.given : q.final?.correct === false) || out.length >= n) continue;
+      out.push({ ref: `${round.id}/${q.id}`, at: round.at, text: q.text, slip: r?.mistake || q.mistake || null, concepts: q.concepts || [] });
+    }
+    return out;
+  }
+  function mistake(uid, ref) {
+    const [rid, qid] = String(ref).split('/'), q = learner.round(uid, rid)?.questions?.find((x) => x.id === qid);
+    return q ? { text: q.text, options: q.options, answer: answerText(q), steps: q.explain || '', slip: q.mistake || null, concepts: q.concepts || [] } : null;
+  }
+
   async function route(req, res, url, userArg = null) {
     const p = url.pathname, uid = uidOf(req, userArg);
     if (p === '/api/review' && req.method === 'GET') return send(res, 200, overview(clampTz(url.searchParams.get('tz')), uid));
@@ -334,6 +349,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     profile: guard((job, part) => learner.learnerProfile(jobUid(job), conceptsOf(job, part)), ''),
     readinessFor: guard((uid, scopeJob) => { const st = learner.states(uid); return st.length ? learner.examReadiness(uid, jobsForUser(uid), Date.now(), { scopeJob: scopeJob || null, states: st }) : null; }, null),
     purgeJob: guard((job) => { if (!job?.id) return; learner.purgeJob(jobUid(job), job.id); for (const k of [...known.keys()]) if (k.startsWith(`${job.id}/`)) known.delete(k); }),
+    mistakes: guard(mistakes, []), mistake: guard(mistake, null),
     checkpoint: () => learner.checkpoint(), close: () => learner.close(), overview, route,
   };
 }

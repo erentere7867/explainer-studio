@@ -374,6 +374,7 @@ export function openLearner(fileOrDb) {
     round: (user, id) => { const r = st.round.get(user, String(id)); return r ? JSON.parse(r.body) : null; },
     readyRound: (user, lesson, since) => { const r = st.ready.get(user, lesson, since); return r ? JSON.parse(r.body) : null; },
     asked: (user, n = 20) => st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))),
+    rounds: (user, n = 20) => st.recent.all(user, n).map((r) => JSON.parse(r.body)),
     checkpoint, close,
   };
 }
