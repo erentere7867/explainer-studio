@@ -105,6 +105,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       if (!k) mark('first board playable');
       log(`${q.id}: board ${k + 1} published (${r.board.role}, ${seg.dur.toFixed(1)} s)`);
     });
+    published.catch(() => {}); // a failure is handled where the lesson waits for its boards, not as an unhandled rejection
   };
   const narrating = limiter(Math.max(1, Number(process.env.APP_TTS_PARALLEL) || (/^libra/i.test(lesson?.voice?.model || '') ? 2 : 3)));
   const narrate = (bi, a) => { narrating(() => warmNarration(lesson, compileBoard(a.board, bi, a.held), { log })).catch((e) => log(`${q.id}: narration of board ${bi + 1} failed early: ${e.message}`)); };
@@ -278,6 +279,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         if (bi === (qb ? 1 : 0)) mark('first lesson board written');
         const written = since(), settled = (accepting = accepting.then(() => accept(bi)));
         const ready = settled.then((a) => vet(bi, a, written));
+        ready.catch(() => {}); // awaited with the others below; a failure ends the lesson there
         readies.push(ready);
         place(bi, ready);
       },

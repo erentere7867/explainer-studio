@@ -648,6 +648,21 @@ await test('live: a board is shown as soon as it and the boards before it are re
   assert.ok(shown[3].ready - shown[3].written >= 0.4 && shown[4].ready >= shown[3].ready);
   assert.deepEqual([r.plan.budget.boards, r.plan.budget.words, r.plan.budget.pauses], [[7, 11], [560, 756], [4, 6]]); // the solver's 4 steps size it
 });
+await test('live: a board whose check fails while the writer still streams fails the lesson through its own path', async () => {
+  const { liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'live-check-throws-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards.slice(1)].map((b) => JSON.stringify(b)).join('\n'));
+  const check = async (plan, board, { bi }) => { if (bi === 1) throw new Error('the checker broke'); return { ok: true, fixes: [] }; };
+  process.env.REPLAY_DELAY = '2'; // the writer is still streaming when the check fails
+  let e;
+  try { e = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), check, log: () => {} }).catch((x) => x); }
+  finally { delete process.env.REPLAY_DELAY; }
+  assert.match(e.message, /the checker broke/);
+  assert.equal(liveFeed(join(dir, 'out')).status, 'failed');
+  assert.equal(events.filter((x) => x.type === 'failed').at(-1).error, 'the checker broke');
+});
 await test('live: no model call writes a board the writer left out: a missing answer becomes the verified answer board, other gaps are reported', async () => {
   const { liveFeed } = await import('./live.mjs');
   const { boards, ...header } = good;
