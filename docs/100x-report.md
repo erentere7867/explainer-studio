@@ -284,7 +284,7 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `8cf2658` | **Practice shows its first question as it passes its checks** (the page reads the AI side's streamed round) | Chromium, real model: first question 4.1 s, all four 7.6 s (a whole round took 11.5 s before) |
 | `223a1fe` | The app hands the engine its lesson settings as JSON (`lesson.json`), not as a generated JS module the engine imported and ran | tests; a hand-written `lesson.mjs` still works |
 | `4283a07`, `9afeba9` | The CLI sends only events no library sends (its event dedup layer is gone, 207 → 178 lines); one way to take the finished boards' pictures | real lesson: events and cost reach the app |
-| `29a3e5c` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
+| `155bd84` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
 
 ## 7. Next
 
