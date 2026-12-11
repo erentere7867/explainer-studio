@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Your Algebra drill is open. Once you've done a few questions, tell me which parts felt shaky and I can teach those or build a study plan.","finish":"stop","usage":{"input":3298,"output":31,"thinking":0,"cached":3072,"missed":226,"cost":0.00006171599999999999},"ms":570,"firstMs":340,"reasoning":null}

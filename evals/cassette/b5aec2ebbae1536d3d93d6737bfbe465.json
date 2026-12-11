@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3096,"output":57,"thinking":0,"cached":2944,"missed":152,"cost":0.00006583199999999999},"ms":477,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_VeBI8KWJecTlfpZnC6Mf4978","type":"function","function":{"name":"start_practice","arguments":"{\"mode\": \"diagnostic\", \"topic\": \"stoichiometry\"}"}}]}

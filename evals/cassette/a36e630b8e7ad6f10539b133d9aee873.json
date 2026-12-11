@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3122,"output":38,"thinking":0,"cached":2944,"missed":178,"cost":0.000058331999999999996},"ms":686,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_CE8lD4umUBAm9EGUEdFe3423","type":"function","function":{"name":"add_course","arguments":"{\"name\": \"Physics\"}"}}]}

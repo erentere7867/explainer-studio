@@ -12,9 +12,9 @@ answers: §2.7).
 |---|---|
 | Inspect the AI path, find the Dec 10 evidence | done (§2) |
 | Interfaces with the backend | agreed (100x-report §2.6–2.7) |
-| Eval set + per-feature baseline (real model) | in progress |
-| Design | draft (§3) |
-| Build | not started |
+| Eval set + per-feature baseline (real model) | done (§7) |
+| Practice / Quiz me / review rebuild (question programs) | built, tests green; calculus yield still low (§6) |
+| Assistant, lessonBudget, stall timeout, batched checkBoard | not started (§6) |
 
 ## 1. Where things are
 
@@ -72,9 +72,16 @@ question. No repair round: a failing question is dropped, and a round with fewer
   built from the computed answer.
 - The agent has no reminder capability; study plans are dated by the model (date arithmetic in the model's head).
 
-## 3. Design (draft)
+## 3. Design (built so far)
 
-To be written after the baseline.
+**Questions as programs** (`engine/ai/quiz.mjs`, `app/quiz-service.mjs`). The model writes JSONL templates: text with
+`{{given}}` placeholders, given ranges, a program (`fact`, three `mistake`s, `answer`), worked steps with `{{name}}` or
+`{{expr}}` placeholders. The harness refuses a template that hides a given, reassigns one, uses a reserved name, leaks
+reasoning, types a number in a step that the program did not compute, or whose answer does not change with its givens;
+it builds multiple-choice options from the computed slips; an independent solve (fresh program from the question's
+words; may call `invalid()`) must agree before a question is shown. Templates go to the bank as `v: 2`; older bank
+templates are ignored (they could ignore their numbers). Questions stream to `onQuestion` as they pass. The first variant
+is seeded by the template's hash, so checks replay from the cassette.
 
 ## 4. Decisions
 
@@ -86,12 +93,44 @@ To be written after the baseline.
 
 ## 5. Done
 
-## 6. Next
+- `475def5`: AI call log, cassette, `check.mjs` v1 (merged by the backend as the pipeline's default check), eval harness.
+- Question-program rebuild (this commit): Practice, Quiz me and review; learner profile passed to generation;
+  targeted "weak ideas" practice falls back to a topic drill when no lesson covers the ideas.
+
+## 6. Next (in order)
+
+1. Calculus/symbolic yield: live trial kept 2/4 (choice text must match an option exactly; a step typed an uncomputed
+   number). Effort `low` hit the token cap (raise `maxTokens` for reasoning, or keep `none`). Then run the full live eval.
+2. Merge `claude/100x-overhaul` (writer split at 752fbb3); `lessonBudget(style, solved, options)` in prompts.mjs, budget in
+   the plan header; solver `steps` = real step count; lengths out of the writer's system prompt.
+3. `stream()` stall timeout: abort and retry once after 60 s without bytes (agreed with backend).
+4. Batched model check inside `checkBoard` (only corrector of untraced numbers now); return `model`, `ms`, `usage`.
+5. Assistant: remove `directProblem`; confirm card before lesson tools (`confirm` NDJSON event); tools
+   `schedule_reminder`/`list_reminders`/`cancel_reminder` (backend `reminders` API, IANA tz from agent.js),
+   `plan_study` (dates computed by code), `recent_mistakes`, `explain_mistake`, weak-topic practice; leak filter on text.
+6. Tutor: no praise, `<calc>` for every computed number, stray-tag filter. Eval: catch stray markup and `{...}` leftovers,
+   record cost of failed practice rounds.
 
 ## 7. Current numbers
+
+Baseline (live eval, 20:55 UTC, model cost without the judge):
+
+| Feature | Cost / unit | Latency | Failures |
+|---|---|---|---|
+| Practice (4-question round) | $0.0024, 3.9k output tokens | 10.3 s, all at once | 1 of 4 rounds failed (502); Dec 10: 2 of 4 keys wrong |
+| Quiz me (3-question round) | $0.0012 | 4.8 s | $0 bank round unusable: fake constants (H = 1.003), unfilled `{mH}`, wrong key |
+| Tutor turn | $0.00026 | 1.8 s (first token 0.4 s) | 3 of 6 (praise ×2, untraced number), a stray `</underline>` shown |
+| Assistant case | $0.00014 (94 % cached input) | 0.7 s | 7 of 19: 5 unwanted lessons, no reminders, no mistake review |
+
+New question generator, live trials (not yet the full eval): chemistry 7/7 questions kept, first question at 1.8–2.3 s,
+$0.0010–0.0012 per round (1.2–1.8k output tokens): about 2x cheaper and 4–5x faster to the first question than the
+baseline round; calculus 2/4 kept.
 
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
 |---|---|---|
 | 2026-12-10 21:10 | Quiz me reproduction on the Dec 10 lesson (1 call, recorded) | $0.0016 |
+| 2026-12-10 20:55 | Baseline live eval: 40 model calls $0.0173 + judge 24 calls $0.0186 | $0.036 |
+| 2026-12-10 22:00 | New generator live trials (36 calls) | $0.015 |
+| | **Total so far** | **≈ $0.053** |

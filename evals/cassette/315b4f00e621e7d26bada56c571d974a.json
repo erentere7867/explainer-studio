@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":4302,"output":56,"thinking":0,"cached":4096,"missed":206,"cost":0.00007678800000000001},"ms":632,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_K0dkalRAL1xNxnF8PkDe6006","type":"function","function":{"name":"show","arguments":"{\"items\": [{\"type\": \"course\", \"id\": \"b2e25ed8035a\"}]}"}}]}

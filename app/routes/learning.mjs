@@ -89,7 +89,8 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       const level = l.p < 0.4 ? 1 : l.p < 0.7 ? 2 : 3;
       const asked = learner.asked(uid).filter((x) => x.job === l.job.id && x.part === l.part).map((x) => x.text).slice(0, 8);
       const { plan, solved } = context(l.job, l.part);
-      const r = await generateQuizSet({ db, userId: uid, jobId: l.job.id, part: l.part, sourceKey: l.key, concepts: l.concepts, plan, solved, llm, level, n: ROUND.perLesson, min: 1, asked, focus: l.concepts, stage: 'review', limit: 8, log });
+      const r = await generateQuizSet({ db, userId: uid, jobId: l.job.id, part: l.part, sourceKey: l.key, concepts: l.concepts, plan, solved, llm, level, n: ROUND.perLesson, min: 1, asked, focus: l.concepts,
+        learner: learner.learnerProfile(uid, l.concepts), stage: 'review', limit: 8, log });
       if (!r) throw new Error(`no review question for ${l.key} passed the check`);
       const set = { id: randomBytes(5).toString('hex'), at: Date.now(), concepts: l.concepts, fromBank: r.fromBank, usage: { ...r.usage, ms: r.ms },
         questions: r.questions.map((q) => ({ ...q, concepts: l.concepts, job: l.job.id, part: l.part })) };
@@ -180,7 +181,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const gen = await generateQuizSet({
       db, userId: uid, jobId: targetJob?.id || null, part: null, sourceKey, concepts: bankConcepts,
       topic: cleanTopic, course: course?.name || targetJob?.subject || '', summary, formulas: [...new Set(formulas)].slice(0, 8),
-      llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, n: want, partialBank: true, asked,
+      llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, n: want, partialBank: true, asked, learner: learner.learnerProfile(uid, bankConcepts),
       stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), log,
     });
     if (!gen?.questions?.length) throw new Error('no verified practice questions could be generated');
@@ -251,8 +252,12 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     if (p === '/api/review/round' && req.method === 'POST') {
       const body = await readJson(req);
       let round;
-      try { round = await makeReview(uid, { practice: !!body.practice, focus: body.focus || null, mistakeCategory: body.mistakeCategory || null }); }
-      catch (e) { log(`review: ${e.message}`); return send(res, 502, { error: 'The review could not be made just now. Try again.' }); }
+      try {
+        round = await makeReview(uid, { practice: !!body.practice, focus: body.focus || null, mistakeCategory: body.mistakeCategory || null });
+        // Ideas no lesson covers yet (met only in practice) are drilled as a topic of their own.
+        const focus = (Array.isArray(body.focus) ? body.focus : body.focus ? [body.focus] : []).map(String).filter(Boolean).slice(0, 6);
+        if (!round && focus.length) round = await makePractice(uid, { mode: 'drill', topic: focus.join(', '), concepts: focus });
+      } catch (e) { log(`review: ${e.message}`); return send(res, 502, { error: 'The review could not be made just now. Try again.' }); }
       if (!round) return send(res, 404, { error: 'Nothing to review yet: finish a lesson first.' });
       learner.saveRound(uid, round, 'served');
       return send(res, 200, { round: round.id, concepts: round.concepts, ...(round.fromBank && { fromBank: true }), questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })) });

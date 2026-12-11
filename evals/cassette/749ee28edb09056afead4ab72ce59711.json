@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Go ahead: list the three courses with their exam dates (and exam type, if you know it). For example: \"Calculus — final Mon 14 Dec; Physics — midterm Wed 16 Dec; Statistics — quiz Thu 17 Dec.\"","finish":"stop","usage":{"input":3245,"output":51,"thinking":0,"cached":3072,"missed":173,"cost":0.000065766},"ms":784,"firstMs":341,"reasoning":null}

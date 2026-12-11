@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3222,"output":55,"thinking":0,"cached":3072,"missed":150,"cost":0.00006471600000000001},"ms":560,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_5IWMPCD0VTQVzkWo1sQz8817","type":"function","function":{"name":"start_practice","arguments":"{\"mode\": \"drill\", \"topic\": \"Algebra\"}"}}]}

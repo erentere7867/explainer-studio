@@ -18,7 +18,7 @@ import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
 import { SYSTEM, TOOLS, contextFor, studentBlock } from './agent.mjs';
 import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
-import { verifyQuestions } from '../engine/ai/quiz.mjs';
+import { instantiate, readTemplate, templateSeed } from '../engine/ai/quiz.mjs';
 import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { judge, readAnswer } from './public/js/judge.js';
@@ -78,11 +78,12 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
 }
 console.log('ok app: typed answers are checked against the verified one; one typed problem starts its lesson directly');
 
-// A review question with its program and one computed mistake (used below, and by the server's review).
-const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How long are they together, in mm?',
-  options: [], unit: 'mm', explain: 'Together they are 7.5 cm, and each cm is 10 mm: 75 mm.',
-  python: 'a = fact("a", 3.0, "cm")\nb = fact("b", 4.5, "cm")\ns = fact("sum", a + b, "cm")\nt = fact("total", s * 10, "mm")\n' +
-    'mistake("cm_not_mm", s, "the lengths are not converted from cm to mm")\nanswer(t, unit="mm")' };
+// A review question as the model writes it (a template and its program, one computed slip), and the independent solve
+// that agrees with it (used below, and by the server's review).
+const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How long are they together, in mm?', given: {},
+  python: 's = fact("sum", 3.0 + 4.5, "cm")\nt = fact("total", s * 10, "mm")\nmistake("cm_not_mm", s, "did not convert the lengths from cm to mm")\nanswer(t, unit="mm")',
+  steps: ['Together: 3.0 cm + 4.5 cm = {{sum}} cm.', 'Each cm is 10 mm: {{total}} mm.'], concepts: ['unit conversion'] };
+const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
 
 // ── the learner model (app/learner.mjs) ──────────────────────────────────────────────────────────────────────────
 {
@@ -190,7 +191,8 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   assert.ok(store.mistakeRadar('u').some((b) => b.example === 'forgot to divide by total moles'));
   // A practice round (nothing is due yet), through the route itself: one replayed call for the lesson that taught both
   // concepts, the weakest first; the question whose program fails is dropped.
-  writeFileSync(join(dir0, 'review-1.txt'), JSON.stringify({ questions: [sticks, { text: 'Broken', options: [], python: 'answer(1/0)' }] }));
+  writeFileSync(join(dir0, 'review-1.txt'), [sticks, { ...sticks, text: 'Broken', python: 'answer(1/0)' }].map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(dir0, 'verify-1.txt'), sticksSolved);
   const call = async (path, body) => {
     const req = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
     const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -201,7 +203,7 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   assert.equal(made.code, 200, JSON.stringify(made.body));
   assert.deepEqual(made.body.questions.map((x) => x.concepts), [['titration', 'mole fraction']]);
   assert.equal((await call('/api/review/answer', { round: made.body.round, id: made.body.questions[0].id, reply: '7.5 mm' })).body.mistake,
-    'the lengths are not converted from cm to mm');
+    'did not convert the lengths from cm to mm');
   const profile = learning.profile(job1, 'q01');
   assert.match(profile, /^.*shaky: titration \(lost once, quiz: the 25\.0 mL is not converted to litres\)/i);
   assert.ok(tokens(profile) <= 120);
@@ -218,7 +220,8 @@ const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How lon
   const twoDaysAgo = Date.now() - 2 * DAY;
   ['j1', 'j2'].forEach((id, i) => pre.record('u', { kind: 'finished', at: twoDaysAgo + i, job: id, part: 'q01', concepts: [plans[id].topic], ref: id }));
   pre.close();
-  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), JSON.stringify({ questions: [sticks, { ...sticks, text: `${sticks.text} Again.` }] }));
+  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [sticks, { ...sticks, text: `${sticks.text} Again.` }].map((x) => JSON.stringify(x)).join('\n'));
+  for (const n of [1, 2, 3, 4]) writeFileSync(join(dir2, `verify-${n}.txt`), sticksSolved);
   const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
   const reply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
   await pair.route({ method: 'GET' }, reply, new URL('http://x/api/review'));
@@ -246,7 +249,7 @@ writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: []
 const seed = openLearner(join(data, 'app.sqlite'));
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
 const ahead = { id: 'set1', at: Date.now(), concepts: ['arithmetic'], usage: {},
-  questions: (await verifyQuestions([sticks])).kept.map((x) => ({ ...x, concepts: ['arithmetic'], job, part: qid })) };
+  questions: [{ ...(await instantiate(readTemplate(sticks).template)).question, concepts: ['arithmetic'], job, part: qid }] };
 seed.saveRound('owner', ahead, 'ready', `${job}/${qid}`);
 seed.close();
 
@@ -316,7 +319,7 @@ try {
   const rq = round.questions[0];
   assert.ok(rq.concepts.join() === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
   const answer1 = (reply) => json('/api/review/answer', 'POST', { round: round.round, id: rq.id, reply }).then((r) => r.json());
-  assert.deepEqual(await answer1('7.5'), { correct: false, why: 'mistake', mistake: 'the lengths are not converted from cm to mm', done: false });
+  assert.deepEqual(await answer1('7.5'), { correct: false, why: 'mistake', mistake: 'did not convert the lengths from cm to mm', done: false });
   const right = await answer1('75 mm');
   const [arith] = right.mastery;
   assert.ok(right.correct && right.done && right.answer === '75 mm' && arith.concept === 'arithmetic');
@@ -1116,21 +1119,9 @@ try {
     sourcePart: 'q01-quick',
     planPath: join(legOut, 'ai', 'plan.json'),
   });
-  const tpl = {
-    text_tpl: 'A {n} mol sample of ideal gas at {T} K occupies 2.00 L. Find P.',
-    explain_tpl: 'Use PV=nRT with n={n} mol and T={T} K.',
-    sample_options: ['12.31 atm', '24.62 atm', '6.15 atm', '1.00 atm'],
-    unit: 'atm',
-    kind: 'mc',
-    params: { n: { choices: [1.0, 2.0, 3.0, 4.0] }, T: { min: 250, max: 350, decimals: 0 } },
-    python: [
-      'n = fact("n", P["n"], "mol", "moles")',
-      'T = fact("T", P["T"], "K", "temperature")',
-      'ans = fact("pressure", n * 0.08206 * T / 2.0, "atm", "pressure")',
-      'mistake("forgot_V", n * 0.08206 * T, "forgot to divide by 2.00 L")',
-      'answer(ans, unit="atm")',
-    ].join('\n'),
-  };
+  const tpl = { v: 2, text: 'A {{n}} mol sample of ideal gas at {{T}} K occupies 2.00 L. Find P (R = 0.08206 L atm/(mol K)).', given: { n: [1, 4, 1], T: [250, 350, 1] },
+    python: 'p = fact("pressure", n * 0.08206 * T / 2.0, "atm")\nmistake("forgot_V", n * 0.08206 * T, "forgot to divide by the 2.00 L")\nanswer(p, unit="atm")',
+    steps: ['P = nRT/V = {{n}} × 0.08206 × {{T}} ÷ 2.00 = {{pressure}} atm.'], options: [], concepts: ['ideal gas law'], kind: 'open', unit: 'atm' };
   seedDb.putQuestionTemplate({
     id: 'tpl-gas-1',
     sourceKey: `${legId}/q01-quick`,
@@ -1559,29 +1550,18 @@ try {
       assert.ok(allPlansRes.items.filter((x) => x.courseId === thermo.id).length >= 2);
 
       // Standalone Timed Mock Exam (verified via Python + saves templates to $0.00 question_bank) + Post-Mortem report + 2nd round $0.00 bank hit
-      writeFileSync(join(tplDir, 'exam-1.txt'), JSON.stringify({
-        questions: [
-          {
-            text: 'A 2.00 mol sample of ideal gas at 300 K occupies 2.00 L. Find P in atm.',
-            options: ['24.62 atm', '49.24 atm', '12.31 atm', '6.15 atm'],
-            unit: 'atm', concepts: ['ideal gas law'],
-            params: { n: { choices: [2.0, 1.0, 3.0] }, T: { min: 250, max: 350, decimals: 0 } },
-            text_tpl: 'A {n} mol sample of ideal gas at {T} K occupies 2.00 L. Find P in atm.',
-            explain_tpl: 'Use $PV = nRT$ with $V = 2.00$ L.',
-            python: 'n = fact("n", P["n"], "mol")\nT = fact("T", P["T"], "K")\nans = fact("P", n * 0.08206 * T / 2.0, "atm")\nmistake("forgot_V", n * 0.08206 * T, "forgot to divide by volume V")\nanswer(ans, option="A", unit="atm")',
-            explain: 'Apply $P = nRT / V = 24.62$ atm.',
-          },
-          {
-            text: 'Find the molar volume in L of 1.00 mol ideal gas at 273 K and 1.00 atm.',
-            options: [], unit: 'L', concepts: ['ideal gas law'],
-            params: { n: { min: 1.0, max: 4.0, decimals: 1 } },
-            text_tpl: 'Find the volume in L of {n} mol ideal gas at 273 K and 1.00 atm.',
-            explain_tpl: 'Use $V = nRT / P$.',
-            python: 'n = fact("n", P["n"], "mol")\nV = fact("V", n * 0.08206 * 273.0, "L")\nmistake("div_R", n / 0.08206, "divided by R instead of multiplying")\nanswer(V, unit="L")',
-            explain: '$V = nRT/P = 22.4$ L.',
-          },
-        ],
-      }));
+      // The model's two templates, and two independent solves that agree with them for the numbers shown first.
+      const gas = { text: 'A {{n}} mol sample of ideal gas at {{T}} K occupies 2.00 L. Find P in atm (R = 0.08206 L atm/(mol K)).', given: { n: [1, 4, 1], T: [250, 350, 1] },
+        python: 'p = fact("P", n * 0.08206 * T / 2.0, "atm")\nmistake("forgot_V", n * 0.08206 * T, "forgot to divide by the volume")\nanswer(p, unit="atm")',
+        steps: ['P = nRT/V = {{n}} × 0.08206 × {{T}} ÷ 2.00 = {{P}} atm.'], concepts: ['ideal gas law'] };
+      const molar = { text: 'Find the volume in L of {{n}} mol ideal gas at 273 K and 1.00 atm (R = 0.08206 L atm/(mol K)).', given: { n: [1, 4, 0.1] },
+        python: 'v = fact("V", n * 0.08206 * 273.0, "L")\nmistake("div_R", n / 0.08206, "divided by R instead of multiplying")\nanswer(v, unit="L")',
+        steps: ['V = nRT/P = {{n}} × 0.08206 × 273 ÷ 1.00 = {{V}} L.'], concepts: ['ideal gas law'] };
+      writeFileSync(join(tplDir, 'exam-1.txt'), `${JSON.stringify(gas)}\n${JSON.stringify(molar)}`);
+      const first = async (t) => (await instantiate(readTemplate(t).template, { seed: templateSeed(readTemplate(t).template) })).values;
+      const g = await first(gas), m = await first(molar);
+      writeFileSync(join(tplDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${g.n} * 0.08206 * ${g.T} / 2.0, unit="atm")` }));
+      writeFileSync(join(tplDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${m.n} * 0.08206 * 273 / 1.0, unit="L")` }));
       const aliceChem = (await (await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'Ideal Gas Lab', exam: '2099-12-20' }))).json()).course;
       const examRoundRes = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'exam', courseId: aliceChem.id, concepts: ['ideal gas law'], count: 2, level: 1 }));
       assert.equal(examRoundRes.status, 200);
