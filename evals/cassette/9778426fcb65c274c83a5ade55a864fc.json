@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\ntheta=math.radians(25)\\nanswer(20**2*math.sin(2*theta)/9.8, unit='m')\"}","finish":"stop","usage":{"input":186,"output":40,"thinking":0,"cached":0,"missed":186,"cost":0.0000519},"ms":672,"firstMs":463,"reasoning":null}

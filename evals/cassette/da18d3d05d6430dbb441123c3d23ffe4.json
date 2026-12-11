@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3544,"output":55,"thinking":0,"cached":3328,"missed":216,"cost":0.000075384},"ms":912,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_08PqBpb4ZSe3DfHWHidu9110","type":"function","function":{"name":"start_practice","arguments":"{\"mode\": \"drill\", \"weak\": true}"}}]}

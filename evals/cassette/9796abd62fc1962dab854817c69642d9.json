@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"T = 75 + 273.15\\nP = 1.0\\nV = 4.0\\nR = 0.08206\\nn = P * V / (R * T)\\nanswer(n, unit='mol')\"}","finish":"stop","usage":{"input":197,"output":56,"thinking":0,"cached":0,"missed":197,"cost":0.00006315},"ms":632,"firstMs":424,"reasoning":null}

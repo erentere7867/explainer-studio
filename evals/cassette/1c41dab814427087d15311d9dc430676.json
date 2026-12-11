@@ -1,0 +1,1 @@
+{"stage":"agent","text":"Cancelled the weekday chemistry practice reminder.","finish":"stop","usage":{"input":3672,"output":8,"thinking":0,"cached":3456,"missed":216,"cost":0.000047567999999999996},"ms":847,"firstMs":639,"reasoning":null}

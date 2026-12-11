@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\":\"import math\\nvx=15.0\\nh=25.0\\ng=9.8\\nvy=math.sqrt(2*g*h)\\nv=math.hypot(vx,vy)\\nanswer(v, unit=\\\"m/s\\\")\"}","finish":"stop","usage":{"input":200,"output":56,"thinking":0,"cached":0,"missed":200,"cost":0.0000636},"ms":628,"firstMs":404,"reasoning":null}

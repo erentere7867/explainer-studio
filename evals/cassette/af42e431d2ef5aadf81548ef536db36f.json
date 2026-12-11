@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3544,"output":21,"thinking":0,"cached":3328,"missed":216,"cost":0.000054984},"ms":617,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_K7X90jMg1fg25GnUIkT56780","type":"function","function":{"name":"study_status","arguments":"{}"}}]}

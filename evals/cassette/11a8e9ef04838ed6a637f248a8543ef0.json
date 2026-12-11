@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":4011,"output":40,"thinking":0,"cached":3584,"missed":427,"cost":0.000098802},"ms":937,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_ZXgw7t7Civtady5Pe3zI7990","type":"function","function":{"name":"recent_mistakes","arguments":"{\"limit\": 25}"}}]}
