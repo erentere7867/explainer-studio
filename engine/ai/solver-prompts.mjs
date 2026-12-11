@@ -1,7 +1,8 @@
 // Prompts and Python harness wrapper for the solver stage.
 import { formatOptions } from '../shared/text.mjs';
 
-const MC_RULE = '- Multiple choice: compute the answer in code, pick the closest numeric option (or encode conceptual reasoning in code), and call answer(value, option="D") or answer(option="B"). Open questions: call answer(value, unit="...").';
+// The harness matches a computed value to its option, so the model need not work the numbers out in its head first.
+const MC_RULE = '- Numeric answers, open or multiple choice: compute the value in code and call answer(value, unit="..."). The harness matches it to the closest option and tells you if none is within 1.5%, so do not work the numbers out yourself before writing the program. Conceptual options: decide in code and call answer(option="B").';
 const PYTHON_LIMITS = '- Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy, numpy. No files, network, eval/exec, or dunder names.';
 
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths) for a teaching video and prove every number with code.
