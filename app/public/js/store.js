@@ -234,6 +234,13 @@ export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}
 export const fetchConceptDetail = (name) => api(`/api/learning/concepts/${encodeURIComponent(name)}`);
 export const loadReviewOverview = (tz = new Date().getTimezoneOffset()) => api(`/api/review?tz=${tz}`);
 export const startPracticeRound = (body) => apiJson('/api/practice/round', 'POST', body);
+/** A practice round as it is made: `onEvent` gets the round, then each question as it passes its checks, then done. */
+export async function streamPracticeRound(body, onEvent) {
+  const res = await fetch('/api/practice/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }) });
+  if (res.status === 401) { location.reload(); throw new Error('signed out'); }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `request failed (${res.status})`);
+  await readNdjson(res, onEvent);
+}
 export const answerPractice = (body) => apiJson('/api/practice/answer', 'POST', body);
 export const submitPracticeExam = (body) => apiJson('/api/practice/submit', 'POST', body);
 export const fetchDevMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
