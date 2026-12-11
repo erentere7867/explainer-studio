@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3883,"output":56,"thinking":0,"cached":3584,"missed":299,"cost":0.000089202},"ms":1101,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_FGvb67qMv3gq0yJH8GJ81388","type":"function","function":{"name":"show","arguments":"{\"items\": [{\"type\": \"lesson\", \"id\": \"2c125294536f/q01\"}]}"}}]}

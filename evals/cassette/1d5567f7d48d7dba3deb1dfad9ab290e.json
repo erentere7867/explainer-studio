@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3610,"output":47,"thinking":0,"cached":3456,"missed":154,"cost":0.00006166799999999999},"ms":736,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_FUrhRF5uPVnK1xgh76LJ8527","type":"function","function":{"name":"cancel_reminder","arguments":"{\"reminder_id\": \"06aee2336bf5\"}"}}]}

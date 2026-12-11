@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":4232,"output":73,"thinking":0,"cached":3584,"missed":648,"cost":0.000151752},"ms":940,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_dp1dbQubrTRoEpzPbYhc9520","type":"function","function":{"name":"start_practice","arguments":"{\"mode\": \"drill\", \"weak\": true, \"topic\": \"molar mass\"}"}}]}

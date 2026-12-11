@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"import math\\nanswer(2*math.cos(2), unit=\\\"\\\")\"}","finish":"stop","usage":{"input":161,"output":21,"thinking":0,"cached":0,"missed":161,"cost":0.00003675},"ms":678,"firstMs":496,"reasoning":null}

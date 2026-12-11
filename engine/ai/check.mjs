@@ -93,8 +93,11 @@ async function flush(plan, batch) {
   const open = batchesOf(plan);
   if (open.get(batch.effort) === batch) open.delete(batch.effort);
   const { llm, facts, log } = batch.opts, t0 = Date.now();
+  // A check gates publication: a call that has not answered in DEADLINE (a provider latency spike) is asked once more.
+  const ask = () => stream(llm, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144,
+    effort: batch.effort, log, signal: AbortSignal.timeout(DEADLINE[batch.effort]) });
   try {
-    const r = await stream(llm, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144, effort: batch.effort, log });
+    const r = await ask().catch((e) => { if (e.needResponse) throw e; log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
     const out = parseJsonAnswer(r.text), ms = Date.now() - t0;
     const fixes = Array.isArray(out?.fixes) ? out.fixes : [], drops = Array.isArray(out?.drop) ? out.drop : [];
     batch.items.forEach((it, k) => {
@@ -115,6 +118,7 @@ async function flush(plan, batch) {
 // exact numbers and phrases code could not settle. Only a topic's worked example and the student's turn (they play
 // minutes in, and work a new case out from scratch) are read with low reasoning.
 const WORKED = new Set(['example', 'try']);
+const DEADLINE = { none: 15e3, low: 45e3 };
 const effortFor = (plan, board) => (plan.style === 'topic' && WORKED.has(board.role) ? 'low' : 'none');
 // Quantities said in words, which no number check sees: the errors a proofread found ("ten times faster", "a fifth").
 const QUANTITY_WORDS = /\b(?:twice|double[ds]?|triple[ds]?|halve[ds]?|half|thirds?|quarters?|fifths?|tenths?|hundredths?|hundred|thousand|million|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|fifty|hundred)\s+(?:times|degrees|percent))\b/i;

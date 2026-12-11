@@ -1,0 +1,1 @@
+{"stage":"verify","text":"{\"python\": \"def answer(value=None, unit=None, choice=None):\\n    pass\\nh = lambda x, y: 2*x + 3*y\\n# partial derivative with respect to x is 2 everywhere\\nanswer(value=2, unit='m/m')\"}","finish":"stop","usage":{"input":202,"output":58,"thinking":0,"cached":0,"missed":202,"cost":0.0000651},"ms":709,"firstMs":452,"reasoning":null}

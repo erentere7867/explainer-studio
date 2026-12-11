@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3595,"output":83,"thinking":0,"cached":3456,"missed":139,"cost":0.000081018},"ms":845,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_XcAccJdhL3iiBnxubuW53069","type":"function","function":{"name":"add_exam","arguments":"{\"course_id\": \"ca57b7a14ab5\", \"kind\": \"exam\", \"date\": \"2026-12-22\"}"}}]}

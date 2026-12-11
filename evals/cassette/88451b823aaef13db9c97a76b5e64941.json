@@ -1,0 +1,1 @@
+{"stage":"agent","text":"I'll add the course and exam first.","finish":"tool_calls","usage":{"input":3521,"output":47,"thinking":0,"cached":512,"missed":3009,"cost":0.000481086},"ms":638,"firstMs":466,"reasoning":null,"toolCalls":[{"id":"call_00_YQokSDKofOEs7Qs24e3I4065","type":"function","function":{"name":"add_course","arguments":"{\"name\": \"General Chemistry\"}"}}]}

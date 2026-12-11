@@ -1,0 +1,1 @@
+{"stage":"agent","text":"","finish":"tool_calls","usage":{"input":3580,"output":42,"thinking":0,"cached":3328,"missed":252,"cost":0.00007298399999999999},"ms":770,"firstMs":0,"reasoning":null,"toolCalls":[{"id":"call_00_4LI8KnjTPGe1y64YRqaE7692","type":"function","function":{"name":"list_lessons","arguments":"{\"query\": \"moles of water\"}"}}]}
