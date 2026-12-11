@@ -7,7 +7,7 @@ import { evalExpr, exprNames } from '../plan/components.mjs';
 import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { LETTERS, formatOptions } from '../shared/text.mjs';
 import { inUnit } from '../shared/units.mjs';
-import { leaked } from './check.mjs';
+import { leaked, workedNumbers } from './check.mjs';
 import { lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
 
@@ -26,6 +26,7 @@ In the program compute the answer and call answer(value, unit="...") for a numer
 
 const MAX = { questions: 8, steps: 4, options: 4, given: 4 };
 const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
+const POSITIVE = /^(?:[pnµμmckM]?(?:m|g|L|l|mol|s|Hz)|K|min|h|days?|years?|atoms?|molecules?|cm\^?[23]|m\^?[23]|dm\^?3|in|ft)$/;
 const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
 const sameChoice = (option, choice) => choice != null && bare(option) === bare(choice);
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -183,7 +184,8 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
   if (left) return { why: `${left[0]} is neither a given nor a fact` };
   // A worked step may type only numbers the question itself shows (constants); the rest come from the program.
   const known = knownValues({ facts: Object.fromEntries(Object.entries(facts).filter(([, f]) => f.value != null)), source: { text } }).values;
-  const typed = steps.flatMap((s) => numbersIn(s.replace(PLACE, ''))).find((t) => !matchNumber(t, known).ok);
+  const worked = workedNumbers(steps, known); // "3 · 2 + 7 = 13" written out in a step is arithmetic, checked here
+  const typed = steps.flatMap((s) => numbersIn(s.replace(PLACE, ''))).find((t) => !matchNumber(t, known).ok && !worked.has(t));
   if (typed) return { why: `a step types ${typed}, which the program did not compute` };
   const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, facts, steps };
   if (template.options.length) {
@@ -197,7 +199,9 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
   } else {
     if (answer.value == null) return { why: answer.choice ? 'a choice answer without choices' : 'the program gave no numeric answer' };
     q.answer = { option: null, value: answer.value, unit: q.unit };
-    const distinct = (v, taken) => v != null && Number.isFinite(v) && taken.every((t) => !near(v, t, 0.03) && sig(v) !== sig(t));
+    // A slip that flips the sign of a quantity that cannot be negative (a length, a mass, an amount…) is no choice at all.
+    const signed = !POSITIVE.test(q.unit) || answer.value < 0;
+    const distinct = (v, taken) => v != null && Number.isFinite(v) && (signed || v > 0) && taken.every((t) => !near(v, t, 0.03) && sig(v) !== sig(t));
     const wrong = [];
     for (const m of mistakes) if (wrong.length < 3 && distinct(m.value, [answer.value, ...wrong.map((x) => x.value)])) wrong.push(m);
     q.mistakes = wrong;

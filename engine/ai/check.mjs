@@ -1,5 +1,6 @@
 // Checks on model output before a student sees it.
-import { checkBoardNumbers, knownValues } from '../plan/numbers.mjs';
+import { evalExpr } from '../plan/components.mjs';
+import { checkBoardNumbers, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { boardTexts, factTable } from './prompts.mjs';
 import { parseJsonAnswer, stream } from './provider.mjs';
 
@@ -13,6 +14,51 @@ const SECOND_THOUGHT = /\b(?:wait|hmm+|oops)[,.!—–-]*\s+(?:that'?s|that is|t
 export function leaked(text, { spoken = false } = {}) {
   const s = String(text ?? ''), m = SELF_CORRECTION.exec(s) || (!spoken && SECOND_THOUGHT.exec(s));
   return m ? m[0].replace(/^[\s.!?:;(]+/, '').slice(0, 40) : null;
+}
+
+// ── Arithmetic a text works out itself ─────────────────────────────────────────────────────────────
+// "u = 3 · 2 + 7 = 13" or "Moles = 54 g ÷ 18.02 g/mol = 2.997 mol": a number after "=" is right when the expression
+// before it, made of known numbers, evaluates to it. Units are dropped only from products and quotients (a sum with
+// units could add grams to kilograms); anything unreadable is simply not verified.
+const FN = /\b(?:sqrt|sin|cos|tan|ln|log|exp|pi)\b/;
+function asExpr(s) {
+  let x = String(s).replace(/\\left|\\right|\\[,;!:]|~|\\quad|\$/g, '').replace(/−/g, '-')
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (m) => `^(${[...m].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c) < 0 ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join('')})`);
+  for (let k = 0; k < 4; k++) x = x.replace(/\\sqrt\{([^{}]*)\}/g, 'sqrt($1)').replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))'); // innermost first
+  x = x.replace(/\\(?:times|cdot)|×|·/g, '*').replace(/÷|\\div/g, '/')
+    .replace(/(\d)\s*(?:°|\^\{?\\circ\}?)/g, '$1*pi/180').replace(/\\pi\b/g, 'pi').replace(/\\(sin|cos|tan|ln|log|exp)\b/g, '$1')
+    .replace(/\\text\{[^{}]*\}|\\mathrm\{[^{}]*\}/g, ' u ').replace(/[{}]/g, (c) => (c === '{' ? '(' : ')'));
+  const words = x.match(/[A-Za-zµμΩ%]+/g)?.filter((w) => !FN.test(w)) || [];
+  x = x.replace(/[A-Za-zµμΩ%]+(?:\s*\/\s*[A-Za-zµμ]+)*(?:\^\(?-?\d+\)?)?/g, (w) => (FN.test(w) ? w : ' '));
+  x = x.replace(/\s+/g, '').replace(/(\d|\))(?=[a-z(])/g, '$1*').replace(/\)\(/g, ')*(').replace(/^[*/]+|[*/]+$/g, '');
+  if (!x || !/\d/.test(x) || /[^0-9.+\-*/^()a-z]/.test(x) || (words.length && /\d\s*[+-]|[+-]\s*\(?\d/.test(x.replace(/^-/, '')))) return null;
+  return x;
+}
+const exactly = (t, v) => {
+  const [m, e = '0'] = t.split('e'), decimals = (m.split('.')[1] || '').length;
+  return Math.abs(v - Number(t)) <= 0.5 * 10 ** (Number(e) - decimals) * 1.0001 + 1e-12 * Math.abs(v);
+};
+
+/** The numbers in these texts that their own written arithmetic, from known values, gives. */
+export function workedNumbers(texts, values) {
+  const known = [...values], ok = new Set();
+  const learn = (t) => { ok.add(t); known.push({ name: 'worked', value: Number(t) }); };
+  for (const text of texts) {
+    for (const seg of String(text || '').split(/(?<!\\)\$+/)) {
+      const parts = seg.split(/=|≈|\\approx/);
+      for (let i = 1; i < parts.length; i++) {
+        const lhs = asExpr(parts[i - 1]), rhs = numbersIn(parts[i]);
+        if (!lhs || !rhs.length || !numbersIn(parts[i - 1]).every((t) => matchNumber(t, known).ok)) continue;
+        let v;
+        try { v = evalExpr(lhs, {}); } catch { continue; }
+        if (!Number.isFinite(v)) continue;
+        if (rhs.length === 1 && exactly(rhs[0], v)) { learn(rhs[0]); continue; }
+        const other = asExpr(parts[i]);
+        try { if (other && Math.abs(evalExpr(other, {}) - v) <= 1e-9 * Math.max(1, Math.abs(v))) rhs.forEach(learn); } catch {}
+      }
+    }
+  }
+  return ok;
 }
 
 export const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a number said in words that disagrees with the computed facts ("ten times faster" when the facts give four). Ignore style, wording and length.
@@ -30,9 +76,9 @@ function checkPrompt(plan, facts, items) {
     table ? `FACTS (computed by code; these are right):\n${table}` : '',
     plan.key_sentence ? `KEY SENTENCE: ${plan.key_sentence}` : '',
     before.length ? `EARLIER BOARDS (already checked): ${before.map((b, i) => `${i + 1}. ${b.role} "${clip(b.title, 60)}"`).join('; ')}` : '',
-    `CHECK THESE BOARDS:\n${items.map(({ bi, board }) => `BOARD ${bi + 1} · ${board.role} · "${clip(board.title, 80)}"
+    `CHECK THESE BOARDS:\n${items.map(({ bi, board, verdict }) => `BOARD ${bi + 1} · ${board.role} · "${clip(board.title, 80)}"
   says: ${(board.beats || []).map((x) => x?.say).filter(Boolean).join(' ')}
-  shows: ${boardTexts(board).join(' | ')}`).join('\n')}`,
+  shows: ${boardTexts(board).join(' | ')}${verdict.untraced.length ? `\n  numbers no code computed, check each against the facts: ${verdict.untraced.join(', ')}` : ''}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -65,28 +111,33 @@ async function flush(plan, batch) {
   }
 }
 
-// Where a lesson works things out (a topic's builds, worked example and the student's turn; a question board the code
-// did not compute), the check reasons at low effort: those boards play a minute or more after the lesson starts. The
-// picture, which plays right after the hook, and the mistake and recap boards are read without reasoning.
-const WORKED = new Set(['build', 'example', 'try']);
-const effortFor = (plan, board, untraced) => (plan.style !== 'topic' || WORKED.has(board.role) || untraced.length ? 'low' : 'none');
+// The check gates publication, so its worst case is what a student waits for: it reads without reasoning, given the
+// exact numbers and phrases code could not settle. Only a topic's worked example and the student's turn (they play
+// minutes in, and work a new case out from scratch) are read with low reasoning.
+const WORKED = new Set(['example', 'try']);
+const effortFor = (plan, board) => (plan.style === 'topic' && WORKED.has(board.role) ? 'low' : 'none');
+// Quantities said in words, which no number check sees: the errors a proofread found ("ten times faster", "a fifth").
+const QUANTITY_WORDS = /\b(?:twice|double[ds]?|triple[ds]?|halve[ds]?|half|thirds?|quarters?|fifths?|tenths?|hundredths?|hundred|thousand|million|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|fifty|hundred)\s+(?:times|degrees|percent))\b/i;
 
 /**
  * The content check of one lesson board before it is published (the pipeline gates every board on it).
  * ok: false = do not show the board as it is (`why` says what is wrong); `fixes` are exact find → replace patches.
- * Deterministic first: leaked reasoning fails a board; `untraced` lists numbers the code did not compute. With an
- * `llm`, a model also reads the boards code cannot judge (every board of a topic lesson after its hook; a question
- * lesson's boards with an untraced number), reasoning only where numbers are worked out; boards arriving within `wait`
- * ms (or three at once) share one call, and that call's usage, model and time come back on one of their verdicts.
+ * Deterministic first: leaked reasoning fails a board; `untraced` lists numbers neither the code nor the board's own
+ * written arithmetic accounts for. With an `llm`, a model reads only boards code could not settle (an untraced number;
+ * on a topic board after the hook, also a quantity in words), reasoning where the lesson works things out; boards
+ * arriving within `wait` ms (or three at once) share one call, whose usage, model and time come back on one verdict.
  */
 export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 1500 } = {}) {
-  const at = bi >= 0 ? bi : (plan.boards || []).length;
-  const leak = (board?.beats || []).map((b) => leaked(b?.say, { spoken: true })).find(Boolean) || boardTexts(board).map((t) => leaked(t)).find(Boolean);
+  const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string'), shown = boardTexts(board);
+  const leak = said.map((x) => leaked(x, { spoken: true })).find(Boolean) || shown.map((t) => leaked(t)).find(Boolean);
   const { values } = knownValues({ ...plan, facts, boards: [...(plan.boards || []).slice(0, at), board] });
-  const untraced = [...new Set(checkBoardNumbers(board, at, values).errors.map((e) => e.number))];
+  const worked = workedNumbers([...said, ...shown], values);
+  const untraced = [...new Set(checkBoardNumbers(board, at, values).errors.map((e) => e.number))].filter((t) => !worked.has(t));
   const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(leak && { why: `leaked reasoning: "${leak}"` }) };
-  if (leak || !llm || !(plan.style === 'topic' ? board.role !== 'hook' : untraced.length)) return verdict;
-  const effort = effortFor(plan, board, untraced), open = batchesOf(plan);
+  // A model reads only what code could not settle: a number nothing computed, or (on a topic board) a quantity in words.
+  const unsettled = untraced.length || (plan.style === 'topic' && board.role !== 'hook' && QUANTITY_WORDS.test([...said, ...shown].join(' ')));
+  if (leak || !llm || !unsettled) return verdict;
+  const effort = effortFor(plan, board), open = batchesOf(plan);
   return new Promise((resolve, reject) => {
     let batch = open.get(effort);
     if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log } }));

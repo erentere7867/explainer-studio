@@ -2026,50 +2026,53 @@ await test('check: leaked reasoning fails a board or an explanation; teaching ph
   assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
 });
 
-await test('check: boards code cannot judge are read by a model, a few to a call, and its fixes come back per board', async () => {
-  const { checkBoard } = await import('./check.mjs');
+await test('check: only boards code cannot settle are read by a model, a few to a call; their fixes come back per board', async () => {
+  const { checkBoard, flushChecks, workedNumbers } = await import('./check.mjs');
+  // Written arithmetic from known numbers settles a number; a sum of mixed units or a wrong result does not.
+  const known = [54, 18.016, 3, 2, 7, 6, 18].map((value) => ({ name: 'k', value }));
+  assert.deepEqual([...workedNumbers(['Moles = 54 g ÷ 18.02 g/mol = 2.997 mol.', '$u = 3 \\cdot 2 + 7 = 6 + 7 = 13$', '$\\dfrac{6}{2\\sqrt{18}} \\approx 0.7071$'], known)],
+    ['2.997', '6', '7', '13', '0.7071']);
+  assert.deepEqual([...workedNumbers(['5 kg + 3 g = 8 kg', 'Moles = 54 g ÷ 18.02 g/mol = 3.5 mol.', 'n = 54 ÷ 17.5 = 3.086'], known)], []);
   const dir = mkdtempSync(join(tmpdir(), 'check-'));
   const board = (role, title, say, text = '') => ({ role, title, beats: [{ say, ...(text && { show: [{ type: 'text', id: 't', text }] }) }] });
   const topic = { style: 'topic', key_sentence: 'Heat needed is mass times specific heat times the rise.', facts: { q_water: { value: 4184, unit: 'J' }, ratio: { value: 4, unit: '' } }, boards: [] };
-  topic.boards = [board('hook', 'Why does the sand burn your feet?', 'At noon the sand is hot but the sea is cool.'),
+  topic.boards = [board('hook', 'Why does the sand burn your feet?', 'At noon the sand is ten times hotter than the sea.'),
     board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
-    board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J')];
-  // The picture (plays right after the hook) is read without reasoning, the build with it: two calls, in that order.
-  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 2, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
-  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], drop: [] }));
+    board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
+    board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
+  // Nothing to settle (the hook; a picture with no number and no quantity in words): no call. The build ("ten times") and
+  // the mistake ("half") are read together without reasoning; a worked example has its own call, with reasoning.
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
+    { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
-  const [hook, picture, build] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
-  assert.deepEqual([hook.ok, hook.usage], [true, null]); // the hook is not sent: no worked-out numbers yet
+  const [hook, picture, build, mistake] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
+  assert.deepEqual([hook.usage, picture.usage, picture.fixes], [null, null, []]);
   assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
-  assert.equal(picture.fixes.length, 1); // passed on as written: the pipeline applies only what it finds
-  assert.ok(picture.usage && build.usage); // one call each
-  // Boards of the same effort share a call, its usage on one verdict.
-  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  const pair = { ...topic, boards: [] }, [mistakeV, recapV] = await Promise.all([board('mistake', 'The usual mistake', 'Heavier is not hotter.'), board('recap', 'Recap', 'Mass times heat capacity.')]
-    .map((b, k) => checkBoard(pair, b, { bi: 4 + k, llm: `replay:${dir}`, wait: 30 })));
-  assert.ok(Boolean(mistakeV.usage) !== Boolean(recapV.usage));
+  assert.equal(mistake.fixes.length, 1); // passed on as written: the pipeline applies only what it finds
+  assert.ok(Boolean(build.usage) !== Boolean(mistake.usage)); // one call, its usage on one verdict
+  const example = await checkBoard(topic, board('example', 'Worked example', 'Twice the mass needs twice the heat.'), opts(4));
+  assert.ok(example.usage); // its own call (check-2)
   // A board the model calls wrong beyond a fix is not shown; a question lesson's fully traced board needs no call.
-  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [{ board: 2, why: 'claims oil heats slower' }] }));
-  const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 1) }, topic.boards[1], opts(1));
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [{ board: 3, why: 'claims oil heats slower' }] }));
+  const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], opts(2));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
   const traced = await checkBoard(plan, plan.boards[0], { bi: 0, llm: 'replay:/nonexistent-must-not-call' });
   assert.deepEqual([traced.ok, traced.usage], [true, null]);
   // The writer is done: a board waiting for company goes at once (no 10-second wait here), and so does a later one.
-  const { flushChecks } = await import('./check.mjs');
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
   writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  writeFileSync(join(dir, 'check-6.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const lastPlan = { ...topic, boards: topic.boards.slice(0, 2) }, t0 = Date.now();
   const waiting = checkBoard(lastPlan, topic.boards[2], { bi: 2, llm: `replay:${dir}`, wait: 10e3 });
   flushChecks(lastPlan);
   assert.ok((await waiting).usage && Date.now() - t0 < 5e3);
-  assert.ok((await checkBoard(lastPlan, topic.boards[1], { bi: 1, llm: `replay:${dir}`, wait: 10e3 })).usage && Date.now() - t0 < 5e3);
+  assert.ok((await checkBoard(lastPlan, topic.boards[3], { bi: 3, llm: `replay:${dir}`, wait: 10e3 })).usage && Date.now() - t0 < 5e3);
   // The model cannot be reached: the boards keep their deterministic verdicts.
   const lost = await checkBoard({ ...topic, boards: [] }, topic.boards[2], { bi: 2, llm: `replay:${join(dir, 'none')}`, wait: 5 });
   assert.deepEqual([lost.ok, lost.fixes, lost.usage], [true, [], null]);
   rmSync(dir, { recursive: true, force: true });
 });
-
 await test('tutor: a closing tag split across chunks never shows; one written arithmetic step on known numbers counts as computed', async () => {
   const { tagStream, vetEvents } = await import('./tutor.mjs');
   const ts = tagStream(), evs = [...ts.push('Molar mass: <underline target="m">18.016 g/mol</under'), ...ts.push('line>. Done.'), ...ts.end()];

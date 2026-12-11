@@ -27,7 +27,7 @@ Rules:
   <arrow from="id|x,y" to="id|x,y"/> <tick at="id|ink:N"/> <cross at="id|ink:N"/> <clear/>
   <note at="id|x,y">≤5 words or 1 short equation, plain text with ² ³ ⁻ Δ, no $, on empty space</note>
   <seek board="N"/> (jump button to board N in THE LESSON)
-- NUMBERS: every number must be a FACT, question value, or visible board number. Compute anything else with <calc expr="..." unit="..."/> over fact names (add vars="T=300; V=2.5" for what-if overrides). Never calculate mentally.
+- NUMBERS: every number must be a FACT, question value, or visible board number. Compute anything else with <calc expr="..." unit="..."/> over fact names and numbers (add vars="T=300; V=2.5" for what-if overrides; angles in degrees as cos(60°)). Never calculate mentally.
 - CHECK MY WORK:
   - Board ink: mark steps with <tick at="ink:N"/> or <cross at="ink:N"/>; give one sentence per error plus a hint.
   - Handwritten photo: check line by line against solution/FACTS using ✓ / ✗, pinpoint first error with a hint, include <seek board="N"/>, and end with <verdict status="right|partial|wrong" mistake="3–8 word slip"/> (omit mistake if right). Say if unreadable.
@@ -131,7 +131,7 @@ export function tagStream() {
 
 function parseCalcVars(raw) {
   const s = String(raw).trim();
-  if (!s) throw new Error('empty vars');
+  if (!s) return {}; // vars="": no overrides
   const parts = s.split(/[;,]/).map((p) => p.trim());
   if (parts.length > 1 && parts.at(-1) === '') parts.pop();
   if (!parts.length || parts.some((p) => !p)) throw new Error('invalid vars');
@@ -159,6 +159,11 @@ function oneStep(t, values) {
   return false;
 }
 
+// Angles: "cos(60°)" is in degrees, and so is trig of a whole number of degrees ("cos(60)"), which no tutor means in
+// radians; any other argument is radians.
+const degrees = (expr) => expr.replace(/(\d+(?:\.\d+)?)\s*°/g, '($1*pi/180)')
+  .replace(/\b(sin|cos|tan)\(\s*(\d+)\s*\)/g, (m, fn, n) => (Number(n) % 5 === 0 && n >= 5 && n <= 360 ? `${fn}(${n}*pi/180)` : m));
+
 export function vetEvents(events, { scope, values, boardCount = 0 }) {
   const out = [];
   for (const e of events) {
@@ -175,7 +180,7 @@ export function vetEvents(events, { scope, values, boardCount = 0 }) {
     }
     const { name, attrs, body } = e;
     if (name === 'calc') {
-      const expr = attrs.expr || '';
+      const expr = degrees(attrs.expr || '');
       let text, flag = 'computed';
       try {
         const localScope = attrs.vars !== undefined ? { ...scope, ...parseCalcVars(attrs.vars) } : scope;
@@ -184,7 +189,12 @@ export function vetEvents(events, { scope, values, boardCount = 0 }) {
         if (!Number.isFinite(v)) throw new Error('non-finite');
         text = formatValue(v, Number(attrs.digits) || 4) + (attrs.unit ? ` ${attrs.unit}` : '');
         values.push({ name: 'calc', value: v });
-      } catch { text = '?'; flag = 'unverified'; }
+      } catch (err) {
+        // Not computable (a name that is not a fact): the expression is shown as written, never a "?" or a guess.
+        out.push({ type: 'dropped', name: 'calc', body: expr, why: err.message });
+        out.push({ type: 'text', text: expr.replace(/\*/g, '·') });
+        continue;
+      }
       out.push({ type: 'text', text, flag, expr });
       continue;
     }
