@@ -429,6 +429,9 @@ the data.
   owner's metrics.
 - **Measurement:** a student-view benchmark (`bench/run.mjs`) that times what the browser receives and checks every
   main flow end to end with a verdict; the old benchmark timed engine logs.
+- **Size:** the lesson pipeline got smaller while doing more: `live.mjs` 539 → 355 lines plus the 147-line `writer.mjs`
+  it split into (the AI side's), the CLI 205 → 178; backend-owned files overall +709 / −610 lines, which includes
+  ~260 lines of new features (reminders, Web Push, lesson health, the topic card and answer board).
 
 **Numbers (medians of 4 fresh runs, §7.1):** one-step 2.6x faster / 3.1x cheaper; open 2.4x / 2.0x; MC 1.6x / 1.4x;
 topic 1.7x / 1.3x. Without the AI side's model check the same lessons were 2.2–3.1x / 2.5–2.6x (run 5): the check
