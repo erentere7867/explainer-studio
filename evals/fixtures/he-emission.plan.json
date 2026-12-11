@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "style": "teach",
+ "label": "Question 1",
+ "topic": "Emission spectrum of He+",
+ "key_sentence": "For a hydrogen-like ion the levels scale with Z squared, so the line's energy is R_H Z² (1/n_low² − 1/n_high²).",
+ "concepts": [
+  "hydrogen-like ions",
+  "rydberg formula",
+  "photon wavelength"
+ ],
+ "source": {
+  "text": "Determine the wavelength of the line in the emission spectrum of He+ produced by an electron transition from n = 5 to n = 2.",
+  "options": [
+   "78.6 nm",
+   "91.5 nm",
+   "108.5 nm",
+   "128.4 nm",
+   "139.6 nm"
+  ],
+  "constants": "R_H = 2.179×10^-18 J; h = 6.626×10^-34 J s; c = 2.998×10^8 m s^-1"
+ },
+ "facts": {
+  "dE": {
+   "value": 1.83036e-18,
+   "unit": "J",
+   "means": "energy of the 5 to 2 transition for Z = 2"
+  },
+  "lam": {
+   "value": 108.529,
+   "unit": "nm",
+   "means": "wavelength"
+  }
+ },
+ "answer": {
+  "option": "C",
+  "text": "108.5 nm"
+ },
+ "boards": []
+}

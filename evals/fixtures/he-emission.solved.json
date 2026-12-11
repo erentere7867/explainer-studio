@@ -1,0 +1,17 @@
+{
+ "solved": {
+  "asked": "the wavelength of the He+ 5→2 line",
+  "big_idea": "Hydrogen-like ions scale the hydrogen energy levels by Z²",
+  "steps": [
+   "What is the energy difference between n = 5 and n = 2 for Z = 2?",
+   "What wavelength carries that energy?"
+  ],
+  "trap": "Forgetting Z² for He+",
+  "python": "Z = 2\nE = fact('dE', 2.179e-18 * Z**2 * (1/2**2 - 1/5**2), 'J')\nlam = fact('lam', 6.626e-34 * 2.998e8 / E * 1e9, 'nm')\nanswer(lam, option='C', unit='nm')"
+ },
+ "verified": {
+  "option": "C",
+  "value": 108.529,
+  "unit": "nm"
+ }
+}
