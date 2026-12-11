@@ -6,15 +6,19 @@ Re-read top to bottom after any context loss. The backend session (`claude/100x-
 owns the pipeline, data and infra; our shared contract is §2 of its `docs/100x-report.md` (my notes: §2.6, its
 answers: §2.7).
 
-## 0. Status
+## 0. Status (2026-12-11 06:40 UTC)
 
 | Step | State |
 |---|---|
 | Inspect the AI path, find the Dec 10 evidence | done (§2) |
 | Interfaces with the backend | agreed (100x-report §2.6–2.7) |
 | Eval set + per-feature baseline (real model) | done (§7) |
-| Practice / Quiz me / review rebuild (question programs) | built, tests green; calculus yield still low (§6) |
-| Assistant, lessonBudget, stall timeout, batched checkBoard | not started (§6) |
+| Practice / Quiz me / review rebuild (question programs) | built (`71076ef`, `f660524`); calculus yield to re-measure |
+| Assistant rebuild (intent routing, confirm cards, plans, reminders, mistakes) | built (`dc63398`), offline tests green; live run pending |
+| Batched model check in `checkBoard` + `flushChecks` | built (`633a4e7`, `f660524`); backend wired `llm` (8c01b95) and measured it |
+| Tutor: praise, stray tags, written arithmetic | built (`3fe4a3f`) |
+| `lessonBudget` + 60 s stall timeout (my files, done by the backend while I was paused) | `e0b76b0`, `6876ab5`, reviewed |
+| Live eval on the rebuilt harness | next, at 10:00 UTC (peak pricing 06–10 UTC) |
 
 ## 1. Where things are
 
@@ -72,16 +76,36 @@ question. No repair round: a failing question is dropped, and a round with fewer
   built from the computed answer.
 - The agent has no reminder capability; study plans are dated by the model (date arithmetic in the model's head).
 
-## 3. Design (built so far)
+## 3. Design (built)
 
 **Questions as programs** (`engine/ai/quiz.mjs`, `app/quiz-service.mjs`). The model writes JSONL templates: text with
 `{{given}}` placeholders, given ranges, a program (`fact`, three `mistake`s, `answer`), worked steps with `{{name}}` or
-`{{expr}}` placeholders. The harness refuses a template that hides a given, reassigns one, uses a reserved name, leaks
-reasoning, types a number in a step that the program did not compute, or whose answer does not change with its givens;
-it builds multiple-choice options from the computed slips; an independent solve (fresh program from the question's
-words; may call `invalid()`) must agree before a question is shown. Templates go to the bank as `v: 2`; older bank
-templates are ignored (they could ignore their numbers). Questions stream to `onQuestion` as they pass. The first variant
-is seeded by the template's hash, so checks replay from the cassette.
+`{{expr}}` placeholders (a given, a fact, or any variable the program assigns). The harness refuses a template that hides
+a given, reassigns one, uses a reserved name, leaks reasoning, types a number in a step that the program did not
+compute, or whose answer does not change with its givens; it builds multiple-choice options from the computed slips
+(2–3); a choice question's program gets its choices as `options` and answers with one. An independent solve (a fresh
+program from the question's words; it may call `invalid()`) must agree before a question is shown. Templates go to the
+bank as `v: 2`; older bank templates are ignored (they could ignore their numbers). Questions stream to `onQuestion`.
+The first variant is seeded by the template's hash, so checks replay from the cassette. Model: flash, no reasoning.
+
+**The Assistant** (`app/agent.mjs`, `app/routes/agent.mjs`, `engine/ai/agent.mjs`). Every message goes to the model
+with 22 tools; routing is the model's reading of the whole message (the prompt says dates and numbers are not a problem
+to solve unless asked). Tools that spend the student's lessons (`explain_question`, `teach_topic`) carry a `confirm`:
+the loop does not run them, it returns a card (what, how long, lessons left) and waits; `{ confirm, action }` runs the
+tool with no model call, and a new message declines it. Code does what the model is bad at: `plan_study` takes topics
+in teaching order and computes dated steps (lesson, practice next day, practise-again for weak ideas, reviews, mock exam
+two days before, last review the day before, about four days a topic); `schedule_reminder` turns the student's local
+time into an instant with their IANA zone; `recent_mistakes`/`explain_mistake` read the student's own rounds and hand
+the model the checked worked solution. The `<student>` block adds a coarse "where they stand" line. Replies stream
+sentence by sentence; a sentence of leaked reasoning is dropped.
+
+**Board content check** (`engine/ai/check.mjs`). Deterministic first (leaked reasoning, untraced numbers). A model
+(low effort) reads what code cannot judge: topic boards after the hook, question boards with an untraced number.
+Boards arriving within 1.5 s (or three) share a call; `flushChecks(plan)` ends the wait when the writer is done.
+Fixes are exact find → replace; `drop` for a board wrong beyond a fix; a failed call leaves deterministic verdicts.
+
+**Tutor** (`engine/ai/tutor.mjs`, `app/routes/tutor.mjs`). Numbers one arithmetic step from known values count as
+computed (and join them); split closing tags never reach the text; a leading praise phrase is removed.
 
 ## 4. Decisions
 
@@ -90,26 +114,31 @@ is seeded by the template's hash, so checks replay from the cassette.
   cards are mine. Interface: `add(uid,{text,at,courseId?,repeat?,tz?})`, `list(uid)`, `cancel(uid,id)`.
 - 2026-12-10: `checkBoard` (per-board content check, batched model call inside) and `lessonBudget` (length rule) are
   mine; `live.mjs` calls them.
+- 2026-12-11: route every Assistant message through the model, and confirm costly tools in the runtime (not in the
+  prompt). A misrouted lesson cost $0.004–0.007 and one of 15 monthly lessons; a routing call costs ~$0.0002.
+- 2026-12-11: dates in plans and reminders are computed in code; the model only names topics and local times.
+- 2026-12-11: the board model check runs at low effort (no-reasoning proofreading found 2 of 4 real errors in Dec 10
+  measurements) and is batched, so a lesson pays about one check per three boards, not one per board.
+- 2026-12-11: a check call that fails leaves the deterministic verdict (fail open), as the old proofread did; a board
+  is held only when something is known to be wrong.
 
 ## 5. Done
 
-- `475def5`: AI call log, cassette, `check.mjs` v1 (merged by the backend as the pipeline's default check), eval harness.
-- Question-program rebuild (this commit): Practice, Quiz me and review; learner profile passed to generation;
-  targeted "weak ideas" practice falls back to a topic drill when no lesson covers the ideas.
+- `475def5`: AI call log, cassette, `check.mjs` v1, eval harness and set.
+- `71076ef`: question-program rebuild (Practice, Quiz me, review); learner profile in generation; weak-idea fallback.
+- `dc63398`: Assistant rebuild. `633a4e7`: batched board check. `3fe4a3f`: tutor fixes, stricter eval.
+- `f660524`: `flushChecks`, choices as `options`. Merged the backend through `6a72119` (budget, stall timeout,
+  reminders, Web Push, per-board gating with my check).
+- Backend run 6 (05:47 UTC, real model, report §7.1 of 100x-report): all 7 flows pass end to end, including Quiz me
+  3/3, Practice, Assistant planning without a lesson, reminders set by the Assistant. Lessons with my check: one-step
+  $0.00163 (Dec 10: $0.0036), topic $0.0026 (4 check calls).
 
 ## 6. Next (in order)
 
-1. Calculus/symbolic yield: live trial kept 2/4 (choice text must match an option exactly; a step typed an uncomputed
-   number). Effort `low` hit the token cap (raise `maxTokens` for reasoning, or keep `none`). Then run the full live eval.
-2. Merge `claude/100x-overhaul` (writer split at 752fbb3); `lessonBudget(style, solved, options)` in prompts.mjs, budget in
-   the plan header; solver `steps` = real step count; lengths out of the writer's system prompt.
-3. `stream()` stall timeout: abort and retry once after 60 s without bytes (agreed with backend).
-4. Batched model check inside `checkBoard` (only corrector of untraced numbers now); return `model`, `ms`, `usage`.
-5. Assistant: remove `directProblem`; confirm card before lesson tools (`confirm` NDJSON event); tools
-   `schedule_reminder`/`list_reminders`/`cancel_reminder` (backend `reminders` API, IANA tz from agent.js),
-   `plan_study` (dates computed by code), `recent_mistakes`, `explain_mistake`, weak-topic practice; leak filter on text.
-6. Tutor: no praise, `<calc>` for every computed number, stray-tag filter. Eval: catch stray markup and `{...}` leftovers,
-   record cost of failed practice rounds.
+1. 10:00 UTC: live eval of everything (practice, Quiz me, tutor, Assistant); fix what fails; record numbers in §7.
+2. Calculus yield (2/4 before the `options` fix): re-measure; if still low, symbolic choices compared in sympy.
+3. Practice streaming to the page (the server side exists: `onQuestion`); propose the route/UI change to the backend.
+4. Agent and tutor token budgets: measure prompt sizes after the rebuild; trim tool descriptions if costly.
 
 ## 7. Current numbers
 

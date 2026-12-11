@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { answerText, checkReply, publicQuestion, questionValues } from '../../engine/ai/quiz.mjs';
 import { vetEvents } from '../../engine/ai/tutor.mjs';
-import { clampTz, readJson, send } from '../http.mjs';
+import { clampTz, readJson, send, startNdjson } from '../http.mjs';
 import { DAY, boardConcepts, confidence, jobEntries, lessonConcepts, lookupJob, mastery, normalizeConcept, openLearner, statusOf, two } from '../learner.mjs';
 import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
 
@@ -140,7 +140,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
   }
 
   // Standalone Topic Diagnostic, Course Drill, or Timed Mock Exam — $0.00 question_bank first, lean LLM fallback populates bank forever.
-  async function makePractice(uid, { mode = 'diagnostic', topic = '', courseId = '', jobId = '', concepts = [], count = null, level = 2, durationMin = null } = {}) {
+  async function makePractice(uid, { mode = 'diagnostic', topic = '', courseId = '', jobId = '', concepts = [], count = null, level = 2, durationMin = null } = {}, { onQuestion = null } = {}) {
     const cleanMode = ['diagnostic', 'drill', 'exam'].includes(mode) ? mode : 'diagnostic';
     const want = Math.max(2, Math.min(10, Number(count) || (cleanMode === 'exam' ? 6 : 4)));
     const lvl = Math.max(1, Math.min(3, Number(level) || 2));
@@ -178,24 +178,26 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const bankConcepts = conceptList.length ? conceptList : [normalizeConcept(cleanTopic)].filter(Boolean);
     const asked = learner.asked(uid, 20).map((x) => x.text).slice(0, 12);
     const sourceKey = targetJob ? `notes:${targetJob.id}` : course ? `course:${course.id}` : `topic:${bankConcepts[0] || cleanTopic.toLowerCase().slice(0, 40)}`;
+    // The round exists from the start and fills as questions pass their checks, so a streamed round can be answered
+    // while its later questions are still being checked.
+    const round = { id: randomBytes(5).toString('hex'), at: Date.now(), mode: cleanMode, topic: cleanTopic, courseId: course?.id || '',
+      courseName: course?.name || '', durationSec: 0, submitted: false, fromBank: false, concepts: [], questions: [] };
+    const take = async (q) => {
+      const kept = { ...q, concepts: q.concepts?.length ? q.concepts.map(normalizeConcept).filter(Boolean) : bankConcepts.slice(0, 2), job: targetJob?.id || null, part: null };
+      round.questions.push(kept);
+      round.concepts = [...new Set(round.questions.flatMap((x) => x.concepts || []))];
+      if (onQuestion) { learner.saveRound(uid, round, 'served'); await onQuestion(kept, round); }
+    };
     const gen = await generateQuizSet({
       db, userId: uid, jobId: targetJob?.id || null, part: null, sourceKey, concepts: bankConcepts,
       topic: cleanTopic, course: course?.name || targetJob?.subject || '', summary, formulas: [...new Set(formulas)].slice(0, 8),
       llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, n: want, partialBank: true, asked, learner: learner.learnerProfile(uid, bankConcepts),
-      stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), log,
+      stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), log, onQuestion: take,
     });
     if (!gen?.questions?.length) throw new Error('no verified practice questions could be generated');
-    const questions = gen.questions.map((q) => ({
-      ...q,
-      concepts: q.concepts?.length ? q.concepts.map(normalizeConcept).filter(Boolean) : bankConcepts.slice(0, 2),
-      job: targetJob?.id || null, part: null,
-    }));
-    const durationSec = cleanMode === 'exam' ? Math.max(120, Math.min(7200, (Number(durationMin) || Math.max(5, questions.length * 3)) * 60)) : 0;
-    return {
-      id: randomBytes(5).toString('hex'), at: Date.now(), mode: cleanMode, topic: cleanTopic, courseId: course?.id || '',
-      courseName: course?.name || '', durationSec, submitted: false, fromBank: gen.fromBank,
-      concepts: [...new Set(questions.flatMap((q) => q.concepts || []))], questions,
-    };
+    round.fromBank = gen.fromBank;
+    round.durationSec = cleanMode === 'exam' ? Math.max(120, Math.min(7200, (Number(durationMin) || Math.max(5, round.questions.length * 3)) * 60)) : 0;
+    return round;
   }
 
   function submitPracticeExam(uid, round, answers = {}, elapsedSec = 0) {
@@ -294,6 +296,22 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     }
     if (p === '/api/practice/round' && req.method === 'POST') {
       const body = await readJson(req, 32 * 1024);
+      if (body.stream) {
+        // NDJSON: the round's id at the first question, each question as it passes its checks, then the totals.
+        startNdjson(res);
+        const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
+        let opened = false;
+        try {
+          const round = await makePractice(uid, body, { onQuestion: (q, r) => {
+            if (!opened) { opened = true; write({ type: 'round', round: r.id, mode: r.mode, topic: r.topic, courseId: r.courseId, courseName: r.courseName }); }
+            write({ type: 'question', question: { ...publicQuestion(q), concepts: q.concepts } });
+          } });
+          if (!round) write({ type: 'error', error: 'Provide a topic, course, or concept to practise.' });
+          else { learner.saveRound(uid, round, 'served'); write({ type: 'done', durationSec: round.durationSec, concepts: round.concepts, ...(round.fromBank && { fromBank: true }) }); }
+        } catch (e) { log(`practice: ${e.message}`); write({ type: 'error', error: 'Could not generate verified questions right now. Try again.' }); }
+        res.end();
+        return true;
+      }
       let round;
       try { round = await makePractice(uid, body); }
       catch (e) { log(`practice: ${e.message}`); return send(res, 502, { error: 'Could not generate verified questions right now. Try again.' }); }

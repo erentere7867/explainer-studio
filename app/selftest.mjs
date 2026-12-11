@@ -1637,6 +1637,15 @@ try {
       const examRound2 = await examRound2Res.json();
       assert.equal(examRound2.fromBank, true);
       assert.equal(examRound2.questions.length, 2);
+      // A streamed practice round: its id comes with the first question, each question as it passes, then the totals;
+      // the first question can be answered before the round is done.
+      const streamed = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'drill', topic: 'Ideal gas', concepts: ['ideal gas law'], count: 2, level: 1, stream: true }));
+      const evs = (await streamed.text()).trim().split('\n').map((l) => JSON.parse(l));
+      assert.deepEqual(evs.map((e) => e.type), ['round', 'question', 'question', 'done']);
+      assert.deepEqual(Object.keys(evs[1].question), ['id', 'text', 'options', 'unit', 'concepts']); // no answer, no mistakes
+      const firstAnswer = await callAs(aliceCk, '/api/practice/answer', json('POST', { round: evs[0].round, id: evs[1].question.id, reveal: true }));
+      assert.equal(firstAnswer.status, 200);
+      assert.ok((await firstAnswer.json()).answer);
 
       // Course Living Cheat Sheet (200 for owner of course, 404 for Bob)
       const ccsRes = await callAs(aliceCk, `/api/courses/${aliceChem.id}/cheatsheet`);
