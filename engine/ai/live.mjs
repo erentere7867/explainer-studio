@@ -13,7 +13,7 @@ import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fi
 import { formatReport, isBlockingLessonError, lessonContext, liveBoardReport, validateBoard, validateLesson } from '../plan/validate.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { ttsUsage } from '../tts.mjs';
-import { checkBoard } from './check.mjs';
+import { checkBoard, flushChecks } from './check.mjs';
 import { totals } from './prices.mjs';
 import { runPythonAsync, warmPython } from './python.mjs';
 import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
@@ -283,6 +283,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       },
     });
     mark('lesson written');
+    flushChecks(plan); // no board is coming after these: the last ones are checked at once
     emit('stage', { stage: 'recording', label: 'Recording the last boards' });
     const fates = await Promise.all(readies);
     if (!topic && !accepted.some((b) => b?.role === 'answer')) {
