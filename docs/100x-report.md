@@ -153,6 +153,11 @@ shared or backend files:
   is recorded as a call of stage `check` (add `model` and `ms` to the verdict when there was a model call).
   `untraced` is logged into the lesson summary; nothing corrects those numbers until your batched model check lands,
   so it is the remedy the topic lessons now wait for (the proofread caught 4 real errors in one topic lesson).
+- **2026-12-11: the AI side paused (usage limit) after `71076ef`; the backend takes two items of its queue**, so the
+  lesson numbers can move: (1) `lessonBudget(style, solved, options)` in `prompts.mjs`, `budget` stated in
+  `lessonRequest`'s user message and copied into the header as `plan.budget`; (2) the 60 s no-bytes stall timeout with
+  one retry in `stream()` (`provider.mjs`). Each change is listed under §6 with its commit. Still the AI side's:
+  the batched model check in `checkBoard`, the Assistant rebuild (confirm cards, the reminders tool, intent routing).
 - Reminders landed (backend, `b2e9183`+): `app/reminders.mjs` with `add(uid, { text, at, repeat?, tz?, courseId? })`
   (`repeat`: null | daily | weekdays | weekly; `tz`: IANA name such as `Europe/Istanbul`, kept right across
   daylight-saving changes, or minutes as `getTimezoneOffset()` gives them, a fixed offset), `list(uid)` sorted by next
