@@ -1,0 +1,461 @@
+{
+ "label": "final-flows-1",
+ "at": "2026-12-11T16:04:14.120Z",
+ "engine": "real",
+ "lessons": [
+  {
+   "id": "photo-mc",
+   "ok": true,
+   "error": null,
+   "jobId": "f2f989515959",
+   "part": "q01",
+   "read": 2.22,
+   "lessonStarted": 2.22,
+   "firstPlayable": 2.82,
+   "lastBoard": 17.93,
+   "done": 18.93,
+   "stall": 0,
+   "boards": 11,
+   "seconds": 258.2,
+   "words": 472,
+   "calls": 4,
+   "output": 3522,
+   "thinking": 579,
+   "usd": 0.00269,
+   "by": {
+    "extract": {
+     "events": 1,
+     "input": 993,
+     "cached": 768,
+     "output": 268,
+     "thinking": 0,
+     "usd": 0.0002
+    },
+    "lesson": {
+     "events": 1,
+     "input": 9429,
+     "cached": 4352,
+     "output": 3522,
+     "thinking": 579,
+     "usd": 0.0025
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 996,
+     "thinking": 579,
+     "ms": 4340
+    },
+    "check": {
+     "calls": 2,
+     "output": 142,
+     "thinking": 0,
+     "ms": 1692
+    },
+    "planner": {
+     "calls": 1,
+     "output": 2384,
+     "thinking": 0,
+     "ms": 9482
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 4.4,
+    "lesson header written": 5.8,
+    "first lesson board written": 7.3,
+    "lesson written": 13.9,
+    "all boards built": 15.4,
+    "done": 16.1
+   }
+  },
+  {
+   "id": "one-step-typed",
+   "ok": true,
+   "error": null,
+   "jobId": "3bf2b7094c2e",
+   "part": "q01",
+   "read": 0.07,
+   "lessonStarted": 0.07,
+   "firstPlayable": 0.57,
+   "lastBoard": 14.34,
+   "done": 15.08,
+   "stall": 0,
+   "boards": 5,
+   "seconds": 151.6,
+   "words": 318,
+   "calls": 3,
+   "output": 1894,
+   "thinking": 459,
+   "usd": 0.00131,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 6505,
+     "cached": 3712,
+     "output": 1894,
+     "thinking": 459,
+     "usd": 0.00131
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 65,
+     "thinking": 40,
+     "ms": 777
+    },
+    "solver": {
+     "calls": 1,
+     "output": 580,
+     "thinking": 419,
+     "ms": 4410
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1249,
+     "thinking": 0,
+     "ms": 9372
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 4.5,
+    "lesson header written": 6.1,
+    "first lesson board written": 8.7,
+    "lesson written": 13.9,
+    "all boards built": 14,
+    "done": 14.5
+   }
+  },
+  {
+   "id": "mc-he-emission",
+   "ok": true,
+   "error": null,
+   "jobId": "f940f040958f",
+   "part": "q01",
+   "read": 0.07,
+   "lessonStarted": 0.07,
+   "firstPlayable": 0.53,
+   "lastBoard": 13,
+   "done": 13.8,
+   "stall": 0,
+   "boards": 9,
+   "seconds": 188.9,
+   "words": 340,
+   "calls": 4,
+   "output": 2864,
+   "thinking": 446,
+   "usd": 0.00205,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 8333,
+     "cached": 4096,
+     "output": 2864,
+     "thinking": 446,
+     "usd": 0.00205
+    }
+   },
+   "stages": {
+    "solver": {
+     "calls": 1,
+     "output": 801,
+     "thinking": 446,
+     "ms": 3829
+    },
+    "check": {
+     "calls": 2,
+     "output": 244,
+     "thinking": 0,
+     "ms": 1759
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1819,
+     "thinking": 0,
+     "ms": 7615
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "solved": 3.9,
+    "lesson header written": 4.9,
+    "first lesson board written": 6.8,
+    "lesson written": 11.5,
+    "all boards built": 12.7,
+    "done": 13.2
+   }
+  },
+  {
+   "id": "open-incline",
+   "ok": true,
+   "error": null,
+   "jobId": "2537502024d9",
+   "part": "q01-explain",
+   "read": 0.06,
+   "lessonStarted": 0.06,
+   "firstPlayable": 0.61,
+   "lastBoard": 12.4,
+   "done": 13.3,
+   "stall": 0,
+   "boards": 7,
+   "seconds": 224.5,
+   "words": 450,
+   "calls": 3,
+   "output": 2974,
+   "thinking": 908,
+   "usd": 0.00198,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 7288,
+     "cached": 3456,
+     "output": 2974,
+     "thinking": 908,
+     "usd": 0.00198
+    }
+   },
+   "stages": {
+    "solver-b": {
+     "calls": 1,
+     "output": 366,
+     "thinking": 260,
+     "ms": 2145
+    },
+    "solver": {
+     "calls": 1,
+     "output": 918,
+     "thinking": 648,
+     "ms": 4620
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1690,
+     "thinking": 0,
+     "ms": 7207
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.3,
+    "solved": 4.7,
+    "lesson header written": 6.3,
+    "first lesson board written": 8.1,
+    "lesson written": 11.9,
+    "all boards built": 12.1,
+    "done": 12.7
+   }
+  },
+  {
+   "id": "topic-chain-rule",
+   "ok": true,
+   "error": null,
+   "jobId": "571de120ace8",
+   "part": "t01-topic",
+   "read": null,
+   "lessonStarted": 0.01,
+   "firstPlayable": 0.5,
+   "lastBoard": 15.28,
+   "done": 16.19,
+   "stall": 0,
+   "boards": 9,
+   "seconds": 256.3,
+   "words": 549,
+   "calls": 4,
+   "output": 2181,
+   "thinking": 0,
+   "usd": 0.00154,
+   "by": {
+    "lesson": {
+     "events": 1,
+     "input": 10015,
+     "cached": 5632,
+     "output": 2181,
+     "thinking": 0,
+     "usd": 0.00154
+    }
+   },
+   "stages": {
+    "check": {
+     "calls": 3,
+     "output": 188,
+     "thinking": 0,
+     "ms": 3665
+    },
+    "planner": {
+     "calls": 1,
+     "output": 1993,
+     "thinking": 0,
+     "ms": 14117
+    }
+   },
+   "engine": {
+    "opening board written": 0,
+    "first board playable": 0.2,
+    "designed": 4,
+    "lesson header written": 4,
+    "solved": 4.1,
+    "first lesson board written": 5.3,
+    "lesson written": 14.2,
+    "all boards built": 15,
+    "done": 15.6
+   }
+  }
+ ],
+ "flows": {
+  "answer-check": {
+   "solved": {
+    "option": "C",
+    "value": 108.52107479272475,
+    "unit": "nm",
+    "agreement": "verified-single",
+    "asked": "What wavelength is emitted when a He+ electron transitions from n = 5 to n = 2?",
+    "idea": "Hydrogen-like ions follow the Rydberg formula with nuclear charge factor Z².",
+    "trap": "Forgetting the Z² = 4 factor for He+ gives a much longer wavelength.",
+    "steps": [
+     "What is the term difference 1/2² − 1/5²?",
+     "What is the wavenumber using Z² = 4 for He+?",
+     "Invert the wavenumber to get the wavelength in nm."
+    ]
+   },
+   "ok": true,
+   "why": null
+  },
+  "tutor": {
+   "status": 200,
+   "firstText": 1.11,
+   "ms": 1.88,
+   "text": "For a hydrogen-like ion the nucleus has charge $Ze$, so the electron feels a pull $Z$ times stronger. Everything that depends on the pull — energy, and so wavenumber — scales with $Z\\times Z=Z^2$. For He+,  $Z=2$, so the factor is $2^2=4$. That is why the same term difference gives a line $4$ times shorter in wavelength ($434$ nm → $108.5$ nm).\n\n",
+   "usd": 0.00021,
+   "by": {
+    "tutor": {
+     "events": 1,
+     "input": 1484,
+     "cached": 512,
+     "output": 110,
+     "thinking": 0,
+     "usd": 0.00021
+    }
+   },
+   "ok": true,
+   "why": null
+  },
+  "quiz-me": {
+   "status": 200,
+   "error": null,
+   "ms": 9.36,
+   "questions": 3,
+   "fromBank": false,
+   "sample": "An electron in a hydrogen atom drops from $n = 5$ to $n = 1$. What is the wavelength of the emitted photon? Use $R = 1.097 \\times 10^7\\ \\text{m}^{-1}$.",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00145,
+   "by": {
+    "quiz": {
+     "events": 1,
+     "input": 3378,
+     "cached": 1664,
+     "output": 1972,
+     "thinking": 0,
+     "usd": 0.00145
+    }
+   },
+   "ok": true,
+   "why": null
+  },
+  "practice": {
+   "status": 200,
+   "error": null,
+   "firstQuestion": 3.45,
+   "ms": 11.97,
+   "questions": 3,
+   "sample": "A photon from a hydrogen emission line has energy $3.4$ eV. Using $E = hc/\\lambda$ with $hc = 1240$ eV·nm, what is its wavelength in nm?",
+   "graded": {
+    "correct": false,
+    "done": false
+   },
+   "usd": 0.00225,
+   "by": {
+    "practice": {
+     "events": 1,
+     "input": 6068,
+     "cached": 3072,
+     "output": 2992,
+     "thinking": 0,
+     "usd": 0.00225
+    }
+   },
+   "ok": true,
+   "why": null
+  },
+  "assistant-plan": {
+   "status": 200,
+   "firstText": 0.73,
+   "ms": 0.73,
+   "events": [
+    "thread",
+    "ask",
+    "done"
+   ],
+   "text": "[ask: Which course is the exam on 22 Dec for? (Physics / Mathematics / Computer science / Something else (I'll type it))]",
+   "usd": 0.00008,
+   "by": {
+    "agent": {
+     "events": 1,
+     "input": 3486,
+     "cached": 3328,
+     "output": 82,
+     "thinking": 0,
+     "usd": 0.00008
+    }
+   },
+   "ok": true,
+   "why": null
+  },
+  "reminder-api": {
+   "ok": true,
+   "why": null
+  },
+  "assistant-remind": {
+   "status": 200,
+   "firstText": 2.47,
+   "ms": 2.65,
+   "events": [
+    "doing",
+    "cards",
+    "text",
+    "done"
+   ],
+   "text": "Done: a reminder to review the Rydberg formula, starting today Fri 11 Dec at 19:00 and repeating every weekday.\n\nFor the 22 Dec exam, which course is it in and what topics does it cover? Then I can build a study plan up to that date.",
+   "usd": 0.00015,
+   "by": {
+    "agent": {
+     "events": 1,
+     "input": 7338,
+     "cached": 7040,
+     "output": 146,
+     "thinking": 0,
+     "usd": 0.00015
+    }
+   },
+   "reminders": [
+    {
+     "id": "dd7f1084d5f9",
+     "text": "Review the Rydberg formula",
+     "at": 1797015600000,
+     "repeat": "weekdays",
+     "courseId": null
+    }
+   ],
+   "ok": true,
+   "why": null
+  }
+ }
+}

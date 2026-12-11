@@ -295,11 +295,12 @@ board before it are ready → join. A missing or failed answer board becomes a d
 
 ## 7. Next
 
-Open (AI side, reported with data, 2026-12-11 12:05 UTC):
+Open (AI side, reported with data):
 1. Multiple-choice solver reasoning swings 300–1,700 thinking tokens (3.9–16.1 s): MC lessons' remaining cost and the
-   only mid-lesson wait left (5.4 s when the solve outlasts the question board).
-2. A short per-call deadline for small model calls (one no-reasoning check call took ~38 s for 33 tokens).
-3. Question yield in Practice and Quiz me varies by run (run 12: 0 of 3 and 2 of 3 on atomic spectra).
+   only wait left (2 of 7 final runs: the solve outlasted the question board).
+
+Closed by the AI side's `218a3b0`: board checks have a deadline (15 s, 45 s with reasoning); a refused question
+template is repaired once (Quiz me and Practice 3 of 3 in both final runs).
 
 Backend, not done (considered, with reasons):
 - `migrateLegacy`: a finished one-time migration, but four app-test fixtures load jobs through it.
@@ -420,6 +421,24 @@ Quiz me gave 2 of 3 ($0.00239) and Practice 0 of 3 ("could not generate verified
 atomic-spectra lesson; the AI side's own trial of the same fix kept 3 of 3, so question yield still varies by run
 (reported).
 
+**Final verification (2026-12-11 16:02–16:07 UTC, after the AI side's `218a3b0`: a refused question template is
+repaired once; board checks have a deadline).** Two full runs (`13-final-{1,2}.json`): **every main flow passed both
+times** (answer check, tutor, Quiz me 3 of 3, Practice 3 of 3 with its first question at 3.5 s and 4.8 s, Assistant
+planning with no lesson started, reminders by API and by the Assistant), all five lessons were made, and no lesson
+made a student wait. Medians over the seven fresh runs since the board check stopped reasoning on question boards
+(runs 11, 12, 13; same lesson pipeline):
+
+| Lesson | runs | first playable s | whole lesson s (range) | runs with a wait | boards | words | cost $ (range) | vs baseline: faster / cheaper |
+|---|---|---|---|---|---|---|---|---|
+| one-step typed | 7 | 0.57 | **8.1** (7.1–15.3) | 0 of 7 | 5 | 239 | **0.00128** (0.00093–0.00171) | **3.1x / 3.4x** |
+| open incline (`explain`) | 7 | 0.57 | **12.1** (11.2–21.1) | 0 of 7 | 7 | 352 | **0.00182** (0.00173–0.00217) | **3.0x / 2.9x** |
+| topic chain rule | 7 | 0.53 | **11.7** (8.9–25.2) | 0 of 7 | 9 | 522 | **0.00162** (0.00138–0.00311) | **2.2x / 2.5x** |
+| MC He+ (`teach`) | 7 | 0.54 | **16.2** (13.0–40.5) | 2 of 7 | 12 | 514 | **0.00257** (0.00200–0.00325) | **1.8x / 2.0x** |
+| photo upload, MC | 7 | 2.20 | **15.0** (12.8–17.9) | 0 of 7 | 11 | 472 | **0.00244** (0.00191–0.00325) | – (not in the baseline) |
+
+What remains: the MC lesson's solver reasoning still swings (in 2 of 7 runs the solve outlasted the question board and
+the student waited before the second board); it is the AI side's open item.
+
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
@@ -439,7 +458,8 @@ atomic-spectra lesson; the AI side's own trial of the same fix kept 3 of 3, so q
 | 2026-12-11 11:45 | One real lesson for the lesson-health check | $0.0014 |
 | 2026-12-11 11:50 | One MC lesson kept, to see which numbers were untraced | $0.0030 |
 | 2026-12-11 11:52 | Runs 11 ×4 (5 lessons each) and run 12 (5 lessons + 7 flows) | ≈ $0.056 |
-| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.22 | |
+| 2026-12-11 16:02 | Runs 13 ×2: 5 lessons + 7 flows each (`13-final-{1,2}.json`) | $0.0295 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.25 | |
 
 ---
 
@@ -469,14 +489,14 @@ atomic-spectra lesson; the AI side's own trial of the same fix kept 3 of 3, so q
   it split into (the AI side's), the CLI 205 → 178; backend-owned files overall +709 / −610 lines, which includes
   ~260 lines of new features (reminders, Web Push, lesson health, the topic card and answer board).
 
-**Numbers (medians of 5 fresh runs, §7.1, final):** one-step 3.2x faster / 3.4x cheaper; open 3.0x / 2.9x; topic
-2.2x / 2.5x; MC 1.5x / 1.7x. First boards: ~0.55 s for questions and topics, ~2.2 s for a photo. The MC lesson is held
-back by its solver's reasoning variance and an occasional slow check call (both on the AI side, reported).
+**Numbers (medians of 7 fresh runs, §7.1, final):** one-step 3.1x faster / 3.4x cheaper; open 3.0x / 2.9x; topic
+2.2x / 2.5x; MC 1.8x / 2.0x. First boards ~0.55 s for questions and topics (topics were 3.7 s), ~2.2 s for a photo.
+Every main flow passed end to end on the real model in both final runs. The MC lesson's solver reasoning still swings
+(the AI side's open item): in 2 of 7 runs its student waited before the second board.
 
 **What I would do next:**
-1. With the AI side: bound the solver's reasoning for multiple-choice questions (its 300–1,700-token swing is MC's
-   remaining cost and the only mid-lesson wait left) and give small model calls a short deadline; make question
-   yield in Practice and Quiz me stable (2/3 and 0/3 in the last run on one topic, 3/3 in the AI side's trial).
+1. With the AI side: bound the solver's reasoning for multiple-choice questions; its 300–1,700-token swing is MC's
+   remaining cost and the only wait a student still meets (2 of 7 runs).
 2. Narration on a GPU worker: with the per-board pipeline, narration is now the only thing between a written board
    and the student; Kokoro on this CPU is ~1x real time.
 3. Run the lesson-health metrics on real students for a week and set alerts on p90 first board, stalls and fallbacks.
