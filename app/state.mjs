@@ -1,4 +1,5 @@
 // Engine event reducer for job lesson state and coalesced async persistence.
+import { leaked } from '../engine/ai/check.mjs';
 import { writeAtomic, writeAtomicSync } from '../engine/shared/fs.mjs';
 export { writeAtomic, writeAtomicSync };
 
@@ -8,6 +9,8 @@ export const STEPS = {
 };
 export const EXPECTED = { teach: 9, explain: 6, quick: 4, topic: 8 };
 const round = (x) => +x.toFixed(6);
+/** Model-written text a student may read: a line that shows the model's own reasoning is left out. */
+export const readable = (t) => (typeof t === 'string' && t.trim() && !leaked(t) ? t : null);
 
 export function applyEvent(l, e, now = Date.now()) {
   const at = +((now - (l.started ?? now)) / 1000).toFixed(1);
@@ -21,8 +24,9 @@ export function applyEvent(l, e, now = Date.now()) {
     if (l.built) timeline['first board'] ??= at;
     bump(30 + (60 * l.built) / (l.total || Math.max(EXPECTED[l.explanation] || EXPECTED.teach, l.built + 1)));
   } else if (e.type === 'solved') {
+    const [asked, idea, trap, steps] = [readable(e.asked), readable(e.idea), readable(e.trap), (e.steps || []).filter(readable)];
     l.solved = { option: e.option ?? null, value: e.value ?? null, unit: e.unit ?? null, agreement: e.agreement ?? null,
-      ...(e.asked && { asked: e.asked }), ...(e.idea && { idea: e.idea }), ...(e.trap && { trap: e.trap }), ...(e.steps?.length && { steps: e.steps }) };
+      ...(asked && { asked }), ...(idea && { idea }), ...(trap && { trap }), ...(steps.length && { steps }) };
     timeline.solved ??= at; bump(25);
   } else if (e.type === 'designed') {
     l.design = { ...(e.title && { title: e.title }), ...(e.goal && { goal: e.goal }), ...(e.next && { next: e.next }) };

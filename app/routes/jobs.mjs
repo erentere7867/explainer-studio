@@ -8,7 +8,7 @@ import { parseMultipart, readJson, reply } from '../http.mjs';
 import { MAX_UPLOAD, userSettingsFor } from '../jobs.mjs';
 import { planOf } from '../plans.mjs';
 import { clip } from '../sqlite.mjs';
-import { EXPECTED, STEPS } from '../state.mjs';
+import { EXPECTED, STEPS, readable } from '../state.mjs';
 
 const parseConstants = (raw) => (!raw ? [] : Array.isArray(raw) ? raw : String(raw).split(/\n|;\s*/).map((l) => l.trim()).filter(Boolean));
 
@@ -26,7 +26,7 @@ function extractFormulas(plan, solvedData) {
     if (blk.type === 'math' && blk.tex) push(`$${blk.tex}$`);
     else if (blk.type === 'box' && blk.kind === 'rule' && blk.text) push(blk.text);
   }
-  if (!formulas.length) for (const step of solvedData?.solved?.steps || []) if (/[=×÷^]/.test(step)) push(step);
+  if (!formulas.length) for (const step of solvedData?.solved?.steps || []) if (readable(step) && /[=×÷^]/.test(step)) push(step);
   return formulas;
 }
 
@@ -46,9 +46,9 @@ async function compileCheatsheet({ config, jobs, learning, job, user }) {
     const opt = verified?.option || plan?.answer?.option || null;
     const val = verified?.value != null ? `${+Number(verified.value).toPrecision(4)}${verified.unit ? ` ${verified.unit}` : ''}` : '';
     items.push({
-      qid: q.id, id: q.id, part, topic: plan?.topic || q.topic || '', keySentence: plan?.key_sentence || solvedData?.solved?.big_idea || '',
+      qid: q.id, id: q.id, part, topic: plan?.topic || q.topic || '', keySentence: plan?.key_sentence || readable(solvedData?.solved?.big_idea) || '',
       answer: { option: opt, text: plan?.answer?.text || val || (opt && q.options?.[LETTERS.indexOf(opt)]) || '' },
-      formulas: extractFormulas(plan, solvedData), values: extractValues(plan, solvedData), trap: solvedData?.solved?.trap || '',
+      formulas: extractFormulas(plan, solvedData), values: extractValues(plan, solvedData), trap: readable(solvedData?.solved?.trap) || '',
     });
   }
   return { jobId: job.id, title: job.title || job.name || 'Exam Cheat Sheet', subject: job.subject || '', readiness: learning?.readinessFor?.(user.id, job) || null, constants: parseConstants(job.constants), questions: items };

@@ -405,7 +405,11 @@ const { openLedger } = await import('./ledger.mjs');
   assert.deepEqual([l.end.firstBoard, l.end.stall, l.timeline['mid-lesson stall']], [6.2, 4.5, 4.5]);
   applyEvent(l, { type: 'failed', error: 'no answer', published: 4 });
   assert.deepEqual([l.end.ok, l.end.error, l.built], [false, 'no answer', 4]);
-  console.log('ok app: engine events become the lesson state (stage, progress, boards, answer, cost, timeline, end)');
+  // The solver's analysis reaches the answer card only where it reads as teaching, not as the model correcting itself.
+  applyEvent(l, { type: 'solved', option: 'B', value: 12.01, unit: 'L', agreement: 'agree', asked: 'the volume of gas', idea: 'Wait, check: that is wrong',
+    trap: 'using °C instead of kelvin', steps: ['How many moles?', 'Actually, no: recompute the moles', 'What volume?'] });
+  assert.deepEqual([l.solved.asked, l.solved.idea, l.solved.trap, l.solved.steps], ['the volume of gas', undefined, 'using °C instead of kelvin', ['How many moles?', 'What volume?']]);
+  console.log('ok app: engine events become the lesson state (stage, progress, boards, answer, cost, timeline, end); leaked reasoning stays out of the answer card');
 
   const tmp = mkdtempSync(join(tmpdir(), 'explainer-saves-'));
   const writes = [];
