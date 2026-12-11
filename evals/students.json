@@ -9,7 +9,8 @@
  "quiz": [
   {"id": "water-moles", "plan": "evals/fixtures/water-moles.plan.json", "solved": "evals/fixtures/water-moles.solved.json", "rounds": 2},
   {"id": "dot-cross", "plan": "evals/fixtures/dot-cross.plan.json"},
-  {"id": "partial-derivatives", "plan": "evals/fixtures/partial-derivatives.plan.json"}
+  {"id": "partial-derivatives", "plan": "evals/fixtures/partial-derivatives.plan.json"},
+  {"id": "he-emission", "plan": "evals/fixtures/he-emission.plan.json", "solved": "evals/fixtures/he-emission.solved.json"}
  ],
  "tutor": [
   {"id": "why-times-two", "lesson": "water-moles", "board": 4, "message": "Why do we multiply hydrogen's mass by 2?"},
