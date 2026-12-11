@@ -933,6 +933,14 @@ await test('quiz: a round streams; a question is shown only after an independent
   assert.equal(r.questions[0].options.length, 4); // the first of a mixed round is multiple choice when three slips are computed
   assert.equal(r.templates[0].v, 2);
   assert.equal(r.calls, 2);
+  // A template refused for something fixable goes back once with the reason, and its corrected line is checked again.
+  const dir3 = mkdtempSync(join(tmpdir(), 'quiz-round-'));
+  writeFileSync(join(dir3, 'quiz-1.txt'), JSON.stringify({ ...heat, steps: ['q = C × ΔT = {{heat_absorbed}} kJ.'] }));
+  writeFileSync(join(dir3, 'quiz-repair-1.txt'), JSON.stringify(heat));
+  writeFileSync(join(dir3, 'verify-1.txt'), JSON.stringify({ python: `answer(${values.c} * ${values.dt}, unit='kJ')` }));
+  r = await writeRound({ request: 'TOPIC: calorimetry', llm: `replay:${dir3}`, n: 1, stage: 'quiz', log: () => {} });
+  assert.deepEqual([r.questions.length, r.rejected, r.calls], [1, [], 3]); // the round, the repair, the cross-check
+  rmSync(dir3, { recursive: true, force: true });
   // The bank serves only v2 templates (older ones could ignore their numbers) and records a $0 use.
   const used = [], db = { findQuestionTemplates: () => [{ id: 'old', template: { text_tpl: 'x', python: 'answer(1)' } }, { id: 'new', template: { ...heat, v: 2, options: [] } }],
     bumpTemplateUse: (id) => used.push(id), recordUsage: (u) => used.push(u.usd) };
