@@ -273,17 +273,6 @@ THE BOARD:
 ${JSON.stringify(board)}`;
 }
 
-export function boardWritePrompt(plan, at, { role, title, style, options = {}, next = null, note = '' }) {
-  const st = effectiveStyle(style || plan.style, options), before = plan.boards[at - 1];
-  const pauses = st.pauses[1] ? 'Pauses: only where this role asks for one; beat after reveals answer.' : 'No pauses.';
-  return `${lessonBrief(plan)}
-${boardExtras(plan, at, null)}
-WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next ? `, before "${next}"` : ', last board'}): role "${role}", title "${title}".
-Role (${st.name}): ${st.roleText(role)}
-${pauses}${note ? `\n${note}` : ''}
-${before ? `THE BOARD BEFORE IT (match colours, symbols, voice):\n${JSON.stringify(before)}` : ''}`;
-}
-
 /**
  * A drawing-only repair: the one broken block with its errors, what the voice says while it is drawn, the colour key
  * and its catalogue entry. The answer is the corrected block alone (a few hundred tokens, not a whole board).
@@ -300,17 +289,9 @@ THE BLOCK:
 ${JSON.stringify(block)}`;
 }
 
-// ── Proofreading ────────────────────────────────────────────────────────────────────────────────
-// One cheap pass over a written lesson before its later boards are published: real errors only, answered as exact
-// find → replace patches (usually none), never a rewrite.
-
-export const PROOF_SYSTEM = `You proofread a narrated lesson before students see it. Report only real errors: wrong arithmetic or numbers, a wrong formula, derivative or fact, an answer that does not follow from the lesson's own results, narration that contradicts its board. Ignore style, wording and length.
-Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}]}. Usually {"fixes":[]}.
-- "find" is copied exactly from that board's narration or board text, as short as still unique. When the narration and the board text are both wrong, give one fix for each.
-- Write numbers the way the board already writes them; in narration, say symbols in words.`;
-
+// ── What a board says ─────────────────────────────────────────────────────────────────────────
 const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
-/** The text a board shows (not its ids, colours or layout): what a proofreader needs to read. */
+/** The text a board shows (not its ids, colours or layout): what a check needs to read. */
 export function boardTexts(board) {
   const out = [];
   const walk = (v, key) => {
@@ -320,12 +301,4 @@ export function boardTexts(board) {
   };
   for (const beat of board?.beats || []) for (const blk of beat?.show || []) walk(blk);
   return out;
-}
-
-export function proofPrompt(plan, boards, from) {
-  const facts = factTable(plan.facts);
-  return `${facts ? `FACTS (computed by code; these are right):\n${facts}\n\n` : ''}THE LESSON (boards ${from + 1}–${boards.length} can still be fixed; earlier ones are context)
-${boards.map((b, k) => `BOARD ${k + 1} · ${b.role} · "${b.title}"
-  says: ${(b.beats || []).map((x) => x?.say).filter(Boolean).join(' ')}
-  shows: ${boardTexts(b).join(' | ')}`).join('\n')}`;
 }

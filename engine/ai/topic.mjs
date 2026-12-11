@@ -62,17 +62,3 @@ export function designSummary(d) {
 
 /** The design's words: the givens a board may type as digits (the hook's and the example's). */
 export const topicSource = (design) => [design.hook, design.plan, design.example?.question, design.goal].filter((x) => typeof x === 'string').join('\n');
-
-/** The boards of a topic lesson, for writing one the author left out. */
-export function topicOutline(design, header = {}) {
-  const j = (...parts) => parts.filter(Boolean).join(' ');
-  return [
-    { role: 'hook', title: null, note: j(design.hook && `Situation and puzzle: ${design.hook}`, 'No formula; the puzzle stays open; end with a prediction pause.') },
-    { role: 'picture', title: 'Picture it: …', note: 'The hook\'s situation as one drawing built part by part; no formula, no answer yet.' },
-    { role: 'build', title: null, note: j('One new idea in plain words, then its name, symbol and unit.', header.key_sentence && `End with the exact key sentence: ${header.key_sentence}`) },
-    { role: 'example', title: 'Worked example', note: j(design.example?.question && `Question: ${design.example.question}`, 'Set it up from the picture, one visible step at a time, box the result.') },
-    { role: 'mistake', title: 'The usual mistake', note: 'The slip students make when using the idea, why it tempts, the case that breaks it, the right idea.' },
-    { role: 'try', title: 'Your turn', note: 'One new case, a pause of 5 s, then the answer and the one-line reason.' },
-    { role: 'recap', title: 'Recap', note: j(header.key_sentence && `Exact key sentence: ${header.key_sentence}`, design.next && `Next: ${design.next}`) },
-  ];
-}
