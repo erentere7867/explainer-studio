@@ -287,7 +287,8 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
     if (r[1] < rank) err(path, `a "${b.role}" board cannot come after a "${last}" board`, `order the boards as the template does: ${Object.keys(style.ranks).sort((a, c) => style.ranks[a][0] - style.ranks[c][0]).join(' → ')}`);
     rank = Math.max(rank, r[0]); last = b.role;
   });
-  for (const [role, n] of Object.entries(style.required)) if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
+  const required = plan.budget?.roles ? Object.fromEntries(Object.entries(style.required).filter(([r]) => plan.budget.roles.includes(r))) : style.required;
+  for (const [role, n] of Object.entries(required)) if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
   for (const [role, n] of Object.entries(style.max || {})) if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, `merge ${role} boards: each board can carry two short ${role === 'step' ? 'calculations' : 'points'}`);
   const first = style.first || 'question';
   if (plan.boards[opener]?.role !== first) err(`boards[${opener}]`, `the first board must be the ${first}`, style.roleText(first));
@@ -297,7 +298,8 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   const pauses = boards.reduce((a, b) => a + b.pauses, 0), keyCount = boards.reduce((a, b) => a + b.keyCount, 0);
   const totalWords = boards.reduce((a, b) => a + b.words, 0), pauseSecs = boards.reduce((a, b) => a + b.pauseSecs, 0);
   const answerCue = boards.map((b) => b.answerCue).filter(Boolean).at(-1) || null;
-  if (pauses < style.pauses[0] || pauses > style.pauses[1]) err('boards', `${pauses} pauses; the ${style.name} style uses ${style.pauses[0]}–${style.pauses[1]}`, pauses < style.pauses[0] ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate or the recap questions' : 'remove some pauses');
+  const [few, many] = plan.budget?.pauses || style.pauses;
+  if (pauses < few || pauses > many) err('boards', `${pauses} pauses; ${plan.budget?.pauses ? 'this lesson\'s budget is' : `the ${style.name} style uses`} ${few}–${many}`, pauses < few ? 'add "pause" to beats that ask a prediction, a one-step calculation, an estimate or the recap questions' : 'remove some pauses');
   if (keyCount < style.keyRepeats) err('key_sentence', `the key sentence is said word for word ${keyCount} time(s); this style needs ${style.keyRepeats}`, style.keyRepeats > 1 ? 'say it exactly at the big idea and again at the end (the recap or the takeaway)' : 'say it exactly once, at the big idea or the takeaway');
   else if (plan.style === 'teach' && keyCount < 3) warn('key_sentence', `the key sentence is said ${keyCount} times`, 'three times (big idea, answer, recap) helps it stick');
   if (plan.answer.option) {

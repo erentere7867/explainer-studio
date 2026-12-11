@@ -220,7 +220,7 @@ await test('live: untraced numbers and pacing are logged without repairs or repl
   assert.equal(r.plan.boards[4].beats[4].show[0].tex, plan.boards[4].beats[4].show[0].tex);
   assert.ok(logs.some((m) => /74\.61 is not a computed value/.test(m)));
   assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
-  assert.ok(logs.some((m) => /pauses; the Teach/.test(m)));
+  assert.ok(logs.some((m) => /1 pauses; this lesson's budget is 4–6/.test(m))); // the solution's 4 steps size the lesson
 });
 await test('live: malformed header derived entries are not saved or sent to the tutor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-header-derived-'));
@@ -602,6 +602,7 @@ await test('live: a board is shown as soon as it and the boards before it are re
   assert.deepEqual(shown.map((b) => b.bi), boards.map((_, i) => i)); // in the order written
   assert.ok(shown[1].ready < r.summary.timeline['lesson written'], 'the first lesson board plays while the rest is written');
   assert.ok(shown[3].ready - shown[3].written >= 0.4 && shown[4].ready >= shown[3].ready);
+  assert.deepEqual([r.plan.budget.boards, r.plan.budget.words, r.plan.budget.pauses], [[7, 11], [560, 756], [4, 6]]); // the solver's 4 steps size it
 });
 await test('live: no model call writes a board the writer left out: a missing answer becomes the verified answer board, other gaps are reported', async () => {
   const { liveFeed } = await import('./live.mjs');
@@ -1248,6 +1249,27 @@ await test('live: after the boards played, a wrong or missing answer fails the l
   assert.ok(!isBlocking({ path: 'key_sentence', message: 'the key sentence is said word for word 1 time(s); this style needs 2' }));
 });
 
+await test('length: a lesson is sized by its solution; a one-step problem gets five boards, no picture or recap', async () => {
+  const { lessonBudget, lessonOutline, plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const { validatePlan } = await import('../plan/validate.mjs');
+  const one = { asked: 'the speed', big_idea: 'speed is distance over time', trap: 'dividing the wrong way', steps: ['What is 150 km over 2.5 h?'] };
+  const budget = lessonBudget('teach', one);
+  assert.deepEqual(budget, { roles: ['question', 'idea', 'step', 'answer', 'spot'], boards: [5, 5], words: [290, 392], pauses: [1, 3] });
+  assert.deepEqual(lessonOutline('teach', {}, one).map((e) => e.role), budget.roles);
+  const three = lessonBudget('explain', { steps: ['a?', 'b?', 'c?'] });
+  assert.deepEqual([three.boards, three.words], [[5, 8], [375, 506]]);
+  assert.equal(lessonBudget('topic', one), null); // a topic lesson keeps its style's own range
+  const prompt = plannerPrompt({ id: 'q01', text: 'A car travels 150 km in 2.5 hours. What is its average speed?', options: [] }, one, {}, { option: null, value: 60, unit: 'km/h' }, 'teach');
+  assert.match(prompt, /LENGTH \(sized to this problem; say each thing once\): 5–5 boards in all, the question board included; about 290–392 spoken words; 1–3 pauses\./);
+  assert.doesNotMatch(prompt, /picture|recap/i);
+  // The system prompt (one cached prefix for every lesson size) leaves the length to the request.
+  assert.doesNotMatch(plannerSystem('teach'), /800|1500|Required:/);
+  // The validator asks for the boards the budget names, not the whole template.
+  const { boards, ...header } = good;
+  const short = { ...header, budget, boards: boards.filter((b) => budget.roles.includes(b.role)) };
+  assert.deepEqual(validatePlan(short).errors.filter((e) => /needs a "(picture|recap)"/.test(e.message)), []);
+  assert.ok(validatePlan({ ...short, budget: undefined }).errors.some((e) => /needs a "picture"/.test(e.message)));
+});
 await test('prompts: facts as a board writes them', async () => {
   const { boardNumber, factTable, plannerPrompt } = await import('./prompts.mjs');
   assert.equal(boardNumber(1.9864748e-25), '1.9864748 × 10^-25');
