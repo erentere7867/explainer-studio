@@ -11,6 +11,7 @@ import { partId, resolveSettings } from './settings.mjs';
 import { dollars, totals } from './ai/prices.mjs';
 import { closePythonPool } from './ai/python.mjs';
 import { emit, parseEvent, setEventSink } from './events.mjs';
+import { loadLessonFile } from './shared/fs.mjs';
 
 const argv = process.argv.slice(2), cmd = argv[0];
 const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 ? dflt : argv[i + 1]; };
@@ -35,7 +36,8 @@ if (!['build', 'check', 'render', 'preview', 'validate', 'live', 'solve'].includ
 }
 
 const lessonDir = resolve(lessonArg);
-const lesson = (await import(pathToFileURL(join(lessonDir, 'lesson.mjs')))).default;
+const lesson = await loadLessonFile(lessonDir);
+if (!lesson) { console.error(`${lessonDir} has no lesson.json or lesson.mjs`); process.exit(2); }
 const sets = Object.fromEntries(argv.flatMap((a, i) => (a === '--set' ? [argv[i + 1].split('=')] : [])).map(([k, ...v]) => [k, v.join('=')]));
 const shortcuts = { explanation: flag('explanation') ?? flag('teaching'), voice: flag('voice'), tone: flag('tone') ?? flag('style'),
   speed: flag('speed'), gaps: flag('gaps'), ttsModel: flag('model'), planner: flag('llm'), solver: flag('solver-llm') ?? flag('llm') };
@@ -46,7 +48,7 @@ Object.assign(lesson, { voice: settings.voice, pace: settings.pace, pauseScale: 
 
 const OUT = process.env.EXPLAINER_OUT_DIR || join(ROOT, 'out'), name = basename(lessonDir) + settings.suffix;
 const only = flag('only')?.split(',');
-const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'questions.json'].includes(f)).sort().map((f) => f.replace(/\.(mjs|json)$/, '')))];
+const all = [...new Set(readdirSync(lessonDir).filter((f) => /^[^.]+\.(mjs|json)$/.test(f) && !['lesson.mjs', 'lesson.json', 'questions.json'].includes(f)).sort().map((f) => f.replace(/\.(mjs|json)$/, '')))];
 const ids = only ? all.filter((p) => only.includes(p)) : all;
 const outOf = (id) => join(OUT, name, id);
 

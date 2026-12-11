@@ -195,12 +195,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   async function writeLessonFile(dir, job, settings, extra = {}) {
     await mkdir(dir, { recursive: true });
     const { explanation: _, ...rest } = settings;
-    await writeAtomic(join(dir, 'lesson.mjs'), `export default ${JSON.stringify({
+    await writeAtomic(join(dir, 'lesson.json'), JSON.stringify({
       title: job.name, short: job.subject ? `Explainer Studio · ${job.subject}` : 'Explainer Studio',
       questions: join(DATA, 'jobs', job.id, 'questions.json'),
       settings: { ...rest, solver: config.SOLVER_MODEL, planner: config.PLANNER_MODEL, ...(config.TTS_MODEL && { ttsModel: config.TTS_MODEL }) },
       solved: join(DATA, 'jobs', job.id, 'solved'), sharedSolved: SHARED_SOLVED, ...extra,
-    }, null, 1)};\n`);
+    }, null, 1));
   }
 
   function chargeCost(userObj, cost, ref) {

@@ -469,6 +469,12 @@ const { openLedger } = await import('./ledger.mjs');
   const nothing = await cli('check', tmp, '--only', 'q09');
   assert.notEqual(nothing.code, 0);
   assert.deepEqual(nothing.events.map((e) => e.type), ['failed']);
+  // The app writes plain JSON settings; a hand-written lesson keeps its module; JSON wins when both are there.
+  const { loadLessonFile } = await import('../engine/shared/fs.mjs');
+  assert.equal((await loadLessonFile(tmp)).title, 'T');
+  writeFileSync(join(tmp, 'lesson.json'), JSON.stringify({ title: 'from the app' }));
+  assert.equal((await loadLessonFile(tmp)).title, 'from the app');
+  assert.equal(await loadLessonFile(join(tmp, 'shared')), null);
   rmSync(tmp, { recursive: true, force: true });
   console.log('ok cli: solve and check say how they went in events (stage, solved, done; failed with the exit status)');
 }
