@@ -285,6 +285,8 @@ board before it are ready → join. A missing or failed answer board becomes a d
 | `223a1fe` | The app hands the engine its lesson settings as JSON (`lesson.json`), not as a generated JS module the engine imported and ran | tests; a hand-written `lesson.mjs` still works |
 | `4283a07`, `9afeba9` | The CLI sends only events no library sends (its event dedup layer is gone, 207 → 178 lines); one way to take the finished boards' pictures | real lesson: events and cost reach the app |
 | `155bd84` | Topic card redesigned: "Today's topic", the topic large, what it builds on, the student's turn at the end | Chromium screenshot (board 1 of a real topic lesson) |
+| `a3976fa` | **Lesson health in production**: a `lesson_runs` row per finished lesson (first and last board, mid-lesson wait, held/dropped boards, answer fallbacks, repair and check calls, cost); `GET /api/dev/metrics` adds p50/p90 and counts, overall and per style | real lesson: recorded and aggregated |
+| `60715b9`, `8616c3d` | README and lesson-plan doc describe the per-board pipeline, the budget, reminders and notifications, the data folder, the benchmark | – |
 
 ## 7. Next
 
@@ -377,6 +379,13 @@ replaces caught 4 real errors in one topic lesson); proposed to it: question les
 or declared `derived` values, which code traces, so the model check rarely runs. One-step's 33.8 s outlier is a single
 slow writer call (DeepSeek load).
 
+**Run 10 (2026-12-11 11:38 UTC, after the AI side's question fix `b4a47c9`, full flows, `10-full.json`):** lessons
+7.1–25.1 s to the last board, $0.00098–0.00432; the content check's reasoning ran long in this run (2.7–3.2k tokens,
+11–16 s per lesson) and the MC lesson stalled 6.1 s waiting for it. Quiz me failed ("no question passed the check",
+HTTP 502) and Practice gave 1 of 3 on the atomic-spectra lesson; the answer check, tutor, Assistant planning and both
+reminder flows passed. Both open issues are the AI side's (check reasoning variance; question yield), reported with
+the data.
+
 ## 8. Paid model runs
 
 | When (UTC) | What | Cost |
@@ -392,4 +401,6 @@ slow writer call (DeepSeek load).
 | 2026-12-11 11:20 | Real lesson through the CLI (event check) and 2 topic lessons for screenshots | ≈ $0.006 |
 | 2026-12-11 11:28 | Run 8: 5 lessons (`08-lessons.json`) | $0.0145 |
 | 2026-12-11 11:30 | Runs 9 ×3: 5 lessons each (`09-final-{1,2,3}.json`) | $0.042 |
-| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.14 | |
+| 2026-12-11 11:38 | Run 10: 5 lessons + 7 flows (`10-full.json`) | $0.0201 |
+| 2026-12-11 11:45 | One real lesson for the lesson-health check | $0.0014 |
+| | Balance: $3.44 (2026-12-10 20:54 UTC) → $3.35 (2026-12-11 05:34 UTC, both sessions' runs); this session's paid runs ≈ $0.16 | |
