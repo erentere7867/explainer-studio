@@ -2080,16 +2080,19 @@ await test('check: every teaching board is read by a model, a few to a call; a s
   writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
     { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  // What the quick read flags goes to a reasoning read of the flagged boards: only the changes it keeps are taken.
+  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
   const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
   const [hook, picture, build, mistake] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
   assert.deepEqual([hook.usage, picture.usage, picture.fixes], [null, null, []]);
   assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
-  assert.equal(mistake.fixes.length, 1); // passed on as written: the pipeline applies only what it finds
+  assert.deepEqual(mistake.fixes, []); // the reasoning read did not keep it
   assert.ok(Boolean(build.usage) !== Boolean(mistake.usage)); // one call, its usage on one verdict
   const example = await checkBoard(topic, board('example', 'Worked example', 'Twice the mass needs twice the heat.'), opts(4));
   assert.ok(example.usage); // its own call (check-2)
   // A board the model calls wrong beyond a fix is not shown; the question as asked, every number traced, needs no call.
   writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [{ board: 3, why: 'claims oil heats slower' }] }));
+  writeFileSync(join(dir, 'check-confirm-2.txt'), JSON.stringify({ keep: [], false_board: [{ board: 3, why: 'claims oil heats slower' }] }));
   const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], opts(2));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
@@ -2106,6 +2109,10 @@ await test('check: every teaching board is read by a model, a few to a call; a s
   // The model cannot be reached: the boards keep their deterministic verdicts, marked unchecked (the pipeline decides).
   const lost = await checkBoard({ ...topic, boards: [] }, topic.boards[2], { bi: 2, llm: `replay:${join(dir, 'none')}`, wait: 5 });
   assert.deepEqual([lost.ok, lost.fixes, lost.usage, lost.unchecked], [true, [], null, true]);
+  // A flag the reasoning read cannot settle changes nothing: the board goes out as written, marked unchecked.
+  writeFileSync(join(dir, 'check-6.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'twice as much', why: 'wrong' }], drop: [] }));
+  const unsure = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], { bi: 2, llm: `replay:${dir}`, wait: 5 });
+  assert.deepEqual([unsure.ok, unsure.fixes, unsure.unchecked], [true, [], true]);
   rmSync(dir, { recursive: true, force: true });
 });
 await test('tutor: a closing tag split across chunks never shows; one written arithmetic step on known numbers counts as computed', async () => {

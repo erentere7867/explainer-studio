@@ -4,7 +4,8 @@
   {"id": "limiting-reagent", "body": {"mode": "diagnostic", "topic": "limiting reagent and percent yield"}, "answerWrong": 1},
   {"id": "projectile-motion", "body": {"mode": "drill", "topic": "projectile motion"}},
   {"id": "chain-rule", "body": {"mode": "diagnostic", "topic": "chain rule for derivatives"}},
-  {"id": "ideal-gas", "body": {"mode": "diagnostic", "topic": "ideal gas law with unit conversions"}}
+  {"id": "ideal-gas", "body": {"mode": "diagnostic", "topic": "ideal gas law with unit conversions"}},
+  {"id": "emission-spectra", "body": {"mode": "drill", "topic": "atomic emission spectra and the Rydberg equation"}}
  ],
  "quiz": [
   {"id": "water-moles", "plan": "evals/fixtures/water-moles.plan.json", "solved": "evals/fixtures/water-moles.solved.json", "rounds": 2},

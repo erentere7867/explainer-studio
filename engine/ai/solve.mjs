@@ -8,7 +8,7 @@ import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { inUnit, unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
-import { completeWithCap, filesForAsync, parseJsonAnswer, parseModel } from './provider.mjs';
+import { atEffort, completeWithCap, filesForAsync, parseJsonAnswer, parseModel } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
 import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
 
@@ -17,7 +17,6 @@ export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'low' };
 const CAP = 16384, VERIFIER_CAP = 4096, TOOL_RUNS = 4;
 const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 40000);
 const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
-const atEffort = (spec, effort) => `${spec.split('#')[0]}#${effort}`;
 const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[−–—‐]/g, '-');
 
 function optionQuantity(s) {

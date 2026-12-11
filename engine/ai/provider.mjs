@@ -36,6 +36,8 @@ export function parseModel(spec) {
   return { provider, model, url, effort, spec };
 }
 
+/** The same model at another reasoning effort (an effort written in the spec wins over the request's). */
+export const atEffort = (spec, effort) => `${spec.split('#')[0]}#${effort}`;
 export const capHit = (finish) => Boolean(finish && /length|max_tokens/i.test(finish));
 
 export function mergeUsage(r, first) {

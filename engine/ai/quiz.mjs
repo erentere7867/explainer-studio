@@ -8,7 +8,7 @@ import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { LETTERS, formatOptions } from '../shared/text.mjs';
 import { inUnit } from '../shared/units.mjs';
 import { leaked, workedNumbers } from './check.mjs';
-import { lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
+import { atEffort, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
 
 export const QUESTION_SYSTEM = `You write practice questions for a STEM student as small programs: every number the student sees comes from running the program. Write JSON Lines, one question per line, nothing else:
@@ -223,11 +223,13 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
 }
 
 // ── the independent check ───────────────────────────────────────────────────────────────────────
-/** Does an independent solve (a fresh program from the question's words alone) reach the same answer? */
+/** Does an independent solve (a fresh program from the question's words alone) reach the same answer? It reasons (low
+ * effort): without reasoning it repeats the writer's slips (a volume left in litres beside R in J/(mol·K) agreed 3 times in 10;
+ * with low reasoning 0 in 10), and a wrong key is the worst thing a student can be shown. */
 export async function crossCheck(q, { llm, log = () => {} }) {
   const choice = q.options.length && q.answer.value == null;
   const content = `${q.text}${choice ? `\nChoices: ${formatOptions(q.options)}` : q.unit ? `\n(Give the answer in ${q.unit}.)` : ''}`;
-  const r = await stream(llm, { stage: 'verify', system: VERIFY_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 2048, log });
+  const r = await stream(atEffort(llm, 'low'), { stage: 'verify', system: VERIFY_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 4096, log });
   let ans;
   try {
     const out = await run({ python: String(parseJsonAnswer(r.text).python || '') }, {});
