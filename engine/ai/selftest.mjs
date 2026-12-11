@@ -2027,16 +2027,22 @@ await test('check: boards code cannot judge are read by a model, a few to a call
   topic.boards = [board('hook', 'Why does the sand burn your feet?', 'At noon the sand is hot but the sea is cool.'),
     board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J')];
-  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
-    { board: 2, find: 'not on the board', replace: 'x', why: 'ignored by the pipeline' }], drop: [] }));
+  // The picture (plays right after the hook) is read without reasoning, the build with it: two calls, in that order.
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 2, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], drop: [] }));
   const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
   const [hook, picture, build] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
   assert.deepEqual([hook.ok, hook.usage], [true, null]); // the hook is not sent: no worked-out numbers yet
   assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
   assert.equal(picture.fixes.length, 1); // passed on as written: the pipeline applies only what it finds
-  assert.ok(picture.usage && picture.model === `replay:${dir}` && !build.usage); // one call, its usage on one verdict
+  assert.ok(picture.usage && build.usage); // one call each
+  // Boards of the same effort share a call, its usage on one verdict.
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  const pair = { ...topic, boards: [] }, [mistakeV, recapV] = await Promise.all([board('mistake', 'The usual mistake', 'Heavier is not hotter.'), board('recap', 'Recap', 'Mass times heat capacity.')]
+    .map((b, k) => checkBoard(pair, b, { bi: 4 + k, llm: `replay:${dir}`, wait: 30 })));
+  assert.ok(Boolean(mistakeV.usage) !== Boolean(recapV.usage));
   // A board the model calls wrong beyond a fix is not shown; a question lesson's fully traced board needs no call.
-  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [{ board: 2, why: 'claims oil heats slower' }] }));
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [{ board: 2, why: 'claims oil heats slower' }] }));
   const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 1) }, topic.boards[1], opts(1));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
@@ -2044,8 +2050,8 @@ await test('check: boards code cannot judge are read by a model, a few to a call
   assert.deepEqual([traced.ok, traced.usage], [true, null]);
   // The writer is done: a board waiting for company goes at once (no 10-second wait here), and so does a later one.
   const { flushChecks } = await import('./check.mjs');
-  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-6.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const lastPlan = { ...topic, boards: topic.boards.slice(0, 2) }, t0 = Date.now();
   const waiting = checkBoard(lastPlan, topic.boards[2], { bi: 2, llm: `replay:${dir}`, wait: 10e3 });
   flushChecks(lastPlan);
