@@ -228,6 +228,7 @@ export async function removePlanItem(itemId) {
   remember({ plans: (store.memory?.plans || []).filter((x) => x.id !== itemId) });
 }
 
+export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
 export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet`);

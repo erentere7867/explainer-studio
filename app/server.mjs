@@ -8,11 +8,14 @@ import { join } from 'node:path';
 import { PYTHON_IMAGE, closePythonPool } from '../engine/ai/python.mjs';
 import { pruneTtsCache } from '../engine/tts.mjs';
 import { createAuth } from './auth.mjs';
+import { createBilling } from './billing.mjs';
 import { loadConfig } from './config.mjs';
 import { openAppDb } from './db.mjs';
-import { securityHeaders, send, sendHtml } from './http.mjs';
+import { accountSummary } from './entitlements.mjs';
+import { securityHeaders, send, serveFile } from './http.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLedger } from './ledger.mjs';
+import { createMailer } from './mail.mjs';
 import { openMemory } from './memory.mjs';
 import { openPush } from './push.mjs';
 import { openReminders } from './reminders.mjs';
@@ -30,7 +33,8 @@ import { createSseHub } from './sse.mjs';
 import { openThreads } from './threads.mjs';
 
 const config = loadConfig();
-if (config.PASSWORD && config.PASSWORD.length < 8) { console.error('Set APP_PASSWORD (8 characters or more).'); process.exit(2); }
+const mailer = createMailer({ mode: config.MAIL, dataDir: config.DATA, from: config.MAIL_FROM });
+if (config.PUBLIC_URL.startsWith('https://') && !mailer.real) { console.error('A public server needs a mail sender for sign-in codes: set APP_MAIL.'); process.exit(2); }
 
 process.env.EXPLAINER_PYTHON_SANDBOX ||= '1';
 if (process.env.EXPLAINER_PYTHON_SANDBOX === 'docker') {
@@ -41,12 +45,14 @@ if (process.env.EXPLAINER_PYTHON_SANDBOX === 'docker') {
 mkdirSync(join(config.DATA, 'jobs'), { recursive: true });
 mkdirSync(join(config.DATA, 'lessons'), { recursive: true });
 
-const appDb = openAppDb(join(config.DATA, 'app.sqlite'));
+const appDb = openAppDb(join(config.DATA, 'app.sqlite'), { dailyUsdCap: config.DAILY_USD_CAP });
 const ledger = openLedger(appDb.db, { startCredits: config.START_CREDITS, dailyCap: config.DAILY_CAP, enforce: config.ENFORCE_CREDITS });
-const auth = createAuth({ db: appDb, password: config.PASSWORD, allowSignup: config.ALLOW_SIGNUP, trustProxy: config.TRUST_PROXY });
+const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, publicUrl: config.PUBLIC_URL, trustProxy: config.TRUST_PROXY,
+  clientIds: { google: config.GOOGLE_CLIENT_IDS, apple: config.APPLE_CLIENT_IDS } });
 appDb.migrateLegacy({ dataDir: config.DATA });
 
 const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb.db);
+const billing = createBilling({ db: appDb, onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u) }) });
 // A reminder goes to the student's open pages and, as a notification, to their devices.
 const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
   sse.pushToUser(uid, 'reminder', r);
@@ -67,10 +73,10 @@ runDiskCleanup();
 setInterval(runDiskCleanup, 6 * 3600e3).unref();
 setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); }, 3600e3).unref();
 
-const handleAuth = createAuthRoutes({ auth, db: appDb });
+const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
-  createAccountRoutes({ db: appDb, ledger }),
+  createAccountRoutes({ db: appDb, ledger, jobs, auth }),
   createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),
@@ -85,10 +91,10 @@ const server = createServer(async (req, res) => {
   try {
     securityHeaders(req, res);
     const url = new URL(req.url, 'http://local');
-    if (await handleMedia.publicRoute(req, res, url) || await handleAuth(req, res, url)) return;
+    if (await handleMedia.publicRoute(req, res, url) || await handleAuth(req, res, url) || await billing.route(req, res, url)) return;
     const user = auth.userOf(req);
     if (!user) {
-      if (url.pathname === '/') return sendHtml(res, 200, auth.loginPageHtml({ wrong: url.searchParams.has('wrong'), allowSignup: auth.allowSignup }));
+      if (url.pathname === '/' && req.method === 'GET') return serveFile(req, res, join(config.ROOT, 'app', 'public', 'signin.html'));
       return send(res, 401, { error: 'sign in first' });
     }
     for (const h of authedHandlers) if (await h(req, res, url, user)) return;

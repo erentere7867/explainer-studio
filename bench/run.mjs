@@ -8,13 +8,13 @@
 //
 // Every run starts with an empty data folder, so no lesson, solution or question bank is reused.
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { signIn } from '../app/test-signin.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const argv = process.argv.slice(2);
@@ -28,7 +28,7 @@ const round = (x, n = 2) => (x == null ? null : +x.toFixed(n));
 const DATA = mkdtempSync(join(tmpdir(), 'es-bench-'));
 const server = spawn(process.execPath, ['app/server.mjs'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_PASSWORD: randomBytes(12).toString('hex'), APP_TTS_MODEL: 'fake',
+  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_TTS_MODEL: 'fake',
     APP_LIVE_CHECK: '0', APP_UPLOADS_PER_HOUR: '1000', ...(stub && { APP_ENGINE: 'app/stub-engine.mjs' }) },
 });
 const serverLog = [];
@@ -276,8 +276,7 @@ async function flows(host) {
 // ---- run ------------------------------------------------------------------------------------------------------------
 const results = { label: flag('label', ''), at: new Date().toISOString(), engine: stub ? 'stub' : 'real', lessons: [], flows: {} };
 try {
-  const signup = await json('/api/auth/register', { method: 'POST', body: { email: `bench-${Date.now()}@example.test`, password: randomBytes(9).toString('hex'), name: 'Bench' } });
-  if (signup.status !== 201) throw new Error(`sign-up failed: ${signup.status} ${signup.error}`);
+  cookie = await signIn(base, `bench-${Date.now()}@example.test`, DATA);
   for (const c of suite.lessons.filter((x) => !only || only.includes(x.id))) {
     process.stdout.write(`lesson ${c.id} ... `);
     const r = await lessonCase(c).catch((e) => ({ id: c.id, ok: false, error: e.message }));

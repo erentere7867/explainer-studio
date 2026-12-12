@@ -2,7 +2,7 @@ import { readJson, reply } from '../http.mjs';
 import * as defaultPlans from '../entitlements.mjs';
 
 // A student's own account. The plan is never set here: only the billing layer changes it, from a paid subscription.
-export function createAccountRoutes({ db, ledger, plans = defaultPlans }) {
+export function createAccountRoutes({ db, ledger, jobs, auth, plans = defaultPlans }) {
   return async function handleAccountRoute(req, res, url, user) {
     const p = url.pathname;
     if (p === '/api/account' && req.method === 'GET') return reply(res, 200, plans.accountSummary(db, ledger, user));
@@ -10,6 +10,21 @@ export function createAccountRoutes({ db, ledger, plans = defaultPlans }) {
       const name = String((await readJson(req, 16 * 1024)).name ?? '').replace(/\s+/g, ' ').trim();
       if (!name || name.length > 60) return reply(res, 400, { error: 'name must be 1 to 60 characters' });
       return reply(res, 200, plans.accountSummary(db, ledger, { ...user, ...db.setUserName(user.id, name) }));
+    }
+    // Everything the app keeps about the student, as one JSON file.
+    if (p === '/api/account/export' && req.method === 'GET') {
+      return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="explainer-studio-data.json"' });
+    }
+    // Deleting an account removes its uploads, lessons and files first, then every row of the student's.
+    if (p === '/api/account' && req.method === 'DELETE') {
+      if (plans.isOwner(user)) return reply(res, 400, { error: 'the owner account cannot be deleted' });
+      for (const job of jobs.listForUser(user)) {
+        const r = await jobs.deleteJob(job);
+        if (!r.ok) return reply(res, r.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      }
+      db.deleteUser(user.id);
+      auth.endSession(req, res);
+      return reply(res, 200, { ok: true });
     }
     if (p === '/api/account/usage' && req.method === 'GET') {
       const { plan, credits, usage } = plans.accountSummary(db, ledger, user);

@@ -16,8 +16,16 @@ export function loadConfig(env = process.env) {
     ROOT, DATA,
     PORT: env.PORT !== undefined && env.PORT !== '' ? Number(env.PORT) : (env.PORT === '' ? 0 : 8788),
     HOST: env.HOST || '0.0.0.0',
-    PASSWORD: env.APP_PASSWORD || '',
-    ALLOW_SIGNUP: env.APP_ALLOW_SIGNUP !== '0',
+    // Accounts: the owner is whoever signs in with OWNER_EMAIL; Google and Apple sign-in turn on with their client ids
+    // (comma-separated, so the phone apps' ids can sit beside the web one) and the address the providers send students back to.
+    OWNER_EMAIL: (env.APP_OWNER_EMAIL || '').trim().toLowerCase(),
+    PUBLIC_URL: (env.APP_PUBLIC_URL || '').replace(/\/+$/, ''),
+    GOOGLE_CLIENT_IDS: (env.GOOGLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    APPLE_CLIENT_IDS: (env.APPLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    MAIL: env.APP_MAIL || 'outbox',
+    MAIL_FROM: env.APP_MAIL_FROM || '',
+    /** What the whole server may spend on AI calls in a day, in dollars; students are told to come back tomorrow past it. */
+    DAILY_USD_CAP: env.APP_DAILY_USD_CAP != null ? Number(env.APP_DAILY_USD_CAP) : 20,
     TRUST_PROXY: env.TRUST_PROXY === '1',
     ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,

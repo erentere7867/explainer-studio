@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { openAppDb } from './db.mjs';
+import { signIn } from './test-signin.mjs';
 import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonConcepts, mastery, normalizeConcept, openLearner, profileText,
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
@@ -252,9 +253,12 @@ const lesson = `/api/jobs/${job}/lessons/${qid}`;
 const tutor = `/api/tutor/${job}/${qid}`;
 let app, base, stopped, cookie;
 let output = '';
-async function start(password, env = {}) {
+let appData;
+const login = async (email) => (cookie = await signIn(base, email, appData));
+async function start(ownerEmail, env = {}) {
+  appData = env.APP_DATA || data;
   app = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-    env: { ...process.env, APP_DATA: data, APP_PASSWORD: password, APP_TUTOR: `agent:${data}`, PORT: '', ...env },
+    env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: ownerEmail, APP_TUTOR: `agent:${data}`, PORT: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   stopped = once(app, 'exit');
@@ -287,9 +291,8 @@ async function slowSave(stroke) {
 }
 
 try {
-  await start('selftest-old-password');
-  const login = await api('/login', { method: 'POST', body: new URLSearchParams({ password: 'selftest-old-password' }) });
-  cookie = login.headers.get('set-cookie')?.split(';')[0];
+  await start('owner@selftest.test');
+  await login('owner@selftest.test');
   assert.ok(cookie);
 
   assert.equal((await api(tutor)).status, 200);
@@ -358,12 +361,12 @@ try {
   assert.equal((await json(lesson + '/resume', 'POST', { t: 30, done: true })).status, 200);
 
   await stop();
-  await start('selftest-old-password');
+  await start('owner@selftest.test');
   assert.equal((await api('/api/settings')).status, 200);
   await stop();
-  await start('selftest-new-password');
+  await start('new-owner@selftest.test');
   assert.equal((await api('/api/settings')).status, 401);
-  console.log('ok app: password rotation revokes persisted sessions');
+  console.log('ok app: sessions survive a restart; a new owner email ends the old owner\'s sessions');
   const kinds = new DatabaseSync(join(data, 'app.sqlite')).prepare('SELECT kind, ref FROM events ORDER BY id').all().map((e) => `${e.kind} ${e.ref}`);
   assert.deepEqual(kinds, ['finished seed', `review ${round.round}/${rq.id}`, `quiz ${job}/${qid}/a`, `finished ${job}/${qid}`]);
   console.log('ok app: the server signals the learner model: lesson finished, quiz and review answers');
@@ -529,8 +532,8 @@ const stub = { APP_DATA: pdata, APP_ENGINE: 'app/stub-engine.mjs', STUB_STEP_MS:
 const credits = async () => (await (await api('/api/jobs')).json()).credits;
 const lessonIn = (e, part) => e.event === 'job' && e.data.id === pjob && e.data.lessons?.[part];
 try {
-  await start('selftest-platform', { ...stub, APP_WATCHDOG_MINUTES: '0.03' });
-  cookie = (await api('/login', { method: 'POST', body: new URLSearchParams({ password: 'selftest-platform' }) })).headers.get('set-cookie')?.split(';')[0];
+  await start('owner@platform.test', { ...stub, APP_WATCHDOG_MINUTES: '0.03' });
+  await login('owner@platform.test');
   const lib = stream('/api/events');
   const snap = await lib.wait((e) => e.event === 'library');
   assert.match(lib.headers()['content-type'], /^text\/event-stream/);
@@ -630,7 +633,7 @@ try {
   await stop();
 
   // A restart: a lesson that was running is failed and refunded, and a solution cut off halfway removed.
-  await start('selftest-platform', stub);
+  await start('owner@platform.test', stub);
   const balance = await credits();
   const waiting = await (await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q03', settings: { explanation: 'explain' } })).json();
   const upload = async () => (await (await api('/api/jobs')).json()).jobs.find((j) => j.id === pjob);
@@ -640,7 +643,7 @@ try {
   await stop();
   for (let i = 0; i < 20 && spawnSync('pgrep', ['-f', pdata]).status !== 1; i++) await delay(50);
   assert.equal(spawnSync('pgrep', ['-f', pdata]).status, 1, 'the engine processes stop with the server');
-  await start('selftest-platform', stub);
+  await start('owner@platform.test', stub);
   const restarted = await upload();
   assert.deepEqual([restarted.lessons[waiting.part].status, restarted.lessons[waiting.part].error],
     ['failed', 'interrupted by a server restart']);
@@ -1188,7 +1191,7 @@ try {
   const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
   const startV2 = async () => {
     v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
+      env: { ...process.env, APP_DATA: v2Data, APP_OWNER_EMAIL: 'owner@v2.test', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
         ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1209,8 +1212,7 @@ try {
     const callAs = (ck, path, opts = {}) => fetch(v2Base + path, { ...opts, headers: { Cookie: ck, ...opts.headers }, redirect: 'manual' });
 
     // Owner login sees migrated legacy job + readiness + mistakeRadar + cheatsheet + concept detail without any LLM call
-    const ownerLogin = await fetch(v2Base + '/login', { method: 'POST', body: new URLSearchParams({ password: 'v2-owner-pw' }), redirect: 'manual' });
-    const ownerCk = ownerLogin.headers.get('set-cookie')?.split(';')[0];
+    const ownerCk = await signIn(v2Base, 'owner@v2.test', v2Data);
     assert.ok(ownerCk);
     const ownerJobs = await (await callAs(ownerCk, '/api/jobs')).json();
     assert.ok(ownerJobs.jobs.some((j) => j.id === legId));
@@ -1231,21 +1233,9 @@ try {
     assert.match(cheatRes.questions[0].trap, /Kelvin/);
 
     // Multi-user signup, plan switching, owner escalation block, and cross-user isolation
-    const regA = await fetch(v2Base + '/api/auth/register', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'alice@example.com', name: 'Alice', password: 'password123' }),
-    });
-    assert.equal(regA.status, 201);
-    const aliceCk = regA.headers.get('set-cookie')?.split(';')[0];
-    assert.ok(aliceCk);
-
-    const regB = await fetch(v2Base + '/api/auth/register', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'bob@example.com', name: 'Bob', password: 'password123' }),
-    });
-    assert.equal(regB.status, 201);
-    const bobCk = regB.headers.get('set-cookie')?.split(';')[0];
-
+    const aliceCk = await signIn(v2Base, 'alice@example.com', v2Data);
+    const bobCk = await signIn(v2Base, 'Bob@Example.com', v2Data);
+    assert.equal((await (await callAs(bobCk, '/api/account')).json()).user.email, 'bob@example.com');
     const aliceAcc = await (await callAs(aliceCk, '/api/account')).json();
     assert.equal(aliceAcc.plan.id, 'free');
     // A student can rename themselves but never pick a plan: plans come only from a paid subscription
@@ -1260,6 +1250,22 @@ try {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ' ' }),
     })).status, 400);
     assert.equal((await (await callAs(aliceCk, '/api/account')).json()).plan.id, 'free');
+
+    // Signed out, the app opens on the sign-in page; a student can download their data and delete their account
+    const signedOut = await fetch(v2Base + '/');
+    assert.match(await signedOut.text(), /id="si-email"/);
+    assert.equal((await fetch(v2Base + '/signin.js')).status, 200);
+    assert.deepEqual(await (await fetch(v2Base + '/api/auth/options')).json(), { providers: [] });
+    const carolCk = await signIn(v2Base, 'carol@example.com', v2Data);
+    assert.equal((await callAs(carolCk, '/api/memory/courses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Statics' }) })).status, 201);
+    const carolExport = await callAs(carolCk, '/api/account/export');
+    assert.match(carolExport.headers.get('content-disposition'), /attachment/);
+    const carolData = await carolExport.json();
+    assert.equal(carolData.user.email, 'carol@example.com');
+    assert.equal(carolData.courses[0].name, 'Statics');
+    assert.equal((await callAs(carolCk, '/api/account', { method: 'DELETE' })).status, 200);
+    assert.equal((await callAs(carolCk, '/api/account')).status, 401);
+    assert.equal((await callAs(ownerCk, '/api/account', { method: 'DELETE' })).status, 400);
 
     // Bob cannot access Owner's legacy job, tutor, lesson, or cheatsheet
     assert.equal((await callAs(bobCk, `/api/jobs/${legId}/cheatsheet`)).status, 404);
@@ -1443,11 +1449,7 @@ try {
     fixDb.close();
     await startV2();
 
-    const bobLogin2 = await fetch(v2Base + '/api/auth/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'bob@example.com', password: 'password123' }),
-    });
-    const bobCk2 = bobLogin2.headers.get('set-cookie')?.split(';')[0];
+    const bobCk2 = await signIn(v2Base, 'bob@example.com', v2Data);
     const startCached = await callAs(bobCk2, `/api/jobs/${bobJobId}/lessons`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qid: 'q01', settings: { explanation: 'quick' } }),
     });
@@ -1460,8 +1462,7 @@ try {
 
 
     // Also test instant $0.00 review round from question_bank for owner
-    const ownerLogin2 = await fetch(v2Base + '/login', { method: 'POST', body: new URLSearchParams({ password: 'v2-owner-pw' }), redirect: 'manual' });
-    const ownerCk2 = ownerLogin2.headers.get('set-cookie')?.split(';')[0];
+    const ownerCk2 = await signIn(v2Base, 'owner@v2.test', v2Data);
     const bankRev = await callAs(ownerCk2, '/api/review/round', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ practice: true, focus: ['ideal gas law'] }),
     });
@@ -1529,12 +1530,68 @@ try {
     assert.equal(defCfg.TRUST_PROXY, false);
     assert.equal(defCfg.WATCHDOG_MS, 10 * 60e3);
 
-    const authDb = openAppDb(join(v2Data, 'auth-test.sqlite'));
-    const strictAuth = createAuth({ db: authDb, password: 'secret-password', trustProxy: false });
-    const fakeReq = (fwd) => ({ headers: { 'x-forwarded-for': fwd }, socket: { remoteAddress: '127.0.0.1' } });
-    for (let i = 0; i < 25; i++) assert.equal(strictAuth.checkRateLimit(fakeReq(`10.0.0.${i}`)).ok, true);
-    assert.equal(strictAuth.checkRateLimit(fakeReq('10.0.0.99')).ok, false); // spoofed header didn't bypass limit!
-    authDb.close();
+    {
+      // Sign-in: codes are rate limited per address (a spoofed X-Forwarded-For doesn't help), wrong codes run out,
+      // sessions are stored hashed, and Google / Apple tokens are checked before an identity is linked by its email.
+      const { generateKeyPairSync, sign } = await import('node:crypto');
+      const authDb = openAppDb(join(v2Data, 'auth-test.sqlite')), mailed = [];
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
+      const auth = createAuth({ db: authDb, ownerEmail: 'boss@x.test', mailer: { sendCode: (to, code) => mailed.push({ to, code }) },
+        publicUrl: 'https://app.test', clientIds: { google: ['web-id'] }, jwks: async () => [jwk] });
+      assert.deepEqual(auth.enabled, ['google']);
+      const fakeReq = (fwd) => ({ headers: { 'x-forwarded-for': fwd }, socket: { remoteAddress: '127.0.0.1' } });
+      for (let i = 0; i < 20; i++) await auth.startEmail(fakeReq(`10.0.0.${i}`), `s${i}@x.test`);
+      await assert.rejects(auth.startEmail(fakeReq('10.0.0.99'), 's99@x.test'), { status: 429 });
+      assert.equal(mailed.length, 20);
+      await assert.rejects(auth.startEmail(fakeReq('1.1.1.1'), 'not-an-email'), { status: 400 });
+      const code = mailed[0].code, wrong = code === '000000' ? '111111' : '000000';
+      for (let i = 0; i < 4; i++) assert.throws(() => auth.verifyEmail('s0@x.test', wrong), { status: 400 });
+      assert.throws(() => auth.verifyEmail('s0@x.test', wrong), { status: 429 });
+      assert.throws(() => auth.verifyEmail('s0@x.test', code), /expired/);  // five wrong tries spent the code
+      const s1 = auth.verifyEmail('S1@x.test ', mailed[1].code);
+      assert.equal(s1.email, 's1@x.test');
+      assert.equal(auth.verifyEmail('boss@x.test', (await auth.startEmail({ headers: {}, socket: { remoteAddress: '10.9.9.9' } }, 'boss@x.test'), mailed.at(-1).code)).id, 'owner');
+      const headers = {}, res = { appendHeader: (k, v) => { (headers[k] ||= []).push(v); } };
+      auth.startSession({ headers: {}, socket: {} }, res, s1);
+      const sid = headers['Set-Cookie'][0].match(/^sid=([^;]+)/)[1];
+      assert.equal(auth.userOf({ headers: { cookie: `sid=${sid}` } }).id, s1.id);
+      assert.equal(authDb.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token_hash = ?').get(sid).n, 0);
+
+      const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      const token = (claims) => { const hp = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`; return `${hp}.${sign('RSA-SHA256', Buffer.from(hp), privateKey).toString('base64url')}`; };
+      const good = { iss: 'https://accounts.google.com', aud: 'web-id', sub: 'g-1', email: 'S1@x.test', email_verified: true, nonce: 'n1', exp: Date.now() / 1000 + 600 };
+      assert.deepEqual(await auth.verifyIdToken('google', token(good), 'n1'), { subject: 'g-1', email: 's1@x.test', name: undefined });
+      for (const [bad, why] of [[{ aud: 'other-app' }, /another app/], [{ nonce: 'n2' }, /nonce/], [{ exp: 1 }, /expired/], [{ iss: 'https://evil.test' }, /issuer/], [{ email_verified: false }, /verified/]]) {
+        await assert.rejects(auth.verifyIdToken('google', token({ ...good, ...bad }), 'n1'), why);
+      }
+      await assert.rejects(auth.verifyIdToken('google', token(good).replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), 'n1'), /signature/);
+      await assert.rejects(auth.verifyIdToken('apple', token(good), 'n1'), { status: 404 });
+      assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 's1@x.test' }).id, s1.id);  // linked by verified email
+      assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 'changed@x.test' }).id, s1.id);  // then by identity
+      assert.notEqual(auth.userForIdentity('google', { subject: 'g-2', email: 'new@x.test', name: 'New' }).id, s1.id);
+      assert.throws(() => createAuth({ db: authDb, ownerEmail: 's1@x.test', mailer: {} }), /already belongs/);
+
+      // Billing: events from any provider set the plan; an older event never undoes a newer one
+      const { createBilling } = await import('./billing.mjs');
+      const billing = createBilling({ db: authDb }), day = 864e5, t0 = Date.now();
+      const ev = (status, at, periodEnd = t0 + 30 * day) => ({ provider: 'paddle', ref: 'sub_1', userId: s1.id, plan: 'plus', status, periodEnd, at });
+      assert.deepEqual(billing.applyEvent(ev('active', t0)), { plan: 'plus', until: t0 + 30 * day });
+      billing.applyEvent(ev('expired', t0 + 2000, t0 - 1));
+      assert.equal(billing.applyEvent(ev('active', t0 + 1000)).plan, 'free');  // late duplicate of an older event
+      assert.equal(authDb.getUserById(s1.id).plan, 'free');
+      assert.deepEqual(billing.applyEvent({ ...ev('active', t0), userId: 'nobody' }), { ignored: 'no such student' });
+
+      // Deleting a student removes every row of theirs, wherever it is kept; the owner cannot be deleted
+      authDb.recordUsage({ userId: s1.id, kind: 'lesson', usd: 0.01 });
+      assert.ok(authDb.userTables().some((t) => t.name === 'subscriptions'));
+      assert.equal(authDb.exportUser(s1.id).subscriptions.length, 1);
+      authDb.deleteUser(s1.id);
+      assert.equal(authDb.getUserById(s1.id), null);
+      for (const t of authDb.userTables()) assert.equal(authDb.db.prepare(`SELECT COUNT(*) AS n FROM ${t.name} WHERE ${t.col} = ?`).get(s1.id).n, 0, t.name);
+      assert.throws(() => authDb.deleteUser('owner'), /owner/);
+      authDb.close();
+    }
 
     // M4 + M10 + C5: server-wide dailyCap enforced for non-owners across lesson, narrate, and video
     const { openLedger } = await import('./ledger.mjs');

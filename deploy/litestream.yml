@@ -1,0 +1,14 @@
+# Streams every change to the app's SQLite database to Cloudflare R2 within seconds, and keeps 30 days of history.
+# Run beside the app: litestream replicate -config deploy/litestream.yml
+# Restore onto a new server (with the app stopped): litestream restore -config deploy/litestream.yml "$APP_DATA/app.sqlite"
+# Needs R2 switched on, a bucket, and an R2 API token: LITESTREAM_ACCESS_KEY_ID, LITESTREAM_SECRET_ACCESS_KEY, R2_ACCOUNT_ID.
+dbs:
+  - path: ${APP_DATA}/app.sqlite
+    replicas:
+      - type: s3
+        bucket: explainer-studio-backups
+        path: app.sqlite
+        endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+        region: auto
+        retention: 720h
+        sync-interval: 1s

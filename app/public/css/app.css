@@ -1391,3 +1391,5 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .plan-use { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
 .plan-use .meter { grid-column: 1 / -1; }
 .account-id b { display: inline-flex; align-items: center; gap: 4px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn.danger { color: var(--bad); }

@@ -2,7 +2,7 @@
 import { cleanQText, fill, h, icon, rich } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, currentSettings, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 
@@ -320,6 +320,12 @@ export function openAccountSheet() {
           stat(String(counts.secure || 0), 'Ideas secured'),
           stat(String(totalLessons), 'Lessons built'),
           stat(String(overview?.mistakeRadar?.length || 0), 'Slip patterns'))),
+      h('div', { class: 'group' }, h('h3', {}, 'Your data'),
+        h('div', { class: 'row-actions' },
+          h('a', { class: 'btn secondary sm', href: '/api/account/export', download: 'explainer-studio-data.json' }, 'Download my data'),
+          isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => confirmSheet({
+            title: 'Delete your account?', confirm: 'Delete account', cancel: 'Keep it', onConfirm: deleteAccount,
+            message: 'This removes your lessons, notes, courses and progress for good. A paid plan is not cancelled by this, so cancel it first.' }) }, 'Delete account'))),
       devBox);
   };
   const close = sheet({ title: 'Profile & Progress', body: wrapBody,

@@ -63,8 +63,9 @@ export function allows(plan, usage, kind) {
 
 export function quotaCheck(db, ledger, user, kind, cost = 1, { cached = false } = {}) {
   if (!user) return { ok: false, status: 401, error: 'sign in first' };
-  if (cost > 0 && ledger?.canSpend && !ledger.canSpend(cost)) return { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
   const plan = planOf(user);
+  const full = (cost > 0 && ledger?.canSpend && !ledger.canSpend(cost)) || (plan.id !== 'owner' && !(cached && kind === 'lesson') && db.overDailyBudget?.());
+  if (full) return { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
   if (plan.id === 'owner' || (cached && kind === 'lesson')) return { ok: true, plan, cached };
   const usage = db.usageSummary(user.id, periodBounds());
   return { ...allows(plan, usage, kind), plan, usage, cost };

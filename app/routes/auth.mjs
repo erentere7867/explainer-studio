@@ -1,53 +1,31 @@
-import { parseMultipart, readBody, readJson, reply, sendHtml } from '../http.mjs';
+import { readBody, readJson, reply } from '../http.mjs';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const publicUser = ({ id, email, name, plan, role }) => ({ id, email, name, plan, role });
-
-async function readLoginForm(req) {
-  const ct = String(req.headers['content-type'] || '').toLowerCase();
-  const src = ct.includes('multipart/form-data') ? await parseMultipart(req, 64 * 1024) : new URLSearchParams((await readBody(req, 64 * 1024)).toString('utf8'));
-  return { email: String(src.get('email') || '').trim(), password: String(src.get('password') || '') };
-}
-
-export function createAuthRoutes({ auth, db }) {
-  const authenticate = async (email, password) => {
-    if (!email) return auth.verifyOwnerPassword(password) ? db.getUserById('owner') : null;
-    const found = db.getUserByEmail(email);
-    return found && await auth.verifyPasswordAsync(password, found.salt, found.password_hash) ? found : null;
-  };
-  const signIn = (req, res, user) => auth.setSessionCookie(req, res, auth.createSessionForUser(user));
-  const signOut = (req, res) => { const sid = auth.readCookie(req, 'sid'); if (sid) db.deleteSession(sid); auth.clearSessionCookie(req, res); };
-
+// Sign-in routes. All of them work signed out; a successful sign-in sets the session cookie.
+export function createAuthRoutes({ auth }) {
+  const go = (res, location) => { res.writeHead(303, { Location: location }); res.end(); return true; };
   return async function handleAuthRoute(req, res, url) {
-    const p = url.pathname;
-    if (p === '/login' && req.method === 'GET') { sendHtml(res, 200, auth.loginPageHtml({ wrong: url.searchParams.has('wrong'), allowSignup: auth.allowSignup })); return true; }
-    if (p === '/login' && req.method === 'POST') {
-      if (!auth.checkRateLimit(req).ok) { res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Too many login attempts. Please wait a few minutes.'); return true; }
-      const { email, password } = await readLoginForm(req), user = await authenticate(email, password);
-      if (!user) { res.writeHead(303, { Location: '/?wrong=1' }); res.end(); return true; }
-      signIn(req, res, user); res.writeHead(303, { Location: '/' }); res.end(); return true;
+    const p = url.pathname, post = req.method === 'POST';
+    if (p === '/api/auth/options' && req.method === 'GET') return reply(res, 200, { providers: auth.enabled });
+    if (p === '/api/auth/email/start' && post) return reply(res, 200, await auth.startEmail(req, (await readJson(req, 4096)).email));
+    if (p === '/api/auth/email/verify' && post) {
+      if (!auth.allow(`verify:${auth.clientIp(req)}`, 60, 3600e3)) return reply(res, 429, { error: 'Too many tries. Wait a little and try again.' });
+      const body = await readJson(req, 4096), user = auth.verifyEmail(body.email, body.code);
+      auth.startSession(req, res, user);
+      return reply(res, 200, { ok: true });
     }
-    if (p === '/logout' && req.method === 'POST') { signOut(req, res); res.writeHead(303, { Location: '/' }); res.end(); return true; }
-    if (p === '/api/auth/register' && req.method === 'POST') {
-      if (!auth.allowSignup) return reply(res, 403, { error: 'signups are disabled' });
-      if (!auth.checkRateLimit(req).ok) return reply(res, 429, { error: 'too many attempts; try again later' });
-      const body = await readJson(req, 32 * 1024), email = String(body.email || '').trim().toLowerCase(), password = String(body.password || ''), name = String(body.name || '').trim().slice(0, 80);
-      if (!EMAIL_RE.test(email)) return reply(res, 400, { error: 'enter a valid email address' });
-      if (password.length < 6) return reply(res, 400, { error: 'password must be at least 6 characters' });
-      if (db.getUserByEmail(email)) return reply(res, 409, { error: 'an account with that email already exists' });
-      const { salt, hash } = await auth.hashPasswordAsync(password);
-      const user = db.createUser({ email, name: name || email.split('@')[0], passwordHash: hash, salt, plan: 'free', role: 'student' });
-      signIn(req, res, user);
-      return reply(res, 201, { ok: true, user: publicUser(user) });
+    if (p === '/api/auth/logout' && post) { auth.endSession(req, res); return reply(res, 200, { ok: true }); }
+    const m = /^\/auth\/(google|apple)(\/callback)?$/.exec(p);
+    if (m && !m[2] && req.method === 'GET') return go(res, auth.providerRedirect(res, m[1]));
+    if (m && m[2] && post) {
+      try {
+        const user = await auth.providerCallback(req, res, m[1], new URLSearchParams((await readBody(req, 64 * 1024)).toString('utf8')));
+        auth.startSession(req, res, user);
+        return go(res, '/');
+      } catch (e) {
+        if (e.status >= 500 || !e.status) console.error(`${m[1]} sign-in: ${e.message}`);
+        return go(res, `/?error=${e.message === 'cancelled' ? 'cancelled' : 'failed'}`);
+      }
     }
-    if (p === '/api/auth/login' && req.method === 'POST') {
-      if (!auth.checkRateLimit(req).ok) return reply(res, 429, { error: 'too many attempts; try again later' });
-      const body = await readJson(req, 32 * 1024), user = await authenticate(String(body.email || '').trim().toLowerCase(), String(body.password || ''));
-      if (!user) return reply(res, 401, { error: 'invalid email or password' });
-      signIn(req, res, user);
-      return reply(res, 200, { ok: true, user: publicUser(user) });
-    }
-    if (p === '/api/auth/logout' && req.method === 'POST') { signOut(req, res); return reply(res, 200, { ok: true }); }
     return false;
   };
 }

@@ -27,13 +27,10 @@ function lessonHealth(rows) {
   return { ...sum(rows), byStyle: Object.fromEntries(styles.map((s) => [s, sum(rows.filter((r) => (r.style || 'unknown') === s))])) };
 }
 
-export function openAppDb(file) {
+export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
   const { db, q, tx, checkpoint, close } = openSqlite(file, { cacheKb: 16000, mmapMb: 64, foreignKeys: true });
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, password_hash TEXT, salt TEXT, plan TEXT NOT NULL DEFAULT 'free', role TEXT NOT NULL DEFAULT 'student', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, password_sig TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);
-    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, name TEXT, subject TEXT, status TEXT, rev INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS lesson_resume (job_id TEXT NOT NULL, part TEXT NOT NULL, t REAL NOT NULL, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (job_id, part));
@@ -57,7 +54,23 @@ export function openAppDb(file) {
   const hasColumn = (table, column) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
   if (!hasColumn('lesson_cache', 'audio_sig')) db.exec('ALTER TABLE lesson_cache ADD COLUMN audio_sig TEXT');
   if (!hasColumn('lesson_runs', 'unchecked')) db.exec('ALTER TABLE lesson_runs ADD COLUMN unchecked INTEGER');
-  if (!hasColumn('users', 'plan_until')) db.exec('ALTER TABLE users ADD COLUMN plan_until INTEGER');
+  // Numbered schema changes, each run once in order; PRAGMA user_version records how many have run.
+  const MIGRATIONS = [
+    // 1. Sessions keep only a hash of their token (and every old session ends); sign-in by email code, Google or Apple;
+    //    plans come from subscriptions, cached on the user with the paid period's end.
+    `DROP TABLE IF EXISTS sessions;
+     CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+     CREATE INDEX idx_sessions_user ON sessions(user_id);
+     CREATE INDEX idx_sessions_expires ON sessions(expires_at);
+     CREATE TABLE identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, PRIMARY KEY (provider, subject));
+     CREATE INDEX idx_identities_user ON identities(user_id);
+     ALTER TABLE users ADD COLUMN plan_until INTEGER;
+     UPDATE users SET plan = 'free' WHERE role != 'owner';
+     CREATE TABLE subscriptions (provider TEXT NOT NULL, ref TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, plan TEXT NOT NULL, status TEXT NOT NULL, period_end INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (provider, ref));
+     CREATE INDEX idx_subscriptions_user ON subscriptions(user_id);
+     CREATE INDEX idx_usage_at ON usage_events(at);`,
+  ];
+  for (let v = q('PRAGMA user_version').get().user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version = ${v + 1}`); });
 
   const missingQbc = q('SELECT qb.id, qb.concepts_json FROM question_bank qb LEFT JOIN question_bank_concepts qbc ON qbc.template_id = qb.id WHERE qbc.template_id IS NULL').all();
   if (missingQbc.length) {
@@ -80,16 +93,22 @@ export function openAppDb(file) {
 
   const usageCache = new Map();
   const st = {
-    upsertOwner: q("INSERT INTO users (id, email, name, password_hash, salt, plan, role, created_at, updated_at) VALUES ('owner', 'owner@local', 'Owner', NULL, NULL, 'owner', 'owner', ?, ?) ON CONFLICT(id) DO UPDATE SET email='owner@local', name='Owner', plan='owner', role='owner', updated_at=excluded.updated_at"),
-    revokeStaleOwner: q("DELETE FROM sessions WHERE user_id = 'owner' AND password_sig != ?"),
+    upsertOwner: q("INSERT INTO users (id, email, name, plan, role, created_at, updated_at) VALUES ('owner', ?1, 'Owner', 'owner', 'owner', ?2, ?2) ON CONFLICT(id) DO UPDATE SET email = ?1, plan = 'owner', role = 'owner', updated_at = ?2"),
+    endOwnerSessions: q("DELETE FROM sessions WHERE user_id = 'owner'"),
     getUserById: q('SELECT * FROM users WHERE id = ?'),
     getUserByEmail: q('SELECT * FROM users WHERE email = ?'),
     insertUser: q('INSERT INTO users (id, email, name, password_hash, salt, plan, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     setUserPlan: q('UPDATE users SET plan = ?, plan_until = ?, updated_at = ? WHERE id = ?'),
     setUserName: q('UPDATE users SET name = ?, updated_at = ? WHERE id = ?'),
-    insertSession: q('INSERT OR REPLACE INTO sessions (token, user_id, created_at, expires_at, password_sig) VALUES (?, ?, ?, ?, ?)'),
-    getSession: q('SELECT s.token, s.user_id, s.created_at AS session_created_at, s.expires_at, s.password_sig, u.id, u.email, u.name, u.plan, u.plan_until, u.role, u.created_at AS user_created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
-    deleteSession: q('DELETE FROM sessions WHERE token = ?'),
+    insertSession: q('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
+    getSession: q('SELECT s.expires_at, u.id, u.email, u.name, u.plan, u.plan_until, u.role, u.created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
+    deleteSession: q('DELETE FROM sessions WHERE token_hash = ?'),
+    getIdentity: q('SELECT u.* FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?'),
+    addIdentity: q('INSERT OR IGNORE INTO identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)'),
+    // A provider's events can arrive late or twice: an older one never overwrites a newer one.
+    upsertSubscription: q('INSERT INTO subscriptions (provider, ref, user_id, plan, status, period_end, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ref) DO UPDATE SET plan = excluded.plan, status = excluded.status, period_end = excluded.period_end, updated_at = excluded.updated_at WHERE excluded.updated_at >= subscriptions.updated_at'),
+    subscriptionsOf: q('SELECT provider, ref, plan, status, period_end AS periodEnd, updated_at AS updatedAt FROM subscriptions WHERE user_id = ?'),
+    serverUsdSince: q('SELECT COALESCE(SUM(usd), 0) AS usd FROM usage_events WHERE from_cache = 0 AND at >= ?'),
     pruneSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
     upsertJob: q("INSERT INTO jobs (id, user_id, title, name, subject, status, rev, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET user_id=COALESCE(NULLIF(jobs.user_id, ''), excluded.user_id), title=excluded.title, name=excluded.name, subject=excluded.subject, status=excluded.status, rev=excluded.rev, updated_at=excluded.updated_at, data_json=excluded.data_json"),
     hasJob: q('SELECT 1 AS ok FROM jobs WHERE id = ?'),
@@ -126,36 +145,71 @@ export function openAppDb(file) {
 
   return {
     db, checkpoint, close,
-    ensureOwner(passwordSig = '') {
-      const now = Date.now();
-      st.upsertOwner.run(now, now);
-      st.revokeStaleOwner.run(String(passwordSig || ''));
+    /** The owner account belongs to whoever signs in with ownerEmail; with none set, nobody can sign in as the owner. */
+    ensureOwner(ownerEmail = '') {
+      const email = normEmail(ownerEmail) || null, before = st.getUserById.get('owner');
+      const taken = email && st.getUserByEmail.get(email);
+      if (taken && taken.id !== 'owner') throw new Error(`${email} already belongs to a student account; pick another owner email`);
+      st.upsertOwner.run(email, Date.now());
+      if (before && before.email !== email) st.endOwnerSessions.run();
       return st.getUserById.get('owner');
     },
     getUserById: (id) => st.getUserById.get(String(id || '')) || null,
     getUserByEmail: (email) => { const c = normEmail(email); return c ? st.getUserByEmail.get(c) || null : null; },
-    createUser({ id = randomBytes(8).toString('hex'), email, name, passwordHash, salt, plan = 'free', role = 'student' }) {
+    createUser({ id = randomBytes(8).toString('hex'), email, name }) {
       const now = Date.now(), clean = normEmail(email);
-      st.insertUser.run(id, clean, name || clean.split('@')[0], passwordHash || null, salt || null, plan, role, now, now);
+      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], null, null, 'free', 'student', now, now);
       return st.getUserById.get(id);
+    },
+    userByIdentity: (provider, subject) => st.getIdentity.get(provider, subject) || null,
+    addIdentity: (provider, subject, userId) => st.addIdentity.run(provider, subject, userId, Date.now()),
+    upsertSubscription: (e) => st.upsertSubscription.run(e.provider, e.ref, e.userId, e.plan, e.status, e.periodEnd, e.at),
+    subscriptionsOf: (userId) => st.subscriptionsOf.all(userId),
+    /** Has the whole server spent its daily AI budget (dollars, since UTC midnight)? */
+    overDailyBudget() {
+      if (!(dailyUsdCap < Infinity)) return false;
+      const d = new Date();
+      return st.serverUsdSince.get(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).usd >= dailyUsdCap;
+    },
+
+    /** Every table that keeps a student's rows (by a user_id or user column), found from the schema so none is missed. */
+    userTables() {
+      return q("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
+        .map(({ name }) => ({ name, col: q(`PRAGMA table_info(${name})`).all().find((c) => c.name === 'user_id' || c.name === 'user')?.name }))
+        .filter((t) => t.col && t.name !== 'users');
+    },
+    exportUser(userId) {
+      const out = { user: st.getUserById.get(userId) };
+      delete out.user?.password_hash; delete out.user?.salt;
+      for (const t of this.userTables()) if (t.name !== 'sessions') out[t.name] = q(`SELECT * FROM ${t.name} WHERE ${t.col} = ?`).all(userId);
+      if (out.agent_threads) out.agent_messages = q('SELECT m.* FROM agent_messages m JOIN agent_threads t ON t.id = m.thread_id WHERE t.user_id = ?').all(userId);
+      return out;
+    },
+    /** Removes a student and every row of theirs (their uploads' files are removed by the job manager first). */
+    deleteUser(userId) {
+      if (userId === 'owner') throw Object.assign(new Error('the owner account cannot be deleted'), { status: 400 });
+      const tables = this.userTables();
+      tx(() => {
+        if (tables.some((t) => t.name === 'agent_threads')) q('DELETE FROM agent_messages WHERE thread_id IN (SELECT id FROM agent_threads WHERE user_id = ?)').run(userId);
+        for (const t of tables) q(`DELETE FROM ${t.name} WHERE ${t.col} = ?`).run(userId);
+        q('DELETE FROM users WHERE id = ?').run(userId);
+      });
+      usageCache.delete(userId);
     },
     /** The plan cache that entitlements read; only the billing layer writes it, with the paid period's end. */
     setUserPlan: (id, plan, until = null) => { st.setUserPlan.run(plan, until, Date.now(), id); return st.getUserById.get(id) || null; },
     setUserName: (id, name) => { st.setUserName.run(name, Date.now(), id); return st.getUserById.get(id) || null; },
 
-    createSession({ token, userId, expiresAt, passwordSig = '' }) {
-      const now = Date.now(), sig = String(passwordSig || '');
-      st.insertSession.run(token, userId, now, expiresAt, sig);
-      return { token, userId, createdAt: now, expiresAt, passwordSig: sig };
-    },
-    getSession(token) {
-      const row = token && st.getSession.get(String(token));
+    createSession: ({ tokenHash, userId, expiresAt }) => st.insertSession.run(tokenHash, userId, Date.now(), expiresAt),
+    /** The signed-in user for a session, or null once it has expired. */
+    sessionUser(tokenHash) {
+      const row = tokenHash && st.getSession.get(tokenHash);
       if (!row) return null;
-      if (row.expires_at <= Date.now()) { st.deleteSession.run(row.token); return null; }
-      return { token: row.token, userId: row.user_id, createdAt: row.session_created_at, expiresAt: row.expires_at, passwordSig: row.password_sig,
-        user: { id: row.id, email: row.email, name: row.name, plan: row.plan, plan_until: row.plan_until, role: row.role, created_at: row.user_created_at, updated_at: row.updated_at } };
+      if (row.expires_at <= Date.now()) { st.deleteSession.run(tokenHash); return null; }
+      const { expires_at, ...user } = row;
+      return user;
     },
-    deleteSession: (token) => { if (token) st.deleteSession.run(String(token)); },
+    deleteSession: (tokenHash) => { if (tokenHash) st.deleteSession.run(tokenHash); },
     pruneSessions: () => st.pruneSessions.run(Date.now()),
 
     upsertJob(userId, job) {

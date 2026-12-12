@@ -1,111 +1,155 @@
-// SQLite-backed owner passcode and student email/password authentication with per-IP rate limiting.
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
-import { escapeHtml } from '../engine/shared/text.mjs';
+// Accounts without passwords: a 6-digit code mailed to the student, or Google / Apple sign-in. A session is a random
+// token in an HttpOnly cookie; the database keeps only its hash, so a leaked copy of the database signs nobody in.
+import { createHash, createPublicKey, randomBytes, randomInt, timingSafeEqual, verify } from 'node:crypto';
 
-const scryptAsync = promisify(scrypt);
-const SESSION_MAX_AGE_S = 30 * 86400, RATE_WINDOW_MS = 5 * 60e3, RATE_MAX_ATTEMPTS = 25;
-const sha256 = (s) => createHash('sha256').update(String(s)).digest();
+const SESSION_DAYS = 60, CODE_MS = 10 * 60e3, CODE_TRIES = 5, RESEND_S = 30;
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
+const fail = (status, message) => Object.assign(new Error(message), { status });
 
-export function createAuth({ db, password = '', allowSignup = true, trustProxy = false }) {
-  const ownerPassword = String(password || '');
-  const passwordSig = sha256(ownerPassword).toString('hex').slice(0, 16);
-  db.ensureOwner(passwordSig);
-  const attempts = new Map();
+/** OpenID Connect providers. The id token comes back by form POST, so no client secret and no third-party script. */
+export const PROVIDERS = {
+  google: { authorize: 'https://accounts.google.com/o/oauth2/v2/auth', jwks: 'https://www.googleapis.com/oauth2/v3/certs',
+    issuers: ['https://accounts.google.com', 'accounts.google.com'], scope: 'openid email profile', responseType: 'id_token' },
+  apple: { authorize: 'https://appleid.apple.com/auth/authorize', jwks: 'https://appleid.apple.com/auth/keys',
+    issuers: ['https://appleid.apple.com'], scope: 'name email', responseType: 'code id_token' },
+};
 
+async function fetchJwks(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(10e3) });
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return (await res.json()).keys || [];
+}
+
+export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, publicUrl = '', trustProxy = false, jwks = fetchJwks, now = Date.now }) {
+  db.ensureOwner(ownerEmail);
+  const enabled = Object.keys(PROVIDERS).filter((p) => clientIds[p]?.length && publicUrl);
+
+  // ── rate limits: fixed windows per key, kept in memory (one server) ──────────────────────────────────────────────
+  const hits = new Map();
+  const allow = (key, max, windowMs) => {
+    const t = now();
+    if (hits.size > 5000) for (const [k, e] of hits) if (e.reset <= t) hits.delete(k);
+    const e = hits.get(key);
+    if (!e || e.reset <= t) { hits.set(key, { n: 1, reset: t + windowMs }); return true; }
+    return ++e.n <= max;
+  };
   const clientIp = (req) => {
     const fwd = trustProxy && req.headers['x-forwarded-for'];
     return typeof fwd === 'string' && fwd.trim() ? fwd.split(',')[0].trim() : (req.socket?.remoteAddress || 'unknown');
   };
 
-  function checkRateLimit(req, { consume = true } = {}) {
-    const now = Date.now();
-    if (attempts.size > 500) for (const [ip, e] of attempts) if (e.resetAt <= now) attempts.delete(ip);
-    const ip = clientIp(req);
-    let entry = attempts.get(ip);
-    if (!entry || entry.resetAt <= now) { entry = { count: 0, resetAt: now + RATE_WINDOW_MS }; attempts.set(ip, entry); }
-    if (entry.count >= RATE_MAX_ATTEMPTS) return { ok: false, remaining: 0, retryAfterMs: Math.max(0, entry.resetAt - now) };
-    if (consume) entry.count++;
-    return { ok: true, remaining: Math.max(0, RATE_MAX_ATTEMPTS - entry.count), retryAfterMs: 0 };
-  }
-
-  async function hashPasswordAsync(pw, salt = randomBytes(16).toString('hex')) {
-    return { salt, hash: (await scryptAsync(String(pw), salt, 64)).toString('hex') };
-  }
-
-  async function verifyPasswordAsync(pw, salt, hash) {
-    if (!pw || !salt || !hash) return false;
-    try {
-      const derived = await scryptAsync(String(pw), String(salt), 64), expected = Buffer.from(String(hash), 'hex');
-      return derived.length === expected.length && timingSafeEqual(derived, expected);
-    } catch { return false; }
-  }
-
-  const verifyOwnerPassword = (pw) => Boolean(ownerPassword) && timingSafeEqual(sha256(pw ?? ''), sha256(ownerPassword));
-
-  function readCookie(req, name) {
+  // ── cookies and sessions ─────────────────────────────────────────────────────────────────────────────────────────
+  const readCookie = (req, name) => {
     for (const part of (req.headers.cookie || '').split(/;\s*/)) {
       const i = part.indexOf('=');
-      if (i > 0 && part.slice(0, i) === name) {
-        const val = part.slice(i + 1);
-        try { return decodeURIComponent(val); } catch { return val; }
-      }
+      if (i > 0 && part.slice(0, i) === name) { try { return decodeURIComponent(part.slice(i + 1)); } catch { return null; } }
     }
     return null;
-  }
-
-  const isSecure = (req) => (trustProxy && String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https') || !!req?.socket?.encrypted;
-  const setCookie = (req, res, val, maxAge) => {
-    const str = `sid=${val}; HttpOnly; SameSite=Lax; Path=/${isSecure(req) ? '; Secure' : ''}; Max-Age=${maxAge}`;
-    const cur = res.getHeader('Set-Cookie');
-    res.setHeader('Set-Cookie', cur ? (Array.isArray(cur) ? [...cur, str] : [cur, str]) : str);
   };
+  const secure = (req) => !!req.socket?.encrypted || (trustProxy && /^https\b/i.test(String(req.headers['x-forwarded-proto'] || '')));
+  const setCookie = (req, res, cookie) => res.appendHeader('Set-Cookie', cookie + (secure(req) ? '; Secure' : ''));
 
-  function createSessionForUser(user) {
-    const token = randomBytes(24).toString('hex');
-    db.createSession({ token, userId: user.id, expiresAt: Date.now() + SESSION_MAX_AGE_S * 1000, passwordSig: user.id === 'owner' ? passwordSig : '' });
-    return token;
+  function startSession(req, res, user) {
+    const token = randomBytes(32).toString('base64url');
+    db.createSession({ tokenHash: sha(token), userId: user.id, expiresAt: now() + SESSION_DAYS * 864e5 });
+    setCookie(req, res, `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
   }
-
-  function userOf(req) {
+  function endSession(req, res) {
     const sid = readCookie(req, 'sid');
-    const sess = sid && db.getSession(sid);
-    if (sess?.user) return sess.user;
-    return ownerPassword ? null : db.getUserById('owner');
+    if (sid) db.deleteSession(sha(sid));
+    setCookie(req, res, 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  }
+  const userOf = (req) => { const sid = readCookie(req, 'sid'); return sid ? db.sessionUser(sha(sid)) : null; };
+
+  // ── email code ───────────────────────────────────────────────────────────────────────────────────────────────────
+  const codes = new Map();  // email -> { hash, expires, tries, sentAt }
+  const cleanEmail = (e) => { const s = String(e || '').trim().toLowerCase(); if (!EMAIL_RE.test(s)) throw fail(400, 'Enter a valid email address.'); return s; };
+
+  /** Mails a fresh code. Always answers the same way, so nobody can learn which emails have accounts. */
+  async function startEmail(req, rawEmail) {
+    const email = cleanEmail(rawEmail), prev = codes.get(email);
+    if (prev && now() - prev.sentAt < RESEND_S * 1000) return { resendIn: Math.ceil((RESEND_S * 1000 - (now() - prev.sentAt)) / 1000) };
+    if (!allow(`ip:${clientIp(req)}`, 20, 3600e3) || !allow(`mail:${email}`, 6, 3600e3)) throw fail(429, 'Too many codes asked for. Try again in an hour.');
+    const code = String(randomInt(0, 1e6)).padStart(6, '0');
+    codes.set(email, { hash: sha(`${email}:${code}`), expires: now() + CODE_MS, tries: 0, sentAt: now() });
+    await mailer.sendCode(email, code);
+    return { resendIn: RESEND_S };
   }
 
-  function loginPageHtml({ wrong = false, allowSignup: signup = allowSignup, message = '' } = {}) {
-    const errText = wrong ? 'That password is not right. Try again.' : message;
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Explainer Studio · Sign in</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/app.css">
-<script>try{const t=localStorage.getItem('es-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch{}</script>
-<style>
-.auth-wrap{min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg,#f4f3ee);color:var(--fg,#1a1b19);font-family:var(--sans,system-ui,sans-serif)}
-.auth-card{width:min(420px,100%);display:grid;gap:16px;padding:28px;border-radius:18px;background:var(--surface,#fff);border:1px solid var(--border,rgba(128,128,128,.2));box-shadow:0 12px 32px rgba(0,0,0,.08)}
-.auth-head{display:grid;gap:6px}.auth-head img{width:48px;height:48px;border-radius:12px}.auth-head h1{margin:4px 0 0;font-size:1.5rem;letter-spacing:-.02em}
-.auth-tabs{display:flex;gap:6px;padding:4px;border-radius:10px;background:var(--bg,rgba(128,128,128,.1))}
-.auth-tab{flex:1;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:.88rem;cursor:pointer;opacity:.72}
-.auth-tab.active{background:var(--surface,#fff);opacity:1;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.auth-panel{display:grid;gap:12px}.auth-panel[hidden]{display:none}.auth-field{display:grid;gap:6px;font-size:.9rem}
-.auth-input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--border,rgba(128,128,128,.3));background:transparent;color:inherit;font:inherit}
-.auth-btn{width:100%;padding:11px 16px;border:0;border-radius:10px;background:var(--accent,#3d5f45);color:var(--on-accent,#fff);font:inherit;font-weight:600;cursor:pointer}
-.auth-err{margin:0;padding:10px 12px;border-radius:10px;background:rgba(220,38,38,.12);color:#dc2626;font-size:.88rem}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .auth-wrap{--bg:#161716;--fg:#f3f4f6;--surface:#1f201f;--border:rgba(255,255,255,.12)}:root:not([data-theme="light"]) .auth-err{color:#fca5a5}}
-[data-theme="dark"] .auth-wrap{--bg:#161716;--fg:#f3f4f6;--surface:#1f201f;--border:rgba(255,255,255,.12)}[data-theme="dark"] .auth-err{color:#fca5a5}
-</style></head><body><main class="login auth-wrap"><div class="card auth-card">
-<div class="auth-head"><img src="/icons/apple-touch-icon.png" alt=""><h1>Explainer Studio</h1><p class="muted">Any question, explained step by step, with a tutor beside you.</p></div>
-${errText ? `<p class="error small auth-err" role="alert">${escapeHtml(errText)}</p>` : ''}
-<div class="auth-tabs" role="tablist"><button type="button" class="auth-tab active" data-tab="owner">Passcode</button><button type="button" class="auth-tab" data-tab="email">Email Sign in</button>${signup ? '<button type="button" class="auth-tab" data-tab="register">Create Account</button>' : ''}</div>
-<form method="POST" action="/login" class="auth-panel" data-panel="owner"><label class="field auth-field"><span>Password</span><input class="input auth-input" type="password" name="password" autofocus autocomplete="current-password" required></label><button class="btn primary block auth-btn" type="submit">Sign in</button></form>
-<form class="auth-panel" data-panel="email" id="email-login-form" hidden><label class="field auth-field"><span>Email</span><input class="input auth-input" type="email" name="email" autocomplete="email" required></label><label class="field auth-field"><span>Password</span><input class="input auth-input" type="password" name="password" autocomplete="current-password" required></label><p class="auth-err" id="email-login-err" hidden></p><button class="btn primary block auth-btn" type="submit">Sign in with Email</button></form>
-${signup ? '<form class="auth-panel" data-panel="register" id="register-form" hidden><label class="field auth-field"><span>Name</span><input class="input auth-input" type="text" name="name" autocomplete="name" required></label><label class="field auth-field"><span>Email</span><input class="input auth-input" type="email" name="email" autocomplete="email" required></label><label class="field auth-field"><span>Password (6+ characters)</span><input class="input auth-input" type="password" name="password" minlength="6" autocomplete="new-password" required></label><p class="auth-err" id="register-err" hidden></p><button class="btn primary block auth-btn" type="submit">Create Student Account</button></form>' : ''}
-</div></main><script>(()=>{const ts=document.querySelectorAll('.auth-tab'),ps=document.querySelectorAll('[data-panel]');ts.forEach(t=>t.addEventListener('click',()=>{ts.forEach(x=>x.classList.toggle('active',x===t));ps.forEach(p=>p.hidden=p.dataset.panel!==t.dataset.tab);}));async function post(f,u,e){e.hidden=true;const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f).entries()))}),j=await r.json().catch(()=>({}));if(!r.ok){e.textContent=j.error||'Request failed';e.hidden=false;return;}location.href='/';}for(const[id,u,e]of[['email-login-form','/api/auth/login','email-login-err'],['register-form','/api/auth/register','register-err']]){const f=document.getElementById(id);f?.addEventListener('submit',ev=>{ev.preventDefault();post(f,u,document.getElementById(e));});}})();</script></body></html>`;
+  /** Checks the code and returns the account for that email, creating it on first sign-in. */
+  function verifyEmail(rawEmail, rawCode) {
+    const email = cleanEmail(rawEmail), entry = codes.get(email), code = String(rawCode || '').replace(/\D/g, '');
+    if (!entry || entry.expires <= now()) { codes.delete(email); throw fail(400, 'That code has expired. Ask for a new one.'); }
+    const ok = code.length === 6 && timingSafeEqual(Buffer.from(sha(`${email}:${code}`)), Buffer.from(entry.hash));
+    if (!ok) {
+      if (++entry.tries >= CODE_TRIES) { codes.delete(email); throw fail(429, 'Too many wrong codes. Ask for a new one.'); }
+      throw fail(400, 'That code is not right. Check the email and try again.');
+    }
+    codes.delete(email);
+    return db.getUserByEmail(email) || db.createUser({ email });
   }
 
-  return {
-    passwordSig, allowSignup, hashPasswordAsync, verifyPasswordAsync, verifyOwnerPassword, checkRateLimit, readCookie, userOf,
-    setSessionCookie: (req, res, token) => setCookie(req, res, encodeURIComponent(token), SESSION_MAX_AGE_S),
-    clearSessionCookie: (req, res) => setCookie(req, res, '', 0),
-    createSessionForUser, loginPageHtml,
-  };
+  // ── Google and Apple ─────────────────────────────────────────────────────────────────────────────────────────────
+  const keys = new Map();  // provider -> { at, list }
+  async function keyFor(provider, kid) {
+    let cached = keys.get(provider);
+    if (!cached || now() - cached.at > 3600e3 || !cached.list.some((k) => k.kid === kid)) keys.set(provider, cached = { at: now(), list: await jwks(PROVIDERS[provider].jwks) });
+    const jwk = cached.list.find((k) => k.kid === kid);
+    if (!jwk) throw fail(401, 'unknown signing key');
+    return createPublicKey({ key: jwk, format: 'jwk' });
+  }
+
+  /** Verifies a provider's id token (signature, issuer, audience, expiry, nonce) and returns who it names. */
+  async function verifyIdToken(provider, token, nonce) {
+    const cfg = PROVIDERS[provider], [h, p, s] = String(token || '').split('.');
+    if (!cfg || !enabled.includes(provider)) throw fail(404, 'that sign-in is not set up');
+    if (!h || !p || !s) throw fail(401, 'malformed id token');
+    let header, claims;
+    try { header = JSON.parse(Buffer.from(h, 'base64url')); claims = JSON.parse(Buffer.from(p, 'base64url')); } catch { throw fail(401, 'malformed id token'); }
+    if (header.alg !== 'RS256') throw fail(401, 'unexpected token algorithm');
+    if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), await keyFor(provider, header.kid), Buffer.from(s, 'base64url'))) throw fail(401, 'bad token signature');
+    if (!cfg.issuers.includes(claims.iss)) throw fail(401, 'wrong token issuer');
+    if (![claims.aud].flat().some((a) => clientIds[provider].includes(a))) throw fail(401, 'token is for another app');
+    if (!(Number(claims.exp) * 1000 > now())) throw fail(401, 'token has expired');
+    if (!nonce || claims.nonce !== nonce) throw fail(401, 'token nonce does not match');
+    if (!claims.email || String(claims.email_verified) !== 'true') throw fail(401, 'that account has no verified email');
+    return { subject: String(claims.sub), email: String(claims.email).toLowerCase(), name: claims.name };
+  }
+
+  /** The account a provider identity signs in to: linked before, or matched by its verified email, or new. */
+  function userForIdentity(provider, { subject, email, name }) {
+    const known = db.userByIdentity(provider, subject);
+    if (known) return known;
+    const user = db.getUserByEmail(email) || db.createUser({ email, name });
+    db.addIdentity(provider, subject, user.id);
+    return user;
+  }
+
+  /** Where to send the browser to sign in with a provider; state and nonce ride in a short-lived cookie. */
+  function providerRedirect(res, provider) {
+    if (!enabled.includes(provider)) throw fail(404, 'that sign-in is not set up');
+    const state = randomBytes(16).toString('base64url'), nonce = randomBytes(16).toString('base64url'), cfg = PROVIDERS[provider];
+    // The provider posts back cross-site, so this cookie must be SameSite=None (which browsers only keep when Secure).
+    res.appendHeader('Set-Cookie', `oidc=${provider}.${state}.${nonce}; HttpOnly; Secure; SameSite=None; Path=/auth/; Max-Age=600`);
+    const q = new URLSearchParams({ client_id: clientIds[provider][0], redirect_uri: `${publicUrl}/auth/${provider}/callback`,
+      response_type: cfg.responseType, response_mode: 'form_post', scope: cfg.scope, state, nonce });
+    return `${cfg.authorize}?${q}`;
+  }
+
+  /** Finishes a provider sign-in from its form post. */
+  async function providerCallback(req, res, provider, form) {
+    const [p, state, nonce] = String(readCookie(req, 'oidc') || '').split('.');
+    res.appendHeader('Set-Cookie', 'oidc=; HttpOnly; Secure; SameSite=None; Path=/auth/; Max-Age=0');
+    if (form.get('error')) throw fail(400, 'cancelled');
+    if (p !== provider || !state || form.get('state') !== state) throw fail(400, 'sign-in expired; try again');
+    const who = await verifyIdToken(provider, form.get('id_token'), nonce);
+    try { // Apple sends the name once, on the first sign-in, outside the token.
+      const n = JSON.parse(form.get('user') || 'null')?.name;
+      if (n) who.name = [n.firstName, n.lastName].filter(Boolean).join(' ');
+    } catch {}
+    return userForIdentity(provider, who);
+  }
+
+  return { enabled, userOf, startSession, endSession, startEmail, verifyEmail, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
 }

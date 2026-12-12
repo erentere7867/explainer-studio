@@ -8,12 +8,12 @@
 //   node --env-file=<.env> engine/ai/eval.mjs --live [--fresh] …
 //     calls the model for requests not recorded yet (and records them); --fresh calls it for every request (real timings)
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { signIn } from '../../app/test-signin.mjs';
 import { inUnit } from '../shared/units.mjs';
 import { leaked } from './check.mjs';
 import { parseReply } from './quiz.mjs';
@@ -43,7 +43,7 @@ Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/
 
 // ── the app, as a student sees it ─────────────────────────────────────────────────────────────────
 const server = spawn(process.execPath, ['app/server.mjs'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, APP_DATA: data, PORT: '', HOST: '127.0.0.1', APP_PASSWORD: randomBytes(9).toString('hex'), APP_ENGINE: 'app/stub-engine.mjs',
+  env: { ...process.env, APP_DATA: data, PORT: '', HOST: '127.0.0.1', APP_ENGINE: 'app/stub-engine.mjs',
     STUB_STEP_MS: '20', STUB_SOLVE_MS: '20', APP_UPLOADS_PER_HOUR: '100', APP_LIVE_CHECK: '0' } });
 const serverLog = [];
 const base = await new Promise((ok, fail) => {
@@ -293,7 +293,7 @@ const pick = (r) => Object.fromEntries(['ms', 'calls', 'input', 'cached', 'outpu
 // ── run ─────────────────────────────────────────────────────────────────────────────────────────
 let exitCode = 0;
 try {
-  await api('POST', '/api/auth/register', { email: 'student@eval.test', password: randomBytes(9).toString('hex'), name: 'Eval Student' });
+  cookie = await signIn(base, 'student@eval.test', data);
   await api('PATCH', '/api/account/plan', { plan: 'pro' }); // the eval's ~40 turns a day are more than the free plan's 30
   console.log(`eval ${live ? 'LIVE (model calls for unrecorded requests)' : 'replay ($0)'}${live && isPeak() ? ' — PEAK PRICING' : ''}; app at ${base}`);
   const suites = [['practice', practice], ['quiz', quiz], ['tutor', tutor], ['agent', agent]];
