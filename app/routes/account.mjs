@@ -2,14 +2,17 @@ import { readJson, reply } from '../http.mjs';
 import * as defaultPlans from '../entitlements.mjs';
 
 // A student's own account. The plan is never set here: only the billing layer changes it, from a paid subscription.
-export function createAccountRoutes({ db, ledger, jobs, auth, plans = defaultPlans }) {
+export function createAccountRoutes({ db, ledger, jobs, auth, billing, plans = defaultPlans }) {
+  const summary = (user) => plans.accountSummary(db, ledger, user, { checkout: billing?.web || null });
   return async function handleAccountRoute(req, res, url, user) {
     const p = url.pathname;
-    if (p === '/api/account' && req.method === 'GET') return reply(res, 200, plans.accountSummary(db, ledger, user));
+    if (p === '/api/account' && req.method === 'GET') return reply(res, 200, summary(user));
+    if (p === '/api/account/checkout' && req.method === 'POST' && billing) return reply(res, 200, await billing.checkout(user, String((await readJson(req, 4096)).plan || '')));
+    if (p === '/api/account/manage' && req.method === 'POST' && billing) return reply(res, 200, await billing.manage(user));
     if (p === '/api/account' && req.method === 'PATCH') {
       const name = String((await readJson(req, 16 * 1024)).name ?? '').replace(/\s+/g, ' ').trim();
       if (!name || name.length > 60) return reply(res, 400, { error: 'name must be 1 to 60 characters' });
-      return reply(res, 200, plans.accountSummary(db, ledger, { ...user, ...db.setUserName(user.id, name) }));
+      return reply(res, 200, summary({ ...user, ...db.setUserName(user.id, name) }));
     }
     // Everything the app keeps about the student, as one JSON file.
     if (p === '/api/account/export' && req.method === 'GET') {

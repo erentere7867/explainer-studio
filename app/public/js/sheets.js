@@ -1,8 +1,8 @@
 // Modal sheets (settings, help, new question, account, concept detail, confirm/rename) and the library drawer.
-import { cleanQText, fill, h, icon, rich } from './dom.js';
+import { cleanQText, fill, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, manageSubscription, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 
@@ -270,7 +270,23 @@ function formatDue(ms) {
 const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
 
 // What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
-function planCard({ plan, usage = {}, planUntil }) {
+const STORE_NAME = { apple: 'the App Store', google: 'Google Play' };
+function planActions({ plan, plans = [], checkout, subscription }) {
+  const act = (label, fn, cls = 'btn primary sm') => h('button', { class: cls, onclick: async ({ currentTarget: btn }) => {
+    btn.disabled = true;
+    try { await fn(); } catch (err) { toast(friendly(err)); } finally { btn.disabled = false; }
+  } }, label);
+  const pick = (p) => act(`${plan.id === 'free' ? 'Get' : 'Switch to'} ${p.name}`, async () => {
+    if ((await choosePlan(p.id)) === 'changed') toast(`You're moving to ${p.name}. It shows here in a moment.`);
+  }, p.id === 'pro' || plan.id !== 'free' ? 'btn secondary sm' : 'btn primary sm');
+  if (subscription && subscription.provider !== checkout) return h('p', { class: 'muted small' }, `Change or cancel this plan in ${STORE_NAME[subscription.provider] || 'the store where you subscribed'}.`);
+  if (!checkout) return null;
+  const others = plans.filter((p) => p.id !== 'free' && p.id !== plan.id);
+  return h('div', { class: 'row-actions' }, others.map(pick), subscription ? act('Manage subscription', manageSubscription, 'btn quiet sm') : null);
+}
+
+function planCard(acc) {
+  const { plan, usage = {}, planUntil } = acc;
   const row = (label, used, max) => h('div', { class: 'plan-use' },
     h('span', {}, label), h('span', { class: 'muted small tabular' }, `${used} of ${max}`),
     h('span', { class: 'meter' }, h('i', { style: { width: `${Math.min(100, Math.round((used / max) * 100))}%` } })));
@@ -279,7 +295,8 @@ function planCard({ plan, usage = {}, planUntil }) {
     until ? h('p', { class: 'muted small', style: { margin: 0 } }, `Paid until ${until}`) : null,
     row('Lessons this month', usage.lessonsMonth || 0, plan.monthlyLessons),
     row('Tutor turns today', usage.tutorDay || 0, plan.dailyTutorTurns),
-    row('Videos this month', usage.videosMonth || 0, plan.monthlyVideos));
+    row('Videos this month', usage.videosMonth || 0, plan.monthlyVideos),
+    planActions(acc));
 }
 
 export function openAccountSheet() {

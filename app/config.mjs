@@ -26,6 +26,10 @@ export function loadConfig(env = process.env) {
     MAIL_FROM: env.APP_MAIL_FROM || '',
     /** What the whole server may spend on AI calls in a day, in dollars; students are told to come back tomorrow past it. */
     DAILY_USD_CAP: env.APP_DAILY_USD_CAP != null ? Number(env.APP_DAILY_USD_CAP) : 20,
+    /** Paddle web checkout turns on when all three secrets are set; PADDLE_PRICES maps price ids to plans ("pri_a:plus,pri_b:pro"). */
+    PADDLE: env.PADDLE_WEBHOOK_SECRET && env.PADDLE_API_KEY && env.PADDLE_CLIENT_TOKEN ? {
+      secret: env.PADDLE_WEBHOOK_SECRET, apiKey: env.PADDLE_API_KEY, clientToken: env.PADDLE_CLIENT_TOKEN,
+      prices: env.PADDLE_PRICES || '', env: env.PADDLE_ENV === 'live' ? 'live' : 'sandbox' } : null,
     TRUST_PROXY: env.TRUST_PROXY === '1',
     ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,

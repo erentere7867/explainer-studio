@@ -228,6 +228,25 @@ export async function removePlanItem(itemId) {
   remember({ plans: (store.memory?.plans || []).filter((x) => x.id !== itemId) });
 }
 
+// Paid plans. The server opens each checkout, so the browser never picks the price or whose plan it is.
+let paddle = null;
+function loadPaddle({ clientToken, env }) {
+  return paddle ||= new Promise((resolve, reject) => {
+    const s = Object.assign(document.createElement('script'), { src: 'https://cdn.paddle.com/paddle/v2/paddle.js', async: true });
+    s.onload = () => { if (env !== 'live') window.Paddle.Environment.set('sandbox'); window.Paddle.Initialize({ token: clientToken }); resolve(window.Paddle); };
+    s.onerror = () => { paddle = null; reject(new Error('The checkout did not load. Try again.')); };
+    document.head.append(s);
+  });
+}
+/** Opens the card form for a new plan, or moves a current web subscription to it. The webhook updates the account. */
+export async function choosePlan(plan) {
+  const r = await apiJson('/api/account/checkout', 'POST', { plan });
+  if (r.changed) return 'changed';
+  (await loadPaddle(r)).Checkout.open({ transactionId: r.transactionId, customer: r.email ? { email: r.email } : undefined });
+  return 'opened';
+}
+export async function manageSubscription() { location.assign((await apiJson('/api/account/manage', 'POST', {})).url); }
+
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);

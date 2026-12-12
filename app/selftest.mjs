@@ -1582,6 +1582,58 @@ try {
       assert.equal(authDb.getUserById(s1.id).plan, 'free');
       assert.deepEqual(billing.applyEvent({ ...ev('active', t0), userId: 'nobody' }), { ignored: 'no such student' });
 
+      // Paddle: signed webhooks only; the server opens checkouts, changes plans and links to Paddle's portal
+      const { createPaddle, verifyPaddleSignature } = await import('./billing-paddle.mjs');
+      const { createHmac } = await import('node:crypto');
+      const { Readable } = await import('node:stream');
+      const paddleSign = (body, ts = Math.floor(Date.now() / 1000), key = 'whsec') => `ts=${ts};h1=${createHmac('sha256', key).update(`${ts}:${body}`).digest('hex')}`;
+      assert.ok(verifyPaddleSignature(Buffer.from('{}'), paddleSign('{}'), 'whsec'));
+      assert.ok(verifyPaddleSignature(Buffer.from('{}'), `${paddleSign('{}', undefined, 'old')};${paddleSign('{}').split(';')[1]}`, 'whsec'));  // secret rotation
+      assert.ok(!verifyPaddleSignature(Buffer.from('{}'), paddleSign('{}', undefined, 'other'), 'whsec'));
+      assert.ok(!verifyPaddleSignature(Buffer.from('{}'), paddleSign('{}', Math.floor(Date.now() / 1000) - 3600), 'whsec'));
+      assert.ok(!verifyPaddleSignature(Buffer.from('{"x":1}'), paddleSign('{}'), 'whsec'));
+      const calls = [];
+      const paddleFetch = async (u, o) => {
+        calls.push([o.method, u.replace('https://sandbox-api.paddle.com', ''), o.body && JSON.parse(o.body)]);
+        const data = u.endsWith('/transactions') ? { id: 'txn_1' } : o.method === 'GET' ? { customer_id: 'ctm_1' } : { urls: { general: { overview: 'https://portal.test/x' } } };
+        return { ok: true, json: async () => ({ data }) };
+      };
+      const paddle = createPaddle({ secret: 'whsec', apiKey: 'k', clientToken: 'ct', prices: 'pri_p:plus,pri_q:pro', fetch: paddleFetch });
+      const s2 = authDb.createUser({ id: 'u-paddle', email: 'pay@x.test', name: 'Pay' });
+      const hook = (event_type, status, price = 'pri_p', userId = s2.id, at = new Date().toISOString()) => {
+        const body = JSON.stringify({ event_type, occurred_at: at, data: { id: 'sub_9', status, custom_data: { userId }, items: [{ price: { id: price } }], current_billing_period: { ends_at: new Date(t0 + 30 * day).toISOString() } } });
+        return Object.assign(Readable.from([Buffer.from(body)]), { headers: { 'paddle-signature': paddleSign(body) } });
+      };
+      const at = '2026-12-01T10:00:00.000Z';
+      assert.deepEqual(await paddle.parseWebhook(hook('subscription.created', 'active', 'pri_p', s2.id, at)),
+        [{ ref: 'sub_9', userId: s2.id, plan: 'plus', status: 'active', periodEnd: new Date(new Date(t0 + 30 * day).toISOString()).getTime(), at: Date.parse(at) }]);
+      assert.equal((await paddle.parseWebhook(hook('subscription.paused', 'paused', 'pri_q')))[0].status, 'expired');
+      assert.deepEqual(await paddle.parseWebhook(hook('transaction.completed', 'completed')), []);
+      await assert.rejects(paddle.parseWebhook(hook('subscription.updated', 'active', 'pri_unknown')), /no known price/);
+      const forged = hook('subscription.created', 'active'); forged.headers['paddle-signature'] = paddleSign('{}');
+      await assert.rejects(paddle.parseWebhook(forged), (e) => e.status === 401);
+
+      const shop = createBilling({ db: authDb, adapters: { paddle } });
+      assert.equal(shop.web, 'paddle');
+      const opened = await shop.checkout(s2, 'plus');
+      assert.equal(opened.transactionId, 'txn_1');
+      assert.deepEqual(calls.at(-1), ['POST', '/transactions', { items: [{ price_id: 'pri_p', quantity: 1 }], custom_data: { userId: s2.id } }]);
+      for (const e of await paddle.parseWebhook(hook('subscription.created', 'active'))) shop.applyEvent({ ...e, provider: 'paddle' });
+      assert.equal(authDb.getUserById(s2.id).plan, 'plus');
+      await assert.rejects(shop.checkout(s2, 'plus'), (e) => e.status === 409);
+      assert.deepEqual(await shop.checkout(s2, 'pro'), { changed: true });
+      assert.deepEqual(calls.at(-1), ['PATCH', '/subscriptions/sub_9', { items: [{ price_id: 'pri_q', quantity: 1 }], proration_billing_mode: 'prorated_immediately' }]);
+      assert.deepEqual(await shop.manage(s2), { url: 'https://portal.test/x' });
+      assert.deepEqual(calls.at(-1), ['POST', '/customers/ctm_1/portal-sessions', { subscription_ids: ['sub_9'] }]);
+      await assert.rejects(shop.checkout(s2, 'free'), (e) => e.status === 400);
+      // a plan bought in an app store is changed there, never doubled on the web
+      const s3 = authDb.createUser({ id: 'u-store', email: 'store@x.test', name: 'Store' });
+      shop.applyEvent({ provider: 'apple', ref: 'otx_1', userId: s3.id, plan: 'pro', status: 'active', periodEnd: t0 + 30 * day, at: t0 });
+      await assert.rejects(shop.checkout(s3, 'plus'), /store where you subscribed/);
+      await assert.rejects(shop.manage(s3), /store where you subscribed/);
+      const { accountSummary } = await import('./entitlements.mjs');
+      assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
+
       // Deleting a student removes every row of theirs, wherever it is kept; the owner cannot be deleted
       authDb.recordUsage({ userId: s1.id, kind: 'lesson', usd: 0.01 });
       assert.ok(authDb.userTables().some((t) => t.name === 'subscriptions'));
@@ -1631,9 +1683,9 @@ try {
       assert.deepEqual(grantOf([
         { plan: 'plus', status: 'active', periodEnd: now + 30 * day },
         { plan: 'pro', status: 'canceled', periodEnd: now + 30 * day },
-        { plan: 'pro', status: 'past_due', periodEnd: now + 3 * day },
+        { plan: 'pro', status: 'past_due', periodEnd: now + 3 * day, provider: 'paddle', ref: 'sub_2' },
         { plan: 'pro', status: 'active', periodEnd: now - day },
-      ], now), { plan: 'pro', until: now + 3 * day });
+      ], now), { plan: 'pro', until: now + 3 * day, provider: 'paddle', ref: 'sub_2', status: 'past_due' });
       assert.deepEqual(grantOf([], now), { plan: 'free', until: null });
       assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'owner', status: 'active' }), /unknown plan/);
       assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'pro', status: 'paid' }), /unknown status/);

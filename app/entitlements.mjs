@@ -28,13 +28,13 @@ export function planOf(user, now = Date.now()) {
   return plan || PLANS.free;
 }
 
-/** Which plan a student's subscriptions grant, and until when: the best one still paid up. */
+/** Which plan a student's subscriptions grant, until when, and from which subscription: the best one still paid up. */
 export function grantOf(subscriptions, now = Date.now()) {
   let best = { plan: 'free', until: null };
   for (const s of subscriptions) {
     if (!PAID.includes(s.plan) || !GRANTS.has(s.status) || !(Number(s.periodEnd) > now)) continue;
     const better = PLANS[s.plan].rank - PLANS[best.plan].rank;
-    if (better > 0 || (better === 0 && Number(s.periodEnd) > best.until)) best = { plan: s.plan, until: Number(s.periodEnd) };
+    if (better > 0 || (better === 0 && Number(s.periodEnd) > best.until)) best = { plan: s.plan, until: Number(s.periodEnd), provider: s.provider, ref: s.ref, status: s.status };
   }
   return best;
 }
@@ -72,9 +72,12 @@ export function quotaCheck(db, ledger, user, kind, cost = 1, { cached = false } 
 }
 
 const shown = ({ monthlyUsd, rank, ...plan }) => plan;
-export function accountSummary(db, ledger, user) {
+/** extra: what the server adds, such as whether web checkout is set up. */
+export function accountSummary(db, ledger, user, extra = {}) {
   const plan = planOf(user), { usdMonth, ...usage } = db.usageSummary(user.id, periodBounds());
+  const sub = plan.id === 'owner' ? null : grantOf(db.subscriptionsOf?.(user.id) || []);
   return {
+    ...extra, subscription: sub?.provider ? { provider: sub.provider, status: sub.status } : null,
     user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role },
     plan: shown(plan), usage, planUntil: plan.id === user.plan ? user.plan_until || null : null,
     credits: plan.id === 'owner' ? ledger.balance(user.id) : Math.max(0, plan.monthlyLessons - usage.lessonsMonth),

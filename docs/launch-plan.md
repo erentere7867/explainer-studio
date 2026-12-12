@@ -82,14 +82,16 @@ Done on `claude/launch-accounts` (12 Dec 2026), with tests:
    Download my data and Delete account in the account sheet.
 2. Entitlements: plans with lesson, tutor, video and monthly dollar caps; a server-wide daily dollar cap
    (`APP_DAILY_USD_CAP`, default $20); a subscriptions table and `app/billing.mjs`, which takes events from any
-   provider adapter. No adapter yet.
+   provider adapter. A student's plan is the best paid-up subscription from any provider.
+6. Paddle web checkout (`app/billing-paddle.mjs`): signed webhooks, server-opened checkout, plan change, Paddle's
+   portal for cancelling. Buttons in the account sheet. See section 8.
 3. Mobile-first sign-in page and first-run onboarding.
 4. Sign-in mail: `APP_MAIL=cloudflare` sends codes through Cloudflare Email Service (Workers Paid, 3,000 a month
    included, then $0.35 per 1,000). Needs a sending domain set up in Cloudflare.
 5. `deploy/litestream.yml` for streaming the database to R2.
 
 Still to do:
-- A payment provider adapter (after Ali picks one) and the in-app billing for the store apps (RevenueCat or direct).
+- In-app billing for the store apps, RevenueCat or direct (section 8), at the Capacitor step.
 - Media to R2 (after R2 is switched on).
 - Capacitor apps; iOS through xtool if it can build a Capacitor project (see below).
 - Deploy: systemd + Caddy + Litestream, new env variables, `deploy/vps.sh` rewritten (it still expects the old
@@ -103,3 +105,67 @@ xtool's Xcode-project build (2.0 beta), which is still to be tried. Neither xtoo
 mention App Store or TestFlight upload. Apple's Transporter command-line tool runs on Linux and can upload a signed
 .ipa, so the likely path is xtool to build and sign with a distribution certificate, then Transporter to upload.
 This gets a real test at the Capacitor step.
+
+## 8. Billing: Paddle on the web, the stores in the apps
+
+One plan per student, whatever they paid with. Each provider reports subscription changes to `/api/billing/<name>`;
+`app/billing.mjs` stores them in `subscriptions` and the best paid-up one sets the plan. A plan bought in one place
+is changed or cancelled there: the web refuses a second subscription for a student who pays through a store, and the
+account sheet tells them where to manage it.
+
+### Paddle (built)
+
+Env: `PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICES` (`pri_…:plus,pri_…:pro`),
+`PADDLE_ENV` (`sandbox` until launch, then `live`). Checkout turns on only when the three secrets are set.
+
+Ali sets up, in the sandbox first (sandbox-login.paddle.com), then again in live:
+1. Products Plus and Pro, each with a monthly price (yearly too if wanted). Their `pri_` ids go in `PADDLE_PRICES`.
+2. A notification destination: URL `<APP_PUBLIC_URL>/api/billing/paddle`, events `subscription.created`,
+   `subscription.updated`, `subscription.canceled`, `subscription.past_due`, `subscription.paused`. Its secret key
+   is `PADDLE_WEBHOOK_SECRET`.
+3. An API key with transaction write, subscription read and write, and customer portal session write.
+4. A client-side token (`PADDLE_CLIENT_TOKEN`).
+5. Live only: website approval (domain, terms, privacy and refund pages) and a default payment link.
+
+How it works: the server creates a Paddle transaction with the student's id in `custom_data` and the price from
+`PADDLE_PRICES`; the browser opens it with Paddle.js. The webhook signature (`Paddle-Signature`, HMAC-SHA256 over
+`ts:body`, 5-minute window, several `h1` allowed while a secret rotates) is checked before anything is read. Plan
+changes use proration now (`prorated_immediately`); Ali can pick another mode. The CSP allows `cdn.paddle.com`
+scripts and Paddle's checkout frames.
+
+### App Store and Google Play (to build with the Capacitor apps)
+
+Both stores make in-app purchase the only way to sell a digital subscription inside the app in Turkey. Fees at
+Ali's size:
+- **Apple:** 15% with the App Store Small Business Program (under $1M a year; you must enrol). Apple's page also
+  names 10% for some cases (EU alternative terms, subscriptions after their first year); not confirmed for Turkey.
+- **Google:** 15% on auto-renewing subscriptions in Turkey and most countries. In the US, UK, EEA, Australia and
+  Japan since mid 2026 it is 10% plus a 5% billing fee, the same 15% in total.
+- **Paddle on the web:** 5% + 50¢.
+
+Two ways to check store purchases on the server:
+
+| | Direct (StoreKit 2 and Play Billing) | RevenueCat |
+|---|---|---|
+| App side | A Capacitor purchase plugin per store, restore, upgrades, pending and deferred purchases | `@revenuecat/purchases-capacitor`, one API for both stores |
+| Server side | Apple: App Store Server Notifications v2 (signed JWS, verify the chain to Apple's root) plus the App Store Server API. Google: Real-time developer notifications through Google Cloud Pub/Sub, then `purchases.subscriptionsv2` with a service account; purchases must be acknowledged within 3 days | One webhook adapter (about 40 lines): HMAC-signed (`X-RevenueCat-Webhook-Signature`) or a shared Authorization header |
+| Linking to the student | `appAccountToken` (Apple) and `obfuscatedAccountId` (Google) | The app logs in with our user id (`app_user_id`) |
+| Cost | Free | Free up to $2,500 tracked revenue a month, then 1% |
+| Code to keep | Several hundred lines on two APIs that change | Small |
+
+Recommendation: RevenueCat for the two stores, Paddle straight to our server for the web (Paddle does not need to go
+through RevenueCat). Its cost is zero until about $2,500 a month in store revenue, and it removes the hardest code
+in the whole launch. The store subscriptions stay Apple's and Google's, so moving to direct checks later loses no
+subscriber. The adapter is written once Ali chooses.
+
+What Ali sets up for the stores:
+- **App Store Connect:** Apple Developer Program ($99 a year); accept the Paid Apps agreement and add bank and tax
+  details; enrol in the Small Business Program; create the app and a subscription group with Plus and Pro (prices
+  per country, TRY for Turkey); an In-App Purchase key (.p8) and issuer id for server checks; the App Store Server
+  Notifications URL (v2), which is RevenueCat's if RevenueCat is used.
+- **Play Console:** developer account ($25 once) and identity check; a payments profile; the app with Plus and Pro
+  subscriptions and base plans; a Google Cloud Pub/Sub topic for real-time notifications; a service account with
+  financial access invited to Play Console. A personal account needs a closed test with 12 testers opted in for 14
+  days in a row before it can publish to production.
+- **RevenueCat (if chosen):** a project with both apps, the keys above, entitlements `plus` and `pro`, and a webhook
+  to `<APP_PUBLIC_URL>/api/billing/revenuecat` with a signing secret.

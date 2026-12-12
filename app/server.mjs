@@ -9,6 +9,7 @@ import { PYTHON_IMAGE, closePythonPool } from '../engine/ai/python.mjs';
 import { pruneTtsCache } from '../engine/tts.mjs';
 import { createAuth } from './auth.mjs';
 import { createBilling } from './billing.mjs';
+import { createPaddle } from './billing-paddle.mjs';
 import { loadConfig } from './config.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
@@ -52,7 +53,8 @@ const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, pub
 appDb.migrateLegacy({ dataDir: config.DATA });
 
 const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb.db);
-const billing = createBilling({ db: appDb, onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u) }) });
+const billing = createBilling({ db: appDb, adapters: config.PADDLE ? { paddle: createPaddle(config.PADDLE) } : {},
+  onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u, { checkout: billing.web }) }) });
 // A reminder goes to the student's open pages and, as a notification, to their devices.
 const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
   sse.pushToUser(uid, 'reminder', r);
@@ -76,7 +78,7 @@ setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); 
 const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
-  createAccountRoutes({ db: appDb, ledger, jobs, auth }),
+  createAccountRoutes({ db: appDb, ledger, jobs, auth, billing }),
   createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),
