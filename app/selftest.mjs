@@ -1591,6 +1591,19 @@ try {
       for (const t of authDb.userTables()) assert.equal(authDb.db.prepare(`SELECT COUNT(*) AS n FROM ${t.name} WHERE ${t.col} = ?`).get(s1.id).n, 0, t.name);
       assert.throws(() => authDb.deleteUser('owner'), /owner/);
       authDb.close();
+
+      // Sign-in codes by Cloudflare Email Service: refused without its settings, one POST per code
+      const { createMailer } = await import('./mail.mjs');
+      assert.throws(() => createMailer({ mode: 'cloudflare', env: {} }), /CF_ACCOUNT_ID/);
+      const realFetch = globalThis.fetch, sent = [];
+      globalThis.fetch = async (u, o) => { sent.push([u, JSON.parse(o.body)]); return { ok: sent.length === 1, text: async () => 'nope' }; };
+      try {
+        const cf = createMailer({ mode: 'cloudflare', from: 'codes@ex.test', env: { CF_ACCOUNT_ID: 'acc', CF_EMAIL_TOKEN: 'tok' } });
+        await cf.sendCode('s@x.test', '123456');
+        assert.equal(sent[0][0], 'https://api.cloudflare.com/client/v4/accounts/acc/email/sending/send');
+        assert.match(sent[0][1].text, /123456/);
+        await assert.rejects(cf.sendCode('s@x.test', '654321'), { status: 502 });
+      } finally { globalThis.fetch = realFetch; }
     }
 
     // M4 + M10 + C5: server-wide dailyCap enforced for non-owners across lesson, narrate, and video

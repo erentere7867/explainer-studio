@@ -75,9 +75,31 @@ Full comparison: `docs/billing-and-mobile-research.md`. Short version:
 
 ## 6. Build order
 
-1. Accounts: numbered migrations, Google/Apple/email sign-in, verification and reset mail, hashed sessions,
-   rate limits, owner as a normal account, account deletion and export.
-2. Entitlements: plans with lesson, tutor and dollar caps; a subscriptions table; one webhook adapter per provider.
-3. Mobile-first sign-in and first-run onboarding.
-4. Media to R2 and Litestream backups (after R2 is switched on).
-5. Deploy: systemd + Caddy, new env variables. Deploy it once you say yes.
+Done on `claude/launch-accounts` (12 Dec 2026), with tests:
+1. Accounts: no passwords. A 6-digit emailed code, or Google / Apple (OpenID Connect, form_post, no secrets, no
+   third-party script). Sessions stored as hashes, codes rate limited per address and per email, five tries a code.
+   The owner is whoever signs in with `APP_OWNER_EMAIL`. Numbered migrations (`PRAGMA user_version`).
+   Download my data and Delete account in the account sheet.
+2. Entitlements: plans with lesson, tutor, video and monthly dollar caps; a server-wide daily dollar cap
+   (`APP_DAILY_USD_CAP`, default $20); a subscriptions table and `app/billing.mjs`, which takes events from any
+   provider adapter. No adapter yet.
+3. Mobile-first sign-in page and first-run onboarding.
+4. Sign-in mail: `APP_MAIL=cloudflare` sends codes through Cloudflare Email Service (Workers Paid, 3,000 a month
+   included, then $0.35 per 1,000). Needs a sending domain set up in Cloudflare.
+5. `deploy/litestream.yml` for streaming the database to R2.
+
+Still to do:
+- A payment provider adapter (after Ali picks one) and the in-app billing for the store apps (RevenueCat or direct).
+- Media to R2 (after R2 is switched on).
+- Capacitor apps; iOS through xtool if it can build a Capacitor project (see below).
+- Deploy: systemd + Caddy + Litestream, new env variables, `deploy/vps.sh` rewritten (it still expects the old
+  `APP_PASSWORD`). Deploy it once Ali says yes.
+
+## 7. iOS without a Mac (xtool)
+
+xtool builds SwiftPM packages into iOS apps on Linux and signs and installs them on devices; recent releases added
+Sign in with Apple entitlements and generating Xcode projects. A Capacitor iOS app is an Xcode project, so it needs
+xtool's Xcode-project build (2.0 beta), which is still to be tried. Neither xtool's README nor its release notes
+mention App Store or TestFlight upload. Apple's Transporter command-line tool runs on Linux and can upload a signed
+.ipa, so the likely path is xtool to build and sign with a distribution certificate, then Transporter to upload.
+This gets a real test at the Capacitor step.
