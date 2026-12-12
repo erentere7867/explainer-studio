@@ -30,6 +30,8 @@ export function loadConfig(env = process.env) {
     PADDLE: env.PADDLE_WEBHOOK_SECRET && env.PADDLE_API_KEY && env.PADDLE_CLIENT_TOKEN ? {
       secret: env.PADDLE_WEBHOOK_SECRET, apiKey: env.PADDLE_API_KEY, clientToken: env.PADDLE_CLIENT_TOKEN,
       prices: env.PADDLE_PRICES || '', env: env.PADDLE_ENV === 'live' ? 'live' : 'sandbox' } : null,
+    /** App Store and Google Play subscriptions arrive through RevenueCat's signed webhook. */
+    REVENUECAT: env.REVENUECAT_WEBHOOK_SECRET ? { secret: env.REVENUECAT_WEBHOOK_SECRET } : null,
     TRUST_PROXY: env.TRUST_PROXY === '1',
     ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,

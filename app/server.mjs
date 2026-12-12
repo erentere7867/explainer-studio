@@ -10,6 +10,7 @@ import { pruneTtsCache } from '../engine/tts.mjs';
 import { createAuth } from './auth.mjs';
 import { createBilling } from './billing.mjs';
 import { createPaddle } from './billing-paddle.mjs';
+import { createRevenueCat } from './billing-revenuecat.mjs';
 import { loadConfig } from './config.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
@@ -53,7 +54,8 @@ const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, pub
 appDb.migrateLegacy({ dataDir: config.DATA });
 
 const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb.db);
-const billing = createBilling({ db: appDb, adapters: config.PADDLE ? { paddle: createPaddle(config.PADDLE) } : {},
+const billing = createBilling({ db: appDb,
+  adapters: { ...(config.PADDLE && { paddle: createPaddle(config.PADDLE) }), ...(config.REVENUECAT && { revenuecat: createRevenueCat(config.REVENUECAT) }) },
   onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u, { checkout: billing.web }) }) });
 // A reminder goes to the student's open pages and, as a notification, to their devices.
 const reminders = openReminders(appDb.db, { deliver: (uid, r) => {

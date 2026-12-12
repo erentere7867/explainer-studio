@@ -85,13 +85,15 @@ Done on `claude/launch-accounts` (12 Dec 2026), with tests:
    provider adapter. A student's plan is the best paid-up subscription from any provider.
 6. Paddle web checkout (`app/billing-paddle.mjs`): signed webhooks, server-opened checkout, plan change, Paddle's
    portal for cancelling. Buttons in the account sheet. See section 8.
+7. RevenueCat webhook (`app/billing-revenuecat.mjs`) for App Store and Google Play subscriptions, stored under
+   `apple` or `google` so a student is told where to manage them. The app-side SDK comes with the Capacitor apps.
 3. Mobile-first sign-in page and first-run onboarding.
 4. Sign-in mail: `APP_MAIL=cloudflare` sends codes through Cloudflare Email Service (Workers Paid, 3,000 a month
    included, then $0.35 per 1,000). Needs a sending domain set up in Cloudflare.
 5. `deploy/litestream.yml` for streaming the database to R2.
 
 Still to do:
-- In-app billing for the store apps, RevenueCat or direct (section 8), at the Capacitor step.
+- The RevenueCat SDK in the Capacitor apps (`@revenuecat/purchases-capacitor`, logged in with the student's id).
 - Media to R2 (after R2 is switched on).
 - Capacitor apps; iOS through xtool if it can build a Capacitor project (see below).
 - Deploy: systemd + Caddy + Litestream, new env variables, `deploy/vps.sh` rewritten (it still expects the old
@@ -133,7 +135,7 @@ How it works: the server creates a Paddle transaction with the student's id in `
 changes use proration now (`prorated_immediately`); Ali can pick another mode. The CSP allows `cdn.paddle.com`
 scripts and Paddle's checkout frames.
 
-### App Store and Google Play (to build with the Capacitor apps)
+### App Store and Google Play: RevenueCat (Ali's choice; server side built)
 
 Both stores make in-app purchase the only way to sell a digital subscription inside the app in Turkey. Fees at
 Ali's size:
@@ -153,10 +155,18 @@ Two ways to check store purchases on the server:
 | Cost | Free | Free up to $2,500 tracked revenue a month, then 1% |
 | Code to keep | Several hundred lines on two APIs that change | Small |
 
-Recommendation: RevenueCat for the two stores, Paddle straight to our server for the web (Paddle does not need to go
-through RevenueCat). Its cost is zero until about $2,500 a month in store revenue, and it removes the hardest code
-in the whole launch. The store subscriptions stay Apple's and Google's, so moving to direct checks later loses no
-subscriber. The adapter is written once Ali chooses.
+Ali chose RevenueCat for the two stores; Paddle goes straight to our server for the web and is not connected to
+RevenueCat, so RevenueCat tracks store revenue only. The store subscriptions stay Apple's and Google's, so moving to
+direct checks later loses no subscriber.
+
+How the adapter reads RevenueCat's events (`REVENUECAT_WEBHOOK_SECRET`, URL `<APP_PUBLIC_URL>/api/billing/revenuecat`):
+- The signature (`X-RevenueCat-Webhook-Signature: t=…,v1=…`, HMAC-SHA256 over `t.body`, 5-minute window) is checked first.
+- `app_user_id` is the student's id; anonymous RevenueCat ids are ignored.
+- Plan from entitlements: `pro` wins over `plus`. An event with neither is refused, so RevenueCat retries and shows it.
+- Purchase, renewal, plan change, extension and an auto-renew cancellation keep access until `expiration_at_ms`.
+  A billing issue keeps it until the grace period ends. Expiration ends it; a refund (cancel reason
+  `CUSTOMER_SUPPORT`) ends it at once.
+- Transfers are ignored, so set the project's restore behaviour to keep purchases with the original App User ID.
 
 What Ali sets up for the stores:
 - **App Store Connect:** Apple Developer Program ($99 a year); accept the Paid Apps agreement and add bank and tax
@@ -167,5 +177,7 @@ What Ali sets up for the stores:
   subscriptions and base plans; a Google Cloud Pub/Sub topic for real-time notifications; a service account with
   financial access invited to Play Console. A personal account needs a closed test with 12 testers opted in for 14
   days in a row before it can publish to production.
-- **RevenueCat (if chosen):** a project with both apps, the keys above, entitlements `plus` and `pro`, and a webhook
-  to `<APP_PUBLIC_URL>/api/billing/revenuecat` with a signing secret.
+- **RevenueCat:** a project with both apps, the keys above, entitlements `plus` and `pro`, and a webhook
+  to `<APP_PUBLIC_URL>/api/billing/revenuecat` with HMAC signing on (its secret is `REVENUECAT_WEBHOOK_SECRET`);
+  restore behaviour set to keep purchases with the original App User ID. Free up to $2,500 tracked revenue a month,
+  then 1%.

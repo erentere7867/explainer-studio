@@ -24,7 +24,7 @@ export function createBilling({ db, adapters = {}, onChange = () => {} }) {
     const adapter = adapters[m[1]];
     if (!adapter) return reply(res, 404, { error: 'not found' });
     const events = await adapter.parseWebhook(req);  // throws a 400/401 for a webhook it cannot verify
-    for (const e of events) applyEvent({ ...e, provider: m[1] });
+    for (const e of events) applyEvent({ provider: m[1], ...e });  // an adapter may name the store, as RevenueCat does
     return reply(res, 200, { ok: true });
   }
 

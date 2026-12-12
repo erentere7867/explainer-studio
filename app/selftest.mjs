@@ -1565,7 +1565,7 @@ try {
       for (const [bad, why] of [[{ aud: 'other-app' }, /another app/], [{ nonce: 'n2' }, /nonce/], [{ exp: 1 }, /expired/], [{ iss: 'https://evil.test' }, /issuer/], [{ email_verified: false }, /verified/]]) {
         await assert.rejects(auth.verifyIdToken('google', token({ ...good, ...bad }), 'n1'), why);
       }
-      await assert.rejects(auth.verifyIdToken('google', token(good).replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), 'n1'), /signature/);
+      await assert.rejects(auth.verifyIdToken('google', token(good).replace(/\.(.)([^.]+)$/, (_, c, rest) => `.${c === 'A' ? 'B' : 'A'}${rest}`), 'n1'), /signature/);
       await assert.rejects(auth.verifyIdToken('apple', token(good), 'n1'), { status: 404 });
       assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 's1@x.test' }).id, s1.id);  // linked by verified email
       assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 'changed@x.test' }).id, s1.id);  // then by identity
@@ -1631,6 +1631,32 @@ try {
       shop.applyEvent({ provider: 'apple', ref: 'otx_1', userId: s3.id, plan: 'pro', status: 'active', periodEnd: t0 + 30 * day, at: t0 });
       await assert.rejects(shop.checkout(s3, 'plus'), /store where you subscribed/);
       await assert.rejects(shop.manage(s3), /store where you subscribed/);
+      // RevenueCat: the phone apps' store subscriptions, signed, reported under the store's own name
+      const { createRevenueCat, verifyRevenueCatSignature } = await import('./billing-revenuecat.mjs');
+      const rcSign = (body, t = Math.floor(Date.now() / 1000), key = 'rcsec') => `t=${t},v1=${createHmac('sha256', key).update(`${t}.${body}`).digest('hex')}`;
+      assert.ok(verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}'), 'rcsec'));
+      assert.ok(!verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}', undefined, 'x'), 'rcsec'));
+      assert.ok(!verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}', Math.floor(Date.now() / 1000) - 3600), 'rcsec'));
+      const rc = createRevenueCat({ secret: 'rcsec' });
+      const rcHook = (event) => { const body = JSON.stringify({ api_version: '1.0', event });
+        return Object.assign(Readable.from([Buffer.from(body)]), { headers: { 'x-revenuecat-webhook-signature': rcSign(body) } }); };
+      const s4 = authDb.createUser({ id: 'u-rc', email: 'rc@x.test', name: 'Rc' });
+      const rcEv = (type, extra = {}) => ({ type, app_user_id: s4.id, store: 'PLAY_STORE', entitlement_ids: ['pro'], original_transaction_id: 'GPA.1',
+        expiration_at_ms: t0 + 30 * day, event_timestamp_ms: t0, period_type: 'NORMAL', ...extra });
+      const rcApply = async (ev) => { for (const e of await rc.parseWebhook(rcHook(ev))) shop.applyEvent({ provider: 'revenuecat', ...e }); return authDb.getUserById(s4.id).plan; };
+      assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE'))),
+        [{ provider: 'google', ref: 'GPA.1', userId: s4.id, plan: 'pro', status: 'active', periodEnd: t0 + 30 * day, at: t0 }]);
+      assert.equal(await rcApply(rcEv('INITIAL_PURCHASE')), 'pro');
+      assert.equal(await rcApply(rcEv('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: t0 + 1 })), 'pro');  // kept until it expires
+      assert.equal((await rc.parseWebhook(rcHook(rcEv('BILLING_ISSUE', { grace_period_expiration_at_ms: t0 + 3 * day }))))[0].periodEnd, t0 + 3 * day);
+      assert.equal((await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE', { period_type: 'TRIAL', store: 'APP_STORE' }))))[0].provider, 'apple');
+      assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('TEST'))), []);
+      assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE', { app_user_id: '$RCAnonymousID:abc' }))), []);
+      await assert.rejects(rc.parseWebhook(rcHook(rcEv('RENEWAL', { entitlement_ids: null }))), /entitlement/);
+      await assert.rejects(shop.checkout(authDb.getUserById(s4.id), 'plus'), /store where you subscribed/);  // no second plan on the web
+      assert.equal(await rcApply(rcEv('CANCELLATION', { cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: t0 + 2 })), 'free');  // refunded
+      const forgedRc = rcHook(rcEv('INITIAL_PURCHASE')); forgedRc.headers['x-revenuecat-webhook-signature'] = rcSign('{}');
+      await assert.rejects(rc.parseWebhook(forgedRc), (e) => e.status === 401);
       const { accountSummary } = await import('./entitlements.mjs');
       assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
 
