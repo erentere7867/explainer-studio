@@ -18,7 +18,7 @@ import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover
 import { createRunner } from './jobs/runner.mjs';
 import { CACHE_VERSION, COSTS, planStyleKey } from './ledger.mjs';
 import { lessonText } from './memory.mjs';
-import { accountSummary, quotaCheck } from './plans.mjs';
+import { accountSummary, quotaCheck } from './entitlements.mjs';
 import { clip } from './sqlite.mjs';
 import { applyEvent, coalesce, writeAtomic } from './state.mjs';
 
@@ -139,7 +139,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   function statusForUser(user) {
     const u = resolveUser(user);
-    const summary = db ? accountSummary(db, ledger, u, { allowPlanSwitch: config.ALLOW_PLAN_SWITCH }) : { credits: ledger.balance(u.id || 'owner') };
+    const summary = db ? accountSummary(db, ledger, u) : { credits: ledger.balance(u.id || 'owner') };
     return { ...queueStats(), credits: summary.credits, ...(db && { account: summary }) };
   }
 

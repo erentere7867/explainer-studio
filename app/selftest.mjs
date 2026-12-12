@@ -1188,7 +1188,7 @@ try {
   const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
   const startV2 = async () => {
     v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_ALLOW_PLAN_SWITCH: '1', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
+      env: { ...process.env, APP_DATA: v2Data, APP_PASSWORD: 'v2-owner-pw', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
         ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1248,15 +1248,18 @@ try {
 
     const aliceAcc = await (await callAs(aliceCk, '/api/account')).json();
     assert.equal(aliceAcc.plan.id, 'free');
-    const esc = await callAs(aliceCk, '/api/account/plan', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'owner' }),
+    // A student can rename themselves but never pick a plan: plans come only from a paid subscription
+    assert.equal((await callAs(aliceCk, '/api/account/plan', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'pro' }),
+    })).status, 404);
+    const renamed = await callAs(aliceCk, '/api/account', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '  Alice   K ' }),
     });
-    assert.equal(esc.status, 403);
-    const upgraded = await callAs(aliceCk, '/api/account/plan', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'plus' }),
-    });
-    assert.equal(upgraded.status, 200);
-    assert.equal((await upgraded.json()).plan.id, 'plus');
+    assert.equal((await renamed.json()).user.name, 'Alice K');
+    assert.equal((await callAs(aliceCk, '/api/account', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ' ' }),
+    })).status, 400);
+    assert.equal((await (await callAs(aliceCk, '/api/account')).json()).plan.id, 'free');
 
     // Bob cannot access Owner's legacy job, tutor, lesson, or cheatsheet
     assert.equal((await callAs(bobCk, `/api/jobs/${legId}/cheatsheet`)).status, 404);
@@ -1520,10 +1523,9 @@ try {
     assert.equal(learnerAfter.sources('owner', 'ideal gas law').length, 0);
     dbAfter.close();
 
-    // M2 + M7: default config disables plan switching (403) and ignores spoofed X-Forwarded-For without TRUST_PROXY=1
+    // M7: default config ignores spoofed X-Forwarded-For without TRUST_PROXY=1
     const { createAuth } = await import('./auth.mjs');
     const defCfg = loadConfig({});
-    assert.equal(defCfg.ALLOW_PLAN_SWITCH, false);
     assert.equal(defCfg.TRUST_PROXY, false);
     assert.equal(defCfg.WATCHDOG_MS, 10 * 60e3);
 
@@ -1536,7 +1538,7 @@ try {
 
     // M4 + M10 + C5: server-wide dailyCap enforced for non-owners across lesson, narrate, and video
     const { openLedger } = await import('./ledger.mjs');
-    const { quotaCheck } = await import('./plans.mjs');
+    const { quotaCheck } = await import('./entitlements.mjs');
     const capDb = openAppDb(join(v2Data, 'cap-test.sqlite'));
     const capLedger = openLedger(':memory:', { startCredits: 100, dailyCap: 2, enforce: true });
     capLedger.spend('prior', 2);
@@ -1546,6 +1548,33 @@ try {
     assert.equal(quotaCheck(capDb, capLedger, student, 'video', 2).status, 503);
     capLedger.close();
     capDb.close();
+
+    // Entitlements: a paid plan lasts until its period ends, the best paid-up subscription wins, a dollar cap backs the counts
+    {
+      const { planOf, grantOf, normalizeEvent, allows, PLANS } = await import('./entitlements.mjs');
+      const now = Date.now(), day = 864e5;
+      assert.equal(planOf({ id: 'u', plan: 'pro', plan_until: now + day }).id, 'pro');
+      assert.equal(planOf({ id: 'u', plan: 'pro', plan_until: now - 1 }).id, 'free');
+      assert.equal(planOf({ id: 'u', plan: 'pro' }).id, 'free');
+      assert.equal(planOf({ id: 'u', plan: 'owner' }).id, 'free');
+      assert.equal(planOf({ id: 'owner', role: 'owner' }).id, 'owner');
+      assert.deepEqual(grantOf([
+        { plan: 'plus', status: 'active', periodEnd: now + 30 * day },
+        { plan: 'pro', status: 'canceled', periodEnd: now + 30 * day },
+        { plan: 'pro', status: 'past_due', periodEnd: now + 3 * day },
+        { plan: 'pro', status: 'active', periodEnd: now - day },
+      ], now), { plan: 'pro', until: now + 3 * day });
+      assert.deepEqual(grantOf([], now), { plan: 'free', until: null });
+      assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'owner', status: 'active' }), /unknown plan/);
+      assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'pro', status: 'paid' }), /unknown status/);
+      assert.equal(normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'pro', status: 'active', periodEnd: '5' }).periodEnd, 5);
+      const quiet = { lessonsMonth: 0, videosMonth: 0, tutorDay: 0, usdMonth: 0 };
+      assert.equal(allows(PLANS.free, quiet, 'lesson').ok, true);
+      const spent = allows(PLANS.free, { ...quiet, usdMonth: PLANS.free.monthlyUsd }, 'tutor');
+      assert.equal(spent.status, 402);
+      assert.equal(spent.upgrade, true);
+      assert.equal(allows(PLANS.pro, { ...quiet, lessonsMonth: PLANS.pro.monthlyLessons }, 'lesson').upgrade, false);
+    }
 
     // M1: corrupt tutor session JSON releases tutorBusy instead of wedging in 409
     const bobTutorDir = join(v2Data, 'jobs', bobJobId, 'tutor');
@@ -1560,7 +1589,7 @@ try {
     });
     assert.equal(badTutor2.status, 500); // NOT 409: tutorBusy was cleanly released!
 
-    console.log('ok audit: CSP, M1 tutorBusy, M2 plan switch default off, M4/M10/C5 dailyCap, M7 trustProxy, M8 ext validation, H2 full deletion, C4 bank dedup, P7 resume table');
+    console.log('ok audit: CSP, M1 tutorBusy, M2 no plan switch, M4/M10/C5 dailyCap, M7 trustProxy, M8 ext validation, H2 full deletion, C4 bank dedup, P7 resume table');
 
     // ── Platform upgrades: $0 pickCourse fast-path, multi-STEM Mistake Radar, lecture notes extraction, persistent study plan, standalone exam/diagnostic, course cheatsheet, owner metrics ─
     {

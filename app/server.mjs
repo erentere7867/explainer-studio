@@ -70,7 +70,7 @@ setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); 
 const handleAuth = createAuthRoutes({ auth, db: appDb });
 const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
-  createAccountRoutes({ db: appDb, ledger, config, sse }),
+  createAccountRoutes({ db: appDb, ledger }),
   createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),

@@ -1,8 +1,9 @@
-// Onboarding wizard (#/welcome) and student memory editor (#/memory).
+// First-run onboarding (#/welcome) and student memory editor (#/memory).
 import { fill, h, icon, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
-import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
+import { askBox } from './ask.js';
+import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveName, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
   'high-school': [[9, 'Grade 9'], [10, 'Grade 10'], [11, 'Grade 11'], [12, 'Grade 12']],
@@ -71,42 +72,75 @@ function courseList({ dates = false, empty, changed }) {
 const courseAdder = (draw) => addRow({ label: 'Course name', placeholder: 'Course name, for example Thermodynamics', button: 'Add course', max: 80, add: async (name) => { await addCourse(name); draw(); } });
 export function coursesEditor() { const c = courseList({ dates: true, empty: 'No courses yet.' }); return [courseAdder(c.draw), c.list]; }
 
+// First run: one short question per screen, big targets for a thumb, nothing that cannot be skipped, and it ends on the
+// student's first question so the app shows what it does inside the first minute. Teaching style is left at its defaults
+// (the tutor language follows the phone); it lives on the memory page.
 const STEPS = [
-  { title: 'Where are you in your studies?', lead: 'Sets how deep explanations go and which field the examples come from.', body: () => {
+  { key: 'name', title: 'What should your tutor call you?', lead: 'Just a first name is fine.', body: (next) => {
+    const input = h('input', { class: 'input onb-big', id: 'onb-name', maxlength: 60, autocomplete: 'given-name', autocapitalize: 'words', enterkeyhint: 'next',
+      value: store.account?.user?.name || '', placeholder: 'Your name' });
+    input.setAttribute('aria-label', 'Your name');
+    return { el: input,
+      save: () => (input.value.trim() && input.value.trim() !== store.account?.user?.name ? saveName(input.value.trim()) : null), focus: input, next };
+  } },
+  { key: 'level', title: 'Where are you studying?', lead: 'So explanations go to the right depth.', body: (next) => ({
+    el: h('div', { class: 'onb-cards' }, Object.entries(store.memory.choices.levels).map(([v, text]) => h('button', { class: 'opt onb-card', 'aria-pressed': String(profile().level === v),
+      onclick: async () => { if (await attempt(() => saveProfile({ level: v, year: null }))) next(); } }, text))),
+  }) },
+  { key: 'field', title: 'What are you studying?', lead: 'Examples come from your field.', skip: () => profile().level === 'self', body: () => {
     const field = fieldInput(), input = field.querySelector('input');
-    return [levelFields(), field, h('div', { class: 'tries' }, FIELDS.map((f) => h('button', { class: 'chip try', onclick: () => { input.value = f; attempt(() => saveProfile({ major: f })); } }, f)))];
+    return { el: [YEARS[profile().level] ? choices('Year', 'year', YEARS[profile().level], { clearable: true }) : null, field,
+      h('div', { class: 'tries' }, FIELDS.map((f) => h('button', { class: 'chip try', onclick: () => { input.value = f; attempt(() => saveProfile({ major: f })); } }, f)))],
+      save: () => (input.value !== profile().major ? saveProfile({ major: input.value }) : null) };
   } },
-  { title: 'Which courses are you taking?', lead: 'Name them the way your school does. Add an exam date if you know it.', body: () => {
-    const c = courseList({ dates: true, empty: 'No courses yet. You can add them later.' }); return [courseAdder(c.draw), c.list];
+  { key: 'courses', title: 'Any courses with exams coming up?', lead: 'Add them now or later. An exam date lets your tutor plan the weeks before it.', body: () => {
+    const c = courseList({ dates: true, empty: 'None yet.' }); return { el: [courseAdder(c.draw), c.list] };
   } },
-  { title: 'How do you like to be taught?', lead: 'You can change this at any time.', body: teachingFields },
+  { key: 'ask', title: 'Ask your first question', lead: 'Paste a problem, name a topic, or take a photo of your homework.', last: true, body: () => ({
+    el: [askBox({ placeholder: 'For example: why does ice float on water?' }), h('button', { class: 'btn quiet onb-later', onclick: () => go('/', { replace: true }) }, 'Look around first')],
+  }) },
 ];
 
 export function welcomeView(root) {
-  let step = 0, busy = false;
+  let step = 0, busy = false, current = null;
   const dots = h('span', { class: 'steps', role: 'img' }), main = h('div', { class: 'onb-step' }), foot = h('div', { class: 'onb-foot' });
-  const finish = async () => { if (busy) return; busy = true; if (await attempt(() => saveProfile({ onboarded: true }))) go('/', { replace: true }); busy = false; };
-  const forward = () => { document.activeElement?.blur?.(); return step === STEPS.length - 1 ? finish() : show(step + 1); };
-  const show = (n) => {
-    step = n;
-    const s = STEPS[step], last = step === STEPS.length - 1;
-    dots.setAttribute('aria-label', `Step ${step + 1} of ${STEPS.length}`);
-    fill(dots, STEPS.map((_, i) => h('i', { class: i <= step ? 'on' : '' })));
-    fill(main, h('h1', { tabindex: -1 }, s.title), h('p', { class: 'lead' }, s.lead), s.body());
-    fill(foot, step ? h('button', { class: 'btn quiet', onclick: () => show(step - 1) }, 'Back') : null,
-      h('button', { class: 'btn primary', onclick: forward }, last ? 'Start' : 'Continue', icon('chevron')));
+  const visible = () => STEPS.filter((s) => !s.skip?.());
+  const done = () => attempt(() => saveProfile({ onboarded: true }));
+  const forward = async () => {
+    if (busy) return;
+    busy = true; document.activeElement?.blur?.();
+    const ok = await attempt(async () => { await current?.save?.(); });
+    busy = false;
+    if (ok) show(step + 1);
+  };
+  const show = async (n) => {
+    const steps = visible();
+    step = Math.max(0, Math.min(n, steps.length - 1));
+    const s = steps[step];
+    if (s.last) await done(); // reaching the end counts, so a first question or "Look around first" both land on home
+    dots.setAttribute('aria-label', `Step ${step + 1} of ${steps.length}`);
+    fill(dots, steps.map((_, i) => h('i', { class: i <= step ? 'on' : '' })));
+    current = s.body(forward);
+    fill(main, h('h1', { tabindex: -1 }, s.title), h('p', { class: 'lead' }, s.lead), current.el);
+    fill(foot, step ? h('button', { class: 'btn quiet', onclick: () => show(step - 1) }, 'Back') : h('span'),
+      s.last || s.key === 'level' ? null : h('button', { class: 'btn primary', onclick: forward }, 'Continue', icon('chevron')));
+    foot.hidden = s.last;
     main.classList.remove('in'); void main.offsetWidth; main.classList.add('in');
     main.closest('.scroll')?.scrollTo(0, 0);
-    main.querySelector('h1').focus({ preventScroll: true });
+    (current.focus || main.querySelector('h1')).focus({ preventScroll: true });
   };
   main.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT' || e.target.type === 'date') return;
     if (e.target.closest('.add-row') && e.target.value.trim()) return;
     e.preventDefault(); forward();
   });
+  const skipAll = async () => { if (await done()) go('/', { replace: true }); };
   root.replaceChildren(
-    h('header', { class: 'topbar onb-bar' }, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio')), dots, h('button', { class: 'btn quiet sm', onclick: finish }, 'Skip')),
+    h('header', { class: 'topbar onb-bar' }, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio')), dots, h('button', { class: 'btn quiet sm', onclick: skipAll }, 'Skip')),
     h('div', { class: 'scroll' }, h('main', { class: 'page onb' }, main)), foot);
+  // The tutor answers in the phone's language when the app speaks it; the student can change it later.
+  const lang = (navigator.language || '').slice(0, 2);
+  if (!profile().onboarded && lang !== profile().language && store.memory.choices.languages[lang]) saveProfile({ language: lang }).catch(() => {});
   show(0);
   return null;
 }

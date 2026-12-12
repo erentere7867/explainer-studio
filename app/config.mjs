@@ -18,7 +18,6 @@ export function loadConfig(env = process.env) {
     HOST: env.HOST || '0.0.0.0',
     PASSWORD: env.APP_PASSWORD || '',
     ALLOW_SIGNUP: env.APP_ALLOW_SIGNUP !== '0',
-    ALLOW_PLAN_SWITCH: env.APP_ALLOW_PLAN_SWITCH === '1',
     TRUST_PROXY: env.TRUST_PROXY === '1',
     ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,

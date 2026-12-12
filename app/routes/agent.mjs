@@ -6,7 +6,7 @@ import { leaked } from '../../engine/ai/check.mjs';
 import { complete } from '../../engine/ai/provider.mjs';
 import { SYSTEM, TOOLS, contextFor, doing, standingLine, studentBlock } from '../agent.mjs';
 import { clampTz, readJson, reply, startNdjson } from '../http.mjs';
-import { accountSummary, quotaCheck } from '../plans.mjs';
+import { accountSummary, quotaCheck } from '../entitlements.mjs';
 
 const MAX_MESSAGE = 4000, WINDOW = 48, KEEP = 20, SHOWN = 300;
 const validZone = (z) => { try { return typeof z === 'string' && z.length < 64 && Boolean(new Intl.DateTimeFormat('en-US', { timeZone: z })); } catch { return false; } };

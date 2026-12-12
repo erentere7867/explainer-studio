@@ -175,6 +175,7 @@ export async function loadAccount() {
 const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit(); };
 export async function loadMemory() { try { store.memory = await api('/api/memory'); } catch (e) { console.warn(e); } }
 export const saveProfile = async (patch) => remember(await apiJson('/api/memory/profile', 'PATCH', patch));
+export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const addCourse = async (name) => remember({ courses: [...store.memory.courses, (await apiJson('/api/memory/courses', 'POST', { name })).course] });
 export async function setCourse(id, patch) {
   const { course } = await apiJson(`/api/memory/courses/${id}`, 'PATCH', patch);
@@ -227,7 +228,6 @@ export async function removePlanItem(itemId) {
   remember({ plans: (store.memory?.plans || []).filter((x) => x.id !== itemId) });
 }
 
-export async function switchPlan(plan) { store.account = await apiJson('/api/account/plan', 'PATCH', { plan }); emit(); return store.account; }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
 export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet`);

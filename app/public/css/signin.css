@@ -1,0 +1,31 @@
+/* Sign-in page: one column, thumb-reachable, built for a phone first. */
+body.signin { overflow: auto; min-height: 100dvh; background: var(--ambient), var(--bg); color: var(--ink); }
+.si { display: grid; align-content: center; gap: var(--s6); width: min(420px, 100%); min-height: 100dvh; margin: 0 auto;
+  padding: calc(var(--s7) + var(--safe-t)) calc(var(--s5) + var(--safe-r)) calc(var(--s6) + var(--safe-b)) calc(var(--s5) + var(--safe-l)); box-sizing: border-box; }
+.si-head { display: grid; justify-items: center; gap: var(--s2); text-align: center; }
+.si-head img { border-radius: 14px; box-shadow: var(--shadow-2); }
+.si-head h1 { margin: var(--s2) 0 0; font-size: var(--fs-2xl); letter-spacing: -.02em; }
+.si-head p { margin: 0; max-width: 32ch; color: var(--muted); }
+.si-card { display: grid; gap: var(--s4); }
+.si-card[hidden] { display: none; }
+.si-card h2 { margin: 0; font-size: var(--fs-xl); letter-spacing: -.01em; }
+.si-lead { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.si-providers { display: grid; gap: var(--s3); }
+.si-provider { display: flex; align-items: center; justify-content: center; gap: var(--s3); min-height: 52px; border-radius: var(--r-md); border: var(--bw) solid var(--line-2);
+  background: var(--surface); color: var(--ink); font-weight: 600; text-decoration: none; box-shadow: var(--shadow-1); transition: border-color var(--fast), transform var(--fast) var(--spring); }
+.si-provider[hidden] { display: none; }
+.si-provider:active { transform: scale(.98); }
+.si-provider:hover { border-color: var(--line-hi); }
+.si-provider svg { width: 20px; height: 20px; flex: none; }
+.si-or { display: flex; align-items: center; gap: var(--s3); margin: var(--s1) 0 0; color: var(--faint); font-size: var(--fs-sm); }
+.si-or[hidden] { display: none; }
+.si-or::before, .si-or::after { content: ''; flex: 1; height: 1px; background: var(--line-2); }
+.si-form { display: grid; gap: var(--s3); }
+.si-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
+.si-input { min-height: 52px; font-size: 17px; } /* 16px+ stops iOS zooming into the field */
+.si-otp { text-align: center; letter-spacing: .5em; font-size: 26px; font-weight: 600; padding-left: .5em; }
+.si-btn { width: 100%; min-height: 52px; }
+.si-row { display: flex; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.si-fine { margin: 0; color: var(--faint); font-size: var(--fs-sm); text-align: center; }
+.si-err { margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-sm); }
+.si-err[hidden] { display: none; }

@@ -2,7 +2,7 @@
 import { cleanQText, fill, h, icon, rich } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, currentSettings, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, currentSettings, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 
@@ -269,6 +269,19 @@ function formatDue(ms) {
 
 const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
 
+// What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
+function planCard({ plan, usage = {}, planUntil }) {
+  const row = (label, used, max) => h('div', { class: 'plan-use' },
+    h('span', {}, label), h('span', { class: 'muted small tabular' }, `${used} of ${max}`),
+    h('span', { class: 'meter' }, h('i', { style: { width: `${Math.min(100, Math.round((used / max) * 100))}%` } })));
+  const until = planUntil ? new Date(planUntil).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : '';
+  return h('div', { class: 'group' }, h('h3', {}, `${plan.name} plan`),
+    until ? h('p', { class: 'muted small', style: { margin: 0 } }, `Paid until ${until}`) : null,
+    row('Lessons this month', usage.lessonsMonth || 0, plan.monthlyLessons),
+    row('Tutor turns today', usage.tutorDay || 0, plan.dailyTutorTurns),
+    row('Videos this month', usage.videosMonth || 0, plan.monthlyVideos));
+}
+
 export function openAccountSheet() {
   const wrapBody = h('div', { class: 'account-sheet' });
   let overview = null, devMetrics = null;
@@ -295,8 +308,12 @@ export function openAccountSheet() {
         : h('p', { class: 'muted small' }, 'Loading telemetry…')) : null;
     fill(wrapBody,
       h('div', { class: 'account-head card' },
-        h('div', { class: 'account-id' }, h('b', {}, acc.user?.name || acc.user?.email || 'Student'), h('span', { class: 'muted small' }, acc.user?.email || 'Signed in')),
+        h('div', { class: 'account-id' },
+          h('b', {}, acc.user?.name || acc.user?.email || 'Student',
+            h('button', { class: 'icon-btn', 'aria-label': 'Change your name', onclick: () => renamePrompt({ title: 'Your name', label: 'What should the tutor call you?', value: acc.user?.name || '', onSave: async (v) => { await saveName(v); draw(); } }) }, icon('edit'))),
+          h('span', { class: 'muted small' }, acc.user?.email || 'Signed in')),
         h('button', { class: 'btn secondary sm', onclick: () => { close(); go('/memory'); } }, 'Study profile')),
+      isOwner ? null : planCard(acc),
       h('div', { class: 'group' }, h('h3', {}, 'Your Study Progress'),
         h('div', { class: 'stats-grid' },
           stat(streak ? `${streak}d` : '0d', 'Study streak'),

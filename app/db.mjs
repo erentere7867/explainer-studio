@@ -57,6 +57,7 @@ export function openAppDb(file) {
   const hasColumn = (table, column) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
   if (!hasColumn('lesson_cache', 'audio_sig')) db.exec('ALTER TABLE lesson_cache ADD COLUMN audio_sig TEXT');
   if (!hasColumn('lesson_runs', 'unchecked')) db.exec('ALTER TABLE lesson_runs ADD COLUMN unchecked INTEGER');
+  if (!hasColumn('users', 'plan_until')) db.exec('ALTER TABLE users ADD COLUMN plan_until INTEGER');
 
   const missingQbc = q('SELECT qb.id, qb.concepts_json FROM question_bank qb LEFT JOIN question_bank_concepts qbc ON qbc.template_id = qb.id WHERE qbc.template_id IS NULL').all();
   if (missingQbc.length) {
@@ -84,9 +85,10 @@ export function openAppDb(file) {
     getUserById: q('SELECT * FROM users WHERE id = ?'),
     getUserByEmail: q('SELECT * FROM users WHERE email = ?'),
     insertUser: q('INSERT INTO users (id, email, name, password_hash, salt, plan, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-    setUserPlan: q('UPDATE users SET plan = ?, updated_at = ? WHERE id = ?'),
+    setUserPlan: q('UPDATE users SET plan = ?, plan_until = ?, updated_at = ? WHERE id = ?'),
+    setUserName: q('UPDATE users SET name = ?, updated_at = ? WHERE id = ?'),
     insertSession: q('INSERT OR REPLACE INTO sessions (token, user_id, created_at, expires_at, password_sig) VALUES (?, ?, ?, ?, ?)'),
-    getSession: q('SELECT s.token, s.user_id, s.created_at AS session_created_at, s.expires_at, s.password_sig, u.id, u.email, u.name, u.plan, u.role, u.created_at AS user_created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
+    getSession: q('SELECT s.token, s.user_id, s.created_at AS session_created_at, s.expires_at, s.password_sig, u.id, u.email, u.name, u.plan, u.plan_until, u.role, u.created_at AS user_created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
     deleteSession: q('DELETE FROM sessions WHERE token = ?'),
     pruneSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
     upsertJob: q("INSERT INTO jobs (id, user_id, title, name, subject, status, rev, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET user_id=COALESCE(NULLIF(jobs.user_id, ''), excluded.user_id), title=excluded.title, name=excluded.name, subject=excluded.subject, status=excluded.status, rev=excluded.rev, updated_at=excluded.updated_at, data_json=excluded.data_json"),
@@ -111,7 +113,7 @@ export function openAppDb(file) {
     upsertRollup: q('INSERT INTO usage_rollups (user_id, total_usd, lesson_usd_sum, lesson_paid_count, quiz_usd_sum, quiz_paid_count, cache_lessons, cache_quizzes, saved_usd_explicit, input_tokens, cached_tokens, output_tokens, thinking_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET total_usd=total_usd+excluded.total_usd, lesson_usd_sum=lesson_usd_sum+excluded.lesson_usd_sum, lesson_paid_count=lesson_paid_count+excluded.lesson_paid_count, quiz_usd_sum=quiz_usd_sum+excluded.quiz_usd_sum, quiz_paid_count=quiz_paid_count+excluded.quiz_paid_count, cache_lessons=cache_lessons+excluded.cache_lessons, cache_quizzes=cache_quizzes+excluded.cache_quizzes, saved_usd_explicit=saved_usd_explicit+excluded.saved_usd_explicit, input_tokens=input_tokens+excluded.input_tokens, cached_tokens=cached_tokens+excluded.cached_tokens, output_tokens=output_tokens+excluded.output_tokens, thinking_tokens=thinking_tokens+excluded.thinking_tokens'),
     getRollup: q('SELECT * FROM usage_rollups WHERE user_id = ?'),
     globalAverages: q('SELECT COALESCE(SUM(lesson_usd_sum), 0) AS lessonUsd, COALESCE(SUM(lesson_paid_count), 0) AS lessonCount, COALESCE(SUM(quiz_usd_sum), 0) AS quizUsd, COALESCE(SUM(quiz_paid_count), 0) AS quizCount FROM usage_rollups'),
-    usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
+    usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth, COALESCE(SUM(CASE WHEN from_cache = 0 AND at >= ? THEN usd ELSE 0 END), 0) AS usdMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
     anonymizeUsageByJob: q('UPDATE usage_events SET job_id = NULL, part = NULL WHERE job_id = ?'),
     listUsageEvents: q('SELECT id, user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, credits, from_cache, ms, at FROM usage_events WHERE user_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
     insertLessonRun: q('INSERT INTO lesson_runs (job_id, part, user_id, style, first_board, last_board, stall, boards, held, dropped, fallbacks, repairs, checks, unchecked, usd, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -137,7 +139,9 @@ export function openAppDb(file) {
       st.insertUser.run(id, clean, name || clean.split('@')[0], passwordHash || null, salt || null, plan, role, now, now);
       return st.getUserById.get(id);
     },
-    setUserPlan: (id, plan) => { st.setUserPlan.run(plan, Date.now(), id); return st.getUserById.get(id) || null; },
+    /** The plan cache that entitlements read; only the billing layer writes it, with the paid period's end. */
+    setUserPlan: (id, plan, until = null) => { st.setUserPlan.run(plan, until, Date.now(), id); return st.getUserById.get(id) || null; },
+    setUserName: (id, name) => { st.setUserName.run(name, Date.now(), id); return st.getUserById.get(id) || null; },
 
     createSession({ token, userId, expiresAt, passwordSig = '' }) {
       const now = Date.now(), sig = String(passwordSig || '');
@@ -149,7 +153,7 @@ export function openAppDb(file) {
       if (!row) return null;
       if (row.expires_at <= Date.now()) { st.deleteSession.run(row.token); return null; }
       return { token: row.token, userId: row.user_id, createdAt: row.session_created_at, expiresAt: row.expires_at, passwordSig: row.password_sig,
-        user: { id: row.id, email: row.email, name: row.name, plan: row.plan, role: row.role, created_at: row.user_created_at, updated_at: row.updated_at } };
+        user: { id: row.id, email: row.email, name: row.name, plan: row.plan, plan_until: row.plan_until, role: row.role, created_at: row.user_created_at, updated_at: row.updated_at } };
     },
     deleteSession: (token) => { if (token) st.deleteSession.run(String(token)); },
     pruneSessions: () => st.pruneSessions.run(Date.now()),
@@ -246,7 +250,7 @@ export function openAppDb(file) {
     usageSummary(userId, { monthStart = 0, dayStart = 0 } = {}) {
       const uid = String(userId || 'owner'), cached = usageCache.get(uid);
       if (cached && cached.monthStart === monthStart && cached.dayStart === dayStart) return cached.summary;
-      const win = st.usageWindowCounts.get(monthStart, monthStart, monthStart, dayStart, monthStart, uid, Math.min(monthStart, dayStart)) || {};
+      const win = st.usageWindowCounts.get(monthStart, monthStart, monthStart, dayStart, monthStart, monthStart, uid, Math.min(monthStart, dayStart)) || {};
       const roll = st.getRollup.get(uid) || {};
       let avgL = roll.lesson_paid_count > 0 ? roll.lesson_usd_sum / roll.lesson_paid_count : null;
       let avgQ = roll.quiz_paid_count > 0 ? roll.quiz_usd_sum / roll.quiz_paid_count : null;
@@ -258,7 +262,7 @@ export function openAppDb(file) {
       const savedUsd = (roll.saved_usd_explicit || 0) + (roll.cache_lessons || 0) * (avgL ?? FALLBACK_LESSON_USD) + (roll.cache_quizzes || 0) * (avgQ ?? FALLBACK_QUIZ_USD);
       const summary = {
         lessonsMonth: Number(win.lessonsMonth || 0), lessonsCachedMonth: Number(win.lessonsCachedMonth || 0),
-        videosMonth: Number(win.videosMonth || 0), tutorDay: Number(win.tutorDay || 0), bankHitsMonth: Number(win.bankHitsMonth || 0),
+        videosMonth: Number(win.videosMonth || 0), tutorDay: Number(win.tutorDay || 0), bankHitsMonth: Number(win.bankHitsMonth || 0), usdMonth: Number(win.usdMonth || 0),
         totalUsd: Number((roll.total_usd || 0).toFixed(6)), savedUsd: Number(savedUsd.toFixed(6)), savedEstimated: true,
         totalInputTokens: Number(roll.input_tokens || 0), totalCachedTokens: Number(roll.cached_tokens || 0),
         totalOutputTokens: Number(roll.output_tokens || 0), totalThinkingTokens: Number(roll.thinking_tokens || 0),

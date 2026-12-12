@@ -782,6 +782,13 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .onb-step .lead { margin: 0 0 var(--s6); color: var(--muted); font-size: var(--fs-md); max-width: 46ch; }
 .onb-foot { display: flex; justify-content: flex-end; align-items: center; gap: var(--s3); flex: none; padding: var(--s3) max(var(--s4), calc((100% - 600px) / 2 + var(--s6))) calc(var(--s3) + var(--safe-b)); border-top: 1px solid var(--line); background: var(--bg); }
 .onb-foot .btn.primary { padding-right: var(--s4); min-width: 132px; justify-content: center; }
+.onb-foot[hidden] { display: none; }
+.onb-big { min-height: 56px; font-size: 20px; font-weight: 500; }
+.onb-cards { display: grid; gap: var(--s3); }
+.onb-card { min-height: 64px; font-size: var(--fs-lg); }
+.onb-later { justify-self: center; margin-top: var(--s4); }
+.onb-step > .ask + .onb-later { display: flex; margin-inline: auto; }
+@media (max-width: 600px) { .onb-foot .btn.primary { flex: 1; } .onb-step h1 { font-size: var(--fs-xl); } }
 
 .group-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
 .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2); }
@@ -1381,3 +1388,6 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .cheat-card, .cheat-hero, .cheat-constants { box-shadow: none; break-inside: avoid; }
   .num.computed, .num.unverified { border-bottom: 0; }
 }
+.plan-use { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
+.plan-use .meter { grid-column: 1 / -1; }
+.account-id b { display: inline-flex; align-items: center; gap: 4px; }

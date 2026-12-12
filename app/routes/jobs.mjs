@@ -6,7 +6,7 @@ import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
 import { parseMultipart, readJson, reply } from '../http.mjs';
 import { MAX_UPLOAD, userSettingsFor } from '../jobs.mjs';
-import { planOf } from '../plans.mjs';
+import { planOf } from '../entitlements.mjs';
 import { clip } from '../sqlite.mjs';
 import { EXPECTED, STEPS, readable } from '../state.mjs';
 

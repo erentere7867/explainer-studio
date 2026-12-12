@@ -44,7 +44,7 @@ Object.assign(process.env, { APP_AI_LOG: aiLog, APP_CASSETTE: join(ROOT, 'evals/
 // ── the app, as a student sees it ─────────────────────────────────────────────────────────────────
 const server = spawn(process.execPath, ['app/server.mjs'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, APP_DATA: data, PORT: '', HOST: '127.0.0.1', APP_PASSWORD: randomBytes(9).toString('hex'), APP_ENGINE: 'app/stub-engine.mjs',
-    STUB_STEP_MS: '20', STUB_SOLVE_MS: '20', APP_UPLOADS_PER_HOUR: '100', APP_LIVE_CHECK: '0', APP_ALLOW_PLAN_SWITCH: '1' } });
+    STUB_STEP_MS: '20', STUB_SOLVE_MS: '20', APP_UPLOADS_PER_HOUR: '100', APP_LIVE_CHECK: '0' } });
 const serverLog = [];
 const base = await new Promise((ok, fail) => {
   server.stdout.on('data', (d) => { serverLog.push(String(d)); const m = /on port (\d+)/.exec(String(d)); if (m) ok(`http://127.0.0.1:${m[1]}`); });

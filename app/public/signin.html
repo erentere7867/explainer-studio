@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Explainer Studio</title>
+<meta name="theme-color" content="#f5f6f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/signin.css">
+<script>try { const t = localStorage.getItem('es-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
+</head>
+<body class="signin">
+<main class="si">
+  <header class="si-head">
+    <img src="/icons/apple-touch-icon.png" alt="" width="56" height="56">
+    <h1>Explainer Studio</h1>
+    <p>Any question, explained step by step on a board, with a tutor beside you.</p>
+  </header>
+
+  <section class="si-card" data-step="start">
+    <div class="si-providers">
+      <a class="si-provider" href="/auth/google" data-provider="google" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.8h3.5c2.1-1.9 3.3-4.8 3.3-8.1Z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.2-2.7l-3.5-2.7c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.6H2.2v2.8A11 11 0 0 0 12 23Z"/><path fill="#FBBC05" d="M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.2a11 11 0 0 0 0 9.8l3.6-2.8Z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.1-3.1A11 11 0 0 0 2.2 7.1l3.6 2.8C6.7 7.3 9.1 5.4 12 5.4Z"/></svg>
+        Continue with Google
+      </a>
+      <a class="si-provider" href="/auth/apple" data-provider="apple" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9a4.8 4.8 0 0 0-3.8-2c-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9a5 5 0 0 0-4.2 2.6c-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5a11 11 0 0 0 1.4-2.9 4.5 4.5 0 0 1-2.6-4.1ZM13.9 5a4.5 4.5 0 0 0 1-3.3 4.6 4.6 0 0 0-3 1.6 4.3 4.3 0 0 0-1.1 3.2c1.2.1 2.3-.6 3.1-1.5Z"/></svg>
+        Continue with Apple
+      </a>
+      <p class="si-or" hidden><span>or</span></p>
+    </div>
+    <form class="si-form" id="si-email">
+      <label class="si-label" for="email">Email</label>
+      <input class="input si-input" id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@school.edu" required>
+      <button class="btn primary si-btn" type="submit">Continue with email</button>
+    </form>
+    <p class="si-fine">We'll email you a 6-digit code. No password to remember.</p>
+  </section>
+
+  <section class="si-card" data-step="code" hidden>
+    <h2>Check your email</h2>
+    <p class="si-lead">Enter the code we sent to <b id="si-sent-to"></b>.</p>
+    <form class="si-form" id="si-code">
+      <input class="input si-input si-otp tabular" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-label="6-digit code" required>
+      <button class="btn primary si-btn" type="submit">Sign in</button>
+    </form>
+    <div class="si-row">
+      <button class="btn quiet sm" type="button" id="si-back">Use another email</button>
+      <button class="btn quiet sm" type="button" id="si-resend" disabled>Send a new code</button>
+    </div>
+  </section>
+
+  <p class="si-err" id="si-err" role="alert" hidden></p>
+</main>
+<script type="module" src="/signin.js"></script>
+</body>
+</html>

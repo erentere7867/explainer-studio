@@ -6,7 +6,7 @@ import { TUTOR_SYSTEM, calcScope, loadSessionAsync, questionRecord, saveSessionA
 import { serially as createSerial } from '../../engine/shared/fs.mjs';
 import { clampTz, readJson, reply, send, startNdjson } from '../http.mjs';
 import { lessonConcepts } from '../learner.mjs';
-import { quotaCheck } from '../plans.mjs';
+import { quotaCheck } from '../entitlements.mjs';
 import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
 
 const serially = createSerial();
