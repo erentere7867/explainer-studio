@@ -17,7 +17,7 @@ What blocks a public launch:
 | Sign-in | Email + password only, 6 characters, no email check, no reset | Google and Apple sign-in, verified email, password reset, 8+ characters |
 | Sessions | Tokens stored in plain text in the database | Store only a hash; sign out everywhere on password change |
 | Abuse | Login limit per IP only, in memory | Per IP and per account; per-user request limits on AI routes |
-| AI spend | Plan limits count lessons; daily server cap is off unless `APP_DAILY_CAP` is set | A monthly dollar cap per plan, and a server-wide daily dollar cap on by default |
+| AI spend | A credit balance and a daily cap counted in credits, off unless `APP_DAILY_CAP` was set (both removed 13 Dec 2026) | A monthly dollar cap per plan, and a server-wide daily dollar cap on by default |
 | Plans | `APP_ALLOW_PLAN_SWITCH=1` lets anyone pick Pro free; no subscription record | Plans come only from a verified subscription (entitlement layer) |
 | Your data | No account deletion, no export (both stores and KVKK/GDPR need them) | Delete everything for a user in one step; JSON export |
 | Schema | `CREATE TABLE IF NOT EXISTS` plus column checks spread over 8 files | Numbered migrations with `PRAGMA user_version` |

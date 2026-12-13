@@ -1006,13 +1006,8 @@ await test('normalize: symbols keep their shown form and get a spoken one; stage
   assert.match(say, /\[\[18 °C\|18 degrees Celsius\]\]/);
   assert.equal(spokenText(say).replace(/\s+/g, ' '), 'It rose by 18 degrees Celsius, so delta T = 2 times 9.');
 });
-await test('ledger: atomic debits, one refund, limits and the question cache key', () => {
-  const l = openLedger(':memory:', { startCredits: 6, dailyCap: 10, enforce: true });
-  assert.ok(l.debit('u', 4, 'a').ok);
-  assert.equal(l.debit('u', 4, 'b').status, 402);
-  assert.ok(l.refund('a'));
-  assert.ok(!l.refund('a'));
-  assert.equal(l.balance('u'), 6);
+await test('ledger: lessons in the making, upload limits and the question cache key', () => {
+  const l = openLedger(':memory:');
   assert.ok(l.start('u', 'x') && !l.start('u', 'y'));
   l.finish('x');
   assert.ok(l.start('u', 'y'));

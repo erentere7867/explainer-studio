@@ -378,7 +378,6 @@ try {
 // ── the platform: engine events -> lesson state, saves, streams, solving ahead, the watchdog, restarts ───────────
 const { applyEvent, coalesce, writeAtomic } = await import('./state.mjs');
 const { emit, parseEvent, setEventSink } = await import('../engine/events.mjs');
-const { openLedger } = await import('./ledger.mjs');
 {
   const lines = [];
   const old = setEventSink((l) => lines.push(l));
@@ -431,18 +430,6 @@ const { openLedger } = await import('./ledger.mjs');
   assert.deepEqual(readdirSync(tmp), ['a.json']); // no temp file left
   rmSync(tmp, { recursive: true, force: true });
   console.log('ok app: job saves are coalesced, never overlap, land the last state and leave no temp file');
-
-  const lf = join(mkdtempSync(join(tmpdir(), 'explainer-ledger-')), 'l.sqlite');
-  const led = openLedger(lf, { startCredits: 10, dailyCap: 5, enforce: true });
-  assert.ok(led.spend('prefetch:a', 3));
-  assert.equal(led.balance('owner'), 10); // the student pays nothing for it
-  assert.equal(led.debit('owner', 4, 'lesson:x').status, 503); // but it counts against the day
-  assert.ok(led.refund('prefetch:a')); // a student-facing refund never pretends the spend did not happen
-  assert.equal(led.debit('owner', 4, 'lesson:x').status, 503);
-  assert.equal(led.spend('prefetch:b', 3), false);
-  led.close();
-  rmSync(join(lf, '..'), { recursive: true, force: true });
-  console.log("ok ledger: a server's own spend counts against the daily cap; refunds do not unspend it");
 }
 
 // The engine's command line says how a command went in events: a solve from the shared cache, and failures.
@@ -529,7 +516,6 @@ writeFileSync(join(pdir, 'questions.json'), JSON.stringify({ name: 'Sums', quest
 writeFileSync(join(pdir, 'job.json'), JSON.stringify({ id: pjob, created: Date.now(), name: 'Sums', status: 'ready', settings: {}, questions, lessons: {} }));
 const stub = { APP_DATA: pdata, APP_ENGINE: 'app/stub-engine.mjs', STUB_STEP_MS: '150', STUB_SOLVE_MS: '700', STUB_HANG: 'q03',
   STUB_FAIL: 'q02', APP_SAVE_MS: '100' };
-const credits = async () => (await (await api('/api/jobs')).json()).credits;
 const lessonIn = (e, part) => e.event === 'job' && e.data.id === pjob && e.data.lessons?.[part];
 try {
   await start('owner@platform.test', { ...stub, APP_WATCHDOG_MINUTES: '0.03' });
@@ -538,7 +524,7 @@ try {
   const snap = await lib.wait((e) => e.event === 'library');
   assert.match(lib.headers()['content-type'], /^text\/event-stream/);
   assert.equal(lib.headers()['x-accel-buffering'], 'no');
-  assert.deepEqual([snap.data.jobs[0].id, snap.data.credits], [pjob, 100]);
+  assert.deepEqual([snap.data.jobs[0].id, snap.data.credits], [pjob, null]);  // the owner has no lesson count
 
   // A lesson plays its question board at once, while its question is solved.
   const started = await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q01', settings: { explanation: 'quick' } });
@@ -586,26 +572,20 @@ try {
   await lib.wait((e) => e.event === 'job' && e.data.title === 'Renamed');
   console.log('ok app: streams resume where they left off (Last-Event-ID, from=), and many tabs come and go');
 
-  // A lesson the engine could not finish: what was published stays playable, the rest is refunded.
-  const before2 = await credits();
+  // A lesson the engine could not finish: what was published stays playable.
   const broken = await (await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q02', settings: { explanation: 'quick' } })).json();
   await lib.wait((e) => lessonIn(e, broken.part)?.built >= 1);
   const brokenFeed = stream(`/lesson/${pjob}/${broken.part}/live.events`);
   const gone = await lib.wait((e) => lessonIn(e, broken.part)?.status === 'failed');
   assert.deepEqual([gone.data.lessons[broken.part].error, gone.data.lessons[broken.part].built], ['the stub was told to fail', 1]);
   assert.equal((await brokenFeed.wait((e) => e.event === 'status' && e.data.status !== 'building')).data.status, 'failed');
-  assert.equal(await credits(), before2);
-  console.log('ok app: a lesson the engine could not finish keeps its boards, says why, and is refunded');
+  console.log('ok app: a lesson the engine could not finish keeps its boards and says why');
 
-  // The watchdog: a lesson whose engine goes silent is stopped, failed and refunded.
-  const before = await credits();
+  // The watchdog: a lesson whose engine goes silent is stopped and failed.
   const hung = await (await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q03', settings: { explanation: 'quick' } })).json();
-  assert.equal(await credits(), before - 1);
   const failed = await lib.wait((e) => lessonIn(e, hung.part)?.status === 'failed', 20000);
   assert.match(failed.data.lessons[hung.part].error, /nothing happened for/);
-  assert.equal(await credits(), before);
-  await lib.wait((e) => e.event === 'status' && e.data.credits === before);
-  console.log('ok app: a silent engine process is stopped by the watchdog, its lesson failed and refunded');
+  console.log('ok app: a silent engine process is stopped by the watchdog and its lesson failed');
 
   // A topic lesson is shared by what shapes it (the topic's words, the level, the depth), not by how it was asked.
   const topic = (body) => json('/api/topics', 'POST', body).then((r) => r.json());
@@ -632,13 +612,11 @@ try {
   lib.close();
   await stop();
 
-  // A restart: a lesson that was running is failed and refunded, and a solution cut off halfway removed.
+  // A restart: a lesson that was running is failed, and a solution cut off halfway removed.
   await start('owner@platform.test', stub);
-  const balance = await credits();
   const waiting = await (await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q03', settings: { explanation: 'explain' } })).json();
   const upload = async () => (await (await api('/api/jobs')).json()).jobs.find((j) => j.id === pjob);
   for (let i = 0; i < 100 && (await upload()).lessons[waiting.part].step !== 'solving'; i++) await delay(50);
-  assert.equal(await credits(), balance - 2);
   writeFileSync(join(pdir, 'solved', 'q03-cut.json'), '{"q": {"id": "q0');
   await stop();
   for (let i = 0; i < 20 && spawnSync('pgrep', ['-f', pdata]).status !== 1; i++) await delay(50);
@@ -647,9 +625,8 @@ try {
   const restarted = await upload();
   assert.deepEqual([restarted.lessons[waiting.part].status, restarted.lessons[waiting.part].error],
     ['failed', 'interrupted by a server restart']);
-  assert.equal(await credits(), balance);
   assert.deepEqual(readdirSync(join(pdir, 'solved')).sort(), ['q01-stub.json', 'q02-stub.json']);
-  console.log('ok app: a restart fails and refunds the lesson being made, stops its engine, and clears the solve cut off');
+  console.log('ok app: a restart fails the lesson being made, stops its engine, and clears the solve cut off');
 } catch (e) {
   console.error(output);
   throw e;
@@ -1672,8 +1649,8 @@ try {
       const forgedRc = rcHook(rcEv('INITIAL_PURCHASE')); forgedRc.headers['x-revenuecat-webhook-signature'] = rcSign('{}');
       await assert.rejects(rc.parseWebhook(forgedRc), (e) => e.status === 401);
       const { accountSummary } = await import('./entitlements.mjs');
-      assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
-      assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { storeKeys: { ios: 'appl_pub' } }).storeKeys, { ios: 'appl_pub' });  // public RevenueCat keys reach the app
+      assert.deepEqual(accountSummary(authDb, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
+      assert.deepEqual(accountSummary(authDb, authDb.getUserById(s3.id), { storeKeys: { ios: 'appl_pub' } }).storeKeys, { ios: 'appl_pub' });  // public RevenueCat keys reach the app
 
       // Deleting a student removes every row of theirs, wherever it is kept; the owner cannot be deleted
       authDb.recordUsage({ userId: s1.id, kind: 'lesson', usd: 0.01 });
@@ -1699,17 +1676,15 @@ try {
       } finally { globalThis.fetch = realFetch; }
     }
 
-    // M4 + M10 + C5: server-wide dailyCap enforced for non-owners across lesson, narrate, and video
-    const { openLedger } = await import('./ledger.mjs');
+    // The server's daily dollar cap stops new AI work for students across lesson, narrate, video and tutor; a shared
+    // lesson that costs nothing still opens, and the owner is never stopped
     const { quotaCheck } = await import('./entitlements.mjs');
-    const capDb = openAppDb(join(v2Data, 'cap-test.sqlite'));
-    const capLedger = openLedger(':memory:', { startCredits: 100, dailyCap: 2, enforce: true });
-    capLedger.spend('prior', 2);
+    const capDb = openAppDb(join(v2Data, 'cap-test.sqlite'), { dailyUsdCap: 0.01 });
+    capDb.recordUsage({ userId: 'u0', kind: 'lesson', usd: 0.02 });
     const student = { id: 'u1', role: 'student', plan: 'pro' };
-    assert.equal(quotaCheck(capDb, capLedger, student, 'lesson', 1).status, 503);
-    assert.equal(quotaCheck(capDb, capLedger, student, 'narrate', 1).status, 503);
-    assert.equal(quotaCheck(capDb, capLedger, student, 'video', 2).status, 503);
-    capLedger.close();
+    for (const kind of ['lesson', 'narrate', 'video', 'tutor']) assert.equal(quotaCheck(capDb, student, kind).status, 503);
+    assert.equal(quotaCheck(capDb, student, 'lesson', { cached: true }).ok, true);
+    assert.equal(quotaCheck(capDb, { id: 'owner', role: 'owner', plan: 'owner' }, 'lesson').ok, true);
     capDb.close();
 
     // Entitlements: a paid plan lasts until its period ends, the best paid-up subscription wins, a dollar cap backs the counts

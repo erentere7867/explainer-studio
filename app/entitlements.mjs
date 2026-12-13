@@ -61,26 +61,25 @@ export function allows(plan, usage, kind) {
   return { ok: true };
 }
 
-export function quotaCheck(db, ledger, user, kind, cost = 1, { cached = false } = {}) {
+export function quotaCheck(db, user, kind, { cached = false } = {}) {
   if (!user) return { ok: false, status: 401, error: 'sign in first' };
   const plan = planOf(user);
-  const full = (cost > 0 && ledger?.canSpend && !ledger.canSpend(cost)) || (plan.id !== 'owner' && !(cached && kind === 'lesson') && db.overDailyBudget?.());
-  if (full) return { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
+  if (plan.id !== 'owner' && !(cached && kind === 'lesson') && db.overDailyBudget?.()) return { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
   if (plan.id === 'owner' || (cached && kind === 'lesson')) return { ok: true, plan, cached };
   const usage = db.usageSummary(user.id, periodBounds());
-  return { ...allows(plan, usage, kind), plan, usage, cost };
+  return { ...allows(plan, usage, kind), plan, usage };
 }
 
 const shown = ({ monthlyUsd, rank, ...plan }) => plan;
 /** extra: what the server adds, such as whether web checkout is set up. */
-export function accountSummary(db, ledger, user, extra = {}) {
+export function accountSummary(db, user, extra = {}) {
   const plan = planOf(user), { usdMonth, ...usage } = db.usageSummary(user.id, periodBounds());
   const sub = plan.id === 'owner' ? null : grantOf(db.subscriptionsOf?.(user.id) || []);
   return {
     ...extra, subscription: sub?.provider ? { provider: sub.provider, status: sub.status } : null,
     user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role },
     plan: shown(plan), usage, planUntil: plan.id === user.plan ? user.plan_until || null : null,
-    credits: plan.id === 'owner' ? ledger.balance(user.id) : Math.max(0, plan.monthlyLessons - usage.lessonsMonth),
+    credits: plan.id === 'owner' ? null : Math.max(0, plan.monthlyLessons - usage.lessonsMonth),  // lessons left this month
     plans: ['free', ...PAID].map((id) => shown(PLANS[id])),
   };
 }

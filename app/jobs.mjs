@@ -16,7 +16,7 @@ import { send } from './http.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
-import { CACHE_VERSION, COSTS, planStyleKey } from './ledger.mjs';
+import { CACHE_VERSION, planStyleKey } from './ledger.mjs';
 import { lessonText } from './memory.mjs';
 import { accountSummary, quotaCheck } from './entitlements.mjs';
 import { clip } from './sqlite.mjs';
@@ -57,7 +57,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const job = jobs.get(task.job), part = String(task.part || '').split(':')[0], lesson = part && job?.lessons?.[part];
       if (lesson && ['queued', 'running'].includes(lesson.status)) {
         Object.assign(lesson, { status: 'failed', stage: 'Failed', error: e.message });
-        if (lesson.ref) { ledger.refund(lesson.ref); ledger.finish(lesson.ref); }
+        if (lesson.ref) ledger.finish(lesson.ref);
         changed(job, { now: true });
       }
     },
@@ -113,10 +113,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     for (const l of Object.values(job.lessons || {})) {
       if (['queued', 'running'].includes(l.status)) {
         Object.assign(l, { status: 'failed', stage: 'Failed', error: RESTARTED });
-        if (l.ref) ledger.refund(l.ref);
         dropBrokenSolutions(job, l.qid); fixed = true;
       }
-      if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) { if (l.mp4.ref) ledger.refund(l.mp4.ref); l.mp4 = { status: 'failed' }; fixed = true; }
+      if (l.mp4 && ['queued', 'running'].includes(l.mp4.status)) { l.mp4 = { status: 'failed' }; fixed = true; }
     }
     if (job.prefetch) { delete job.prefetch; fixed = true; } // solving ahead was removed; old jobs drop its state
     jobs.set(id, job); indexJob(job);
@@ -139,8 +138,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   function statusForUser(user) {
     const u = resolveUser(user);
-    const summary = db ? accountSummary(db, ledger, u) : { credits: ledger.balance(u.id || 'owner') };
-    return { ...queueStats(), credits: summary.credits, ...(db && { account: summary }) };
+    const summary = db ? accountSummary(db, u) : null;
+    return { ...queueStats(), credits: summary?.credits ?? null, ...(summary && { account: summary }) };
   }
 
   function listForUser(user) {
@@ -203,11 +202,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     }, null, 1));
   }
 
-  function chargeCost(userObj, cost, ref) {
-    if (userObj.role === 'owner' || userObj.id === 'owner') return ledger.debit('owner', cost, ref);
-    return ledger.spend(ref, cost) ? { ok: true } : { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
-  }
-
   async function startLesson(job, qid, settings, { user = null } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
     const q0 = job.questions?.find((x) => x.id === qid), s = cleanSettings(settings);
@@ -236,7 +230,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
         page: live ? `/lesson/${job.id}/${part}/live` : `/lesson/${job.id}/${part}/`,
         live: live || undefined, built: live ? await liveCount(dir) : undefined, seconds: info.seconds, boards: info.boards,
       };
-      db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: 0, credits: 0, fromCache: 1, ms: 0 });
+      db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: 0, fromCache: 1, ms: 0 });
       changed(job, { now: true });
       return { ok: true, cached: true, part };
     };
@@ -252,14 +246,11 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     }
 
     const reusePlan = validHit?.plan_path || null;
-    const cost = reusePlan ? COSTS.narrate : (COSTS[explanation] ?? COSTS.teach);
-    const qCheck = quotaCheck(db, ledger, userObj, reusePlan ? 'narrate' : 'lesson', cost);
+    const qCheck = quotaCheck(db, userObj, reusePlan ? 'narrate' : 'lesson');
     if (!qCheck.ok) return qCheck;
 
     const ref = `${reusePlan ? 'narrate' : 'lesson'}:${job.id}:${part}:${Date.now()}`, most = config.ACTIVE_LESSONS || 10;
     if (!ledger.start(uid, ref, most)) return { ok: false, status: 429, error: `${most} lessons are already waiting or being made; wait for one to finish` };
-    const charged = chargeCost(userObj, cost, ref);
-    if (!charged.ok) { ledger.finish(ref); return charged; }
 
     job.lessons[part] = {
       qid, explanation, settings: s, status: 'queued', progress: 0, ref, ...(reusePlan && { reused: true }), ...(variant && { variant }),
@@ -278,7 +269,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const succeeded = (r, lesson) => r.code === 0 && !r.stalled && lesson.end?.ok === true;
     const fail = (lesson, r) => {
       Object.assign(lesson, { status: 'failed', stage: 'Failed', error: failure(r, lesson) });
-      if (lesson.ref) { ledger.refund(lesson.ref); ledger.finish(lesson.ref); }
+      if (lesson.ref) ledger.finish(lesson.ref);
       changed(job, { now: true });
       if (lesson.live) pushLive(partDir(job.id, part), lesson);
     };
@@ -301,8 +292,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
           cacheVersion: CACHE_VERSION, sourceJob: job.id, sourcePart: part, planPath, audioSig: audioSig(lesson.settings || {}),
         });
       }
-      if (!isReused) db?.recordUsage?.({ userId: job.userId || 'owner', kind: 'lesson', jobId: job.id, part, model: config.PLANNER_MODEL, usage: lesson.usage, credits: COSTS[lesson.explanation] ?? COSTS.teach, fromCache: 0, ms: Date.now() - (lesson.started || Date.now()) });
-      else db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: lesson.usage?.usd || 0, credits: COSTS.narrate, fromCache: 1, ms: Date.now() - lesson.started });
+      if (!isReused) db?.recordUsage?.({ userId: job.userId || 'owner', kind: 'lesson', jobId: job.id, part, model: config.PLANNER_MODEL, usage: lesson.usage, fromCache: 0, ms: Date.now() - (lesson.started || Date.now()) });
+      else db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: lesson.usage?.usd || 0, fromCache: 1, ms: Date.now() - lesson.started });
       changed(job, { now: true });
     };
 
@@ -343,11 +334,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   function startVideo(job, part, { user = null } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
     const lesson = job.lessons[part], uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
-    const qCheck = quotaCheck(db, ledger, userObj, 'video', COSTS.mp4);
+    const qCheck = quotaCheck(db, userObj, 'video');
     if (!qCheck.ok) return qCheck;
-    const ref = `mp4:${job.id}:${part}:${Date.now()}`, charged = chargeCost(userObj, COSTS.mp4, ref);
-    if (!charged.ok) return charged;
-    lesson.mp4 = { status: 'queued', ref };
+    lesson.mp4 = { status: 'queued' };
     changed(job, { now: true });
     const task = async () => {
       const started = Date.now();
@@ -357,8 +346,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       log.end();
       const fresh = await stat(join(partDir(job.id, part), 'video.mp4')).then((st) => st.mtimeMs > started, () => false);
       lesson.mp4 = r.code === 0 && run.end?.ok && fresh ? { status: 'done', url: `/files/${job.id}/${part}/video.mp4` } : { status: 'failed' };
-      if (lesson.mp4.status === 'failed') ledger.refund(ref);
-      else db?.recordUsage?.({ userId: uid, kind: 'video', jobId: job.id, part, model: 'render', credits: COSTS.mp4, ms: Date.now() - started });
+      if (lesson.mp4.status === 'done') db?.recordUsage?.({ userId: uid, kind: 'video', jobId: job.id, part, model: 'render', ms: Date.now() - started });
       changed(job, { now: true });
     };
     enqueue(Object.assign(task, { job: job.id, part: `${part}:mp4` }), 'render');

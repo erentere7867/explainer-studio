@@ -11,7 +11,7 @@ import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
 
 const serially = createSerial();
 
-export function createTutorRoutes({ config, db, ledger, jobs, learning, memory = null }) {
+export function createTutorRoutes({ config, db, jobs, learning, memory = null }) {
   const tutorBusy = new Set();
 
   return async function handleTutorRoute(req, res, url, user) {
@@ -33,7 +33,7 @@ export function createTutorRoutes({ config, db, ledger, jobs, learning, memory =
       }
       if (req.method !== 'POST') return reply(res, 405, { error: 'GET, POST or DELETE' });
 
-      const quota = quotaCheck(db, ledger, user, 'tutor', 0);
+      const quota = quotaCheck(db, user, 'tutor');
       if (!quota.ok) return reply(res, quota.status, { error: quota.error });
 
       const body = await readJson(req, 1.5e6);

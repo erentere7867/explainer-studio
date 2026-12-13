@@ -7,10 +7,6 @@ export function loadConfig(env = process.env) {
   const DATA = resolve(env.APP_DATA || join(ROOT, 'app-data'));
   const DEFAULT_LLM = 'deepseek:deepseek-flash';
   const defaultNarrator = SETTINGS.find((x) => x.key === 'ttsModel')?.default || null;
-  const startCredits = env.APP_START_CREDITS != null ? Number(env.APP_START_CREDITS)
-    : env.APP_CREDITS === '1' ? 100 : (env.APP_CREDITS != null ? Number(env.APP_CREDITS) : 100);
-  const dailyCap = env.APP_DAILY_CREDITS != null ? Number(env.APP_DAILY_CREDITS)
-    : env.APP_DAILY_CAP != null ? Number(env.APP_DAILY_CAP) : Infinity;
 
   return {
     ROOT, DATA,
@@ -40,9 +36,6 @@ export function loadConfig(env = process.env) {
     ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,
     SAVE_MS: env.APP_SAVE_MS != null ? Number(env.APP_SAVE_MS) : 2000,
-    START_CREDITS: startCredits,
-    DAILY_CAP: dailyCap,
-    ENFORCE_CREDITS: env.APP_CREDITS === '1' || env.APP_LIMITS === '1' || env.APP_DAILY_CAP != null,
 
     DEFAULT_LLM,
     SOLVER_MODEL: env.APP_SOLVER || env.APP_LLM || env.APP_MODEL || DEFAULT_LLM,

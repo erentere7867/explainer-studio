@@ -90,7 +90,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
     if (threadId && !threads.get(user.id, threadId)) return reply(res, 404, { error: 'no such conversation' });
     if (choice && !threadId) return reply(res, 409, { error: 'that choice is no longer open' });
     if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
-    const quota = quotaCheck(db, ledger, user, 'tutor', 0);
+    const quota = quotaCheck(db, user, 'tutor');
     if (!quota.ok) return reply(res, quota.status, { error: quota.error });
     busy.add(user.id);
     try {
@@ -105,7 +105,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
       const owner = user.role === 'owner' || user.id === 'owner';
       const asking = Boolean(open?.ui?.ask) && !choice;
       const c = contextFor({ user, tz, zone, settings, memory, jobs, learning, ledger, config, threads, reminders, message: asking ? '' : message,
-        lessonsLeft: owner ? null : () => accountSummary(db, ledger, user).credits });
+        lessonsLeft: owner ? null : () => accountSummary(db, user).credits });
       if (choice) { await decide({ thread, open, action: body.action === 'yes' ? 'yes' : 'no', c, emit, fresh }); res.end(); return true; }
 
       // An open question is answered by this message; an open confirmation is declined by it (the student moved on).
