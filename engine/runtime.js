@@ -1,4 +1,7 @@
-import * as THREE from 'three';
+// three.js (~140 KB compressed) loads only for lessons that show a 3D molecule.
+let THREE = null;
+const hasMol = (list) => list.some((b) => b.rev === 'mol');
+const loadThree = async () => { THREE ||= await import('three'); };
 
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const ease = (x) => x * x * (3 - 2 * x);
@@ -130,6 +133,7 @@ function fit(root = document) {
 window.ready = (async () => {
   await document.fonts.ready;
   fit();
+  if (hasMol(blocks)) await loadThree();
   for (const b of blocks) if (b.rev === 'mol') b.render = molecule(b.el.querySelector('.mol'), b.t0);
 })();
 
@@ -137,6 +141,7 @@ let rev = 0, lastT = 0;
 const byT0 = (x, y) => x.t0 - y.t0;
 async function place(seg, at) {
   await window.ready;
+  if (hasMol(seg.tl.blocks)) await loadThree();
   const shifted = (list, keys) => list.map((x) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, x[k] + at])) }));
   const tl = { scenes: shifted(seg.tl.scenes, ['t0', 't1']), blocks: shifted(seg.tl.blocks, ['t0', 't1']), ops: shifted(seg.tl.ops, ['t']) };
   TL.scenes.push(...tl.scenes); TL.blocks.push(...tl.blocks); TL.ops.push(...tl.ops);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { liveFeedAsync } from '../../engine/ai/live.mjs';
-import { reply, send, sendHtml, serveFile } from '../http.mjs';
+import { reply, send, sendHtml, serveFile, warmFiles } from '../http.mjs';
 
 const exists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
@@ -25,7 +25,7 @@ export function createMediaRoutes({ config, jobs }) {
     return v;
   };
   const versioned = async (path) => `${path}?v=${await versionOf(join(PUBLIC, path))}`;
-  const VENDOR = ['/node_modules/katex/dist/katex.mjs', '/node_modules/katex/dist/contrib/mhchem.mjs', '/node_modules/perfect-freehand/dist/esm/index.mjs'];
+  const VENDOR = ['/node_modules/perfect-freehand/dist/esm/index.mjs'];
   const appShell = async () => {
     const modules = (await readdir(join(PUBLIC, 'js'))).filter((f) => f.endsWith('.js')).sort().map((f) => `/js/${f}`);
     const map = Object.fromEntries(await Promise.all(modules.map(async (m) => [m, await versioned(m)])));
@@ -36,6 +36,14 @@ export function createMediaRoutes({ config, jobs }) {
       .replace('src="/js/main.js"', `src="${map['/js/main.js']}"`)
       .replace('</head>', `${head}\n</head>`);
   };
+  // Compress the shell's files and the lesson page's shared assets before the first visitor asks for them.
+  readdir(join(PUBLIC, 'js')).then((names) => warmFiles([
+    ...names.filter((f) => f.endsWith('.js')).map((f) => join(PUBLIC, 'js', f)), join(PUBLIC, 'css', 'app.css'),
+    ...['katex/dist/katex.min.js', 'katex/dist/contrib/mhchem.min.js', 'katex/dist/katex.min.css', 'perfect-freehand/dist/esm/index.mjs', 'three/build/three.module.min.js']
+      .map((f) => join(ROOT, 'node_modules', f)),
+    join(ROOT, 'engine', 'runtime.js'), join(ROOT, 'engine', 'style.css'),
+  ])).catch(() => {});
+
   // A request for the current version may be kept for good; any other is checked again on its next use.
   const appCache = async (url, file) => (url.searchParams.get('v') === await versionOf(file) ? 'public, max-age=31536000, immutable' : 'no-cache');
 
@@ -59,7 +67,9 @@ export function createMediaRoutes({ config, jobs }) {
     if (app) { const file = join(PUBLIC, app[1]); await serveFile(req, res, file, { cacheControl: await appCache(url, file) }); return true; }
     const asset = ASSET_FILE.exec(p);
     if (asset && !p.includes('..')) {
-      await serveFile(req, res, join(ROOT, asset[1]), { cacheControl: asset[1].startsWith('node_modules/') ? 'public, max-age=604800, immutable' : 'no-cache' });
+      // Lessons built before three.js loaded minified still name the full build: send them the minified one.
+      const path = asset[1] === 'node_modules/three/build/three.module.js' ? 'node_modules/three/build/three.module.min.js' : asset[1];
+      await serveFile(req, res, join(ROOT, path), { cacheControl: asset[1].startsWith('node_modules/') ? 'public, max-age=604800, immutable' : 'no-cache' });
       return true;
     }
 
