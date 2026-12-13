@@ -1,0 +1,77 @@
+# Test builds of the phone apps. Runs only when someone starts it by hand (Actions > Phone apps > Run workflow).
+# Android: an unsigned debug APK to install on a phone. iOS: a simulator build that checks the project compiles
+# (no signing, nothing uploaded). macOS minutes count ten times against a private repo's free allowance.
+name: Phone apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: The site the apps open (APP_PUBLIC_URL), e.g. https://your-domain
+        required: true
+      ios:
+        description: Also check the iOS build (macOS runner, uses more minutes)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: mobile
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx cap sync android
+        env:
+          APP_PUBLIC_URL: ${{ inputs.app_url }}
+      - run: ./gradlew --no-daemon assembleDebug
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: explainer-studio-debug-apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  ios:
+    if: ${{ inputs.ios }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Use the newest Xcode on the runner (Capacitor 9 needs Xcode 27)
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - run: npm ci
+      - run: npx cap sync ios
+        env:
+          APP_PUBLIC_URL: ${{ inputs.app_url }}
+      - run: >
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO
