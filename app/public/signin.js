@@ -48,10 +48,30 @@ $('code').addEventListener('input', (e) => { e.target.value = e.target.value.rep
 $('si-back').addEventListener('click', () => show('start'));
 $('si-resend').addEventListener('click', () => sendCode().then(() => say(''), (x) => say(x.message)));
 
+// In the phone apps Google and Apple open the system sign-in sheet, because providers block their pages inside an app.
+// The server hands out a one-use nonce, the sheet puts it in the id token, and the server checks both.
+const cap = window.Capacitor, inApp = !!cap?.isNativePlatform?.();
+async function nativeSignIn(provider, ids) {
+  const { nonce } = await post('/api/auth/native/nonce', {});
+  await cap.nativePromise('SocialLogin', 'initialize', provider === 'google' ? { google: ids } : { apple: { clientId: 'app' } });
+  const { result = {} } = await cap.nativePromise('SocialLogin', 'login', { provider, options: { nonce } });
+  const name = [result.profile?.givenName, result.profile?.familyName].filter(Boolean).join(' ');
+  await post(`/api/auth/native/${provider}`, { idToken: result.idToken, nonce, name });
+  location.replace('/');
+}
+
 // Provider buttons show only when the server has them set up; an error from a provider round trip comes back as ?error=.
-fetch('/api/auth/options').then((r) => r.json()).then(({ providers = [] }) => {
-  for (const p of providers) document.querySelector(`[data-provider="${p}"]`)?.removeAttribute('hidden');
-  document.querySelector('.si-or').hidden = !providers.length;
+fetch('/api/auth/options').then((r) => r.json()).then(({ providers = [], native = {} }) => {
+  const shown = !inApp ? providers : [native.google && 'google', native.apple && cap.getPlatform() === 'ios' && 'apple'].filter(Boolean);
+  for (const p of shown) {
+    const btn = document.querySelector(`[data-provider="${p}"]`);
+    btn?.removeAttribute('hidden');
+    if (inApp) btn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      nativeSignIn(p, native.google).catch((x) => say(/cancel/i.test(x?.message) ? 'Sign-in was cancelled.' : 'That sign-in did not work. Try again, or use your email.'));
+    });
+  }
+  document.querySelector('.si-or').hidden = !shown.length;
 }).catch(() => {});
 const failed = new URLSearchParams(location.search).get('error');
 if (failed) say(failed === 'cancelled' ? 'Sign-in was cancelled.' : 'That sign-in did not work. Try again, or use your email.');

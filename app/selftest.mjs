@@ -1255,7 +1255,10 @@ try {
     const signedOut = await fetch(v2Base + '/');
     assert.match(await signedOut.text(), /id="si-email"/);
     assert.equal((await fetch(v2Base + '/signin.js')).status, 200);
-    assert.deepEqual(await (await fetch(v2Base + '/api/auth/options')).json(), { providers: [] });
+    assert.deepEqual(await (await fetch(v2Base + '/api/auth/options')).json(), { providers: [], native: { google: null, apple: false } });
+    const { nonce: liveNonce } = await (await fetch(v2Base + '/api/auth/native/nonce', { method: 'POST' })).json();
+    assert.match(liveNonce, /^[\w-]{22}$/);
+    assert.equal((await fetch(v2Base + '/api/auth/native/apple', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: 'x.y.z', nonce: liveNonce }) })).status, 404);  // Apple isn't set up here
     const carolCk = await signIn(v2Base, 'carol@example.com', v2Data);
     assert.equal((await callAs(carolCk, '/api/memory/courses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Statics' }) })).status, 201);
     const carolExport = await callAs(carolCk, '/api/account/export');
@@ -1570,6 +1573,17 @@ try {
       assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 's1@x.test' }).id, s1.id);  // linked by verified email
       assert.equal(auth.userForIdentity('google', { subject: 'g-1', email: 'changed@x.test' }).id, s1.id);  // then by identity
       assert.notEqual(auth.userForIdentity('google', { subject: 'g-2', email: 'new@x.test', name: 'New' }).id, s1.id);
+      // Phone apps: the nonce is ours and works once, so a copied token signs nobody in; the name Apple gives once is kept
+      assert.deepEqual(auth.native, { google: { webClientId: 'web-id', iOSClientId: undefined }, apple: false });
+      const n3 = auth.nativeNonce(fakeReq('2.2.2.2'));
+      const native3 = await auth.nativeSignIn('google', { idToken: token({ ...good, sub: 'g-3', email: 'n3@x.test', nonce: n3 }), nonce: n3, name: '  Ada   Lovelace ' });
+      assert.equal(native3.email, 'n3@x.test');
+      assert.equal(authDb.db.prepare('SELECT name FROM users WHERE id = ?').get(native3.id).name, 'Ada Lovelace');
+      await assert.rejects(auth.nativeSignIn('google', { idToken: token({ ...good, sub: 'g-3', nonce: n3 }), nonce: n3 }), /expired/);
+      await assert.rejects(auth.nativeSignIn('google', { idToken: token(good), nonce: 'n1' }), /expired/);  // a nonce we never issued
+      const n4 = auth.nativeNonce(fakeReq('2.2.2.2'));
+      await assert.rejects(auth.nativeSignIn('google', { idToken: token({ ...good, nonce: 'other' }), nonce: n4 }), /nonce/);
+      await assert.rejects(auth.nativeSignIn('google', { idToken: token({ ...good, nonce: n4 }), nonce: n4 }), /expired/);  // a failed try spends it too
       assert.throws(() => createAuth({ db: authDb, ownerEmail: 's1@x.test', mailer: {} }), /already belongs/);
 
       // Billing: events from any provider set the plan; an older event never undoes a newer one
@@ -1659,6 +1673,7 @@ try {
       await assert.rejects(rc.parseWebhook(forgedRc), (e) => e.status === 401);
       const { accountSummary } = await import('./entitlements.mjs');
       assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
+      assert.deepEqual(accountSummary(authDb, { balance: () => 0 }, authDb.getUserById(s3.id), { storeKeys: { ios: 'appl_pub' } }).storeKeys, { ios: 'appl_pub' });  // public RevenueCat keys reach the app
 
       // Deleting a student removes every row of theirs, wherever it is kept; the owner cannot be deleted
       authDb.recordUsage({ userId: s1.id, kind: 'lesson', usd: 0.01 });

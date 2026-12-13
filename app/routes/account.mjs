@@ -2,8 +2,8 @@ import { readJson, reply } from '../http.mjs';
 import * as defaultPlans from '../entitlements.mjs';
 
 // A student's own account. The plan is never set here: only the billing layer changes it, from a paid subscription.
-export function createAccountRoutes({ db, ledger, jobs, auth, billing, plans = defaultPlans }) {
-  const summary = (user) => plans.accountSummary(db, ledger, user, { checkout: billing?.web || null });
+export function createAccountRoutes({ db, ledger, jobs, auth, billing, storeKeys = {}, plans = defaultPlans }) {
+  const summary = (user) => plans.accountSummary(db, ledger, user, { checkout: billing?.web || null, storeKeys });
   return async function handleAccountRoute(req, res, url, user) {
     const p = url.pathname;
     if (p === '/api/account' && req.method === 'GET') return reply(res, 200, summary(user));

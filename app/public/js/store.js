@@ -228,7 +228,33 @@ export async function removePlanItem(itemId) {
   remember({ plans: (store.memory?.plans || []).filter((x) => x.id !== itemId) });
 }
 
-// Paid plans. The server opens each checkout, so the browser never picks the price or whose plan it is.
+// Paid plans. On the web the server opens each Paddle checkout, so the browser never picks the price or whose plan it
+// is. In the phone apps the App Store and Google Play require their own purchase sheet, reached through RevenueCat.
+// Either way the provider's webhook updates the account, which arrives here as a status event.
+const cap = window.Capacitor;
+export const inApp = !!cap?.isNativePlatform?.();
+export const appStore = inApp ? (cap.getPlatform() === 'ios' ? 'apple' : 'google') : null;
+const rc = (method, options = {}) => cap.nativePromise('Purchases', method, options);
+let rcUser = null;
+async function storeReady() {
+  const { user, storeKeys = {} } = store.account || {}, apiKey = storeKeys[cap.getPlatform()];
+  if (!apiKey || !user) throw new Error('Plans are not on sale in the app yet.');
+  if (!rcUser) await rc('configure', { apiKey, appUserID: user.id });
+  else if (rcUser !== user.id) await rc('logIn', { appUserID: user.id });
+  rcUser = user.id;
+}
+const customerInfo = async () => { const r = await rc('getCustomerInfo'); return r.customerInfo || r; };
+async function storePurchase(plan) {
+  await storeReady();
+  const aPackage = (await rc('getOfferings')).current?.availablePackages?.find((p) => p.identifier === plan);
+  if (!aPackage) throw new Error('That plan is not on sale in the app yet.');
+  const options = { aPackage };
+  const old = appStore === 'google' && (await customerInfo()).activeSubscriptions?.[0];
+  if (old) options.googleProductChangeInfo = { oldProductIdentifier: old.split(':')[0] };  // replace the Play subscription, not add one
+  try { await rc('purchasePackage', options); return 'bought'; }
+  catch (e) { if (e?.data?.userCancelled || String(e?.code) === '1') return 'cancelled'; throw e; }
+}
+
 let paddle = null;
 function loadPaddle({ clientToken, env }) {
   return paddle ||= new Promise((resolve, reject) => {
@@ -238,14 +264,20 @@ function loadPaddle({ clientToken, env }) {
     document.head.append(s);
   });
 }
-/** Opens the card form for a new plan, or moves a current web subscription to it. The webhook updates the account. */
+/** Opens the purchase sheet for a plan, or moves a current web subscription to it. */
 export async function choosePlan(plan) {
+  if (inApp) return storePurchase(plan);
   const r = await apiJson('/api/account/checkout', 'POST', { plan });
   if (r.changed) return 'changed';
   (await loadPaddle(r)).Checkout.open({ transactionId: r.transactionId, customer: r.email ? { email: r.email } : undefined });
   return 'opened';
 }
-export async function manageSubscription() { location.assign((await apiJson('/api/account/manage', 'POST', {})).url); }
+export async function manageSubscription() {
+  if (!inApp) return location.assign((await apiJson('/api/account/manage', 'POST', {})).url);
+  await storeReady();
+  window.open((await customerInfo()).managementURL || (appStore === 'apple' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions'), '_blank');
+}
+export async function restorePurchases() { await storeReady(); await rc('restorePurchases'); }
 
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }

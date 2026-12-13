@@ -21,9 +21,12 @@ async function fetchJwks(url) {
   return (await res.json()).keys || [];
 }
 
-export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, publicUrl = '', trustProxy = false, jwks = fetchJwks, now = Date.now }) {
+export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, googleIosClientId = '', publicUrl = '', trustProxy = false, jwks = fetchJwks, now = Date.now }) {
   db.ensureOwner(ownerEmail);
+  if (googleIosClientId) clientIds = { ...clientIds, google: [...(clientIds.google || []), googleIosClientId] };
   const enabled = Object.keys(PROVIDERS).filter((p) => clientIds[p]?.length && publicUrl);
+  /** What the phone apps need to open the system sign-in sheet. Google's web client id (listed first) is Android's audience. */
+  const native = { google: enabled.includes('google') ? { webClientId: clientIds.google[0], iOSClientId: googleIosClientId || undefined } : null, apple: enabled.includes('apple') };
 
   // ── rate limits: fixed windows per key, kept in memory (one server) ──────────────────────────────────────────────
   const hits = new Map();
@@ -151,5 +154,23 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, public
     return userForIdentity(provider, who);
   }
 
-  return { enabled, userOf, startSession, endSession, startEmail, verifyEmail, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
+  // ── phone apps: the system sheet returns an id token; the nonce is ours, one use, so a copied token signs nobody in ──
+  const nonces = new Map();
+  function nativeNonce(req) {
+    if (!allow(`nonce:${clientIp(req)}`, 30, 3600e3)) throw fail(429, 'Too many tries. Wait a little and try again.');
+    for (const [n, exp] of nonces) if (exp <= now()) nonces.delete(n);
+    const nonce = randomBytes(16).toString('base64url');
+    nonces.set(nonce, now() + 600e3);
+    return nonce;
+  }
+  async function nativeSignIn(provider, { idToken, nonce, name } = {}) {
+    const exp = nonces.get(nonce);
+    nonces.delete(nonce);
+    if (!(exp > now())) throw fail(400, 'sign-in expired; try again');
+    const who = await verifyIdToken(provider, idToken, nonce);
+    if (!who.name && name) who.name = String(name).replace(/\s+/g, ' ').trim().slice(0, 60) || undefined;  // Apple gives the name once, outside the token
+    return userForIdentity(provider, who);
+  }
+
+  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, startEmail, verifyEmail, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
 }

@@ -2,7 +2,7 @@
 import { cleanQText, fill, h, icon, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, loadAccount, loadReviewOverview, logout, look, manageSubscription, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, appStore, inApp, loadAccount, loadReviewOverview, logout, look, manageSubscription, restorePurchases, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 
@@ -270,19 +270,24 @@ function formatDue(ms) {
 const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
 
 // What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
-const STORE_NAME = { apple: 'the App Store', google: 'Google Play' };
-function planActions({ plan, plans = [], checkout, subscription }) {
+const SOLD_BY = { apple: 'the App Store', google: 'Google Play', paddle: 'your account on the Explainer Studio website' };
+// Who sells plans here: the phone's store inside the apps (the stores require it), Paddle on the web.
+function planActions({ plan, plans = [], checkout, subscription, storeKeys = {} }) {
+  const seller = inApp ? (storeKeys[appStore === 'apple' ? 'ios' : 'android'] ? appStore : null) : checkout;
   const act = (label, fn, cls = 'btn primary sm') => h('button', { class: cls, onclick: async ({ currentTarget: btn }) => {
     btn.disabled = true;
     try { await fn(); } catch (err) { toast(friendly(err)); } finally { btn.disabled = false; }
   } }, label);
   const pick = (p) => act(`${plan.id === 'free' ? 'Get' : 'Switch to'} ${p.name}`, async () => {
-    if ((await choosePlan(p.id)) === 'changed') toast(`You're moving to ${p.name}. It shows here in a moment.`);
+    const r = await choosePlan(p.id);
+    if (r === 'changed' || r === 'bought') toast(`You're on ${p.name} now. It shows here in a moment.`);
   }, p.id === 'pro' || plan.id !== 'free' ? 'btn secondary sm' : 'btn primary sm');
-  if (subscription && subscription.provider !== checkout) return h('p', { class: 'muted small' }, `Change or cancel this plan in ${STORE_NAME[subscription.provider] || 'the store where you subscribed'}.`);
-  if (!checkout) return null;
+  if (subscription && subscription.provider !== seller) return h('p', { class: 'muted small' }, `Change or cancel this plan in ${SOLD_BY[subscription.provider] || 'the store where you subscribed'}.`);
+  if (!seller) return null;
   const others = plans.filter((p) => p.id !== 'free' && p.id !== plan.id);
-  return h('div', { class: 'row-actions' }, others.map(pick), subscription ? act('Manage subscription', manageSubscription, 'btn quiet sm') : null);
+  return h('div', { class: 'row-actions' }, others.map(pick),
+    subscription ? act('Manage subscription', manageSubscription, 'btn quiet sm') : null,
+    inApp ? act('Restore purchases', async () => { await restorePurchases(); toast('Purchases restored. Your plan shows here in a moment.'); }, 'btn quiet sm') : null);
 }
 
 function planCard(acc) {

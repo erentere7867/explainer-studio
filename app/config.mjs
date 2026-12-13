@@ -21,6 +21,10 @@ export function loadConfig(env = process.env) {
     OWNER_EMAIL: (env.APP_OWNER_EMAIL || '').trim().toLowerCase(),
     PUBLIC_URL: (env.APP_PUBLIC_URL || '').replace(/\/+$/, ''),
     GOOGLE_CLIENT_IDS: (env.GOOGLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    /** The iOS app's own Google client id; its reversed form is the URL scheme in the iOS app (docs/launch-plan.md, section 9). */
+    GOOGLE_IOS_CLIENT_ID: (env.GOOGLE_IOS_CLIENT_ID || '').trim(),
+    /** RevenueCat's public SDK keys for the phone apps (appl_… and goog_…); safe to send to the app. */
+    REVENUECAT_KEYS: { ios: env.REVENUECAT_IOS_KEY || '', android: env.REVENUECAT_ANDROID_KEY || '' },
     APPLE_CLIENT_IDS: (env.APPLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
     MAIL: env.APP_MAIL || 'outbox',
     MAIL_FROM: env.APP_MAIL_FROM || '',

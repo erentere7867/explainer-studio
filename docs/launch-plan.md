@@ -86,27 +86,34 @@ Done on `claude/launch-accounts` (12 Dec 2026), with tests:
 6. Paddle web checkout (`app/billing-paddle.mjs`): signed webhooks, server-opened checkout, plan change, Paddle's
    portal for cancelling. Buttons in the account sheet. See section 8.
 7. RevenueCat webhook (`app/billing-revenuecat.mjs`) for App Store and Google Play subscriptions, stored under
-   `apple` or `google` so a student is told where to manage them. The app-side SDK comes with the Capacitor apps.
+   `apple` or `google` so a student is told where to manage them.
+8. Phone apps (`mobile/`, 13 Dec 2026): Capacitor projects for Android and iOS that open the live site, native
+   Google and Apple sign-in with a one-use nonce from our server, and the RevenueCat purchase screen (buy, switch,
+   restore, manage) in the account sheet. See section 9.
 3. Mobile-first sign-in page and first-run onboarding.
 4. Sign-in mail: `APP_MAIL=cloudflare` sends codes through Cloudflare Email Service (Workers Paid, 3,000 a month
    included, then $0.35 per 1,000). Needs a sending domain set up in Cloudflare.
 5. `deploy/litestream.yml` for streaming the database to R2.
 
 Still to do:
-- The RevenueCat SDK in the Capacitor apps (`@revenuecat/purchases-capacitor`, logged in with the student's id).
+- First builds of the phone apps on a machine that has the Android SDK and Xcode or xtool (section 9).
 - Media to R2 (after R2 is switched on).
-- Capacitor apps; iOS through xtool if it can build a Capacitor project (see below).
 - Deploy: systemd + Caddy + Litestream, new env variables, `deploy/vps.sh` rewritten (it still expects the old
   `APP_PASSWORD`). Deploy it once Ali says yes.
 
 ## 7. iOS without a Mac (xtool)
 
 xtool builds SwiftPM packages into iOS apps on Linux and signs and installs them on devices; recent releases added
-Sign in with Apple entitlements and generating Xcode projects. A Capacitor iOS app is an Xcode project, so it needs
-xtool's Xcode-project build (2.0 beta), which is still to be tried. Neither xtool's README nor its release notes
-mention App Store or TestFlight upload. Apple's Transporter command-line tool runs on Linux and can upload a signed
-.ipa, so the likely path is xtool to build and sign with a distribution certificate, then Transporter to upload.
-This gets a real test at the Capacitor step.
+Sign in with Apple entitlements and building Xcode projects (2.0 beta). A Capacitor iOS app is an Xcode project
+whose plugins come through SwiftPM, so it is the 2.0 path.
+
+Tried on 13 Dec 2026: it could not be run here. The build machine cannot reach Swift's download server, and xtool
+also needs Apple's `Xcode.xip`, which downloads only with Ali's Apple ID. So the real test has to run on a Linux
+machine of Ali's (or the VPS) with Swift installed, or on a macOS runner (GitHub Actions has them).
+
+Nothing in xtool's docs mentions App Store or TestFlight upload. Apple's App Store Connect API has a build upload
+resource (reserve, upload the parts, commit) that is plain HTTPS and works from Linux with an API key, so upload
+does not need a Mac either. Steps for the test are in section 9.
 
 ## 8. Billing: Paddle on the web, the stores in the apps
 
@@ -181,3 +188,46 @@ What Ali sets up for the stores:
   to `<APP_PUBLIC_URL>/api/billing/revenuecat` with HMAC signing on (its secret is `REVENUECAT_WEBHOOK_SECRET`);
   restore behaviour set to keep purchases with the original App User ID. Free up to $2,500 tracked revenue a month,
   then 1%.
+
+## 9. Phone apps (`mobile/`)
+
+The apps are Capacitor 9 shells that open the live site (`server.url` = `APP_PUBLIC_URL`). Bundling the pages
+inside the app would break the streaming replies and the same-site sign-in cookie, and a live site means a web
+deploy updates the apps too. With no connection the app shows `www/offline.html`.
+
+**App id (Ali):** `com.explainerstudio.app` by default, set with `APP_ID` before `npx cap sync`. It is permanent
+once an app is in a store, so pick it before the first upload. It is also the iOS bundle id that Apple sign-in
+checks, so add it to `APPLE_CLIENT_IDS` on the server.
+
+**Sign-in in the apps.** Google blocks its sign-in page inside apps, so the apps use the phone's own Google and
+Apple sheets (`@capgo/capacitor-social-login`). The page asks the server for a one-use nonce
+(`POST /api/auth/native/nonce`), the sheet puts it in the id token, and `POST /api/auth/native/google|apple`
+checks the token and the nonce and starts the usual session. Apple sign-in shows on iOS only. Setup:
+- Google Cloud: an Android OAuth client (package name + the signing key's SHA-1, one for the Play signing key) and
+  an iOS OAuth client. `GOOGLE_CLIENT_IDS` keeps the web client first; `GOOGLE_IOS_CLIENT_ID` is the iOS one.
+- iOS: in `ios/App/App.xcodeproj`, set the `GOOGLE_REVERSED_CLIENT_ID` build setting to the iOS client id written
+  backwards (`com.googleusercontent.apps.…`). `App.entitlements` already asks for Sign in with Apple; turn the
+  capability on for the app id in the Apple Developer account.
+
+**Purchases in the apps.** RevenueCat's SDK logs in with the student's id, so its webhook updates the right
+account. Setup in RevenueCat, besides section 8: an offering marked current whose packages are named `plus` and
+`pro` (the app buys the package with the plan's id), and the public SDK keys as `REVENUECAT_IOS_KEY` and
+`REVENUECAT_ANDROID_KEY` on the server (they are meant to ship inside apps). The account sheet then shows Get or
+Switch, Manage subscription (the store's own page) and Restore purchases. A plan bought on the website is
+changed on the website, and a store plan in its store; the sheet says which. Without the keys the app shows no
+buy buttons.
+
+**Building (needs a machine with the tools; none can run in this cloud setup):**
+```
+cd mobile && npm ci && APP_PUBLIC_URL=https://your-domain npx cap sync
+```
+- Android: Android Studio or the command-line SDK, then `cd android && ./gradlew bundleRelease`, signed with an
+  upload key that Ali keeps safe. A personal Play account needs the 12-tester, 14-day closed test first.
+- iOS with xtool (Linux): install Swift and xtool, run `xtool setup` with Ali's `Xcode.xip` and Apple ID, then try
+  the Xcode-project build on `ios/App`. If it builds, sign with a distribution certificate and upload through the
+  App Store Connect API (or Transporter). If it does not, the fallback is a macOS runner with `xcodebuild`.
+
+**Review risk.** Apple can reject an app that is only a website in a frame (guideline 4.2). Native sign-in,
+in-app purchase, restore and in-app account deletion are what make the case; app icons, a launch screen and a few
+screenshots are still to be made.
+

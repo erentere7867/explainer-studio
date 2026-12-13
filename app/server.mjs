@@ -50,13 +50,13 @@ mkdirSync(join(config.DATA, 'lessons'), { recursive: true });
 const appDb = openAppDb(join(config.DATA, 'app.sqlite'), { dailyUsdCap: config.DAILY_USD_CAP });
 const ledger = openLedger(appDb.db, { startCredits: config.START_CREDITS, dailyCap: config.DAILY_CAP, enforce: config.ENFORCE_CREDITS });
 const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, publicUrl: config.PUBLIC_URL, trustProxy: config.TRUST_PROXY,
-  clientIds: { google: config.GOOGLE_CLIENT_IDS, apple: config.APPLE_CLIENT_IDS } });
+  clientIds: { google: config.GOOGLE_CLIENT_IDS, apple: config.APPLE_CLIENT_IDS }, googleIosClientId: config.GOOGLE_IOS_CLIENT_ID });
 appDb.migrateLegacy({ dataDir: config.DATA });
 
 const sse = createSseHub(), memory = openMemory(appDb.db), push = openPush(appDb.db);
 const billing = createBilling({ db: appDb,
   adapters: { ...(config.PADDLE && { paddle: createPaddle(config.PADDLE) }), ...(config.REVENUECAT && { revenuecat: createRevenueCat(config.REVENUECAT) }) },
-  onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u, { checkout: billing.web }) }) });
+  onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, ledger, u, { checkout: billing.web, storeKeys: config.REVENUECAT_KEYS }) }) });
 // A reminder goes to the student's open pages and, as a notification, to their devices.
 const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
   sse.pushToUser(uid, 'reminder', r);
@@ -80,7 +80,7 @@ setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); 
 const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
-  createAccountRoutes({ db: appDb, ledger, jobs, auth, billing }),
+  createAccountRoutes({ db: appDb, ledger, jobs, auth, billing, storeKeys: config.REVENUECAT_KEYS }),
   createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),
