@@ -226,6 +226,20 @@ cd mobile && npm ci && APP_PUBLIC_URL=https://your-domain npx cap sync
 - iOS with xtool (Linux): install Swift and xtool, run `xtool setup` with Ali's `Xcode.xip` and Apple ID, then try
   the Xcode-project build on `ios/App`. If it builds, sign with a distribution certificate and upload through the
   App Store Connect API (or Transporter). If it does not, the fallback is a macOS runner with `xcodebuild`.
+  What the project asks of xtool:
+  - Run `npm ci` and `npx cap sync ios` in `mobile/` first. The plugins are local Swift packages inside
+    `mobile/node_modules`, reached through `ios/App/CapApp-SPM` (one of them through a symlink), so the build
+    fails without them.
+  - The app target is `App` in `ios/App/App.xcodeproj`, iOS 16 or later, with no CocoaPods. Capacitor 9 is made
+    for Xcode 27's SDK, so xtool's `Xcode.xip` should be Xcode 27.
+  - `App/App.entitlements` asks for Sign in with Apple; the signing profile has to include it.
+  - `GOOGLE_REVERSED_CLIENT_ID` is a build setting that fills the URL scheme in `Info.plist`.
+  - The bundle id is `com.explainerstudio.app` unless `APP_ID` changes it.
+- GitHub Actions: `.github/workflows/phone-apps.yml` runs only when started by hand. It builds a debug APK (kept 7
+  days as a download on the run's page) and, if ticked, an iOS simulator build with no signing, which shows the
+  project compiles. GitHub starts a hand-run workflow only if the file is also on the default branch (`main`);
+  after that, Run workflow lets you pick `claude/launch-accounts` and asks for the site address. On a private repo,
+  macOS minutes count ten times.
 
 **Review risk.** Apple can reject an app that is only a website in a frame (guideline 4.2). Native sign-in,
 in-app purchase, restore and in-app account deletion are what make the case; app icons, a launch screen and a few
