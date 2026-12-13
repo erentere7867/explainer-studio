@@ -21,11 +21,11 @@ export DEEPSEEK_API_KEY=...     # Default LLM stage (DeepSeek V4.1 Flash)
 ## Commands
 
 ```bash
-# Run the web app (owner passcode + student email/password sign-in, first free port from 8788)
-APP_PASSWORD='...' DEEPSEEK_API_KEY='...' node app/server.mjs
+# Run the web app (sign-in with an emailed code; with no APP_MAIL the code is printed to the log; first free port from 8788)
+APP_OWNER_EMAIL='you@example.com' DEEPSEEK_API_KEY='...' node app/server.mjs
 
 # Deploy on Debian/Ubuntu VPS
-APP_PASSWORD='...' DEEPSEEK_API_KEY='...' bash deploy/vps.sh
+APP_OWNER_EMAIL='you@example.com' DEEPSEEK_API_KEY='...' bash deploy/vps.sh
 
 # Engine CLI
 node engine/cli.mjs live     lessons/<lesson> --only q01 --check   # streamed live.html + board snapshots

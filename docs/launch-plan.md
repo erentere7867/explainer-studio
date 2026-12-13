@@ -98,8 +98,8 @@ Done on `claude/launch-accounts` (12 Dec 2026), with tests:
 Still to do:
 - First builds of the phone apps on a machine that has the Android SDK and Xcode or xtool (section 9).
 - Media to R2 (after R2 is switched on).
-- Deploy: systemd + Caddy + Litestream, new env variables, `deploy/vps.sh` rewritten (it still expects the old
-  `APP_PASSWORD`). Deploy it once Ali says yes.
+- Deploy: systemd + Caddy + Litestream. `deploy/vps.sh` now asks for `APP_OWNER_EMAIL` (13 Dec 2026). Deploy it
+  once Ali says yes.
 
 ## 7. iOS without a Mac (xtool)
 
