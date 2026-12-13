@@ -13,7 +13,7 @@ const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
   tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'], seek: ['board'], verdict: ['status'],
 };
-const OFFERS = ['detour', 'slower', 'quiz'];
+const OFFERS = ['edit', 'detour', 'slower', 'example', 'quiz'];
 const VERDICTS = ['right', 'partial', 'wrong'];
 const WITH_BODY = new Set(['note', 'offer']);
 
@@ -31,7 +31,9 @@ Rules:
 - CHECK MY WORK:
   - Board ink: mark steps with <tick at="ink:N"/> or <cross at="ink:N"/>; give one sentence per error plus a hint.
   - Handwritten photo: check line by line against solution/FACTS using ✓ / ✗, pinpoint first error with a hint, include <seek board="N"/>, and end with <verdict status="right|partial|wrong" mistake="3–8 word slip"/> (omit mistake if right). Say if unreadable.
-- Offers (at most once at end when bigger help fits): <offer kind="detour|slower|quiz">short button label</offer>
+- Live board edits & offers (at most once at end when modifying the lesson or practising fits — ALWAYS include when the student asks to edit/rewrite/simplify/visualize a board, add an example, slow down, or practise):
+  <offer kind="edit|slower|detour|example|quiz" request="concise exact instruction for the board writer">short button label</offer>
+  (edit = replace current board in place; slower = break current board into gentler steps; detour = add clarifying board after; example = add a fresh worked example board; quiz = instant verified practice questions.)
 - If a turn starts with learner history ("STUDENT: ..."), adapt silently without mentioning it.
 - Format: plain text, **bold**, short lists, $...$ TeX. No HTML, headings, or code blocks.`;
 
@@ -188,7 +190,7 @@ export function vetEvents(events, { scope, values, boardCount = 0 }) {
       out.push({ type: 'dropped', name, body, why: body.length > 60 ? 'too long' : 'a number that is not computed' });
       continue;
     }
-    out.push({ type: 'tag', name, attrs: Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, v.slice(0, 80)])), body: body.slice(0, 200) });
+    out.push({ type: 'tag', name, attrs: Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, v.slice(0, k === 'request' ? 300 : 80)])), body: body.slice(0, 200) });
   }
   return out;
 }
@@ -212,20 +214,21 @@ export async function saveSessionAsync(dir, session) {
 
 export const tutorEffort = ({ intent, image }) => (intent === 'check' || (image && intent !== 'circle') ? 'low' : 'none');
 
-function compressAssistantTurn(text) {
-  const plain = String(text || '')
-    .replace(/<(?:circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict|calc)[^>]*\/>/g, '')
-    .replace(/<(?:note|offer)[^>]*>[\s\S]*?<\/(?:note|offer)>/g, '').replace(/\s+/g, ' ').trim();
-  if (plain.length <= 160) return plain;
-  const first = /^[^.!?]+[.!?]/.exec(plain)?.[0];
-  return first && first.length <= 160 ? first : `${plain.slice(0, 157)}...`;
+function cleanAssistantHistory(text) {
+  return String(text || '')
+    .replace(/<(?:circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict)[^>]*\/>/g, '')
+    .replace(/<(?:note|offer)[^>]*>[\s\S]*?<\/(?:note|offer)>/g, '')
+    .replace(/\s+/g, ' ').trim();
 }
 
-export function tutorMessages({ record, turns, screen, message, intent, image, imageMime = 'image/jpeg', source = null, learner = '', keep = 12, recentFull = 4, mode = 'direct' }) {
-  const slice = turns.slice(-keep), cutoff = Math.max(0, slice.length - recentFull);
-  const history = slice.map((t, idx) => (t.role === 'user'
+// Prefix-cache-friendly history window: never mutates earlier turns in place; drops oldest turns in fixed chunks.
+export function tutorMessages({ record, turns, screen, message, intent, image, imageMime = 'image/jpeg', source = null, learner = '', keep = 12, chunk = 6, mode = 'direct' }) {
+  const step = Math.max(2, chunk - (chunk % 2));
+  const drop = turns.length > keep ? Math.ceil((turns.length - keep) / step) * step : 0;
+  const slice = turns.slice(drop);
+  const history = slice.map((t) => (t.role === 'user'
     ? { role: 'user', content: [t.where, t.about].filter(Boolean).length ? `[${[t.where, t.about].filter(Boolean).join(' · ')}] ${t.text}` : t.text }
-    : { role: 'assistant', content: idx < cutoff ? compressAssistantTurn(t.text) : t.text }));
+    : { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' }));
   while (history.length && history[0].role !== 'user') history.shift();
   const ask = {
     lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',

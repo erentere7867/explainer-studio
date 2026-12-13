@@ -341,7 +341,7 @@ function page(lesson, part, scenes, tl, live = null) {
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/800.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
 <link rel="stylesheet" href="/engine/style.css">
-<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.min.js"}}</script>
 </head><body>
 <header><div class="hd-l">${words(lesson.short)}</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
 <div class="progress"><i id="bar"></i></div></header>

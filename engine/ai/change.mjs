@@ -1,4 +1,4 @@
-// Mid-lesson changes (detour: 1–3 clarifying boards; slower: re-pacing current board into 1–2 boards).
+// Mid-lesson live changes (edit: modify current board in place; slower: gentler step-by-step; detour: clarifying boards; example: fresh worked example).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildSegment } from '../build.mjs';
@@ -11,13 +11,24 @@ import { MAX_TOKENS, prepareBoard } from './live.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
 import { capHit, complete, parseJsonAnswer } from './provider.mjs';
 
+export const CHANGE_KINDS = new Set(['edit', 'detour', 'slower', 'example']);
+
 export const CHANGE_SYSTEM = `${SHARED_CORE_SYSTEM}
 
 YOUR TASK (the request says which):
-- detour: 1–3 new boards clarifying the stuck point another way (picture/component, smaller step, everyday comparison). Roles: "concept" (idea/picture), "step" (calculation). Start from what the student saw; end connecting back ("Back to the lesson: ...").
+- edit: rewrite/modify the given board in place to match the student's exact request (simpler analogy, visual diagram, more algebra steps, tighter focus, etc.). 1 board (or 2 if splitting a dense step), same role. Keep verified facts/colours.
 - slower: rewrite the given board in more, smaller steps (each symbol/number introduced individually, calc built line by line). 1–2 boards, same role.
+- detour: 1–2 new boards clarifying the stuck point another way (picture/component, smaller step, everyday comparison). Roles: "concept" (idea/picture), "step" (calculation). Start from what the student saw; end connecting back ("Back to the lesson: ...").
+- example: 1 new concrete worked-example board right after the current board applying the same principle with fresh friendly numbers (computed via "derived" expressions over small literals or FACTS). Role: "step" or "example".
 No pauses. No answer options and no answer cue. Every number must be a FACT, question value, or "derived".
-Return one JSON object: { "derived": [ ...new derived values, if any ], "boards": [ ...boards ] }`;
+Return one valid JSON object: { "derived": [ ...new derived values, if any ], "boards": [ ...boards ] }`;
+
+const REQUEST_LABEL = {
+  edit: 'edit: modify and replace this board according to the student request below.',
+  slower: 'slower: write this board again, more slowly and step by step.',
+  detour: 'detour: write 1–2 clarifying boards to insert right after this board.',
+  example: 'example: write 1 concrete worked-example board (verified via "derived") to insert after this board.',
+};
 
 function changePrompt({ plan, bi, kind, request }) {
   const b = plan.boards[bi], derived = derivedEntries(plan);
@@ -30,11 +41,12 @@ FACTS (computed by code):
 ${factTable(plan.facts)}
 ${derived.length ? `DERIVED (defined): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}${bi > 0 ? `THE BOARD BEFORE: ${JSON.stringify(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${JSON.stringify(b)}
 
-REQUEST: ${kind === 'slower' ? 'slower: write this board again, more slowly.' : 'detour: new boards to insert after this board.'}
-${request ? `What the student said or accepted: "${request}"` : ''}`;
+REQUEST: ${REQUEST_LABEL[kind] || REQUEST_LABEL.detour}
+${request ? `Student instruction: "${request}"` : ''}`;
 }
 
-export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir, n, log = console.log, maxRepairs = 2 }) {
+export async function makeChange({ plan, bi, kind = 'detour', request, llm, lesson, outDir, n, log = console.log, maxRepairs = 1 }) {
+  const mode = CHANGE_KINDS.has(kind) ? kind : 'detour';
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
@@ -47,20 +59,21 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
     log(`change ${n}: ${stage}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
     return r.text;
   };
-  const role = (b) => b.role || (kind === 'slower' ? plan.boards[bi].role : 'concept');
+  const role = (b) => b.role || (mode === 'slower' || mode === 'edit' ? plan.boards[bi].role : mode === 'example' ? 'step' : 'concept');
+  const maxBoards = mode === 'example' ? 1 : mode === 'detour' ? 3 : 2;
   const noPauses = (b) => { delete b.pause; for (const k of b.beats || []) if (k) delete k.pause; return b; };
-  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind, request }) }];
+  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind: mode, request }) }];
   let boards = [];
   for (let attempt = 1; attempt <= 2 && !boards.length; attempt++) {
-    const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 16384, effort: 'low' });
+    const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 6144, effort: 'none' });
     try {
       const out = parseJsonAnswer(text);
-      boards = (Array.isArray(out.boards) ? out.boards : []).filter((b) => b && Array.isArray(b.beats)).slice(0, kind === 'slower' ? 2 : 3);
+      boards = (Array.isArray(out.boards) ? out.boards : []).filter((b) => b && Array.isArray(b.beats)).slice(0, maxBoards);
       if (!boards.length) throw new Error('no boards');
       if (Array.isArray(out.derived) && out.derived.length) boards[0].derived = [...out.derived, ...(boards[0].derived || [])];
     } catch (e) {
       log(`change ${n}: attempt ${attempt} not usable: ${e.message}`);
-      messages.push({ role: 'assistant', content: text }, { role: 'user', content: `Not usable: ${e.message}\nReturn the complete JSON object.` });
+      messages.push({ role: 'assistant', content: text }, { role: 'user', content: `Not usable: ${e.message}\nReturn the complete valid JSON object.` });
     }
   }
   if (!boards.length) throw new Error('the change was not written');
@@ -87,9 +100,8 @@ export async function makeChange({ plan, bi, kind, request, llm, lesson, outDir,
     accepted.push({ board: work.boards[at], held: r.held });
   }
   if (!accepted.length) throw new Error('the new board did not pass the checks');
-  const segs = [];
-  for (const [i, { board, held }] of accepted.entries()) {
-    segs.push(await buildSegment(lesson, compileBoard(board, insertion + i, held, `x${n}_${i}_`), 1000 + 10 * n + i, outDir, { log }));
-  }
+  // Build modified segments in parallel for fast on-the-go updates.
+  const segs = await Promise.all(accepted.map(({ board, held }, i) =>
+    buildSegment(lesson, compileBoard(board, insertion + i, held, `x${n}_${i}_`), 1000 + 10 * n + i, outDir, { log })));
   return { boards: accepted.map((x) => x.board), segs, calls };
 }

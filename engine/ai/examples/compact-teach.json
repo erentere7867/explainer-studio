@@ -33,8 +33,16 @@
         {
           "say": "Rigid bomb versus sliding piston under 1 atmosphere. Which releases less heat? Pause.",
           "show": [{ "type": "figure", "items": [
-            { "type": "calorimeter", "id": "bomb", "rise": { "label": "+18 °C", "color": "blue" } },
-            { "type": "piston", "id": "cyl", "pressure": { "label": "1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "color": "orange" }, "expansion": { "label": "ΔV=?", "color": "purple" } }
+            { "type": "sketch", "id": "bomb", "x": [0, 5], "y": [0, 5], "shapes": [
+              { "id": "box", "kind": "rect", "from": [0.6, 0.8], "to": [4.4, 3.8], "color": "blue", "fill": true, "label": "Rigid bomb" },
+              { "id": "rise", "kind": "label", "at": [2.5, 2.3], "label": "+18 °C", "color": "blue" }
+            ] },
+            { "type": "sketch", "id": "cyl", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "cylinder", "kind": "rect", "from": [0.6, 0.8], "to": [3.8, 3.2], "color": "orange", "fill": true, "label": "Piston" },
+              { "id": "pressure", "kind": "arrow", "from": [2.2, 4.7], "to": [2.2, 3.8], "color": "grey", "label": "1 atm" },
+              { "id": "expansion", "kind": "rect", "from": [0.6, 3.2], "to": [3.8, 3.8], "color": "purple", "dashed": true, "fill": true, "label": "ΔV=?" },
+              { "id": "heat", "kind": "arrow", "from": [3.9, 1.8], "to": [5.5, 1.8], "color": "orange", "label": "72.16 kJ" }
+            ] }
           ] }],
           "cues": [{ "do": "reveal", "target": "cyl.expansion", "at": "sliding piston" }],
           "pause": 5

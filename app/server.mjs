@@ -45,7 +45,7 @@ appDb.migrateLegacy({ dataDir: config.DATA });
 
 const sse = createSseHub(), memory = openMemory(appDb.db);
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });
-const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, resolveUser: (req) => auth.userOf(req)?.id || 'owner' });
+const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, memory, resolveUser: (req) => auth.userOf(req)?.id || 'owner' });
 jobs.setLearning(learning);
 
 const runDiskCleanup = () => {
@@ -61,10 +61,10 @@ const handleAuth = createAuthRoutes({ auth, db: appDb });
 const handleMedia = createMediaRoutes({ config, jobs });
 const authedHandlers = [
   createAccountRoutes({ db: appDb, ledger, config, sse }),
-  createMemoryRoutes({ memory, jobs }),
+  createMemoryRoutes({ memory, jobs, learning }),
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, threads: openThreads(appDb.db) }),
-  async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
-  createJobsRoutes({ config, ledger, sse, jobs, learning }),
+  async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/practice') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
+  createJobsRoutes({ config, ledger, sse, jobs, learning, memory }),
   createLessonsRoutes({ config, db: appDb, jobs, learning }),
   createTutorRoutes({ config, db: appDb, ledger, jobs, learning, memory }),
   handleMedia.route,

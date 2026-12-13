@@ -8,8 +8,9 @@ export const PACES = { slower: 'Slower', normal: 'Normal pace', faster: 'Faster'
 export const ORDERS = { examples: 'Examples first', theory: 'Theory first' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
 export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
+export const PLAN_KINDS = { lesson: 'Lesson', drill: 'Drill', mock: 'Mock Exam', review: 'Review', notes: 'Notes' };
 export const NOTE_CHARS = 200, NOTES_CHARS = 1200;
-const MAX_COURSES = 30, MAX_EXAMS = 12;
+const MAX_COURSES = 30, MAX_EXAMS = 12, MAX_PLAN_ITEMS = 40;
 
 const fail = (message) => httpError(400, message);
 const WORDS = new Set('the and for with that this they them their from are was has have not but its into when than then all any can will also only about student wants want prefers prefer likes like in on of to is it be as at by or an so do no'.split(' '));
@@ -69,7 +70,9 @@ export function openMemory(dbArg) {
     CREATE TABLE IF NOT EXISTS exams (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, course_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'exam', title TEXT NOT NULL DEFAULT '', date TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_exams_user ON exams(user_id, date);
     CREATE TABLE IF NOT EXISTS preferences (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL, course_id TEXT NOT NULL DEFAULT '');
-    CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_id, created_at);`);
+    CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_id, created_at);
+    CREATE TABLE IF NOT EXISTS study_plan (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, course_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'lesson', target_date TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '', concept TEXT NOT NULL DEFAULT '', job_id TEXT NOT NULL DEFAULT '', part TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_study_plan_course ON study_plan(user_id, course_id, done, target_date, sort_order);`);
   if (!q('PRAGMA table_info(preferences)').all().some((c) => c.name === 'course_id')) db.exec("ALTER TABLE preferences ADD COLUMN course_id TEXT NOT NULL DEFAULT ''");
   // Migrate legacy single-exam column on courses into exams rows.
   db.exec(`INSERT INTO exams (id, user_id, course_id, kind, title, date, created_at)
@@ -96,6 +99,14 @@ export function openMemory(dbArg) {
     setPreference: q('UPDATE preferences SET text = ?, course_id = ? WHERE user_id = ? AND id = ?'),
     dropPreferencesOf: q('DELETE FROM preferences WHERE user_id = ? AND course_id = ?'),
     dropPreference: q('DELETE FROM preferences WHERE user_id = ? AND id = ?'),
+    planOfCourse: q("SELECT id, course_id AS courseId, title, kind, target_date AS targetDate, topic, concept, job_id AS jobId, part, done, sort_order AS sortOrder, created_at AS createdAt FROM study_plan WHERE user_id = ? AND course_id = ? ORDER BY done ASC, CASE WHEN target_date = '' THEN 1 ELSE 0 END ASC, target_date ASC, sort_order ASC, created_at ASC"),
+    allPlanItems: q("SELECT id, course_id AS courseId, title, kind, target_date AS targetDate, topic, concept, job_id AS jobId, part, done, sort_order AS sortOrder, created_at AS createdAt FROM study_plan WHERE user_id = ? ORDER BY done ASC, CASE WHEN target_date = '' THEN 1 ELSE 0 END ASC, target_date ASC, sort_order ASC, created_at ASC"),
+    planItem: q('SELECT id, course_id AS courseId, title, kind, target_date AS targetDate, topic, concept, job_id AS jobId, part, done, sort_order AS sortOrder, created_at AS createdAt FROM study_plan WHERE user_id = ? AND id = ?'),
+    addPlanItem: q('INSERT INTO study_plan (id, user_id, course_id, title, kind, target_date, topic, concept, job_id, part, done, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    updatePlanItem: q('UPDATE study_plan SET title = ?, kind = ?, target_date = ?, done = ? WHERE user_id = ? AND id = ?'),
+    dropPlanItem: q('DELETE FROM study_plan WHERE user_id = ? AND id = ?'),
+    dropPlanOfCourse: q('DELETE FROM study_plan WHERE user_id = ? AND course_id = ?'),
+    dropOpenPlanOfCourse: q('DELETE FROM study_plan WHERE user_id = ? AND course_id = ? AND done = 0'),
   };
   const profile = (uid) => {
     const r = st.profile.get(uid);
@@ -169,7 +180,7 @@ export function openMemory(dbArg) {
     },
     removeCourse(uid, courseId) {
       if (!st.dropCourse.run(uid, courseId).changes) return false;
-      st.dropExamsOf.run(uid, courseId); st.dropPreferencesOf.run(uid, courseId);
+      st.dropExamsOf.run(uid, courseId); st.dropPreferencesOf.run(uid, courseId); st.dropPlanOfCourse.run(uid, courseId);
       return true;
     },
     exams: (uid) => st.exams.all(uid).map(pub),
@@ -218,6 +229,53 @@ export function openMemory(dbArg) {
       return { done, used, max: NOTES_CHARS };
     },
     removePreference: (uid, prefId) => st.dropPreference.run(uid, prefId).changes > 0,
+    plan: (uid, courseId) => st.planOfCourse.all(uid, courseId).map((x) => ({ ...x, done: Boolean(x.done) })),
+    allPlans: (uid) => st.allPlanItems.all(uid).map((x) => ({ ...x, done: Boolean(x.done) })),
+    addPlanItem(uid, courseId, item = {}) {
+      if (!st.course.get(uid, courseId)) return null;
+      const cur = st.planOfCourse.all(uid, courseId);
+      if (cur.length >= MAX_PLAN_ITEMS) throw fail(`at most ${MAX_PLAN_ITEMS} plan steps per course`);
+      const title = clip(item.title, 140);
+      if (!title) throw fail('give the study step a title');
+      const kind = Object.hasOwn(PLAN_KINDS, item.kind) ? item.kind : 'lesson';
+      const targetDate = item.targetDate ? examDate(item.targetDate) : '';
+      const rowId = id();
+      st.addPlanItem.run(rowId, uid, courseId, title, kind, targetDate, clip(item.topic || '', 160), clip(item.concept || '', 80),
+        clip(item.jobId || '', 24), clip(item.part || '', 40), item.done ? 1 : 0, Number(item.sortOrder ?? cur.length) || 0, Date.now());
+      const out = st.planItem.get(uid, rowId);
+      return out ? { ...out, done: Boolean(out.done) } : null;
+    },
+    replacePlan(uid, courseId, items = [], { keepDone = true } = {}) {
+      if (!st.course.get(uid, courseId)) return null;
+      const list = (Array.isArray(items) ? items : []).slice(0, MAX_PLAN_ITEMS).map((it, i) => {
+        const title = clip(it?.title, 140);
+        if (!title) return null;
+        return {
+          id: id(), title, kind: Object.hasOwn(PLAN_KINDS, it.kind) ? it.kind : 'lesson',
+          targetDate: it.targetDate ? examDate(it.targetDate) : '', topic: clip(it.topic || '', 160),
+          concept: clip(it.concept || '', 80), jobId: clip(it.jobId || '', 24), part: clip(it.part || '', 40),
+          done: it.done ? 1 : 0, sortOrder: i,
+        };
+      }).filter(Boolean);
+      tx(() => {
+        if (keepDone) st.dropOpenPlanOfCourse.run(uid, courseId); else st.dropPlanOfCourse.run(uid, courseId);
+        let now = Date.now();
+        for (const it of list) st.addPlanItem.run(it.id, uid, courseId, it.title, it.kind, it.targetDate, it.topic, it.concept, it.jobId, it.part, it.done, it.sortOrder, now++);
+      });
+      return st.planOfCourse.all(uid, courseId).map((x) => ({ ...x, done: Boolean(x.done) }));
+    },
+    updatePlanItem(uid, itemId, patch = {}) {
+      const cur = st.planItem.get(uid, itemId);
+      if (!cur) return null;
+      const title = Object.hasOwn(patch, 'title') ? clip(patch.title, 140) || cur.title : cur.title;
+      const kind = Object.hasOwn(patch, 'kind') && Object.hasOwn(PLAN_KINDS, patch.kind) ? patch.kind : cur.kind;
+      const targetDate = Object.hasOwn(patch, 'targetDate') ? (patch.targetDate ? examDate(patch.targetDate) : '') : cur.targetDate;
+      const done = Object.hasOwn(patch, 'done') ? (patch.done ? 1 : 0) : cur.done;
+      st.updatePlanItem.run(title, kind, targetDate, done, uid, itemId);
+      const out = st.planItem.get(uid, itemId);
+      return out ? { ...out, done: Boolean(out.done) } : null;
+    },
+    removePlanItem: (uid, itemId) => st.dropPlanItem.run(uid, itemId).changes > 0,
     lessonVariant: (uid) => lessonVariant(profile(uid)),
     tutorText: (uid, tz = 0, courseId = '') => tutorText(get(uid, tz), dayOf(tz), courseId),
   };

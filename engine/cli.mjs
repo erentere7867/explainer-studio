@@ -2,11 +2,11 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { boardStarts, buildPart, spoken } from './build.mjs';
+import { boardStarts, buildPart } from './build.mjs';
 import { compilePlan } from './plan/compile.mjs';
 import { formatReport, validatePlan } from './plan/validate.mjs';
 import { ROOT, browser, renderPart, serve, snapshotPart } from './render.mjs';
-import { isKokoroModel, isLibraModel, synthAll, ttsUsage } from './tts.mjs';
+import { ttsUsage } from './tts.mjs';
 import { partId, resolveSettings } from './settings.mjs';
 import { dollars, totals } from './ai/prices.mjs';
 import { closePythonPool } from './ai/python.mjs';
@@ -137,21 +137,12 @@ if (cmd === 'live') {
 }
 
 if (cmd === 'solve') {
-  const [{ solve }, { questionBoard, questionNumberOf }, { set, files }] = await Promise.all([import('./ai/solve.mjs'), import('./ai/question-board.mjs'), questionSet()]);
+  const [{ solve }, { set, files }] = await Promise.all([import('./ai/solve.mjs'), questionSet()]);
   const q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   say('stage', { stage: 'solving', label: 'Solving it with code' });
   const t0 = Date.now();
   let exitCode = 0;
-  const canTts = process.env.APP_PREWARM_TTS === '1' && settings.voice?.model && settings.voice.model !== 'fake'
-    && (isKokoroModel(settings.voice.model) ? process.env.KOKORO_WORKER_TOKEN
-      : isLibraModel(settings.voice.model) ? (process.env.TTS_WORKER_URL && process.env.TTS_WORKER_TOKEN) : process.env.GEMINI_API_KEY);
-  let prewarm = Promise.resolve();
-  if (canTts) {
-    const qb = questionBoard(q, { style: settings.values.explanation, options: settings.options, label: `Question ${questionNumberOf(q)}` });
-    const script = qb?.board?.beats?.map((b) => spoken(b.say)).join('\n\n');
-    if (script) prewarm = synthAll([script], settings.voice, { log: () => {} }).catch(() => {});
-  }
   try {
     const r = await solve({ q, constants: set.constants, files, llm: settings.values.solver, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', ...solvedDirs(), outDir: outOf(q.id) });
     const t = totals(r.calls);
@@ -164,9 +155,6 @@ if (cmd === 'solve') {
     console.error(`${q.id}: ${e.needResponse ? `waiting for a model answer: ${e.needResponse}` : `error: ${e.message}`}`);
     exitCode = e.needResponse ? 3 : 1;
   } finally {
-    let timer;
-    await Promise.race([prewarm, new Promise((r) => { timer = setTimeout(r, 500); timer.unref?.(); })]);
-    clearTimeout(timer);
     await closePythonPool();
   }
   process.exit(exitCode);

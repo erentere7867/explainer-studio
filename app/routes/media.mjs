@@ -1,20 +1,59 @@
-import { access } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { liveFeedAsync } from '../../engine/ai/live.mjs';
-import { reply, send, serveFile } from '../http.mjs';
+import { reply, send, sendHtml, serveFile, warmFiles } from '../http.mjs';
 
 const exists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
-const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
+const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
 
 export function createMediaRoutes({ config, jobs }) {
   const { ROOT, DATA } = config;
 
+  // The app ships as plain ES modules, each under a content-versioned URL: the page names them all up front
+  // (modulepreload, one parallel fetch) and maps every relative import to its versioned URL (an import map), so the
+  // browser keeps each file for a year and a deploy reaches the next page load at once.
+  const PUBLIC = join(ROOT, 'app', 'public'), versions = new Map();
+  const versionOf = async (file) => {
+    const st = await stat(file), known = versions.get(file);
+    if (known?.mtimeMs === st.mtimeMs && known.size === st.size) return known.v;
+    const v = createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 10);
+    versions.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
+    return v;
+  };
+  const versioned = async (path) => `${path}?v=${await versionOf(join(PUBLIC, path))}`;
+  const VENDOR = ['/node_modules/perfect-freehand/dist/esm/index.mjs'];
+  const appShell = async () => {
+    const modules = (await readdir(join(PUBLIC, 'js'))).filter((f) => f.endsWith('.js')).sort().map((f) => `/js/${f}`);
+    const map = Object.fromEntries(await Promise.all(modules.map(async (m) => [m, await versioned(m)])));
+    const head = [`<script type="importmap">${JSON.stringify({ imports: map })}</script>`,
+      ...[...Object.values(map), ...VENDOR].map((m) => `<link rel="modulepreload" href="${m}">`)].join('\n');
+    return (await readFile(join(PUBLIC, 'index.html'), 'utf8'))
+      .replace('href="/css/app.css"', `href="${await versioned('/css/app.css')}"`)
+      .replace('src="/js/main.js"', `src="${map['/js/main.js']}"`)
+      .replace('</head>', `${head}\n</head>`);
+  };
+  // Compress the shell's files and the lesson page's shared assets before the first visitor asks for them.
+  readdir(join(PUBLIC, 'js')).then((names) => warmFiles([
+    ...names.filter((f) => f.endsWith('.js')).map((f) => join(PUBLIC, 'js', f)), join(PUBLIC, 'css', 'app.css'),
+    ...['katex/dist/katex.min.js', 'katex/dist/contrib/mhchem.min.js', 'katex/dist/katex.min.css', 'perfect-freehand/dist/esm/index.mjs', 'three/build/three.module.min.js']
+      .map((f) => join(ROOT, 'node_modules', f)),
+    join(ROOT, 'engine', 'runtime.js'), join(ROOT, 'engine', 'style.css'),
+  ])).catch(() => {});
+
+  // A request for the current version may be kept for good; any other is checked again on its next use.
+  const appCache = async (url, file) => (url.searchParams.get('v') === await versionOf(file) ? 'public, max-age=31536000, immutable' : 'no-cache');
+
   async function publicRoute(req, res, url) {
     const pub = PUBLIC_FILE.exec(url.pathname);
-    if (pub) { await serveFile(req, res, join(ROOT, 'app', 'public', pub[1])); return true; }
+    if (pub) {
+      const file = join(PUBLIC, pub[1]);
+      await serveFile(req, res, file, pub[1].startsWith('css/') ? { cacheControl: await appCache(url, file) } : {});
+      return true;
+    }
     const font = FONT.exec(url.pathname);
     if (font) { await serveFile(req, res, join(ROOT, 'node_modules', '@fontsource', font[1], 'files', `${font[1]}-${font[2]}-${font[3]}-normal.woff2`), { cacheControl: 'public, max-age=604800, immutable' }); return true; }
     return false;
@@ -22,12 +61,14 @@ export function createMediaRoutes({ config, jobs }) {
 
   async function route(req, res, url, user) {
     const p = url.pathname;
-    if (p === '/') { await serveFile(req, res, join(ROOT, 'app', 'public', 'index.html'), { cacheControl: 'no-store' }); return true; }
+    if (p === '/') { sendHtml(res, 200, await appShell(), { 'Cache-Control': 'no-store' }); return true; }
     const app = APP_FILE.exec(p);
-    if (app) { await serveFile(req, res, join(ROOT, 'app', 'public', app[1]), { cacheControl: 'no-cache' }); return true; }
+    if (app) { const file = join(PUBLIC, app[1]); await serveFile(req, res, file, { cacheControl: await appCache(url, file) }); return true; }
     const asset = ASSET_FILE.exec(p);
     if (asset && !p.includes('..')) {
-      await serveFile(req, res, join(ROOT, asset[1]), { cacheControl: asset[1].startsWith('node_modules/') ? 'public, max-age=604800, immutable' : 'no-cache' });
+      // Lessons built before three.js loaded minified still name the full build: send them the minified one.
+      const path = asset[1] === 'node_modules/three/build/three.module.js' ? 'node_modules/three/build/three.module.min.js' : asset[1];
+      await serveFile(req, res, join(ROOT, path), { cacheControl: asset[1].startsWith('node_modules/') ? 'public, max-age=604800, immutable' : 'no-cache' });
       return true;
     }
 

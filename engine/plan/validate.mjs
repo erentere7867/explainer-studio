@@ -57,7 +57,7 @@ export function cueTargetIndex(board) {
       if (hasId) {
         let parts = [];
         try { parts = partNames(type, fields); } catch {}
-        add(id, { kind: 'component', parts, bare: !inFigure });
+        add(id, { kind: 'component', parts });
       }
     } else {
       if (hasId) add(id, type === 'options' ? { kind: 'options', letters: fields.items.map((_, k) => LETTERS[k]) } : { kind: 'block' });
@@ -74,7 +74,7 @@ function componentColors(params, out = []) {
   if (Array.isArray(params)) params.forEach((p) => componentColors(p, out));
   else if (params && typeof params === 'object') {
     for (const [k, v] of Object.entries(params)) {
-      if ((k === 'color' || k === 'gas_color') && typeof v === 'string') out.push(v);
+      if (k === 'color' && typeof v === 'string') out.push(v);
       else componentColors(v, out);
     }
   }
@@ -160,7 +160,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           for (const x of COMPONENTS[type].check?.(fields) || []) err(p, x.message, x.fix);
           if (id) addId(p, id, { kind: 'component', type, parts });
           for (const c of componentColors(fields)) checkColor(p, c);
-          for (const s of JSON.stringify(fields).match(/"(label|note|title|subtitle|caption|body|edge|row|layer|stack)":"([^"]*)"/g) || []) {
+          for (const s of JSON.stringify(fields).match(/"(label|note|title|caption)":"([^"]*)"/g) || []) {
             if (/\$|\\/.test(s)) err(p, `drawing labels are plain text: ${s}`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
           }
         } else {
@@ -206,7 +206,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (t.kind !== 'options' || !t.letters.includes(part)) return err(path, `${cue.do} needs an option, like "${t.kind === 'options' ? head : 'opts'}.B"`, undefined, { code: 'OPTION_CUE_INVALID', head, part });
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
-        if (t.kind !== 'component' || !part) return err(path, 'reveal needs a component part, like "cyl.heat"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head });
+        if (t.kind !== 'component' || !part) return err(path, 'reveal needs a component part, like "s.step"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head });
         if (!t.parts.includes(part)) return err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `. The voice names "${part}" here, so it must be drawn: add a shape {"id":"${part}","kind":...} to the "shapes" list of the sketch block "${head}" where it is first shown (a beat cannot add shapes later), and keep this cue. Do not return the board unchanged` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {

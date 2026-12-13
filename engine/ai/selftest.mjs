@@ -7,7 +7,7 @@ import { callStage, liveLesson } from './live.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
 import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
-import { lessonKeys, openLedger } from '../../app/ledger.mjs';
+import { openLedger, planStyleKey } from '../../app/ledger.mjs';
 import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
 import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
@@ -184,9 +184,11 @@ await test('live: an empty capped repair makes one DeepSeek request', async () =
   EnvHttpProxyAgent.prototype.dispatch = mock.dispatch.bind(mock);
   process.env.DEEPSEEK_API_KEY = 'test';
   let calls = 0;
-  mock.get('https://api.deepseek.com').intercept({ method: 'POST', path: '/chat/completions' }).reply(200, () => ({
-    choices: [{ finish_reason: ++calls === 1 ? 'length' : 'stop', message: { content: calls === 1 ? '' : '{}' } }],
-  })).persist();
+  // Every call is streamed: the mock answers as DeepSeek's server-sent events do.
+  const sse = (...events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+  mock.get('https://api.deepseek.com').intercept({ method: 'POST', path: '/chat/completions' }).reply(200, () => sse(
+    { choices: [{ delta: { content: ++calls === 1 ? '' : '{}' }, finish_reason: calls === 1 ? 'length' : 'stop' }] },
+  ), { headers: { 'content-type': 'text/event-stream' } }).persist();
   try {
     const req = { qid: 'test', ai: mkdtempSync(join(tmpdir(), 'repair-cap-')), model: 'deepseek:deepseek-flash',
       system: '', messages: [], count: {}, opts: { maxTokens: 10 }, log: () => {} };
@@ -238,26 +240,22 @@ await test('live: malformed header derived entries are not saved or sent to the 
   const { questionRecord } = await import('./tutor.mjs');
   assert.match(questionRecord({ plan: saved }), /parts = 1 \+ 2\.591 = 3\.591/);
 });
-await test('live pipeline: solve, verify, stream, and repair boards individually (offline replay)', async () => {
+await test('live pipeline: solve, verify, stream, and settle boards individually without a repair call (offline replay)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'replay-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   const plan = structuredClone(flawed);
   plan.boards[1].beats[1].cues.push({ do: 'highlight', target: 'nowhere' });
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
-  const repaired = structuredClone(good.boards[4]);
-  repaired.beats[4].show[0].tex = flawed.boards[4].beats[4].show[0].tex;
-  writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(repaired));
   const logs = [];
   const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
   assert.equal(r.summary.solver.problem, null);
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'board-repair']);
+  // A duplicate id is renamed on the board itself: no repair call, no dropped board.
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner']);
+  assert.ok(r.summary.degraded.some((x) => /duplicate id "temp" renamed/.test(x)));
+  assert.equal(r.summary.dropped, undefined);
   assert.deepEqual(r.summary.cueRecovery, { retargeted: 0, retimed: 1, removed: 1, cleared: 0 });
   assert.ok(logs.some((m) => /board 2 warning: .*cue retimed: "air presses down hard" -> "air presses down"/.test(m)));
   assert.ok(logs.some((m) => /board 2 warning: .*cue removed: "nowhere"/.test(m)));
-  const structuralRepair = readFileSync(join(dir, 'out', 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  assert.match(structuralRepair, /FIX board 5 [\s\S]*id "temp" is used twice/);
-  assert.doesNotMatch(structuralRepair, /74\.61 is not a computed value/);
-  assert.doesNotMatch(structuralRepair, /THE TWELVE PRINCIPLES/);
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
   const { compilePlan } = await import('../plan/compile.mjs');
   const rebuilt = structuredClone(r.plan);
@@ -399,9 +397,10 @@ await test('player: streams use the same gesture-authorized audio element across
 });
 
 for (const [badBlock, error] of [
-  [{ type: 'list', items: 'not an array' }, /FIX board 5 [\s\S]*items: must be array/],
-  [{ type: 'unknown_block' }, /FIX board 5 [\s\S]*\.type: must be one of:/],
-]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is repaired on its own`, async () => {
+  [{ type: 'list', items: 'not an array' }, null],
+  [{ type: 'unknown_block' }, null],
+  [{ type: 'bars', id: 'bb', rows: 'not an array' }, /FIX the drawing on board 5 [\s\S]*rows: must be array[\s\S]*THE BLOCK:\n\{"type":"bars","id":"bb"/],
+]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is ${error ? 'repaired on its own (a drawing is worth a call)' : 'taken out of its board'}`, async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
   const { lineSplitter } = await import('./provider.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-'));
@@ -412,6 +411,8 @@ for (const [badBlock, error] of [
   const lines = [header, ...boards.slice(1, 4), bad, ...boards.slice(5)].map((x) => JSON.stringify(x));
   writeFileSync(join(dir, 'planner-1.txt'), lines.join('\n'));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
+  // A drawing repair answers with the corrected block alone.
+  writeFileSync(join(dir, 'drawing-repair-1.txt'), JSON.stringify({ type: 'bars', id: 'bb', rows: [{ label: 'heat', segments: [{ value: 2 }] }] }));
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
   let checked;
@@ -426,17 +427,20 @@ for (const [badBlock, error] of [
   assert.deepEqual(events.filter((e) => e.type === 'board').map((e) => e.k), boards.map((_, i) => i));
   assert.ok(events.filter((e) => e.type === 'board').every((e) => e.published >= e.k + 1 && e.title && e.dur > 0));
   assert.deepEqual(events.at(-1), { ...events.at(-1), type: 'done', boards: boards.length });
-  assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), ['board-repair', 'planner']);
+  assert.deepEqual(stages.filter((x) => x !== 'solver').sort(), error ? ['drawing-repair', 'planner'] : ['planner']);
+  if (!error) assert.ok(r.summary.degraded.some((x) => /boards\[4\]\.beats\[4\]\.show\[\d+\] \(\w+\) removed/.test(x)));
   assert.equal(r.plan.boards.length, boards.length);
   const feed = liveFeed(out);
   assert.equal(feed.status, 'done');
   assert.equal(feed.segments.length, boards.length);
   assert.deepEqual(feed.segments.map((x) => x.k), boards.map((_, i) => i));
   assert.equal(liveFeed(out, 10).segments.length, boards.length - 10);
-  const repair = readFileSync(join(out, 'ai', 'board-repair-1.prompt.txt'), 'utf8');
-  assert.match(repair, error);
-  if (badBlock.type === 'list') assert.match(repair, /"items":"not an array"/);
-  assert.ok(repair.length < 3 * 3500, `${repair.length} characters`); // one board and the lesson's brief, not the planner's conversation
+  if (error) {
+    const repair = readFileSync(join(out, 'ai', 'drawing-repair-1.prompt.txt'), 'utf8');
+    assert.match(repair, error);
+    const brief = repair.slice(repair.indexOf('FIX the drawing'));
+    assert.ok(brief.length < 2500, `${brief.length} characters`); // the block, its errors and its catalogue entry, not the board or the lesson
+  }
   // The joined page has every board, one after another.
   const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
   assert.equal(checked, tl.dur);
@@ -463,7 +467,7 @@ for (const [badBlock, error] of [
   assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
   assert.deepEqual(sp.end(), []);
 });
-await test('live: a dropped board gets bounded structural repairs; later untraced values only warn', async () => {
+await test('live: a board that cannot be settled gets bounded repairs and is dropped; later untraced values only warn', async () => {
   const { liveLesson } = await import('./live.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-derived-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
@@ -480,11 +484,24 @@ await test('live: a dropped board gets bounded structural repairs; later untrace
   const { questionRecord } = await import('./tutor.mjs');
   assert.match(questionRecord({ plan: r.plan }), /parts = 1 \+ 2\.591 = 3\.591/); // the tutor knows it too
 
-  // If the defining board's repairs fail, a later reference remains visible but is reported.
+  // A broken block is taken out of its board: the board stays, so its derived value stays known.
+  const dir1 = mkdtempSync(join(tmpdir(), 'live-derived-degraded-'));
+  writeFileSync(join(dir1, 'solver-1.txt'), solverAnswer);
+  const degraded = structuredClone(lesson);
+  degraded[4].beats[4].show.push({ type: 'list', items: 'not an array' });
+  writeFileSync(join(dir1, 'planner-1.txt'), [header, ...degraded.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
+  const r1 = await liveLesson({ q, constants, lesson: { voice: { model: 'fake' }, pace: false, short: 'Test' }, label: 'Question 1',
+    llm: `replay:${dir1}`, outDir: join(dir1, 'out'), log: () => {} });
+  assert.equal(r1.summary.dropped, undefined);
+  assert.deepEqual(r1.summary.calls.filter((c) => c.stage === 'board-repair'), []);
+  assert.match(questionRecord({ plan: r1.plan }), /parts = 1 \+ 2\.591 = 3\.591/);
+
+  // A board that cannot be settled (a beat that is not a beat) gets its repairs, then is dropped; a later
+  // reference to its derived value remains visible but is reported.
   const dir2 = mkdtempSync(join(tmpdir(), 'live-derived-dropped-'));
   writeFileSync(join(dir2, 'solver-1.txt'), solverAnswer);
   const broken = structuredClone(lesson);
-  broken[4].beats[4].show.push({ type: 'list', items: 'not an array' });
+  broken[4].beats[2] = 'not a beat';
   writeFileSync(join(dir2, 'planner-1.txt'), [header, ...broken.slice(1)].map((x) => JSON.stringify(x)).join('\n'));
   writeFileSync(join(dir2, 'board-repair-1.txt'), JSON.stringify(broken[4]));
   writeFileSync(join(dir2, 'board-repair-2.txt'), JSON.stringify(broken[4]));
@@ -497,6 +514,98 @@ await test('live: a dropped board gets bounded structural repairs; later untrace
   assert.ok(logs.some((m) => /board 7 warning: .*3\.591 is not a computed value/.test(m)));
   const { derivedEntries } = await import('../plan/numbers.mjs');
   assert.deepEqual(derivedEntries(r2.plan).map((d) => d.name), ['wrong_way_work']); // the dropped board's "parts" is gone
+});
+await test('live: a writer cut off mid-board is continued word for word from its last complete line, not asked to start again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-continue-'));
+  writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+  const { boards, ...header } = good;
+  const lines = [header, ...boards.slice(1)].map((x) => JSON.stringify(x));
+  const cutAt = 4, half = lines[cutAt].slice(0, Math.floor(lines[cutAt].length / 2));
+  // The first answer hits its token cap in the middle of a board; the continuation starts with that board again.
+  writeFileSync(join(dir, 'planner-1.txt'), `%finish length\n${lines.slice(0, cutAt).join('\n')}\n${half}`);
+  writeFileSync(join(dir, 'continue-1.txt'), lines.slice(cutAt).join('\n'));
+  const logs = [];
+  const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'continue']);
+  assert.deepEqual(r.plan.boards.map((b) => b.title), boards.map((b) => b.title)); // every board once, in order
+  assert.ok(logs.some((m) => /continuing from the last complete line/.test(m)));
+  assert.equal(readFileSync(join(dir, 'out', 'ai', 'planner-2.txt'), 'utf8'), lines.slice(cutAt).join('\n')); // only the rest was written
+});
+await test('live: a topic lesson is designed and written in one streamed call; its program computes the numbers its boards show', async () => {
+  const { plannerSystem, SHARED_CORE_SYSTEM } = await import('./prompts.mjs');
+  const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
+  const dir = mkdtempSync(join(tmpdir(), 'topic-author-'));
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
+  const logs = [];
+  const topic = { topic: 'Derivatives', course: 'Calculus I', knows: 'speed is distance over time', depth: 'standard' };
+  const r = await liveLesson({ q: { id: 't01', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
+    label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['planner']); // no design, review, solve or verify call
+  assert.equal(r.plan.label, 'Speed at one instant');
+  assert.deepEqual(r.plan.boards.map((b) => b.role), boards.map((b) => b.role));
+  assert.equal(r.plan.facts.v3.value, 6);
+  for (const k of ['plan', 'hook', 'example', 'goal', 'knows', 'next', 'title']) assert.ok(!(k in r.plan), `the design field "${k}" stays out of the lesson plan`);
+  // The boards wrote the worked-out numbers as placeholders; the engine filled them in from the program.
+  const example = JSON.stringify(r.plan.boards.find((b) => b.role === 'example'));
+  assert.ok(!example.includes('{{') && example.includes('9.61') && example.includes('6.1'));
+  assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it going/);
+  assert.ok(r.summary.timeline.designed <= r.summary.timeline['first lesson board written']);
+  assert.deepEqual(r.summary.lesson.errors, []);
+  assert.ok(logs.some((m) => /worked example computed: 5 facts, result 6 m\/s/.test(m)));
+  // The topic prompt is built like every style's: the cached core first, the design rules, the example's header with its program.
+  const system = plannerSystem('topic');
+  assert.ok(system.startsWith(SHARED_CORE_SYSTEM));
+  assert.match(system, /THE HEADER \(first line\) carries the design/);
+  assert.match(system, /"example":\{"question":"A car's distance is s = t² metres/);
+});
+await test('live: a topic lesson is proofread before its later boards publish; a fix lands only if the board still checks out', async () => {
+  const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
+  const dir = mkdtempSync(join(tmpdir(), 'topic-proof-'));
+  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
+  const tryAt = boards.findIndex((b) => b.role === 'try'), said = boards[tryAt].beats[0].say, words = said.split(' ').slice(0, 4).join(' ');
+  writeFileSync(join(dir, 'proofread-1.txt'), JSON.stringify({ fixes: [
+    { board: tryAt + 1, find: words, replace: `${words} (checked)`, why: 'a test fix' }, // lands
+    { board: tryAt + 1, find: 'not on this board', replace: 'x' }, // no such text
+    { board: 1, find: boards[0].beats[0].say.split(' ').slice(0, 3).join(' '), replace: 'Too late' }, // already published
+    { board: tryAt + 1, find: words, replace: `${words} {{no_such_fact}}` }, // the board check refuses it
+  ] }));
+  const logs = [];
+  const topic = { topic: 'Derivatives', knows: 'speed is distance over time', depth: 'standard' };
+  process.env.REPLAY_DELAY = '2'; // stream as a model does, so the first boards are out before the check (as in real runs)
+  let r;
+  try {
+    r = await liveLesson({ q: { id: 't01', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
+      label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+  } finally { delete process.env.REPLAY_DELAY; }
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['planner', 'proofread']);
+  assert.deepEqual(r.summary.proofread.map((x) => [x.board, x.replace]), [[tryAt + 1, `${words} (checked)`]]);
+  assert.ok(r.plan.boards[tryAt].beats[0].say.startsWith(`${words} (checked)`));
+  assert.ok(!r.plan.boards[0].beats[0].say.startsWith('Too late'));
+  assert.ok(logs.some((m) => /board \d+ has no "not on this board"/.test(m)));
+  assert.ok(logs.some((m) => /was refused by the board check/.test(m)));
+  // The page plays the corrected board: its narration was recorded again before it was published.
+  const seg = JSON.parse(readFileSync(join(dir, 'out', 'seg', `${tryAt}.json`), 'utf8'));
+  assert.match(JSON.stringify(seg), /\(checked\)/);
+});
+await test('live: a question lesson is proofread only when a board shows a number the code did not compute', async () => {
+  const run = async (plan, proof) => {
+    const dir = mkdtempSync(join(tmpdir(), 'question-proof-'));
+    writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
+    writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
+    if (proof) writeFileSync(join(dir, 'proofread-1.txt'), JSON.stringify(proof));
+    const logs = [];
+    const r = await liveLesson({ q, constants, lesson: fakeLesson, label: 'Question 1', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
+    return { r, logs };
+  };
+  // Every number traces to the solver's facts: no proofread call at all.
+  const clean = await run(good, null);
+  assert.ok(!clean.r.summary.calls.some((c) => c.stage === 'proofread') && !clean.logs.some((m) => /proofread/.test(m)));
+  // A typed 74.61 (the facts say 74.16) is unverified: the lesson is checked and the number corrected before it plays.
+  const typo = structuredClone(good);
+  typo.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}';
+  const { r } = await run(typo, { fixes: [{ board: 5, find: '74.61', replace: '74.16', why: 'the facts give 74.16 kJ' }] });
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['solver', 'planner', 'proofread']);
+  assert.equal(r.plan.boards[4].beats[4].show[0].tex, 'q = 74.16\\ \\text{kJ}');
 });
 await test('live: a required board the writer left out is written by the harness in its place; only a missing answer fails', async () => {
   const { liveLesson, liveFeed, missingRoles } = await import('./live.mjs');
@@ -850,20 +959,14 @@ await test('ledger: atomic debits, one refund, limits and the question cache key
   assert.ok(l.start('u', 'y'));
   for (let i = 0; i < 5; i++) assert.ok(l.upload('u'));
   assert.ok(!l.upload('u'));
-  const K = (q, st = {}, c = '', n = 'tts') => lessonKeys(q, st, c, n);
-  assert.deepEqual(K({ text: 'Find  ΔH..' }, { recap: true, explanation: 'quick' }), K({ text: 'Find ΔH.' }, { explanation: 'quick', recap: true }));
-  assert.notEqual(K({ text: '5 mL' }).plan, K({ text: '5 ML' }).plan);
-  assert.notEqual(K({ text: 'x', key: 'A' }).plan, K({ text: 'x', key: 'B' }).plan);
-  assert.notEqual(K({ text: 'x' }, {}, 'R = 8.314').plan, K({ text: 'x' }, {}, 'R = 0.0821').plan);
-  assert.notEqual(K({ text: 'x' }, { explanation: 'quick' }).plan, K({ text: 'x' }, { explanation: 'teach' }).plan);
-  // Voice, pace and subtitles change only the full key: the written lesson is reused and narrated again.
+  assert.equal(planStyleKey('quick', { recap: true }), planStyleKey('quick', { recap: true, explanation: 'quick' }));
+  assert.notEqual(planStyleKey('teach', {}, 'A'), planStyleKey('teach', {}, 'B'));
+  assert.notEqual(planStyleKey('quick'), planStyleKey('teach'));
+  // Voice, pace and subtitles do not change the plan cache style key: the written plan is reused and narrated again.
   for (const other of [{ voice: 'Kore' }, { tone: 'calm' }, { speed: 1.2 }, { gaps: 'brisk' }, { pauseLength: 1.5 }, { subtitles: false }]) {
-    const a = K({ text: 'x' }, { explanation: 'teach' }), b = K({ text: 'x' }, { explanation: 'teach', ...other });
-    assert.equal(a.plan, b.plan, JSON.stringify(other));
-    assert.notEqual(a.full, b.full, JSON.stringify(other));
+    assert.equal(planStyleKey('teach', {}), planStyleKey('teach', other), JSON.stringify(other));
   }
-  assert.notEqual(K({ text: 'x' }, {}, '', 'libra-tts').full, K({ text: 'x' }, {}, '', 'gemini-3.8-flash-lite-tts').full);
-  assert.notEqual(K({ text: 'x' }, { somethingNew: 1 }).plan, K({ text: 'x' }).plan); // an unknown setting counts as a plan setting
+  assert.notEqual(planStyleKey('teach', { somethingNew: 1 }), planStyleKey('teach', {})); // unknown settings count as plan settings
 });
 
 await test('prices: peak hours, dated changes, thinking billed as output, unknown prices stay unknown', () => {
@@ -948,7 +1051,10 @@ await test('solver: two low-effort solves that agree are accepted, side by side,
   assert.equal(r.summary.solver.agreement, 'agree');
   assert.equal(r.verified.option, 'E');
   assert.deepEqual(r.calls.map((c) => [c.track, c.model.split('#')[1]]).sort(), [['solver', 'low'], ['solver-b', 'low']]); // in the order they ended
-  assert.deepEqual(events.filter((e) => e.type === 'solved').map(({ t, ...e }) => e), [{ type: 'solved', option: 'E', value: r.verified.value, unit: 'L', agreement: 'agree' }]);
+  assert.deepEqual(events.filter((e) => e.type === 'solved').map(({ t, asked, idea, trap, steps, ...e }) => e), [{ type: 'solved', option: 'E', value: r.verified.value, unit: 'L', agreement: 'agree' }]);
+  // The solved event carries the solver's analysis, so the page can show a verified answer card at once.
+  const solvedEvent = events.find((e) => e.type === 'solved');
+  assert.ok(solvedEvent.idea && solvedEvent.trap && solvedEvent.steps.length >= 2);
   assert.equal(events.filter((e) => e.type === 'cost' && e.stage === 'solver').length, 2);
   // solver-b uses the ultra-lean VERIFIER_SYSTEM; solver shares its prefix with solver-high on escalation.
   const [a, b] = ['solver-1', 'solver-b-1'].map((f) => readFileSync(join(dir, 'out', 'ai', `${f}.prompt.txt`), 'utf8'));
@@ -1021,7 +1127,7 @@ await test('solver: a question that has used its token budget stops, however man
   } finally { delete process.env.APP_SOLVE_TOKEN_BUDGET; }
 });
 
-await test('solver: with an answer key one low solve is enough; APP_SOLVER_MODE=single is one high solve', async () => {
+await test('solver: with an answer key or single mode one low solve is enough (escalating only on failure)', async () => {
   const { solve } = await import('./solve.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'key-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
@@ -1038,7 +1144,7 @@ await test('solver: with an answer key one low solve is enough; APP_SOLVER_MODE=
   const dir3 = mkdtempSync(join(tmpdir(), 'single-'));
   writeFileSync(join(dir3, 'solver-1.txt'), solverAnswer);
   const r3 = await solveIn(dir3, { mode: 'single' });
-  assert.deepEqual([r3.summary.solver.agreement, r3.calls.length, r3.calls[0].model.split('#')[1]], ['single', 1, 'high']);
+  assert.deepEqual([r3.summary.solver.agreement, r3.calls.length, r3.calls[0].model.split('#')[1]], ['single', 1, 'low']);
   // A spec's own effort is kept for the first solves.
   const dir4 = mkdtempSync(join(tmpdir(), 'single-'));
   writeFileSync(join(dir4, 'solver-1.txt'), solverAnswer);
@@ -1532,8 +1638,11 @@ await test('symbolic MC answer() + lean extract question numbering & spoken fiel
   const symOut = JSON.parse(symRun.stdout.trim().split('\n').pop());
   assert.deepEqual(symOut.answer, { value: null, option: 'B', unit: '' });
 
+  // A result that is not a number is kept as text, and the check says what is wrong (the program itself still runs).
   const badOpen = await runPythonAsync(wrapSolver('answer(value="not_a_number")'));
-  assert.equal(badOpen.ok, false);
+  const badAnswer = JSON.parse(badOpen.stdout.trim().split('\n').pop()).answer;
+  assert.deepEqual(badAnswer, { value: null, option: null, unit: '', text: 'not_a_number' });
+  assert.match(verifyAnswer({ options: [] }, badAnswer).problem, /not a finite number \(not_a_number\)/);
 
   const replayDir = mkdtempSync(join(tmpdir(), 'extract-num-'));
   writeFileSync(join(replayDir, 'extract-1.txt'), [
@@ -1568,7 +1677,8 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
   assert.deepEqual(infOut.answer, { value: null, option: 'E', unit: '' });
 
   const badOpenInf = await runPythonAsync(wrapSolver('answer(value=float("inf"))'));
-  assert.equal(badOpenInf.ok, false);
+  const infAnswer = JSON.parse(badOpenInf.stdout.trim().split('\n').pop()).answer;
+  assert.match(verifyAnswer({ options: [] }, infAnswer).problem, /not a finite number \(inf\)/);
 
   const qb = questionBoard({
     id: 'q01',
@@ -1613,17 +1723,30 @@ await test('libra-tts voice/style mapping and printed Question N propagation int
   assert.equal(stream.plan.label, 'Question 9');
 });
 
-await test('live: malformed token-draw JSONL record does not consume subsequent boards', async () => {
+await test('live: a broken JSON Lines record is repaired when it ended cleanly, and never consumes the boards after it', async () => {
   const { lessonStream } = await import('./live.mjs');
-  const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
   const header = '{"version":1,"topic":"Tokens","colors":{"blue":"gold"},"key_sentence":"Count pairs.","answer":{"option":"D","text":"2/9"}}';
   const brokenIdea = '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pairs."}';
+  const repairedIdea = { role: 'idea', title: 'The big idea', beats: [{ say: 'Count all pairs.' }] };
   const step = { role: 'step', title: 'Count pairs', beats: [{ say: 'There are forty five pairs.' }] };
   const answer = { role: 'answer', title: 'Answer', beats: [{ say: 'Two ninths.' }] };
-  const payload = [header, brokenIdea, JSON.stringify(step), JSON.stringify(answer)].join('\r\n');
-  for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
-  stream.end();
-  assert.deepEqual(stream.boards, [step, answer]);
+  const run = (records) => {
+    const stream = lessonStream({ style: 'teach', verified: { option: 'D' } });
+    const payload = records.join('\r\n');
+    for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
+    stream.end();
+    return stream;
+  };
+  // Ended at a closing bracket: repaired and kept, in its place.
+  assert.deepEqual(run([header, brokenIdea, JSON.stringify(step), JSON.stringify(answer)]).boards, [repairedIdea, step, answer]);
+  // The model wrote the same board again on the next line: the complete one replaces the broken one.
+  const again = { ...repairedIdea, beats: [{ say: 'Count all the pairs, then the good ones.' }] };
+  assert.deepEqual(run([header, brokenIdea, JSON.stringify(again), JSON.stringify(step)]).boards, [again, step]);
+  // A record that stops in the middle of a string is dropped, never completed with invented text.
+  assert.deepEqual(run([header, '{"role":"idea","title":"The big idea","beats":[{"say":"Count all pa', JSON.stringify(step), JSON.stringify(answer)]).boards, [step, answer]);
+  // A garbled key inside an otherwise complete record (DeepSeek, 2026-12-08) is repaired.
+  const garbled = '{"role":"example","title":"Worked example","beats":[{"say":"So minus z.",...":""}],"cues":[]}]}';
+  assert.deepEqual(run([header, garbled, JSON.stringify(step)]).boards.map((b) => b.role), ['example', 'step']);
 });
 
 await test('live: recovery finds the next complete board after indented or wrapped JSON Lines damage', async () => {
@@ -1642,7 +1765,10 @@ await test('live: recovery finds the next complete board after indented or wrapp
     const payload = [header, bad, next, JSON.stringify(answer)].join('\r\n');
     for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
     stream.end();
-    assert.deepEqual(stream.boards, [step, answer]);
+    // The broken idea is repaired when it stopped at a closing bracket, dropped when it stopped mid-string;
+    // either way the step and the answer after it arrive whole and in order.
+    assert.deepEqual(stream.boards.filter((b) => b.role !== 'idea'), [step, answer]);
+    assert.ok(stream.boards.filter((b) => b.role === 'idea').every((b) => b.beats[0].say === 'Count all pairs.'));
   }
 });
 
@@ -1669,7 +1795,7 @@ await test('live: recovery repairs a missing list bracket in a later board', asy
   const payload = [header, broken, step, JSON.stringify(answer)].join('\n');
   for (let i = 0; i < payload.length; i += 7) stream.pushDelta(payload.slice(i, i + 7));
   stream.end();
-  assert.deepEqual(stream.boards, [
+  assert.deepEqual(stream.boards.filter((b) => b.role !== 'idea'), [
     { role: 'step', title: 'Count pairs', beats: [{ say: 'Count.', show: [{ type: 'text', text: 'Pair' }], cues: [] }] },
     answer,
   ]);
@@ -1799,18 +1925,16 @@ await test('audit regressions: adaptive default + tool round-1, compound units, 
   await consumeSse(splitChunks(), (d) => seenEvents.push(d));
   assert.deepEqual(seenEvents, ['ΔH = −72 kJ']);
 
-  // C6: older assistant turns in tutorMessages are compressed while recent turns stay full
-  const longAssistant = '<circle target="b1"/>First key point here. Second very long explanation paragraph that adds many uncached tokens to history. Third sentence with extra detail and numbers.';
-  const turns = [
+  // C6: tutorMessages strips ephemeral board-mark tags uniformly so history stays 100% immutable for KV prefix caching across turns
+  const longAssistant = '<circle target="b1"/>First key point here. Second very long explanation paragraph that stays prefix-cached across turns.';
+  const turns2 = [
     { role: 'user', text: 'q1' }, { role: 'assistant', text: longAssistant },
     { role: 'user', text: 'q2' }, { role: 'assistant', text: longAssistant },
-    { role: 'user', text: 'q3' }, { role: 'assistant', text: longAssistant },
   ];
-  const tm = tutorMessages({ record: 'REC', turns, screen: 'SCR', message: 'q4' });
-  const oldAssistantMsg = tm[3].content;
-  const recentAssistantMsg = tm[7].content;
-  assert.ok(oldAssistantMsg.length < longAssistant.length && !oldAssistantMsg.includes('<circle'));
-  assert.equal(recentAssistantMsg, longAssistant);
+  const tmA = tutorMessages({ record: 'REC', turns: turns2, screen: 'SCR', message: 'q3' });
+  const tmB = tutorMessages({ record: 'REC', turns: [...turns2, { role: 'user', text: 'q3' }, { role: 'assistant', text: longAssistant }], screen: 'SCR', message: 'q4' });
+  assert.deepEqual(tmB.slice(0, tmA.length - 1), tmA.slice(0, -1)); // zero prefix mutation across turns
+  assert.ok(!tmB[3].content.includes('<circle') && !tmB[7].content.includes('<circle'));
 
   // P2: mapTime binary search over many cuts matches exact sample removal
   const manyCuts = Array.from({ length: 40 }, (_, i) => [i * 24000 + 2400, i * 24000 + 4800]); // 0.1s cut every 1s
@@ -1844,5 +1968,35 @@ await test('audit regressions: adaptive default + tool round-1, compound units, 
     const rTrav = await fetch(`http://127.0.0.1:${srv.address().port}/../explainer-studio-sibling/secret.txt`);
     assert.equal(rTrav.status, 404);
   } finally { srv.close(); }
+});
+await test('efficiency & live edits: single low solver, edit/example board changes, offer request attr', async () => {
+  const { SOLVER_EFFORT } = await import('./solve.mjs');
+  const { makeChange, CHANGE_KINDS } = await import('./change.mjs');
+  const { tagStream, vetEvents } = await import('./tutor.mjs');
+
+  assert.equal(SOLVER_EFFORT.single, 'low');
+  assert.deepEqual([...CHANGE_KINDS].sort(), ['detour', 'edit', 'example', 'slower']);
+
+  // makeChange edit mode replaces cleanly at effort: none
+  const dir = mkdtempSync(join(tmpdir(), 'change-edit-'));
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  writeFileSync(join(dir, 'change-1.txt'), JSON.stringify({
+    derived: [{ name: 'q_two', expr: 'C * 2', unit: 'kJ' }],
+    boards: [{ role: 'step', title: 'Step 1 · Simpler view', beats: [{ say: 'Each degree takes 4.12 kilojoules, so two degrees take {{q_two}} kilojoules.', show: [{ type: 'math', tex: 'q = {{q_two}}\\text{ kJ}' }] }] }],
+  }));
+  const edited = await makeChange({ plan, bi: 4, kind: 'edit', request: 'Use a simpler analogy', llm: `replay:${dir}`, n: 2, outDir: join(dir, 'out'), lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
+  assert.equal(edited.boards.length, 1);
+  assert.equal(edited.boards[0].role, 'step');
+  assert.equal(edited.segs.length, 1);
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'change-2-1.prompt.txt'), 'utf8'), /Use a simpler analogy/);
+
+  // Tutor <offer kind="edit" request="..."> preserves long custom request attribute
+  const ts = tagStream();
+  const longReq = 'Rewrite this board with a clear step-by-step algebra derivation showing every cancellation explicitly and add a small visual bar comparison';
+  const evs = vetEvents([...ts.push(`Here is the gist. <offer kind="edit" request="${longReq}">Simplify this board</offer>`), ...ts.end()], { scope: {}, values: [] });
+  const off = evs.find((e) => e.name === 'offer');
+  assert.equal(off.attrs.kind, 'edit');
+  assert.equal(off.attrs.request, longReq);
+  assert.equal(off.body, 'Simplify this board');
 });
 console.log(`${n} passed`);

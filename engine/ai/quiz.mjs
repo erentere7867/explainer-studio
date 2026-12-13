@@ -8,15 +8,15 @@ import { runPythonAsync } from './python.mjs';
 import { verifyAnswer } from './solve.mjs';
 import { wrapSolver } from './solver-prompts.mjs';
 
-const QUIZ_SYSTEM = `Write self-contained practice questions testing the same idea/recipe with new numbers or situations, from the student's level up.
-Return ONLY: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "numeric answer unit or empty", "python": "...", "explain": "2–4 short sentences" } ] }
+const QUIZ_SYSTEM = `Write self-contained STEM practice questions verified by Python, from the student's level up.
+Return ONLY valid JSON: { "questions": [ { "text": "...", "options": ["...", ...] or [], "unit": "numeric answer unit or empty", "concepts": ["1-3 lower-case concept names"], "python": "...", "explain": "2–4 short sentences", "params": {...}, "text_tpl": "...", "explain_tpl": "..." } ] }
 
 Rules:
 - Exact count requested; MC = 4 options without letters, open = [].
 - python: helpers fact(name, value, unit="", means=""), answer(value=None, option=None, unit=""), mistake(name, value, says). Call fact() for givens and intermediates in "explain". MC: compute value, pick closest option, call answer(value, option="B"). Open: answer(value, unit="..."). Do not print. Allowed imports: math, fractions, decimal, statistics, itertools, collections, sympy.
 - Mistakes: compute 2–3 real student errors in the answer's unit via mistake("id", val, "completes 'That is what you get if …'") using only question numbers; use them as MC distractors.
 - explain: only numbers from facts or question text. Plain formulas (H2O, kJ/mol, 10^-3); math in $...$.
-- Optional template (quantitative questions): include "params": { "<name>": { "min", "max", "decimals" } | { "choices": [...] } }, "text_tpl", "explain_tpl" with {name} placeholders, and python reading P["name"]; still include concrete default "text", "options", "explain".`;
+- REQUIRED for every quantitative question: include reusable "params": { "<name>": { "min", "max", "decimals" } | { "choices": [...] } }, "text_tpl", "explain_tpl" with {name} placeholders, and python reading P["name"] (with concrete default "text", "options", "explain" too) so the question bank can generate unlimited fresh numbers at zero cost.`;
 
 const quizPrompt = ({ plan, solved, level, n = 3, kind = 'mixed', asked = [], focus = [] }) => `THE QUESTION THE STUDENT STUDIED:
 ${plan.source?.text || ''}
@@ -93,7 +93,8 @@ export async function verifyQuestions(raw) {
     if (v.problem) return dropped.push({ q, why: v.problem });
     if (q.unit && out.answer.unit && !sameUnit(q.unit, out.answer.unit)) return dropped.push({ q, why: `unit is ${q.unit}, the program computes ${out.answer.unit}` });
     const unit = String(out.answer.unit || q.unit || '').slice(0, 20);
-    const kept1 = { id: randomBytes(4).toString('hex'), text: String(text).slice(0, 1200), options, unit,
+    const concepts = [...new Set((Array.isArray(q?.concepts) ? q.concepts : []).map((c) => String(c || '').toLowerCase().trim()).filter((c) => c && c.length <= 50))].slice(0, 4);
+    const kept1 = { id: randomBytes(4).toString('hex'), text: String(text).slice(0, 1200), options, unit, ...(concepts.length && { concepts }),
       explain: String(explain).slice(0, 800), facts: out.facts, answer: { option: v.option, value: v.value ?? null, unit: v.unit || unit } };
     proposed += Array.isArray(made) ? made.length : 0;
     const verifiedQ = { ...kept1, mistakes: vetMistakes(made, kept1, { refused }) };
@@ -236,15 +237,29 @@ export async function instantiateTemplate(tpl, { seed = Date.now(), avoidTexts =
   return null;
 }
 
-export async function makeRound({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) {
-  const r = await completeWithCap(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt({ plan, solved, level, n, kind, asked, focus }) }],
-    json: true, maxTokens: 16000, effort: 'low', log, wait: 10 * 60e3 }, { label: `${stage}:`, log });
+async function runQuizPrompt(prompt, { llm, level = 1, n = 3, stage = 'quiz', log = console.log }) {
+  const r = await completeWithCap(llm, { stage, system: QUIZ_SYSTEM, messages: [{ role: 'user', content: prompt }],
+    json: true, maxTokens: Math.max(6144, n * 1500), effort: level >= 3 ? 'low' : 'none', log, wait: 10 * 60e3 }, { label: `${stage}:`, log });
   const { questions = [] } = parseJsonAnswer(r.text);
-  const { kept, dropped, proposed, refused, templates } = await verifyQuestions(questions.slice(0, 5));
+  const { kept, dropped, proposed, refused, templates } = await verifyQuestions(questions.slice(0, Math.max(5, n)));
   if (dropped.length) log(`${stage}: dropped ${dropped.length}: ${dropped.map((d) => d.why.split('\n')[0]).join('; ')}`);
   if (refused.length) log(`${stage}: mistakes not named: ${refused.join('; ')}`);
   return { questions: kept, templates, usage: r.usage, ms: r.ms, dropped: dropped.length, mistakes: kept.reduce((a, q) => a + q.mistakes.length, 0), proposed };
 }
+
+export const makeRound = ({ plan, solved, llm, level = 1, n = 3, kind = 'mixed', asked = [], focus = [], stage = 'quiz', log = console.log }) =>
+  runQuizPrompt(quizPrompt({ plan, solved, level, n, kind, asked, focus }), { llm, level, n, stage, log });
+
+export const makeTopicRound = ({ topic = '', course = '', concepts = [], summary = '', formulas = [], level = 2, n = 4, kind = 'mixed', asked = [], stage = 'practice', llm, log = console.log }) =>
+  runQuizPrompt([
+    topic && `TOPIC: ${String(topic).slice(0, 200)}`,
+    course && `COURSE: ${String(course).slice(0, 100)}`,
+    concepts.length && `TARGET CONCEPTS: ${concepts.slice(0, 8).join(', ')}`,
+    summary && `CONTEXT: ${String(summary).slice(0, 600)}`,
+    formulas.length && `KEY FORMULAS: ${formulas.slice(0, 6).join(' ; ')}`,
+    asked.length && `Questions already asked (do not repeat): ${asked.slice(0, 8).map((t) => `"${t.slice(0, 100)}"`).join('; ')}`,
+    `Write ${n} distinct, self-contained STEM question${n === 1 ? '' : 's'} spanning ${concepts.length > 1 ? 'these concepts' : 'this topic'}. Level ${level}/3 (1: foundational; 2: standard exam; 3: multi-step/synthesis). Format: ${kind === 'mc' ? 'multiple choice' : kind === 'open' ? 'open numeric' : 'mix of multiple choice and open numeric'}. Tag each with 1–3 lower-case "concepts" and include "params", "text_tpl", "explain_tpl" for every quantitative question.`,
+  ].filter(Boolean).join('\n'), { llm, level, n, stage, log });
 
 export function parseReply(s) {
   const t = String(s || '').trim();

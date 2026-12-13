@@ -1,11 +1,11 @@
-// Ongoing study assistant conversation (#/a) with streaming NDJSON replies, tool cards, and ask prompts.
+// Ongoing study assistant conversation (#/a) with streaming NDJSON replies, tool cards, file upload, and tailored starters.
 import { countdown, daysTo, shortDate } from './courses.js';
 import { autoGrow, cleanQText, fill, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { renderReply } from './reply.js';
-import { confirmSheet } from './sheets.js';
+import { confirmSheet, sendQuestion } from './sheets.js';
+import { LONG, api, currentSettings, friendly, getSetting, job as jobOf, loadMemory, readNdjson, refresh, store, subscribe, titleOf, whyFailed } from './store.js';
 import { topBar } from './top.js';
-import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, readNdjson, refresh, store, subscribe, titleOf, whyFailed } from './store.js';
 
 let first = null;
 export function ask(message, settings = {}, course = null) { first = { message, settings, course }; go('/a'); }
@@ -21,14 +21,21 @@ function cardFor(c) {
     const next = (x.exams || []).filter((e) => daysTo(e.date) >= 0);
     return row(`/c/${x.id}`, 'layers', x.name, next.length
       ? next.slice(0, 2).map((e) => `${e.title || KINDS[e.kind] || 'Exam'} ${shortDate(e.date)}, ${countdown(daysTo(e.date))}`).join(' · ') + (next.length > 2 ? ` · ${next.length - 2} more` : '')
-      : 'No upcoming exam');
+      : 'Open course workspace & study plan');
   }
-  if (c.type === 'review') return row(c.concept ? `/review?concept=${encodeURIComponent(c.concept)}` : '/review', 'replay', c.concept ? `Practise ${c.concept}` : 'Your review', 'A short round of questions');
+  if (c.type === 'practice') {
+    const q = new URLSearchParams({ mode: c.mode === 'exam' ? 'exam' : 'diagnostic' });
+    if (c.topic) q.set('topic', c.topic);
+    if (c.courseId) q.set('course', c.courseId);
+    const label = c.mode === 'exam' ? `Timed Mock Exam · ${c.courseName || c.topic || 'Practice'}` : `Verified Diagnostic · ${c.topic || c.courseName || 'Practice'}`;
+    return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'Countdown timer · Score & gap breakdown' : '4 Python-verified questions · Instant feedback');
+  }
+  if (c.type === 'review') return row(c.concept ? `/review?concept=${encodeURIComponent(c.concept)}` : '/review', 'replay', c.concept ? `Practise ${c.concept}` : 'Daily review', 'Spaced repetition questions');
   if (c.type === 'memory' && c.changes?.length) {
     const d = c.changes[0], more = c.changes.length - 1;
-    return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated what I remember', remove: 'Forgot' }[d.action] || 'What your tutor knows', `${d.text}${more ? ` · and ${more} more` : ''}`, 'wraps');
+    return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated study memory', remove: 'Forgot' }[d.action] || 'Study profile', `${d.text}${more ? ` · and ${more} more` : ''}`, 'wraps');
   }
-  if (c.type === 'memory') return row('/memory', 'user', 'What your tutor knows', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'note')].filter(Boolean).join(' · '));
+  if (c.type === 'memory') return row('/memory', 'user', 'Study profile', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'note')].filter(Boolean).join(' · '));
   const j = jobOf(c.job);
   if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
   if (c.type === 'lesson') {
@@ -37,25 +44,52 @@ function cardFor(c) {
     const q = j.questions?.find((x) => x.id === l.qid);
     const state = l.status === 'done' ? (l.resume?.done ? 'Watched' : l.resume?.t > 5 ? 'Continue' : 'Ready') : l.status === 'failed' ? 'Could not be made' : 'Being written';
     return row(`/l/${j.id}/${c.part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner',
-      cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'} · ${state}${l.status === 'failed' ? `. ${whyFailed(l.error)}` : ''}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
+      cleanQText((q?.teach?.topic || q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'} · ${state}${l.status === 'failed' ? `. ${whyFailed(l.error)}` : ''}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
   }
   const [part, l] = Object.entries(j.lessons || {})[0] || [];
-  if (l) return cardFor({ type: 'lesson', job: j.id, part });
+  if (l && j.kind !== 'notes') return cardFor({ type: 'lesson', job: j.id, part });
   const reading = j.status === 'reading' || j.status === 'queued';
-  return row(`/u/${j.id}${c.fresh ? '?new=1' : ''}`, reading ? 'spinner' : j.status === 'failed' ? 'help' : 'play', titleOf(j),
-    reading ? (j.kind === 'topic' ? 'Being prepared' : 'Being read') : j.status === 'failed' ? (j.kind === 'topic' ? 'Could not be prepared' : 'Could not be read') : j.kind === 'topic' ? 'Topic lesson' : `${plural(j.questions?.length || 0, 'question')} · Open to start the lesson`, reading ? 'working' : '');
+  return row(`/u/${j.id}${c.fresh ? '?new=1' : ''}`, reading ? 'spinner' : j.status === 'failed' ? 'help' : j.kind === 'notes' ? 'notes' : 'play', titleOf(j),
+    reading ? (j.kind === 'topic' ? 'Being prepared' : 'Reading material') : j.status === 'failed' ? 'Could not be read' : j.kind === 'notes' ? `${plural(j.topics?.length || 0, 'module')} · Open study guide` : `${plural(j.questions?.length || 0, 'question')} · Open`, reading ? 'working' : '');
+}
+
+function starterPrompts() {
+  const c = store.memory?.courses?.[0];
+  if (c) {
+    return [
+      `Build a countdown study plan for ${c.name}`,
+      `Quiz me on ${c.name} to find my weak spots`,
+      'What should I focus on today?',
+      `Teach me a key topic in ${c.name} from zero`,
+    ];
+  }
+  return [
+    'Teach me integration by parts from zero',
+    'Quiz me on stoichiometry to check my level',
+    'Add my courses and upcoming exam dates',
+    'What should I study first?',
+  ];
 }
 
 export function agentView(root) {
   let busy = false, alive = true, abort = null, live = null, pendingAsk = null, timer = 0, here = null;
   let cards = [];
-  const more = h('button', { class: 'icon-btn', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear the conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
-  const top = topBar({ title: 'Study assistant', actions: [more] });
+  const more = h('button', { class: 'icon-btn', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
+  const top = topBar({ title: 'Study Assistant', actions: [more] });
   const log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
-  const text = h('textarea', { rows: 1, placeholder: 'Ask anything about your studies', 'aria-label': 'Your message', oninput: () => { autoGrow(text, 160); sync(); } });
+
+  const fileIn = h('input', { type: 'file', accept: 'image/*,application/pdf,.txt,.md', hidden: true, onchange: async () => {
+    const f = fileIn.files?.[0]; fileIn.value = '';
+    if (!f) return;
+    toast(`Reading ${f.name}…`);
+    try { await sendQuestion({ file: f, explanation: getSetting('explanation') || 'teach', courseId: here }); }
+    catch (e) { toast(friendly(e)); }
+  } });
+  const uploadBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Upload slides, exam or photo', title: 'Upload slides, exam or photo', onclick: () => fileIn.click() }, icon('upload'));
+  const text = h('textarea', { rows: 1, placeholder: 'Ask your study coach, paste a problem, or request a study plan…', 'aria-label': 'Your message', oninput: () => { autoGrow(text, 160); sync(); } });
   const send = h('button', { class: 'btn primary agent-send', type: 'submit', 'aria-label': 'Send' }, icon('send'));
   const sync = () => { send.disabled = busy || !text.value.trim(); };
-  const form = h('form', { class: 'agent-form', onsubmit: (e) => { e.preventDefault(); const t = text.value.trim(); if (!busy && t) { text.value = ''; autoGrow(text, 160); say(t, undefined, pendingAsk ? here : null); } } }, text, send);
+  const form = h('form', { class: 'agent-form', onsubmit: (e) => { e.preventDefault(); const t = text.value.trim(); if (!busy && t) { text.value = ''; autoGrow(text, 160); say(t, undefined, pendingAsk ? here : null); } } }, fileIn, uploadBtn, text, send);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); form.requestSubmit(); } });
   const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, form));
@@ -89,10 +123,11 @@ export function agentView(root) {
 
   async function say(message, settings = currentSettings(), course = null) {
     if (busy) return;
+    log.querySelector('.agent-welcome')?.remove();
     here = course; busy = true; sync(); closeAsk(); form.classList.add('busy');
     const bubble = mine(message);
     down(true); doing(''); live = null;
-    let buf = '', failed = null, reached = false;
+    let buf = '', failed = null, reached = false, opening = null;
     abort = new AbortController();
     try {
       const r = await fetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
@@ -106,6 +141,7 @@ export function agentView(root) {
         else if (e.type === 'cards') { live = null; buf = ''; showCards(e.cards); }
         else if (e.type === 'ask') { live = null; buf = ''; doing(null); showAsk(e); }
         else if (e.type === 'refresh') { if (e.what === 'memory') loadMemory().then(redraw); else refresh(); }
+        else if (e.type === 'open') { opening = e.to; }
         else if (e.type === 'error') failed = e;
       });
       if (failed) throw Object.assign(new Error(failed.error), { unsent: failed.unsent });
@@ -118,13 +154,15 @@ export function agentView(root) {
       if (abort) { busy = false; abort = null; doing(null); form.classList.remove('busy'); sync(); }
       if (alive && !busy && !pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
     }
+    // A problem started straight away: go to its lesson (back returns to this conversation).
+    if (opening && alive) go(opening);
   }
 
   const clear = () => confirmSheet({
-    title: 'Clear the conversation?',
-    message: 'What was said here is removed. Your courses, exams, preferences and lessons stay.',
+    title: 'Clear conversation?',
+    message: 'Messages here are cleared. Your courses, study plans, exams, memory, and lessons stay intact.',
     confirm: 'Clear it',
-    onConfirm: async () => { await api('/api/agent/thread', { method: 'DELETE' }); go('/', { replace: true }); toast('Conversation cleared.'); },
+    onConfirm: async () => { await api('/api/agent/thread', { method: 'DELETE' }); go('/a', { replace: true }); toast('Conversation cleared.'); },
   });
 
   const day = (at) => new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -140,7 +178,13 @@ export function agentView(root) {
       else if (it.role === 'user') mine(it.text);
       else theirs(it.text);
     }
-    if (!t.items.length && !first) add(h('div', { class: 'empty' }, h('b', {}, 'Your study assistant'), 'Ask about your courses, exams and lessons, name a topic to learn, or paste a question.'));
+    if (!t.items.length && !first) {
+      add(h('div', { class: 'agent-welcome' },
+        h('div', { class: 'avatar big' }, icon('sparkle')),
+        h('h1', {}, 'Your Study Coach'),
+        h('p', { class: 'muted' }, 'Build real countdown study plans, launch verified board lessons, run instant diagnostics, or organize your courses and exams.'),
+        h('div', { class: 'welcome-grid' }, starterPrompts().map((p) => h('button', { class: 'welcome-chip', onclick: () => say(p) }, h('span', {}, p), icon('chevron'))))));
+    }
     busy = t.busy; form.classList.toggle('busy', busy); sync(); doing(busy ? '' : null); down(true);
     if (busy) { timer = setTimeout(wait, 1500); return; }
     if (first) { const f = first; first = null; say(f.message, f.settings, f.course); }

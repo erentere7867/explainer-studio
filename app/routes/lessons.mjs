@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { makeChange } from '../../engine/ai/change.mjs';
+import { CHANGE_KINDS, makeChange } from '../../engine/ai/change.mjs';
 import { dollars, totals } from '../../engine/ai/prices.mjs';
 import { resolveSettings } from '../../engine/settings.mjs';
 import { readJsonSafe, serially as createSerial } from '../../engine/shared/fs.mjs';
@@ -63,7 +63,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       }
       if (req.method !== 'POST') return reply(res, 405, { error: 'GET or POST' });
       if (l.status !== 'done') return reply(res, 409, { error: 'The lesson can be changed once it is finished.' });
-      const body = await readJson(req, 1e5), kind = body.kind === 'slower' ? 'slower' : 'detour';
+      const body = await readJson(req, 1e5), kind = CHANGE_KINDS.has(body.kind) ? body.kind : 'detour';
       const bi = Number(/^s(\d{1,3})$/.exec(body.board || '')?.[1]);
       if (!(bi >= 0 && bi < ctx.plan.boards.length)) return reply(res, 400, { error: 'which board?' });
       if (changing.has(dir)) return reply(res, 409, { error: 'A change is being made already.' });

@@ -48,11 +48,19 @@
         {
           "say": "On the left, the bomb calorimeter: a sealed, thick steel container standing in water. Its walls can’t move, so its volume can’t change. The reaction’s energy warms the water by 18 degrees.",
           "show": [{ "type": "figure", "items": [
-            { "type": "calorimeter", "id": "bomb", "liquid": "water", "rise": { "label": "+18 °C", "color": "blue" },
-              "title": "Bomb calorimeter", "subtitle": "sealed and rigid: volume can’t change" },
-            { "type": "piston", "id": "cyl", "pressure": { "label": "air presses: 1 atm, constant", "color": "grey" },
-              "heat": { "label": "72.16 kJ", "note": "heat out", "color": "orange" }, "expansion": { "label": "ΔV = ?", "color": "purple" },
-              "title": "Cylinder with a piston", "subtitle": "lid can slide up and down" }
+            { "type": "sketch", "id": "bomb", "x": [0, 5], "y": [0, 5], "shapes": [
+              { "id": "bath", "kind": "rect", "from": [0.5, 0.9], "to": [4.5, 3.8], "color": "blue", "fill": true, "label": "Bomb calorimeter" },
+              { "id": "chamber", "kind": "rect", "from": [1.6, 1.5], "to": [3.4, 3.0], "color": "ink", "label": "water" },
+              { "id": "rise", "kind": "label", "at": [2.5, 2.2], "label": "+18 °C", "color": "blue" }
+            ], "caption": "sealed and rigid: volume can’t change" },
+            { "type": "sketch", "id": "cyl", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "cylinder", "kind": "rect", "from": [0.6, 0.9], "to": [3.8, 3.0], "color": "orange", "fill": true },
+              { "id": "title", "kind": "label", "at": [2.2, 0.4], "label": "Cylinder with a piston", "color": "ink" },
+              { "id": "subtitle", "kind": "label", "at": [2.2, 1.8], "label": "lid can slide", "color": "yellow" },
+              { "id": "pressure", "kind": "arrow", "from": [2.2, 4.8], "to": [2.2, 3.9], "color": "grey", "label": "air presses: 1 atm" },
+              { "id": "heat", "kind": "arrow", "from": [3.9, 1.8], "to": [5.5, 1.8], "color": "orange", "label": "72.16 kJ out" },
+              { "id": "expansion", "kind": "rect", "from": [0.6, 3.0], "to": [3.8, 3.7], "color": "purple", "dashed": true, "fill": true, "label": "ΔV = ?" }
+            ] }
           ] }],
           "cues": [{ "do": "reveal", "target": "bomb.rise", "at": "warms" }]
         },
@@ -83,11 +91,14 @@
         {
           "say": "Chemicals store energy in their bonds and in the jiggling of their molecules. All of it together is called internal energy, U. [[ΔU|Delta U]] is how much it changes in the reaction, in kilojoules.",
           "show": [
-            { "type": "energy_flow", "id": "flow", "side": "right", "system": { "label": "chemicals: energy U stored inside", "color": "blue" },
-              "flows": [
-                { "id": "heat", "kind": "heat", "side": "left", "label": "heat", "note": "warms things up", "color": "orange" },
-                { "id": "work", "kind": "work", "side": "right", "label": "work", "note": "pushes something", "color": "green" }
-              ] },
+            { "type": "diagram", "id": "flow", "side": "right", "direction": "down", "nodes": [
+              { "id": "system", "label": "chemicals (U)", "note": "stored inside", "color": "blue" },
+              { "id": "heat", "label": "heat", "note": "warms things up", "color": "orange" },
+              { "id": "work", "label": "work", "note": "pushes something", "color": "green" }
+            ], "arrows": [
+              { "from": "system", "to": "heat", "color": "orange" },
+              { "from": "system", "to": "work", "color": "green" }
+            ] },
             { "type": "list", "items": ["{blue|$U$ = **internal energy**}: all the energy stored in the chemicals (kJ)", "{blue|$\\Delta U$ = $U_{after} - U_{before}$}"] }
           ]
         },
@@ -140,8 +151,11 @@
           "say": "Step one: the bomb. The water warmed by 18 degrees. To turn degrees into energy we need the heat capacity, C: the energy it takes to warm the whole calorimeter, steel and water, by one degree.",
           "show": [
             { "type": "text", "text": "{blue|$C$ = **heat capacity**} = energy to warm the calorimeter by 1 degree: the **“price” of one degree**" },
-            { "type": "scales", "id": "temp", "side": "right", "scales": [{ "unit": "°C", "start": 0 }, { "unit": "K", "start": 273 }], "steps": 20, "label_every": 10,
-              "span": { "from": 0, "to": 18, "label": "18 steps", "color": "blue" }, "caption": "same step size, different zero" }
+            { "type": "sketch", "id": "temp", "side": "right", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "c_scale", "kind": "segment", "from": [1.5, 0.8], "to": [1.5, 4.4], "color": "ink", "label": "0 to 18 °C", "label_side": "left" },
+              { "id": "k_scale", "kind": "segment", "from": [4.5, 0.8], "to": [4.5, 4.4], "color": "ink", "label": "273 K+", "label_side": "right" },
+              { "id": "span", "kind": "brace", "from": [3, 0.8], "to": [3, 4.1], "color": "blue", "label": "18 steps" }
+            ], "caption": "same step size, different zero" }
           ]
         },
         {
@@ -211,8 +225,13 @@
           "say": "Textbooks write this work as P times [[ΔV|delta V]]. Here’s why.",
           "show": [
             { "type": "math", "tex": "\\green{\\text{work}} = P \\times \\Delta V\\ ?" },
-            { "type": "piston", "id": "pis", "side": "right", "pressure": { "label": "air: pressure P on every m²", "color": "grey" },
-              "area": { "label": "piston area A", "color": "yellow" }, "expansion": { "label": "A × d = ΔV", "color": "purple" }, "distance": { "label": "d", "color": "purple" } }
+            { "type": "sketch", "id": "pis", "side": "right", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "cylinder", "kind": "rect", "from": [0.8, 0.6], "to": [4.0, 2.7], "color": "orange", "fill": true },
+              { "id": "pressure", "kind": "arrow", "from": [2.4, 4.7], "to": [2.4, 3.8], "color": "grey", "label": "pressure P" },
+              { "id": "area", "kind": "label", "at": [2.4, 2.2], "label": "piston area A", "color": "yellow" },
+              { "id": "expansion", "kind": "rect", "from": [0.8, 2.7], "to": [4.0, 3.6], "color": "purple", "dashed": true, "fill": true, "label": "A × d = ΔV" },
+              { "id": "distance", "kind": "brace", "from": [4.5, 2.7], "to": [4.5, 3.6], "color": "purple", "label": "d", "label_side": "right" }
+            ] }
           ]
         },
         {
@@ -271,8 +290,12 @@
           "say": "We have [[ΔV|delta V]] in cubic metres, 0.01974, and the options are in litres. A cubic metre is a box one metre on each side. A litre is a box ten centimetres on each side, about a milk carton.",
           "show": [
             { "type": "math", "tex": "\\purple{\\Delta V = 0.01974\\ \\text{m}^3} \\rightarrow\\ ?\\ \\text{L}" },
-            { "type": "unit_cube", "id": "cube", "side": "right", "n": 10, "edge": "1 m", "row": "10 litre cubes in a row", "layer": "10 × 10 = 100 in a layer",
-              "stack": "× 10 layers = 1000 L", "caption": "1 L = a 10 cm cube (a milk carton)", "color": "purple" }
+            { "type": "sketch", "id": "cube", "side": "right", "x": [0, 7], "y": [0, 5], "shapes": [
+              { "id": "box", "kind": "rect", "from": [0.6, 0.8], "to": [3.6, 3.8], "color": "purple", "fill": true, "label": "1 m cube" },
+              { "id": "row", "kind": "rect", "from": [0.6, 0.8], "to": [3.6, 1.3], "color": "purple", "fill": true, "label": "10 in a row", "label_side": "right" },
+              { "id": "layer", "kind": "label", "at": [5.2, 2.4], "label": "10 × 10 = 100", "color": "purple" },
+              { "id": "stack", "kind": "label", "at": [5.2, 3.4], "label": "× 10 = 1000 L", "color": "purple" }
+            ], "caption": "1 L = a 10 cm cube (a milk carton)" }
           ]
         },
         {

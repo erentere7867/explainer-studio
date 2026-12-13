@@ -98,7 +98,7 @@ export const SYMBOL_WORDS = {
   '÷': 'divided by', '±': 'plus or minus', '≈': 'approximately', '≤': 'less than or equal to',
   '≥': 'greater than or equal to', '≠': 'not equal to', '→': 'gives', '⇒': 'gives', '←': 'from',
   '⇌': 'in equilibrium with', '√': 'square root of ', '²': 'squared', '³': 'cubed',
-  '×': 'times', 'Δ': 'delta ', '∆': 'delta ',
+  '×': 'times', 'Δ': 'delta ', '∆': 'delta ', '°': 'degrees', '∑': 'sum of ', '∫': 'integral of ',
 };
 
 export const SPOKEN_SYMBOL = /(-?\d[\d.,]*)\s*°\s*C\b|°\s*C\b|[Δ∆×÷±≈≤≥≠→⇒←⇌√π∞θλμµαβγσω²³]/g;
@@ -110,6 +110,15 @@ export function spokenSymbol(m, n, offset, str) {
   const lead = prev && !/\s/.test(prev) && (m === '²' || m === '³' || (/[A-Za-z0-9]/.test(prev) && /[πθλμµαβγσω]/.test(m))) ? ' ' : '';
   return `[[${m}|${lead}${SYMBOL_WORDS[m]}]]`;
 }
+
+const POWER = { '²': 'squared', '³': 'cubed' };
+const superWord = (c) => (c === '⁺' ? 'plus' : c === '⁻' ? 'minus' : NUM_W[SUP.indexOf(c)]);
+
+/** Last resort for symbols the voice would read literally: each is shown as written and said in words. */
+export const sayAloud = (say) => mapSpoken(say, (p) => p
+  .replace(/([A-Za-z]*)([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)/g, (m, base, sup) => `[[${m}|${base ? `${base} ` : ''}${POWER[sup] || `${base ? 'to the ' : ''}${[...sup].map(superWord).join(' ')}`}]]`)
+  .replace(/[A-Za-z]+[₀-₉][A-Za-z₀-₉]*/g, (m) => `[[${m}|${[...m].map((c) => (SUB.includes(c) ? ` ${SUB.indexOf(c)} ` : c)).join('').replace(/\s+/g, ' ').trim()}]]`)
+  .replace(new RegExp(`[${Object.keys(SYMBOL_WORDS).filter((c) => !POWER[c]).join('')}]`, 'g'), (c) => `[[${c}|${SYMBOL_WORDS[c].trim()}]]`));
 
 export const sayMarkup = (s) => mapSpoken(s, (p) => p
   .replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/==([^=]+)==/g, '$1')

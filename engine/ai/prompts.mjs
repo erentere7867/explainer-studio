@@ -19,7 +19,7 @@ const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards)
 4. Concrete numbers + picture before symbolic equations.
 5. One colour/quantity: {blue|..}, \\blue{..}, "color":"blue"; declare in "colors" (${QUANTITY_COLORS.join(',')}; yellow/pink=emphasis/warn).
 6. One reusable picture doing the reasoning, revealed part by part.
-7. One focal area/board: 30–70 s, ≤ ~6 blocks, keywords/equations only ("say" holds sentences); box result.
+7. One focal area/board: 30–65 s, ≤ ~6 blocks, keywords/equations only; 3–6 crisp beats (12–28 words, reveal→takeaway, bridge from prior result); box result.
 8. Pause on predictions, 1-step calcs, estimates, recap; reveal next beat.
 9. Estimate before exact; sense-check sign, size, comparison, trap.
 10. Signs as viewpoint ("reaction's side: out is minus"), not rule list.
@@ -58,11 +58,26 @@ export const TEACHING = `HOW TO TEACH
 
 const DRAWING = `DRAWINGS
 - Picture board: 1 drawing with ≥3 parts revealed via cues; example board re-shows it or draws its own. Avoid text-only slides.
-- Pick kind: relationship → graph; spatial/forces/geometry → sketch; split/comparison → bars; process/causes → diagram (never geometry); vectors at points → field; or exact catalogue match.
+- Pick kind: relationship → graph; spatial/forces/geometry → sketch; split/comparison → bars; process/causes → diagram (never geometry); vectors at points → field; scale/intervals → number_line.
 - Declare all shapes/parts in the drawing block up front (later beats only reveal/highlight them, one block/id per board).
 - Code goes in {"type":"code","lines":[...]} (indented with spaces), traced via table/diagram, never math.
 - Side-column diagrams run "down" (chains >4 always "down" or wide). "figure" holds catalogue drawings side-by-side only, never sketch shapes. Out/into-page vectors use a small labelled circle.
 - Sketch example (coordinate window, 3–7 well-spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with {"do":"reveal","target":"s.step","at":"one tiny step"}. segment/arrow/rect/brace use from/to; point/circle/label use at; angle uses at+start/end (deg, 0=right, 90=up); polygon/curve use points.`;
+
+const TOPIC_DESIGN = `LESSON DESIGN (decide it in the header, then teach exactly that)
+- Scope: ONE load-bearing idea. A broad or two-part topic: teach the first part, name the rest in "next", say so in the title. A relationship between two quantities is one idea.
+- Prerequisites: "knows" lists 2–3 real prerequisites. If the student lacks one or asks to start from zero, teach it as the first build. Example, mistake, try and key sentence use only "knows" and the builds.
+- One carrying situation: the hook's specific, believable situation and its numbers recur in the picture and the builds; the build that earns it resolves the puzzle once, with those numbers.
+- Hook and picture: words and measured quantities only (no formula, equation or symbol); the puzzle stays open. The first formula enters in a build, with one sentence on why we want it and what each term means.
+- General method: never the special case where the idea collapses (straight line, right angle, zero). The example needs the real method of a first textbook exercise, one step harder than the builds, with small friendly numbers.
+- Picture: ONE drawing of the hook's situation, 3–6 named parts revealed in order. Builds: 1–3, each one new idea (plain words → name → symbol → unit).
+- Mistake: the slip students make when USING the idea (not the hook's puzzle), in a student's words, broken by one concrete case. Try: a new case matching the goal (1–2 mental steps), then its answer and one-line reason.
+- Key sentence: ≤16 plain words, sayable aloud, no symbols, one idea. 2–3 fixed quantity colours. Every statement true; name the convention where conventions differ.
+THE HEADER (first line) carries the design:
+- "plan": ≤40 words of notes: the situation and why it needs no formula yet; the special case avoided; the build where the first formula enters.
+- "hook": the situation and its numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what to learn after.
+- "example": {"question": the worked example asked in full, or "" when it is not numeric; "python": a program computing every number the lesson works out: the hook puzzle's resolution and each number the example shows}. Python: fact(name, value, unit="", means="") for each of them and answer(value, unit="") for the example's result (when the result is an expression, also record its value at one point with fact()); imports only math, fractions, decimal, statistics, itertools, collections, sympy, numpy; never print.
+- On the boards, write every worked-out number as {{fact_name}} or {{fact_name:3}} (3 significant figures): the engine fills in the computed value, so it is right by construction. Only the hook's givens and small counts are typed as digits.`;
 
 const GUIDES = {
   teach: {
@@ -93,13 +108,16 @@ Revise directly: justify steps, define each new concept in 1 clause. No pauses/c
   },
   topic: {
     includesRoleList: false,
+    format: 'the lesson header (the design and its program), then one board per line',
     text: (st) => `TYPE: TOPIC LESSON (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
-Teach one idea to one student following the LESSON DESIGN's order and content.
+Design one idea for one student in the header, then teach exactly that design.
 ${TEACHING}
-${DRAWING}`,
+${DRAWING}
+${TOPIC_DESIGN}`,
   },
 };
 
+/** The writer's system prompt for one lesson style: the shared core, the style's guide, and its example lesson. */
 export function plannerSystem(style) {
   const st = effectiveStyle(style);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
@@ -115,7 +133,7 @@ export function plannerSystem(style) {
 ${guide.text(st)}${guide.includesRoleList ? '' : `\nBoards in order: ${roles.map((r) => `${r}: ${st.roleText(r)}`).join(' | ')}`}
 Required: ${required}.${st.max ? ` Max: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
 
-JSON Lines: header, then one board/line. No fences. Omit version, style, label, facts, answer.option.
+JSON Lines: ${guide.format || 'header, then one board/line'}. No fences. Omit version, style, label, facts, answer.option.
 ${LAYOUT}
 EXAMPLE (${st.name}; match depth, markup, style):
 ${example.map((line) => JSON.stringify(line)).join('\n')}`;
@@ -176,7 +194,7 @@ VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open questio
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}
-  big idea: ${solved.big_idea}
+  big idea: ${solved.big_idea}${solved.visual ? `\n  visual anchor: ${solved.visual}` : ''}
   trap: ${solved.trap}
 
 ${outlineText(lessonOutline(style, options, solved, { label }), { qboard: !!stream?.qboard })}
@@ -197,20 +215,13 @@ The solver corrected a quick-reader copy error:
   really: ${corrected.after?.text}
 Open the next board with one short correction ("On the paper it is really ..."), then continue.` : ''}`;
 
-export const BOARD_SYSTEM = `Write one narrated-lesson board on its own (engine draws layout; no coordinates/code). Request says FIX or WRITE.
+// Shares SHARED_CORE_SYSTEM prefix with plannerSystem & CHANGE_SYSTEM so repair/write calls hit warm KV cache.
+export const BOARD_SYSTEM = `${SHARED_CORE_SYSTEM}
 
-Reply with one single-line JSON object:
+SINGLE-BOARD MODE: Request says FIX or WRITE. Reply with one single-line JSON object:
 {"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":[...]}
 ${LAYOUT} ("derived" optional after "beats"; "pause": <seconds> only where allowed.)
-
-- ${SAY_RULE}
-- Beat keys only: "say", "show", "cues", "pause". "side" on show entries only. Blocks/cues fire at beat start or "at": exact phrase from this beat's "say".
-- IDs: [A-Za-z][A-Za-z0-9_]*, unique per board. One colour/quantity: {blue|...}, \\blue{...}, "color":"blue".
-- ${NUMBER_RULE}
-- ${CURRENCY_RULE}
-- Keep math short; ≤ ~6 blocks/board. FIX: change only what errors name. WRITE: match neighbours without repeating.
-
-${catalogue({ components: [], compact: true })}`;
+- Keep math short; ≤ ~6 blocks/board. FIX: change only what errors name. WRITE: match neighbours without repeating.`;
 
 function lessonBrief(plan) {
   const src = plan.source || {}, answer = plan.answer || {};
@@ -248,4 +259,50 @@ WRITE the missing board (${at > 0 ? `after "${before?.title}"` : 'first'}${next 
 Role (${st.name}): ${st.roleText(role)}
 ${pauses}${note ? `\n${note}` : ''}
 ${before ? `THE BOARD BEFORE IT (match colours, symbols, voice):\n${JSON.stringify(before)}` : ''}`;
+}
+
+/**
+ * A drawing-only repair: the one broken block with its errors, what the voice says while it is drawn, the colour key
+ * and its catalogue entry. The answer is the corrected block alone (a few hundred tokens, not a whole board).
+ */
+export function drawingRepairPrompt(plan, bi, ki, block, errors) {
+  const board = plan.boards[bi], say = board?.beats?.[ki]?.say || '';
+  const type = block?.type === 'figure' ? (block.items || []).map((it) => it?.type).filter((t) => COMPONENTS[t]) : [block?.type].filter((t) => COMPONENTS[t]);
+  return `FIX the drawing on board ${bi + 1} ("${board?.title || ''}"), beat ${ki + 1}. Reply with the corrected block only: one JSON object, same type and id.
+WHAT THE VOICE SAYS WHILE IT IS DRAWN: ${say}
+COLOURS (keep): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
+${type.length ? `${catalogue({ blocks: false, components: [...new Set(type)] })}\n` : ''}ERRORS:
+${errors.map((e) => `- ${String(e.path || '').replace(/^.*?\)\.?/, '').replace(/^boards\[\d+\]\S*/, '') || 'the block'}: ${e.message}${e.fix ? ` (fix: ${e.fix})` : ''}`).join('\n')}
+THE BLOCK:
+${JSON.stringify(block)}`;
+}
+
+// ── Proofreading ────────────────────────────────────────────────────────────────────────────────
+// One cheap pass over a written lesson before its later boards are published: real errors only, answered as exact
+// find → replace patches (usually none), never a rewrite.
+
+export const PROOF_SYSTEM = `You proofread a narrated lesson before students see it. Report only real errors: wrong arithmetic or numbers, a wrong formula, derivative or fact, an answer that does not follow from the lesson's own results, narration that contradicts its board. Ignore style, wording and length.
+Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}]}. Usually {"fixes":[]}.
+- "find" is copied exactly from that board's narration or board text, as short as still unique. When the narration and the board text are both wrong, give one fix for each.
+- Write numbers the way the board already writes them; in narration, say symbols in words.`;
+
+const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
+/** The text a board shows (not its ids, colours or layout): what a proofreader needs to read. */
+export function boardTexts(board) {
+  const out = [];
+  const walk = (v, key) => {
+    if (typeof v === 'string') { if (!SKIP_KEYS.has(key) && v.trim()) out.push(v); }
+    else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  for (const beat of board?.beats || []) for (const blk of beat?.show || []) walk(blk);
+  return out;
+}
+
+export function proofPrompt(plan, boards, from) {
+  const facts = factTable(plan.facts);
+  return `${facts ? `FACTS (computed by code; these are right):\n${facts}\n\n` : ''}THE LESSON (boards ${from + 1}–${boards.length} can still be fixed; earlier ones are context)
+${boards.map((b, k) => `BOARD ${k + 1} · ${b.role} · "${b.title}"
+  says: ${(b.beats || []).map((x) => x?.say).filter(Boolean).join(' ')}
+  shows: ${boardTexts(b).join(' | ')}`).join('\n')}`;
 }

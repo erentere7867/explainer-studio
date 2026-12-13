@@ -48,9 +48,18 @@
         {
           "say": "On the left, the bomb: a sealed steel container in water. Its walls can’t move, so the reaction can’t push anything, and all its energy comes out as heat that warms the water.",
           "show": [{ "type": "figure", "side": "right", "items": [
-            { "type": "calorimeter", "id": "bomb", "rise": { "label": "+18 °C", "color": "blue" }, "title": "Bomb", "subtitle": "rigid: no pushing" },
-            { "type": "piston", "id": "cyl", "pressure": { "label": "air: 1 atm", "color": "grey" }, "heat": { "label": "72.16 kJ", "note": "heat out", "color": "orange" },
-              "expansion": { "label": "ΔV = ?", "color": "purple" }, "title": "Cylinder", "subtitle": "lid slides up" }
+            { "type": "sketch", "id": "bomb", "x": [0, 5], "y": [0, 5], "shapes": [
+              { "id": "bath", "kind": "rect", "from": [0.6, 0.9], "to": [4.4, 3.8], "color": "blue", "fill": true, "label": "Bomb" },
+              { "id": "rise", "kind": "label", "at": [2.5, 2.3], "label": "+18 °C", "color": "blue" }
+            ], "caption": "rigid: no pushing" },
+            { "type": "sketch", "id": "cyl", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "cylinder", "kind": "rect", "from": [0.6, 0.9], "to": [3.8, 3.1], "color": "orange", "fill": true },
+              { "id": "title", "kind": "label", "at": [2.2, 0.4], "label": "Cylinder", "color": "ink" },
+              { "id": "subtitle", "kind": "label", "at": [2.2, 1.8], "label": "lid slides up", "color": "yellow" },
+              { "id": "pressure", "kind": "arrow", "from": [2.2, 4.8], "to": [2.2, 3.9], "color": "grey", "label": "air: 1 atm" },
+              { "id": "expansion", "kind": "rect", "from": [0.6, 3.1], "to": [3.8, 3.8], "color": "purple", "dashed": true, "fill": true, "label": "ΔV = ?" },
+              { "id": "heat", "kind": "arrow", "from": [3.9, 1.9], "to": [5.5, 1.9], "color": "orange", "label": "72.16 kJ out" }
+            ] }
           ] }],
           "cues": [{ "do": "reveal", "target": "bomb.rise", "at": "warms the water" }]
         },
@@ -85,8 +94,11 @@
           "say": "The rise is 18 degrees Celsius, which is also 18 kelvin, because the two scales have the same step size and only start at different zeros.",
           "show": [
             { "type": "math", "tex": "\\Delta T = 18\\ ^\\circ\\text{C} = \\blue{18\\ \\text{K}}" },
-            { "type": "scales", "id": "temp", "side": "right", "scales": [{ "unit": "°C", "start": 0 }, { "unit": "K", "start": 273 }], "steps": 20, "label_every": 10,
-              "span": { "from": 0, "to": 18, "label": "18 steps", "color": "blue" }, "caption": "same step size, different zero" }
+            { "type": "sketch", "id": "temp", "side": "right", "x": [0, 6], "y": [0, 5], "shapes": [
+              { "id": "c_scale", "kind": "segment", "from": [1.5, 0.8], "to": [1.5, 4.4], "color": "ink", "label": "0 to 18 °C", "label_side": "left" },
+              { "id": "k_scale", "kind": "segment", "from": [4.5, 0.8], "to": [4.5, 4.4], "color": "ink", "label": "273 K+", "label_side": "right" },
+              { "id": "span", "kind": "brace", "from": [3, 0.8], "to": [3, 4.1], "color": "blue", "label": "18 steps" }
+            ], "caption": "same step size, different zero" }
           ],
           "cues": [{ "do": "reveal", "target": "temp.span", "at": "same step size" }]
         },

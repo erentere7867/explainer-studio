@@ -1,9 +1,10 @@
 // Offline stub CLI for app selftests (APP_ENGINE=app/stub-engine.mjs).
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { liveFeed } from '../engine/ai/live.mjs';
+import { designSummary } from '../engine/ai/topic.mjs';
 import { emit } from '../engine/events.mjs';
 import { partId } from '../engine/settings.mjs';
 import { writeAtomicSync } from '../engine/shared/fs.mjs';
@@ -21,11 +22,9 @@ const explanation = asked?.teach ? 'topic' : flag('explanation') || lesson.setti
 const part = cmd === 'live' ? partId(qid, explanation) : only;
 const outOf = (id) => join(ROOT, 'out', `${(process.env.EXPLAINER_OUT_PREFIX || '').replace(/[^\w-]/g, '')}${basename(lessonDir)}`, id);
 const step = Number(process.env.STUB_STEP_MS ?? 150), solveMs = Number(process.env.STUB_SOLVE_MS ?? step);
-const trace = (what) => process.env.STUB_TRACE && appendFileSync(process.env.STUB_TRACE, `${what} ${cmd} ${qid} ${Date.now()}\n`);
 const write = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeAtomicSync(file, text); };
+const ANALYSIS = { idea: 'Moles of gas fix the volume at a given temperature and pressure.', steps: ['How many moles are there?', 'What volume do they fill?'], trap: 'Using the temperature in °C instead of kelvin.' };
 const cost = (stage, usd) => emit('cost', { stage, model: 'stub', input: 1000, cached: 200, output: 100, thinking: 0, usd, ms: 5 });
-trace('start');
-process.on('exit', () => trace('end'));
 
 function boards() {
   if (process.env.STUB_LESSON) return liveFeed(process.env.STUB_LESSON)?.segments || [];
@@ -51,16 +50,6 @@ function writePage(dir, segs) {
 if (process.env.STUB_HANG === qid) {
   console.log(`${qid}: solver call 1 (stub)...`);
   setInterval(() => {}, 1e9);
-} else if (cmd === 'solve') {
-  emit('stage', { stage: 'solving', label: 'Solving it with code' });
-  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), lock = join(solved, `${qid}-stub.lock`);
-  write(lock, String(process.pid));
-  await sleep(solveMs);
-  write(join(solved, `${qid}-stub.json`), JSON.stringify({ stub: true }));
-  rmSync(lock, { force: true });
-  cost('solver', 0.001);
-  emit('solved', { option: 'B', value: 12.01, unit: 'L', agreement: 'single' });
-  emit('done', { boards: 0, seconds: solveMs / 1000, usd: 0.001 });
 } else if (cmd === 'live') {
   const dir = outOf(part), all = boards(), segs = [], status = { status: 'building', total: null, error: null };
   const publish = () => write(join(dir, 'live.json'), JSON.stringify({ ...status, built: segs.length }));
@@ -69,6 +58,11 @@ if (process.env.STUB_HANG === qid) {
   write(join(dir, 'live.html'), page ? readFileSync(page, 'utf8') : '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
   publish();
   emit('stage', { stage: 'solving', label: 'Solving it with code' });
+  if (asked?.teach) { // a topic lesson's design, as the real author writes it in the lesson header
+    const design = { title: asked.teach.topic, goal: `Use ${asked.teach.topic} on a worked example.`, next: 'Partial pressures in gas mixtures' };
+    write(join(dir, 'ai', 'design.json'), JSON.stringify(design));
+    emit('designed', designSummary(design));
+  }
   const board = (k) => {
     if (process.env.STUB_LESSON) copyFileSync(join(process.env.STUB_LESSON, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`));
     const seg = { ...all[k], readyAt: Date.now() };
@@ -79,11 +73,11 @@ if (process.env.STUB_HANG === qid) {
   };
   await sleep(step);
   board(0);
-  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved'));
-  while (existsSync(join(solved, `${qid}-stub.lock`))) await sleep(20);
-  const cached = existsSync(join(solved, `${qid}-stub.json`));
-  if (!cached) { await sleep(solveMs); cost('solver', 0.001); }
-  emit('solved', { option: 'B', value: 12.01, unit: 'L', agreement: cached ? 'cached' : 'single' });
+  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), solution = join(solved, `${qid}-stub.json`);
+  const cached = existsSync(solution);
+  if (!cached) { await sleep(solveMs); cost('solver', 0.001); write(solution, JSON.stringify({ stub: true })); }
+  emit('solved', asked?.teach ? { option: null, value: 12.01, unit: 'L', agreement: 'example' } // a topic's worked example, as the real engine reports it
+    : { option: 'B', value: 12.01, unit: 'L', agreement: cached ? 'cached' : 'single', ...ANALYSIS });
   emit('stage', { stage: 'writing', label: 'Writing the lesson' });
   if (process.env.STUB_FAIL === qid) {
     Object.assign(status, { status: 'failed', error: 'the stub was told to fail', total: segs.length });

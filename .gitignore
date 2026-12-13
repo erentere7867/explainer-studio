@@ -11,3 +11,5 @@ lessons/*/*.rejected.json
 .venv/
 __pycache__/
 *.log
+.env.dev
+.env.dev-real

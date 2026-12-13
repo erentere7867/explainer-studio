@@ -1,22 +1,24 @@
 // Live streaming lesson orchestrator: deterministic question board -> solve -> JSONL stream -> per-board fix/repair/TTS -> join.
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildSegment, dropSegmentAudio, joinSegments, livePage } from '../build.mjs';
 import { emit } from '../events.mjs';
-import { coerceBoardText } from '../plan/coerce-text.mjs';
 import { compileBoard } from '../plan/compile.mjs';
-import { closeLists, normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { coerceBoardText, degradeBoard, degradeCost, normalize, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { effectiveStyle } from '../plan/schema.mjs';
 import { formatReport, isBlockingLessonError, isBoardWarning, isUntraced, lessonContext, liveBoardReport, validateBoard, validateHeader, validateLesson } from '../plan/validate.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { ttsUsage } from '../tts.mjs';
+import { jsonLines } from './jsonl.mjs';
 import { dollars, totals } from './prices.mjs';
-import { BOARD_SYSTEM, boardRepairPrompt, boardWritePrompt, lessonOutline, plannerPrompt, plannerSystem } from './prompts.mjs';
+import { BOARD_SYSTEM, PROOF_SYSTEM, boardRepairPrompt, boardWritePrompt, drawingRepairPrompt, lessonOutline, plannerPrompt, plannerSystem, proofPrompt } from './prompts.mjs';
 import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs';
+import { runPythonAsync, warmPython } from './python.mjs';
 import { questionBoard } from './question-board.mjs';
-import { solve } from './solve.mjs';
-import { designText, designTopic, topicOutline, topicPrompt } from './topic.mjs';
+import { solve, verifyAnswer } from './solve.mjs';
+import { wrapSolver } from './solver-prompts.mjs';
+import { designSummary, readTopicHeader, topicOutline, topicRequest, topicSource } from './topic.mjs';
 
 export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
 export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
@@ -74,6 +76,21 @@ function writeNote(role, { verified, entry, label }) {
   return '';
 }
 
+const TEXT_SKIP = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
+/** A copy of the board with the first exact occurrence of `find` replaced in its narration or shown text, or null. */
+export function replaceInBoard(board, find, replace) {
+  const copy = structuredClone(board);
+  let done = false;
+  const swap = (s) => { if (done || typeof s !== 'string' || !s.includes(find)) return s; done = true; return s.replace(find, () => replace); };
+  const walk = (v, key) => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, key));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, TEXT_SKIP.has(k) ? x : walk(x, k)]));
+    return swap(v);
+  };
+  copy.beats = (copy.beats || []).map((beat) => (beat && typeof beat === 'object' ? { ...beat, say: swap(beat.say), ...(beat.show && { show: walk(beat.show) }) } : beat));
+  return done ? copy : null;
+}
+
 export function prepareBoard(plan, board) {
   const coerced = coerceBoardText(board);
   if (!Array.isArray(board.beats) || board.beats.some((beat) => !beat || typeof beat !== 'object'
@@ -92,91 +109,18 @@ export const repairRequest = ({ plan, bi, report, style, options, next }) => ({
   messages: [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style, options, next }) }],
 });
 
-function depthOf(text) {
-  let d = 0, str = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (str) { if (c === '\\') i++; else if (c === '"') str = false; } else if (c === '"') str = true;
-    else if (c === '{' || c === '[') d++; else if (c === '}' || c === ']') d--;
-  }
-  return d;
-}
-
+// Reads the writer's stream into the lesson header and boards. Boards come out as written: the caller prepares them
+// (fixes, numbers) once the facts they need exist.
 export function lessonStream({ label, style, options, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
-  const out = { boards, plan: null, push, pushDelta, taken: 0, skip: 0, cut: false };
-  let held = null, heldDepth = 0, scanInStr = false, scanEsc = false, depth = 0, buf = '';
-  let inBoards = false, boardDepth = 0, boardBuf = '', streamedOuter = false, firstLine = '', jsonLines = false, lineStart = true, candidate = null;
-  const read = (text) => {
-    try { return JSON.parse(text); } catch {}
-    const closed = closeLists(text);
-    if (closed) try { return JSON.parse(closed); } catch {}
-    return parseJsonAnswer(text);
-  };
-  function push(line) {
-    if (held !== null || line.trim() === '{') {
-      held = held === null ? line : `${held}\n${line}`;
-      heldDepth += depthOf(line);
-      if (heldDepth > 0) return [];
-      const text = held; held = null; heldDepth = 0;
-      return whole(text);
-    }
-    try { return unpack(read(line)); } catch (e) { log(`${id}: a line that is not JSON was skipped: ${e.message}`); return []; }
-  }
-  function pushDelta(chunk) {
-    const events = [];
-    for (let i = 0; i < chunk.length; i++) {
-      const ch = chunk[i];
-      if (firstLine !== null) {
-        if (ch !== '\n') firstLine += ch;
-        else if (firstLine.trim() && !/^```(?:jsonl?)?$/i.test(firstLine.trim())) {
-          try { const hdr = JSON.parse(firstLine); jsonLines = Boolean(out.plan && hdr && !hdr.role && !Object.hasOwn(hdr, 'boards')); } catch {}
-          firstLine = null;
-        } else firstLine = '';
-      }
-      if (jsonLines && lineStart && ch === '{' && depth > 0 && !scanInStr) {
-        const prev = buf.trimEnd().at(-1);
-        if (prev && !'[:,'.includes(prev)) candidate = { offset: buf.length, depth };
-      }
-      if (ch === '\n') lineStart = true; else if (ch !== ' ' && ch !== '\t' && ch !== '\r') lineStart = false;
-      if ((inBoards ? boardDepth : depth) === 0) {
-        if (ch === '{') { if (inBoards) { boardDepth = 1; boardBuf = '{'; } else { depth = 1; buf = '{'; streamedOuter = false; } scanInStr = scanEsc = false; }
-        else if (inBoards && ch === ']') inBoards = false;
-        continue;
-      }
-      if (inBoards) boardBuf += ch; else buf += ch;
-      if (scanInStr) { if (scanEsc) scanEsc = false; else if (ch === '\\') scanEsc = true; else if (ch === '"') scanInStr = false; continue; }
-      if (ch === '"') { scanInStr = true; continue; }
-      if (inBoards) {
-        if (ch === '{') boardDepth++;
-        else if (ch === '}' && --boardDepth === 0) { const text = boardBuf; boardBuf = ''; events.push(...whole(text)); }
-      } else if (ch === '{') depth++;
-      else if (ch === '}') {
-        depth--;
-        if (candidate && depth === candidate.depth) {
-          const text = buf.slice(candidate.offset); candidate = null;
-          let board; try { board = read(text); } catch {}
-          if (typeof board?.role === 'string' && typeof board.title === 'string' && Array.isArray(board.beats)) {
-            depth = 0; buf = ''; log(`${id}: an incomplete JSON Lines record was skipped`); events.push(...take(board)); continue;
-          }
-        }
-        if (depth === 0) { const text = buf; buf = ''; if (!streamedOuter) events.push(...whole(text)); streamedOuter = false; }
-      } else if (ch === '[' && depth === 1 && !jsonLines && !streamedOuter && /,?\s*"boards"\s*:\s*\[$/.test(buf)) {
-        try {
-          const hdr = read(`${buf.replace(/,?\s*"boards"\s*:\s*\[$/, '')}}`);
-          if (hdr && typeof hdr === 'object' && !hdr.role) { inBoards = streamedOuter = true; boardDepth = 0; boardBuf = buf = ''; firstLine = null; events.push(...take(hdr)); }
-        } catch {}
-      }
-    }
-    return events;
-  }
-  const whole = (text) => { try { return unpack(read(text)); } catch (e) { log(`${id}: a JSON object over several lines was skipped: ${e.message}`); return []; } };
-  function unpack(obj) {
-    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.boards)) return take(obj);
-    const { boards: list, ...header } = obj;
-    log(`${id}: writer wrote one JSON object, not lines: ${list.length} boards`);
-    return [...take(header), ...list.flatMap((b) => (b && typeof b === 'object' ? take(b) : []))];
-  }
+  const reader = jsonLines({
+    onObject: (obj, { streamed, whole }) => {
+      if ((streamed || whole) && !out.plan && !obj.role) log(`${id}: writer wrote one JSON object, not lines`);
+      return take(obj);
+    },
+    onSkip: (why) => log(`${id}: ${why}`),
+  });
+  const out = { boards, plan: null, taken: 0, cut: false, push: reader.push, pushDelta: reader.pushDelta, get safeEnd() { return reader.safeEnd; } };
   function take(obj) {
     const events = [];
     if (!out.plan) {
@@ -195,17 +139,14 @@ export function lessonStream({ label, style, options, qb = null, verified, sourc
     }
     if (!obj.role || !Array.isArray(obj.beats)) { log(`${id}: a line that is not a board was skipped`); return events; }
     if (qb && obj.role === 'question') { log(`${id}: duplicate question board skipped`); return events; }
-    if (out.skip > 0) { out.skip--; return events; }
     out.taken++;
-    events.push({ board: boards.push(obj) - 1, fixes: prepareBoard(out.plan, obj) });
+    events.push({ board: boards.push(obj) - 1 });
     return events;
   }
   out.end = () => {
-    if (held === null && depth === 0 && boardDepth === 0) return [];
-    held = candidate = null; heldDepth = depth = boardDepth = 0; inBoards = streamedOuter = false; buf = boardBuf = '';
-    log(`${id}: an incomplete streamed object was skipped`);
-    out.cut = true;
-    return [];
+    const { events, cut } = reader.end();
+    out.cut ||= cut;
+    return events;
   };
   return out;
 }
@@ -230,10 +171,13 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   const call = async (stage, model, system, messages, opts = {}) => (await callStage({ qid: q.id, ai, stage, model, system, messages, opts, count, log, onRecord: record })).text;
 
   const segs = [], shown = [], meta = [], status = { status: 'building', total: null, error: null };
-  let plan = null, published = 0;
+  // Lessons are proofread (APP_PROOFREAD=off turns it off): the first boards publish at once (they play for a minute or
+  // more) and the rest wait for the check, so a board can be corrected before anyone sees it.
+  const proofreading = process.env.APP_PROOFREAD !== 'off';
+  let plan = null, published = 0, hold = proofreading ? 2 : Infinity;
   const publish = () => {
     let n = 0;
-    while (segs[n]) n++;
+    while (segs[n] && n < hold) n++;
     writeAtomicSync(join(outDir, 'live.json'), JSON.stringify({ ...status, built: n }));
     if (plan) writeAtomicSync(join(ai, 'plan.json'), JSON.stringify({ ...plan, boards: shown.slice(0, n) }, null, 1));
     while (published < n) { const m = meta[published++]; if (m) emit('board', { ...m, published: n, total: status.total }); }
@@ -243,11 +187,11 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   publish();
 
   const build = limiter(/^libra/i.test(lesson?.voice?.model || '') ? Math.max(1, Number(process.env.APP_TTS_PARALLEL) || 2) : parallel);
-  const building = [];
+  const building = [], sources = [];
   let nextK = 0;
   function startBuild(board, bi, held) {
     const k = nextK++;
-    shown[k] = board;
+    shown[k] = board; sources[k] = { bi, held };
     const task = build(async () => {
       segs[k] = await buildSegment(lesson, compileBoard(board, bi, held), k, outDir, { log, keepPcm: true });
       meta[k] = { k, role: board.role, title: board.title, dur: +segs[k].dur.toFixed(2) };
@@ -271,28 +215,15 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   };
 
   const source = { text: q.text, options: q.options || [], constants: constants || '' };
+  warmPython();
   try {
     const solveArgs = { constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null,
       tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log };
-    let qb = null, sol, design = null;
+    let qb = null, sol;
     if (topic) {
+      // A topic lesson is designed and written in one streamed call; its header carries the program for its numbers.
       emit('stage', { stage: 'designing', label: 'Planning the lesson' });
-      const d = await designTopic({
-        topic, learner, log, id: q.id,
-        call: (stage, system, prompt, opts) => call(stage, llm, system, [{ role: 'user', content: prompt }], { json: true, ...opts }),
-        solveExample: async (text, again) => {
-          emit('stage', { stage: 'solving', label: 'Checking the example' });
-          if (again && cacheDir && existsSync(cacheDir)) for (const f of readdirSync(cacheDir)) if (f.startsWith(`${q.id}-`) && f.endsWith('.json')) rmSync(join(cacheDir, f), { force: true });
-          return text ? solve({ q: { id: q.id, text, options: [] }, ...solveArgs, ...(again && { sharedDir: null }) }) : null;
-        },
-      });
-      design = d.design;
-      summary.design = { title: design.title, problems: d.problems };
-      writeFileSync(join(ai, 'design.json'), JSON.stringify(design, null, 1));
-      mark('designed');
-      sol = d.sol || { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {} }, verified: { option: null }, summary: {}, calls: [] };
-      label = design.title;
-      q = { ...q, concepts: design.concepts.length ? design.concepts : q.concepts };
+      sol = { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {}, computed: {} }, verified: { option: null }, summary: {}, calls: [] };
     } else {
       emit('stage', { stage: 'solving', label: 'Solving it with code' });
       const solving = solve({ q, ...solveArgs });
@@ -300,22 +231,21 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       qb = questionBoard(q, { style, options, label });
       if (qb) { log(`${q.id}: question board compiled deterministically`); mark('question board written'); place(0, qb, 'question'); }
       sol = await solving;
+      mark('solved');
     }
-    mark('solved');
     summary.solver = sol.summary.solver;
     summary.calls.push(...sol.calls);
     if (sol.summary.corrected) summary.corrected = sol.summary.corrected;
     const verified = sol.verified;
     if (q.key && verified.option !== q.key) throw new Error(`solver answered ${verified.option}, key says ${q.key}; no lesson written`);
-    source.text = design ? designText(design) : sol.q.text;
+    source.text = sol.q.text;
     source.options = sol.q.options || [];
 
-    const facts = sol.run.facts, computed = sol.run.computed || {}, promptOpts = learner ? { ...options, learner } : options;
-    const { system, prompt } = design
-      ? { system: plannerSystem(style), prompt: topicPrompt(design, facts, verified, style, promptOpts) }
-      : plannerRequest({ q: sol.q, solved: sol.solved, facts, verified, style, options: promptOpts, qb, corrected: qb && sol.summary.corrected });
+    const facts = sol.run.facts, computed = sol.run.computed || {};
+    const system = plannerSystem(style), prompt = topic ? topicRequest(topic, { learner, options })
+      : plannerRequest({ q: sol.q, solved: sol.solved, facts, verified, style, options: learner ? { ...options, learner } : options, qb, corrected: qb && sol.summary.corrected }).prompt;
     writeFileSync(join(ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
-    emit('stage', { stage: 'writing', label: 'Writing the lesson' });
+    if (!topic) emit('stage', { stage: 'writing', label: 'Writing the lesson' });
     const writer = lessonStream({ label, style, options, qb, verified, source, facts, computed, concepts: q.concepts, log, id: q.id });
     const { boards } = writer, originalTitle = [], stepOrdOf = [], accepted = qb ? [qb.board] : [], settled = [];
     let seenSteps = 0, ctx = null;
@@ -332,7 +262,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       }
       return report;
     };
-    const acceptBoard = async (bi) => {
+    const acceptBoard = async (bi, repairLimit = maxBoardRepairs) => {
       if (boards[bi]?.pause > 0) await Promise.allSettled(settled.slice(0, bi));
       let r = settle(bi);
       if (r.errors.some(isUntraced) && r.errors.every(isBoardWarning)) {
@@ -341,7 +271,39 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       }
       r = liveBoardReport(r);
       if (r.errors.length && r.errors.every(isLooseCue)) r = liveBoardReport(settle(bi, false));
-      for (let attempt = 1; attempt <= maxBoardRepairs && r.errors.length; attempt++) {
+      // What is still wrong is taken out of the board rather than the board out of the lesson. A repair call is spent
+      // only when taking it out would cost the board its drawing or its verified answer.
+      const degrade = () => {
+        for (let pass = 0; pass < 3 && r.errors.length; pass++) {
+          const changes = degradeBoard(plan, bi, r);
+          if (!changes.length) break;
+          (summary.degraded ||= []).push(...changes);
+          for (const c of changes) log(`${q.id}: board ${bi + 1} degraded: ${c}`);
+          r = liveBoardReport(settle(bi, false));
+        }
+      };
+      const worthRepair = (report) => degradeCost(boards[bi], report).drawings.length > 0 || report.errors.some((e) => /^ANSWER_/.test(e.code || ''));
+      // A broken drawing is sent back on its own (its block, errors, narration and catalogue entry), not the board.
+      const patchDrawings = async () => {
+        const board = boards[bi];
+        await Promise.all(degradeCost(board, r).drawings.map(async (blk) => {
+          const ki = board.beats.findIndex((beat) => Array.isArray(beat?.show) && beat.show.includes(blk));
+          const si = board.beats[ki].show.indexOf(blk), at = `boards[${bi}].beats[${ki}].show[${si}]`;
+          try {
+            const text = await call('drawing-repair', llm, BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, blk, r.errors.filter((e) => e.path.startsWith(at))) }],
+              { json: true, maxTokens: 2048, effort: 'none' });
+            const fixed = parseJsonAnswer(text);
+            if (fixed?.type && board.beats[ki].show[si] === blk) board.beats[ki].show[si] = { ...fixed, ...(blk.side && { side: blk.side }), ...(typeof blk.at === 'string' && !fixed.at && { at: blk.at }) };
+          } catch (e) { if (e.needResponse) throw e; log(`${q.id}: board ${bi + 1} drawing repair failed: ${e.message}`); }
+        }));
+        r = liveBoardReport(settle(bi));
+      };
+      if (r.errors.length && !worthRepair(r)) degrade();
+      if (r.errors.length && degradeCost(boards[bi], r).drawings.length && !r.errors.some((e) => /^ANSWER_/.test(e.code || ''))) {
+        await patchDrawings();
+        if (r.errors.length) degrade();
+      }
+      for (let attempt = 1; attempt <= repairLimit && r.errors.length; attempt++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing: ${r.errors.slice(0, 4).map((e) => `[${e.code || ''}] ${e.path.replace(/^boards\[\d+\]\.?/, '')}: ${e.message}`.slice(0, 160)).join(' ; ')}`);
         const req = repairRequest({ plan, bi, report: r, style, options });
         let text;
@@ -360,6 +322,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         r = liveBoardReport(settle(bi));
       }
       if (r.errors.length) r = liveBoardReport(settle(bi, false));
+      if (r.errors.length) degrade();
       writeFileSync(join(ai, `board-${bi + 1}.report.txt`), formatReport(r));
       for (const w of r.warnings) log(`${q.id}: board ${bi + 1} warning: ${w.path}: ${w.message}`);
       if (!r.errors.length) { accepted[bi] = boards[bi]; if (boards[bi].derived?.length) ctx = contextOf(); return { board: boards[bi], held: r.held }; }
@@ -367,21 +330,62 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       (summary.dropped ||= []).push({ bi, title: boards[bi].title, errors: r.errors });
       return null;
     };
-    const handle = (ev) => {
-      if (ev.header) { plan = writer.plan; ctx = contextOf(); publish(); mark('lesson header written'); return; }
-      if (ev.fixes.length) (summary.normalized ||= []).push(...ev.fixes);
-      if (ev.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf();
-      if (ev.board === (qb ? 1 : 0)) mark('first lesson board written');
-      originalTitle[ev.board] = boards[ev.board]?.title || '';
-      if (boards[ev.board]?.role === 'step') stepOrdOf[ev.board] = seenSteps++;
-      const acc = acceptBoard(ev.board);
-      settled[ev.board] = acc;
-      place(ev.board, acc, boards[ev.board].role);
+    // A topic's header holds its design; the program runs at once, so the computed facts are there before any board
+    // that could show them is checked.
+    let factsReady = Promise.resolve(), design = null;
+    const readDesign = () => {
+      const raw = Object.fromEntries(Object.entries(plan).filter(([k]) => !['source', 'facts', 'computed', 'boards'].includes(k)));
+      const { header, design: d, faults } = readTopicHeader(raw);
+      for (const k of Object.keys(raw)) if (!(k in header)) delete plan[k];
+      design = d;
+      label = plan.label = d.title || label;
+      source.text = topicSource(d);
+      summary.design = { title: d.title, faults };
+      for (const f of faults) log(`${q.id}: design check: ${f}`);
+      writeFileSync(join(ai, 'design.json'), JSON.stringify(d, null, 1));
+      mark('designed');
+      emit('designed', designSummary(d) || {});
+      emit('stage', { stage: 'writing', label: 'Writing the lesson' });
+      if (!d.example.python) return;
+      factsReady = runPythonAsync(wrapSolver(d.example.python)).then((run) => {
+        if (!run.ok) { log(`${q.id}: the worked example's program failed: ${String(run.error).split('\n').at(-1)}; its numbers are not computed`); return; }
+        const out = JSON.parse(run.stdout.trim().split('\n').pop());
+        Object.assign(facts, out.facts || {});
+        Object.assign(computed, out.computed || {});
+        if (Object.keys(computed).length) plan.computed = computed;
+        const v = out.answer && verifyAnswer({ options: [] }, out.answer);
+        if (v && !v.problem) Object.assign(verified, { value: v.value, unit: v.unit });
+        writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts, computed, answer: out.answer }, null, 1));
+        emit('solved', { option: null, value: verified.value ?? null, unit: verified.unit || '', agreement: 'example' });
+        log(`${q.id}: worked example computed: ${Object.keys(out.facts || {}).length} facts${verified.value != null ? `, result ${+verified.value.toPrecision(6)} ${verified.unit || ''}` : ''}`);
+        ctx = contextOf();
+        mark('solved');
+      }).catch((e) => log(`${q.id}: the worked example's program could not be read: ${e.message}`));
     };
-    const outline = design ? topicOutline(design) : lessonOutline(style, options, sol.solved, { label });
-    const stepEntries = outline.filter((e) => e.role === 'step');
+    const handle = (ev) => {
+      if (ev.header) {
+        plan = writer.plan;
+        if (topic) readDesign();
+        ctx = contextOf(); publish(); mark('lesson header written');
+        return;
+      }
+      const bi = ev.board;
+      if (bi === (qb ? 1 : 0)) mark('first lesson board written');
+      originalTitle[bi] = boards[bi]?.title || '';
+      if (boards[bi]?.role === 'step') stepOrdOf[bi] = seenSteps++;
+      const acc = factsReady.then(() => {
+        const fixes = prepareBoard(plan, boards[bi]);
+        if (fixes.length) (summary.normalized ||= []).push(...fixes);
+        if (fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf();
+        return acceptBoard(bi);
+      });
+      settled[bi] = acc;
+      place(bi, acc, boards[bi].role);
+    };
+    const outlineOf = () => (design ? topicOutline(design, plan) : lessonOutline(style, options, sol.solved, { label }));
     writeMissing = async (role, title, next, instead) => {
       if (!plan) return;
+      const outline = outlineOf(), stepEntries = outline.filter((e) => e.role === 'step');
       const entry = (instead !== undefined
         ? (role === 'step' && stepOrdOf[instead] !== undefined ? stepEntries[stepOrdOf[instead]] : outline.find((e) => e.role === role))
         : outline.find((e) => e.role === role && !e.optional)) || {};
@@ -390,7 +394,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       const view = { ...plan, boards: shown.slice() };
       log(`${q.id}: writing missing ${role} board ("${name}")`);
       let a, bi, board, wrong = '';
-      for (let attempt = 1; attempt <= (design ? 3 : 1) && !a; attempt++) {
+      for (let attempt = 1; attempt <= (topic ? 2 : 1) && !a; attempt++) {
         try {
           const text = await call('board-write', llm, BOARD_SYSTEM, [{ role: 'user', content: boardWritePrompt(view, view.boards.length,
             { role, title: name, style, options, next, note: writeNote(role, { verified, entry, label }) + wrong }) }], { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' });
@@ -401,7 +405,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         const fixes = prepareBoard(plan, board);
         if (fixes.length) (summary.normalized ||= []).push(...fixes);
         bi = boards.push(board) - 1;
-        a = await acceptBoard(bi);
+        a = await acceptBoard(bi, attempt === 1 ? maxBoardRepairs : 0);
         if (!a) wrong = `\nLast attempt dropped for: ${summary.dropped.at(-1).errors.slice(0, 4).map((e) => e.message).join('; ')}. Write a simpler board (≤6 blocks, ≤1 drawing, unique ids).`;
       }
       if (!a) return;
@@ -409,26 +413,64 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       startBuild(a.board, bi, a.held);
       placed.push(role);
     };
+    // One cheap check of the written lesson for real errors (arithmetic, facts, answers), answered as exact patches.
+    // Boards already published stay as they are; the rest wait for it, and a patched board is narrated again.
+    const proofread = async () => {
+      hold = published;
+      // A question lesson whose every number traces to the solver's facts has nothing a proofread would add; a topic
+      // lesson, or any board showing a number the code did not compute, is checked.
+      const unverified = shown.slice(hold, nextK).some((b, i) => validateBoard(plan, sources[hold + i].bi, ctx).errors.some(isUntraced));
+      if (!topic && !unverified) { hold = Infinity; publish(); return; }
+      try {
+        const text = await call('proofread', llm, PROOF_SYSTEM, [{ role: 'user', content: proofPrompt(plan, shown.slice(0, nextK), hold) }], { json: true, maxTokens: 4096, effort: 'low' });
+        const fixes = parseJsonAnswer(text)?.fixes;
+        const patched = new Set();
+        for (const f of Array.isArray(fixes) ? fixes : []) {
+          const k = Number(f?.board) - 1;
+          if (!(k >= hold && k < shown.length) || typeof f.find !== 'string' || !f.find || typeof f.replace !== 'string') continue;
+          const { bi } = sources[k], before = shown[k], after = replaceInBoard(before, f.find, f.replace);
+          if (!after) { log(`${q.id}: proofread: board ${k + 1} has no "${f.find.slice(0, 60)}"`); continue; }
+          boards[bi] = after;
+          if (liveBoardReport(validateBoard(plan, bi, ctx)).errors.length) { boards[bi] = before; log(`${q.id}: proofread: a fix to board ${k + 1} was refused by the board check`); continue; }
+          shown[k] = accepted[bi] = after;
+          patched.add(k);
+          (summary.proofread ||= []).push({ board: k + 1, find: f.find, replace: f.replace, why: String(f.why || '') });
+          log(`${q.id}: proofread: board ${k + 1}: "${f.find}" -> "${f.replace}" (${f.why || 'no reason given'})`);
+        }
+        await Promise.all([...patched].map(async (k) => {
+          await building[k];
+          segs[k] = await buildSegment(lesson, compileBoard(shown[k], sources[k].bi, sources[k].held), k, outDir, { log, keepPcm: true });
+          meta[k] = { ...meta[k], title: shown[k].title, dur: +segs[k].dur.toFixed(2) };
+        }));
+      } catch (e) { if (e.needResponse) throw e; log(`${q.id}: the proofread could not run: ${e.message.split('\n')[0]}`); }
+      finally { hold = Infinity; publish(); }
+    };
+    // The writer streams once. If its answer is cut (token cap, or a record broken at the very end), it is continued
+    // word for word from the last complete line: nothing already written is paid for or written twice.
+    let written = '';
     const write = async (n) => {
-      const r = await stream(llm, { stage: 'planner', system, messages: [{ role: 'user', content: prompt }],
-        maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach), effort: process.env.APP_WRITER_EFFORT || (EFFORT.planner[style] ?? EFFORT.planner.teach), log },
+      const messages = [{ role: 'user', content: prompt }, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
+      const r = await stream(llm, { stage: n > 1 ? 'continue' : 'planner', system, messages,
+        maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach),
+        effort: n > 1 ? 'none' : process.env.APP_WRITER_EFFORT || (EFFORT.planner[style] ?? EFFORT.planner.teach), log },
       (d) => writer.pushDelta(d).forEach(handle));
       writeFileSync(join(ai, `planner-${n}.txt`), r.text);
-      record('planner', n, llm, r);
-      if (capHit(r.finish)) throw new Error('the lesson writer hit its token cap; not publishing a cut lesson');
+      record(n > 1 ? 'continue' : 'planner', n, llm, r);
       for (const ev of writer.end()) handle(ev);
+      written = (written + r.text).slice(0, writer.safeEnd);
+      return r;
     };
-    await write(1);
-    if (writer.cut && plan) {
-      log(`${q.id}: writer stopped mid-lesson after ${writer.taken} board(s); asking for the rest`);
-      writer.cut = false; writer.skip = writer.taken;
-      await write(2);
+    for (let n = 1, r = await write(1); (writer.cut || capHit(r.finish)) && plan; r = await write(++n)) {
+      if (n >= 3) throw new Error('the lesson writer was cut off twice; not publishing a cut lesson');
+      log(`${q.id}: writer stopped mid-lesson after ${writer.taken} board(s) (${capHit(r.finish) ? 'token cap' : 'a cut record'}); continuing from the last complete line`);
+      writer.cut = false;
     }
     mark('lesson written');
     if (!plan) throw new Error('the lesson writer returned no lesson');
     emit('stage', { stage: 'recording', label: 'Recording the last boards' });
     order = order.then(async () => { for (const r of missingRoles(placed, style, options)) await writeMissing(r); });
     await order;
+    if (proofreading) await proofread();
     status.total = nextK;
     publish();
     await Promise.all(building);
@@ -437,7 +479,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
 
     const final = { ...plan, boards: shown }, fctx = lessonContext(final);
     const report = validateLesson(final, final.boards.map((_, i) => validateBoard(final, i, fctx)), fctx);
-    const blocks = (e) => isBlocking(e) || (Boolean(design) && /style needs (a|\d+) "/.test(e.message));
+    const blocks = (e) => isBlocking(e) || (Boolean(topic) && /style needs (a|\d+) "/.test(e.message));
     const blocking = report.errors.filter(blocks), shape = report.errors.filter((e) => !blocks(e));
     summary.lesson = { errors: blocking, shape, warnings: report.warnings.length, stats: report.stats };
     if (shape.length) log(`${q.id}: kept with ${shape.length} shape problem(s): ${shape.map((e) => e.message).join('; ')}`);
@@ -461,6 +503,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     emit('done', { boards: segs.length, seconds: +tl.dur.toFixed(1), usd: summary.cost.total, took: since(), firstBoard: summary.stall.initial, stall: summary.stall.midLesson });
     return { plan: final, summary, report };
   } catch (e) {
+    hold = Infinity;
     if (e.solve) { summary.calls.push(...e.solve.calls); Object.assign(summary, e.solve.summary); }
     await Promise.allSettled(building);
     let nBuilt = 0; while (segs[nBuilt]) nBuilt++;

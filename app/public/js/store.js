@@ -43,7 +43,7 @@ export async function readNdjson(res, onEvent) {
   if (buf.trim()) flush(buf.split('\n'));
 }
 
-export const nounOf = (j) => (j?.kind === 'topic' ? 'lesson' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
+export const nounOf = (j) => (j?.kind === 'topic' ? 'lesson' : j?.kind === 'notes' ? 'study notes' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
 export function hrefOf(j) {
   const part = j?.kind === 'topic' && Object.entries(j.lessons || {}).find(([, l]) => l.status !== 'failed')?.[0];
   return part ? `/l/${j.id}/${part}` : `/u/${j.id}`;
@@ -188,33 +188,83 @@ export async function dropPreference(id) {
   await api(`/api/memory/preferences/${id}`, { method: 'DELETE' });
   remember({ preferences: store.memory.preferences.filter((x) => x.id !== id) });
 }
+export async function addExam(courseId, exam) {
+  const { course } = await apiJson(`/api/memory/courses/${courseId}/exams`, 'POST', exam);
+  remember({ courses: store.memory.courses.map((c) => (c.id === courseId ? course : c)) });
+  return course;
+}
+export async function updateExam(examId, patch) {
+  const { course } = await apiJson(`/api/memory/exams/${examId}`, 'PATCH', patch);
+  remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) });
+  return course;
+}
+export async function removeExam(examId) {
+  const { course } = await api(`/api/memory/exams/${examId}`, { method: 'DELETE' });
+  remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) });
+  return course;
+}
+const mergeCoursePlan = (courseId, items) => remember({
+  plans: [...(store.memory?.plans || []).filter((x) => x.courseId !== courseId), ...items],
+});
+export async function generateCoursePlan(courseId) {
+  const { items } = await apiJson(`/api/memory/courses/${courseId}/plan/generate?tz=${new Date().getTimezoneOffset()}`, 'POST', {});
+  mergeCoursePlan(courseId, items);
+  return items;
+}
+export async function addPlanItem(courseId, item) {
+  const { items } = await apiJson(`/api/memory/courses/${courseId}/plan`, 'POST', item);
+  mergeCoursePlan(courseId, items);
+  return items;
+}
+export async function updatePlanItem(itemId, patch) {
+  const { item } = await apiJson(`/api/memory/plan/${itemId}`, 'PATCH', patch);
+  remember({ plans: (store.memory?.plans || []).map((x) => (x.id === itemId ? item : x)) });
+  return item;
+}
+export async function removePlanItem(itemId) {
+  await api(`/api/memory/plan/${itemId}`, { method: 'DELETE' });
+  remember({ plans: (store.memory?.plans || []).filter((x) => x.id !== itemId) });
+}
 
 export async function switchPlan(plan) { store.account = await apiJson('/api/account/plan', 'PATCH', { plan }); emit(); return store.account; }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
+export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet`);
 export const fetchConceptDetail = (name) => api(`/api/learning/concepts/${encodeURIComponent(name)}`);
 export const loadReviewOverview = (tz = new Date().getTimezoneOffset()) => api(`/api/review?tz=${tz}`);
+export const startPracticeRound = (body) => apiJson('/api/practice/round', 'POST', body);
+export const answerPractice = (body) => apiJson('/api/practice/answer', 'POST', body);
+export const submitPracticeExam = (body) => apiJson('/api/practice/submit', 'POST', body);
+export const fetchDevMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
+export async function startTopicLesson({ topic, knows = '', depth = 'standard', course = '', courseId = null }) {
+  const r = await apiJson('/api/topics', 'POST', { topic, knows, depth, course, courseId, settings: currentSettings() });
+  upsert(r.job);
+  return { id: r.id, part: r.part, cached: r.cached };
+}
 
-export const theme = () => { try { return localStorage.getItem('es-theme') || 'system'; } catch { return 'system'; } };
+export const theme = () => { try { return localStorage.getItem('es-theme') || 'dark'; } catch { return 'dark'; } };
 export function setTheme(t) {
   try { localStorage.setItem('es-theme', t); } catch {}
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
 }
 
+// The look (Settings › Style) is kept per device like the theme; index.html applies it before the first paint.
+// Board and Lab are dark only, so the browser chrome takes their ground colour.
+export const LOOKS = ['studio', 'board', 'lab'];
+const LOOK_CHROME = { board: '#000000', lab: '#0d0d0c' };
+export const look = () => { try { const v = localStorage.getItem('es-look'); return LOOKS.includes(v) ? v : 'studio'; } catch { return 'studio'; } };
+export function setLook(l) {
+  try { localStorage.setItem('es-look', l); } catch {}
+  const root = document.documentElement;
+  if (l === 'studio') delete root.dataset.look; else root.dataset.look = l;
+  for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0a0b0e');
+}
+
 export async function startLesson(jobId, qid, explanation) {
   const r = await apiJson(`/api/jobs/${jobId}/lessons`, 'POST', { qid, settings: { ...currentSettings(), explanation } });
   upsert(r.job);
   return r.part;
-}
-
-const asked = new Set();
-export function prefetch(jobId, qid) {
-  const key = `${jobId}:${qid}`;
-  if (asked.has(key)) return;
-  asked.add(key);
-  fetch(`/api/jobs/${jobId}/questions/${qid}/prefetch`, { method: 'POST' }).then((r) => r.json())
-    .then((r) => { if (r.state === 'busy') asked.delete(key); }, () => asked.delete(key));
 }
 
 export function saveResume(jobId, part, t, done = false) {

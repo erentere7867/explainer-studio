@@ -9,6 +9,8 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.mjs';
+import { openAppDb } from './db.mjs';
 import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonConcepts, mastery, normalizeConcept, openLearner, profileText,
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
@@ -19,6 +21,9 @@ import { MAX_THREADS, openThreads } from './threads.mjs';
 import { verifyQuestions } from '../engine/ai/quiz.mjs';
 import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
+import { judge, readAnswer } from './public/js/judge.js';
+import { directProblem } from './routes/agent.mjs';
+import { readTypedQuestion } from '../engine/ai/extract.mjs';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
 const split = [[[0, 0, 0.25], [30, 0, 0.4375]], [[50, 0, 0.5625], [80, 0, 0.75]]];
@@ -44,6 +49,34 @@ const edge = { isPointInFill: () => false, getTotalLength: () => 20, getPointAtL
 assert.equal(sweepTouchesPath(edge, [25, -24], [25, 24], 6), true);
 assert.equal(sweepTouchesPath(edge, [27, -24], [27, 24], 6), false);
 console.log('ok app: precise eraser checks the complete sweep against the painted edge');
+
+// ── answers checked without a model call; typed problems start without the reader or the assistant ─────────────
+{
+  assert.deepEqual(readAnswer(' c '), { option: 'C' });
+  assert.deepEqual(readAnswer('1.09 × 10^-7 m'), { value: 1.09e-7 });
+  assert.deepEqual(readAnswer('about 19,74 L'), { value: 19.74 });
+  const mc = { option: 'C', value: 1.0853e-7, unit: 'm' }, open = { option: null, value: 19.738, unit: 'L' };
+  assert.equal(judge('C', mc), true);
+  assert.equal(judge('b', mc), false);
+  assert.equal(judge('1.085e-7', mc), true);
+  assert.equal(judge('19.74', open), true);
+  assert.equal(judge('19.5', open), false);
+  assert.equal(judge('A', open), null); // a letter cannot answer an open question
+  assert.equal(judge('no idea', mc), null);
+
+  const typed = readTypedQuestion('3. Determine the wavelength of the He+ line from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm');
+  assert.deepEqual([typed.number, typed.options], [3, ['78.6 nm', '91.5 nm', '108.5 nm']]);
+  assert.deepEqual(readTypedQuestion('What is the pH of 0.01 M HCl? A) 1 B) 2 C) 3 D) 12').options, ['1', '2', '3', '12']);
+  for (const ambiguous of ['1. Find x if 2x+3=7\n2. Find y if 3y=9', 'Why is the sky blue?', 'teach me thermodynamics',
+    'Lecture 4 notes: entropy is a state function and the second law says it never decreases in an isolated system.']) {
+    assert.equal(readTypedQuestion(ambiguous), null, ambiguous);
+  }
+  assert.ok(directProblem('Calculate the pH of a 0.025 M NaOH solution at 25 °C.'));
+  for (const chat of ['My exam is on 14 Dec, how many days until then?', 'quiz me on 5 questions about gas laws', 'teach me the chain rule']) {
+    assert.equal(directProblem(chat), null, chat);
+  }
+}
+console.log('ok app: typed answers are checked against the verified one; one typed problem starts its lesson directly');
 
 // A review question with its program and one computed mistake (used below, and by the server's review).
 const sticks = { text: 'Sticks of 3.0 cm and 4.5 cm are laid end to end. How long are they together, in mm?',
@@ -476,16 +509,22 @@ function stream(path, headers = {}) {
     }) };
 }
 
+const OUT = fileURLToPath(new URL('../out', import.meta.url));
+/** Remove the lesson folders an app instance on this data dir wrote under out/ (they share its config's prefix). */
+function clearOut(data) {
+  const prefix = loadConfig({ APP_DATA: data }).OUT_PREFIX;
+  assert.ok(prefix, 'a test instance always has its own output prefix');
+  for (const d of readdirSync(OUT)) if (d.startsWith(prefix)) rmSync(join(OUT, d), { recursive: true, force: true });
+}
+
 const pdata = mkdtempSync(join(tmpdir(), 'explainer-platform-test-'));
-const trace = join(pdata, 'trace.txt');
 const pjob = 'feed00000001', pdir = join(pdata, 'jobs', pjob);
 const questions = ['1 + 1', '2 + 2', '3 + 3'].map((x, i) => ({ id: `q0${i + 1}`, text: `What is ${x}?`, options: ['1', '2', '4', '6'] }));
 mkdirSync(pdir, { recursive: true });
 writeFileSync(join(pdir, 'questions.json'), JSON.stringify({ name: 'Sums', questions }));
 writeFileSync(join(pdir, 'job.json'), JSON.stringify({ id: pjob, created: Date.now(), name: 'Sums', status: 'ready', settings: {}, questions, lessons: {} }));
-const stub = { APP_DATA: pdata, APP_ENGINE: 'app/stub-engine.mjs', STUB_STEP_MS: '150', STUB_SOLVE_MS: '700', STUB_TRACE: trace, STUB_HANG: 'q03',
+const stub = { APP_DATA: pdata, APP_ENGINE: 'app/stub-engine.mjs', STUB_STEP_MS: '150', STUB_SOLVE_MS: '700', STUB_HANG: 'q03',
   STUB_FAIL: 'q02', APP_SAVE_MS: '100' };
-const runs = () => (existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map((l) => l.split(' ')) : []);
 const credits = async () => (await (await api('/api/jobs')).json()).credits;
 const lessonIn = (e, part) => e.event === 'job' && e.data.id === pjob && e.data.lessons?.[part];
 try {
@@ -497,18 +536,14 @@ try {
   assert.equal(lib.headers()['x-accel-buffering'], 'no');
   assert.deepEqual([snap.data.jobs[0].id, snap.data.credits], [pjob, 100]);
 
-  // Opening a question solves it ahead, once; the lesson asked for meanwhile waits for it instead of solving again.
-  const pre = (qid) => api(`/api/jobs/${pjob}/questions/${qid}/prefetch`, { method: 'POST' }).then((r) => r.json());
-  const states = await Promise.all([pre('q01'), pre('q01'), pre('q01')]);
-  assert.deepEqual(states.map((s) => s.state).sort(), ['running', 'running', 'started']);
-  await lib.wait((e) => e.event === 'job' && e.data.prefetch?.q01 === 'running');
+  // A lesson plays its question board at once, while its question is solved.
   const started = await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q01', settings: { explanation: 'quick' } });
   assert.equal(started.status, 200);
   const { part, job: after } = await started.json();
   assert.equal(part, 'q01-quick');
   assert.ok(['queued', 'running'].includes(after.lessons[part].status));
   assert.equal(after.lessons[part].ref, undefined); // no ledger references on the page
-  await lib.wait((e) => lessonIn(e, part)?.step === 'solving' && e.data.prefetch?.q01 === 'running');
+  await lib.wait((e) => lessonIn(e, part)?.step === 'solving');
   // The page playing it gets each board over its own stream the moment it is published.
   await lib.wait((e) => lessonIn(e, part)?.built >= 1);
   const live = stream(`/lesson/${pjob}/${part}/live.events?from=0`);
@@ -520,21 +555,16 @@ try {
   assert.ok(Math.max(...late) < 1000, `boards reached the page ${late} ms after they were published`);
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(live.ended(), 'a finished lesson ends its stream');
-  const solves = runs().filter(([w, c]) => c === 'solve'), lives = runs().filter(([w, c]) => c === 'live');
-  assert.deepEqual(solves.map(([w, , q]) => `${w} ${q}`), ['start q01', 'end q01']);
-  assert.ok(Number(lives[0][3]) < Number(solves[1][3]), 'the lesson started while the question was being solved ahead');
-  assert.ok(segs[0].data.readyAt < Number(solves[1][3]), 'its question board was published before the solve ahead ended');
   const done = await lib.wait((e) => lessonIn(e, part)?.status === 'done');
   const l = done.data.lessons[part];
   const steps = lib.got.filter((e) => lessonIn(e, part)).map((e) => e.data.lessons[part].step);
   assert.deepEqual([...new Set(steps)].filter(Boolean), ['solving', 'writing', 'checking']);
   assert.deepEqual([l.progress, l.built, l.total, l.boards.map((b) => b.title), l.seconds], [100, 4, 4, ['Question', 'Step 1', 'Step 2', 'Step 3'], 8]);
-  // Its solution came from the solve ahead: no solver call of its own (planner and narration only).
-  assert.deepEqual([l.usage.calls, l.usage.usd, l.usage.stages, l.solved.agreement], [2, 0.0025, { planner: 0.002, tts: 0.0005 }, 'cached']);
-  assert.ok(l.timeline['solved ahead'] >= 0 && l.timeline['first board'] <= l.timeline['solved ahead']);
+  assert.deepEqual([l.usage.calls, l.usage.usd, l.usage.stages, l.solved.agreement], [3, 0.0035, { solver: 0.001, planner: 0.002, tts: 0.0005 }, 'single']);
+  assert.ok(l.timeline['first board'] <= l.timeline.solved, 'the question board played before the question was solved');
   assert.equal(l.log, undefined);
   assert.match(readFileSync(join(pdir, 'logs', `${part}.log`), 'utf8'), /board 4 ready/);
-  console.log('ok app: a question opened is solved ahead once; its lesson plays its question board at once and waits for that solution');
+  console.log('ok app: a lesson plays its question board at once, while its question is solved');
   console.log(`ok app: lesson state from events only, pushed to the library stream; boards reach the page ${Math.max(...late)} ms after publishing`);
 
   // Reconnecting: the board it got last (Last-Event-ID) or from= says where to go on.
@@ -551,13 +581,6 @@ try {
   assert.equal((await json(`/api/jobs/${pjob}`, 'PATCH', { title: 'Renamed' })).status, 200);
   await lib.wait((e) => e.event === 'job' && e.data.title === 'Renamed');
   console.log('ok app: streams resume where they left off (Last-Event-ID, from=), and many tabs come and go');
-
-  // Asked again: nothing new runs. Another question: its own solve.
-  assert.equal((await pre('q01')).state, 'done');
-  assert.equal((await pre('q02')).state, 'started');
-  await lib.wait((e) => e.event === 'job' && e.data.prefetch?.q02 === 'done');
-  assert.equal((await pre('q02')).state, 'done');
-  assert.equal(runs().filter(([w, c]) => w === 'start' && c === 'solve').length, 2);
 
   // A lesson the engine could not finish: what was published stays playable, the rest is refunded.
   const before2 = await credits();
@@ -580,31 +603,46 @@ try {
   await lib.wait((e) => e.event === 'status' && e.data.credits === before);
   console.log('ok app: a silent engine process is stopped by the watchdog, its lesson failed and refunded');
 
-  // Saves land: job.json holds what the page was shown, written whole.
+  // A topic lesson is shared by what shapes it (the topic's words, the level, the depth), not by how it was asked.
+  const topic = (body) => json('/api/topics', 'POST', body).then((r) => r.json());
+  const first = await topic({ topic: 'The chain rule for derivatives', knows: 'I know the basics of derivatives', course: 'Calculus I' });
+  assert.equal(first.cached, false);
+  const made = await lib.wait((e) => e.event === 'job' && e.data.id === first.id && e.data.lessons?.['t01-topic']?.status === 'done');
+  const design = { title: 'The chain rule for derivatives', goal: 'Use The chain rule for derivatives on a worked example.', next: 'Partial pressures in gas mixtures' };
+  assert.deepEqual(made.data.lessons['t01-topic'].design, design); // the end screen offers what to learn next
+  const reworded = await topic({ topic: 'chain rule derivative', knows: 'knows the power rule', course: 'MATH 101' });
+  assert.deepEqual([reworded.cached, reworded.job.lessons['t01-topic'].status, reworded.job.lessons['t01-topic'].fromCache], [true, 'done', true]);
+  assert.deepEqual(reworded.job.lessons['t01-topic'].design, design); // a shared copy keeps its goal and next topic
+  assert.equal((await topic({ topic: 'chain rule derivative', knows: 'from zero' })).cached, false); // another level, another lesson
+  console.log('ok app: a topic lesson is made once per topic, level and depth, shared however it is asked, and keeps its goal and next topic');
+
+  // Saves land: SQLite holds what the page was shown, single source of truth.
   await delay(300);
-  const disk = JSON.parse(readFileSync(join(pdir, 'job.json'), 'utf8'));
-  const shown = (await (await api('/api/jobs')).json()).jobs[0];
-  assert.deepEqual([disk.title, disk.rev, disk.lessons[part].status, disk.lessons[hung.part].status], [shown.title, shown.rev, 'done', 'failed']);
-  console.log('ok app: job.json holds what the page was shown, written whole');
+  const savedDb = openAppDb(join(pdata, 'app.sqlite'));
+  const saved = savedDb.getJob(pjob);
+  savedDb.close();
+  const shown = (await (await api('/api/jobs')).json()).jobs.find((j) => j.id === pjob);
+  assert.deepEqual([saved.title, saved.rev, saved.lessons[part].status, saved.lessons[hung.part].status], [shown.title, shown.rev, 'done', 'failed']);
+  console.log('ok app: SQLite holds what the page was shown as the single source of truth');
   assert.deepEqual(readdirSync(pdir).filter((n) => n.endsWith('.tmp')), []);
   lib.close();
   await stop();
 
-  // A restart: a lesson and a solve that were running are failed, the lesson refunded, a solution cut off halfway removed.
+  // A restart: a lesson that was running is failed and refunded, and a solution cut off halfway removed.
   await start('selftest-platform', stub);
   const balance = await credits();
-  assert.equal((await pre('q03')).state, 'started'); // its lesson failed, so it may be solved ahead (and hangs: STUB_HANG)
   const waiting = await (await json(`/api/jobs/${pjob}/lessons`, 'POST', { qid: 'q03', settings: { explanation: 'explain' } })).json();
-  for (let i = 0; i < 100 && (await (await api('/api/jobs')).json()).jobs[0].lessons[waiting.part].step !== 'solving'; i++) await delay(50);
+  const upload = async () => (await (await api('/api/jobs')).json()).jobs.find((j) => j.id === pjob);
+  for (let i = 0; i < 100 && (await upload()).lessons[waiting.part].step !== 'solving'; i++) await delay(50);
   assert.equal(await credits(), balance - 2);
   writeFileSync(join(pdir, 'solved', 'q03-cut.json'), '{"q": {"id": "q0');
   await stop();
   for (let i = 0; i < 20 && spawnSync('pgrep', ['-f', pdata]).status !== 1; i++) await delay(50);
   assert.equal(spawnSync('pgrep', ['-f', pdata]).status, 1, 'the engine processes stop with the server');
   await start('selftest-platform', stub);
-  const restarted = (await (await api('/api/jobs')).json()).jobs[0];
-  assert.deepEqual([restarted.lessons[waiting.part].status, restarted.lessons[waiting.part].error, restarted.prefetch.q03],
-    ['failed', 'interrupted by a server restart', 'failed']);
+  const restarted = await upload();
+  assert.deepEqual([restarted.lessons[waiting.part].status, restarted.lessons[waiting.part].error],
+    ['failed', 'interrupted by a server restart']);
   assert.equal(await credits(), balance);
   assert.deepEqual(readdirSync(join(pdir, 'solved')).sort(), ['q01-stub.json', 'q02-stub.json']);
   console.log('ok app: a restart fails and refunds the lesson being made, stops its engine, and clears the solve cut off');
@@ -613,9 +651,7 @@ try {
   throw e;
 } finally {
   if (app) await stop();
-  for (const d of readdirSync(fileURLToPath(new URL('../out', import.meta.url)))) {
-    if (d.includes(pjob)) rmSync(fileURLToPath(new URL(`../out/${d}`, import.meta.url)), { recursive: true, force: true });
-  }
+  clearOut(pdata);
   rmSync(pdata, { recursive: true, force: true });
 }
 
@@ -635,7 +671,7 @@ try {
 // ── the student's memory (app/memory.mjs) ────────────────────────────────────────────────────────────────────────
 {
   const { openMemory, lessonVariant, lessonText, tutorText } = await import('./memory.mjs');
-  const { lessonKeys } = await import('./ledger.mjs');
+  const { planStyleKey } = await import('./ledger.mjs');
   const mem = openMemory(new DatabaseSync(':memory:'));
   assert.deepEqual(mem.get('a'), { profile: { level: '', year: null, major: '', pace: 'normal', order: '', language: 'en', onboarded: false }, courses: [], preferences: [] });
   assert.equal(mem.lessonVariant('a'), '');
@@ -682,13 +718,15 @@ try {
   const todayAt = (tz) => /Today is (\d{4}-\d{2}-\d{2})/.exec(mem.tutorText('a', tz))[1];
   assert.ok(todayAt(-840) > todayAt(720));
   {
-    // A folder that is written again (the student changed how they are taught) stops answering for the old lesson.
-    const led = openLedger(':memory:', {});
-    led.remember('plan:old', '/x/part'); led.remember('plan:other', '/x/elsewhere');
-    led.forget('/x/part');
-    assert.equal(led.cached('plan:old'), null);
-    assert.equal(led.cached('plan:other'), '/x/elsewhere');
-    led.close();
+    // A rebuilt lesson clears its old cache row in SQLite cleanly.
+    const cdb = openAppDb(':memory:');
+    const fp = { exact: 'e1', loose: 'l1', words: ['w'] };
+    cdb.putLessonCache({ key: 'j1:q01', fp, style: 'teach', cacheVersion: 3, sourceJob: 'j1', sourcePart: 'q01', planPath: '/x/a.json' });
+    cdb.putLessonCache({ key: 'j2:q01', fp: { exact: 'e2', loose: 'l2', words: ['z'] }, style: 'teach', cacheVersion: 3, sourceJob: 'j2', sourcePart: 'q01', planPath: '/x/b.json' });
+    cdb.deleteLessonCache('j1:q01');
+    assert.equal(cdb.findLessonCache({ fp, style: 'teach', cacheVersion: 3 }), null);
+    assert.equal(cdb.findLessonCache({ fp: { exact: 'e2', loose: 'l2', words: ['z'] }, style: 'teach', cacheVersion: 3 })?.plan_path, '/x/b.json');
+    cdb.close();
   }
   assert.equal(mem.removePreference('a', pref.id), true);
   assert.equal(mem.removeCourse('a', calc.id), true);
@@ -702,10 +740,9 @@ try {
     for (let i = 0; i < 2; i++) assert.deepEqual(openMemory(legacy).courses('a').map((c) => [c.name, c.exam, c.exams.length]), [['Statics', '2099-05-01', 1], ['Dynamics', '', 0]]);
   }
   assert.equal(mem.get('b').courses.length, 0);
-  // Written lessons are shared: the lesson's cache key holds the part of the profile the writer is told, and nothing else.
-  const q = { text: 'What is 2 + 2?', options: ['3', '4'] };
-  assert.equal(lessonKeys(q, {}, '').plan, lessonKeys(q, {}, '', null, '').plan);
-  assert.notEqual(lessonKeys(q, {}, '').plan, lessonKeys(q, {}, '', null, 'university|slower').plan);
+  // Written lessons are shared: the lesson's cache style holds the part of the profile the writer is told, and nothing else.
+  assert.equal(planStyleKey('teach', {}, null, ''), planStyleKey('teach', {}, null, ''));
+  assert.notEqual(planStyleKey('teach', {}, null, ''), planStyleKey('teach', {}, null, 'university|slower'));
   assert.equal(lessonVariant({ level: 'self', pace: 'normal', order: '', major: 'Law', language: 'tr' }), 'self');
   console.log('ok app: student memory validates, stays per student, and keys shared lessons by what the writer is told');
 
@@ -790,7 +827,7 @@ try {
         createTopic: async (u, o) => { taught.push([u.id, o]); return o.topic === 'Full' ? { ok: false, error: '10 lessons are already waiting' } : { ok: true, job: { id: 'dddddddddddd' }, part: 't01-topic' }; } } });
     const A = ctxFor('a'), tool = (name) => TOOLS.find((t) => t.name === name), today = A.today;
     assert.deepEqual(TOOLS.map((t) => t.name), ['ask_student', 'show', 'list_lessons', 'study_status', 'list_exams', 'add_exam', 'update_exam', 'remove_exam', 'add_course', 'rename_course',
-      'set_teaching', 'remember', 'explain_question', 'search_conversation', 'teach_topic']); // the order is part of the cached prefix: new tools go at the end
+      'set_teaching', 'remember', 'explain_question', 'search_conversation', 'teach_topic', 'save_study_plan', 'start_practice']); // the order is part of the cached prefix: new tools go at the end
     for (const t of TOOLS) assert.ok(t.description && t.parameters.type === 'object' && typeof t.run === 'function', t.name);
     const added = tool('add_exam').run({ course_id: phys.id, kind: 'midterm', date: '2099-03-01' }, A);
     assert.match(added.content, /^Saved for Physics I: Midterm on 2099-03-01 \(in \d+ days\) \[[a-f0-9]+\]\.$/);
@@ -867,7 +904,7 @@ try {
     assert.deepEqual(made[0], ['a', { text: 'A car accelerates from rest at 3 m/s^2 for 6 s. How far?', settings: { explanation: 'explain' }, courseId: phys.id }]);
     await tool('explain_question').run({ question: 'Find the derivative of x^2 sin x', style: 'made-up' }, A);
     assert.deepEqual(made[1][1], { text: 'Find the derivative of x^2 sin x', settings: { explanation: 'quick' }, courseId: null });
-    await assert.rejects(tool('explain_question').run({ question: 'Find the derivative of x^2 sin x' }, ctxFor('a', false)), /5 new questions an hour/);
+    await assert.rejects(tool('explain_question').run({ question: 'Find the derivative of x^2 sin x' }, ctxFor('a', false)), /limited to 5 an hour/);
     await assert.rejects(tool('explain_question').run({ question: 'hi' }, A), /whole problem/);
     assert.equal(made.length, 2);
     // A topic becomes a lesson of the student's with what they know and how deep, filed under their own course only.
@@ -880,6 +917,22 @@ try {
     assert.equal(taught.length, 2);
     const asked = tool('ask_student').run({ question: 'Which?', options: ['One', 'One', 'Two', 'Three', 'Four', 'Five'] }, A);
     assert.deepEqual([asked.wait, asked.ui.ask.options], [true, ['One', 'Two', 'Three', 'Four']]);
+    // Persistent study plan and standalone practice tools act only on the student's own courses.
+    const planned = tool('save_study_plan').run({
+      course_id: phys.id,
+      items: [
+        { title: 'Review Newton laws', kind: 'lesson', target_date: '2099-03-01', topic: 'Newton laws' },
+        { title: 'Timed Mock Exam', kind: 'mock', target_date: '2099-03-05' },
+      ],
+    }, A);
+    assert.match(planned.content, /Saved 2 study step\(s\) to Physics I/);
+    assert.deepEqual(planned.ui, { cards: [{ type: 'course', id: phys.id }], refresh: 'memory' });
+    assert.equal(mem.plan('a', phys.id).length, 2);
+    assert.throws(() => tool('save_study_plan').run({ course_id: otherCourse.id, items: [{ title: 'Sneak', kind: 'drill' }] }, A), /no course/);
+    const prac = tool('start_practice').run({ mode: 'exam', course_id: phys.id, topic: 'Kinematics' }, A);
+    assert.match(prac.content, /timed mock exam/);
+    assert.deepEqual(prac.ui, { cards: [{ type: 'practice', mode: 'exam', topic: 'Kinematics', courseId: phys.id, courseName: 'Physics I' }] });
+    assert.throws(() => tool('start_practice').run({ mode: 'diagnostic' }, A), /topic or a course_id/);
     // What the agent is told about the student: today, the courses with ids and upcoming exams, never another student's.
     const block = studentBlock(mem.get('a'), today, 'They asked about exams.');
     assert.match(block, new RegExp(`^<student>\\nToday: \\w+ ${today}\\.\\nProfile: not given\\. Pace: slower\\.`));
@@ -893,6 +946,8 @@ try {
     const t1 = th.create('a', '  When is\nmy   exam? ');
     assert.equal(t1.title, 'When is my exam?');
     th.save(t1.id, [{ role: 'user', content: 'hi' }, { role: 'assistant', content: '', tool_calls: [call('q', 'ask_student', {})] }, { role: 'tool', tool_call_id: 'q', name: 'ask_student', content: '', pending: true, ui: { ask: { question: 'Which?', options: ['A'] } } }]);
+    th.setContext(t1.id, '<student>\nToday: Mon 2099-01-01.\n</student>');
+    assert.equal(th.get('a', t1.id).contextSnapshot, '<student>\nToday: Mon 2099-01-01.\n</student>');
     const open = th.get('a', t1.id).messages.at(-1);
     assert.deepEqual([open.seq, open.pending], [2, true]);
     th.save(t1.id, [{ ...open, pending: undefined, said: 'A', content: 'The student chose: A' }, { role: 'assistant', content: 'Fine.' }]);
@@ -923,13 +978,11 @@ try {
 
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
-  const { createHash } = await import('node:crypto');
-  const { openAppDb } = await import('./db.mjs');
   const { CACHE_VERSION } = await import('./ledger.mjs');
   const { questionFingerprint } = await import('../engine/ai/solve.mjs');
   const v2Data = mkdtempSync(join(tmpdir(), 'explainer-v2-test-'));
   const legId = '111122223333';
-  const outPrefix = `${createHash('sha256').update(v2Data).digest('hex').slice(0, 8)}-`;
+  const outPrefix = loadConfig({ APP_DATA: v2Data }).OUT_PREFIX;
   const legDir = join(v2Data, 'jobs', legId);
   const legOut = fileURLToPath(new URL(`../out/${outPrefix}job-${legId}-q01-quick/q01-quick`, import.meta.url));
   const legPlanDir = join(v2Data, 'lessons', `job-${legId}`);
@@ -1273,6 +1326,7 @@ try {
     const bobUsage = await (await callAs(bobCk2, '/api/account/usage')).json();
     assert.ok(bobUsage.events.some((e) => e.from_cache === 1 && e.kind === 'lesson'));
 
+
     // Also test instant $0.00 review round from question_bank for owner
     const ownerLogin2 = await fetch(v2Base + '/login', { method: 'POST', body: new URLSearchParams({ password: 'v2-owner-pw' }), redirect: 'manual' });
     const ownerCk2 = ownerLogin2.headers.get('set-cookie')?.split(';')[0];
@@ -1338,7 +1392,6 @@ try {
     dbAfter.close();
 
     // M2 + M7: default config disables plan switching (403) and ignores spoofed X-Forwarded-For without TRUST_PROXY=1
-    const { loadConfig } = await import('./config.mjs');
     const { createAuth } = await import('./auth.mjs');
     const defCfg = loadConfig({});
     assert.equal(defCfg.ALLOW_PLAN_SWITCH, false);
@@ -1379,14 +1432,133 @@ try {
     assert.equal(badTutor2.status, 500); // NOT 409: tutorBusy was cleanly released!
 
     console.log('ok audit: CSP, M1 tutorBusy, M2 plan switch default off, M4/M10/C5 dailyCap, M7 trustProxy, M8 ext validation, H2 full deletion, C4 bank dedup, P7 resume table');
+
+    // ── Platform upgrades: $0 pickCourse fast-path, multi-STEM Mistake Radar, lecture notes extraction, persistent study plan, standalone exam/diagnostic, course cheatsheet, owner metrics ─
+    {
+      const { pickCourse } = await import('../engine/ai/course.mjs');
+      const { extractQuestions } = await import('../engine/ai/extract.mjs');
+      const { classifyMistake } = await import('./learner.mjs');
+
+      // $0.00 deterministic course matching (zero LLM calls even with nonexistent replay model)
+      const matched = await pickCourse({
+        name: 'KIM101E Week 6 Slides.pdf', subject: 'Chemistry', topics: [{ title: 'Calorimetry' }],
+        courses: [{ id: 'c-chem', name: 'KIM101E · General Chemistry' }, { id: 'c-calc', name: 'MAT103E · Calculus I' }],
+        llm: 'replay:/nonexistent-must-not-call',
+      });
+      assert.equal(matched.course?.id, 'c-chem');
+      assert.equal(matched.direct, true);
+      assert.equal(matched.usage, null);
+
+      // Multi-STEM Mistake Radar rules (Calculus, Physics, Linear Algebra, Circuits, Probability, Chemistry)
+      assert.equal(classifyMistake('Forgot the chain rule inner derivative'), 'Calculus / Differentiation & Integration');
+      assert.equal(classifyMistake('Mixed up sin and cos when resolving vector components'), 'Vector / Trig / Components');
+      assert.equal(classifyMistake('Computed the wrong determinant for the 2x2 matrix'), 'Algebra / Rearranging');
+      assert.equal(classifyMistake('Used series instead of parallel resistor in Ohm law'), 'Circuits / Kirchhoff / Resistance');
+      assert.equal(classifyMistake('Confused independent and conditional probability'), 'Probability / Statistics');
+      assert.equal(classifyMistake('Forgot to convert Celsius to Kelvin'), 'Unit Conversion');
+
+      // Lecture notes + syllabus extraction via replay fixture
+      const notesReplay = join(v2Data, 'notes-replay');
+      mkdirSync(notesReplay, { recursive: true });
+      writeFileSync(join(notesReplay, 'extract-1.txt'), [
+        JSON.stringify({
+          is_study_question: true, material_type: 'notes', title: 'Week 4 · Chain Rule & Implicit Differentiation', subject: 'Calculus',
+          summary: 'Composite derivatives and implicit curves.',
+          formulas: ['$\\frac{d}{dx}f(g(x)) = f\'(g(x))g\'(x)$'], traps: ['Dropping the inner derivative $g\'(x)$'],
+          exams: [{ kind: 'midterm', title: 'Midterm 1', date: '2099-11-10' }],
+        }),
+        JSON.stringify({ id: 't01', type: 'topic', title: 'The Chain Rule', summary: 'Differentiating nested functions.', knows: 'Power and trig derivatives', concepts: ['chain rule'], depth: 'standard' }),
+      ].join('\n'));
+      const extNotes = await extractQuestions({ text: 'Lecture 4 Chain Rule Notes', llm: `replay:${notesReplay}` });
+      assert.equal(extNotes.kind, 'notes');
+      assert.equal(extNotes.topics.length, 1);
+      assert.equal(extNotes.formulas.length, 1);
+      assert.equal(extNotes.traps.length, 1);
+      assert.equal(extNotes.exams[0].date, '2099-11-10');
+
+      // Persistent Study Plan CRUD + $0.00 auto-plan generator + cross-user isolation
+      const addedStep = await callAs(aliceCk, `/api/memory/courses/${thermo.id}/plan`, json('POST', { title: 'Memorize 1st Law signs', kind: 'notes', targetDate: '2099-12-10' }));
+      assert.equal(addedStep.status, 201);
+      const stepId = (await addedStep.json()).item.id;
+      assert.equal((await callAs(bobCk2, `/api/memory/plan/${stepId}`, json('PATCH', { done: true }))).status, 404);
+      assert.equal((await (await callAs(aliceCk, `/api/memory/plan/${stepId}`, json('PATCH', { done: true }))).json()).item.done, true);
+      const genPlan = await callAs(aliceCk, `/api/memory/courses/${thermo.id}/plan/generate`, json('POST', {}));
+      assert.equal(genPlan.status, 200);
+      const genBody = await genPlan.json();
+      assert.ok(genBody.items.length >= 2 && genBody.items.some((x) => x.id === stepId && x.done)); // kept completed step
+      const allPlansRes = await (await callAs(aliceCk, '/api/memory/plans')).json();
+      assert.ok(allPlansRes.items.filter((x) => x.courseId === thermo.id).length >= 2);
+
+      // Standalone Timed Mock Exam (verified via Python + saves templates to $0.00 question_bank) + Post-Mortem report + 2nd round $0.00 bank hit
+      writeFileSync(join(tplDir, 'exam-1.txt'), JSON.stringify({
+        questions: [
+          {
+            text: 'A 2.00 mol sample of ideal gas at 300 K occupies 2.00 L. Find P in atm.',
+            options: ['24.62 atm', '49.24 atm', '12.31 atm', '6.15 atm'],
+            unit: 'atm', concepts: ['ideal gas law'],
+            params: { n: { choices: [2.0, 1.0, 3.0] }, T: { min: 250, max: 350, decimals: 0 } },
+            text_tpl: 'A {n} mol sample of ideal gas at {T} K occupies 2.00 L. Find P in atm.',
+            explain_tpl: 'Use $PV = nRT$ with $V = 2.00$ L.',
+            python: 'n = fact("n", P["n"], "mol")\nT = fact("T", P["T"], "K")\nans = fact("P", n * 0.08206 * T / 2.0, "atm")\nmistake("forgot_V", n * 0.08206 * T, "forgot to divide by volume V")\nanswer(ans, option="A", unit="atm")',
+            explain: 'Apply $P = nRT / V = 24.62$ atm.',
+          },
+          {
+            text: 'Find the molar volume in L of 1.00 mol ideal gas at 273 K and 1.00 atm.',
+            options: [], unit: 'L', concepts: ['ideal gas law'],
+            params: { n: { min: 1.0, max: 4.0, decimals: 1 } },
+            text_tpl: 'Find the volume in L of {n} mol ideal gas at 273 K and 1.00 atm.',
+            explain_tpl: 'Use $V = nRT / P$.',
+            python: 'n = fact("n", P["n"], "mol")\nV = fact("V", n * 0.08206 * 273.0, "L")\nmistake("div_R", n / 0.08206, "divided by R instead of multiplying")\nanswer(V, unit="L")',
+            explain: '$V = nRT/P = 22.4$ L.',
+          },
+        ],
+      }));
+      const aliceChem = (await (await callAs(aliceCk, '/api/memory/courses', json('POST', { name: 'Ideal Gas Lab', exam: '2099-12-20' }))).json()).course;
+      const examRoundRes = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'exam', courseId: aliceChem.id, concepts: ['ideal gas law'], count: 2, level: 1 }));
+      assert.equal(examRoundRes.status, 200);
+      const examRound = await examRoundRes.json();
+      assert.ok(examRound.round && examRound.mode === 'exam' && examRound.durationSec > 0 && examRound.questions.length === 2);
+      const submitRes = await callAs(aliceCk, '/api/practice/submit', json('POST', { round: examRound.round, answers: { [examRound.questions[0].id]: 'B' }, elapsedSec: 45 }));
+      assert.equal(submitRes.status, 200);
+      const report = await submitRes.json();
+      assert.equal(report.total, 2);
+      assert.equal(report.score, 0);
+      assert.ok(Array.isArray(report.conceptBreakdown) && report.conceptBreakdown.length >= 1);
+      assert.ok(Array.isArray(report.teachGaps) && report.teachGaps.length >= 1);
+      // Second standalone exam round on same concept hits $0.00 question_bank (no exam-2.txt exists!)
+      const examRound2Res = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'exam', courseId: aliceChem.id, concepts: ['ideal gas law'], count: 2, level: 1 }));
+      assert.equal(examRound2Res.status, 200);
+      const examRound2 = await examRound2Res.json();
+      assert.equal(examRound2.fromBank, true);
+      assert.equal(examRound2.questions.length, 2);
+
+      // Course Living Cheat Sheet (200 for owner of course, 404 for Bob)
+      const ccsRes = await callAs(aliceCk, `/api/courses/${aliceChem.id}/cheatsheet`);
+      assert.equal(ccsRes.status, 200);
+      const ccs = await ccsRes.json();
+      assert.equal(ccs.courseId, aliceChem.id);
+      assert.equal(ccs.title, 'Ideal Gas Lab');
+      assert.ok(Array.isArray(ccs.formulas) && Array.isArray(ccs.personalTraps));
+      assert.equal((await callAs(bobCk2, `/api/courses/${aliceChem.id}/cheatsheet`)).status, 404);
+
+      // Direct topic launch validation
+      assert.equal((await callAs(aliceCk, '/api/topics', json('POST', { topic: 'x' }))).status, 400);
+
+      // Owner-only Harness & Cache Metrics endpoint (200 for owner, 403 for student)
+      assert.equal((await callAs(aliceCk, '/api/dev/metrics')).status, 403);
+      const devRes = await callAs(ownerCk2, '/api/dev/metrics?days=30');
+      assert.equal(devRes.status, 200);
+      const metrics = await devRes.json();
+      assert.ok(typeof metrics.promptCachePct === 'number' && Array.isArray(metrics.stages) && metrics.bank && metrics.lessonCache);
+
+      console.log('ok platform: $0 pickCourse fast-path, multi-STEM Mistake Radar, lecture notes guide, persistent study plan, standalone mock exam + post-mortem, course cheatsheet, owner metrics');
+    }
   } catch (e) {
     console.error(v2Out);
     throw e;
   } finally {
     await stopV2();
-    for (const d of readdirSync(fileURLToPath(new URL('../out', import.meta.url)))) {
-      if (d.startsWith(outPrefix)) rmSync(fileURLToPath(new URL(`../out/${d}`, import.meta.url)), { recursive: true, force: true });
-    }
+    clearOut(v2Data);
     rmSync(v2Data, { recursive: true, force: true });
   }
 }

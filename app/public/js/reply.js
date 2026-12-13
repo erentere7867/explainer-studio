@@ -1,6 +1,5 @@
 // Safe Markdown + $TeX$ renderer for tutor, quiz, agent, and cheat sheet text (DOM elements only, never HTML).
-import katex from '/node_modules/katex/dist/katex.mjs';
-import '/node_modules/katex/dist/contrib/mhchem.mjs';
+import katex from './katex.js';
 import { h } from './dom.js';
 
 function tex(src, display = false) {

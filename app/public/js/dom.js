@@ -1,6 +1,5 @@
 // DOM helpers: h() builds elements safely (no untrusted HTML), svg()/icon()/scribble() draw fixed SVGs.
-import katex from '/node_modules/katex/dist/katex.mjs';
-import '/node_modules/katex/dist/contrib/mhchem.mjs';
+import katex from './katex.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs = {}) {
@@ -217,4 +216,12 @@ export function rich(raw = '') {
     out.push(part.slice(at));
   }
   return out.filter((x) => x !== '');
+}
+
+export function radarList(items, { onDrill, card = false } = {}) {
+  return h('div', { class: 'radar-list' }, (items || []).map((m) => h('div', { class: `radar-item${card ? ' card' : ''}` },
+    h('div', { class: 'radar-info' },
+      h('div', { class: 'radar-cat' }, h('b', {}, m.category), h('span', { class: 'chip warn' }, `${m.count}×`)),
+      m.example ? h('span', { class: 'radar-ex muted small' }, m.example) : null),
+    h('button', { class: 'btn soft sm', onclick: () => onDrill(m) }, 'Drill'))));
 }

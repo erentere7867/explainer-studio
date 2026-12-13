@@ -91,7 +91,7 @@ refuses('too few pauses', (p) => { for (const b of p.boards) for (const k of b.b
 refuses('pause on the last beat', (p) => { p.boards.at(-1).beats.at(-1).pause = 5; }, /nothing reveals/);
 refuses('key sentence never repeated', (p) => { p.key_sentence = 'Something never said.'; }, /key sentence is said word for word 0/);
 refuses('unknown field', (p) => { p.boards[0].beats[0].show[1].letters = 'ABCDE'; }, /unknown field "letters"/);
-refuses('component without its required parameter', (p) => { delete p.boards[8].beats[0].show[1].n; }, /missing the required field "n"/);
+refuses('component without its required parameter', (p) => { delete p.boards[8].beats[0].show[1].shapes; }, /missing the required field "shapes"/);
 refuses('cue at another board', (p) => { p.boards[3].beats[0].cues[0].target = 'cyl.heat'; }, /no block, component .* "cyl" on this board/);
 
 // The gold lesson with the facts its solver computes (engine/ai/fixtures/q01-2026-solver.py).
@@ -161,12 +161,11 @@ test('number check: distractors trace only inside their options block; quantitat
   plan.boards[8].beats[2].say += ' The wrong option was 48.35 litres.';
   assert.ok(checkNumbers(plan).errors.some((e) => /48\.35 is not a computed value/.test(e.message)));
   const board = { role: 'step', beats: [{ say: 'Look.', show: [
-    { type: 'reaction_profile', id: 'rp', reactants: 'A', products: 'B', dh: 42, ea: 55 },
     { type: 'bars', id: 'bars', rows: [{ label: 'x', segments: [{ value: 74.61, label: 'heat' }] }] },
     { type: 'graph', id: 'g', x: [0, 10], y: [0, 10], points: [{ id: 'p', x: 4.2, y: 5.1, label: 'point' }] },
-    { type: 'forces', id: 'f', forces: [{ id: 'W', angle: -90, magnitude: 7.7, label: 'weight' }] }] }] };
-  const errors = checkBoardNumbers(board, 0, [{ name: 'dh', value: -40 }, { name: 'ea', value: 60 }, { name: 'q', value: 74.16 }]).errors.map((e) => e.message);
-  for (const t of ['42', '55', '74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
+    { type: 'number_line', id: 'nl', min: 0, max: 10, step: 1, points: [{ id: 'a', value: 7.7, label: 'mark' }] }] }] };
+  const errors = checkBoardNumbers(board, 0, [{ name: 'q', value: 74.16 }]).errors.map((e) => e.message);
+  for (const t of ['74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
 });
 // The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
 const example = (style) => {
@@ -235,22 +234,24 @@ test('every component draws its example, with unique part names', () => {
   }
 });
 
-test('new components: their own checks, and drawn numbers traced', () => {
+test('universal components: their own checks, and drawn numbers traced', () => {
   const plan = structuredClone(ref);
   plan.facts = { c: { value: 0.1 }, v: { value: 25 } };
-  plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid (pKa 4.76) with 0.1 M NaOH.', options: [] };
+  plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid with 0.1 M NaOH.', options: [] };
   const step = plan.boards.findIndex((b) => b.role === 'step');
-  plan.boards[step].beats[0].show = [{ type: 'titration_curve', id: 'tc', kind: 'weak acid', analyte_conc: 0.1, analyte_ml: 25, titrant_conc: 0.1, pka: 4.76 }];
+  plan.boards[step].beats[0].show = [{ type: 'number_line', id: 'nl', min: 0, max: 30, step: 5, points: [{ id: 'eq', value: 25, label: '25 mL' }] }];
   let r = validatePlan(plan);
-  assert.ok(!r.errors.some((e) => /tc|titration/.test(e.path)), JSON.stringify(r.errors.filter((e) => /titration/.test(e.path))));
-  plan.boards[step].beats[0].show[0].analyte_ml = 27.3; // a typed number in a drawing
+  assert.ok(!r.errors.some((e) => /nl|number_line/.test(e.path)), JSON.stringify(r.errors.filter((e) => /number_line/.test(e.path))));
+  plan.boards[step].beats[0].show[0].points[0].value = 27.3; // a typed number in a drawing
   r = validatePlan(plan);
-  assert.ok(r.errors.some((e) => /titration_curve/.test(e.path) && /27\.3 is not a computed value/.test(e.message)));
-  plan.boards[step].beats[0].show = [{ type: 'mole_map', id: 'mm', boxes: [{ label: 'g' }, { label: 'mol' }], steps: ['÷ M', 'extra'] },
-    { type: 'energy_levels', id: 'el', top: 3, transitions: [{ id: 't', from: 5, to: 2 }] }];
+  assert.ok(r.errors.some((e) => /number_line/.test(e.path) && /27\.3 is not a computed value/.test(e.message)));
+  plan.boards[step].beats[0].show = [
+    { type: 'diagram', id: 'dg', nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], arrows: [{ from: 'a', to: 'missing' }] },
+    { type: 'number_line', id: 'nl2', min: 0, max: 10, step: 1, points: [{ id: 'out', value: 15 }] },
+  ];
   r = validatePlan(plan);
-  assert.ok(r.errors.some((e) => /2 boxes need 1 steps/.test(e.message)));
-  assert.ok(r.errors.some((e) => /levels must be different and at most top/.test(e.message)));
+  assert.ok(r.errors.some((e) => /names the node "missing"/.test(e.message)));
+  assert.ok(r.errors.some((e) => /values outside min–max/.test(e.message)));
 });
 
 test('expression evaluator', () => {
@@ -342,7 +343,7 @@ test('fixes: dropped streamed boards do not spend the pause budget', () => {
   assert.equal(board.beats[0].pause, 5);
 });
 test('fixes: a board-level pause belongs at the end of the last beat', () => {
-  const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"circuit","id":"circ","source":{"label":"24 V","color":"grey"},"elements":[{"id":"r4","kind":"resistor","label":"4 Ω","value":"4 Ω","branch":"main","color":"blue"},{"id":"r6","kind":"resistor","label":"6 Ω","value":"6 Ω","branch":"parallel","color":"purple"},{"id":"r12","kind":"resistor","label":"12 Ω","value":"12 Ω","branch":"parallel","color":"green"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
+  const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"sketch","id":"circ","x":[0,10],"y":[0,6],"shapes":[{"id":"r4","kind":"rect","from":[1,2.5],"to":[3,3.5],"color":"blue","label":"4 Ω"},{"id":"r6","kind":"rect","from":[5,4],"to":[8,5],"color":"purple","label":"6 Ω"},{"id":"r12","kind":"rect","from":[5,1],"to":[8,2],"color":"green","label":"12 Ω"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
   const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };
   const { report } = settled(plan, 0);
   assert.deepEqual(report.errors, []);
@@ -387,13 +388,27 @@ test('fixes: a null show entry stays a repairable validation error', () => {
   assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
   assert.equal(board.beats[0].show[0], null);
 });
-test('fixes: leave a figure with malformed reveal timing for repair', () => {
+test('fixes: a figure holding only writing is lifted out, even with malformed reveal timing (no repair call)', () => {
   const figure = { type: 'figure', at: 42, items: [{ type: 'text', text: 'Show a label.' }] };
   const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [figure] }] };
   const plan = { ...ref, boards: [board] };
   const { report } = settled(plan, 0);
-  assert.ok(report.errors.some((e) => e.path.endsWith('.items') && /fewer than 2/.test(e.message)));
-  assert.equal(board.beats[0].show[0], figure);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(board.beats[0].show, [{ type: 'text', text: 'Show a label.' }]);
+});
+test('fixes: a figure filled with sketch shapes, writing and component aliases is salvaged into valid drawings', () => {
+  const figure = { type: 'figure', side: 'right', items: [
+    { type: 'point', id: 'tip', at: [3, 2], label: 'tip' }, { type: 'segment', id: 'floor', from: [0, 0], to: [6, 0], label: 'floor' },
+    { type: 'note', text: 'drop a line down' }] };
+  const board = { role: 'picture', title: 'Split the pull', beats: [{ say: 'Picture the rope and the floor.', show: [figure] }] };
+  const plan = { ...ref, boards: [board] };
+  const { report } = settled(plan, 0);
+  assert.deepEqual(report.errors, []);
+  const [sketch, note] = board.beats[0].show;
+  assert.equal(sketch.type, 'sketch');
+  assert.deepEqual(sketch.shapes.map((x) => [x.id, x.kind]), [['tip', 'point'], ['floor', 'segment']]);
+  assert.deepEqual(sketch.shapes[0].at, [3, 2]);
+  assert.deepEqual([sketch.side, note.type, note.side], ['right', 'note', 'right']);
 });
 test('fixes: lifted inline calculations retain their TeX exponent', () => {
   const blocks = [{ type: 'math', tex: '{{1e-6}}' }, { type: 'figure', items: [{ type: 'math', tex: '{{1e-6}}' }] }];
@@ -413,14 +428,14 @@ test('fixes: lift valid display blocks out of an incompatible figure wrapper', (
     assert.deepEqual(report.errors, []);
     assert.deepEqual(beats[0].show, figure.items.map((block) => ({ ...block, side: 'right' })));
   }
-  const child = { type: 'piston', id: 'cyl', ...COMPONENTS.piston.example };
-  const beats = [{ say: 'Watch it expand.', show: [{ type: 'figure', items: [child] }],
-    cues: [{ do: 'reveal', target: 'cyl.expansion', at: 'expand' }] }];
+  const child = { type: 'sketch', id: 'cyl', ...COMPONENTS.sketch.example };
+  const beats = [{ say: 'Watch the step.', show: [{ type: 'figure', items: [child] }],
+    cues: [{ do: 'reveal', target: 'cyl.step', at: 'step' }] }];
   const plan = { ...ref, boards: [{ role: 'picture', title: 'One component', beats }] };
   const { report } = settled(plan, 0);
   assert.deepEqual(report.errors, []);
   assert.deepEqual(beats[0].show, [child]);
-  assert.equal(beats[0].cues[0].target, 'cyl.expansion');
+  assert.equal(beats[0].cues[0].target, 'cyl.step');
 });
 test('fixes: move beat-derived entries to the board without rewriting them', () => {
   const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
@@ -541,12 +556,6 @@ test('fixes: cues at ids or parts the board does not have are retargeted when un
   assert.deepEqual(report.errors, []);
   // Other case; dropped; the whole component for a highlight; a reveal of nothing dropped; the one component with that part.
   assert.deepEqual(plan.boards[1].beats[1].cues.slice(5).map((c) => c.target), ['cyl', 'cyl', 'cyl.expansion']);
-  // A periodic table's cells are "el_<symbol>".
-  const board = { role: 'step', title: 'Step 1 of 1 · Trend', beats: [{ say: 'Calcium sits lowest.', show: [{ type: 'periodic_snippet', id: 'per', ...COMPONENTS.periodic_snippet.example }],
-    cues: [{ do: 'highlight', target: 'per.Ca' }] }] };
-  const p2 = { ...withFacts(), boards: [plan.boards[0], board] };
-  assert.deepEqual(settled(p2, 1).report.errors, []);
-  assert.equal(board.beats[0].cues[0].target, 'per.el_Ca');
 });
 test('live cue recovery uses only unique targets and narration spans, without editing the board content', () => {
   const say = 'Use the result, now. Repeat this phrase. Repeat this phrase.';
@@ -668,7 +677,7 @@ test('fixes: the answer board gets the verified answer\'s cue, unless its narrat
   said.boards[9].beats[0].say = '19.74 litres: option D.';
   assert.match(settled(said, 9).report.errors.map((e) => e.message).join(), /picks D, but the verified answer is E/);
 });
-test('fixes: cues written on the board go into their beats; a caption a drawing has no field for becomes text', () => {
+test('fixes: cues written on the board go into their beats; unknown block fields are dropped', () => {
   const plan = withFacts();
   const b = plan.boards[3];
   b.cues = b.beats[1].cues;
@@ -678,7 +687,7 @@ test('fixes: cues written on the board go into their beats; a caption a drawing 
   assert.deepEqual(report.errors, []);
   assert.equal(b.cues, undefined);
   assert.deepEqual(b.beats[1].cues.map((c) => c.target), ['bars.work', 'bars.guide']);
-  assert.deepEqual(b.beats[0].show[1], { type: 'text', text: 'where the energy went' });
+  assert.equal(b.beats[0].show[0].caption, undefined);
 });
 test('fixes: numbers with extra or swapped digits are reported, not rewritten', () => {
   const plan = withFacts();
@@ -789,13 +798,14 @@ test('explicit math pairs take precedence; escaped and legacy prices stay litera
 });
 
 await test('live coercion preserves authored values and leaves malformed blocks for repair', async () => {
-  const { coerceBoardText } = await import('./coerce-text.mjs');
-  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bulbs.', show: [
-    { type: 'two_bulbs', id: 'tank', bulbs: [{ gas: 'reservoir', volume: 210 }, { gas: 'target', volume: 360 }] },
+  const { coerceBoardText } = await import('./fix.mjs');
+  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bars.', show: [
+    { type: 'bars', id: 'tank', rows: [{ label: 210, segments: [{ value: 210, label: 360 }] }] },
     { type: 'list', items: 'invalid array' },
   ], side: 'right' }] };
   const expected = structuredClone(board);
-  expected.beats[0].show[0].bulbs.forEach((b) => { b.volume = String(b.volume); });
+  expected.beats[0].show[0].rows[0].label = '210';
+  expected.beats[0].show[0].rows[0].segments[0].label = '360';
   assert.equal(coerceBoardText(board).length, 2);
   assert.deepEqual(board, expected);
 });
@@ -808,10 +818,11 @@ test('fixes: a list left open before the next key is closed', () => {
 
 test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
   const tok = (s) => s.length / 3.5;
-  assert.ok(tok(SHARED_CORE_SYSTEM) >= 1400 && tok(SHARED_CORE_SYSTEM) <= 1950, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
-  assert.ok(tok(BOARD_SYSTEM) <= 1600, `BOARD_SYSTEM: ${Math.round(tok(BOARD_SYSTEM))} tok`);
+  assert.ok(tok(SHARED_CORE_SYSTEM) >= 850 && tok(SHARED_CORE_SYSTEM) <= 1300, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
+  assert.ok(BOARD_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'BOARD_SYSTEM must start with SHARED_CORE_SYSTEM for KV prefix cache reuse');
+  assert.ok(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM) <= 250, `BOARD_SYSTEM suffix: ${Math.round(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 3000], ['explain', 3300], ['teach', 3600]]) {
+  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200]]) {
     const sys = plannerSystem(style);
     assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
     assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
@@ -828,10 +839,9 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     const system = plannerSystem(style);
     assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
     assert.match(system, /"side" on show entries only/);
-    assert.match(system, /\{"do":"reveal","target":"cir\.r6"\}/);
+    assert.match(system, /\{"do":"reveal","target":"s\.step"\}/);
     assert.match(system, /\{"do":"answer","target":"opts\.B"\}/);
     assert.match(system, /highlight\|dim: <id> or <id>\.<part>; reveal: <component>\.<part>; answer\|pick\|strike: <options>\.<letter>/);
-    assert.match(system, /"stack":"12 layers"/);
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
@@ -971,25 +981,17 @@ test('v2 question-board: deterministic synthesis succeeds across all 20 kim101e 
   }
 });
 
-test('v2 components: graph.shade, vectors, circuit, triangle render cleanly and enforce checks', () => {
-  // graph.shade (smooth + Riemann rectangles)
+test('universal components: all 6 primitives render cleanly, enforce checks, and trace numbers', () => {
+  assert.deepEqual(Object.keys(COMPONENTS).sort(), ['bars', 'diagram', 'field', 'graph', 'number_line', 'sketch']);
   const gSmooth = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, label: 'Area' } });
   assert.ok(gSmooth.parts.some(([k]) => k === 'shade'));
   const gRect = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, rectangles: 5 } });
   assert.ok(gRect.parts.find(([k]) => k === 'shade')[1].includes('<rect'));
   assert.ok(COMPONENTS.graph.check({ x: [0, 4], y: [0, 10], shade: { from: 3, to: 1 } }).length > 0);
-  // vectors, circuit, triangle via composeFigure + shownNumbers
-  for (const [name, params] of [
-    ['vectors', COMPONENTS.vectors.example],
-    ['circuit', COMPONENTS.circuit.example],
-    ['triangle', COMPONENTS.triangle.example],
-    ['graph', { x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2' }], shade: { from: 1, to: 3, rectangles: 4 } }],
-  ]) {
-    const f = composeFigure([{ component: name, id: 'c1', params }], new Set());
+  for (const [name, c] of Object.entries(COMPONENTS)) {
+    const f = composeFigure([{ component: name, id: 'c1', params: c.example }], new Set());
     assert.ok(f.w > 0 && f.h > 0 && !/NaN|undefined/.test(f.inner), `${name} composeFigure failed`);
   }
-  assert.ok(COMPONENTS.triangle.check({ sides: [1, 2, 10] }).length > 0);
-  // the general drawings: every direction lays out, parts are named as documented, and bad references are caught
   for (const direction of ['right', 'down', 'cycle']) {
     const r = COMPONENTS.diagram.render({ ...COMPONENTS.diagram.example, direction });
     assert.deepEqual(r.parts.map(([k]) => k), ['q', 'E', 'F', 'q_E', 'E_F', 'caption']);
@@ -1004,7 +1006,7 @@ test('v2 components: graph.shade, vectors, circuit, triangle render cleanly and 
   assert.deepEqual(fld.parts.map(([k]) => k), ['axes', 'arrows', 'loop', 'caption']);
   assert.ok(!/NaN|undefined/.test(JSON.stringify(fld)));
   assert.ok(COMPONENTS.field.check({ x: [0, 1], y: [0, 1], fx: 'z', fy: 'x' }).length > 0);
-  const b = { role: 'step', beats: [{ say: 'Look.', show: [{ type: 'triangle', id: 'tri', sides: [13.5, 14.2, 19.6], right: true }] }] };
+  const b = { role: 'step', beats: [{ say: 'Look.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 20, step: 2, points: [{ id: 'p', value: 13.5 }] }] }] };
   assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
 });
 
@@ -1144,7 +1146,7 @@ test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInline
   assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
 await test('live coercion: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
-  const { coerceBoardText } = await import('./coerce-text.mjs');
+  const { coerceBoardText } = await import('./fix.mjs');
   const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [
     { type: 'code', code: 'def f(n):\n    return n\n' },
     { type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [

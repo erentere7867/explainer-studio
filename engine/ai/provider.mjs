@@ -95,11 +95,12 @@ function geminiUsage(spec, u = {}) {
   return { ...usage, cost: costOf(spec, { ...usage, thinkingApart: true }) };
 }
 
+// Resolves once response headers arrive. Callers time the whole call themselves: DeepSeek's non-streaming endpoint
+// sends headers at once and holds the body open while it generates, so header time says nothing about latency.
 async function fetchWithRetry(url, headers, body, { retries = 3, delayMs = 10e3, signal, log } = {}) {
   for (let attempt = 1; ; attempt++) {
-    const t0 = Date.now();
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), dispatcher, signal });
-    if (res.ok) return { res, ms: Date.now() - t0 };
+    if (res.ok) return { res };
     const text = await res.text();
     const transient = [429, 500, 502, 503, 504].includes(res.status) && !/FreeUsageLimit|insufficient|billing|credit/i.test(text);
     if (!transient || attempt > retries) throw new Error(`HTTP ${res.status} from ${new URL(url).host}: ${text.slice(0, 600)}`);
@@ -172,7 +173,8 @@ async function buildOpenaiMessages(m, system, messages, key, log) {
   };
   const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
   const msg = async (x) => (x.role === 'tool' ? { role: 'tool', tool_call_id: x.tool_call_id, content: x.content }
-    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }) });
+    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }),
+      ...(x.prefix && { prefix: true }) });
   return { messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(msg))], parsed };
 }
 
@@ -196,8 +198,11 @@ async function buildRequest(m, req, isStream) {
   }
   const { url, key, extra } = openaiTarget(m);
   const { messages: built, parsed } = await buildOpenaiMessages(m, system, messages, key, log);
+  // A trailing assistant message marked `prefix` is continued word for word (DeepSeek serves this on /beta).
+  const continuing = messages.at(-1)?.role === 'assistant' && messages.at(-1).prefix;
+  if (continuing && m.provider !== 'deepseek') throw new Error(`${m.provider} cannot continue an answer from a prefix`);
   return {
-    url, headers: { Authorization: `Bearer ${key}` }, parsed,
+    url: continuing ? url.replace('api.deepseek.com/', 'api.deepseek.com/beta/') : url, headers: { Authorization: `Bearer ${key}` }, parsed,
     body: {
       model: m.model, max_tokens: maxTokens, ...(isStream && { stream: true, stream_options: { include_usage: true } }),
       ...(json && !tools && { response_format: { type: 'json_object' } }), ...extra,
@@ -206,105 +211,58 @@ async function buildRequest(m, req, isStream) {
   };
 }
 
-export async function complete(spec, req) {
-  const m = parseModel(spec);
-  m.effort ??= req.effort;
-  const { system, messages, json, log, retry = true } = req;
-  if (m.provider === 'replay' || m.provider === 'agent') {
-    const counts = req.replayState || replayCount, key = `${m.model}|${req.stage}`, n = (counts.get(key) || 0) + 1;
-    counts.set(key, n);
-    const file = join(m.model, `${req.stage}-${n}.txt`);
-    if (!existsSync(file) && m.provider === 'agent' && req.wait) {
-      writePrompt(m.model, req.stage, n, system, messages, json);
-      for (const end = Date.now() + req.wait; !existsSync(file) && Date.now() < end;) await new Promise((r) => setTimeout(r, 500));
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    if (!existsSync(file)) {
-      if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
-      const e = new Error(`answer needed: read ${writePrompt(m.model, req.stage, n, system, messages, json)}, write the reply to ${file}`);
-      e.needResponse = file;
-      throw e;
-    }
-    let text = readFileSync(file, 'utf8'), finish;
-    const cut = /^%finish (\S+)\n/.exec(text);
-    if (cut) { finish = cut[1]; text = text.slice(cut[0].length); }
-    if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
-      const rec = JSON.parse(text);
-      return { text: String(rec.content || ''), toolCalls: rec.tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
-    }
-    return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null }, ms: 0 };
+// Replayed and agent-written answers: a file per call, for offline tests and hand-written runs.
+async function recorded(m, req) {
+  const { system, messages, json } = req;
+  const counts = req.replayState || replayCount, key = `${m.model}|${req.stage}`, n = (counts.get(key) || 0) + 1;
+  counts.set(key, n);
+  const file = join(m.model, `${req.stage}-${n}.txt`);
+  if (!existsSync(file) && m.provider === 'agent' && req.wait) {
+    writePrompt(m.model, req.stage, n, system, messages, json);
+    for (const end = Date.now() + req.wait; !existsSync(file) && Date.now() < end;) await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 300));
   }
-  const { url, headers, body, parsed } = await buildRequest(m, req, false);
-  const stage = req.stage || 'llm';
-  if (m.provider === 'gemini') {
-    const { res, ms } = await withHeartbeat(() => fetchWithRetry(url, headers, body, { log }), { stage });
-    const data = JSON.parse(await res.text()), cand = data.candidates?.[0], parts = cand?.content?.parts || [];
-    const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('');
-    const fcParts = parts.filter((p) => p.functionCall);
-    if (fcParts.length) {
-      return {
-        text, reasoning: null, finish: cand.finishReason, usage: geminiUsage(spec, data.usageMetadata), ms,
-        toolCalls: fcParts.map((p, i) => ({ id: `call_${Date.now()}_${i}`, type: 'function',
-          function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) },
-          ...(p.thoughtSignature && { thoughtSignature: p.thoughtSignature }) })),
-      };
-    }
-    if (!text) throw noText(m, cand?.finishReason, `finishReason ${cand?.finishReason}, block ${data.promptFeedback?.blockReason}`);
-    return { text, finish: cand.finishReason, usage: geminiUsage(spec, data.usageMetadata), ms };
+  if (!existsSync(file)) {
+    if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
+    const e = new Error(`answer needed: read ${writePrompt(m.model, req.stage, n, system, messages, json)}, write the reply to ${file}`);
+    e.needResponse = file;
+    throw e;
   }
-  for (let attempt = 1; ; attempt++) {
-    const { res, ms } = await withHeartbeat(() => fetchWithRetry(url, headers, body, { log, ...(retry ? {} : { retries: 0 }) }), { stage });
-    const data = JSON.parse(await res.text()), c = data.choices?.[0];
-    if (c?.message?.tool_calls?.length) {
-      return { text: c.message.content || '', toolCalls: c.message.tool_calls, reasoning: c.message.reasoning_content || null,
-        finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage), parsed), ms };
-    }
-    if (!c?.message?.content?.trim()) {
-      if (retry && attempt === 1 && json && m.provider === 'deepseek') { log?.(`${m.model}: empty JSON answer, asking again`); continue; }
-      throw noText(m, c?.finish_reason);
-    }
-    return { text: c.message.content, finish: c.finish_reason, usage: withParsingCost(openaiUsage(spec, data.usage), parsed), ms };
+  let text = readFileSync(file, 'utf8'), finish;
+  const cut = /^%finish (\S+)\n/.exec(text);
+  if (cut) { finish = cut[1]; text = text.slice(cut[0].length); }
+  if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
+    const rec = JSON.parse(text);
+    return { text: String(rec.content || ''), toolCalls: rec.tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null } };
   }
+  return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null } };
 }
 
-export async function stream(spec, req, onText) {
-  const m = parseModel(spec);
-  m.effort ??= req.effort;
-  const t0 = Date.now();
-  let firstMs = null;
-  const emit = (d) => { if (!d) return; if (firstMs === null) firstMs = Date.now() - t0; onText(d); };
-  if (m.provider === 'replay' || m.provider === 'agent') {
-    const r = await complete(spec, req);
-    if (req.signal?.aborted) throw req.signal.reason;
-    const delay = Number(process.env.REPLAY_DELAY || 0);
-    for (let i = 0; i < r.text.length; i += 24) {
-      emit(r.text.slice(i, i + 24));
-      if (delay) await new Promise((ok) => setTimeout(ok, delay));
-    }
-    return { ...r, firstMs: firstMs ?? 0, ms: Date.now() - t0 };
-  }
+// One call over the provider's streaming endpoint: text as it arrives, tool calls, usage, time to first token.
+async function streamOnce(m, spec, req, emit) {
   const { url, headers, body, parsed } = await buildRequest(m, req, true);
-  const stage = req.stage || 'llm';
-  const { res } = await withHeartbeat(() => fetchWithRetry(url, headers, body, { retries: 2, delayMs: 5e3, signal: req.signal, log: req.log }), { stage });
-  let text = '', usage = {}, finish = null, reasoning = '';
+  const stage = req.stage || 'llm', t0 = Date.now();
+  let firstMs = null, text = '', usage = {}, finish = null, reasoning = '', blocked = null;
   const toolCalls = [];
+  const say = (d) => { if (!d) return; firstMs ??= Date.now() - t0; text += d; emit(d); };
+  const { res } = await withHeartbeat(() => fetchWithRetry(url, headers, body, { retries: req.retry === false ? 0 : 3, delayMs: 5e3, signal: req.signal, log: req.log }), { stage });
   await withHeartbeat(() => consumeSse(res.body, (data) => {
     if (!data || data === '[DONE]') return;
     const j = JSON.parse(data);
     if (m.provider === 'gemini') {
       const cand = j.candidates?.[0], parts = cand?.content?.parts || [];
-      const d = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('');
-      text += d; emit(d);
+      say(parts.filter((p) => !p.thought && p.text).map((p) => p.text).join(''));
       for (const p of parts) if (p.functionCall) toolCalls.push({
         id: `call_${t0}_${toolCalls.length}`, type: 'function',
         function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) },
         ...(p.thoughtSignature && { thoughtSignature: p.thoughtSignature }),
       });
       if (cand?.finishReason) finish = cand.finishReason;
+      if (j.promptFeedback?.blockReason) blocked = j.promptFeedback.blockReason;
       if (j.usageMetadata) usage = geminiUsage(spec, j.usageMetadata);
     } else {
-      const c = j.choices?.[0], d = c?.delta?.content || '';
-      text += d; emit(d);
+      const c = j.choices?.[0];
+      say(c?.delta?.content || '');
       reasoning += c?.delta?.reasoning_content || '';
       for (const tc of c?.delta?.tool_calls || []) {
         const call = toolCalls[tc.index ?? 0] ||= { id: '', type: 'function', function: { name: '', arguments: '' } };
@@ -317,10 +275,38 @@ export async function stream(spec, req, onText) {
     }
   }), { stage });
   const calls = toolCalls.filter(Boolean);
-  if (calls.length) return { text, toolCalls: calls, reasoning: reasoning || null, finish, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0 };
-  if (!text) throw noText(m, finish);
-  return { text, finish, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs };
+  return { text, finish, blocked, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0, reasoning: reasoning || null, ...(calls.length && { toolCalls: calls }) };
 }
+
+/**
+ * Every model call goes through here, streamed: onText gets the text as it arrives. An empty JSON answer from
+ * DeepSeek (it happens) is asked again once; any other empty answer is an error.
+ */
+export async function stream(spec, req, onText = () => {}) {
+  const m = parseModel(spec);
+  m.effort ??= req.effort;
+  // DeepSeek reasons at "high" unless told otherwise: here reasoning is opt-in, so a call that names no effort is cheap.
+  if (m.provider === 'deepseek') m.effort ??= 'none';
+  if (m.provider === 'replay' || m.provider === 'agent') {
+    const t0 = Date.now(), r = await recorded(m, req);
+    if (req.signal?.aborted) throw req.signal.reason;
+    const delay = Number(process.env.REPLAY_DELAY || 0);
+    for (let i = 0; i < r.text.length; i += 24) {
+      onText(r.text.slice(i, i + 24));
+      if (delay) await new Promise((ok) => setTimeout(ok, delay));
+    }
+    return { ...r, firstMs: 0, ms: Date.now() - t0 };
+  }
+  for (let attempt = 1; ; attempt++) {
+    const { blocked, ...r } = await streamOnce(m, spec, req, onText);
+    if (r.toolCalls || r.text.trim()) return r;
+    if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
+    throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);
+  }
+}
+
+/** A call whose answer is only needed whole. */
+export const complete = (spec, req) => stream(spec, req);
 
 export async function consumeSse(body, onEvent) {
   const decoder = new TextDecoder();

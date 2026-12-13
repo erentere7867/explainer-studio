@@ -181,7 +181,6 @@ function compactType(s) {
   if (s.type === 'object' && s.properties) {
     const keys = Object.keys(s.properties), req = s.required || [];
     if (!req.length && keys.join(',') === 'label,color') return 'L';
-    if (!req.length && keys.join(',') === 'label,note,color') return 'LN';
     return `{${compactObj(s)}}`;
   }
   return ':o';
@@ -200,9 +199,6 @@ function compactParts(doc) {
     .replace(/then each (\w+) and (\w+) by its id/g, '$1/$2 ids')
     .replace(/then each (\w+), (\w+) and (\w+) by its id/g, '$1/$2/$3 ids')
     .replace(/(?:then )?each (\w+) (?:by|with) (?:its|an) id/g, '$1 ids')
-    .replace(/one per subshell, by its id/g, 'subshell ids')
-    .replace(/then el_<Symbol> for each element, then each trend by its id/g, 'el_<Sym>,trend ids')
-    .replace(/then mix if mixed is given/g, 'mix')
     .replace(/(\w+0), (\w+1)\.\.\.(?: and (\w+1), (\w+2)\.\.\.)?/g, (_, a, _b, c) => (c ? `${a}..,${c}..` : `${a}..`))
     .replace(/,\s*/g, ',');
 }
@@ -210,17 +206,17 @@ function compactParts(doc) {
 export function catalogue({ components = Object.keys(COMPONENTS), blocks = true, compact = false } = {}) {
   const lines = [];
   if (blocks) {
-    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
+    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), code(lines), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
     else { lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")', ...Object.entries(BLOCKS).map(([t, b]) => `- ${t}: ${b.doc}`), ''); }
   }
-  if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings, e.g. "stack":"12 layers"; n=num,i=int,b=bool; L={label?,color?}; LN={label?,note?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
+  if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings; n=num,i=int,b=bool; L={label?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
   for (const t of components) {
     const c = COMPONENTS[t];
     if (compact) { const parts = compactParts(c.doc); lines.push(`${t}{${compactObj(c.params)}}${parts ? `|${parts}` : ''}`); }
     else lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
   }
   if (blocks) {
-    if (compact) lines.push('CUES (do+target; same board): highlight|dim: <id> or <id>.<part>; reveal: <component>.<part>; answer|pick|strike: <options>.<letter>. Optional at (in say), hold (positive seconds or "forever"). {"do":"reveal","target":"cir.r6"}; verified B: {"do":"answer","target":"opts.B"}.',
+    if (compact) lines.push('CUES (do+target; same board): highlight|dim: <id> or <id>.<part>; reveal: <component>.<part>; answer|pick|strike: <options>.<letter>. Optional at (in say), hold (positive seconds or "forever"). {"do":"reveal","target":"s.step"}; verified B: {"do":"answer","target":"opts.B"}.',
       'Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
     else lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)', ...Object.entries(CUES).map(([k, d]) => `- ${k}: ${d}`), '', MARKUP);
   }

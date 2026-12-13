@@ -1,11 +1,10 @@
-// Credits, rate limits, daily circuit-breaker, and exact lesson cache keys in SQLite.
-import { createHash } from 'node:crypto';
+// Credits, rate limits, daily circuit-breaker, and canonical lesson-plan cache style keys.
 import { SETTINGS } from '../engine/settings.mjs';
 import { openSqlite } from './sqlite.mjs';
 
 const STAGE = Object.fromEntries(SETTINGS.map((x) => [x.key, x.stage]));
-export const COSTS = { quick: 1, explain: 2, teach: 4, topic: 4, narrate: 1, mp4: 2, prefetch: 1 };
-export const CACHE_VERSION = 2;
+export const COSTS = { quick: 1, explain: 2, teach: 4, topic: 4, narrate: 1, mp4: 2 };
+export const CACHE_VERSION = 3;
 export const TOPIC_VERSION = 3;
 const SERVER = '~server';
 
@@ -18,8 +17,7 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     CREATE INDEX IF NOT EXISTS entries_ref ON entries (ref);
     CREATE UNIQUE INDEX IF NOT EXISTS entries_refund ON entries (ref) WHERE kind = 'refund';
     CREATE TABLE IF NOT EXISTS uploads (user TEXT NOT NULL, at INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS uploads_user_at ON uploads (user, at);
-    CREATE TABLE IF NOT EXISTS lessons (key TEXT PRIMARY KEY, dir TEXT NOT NULL, at INTEGER NOT NULL);`);
+    CREATE INDEX IF NOT EXISTS uploads_user_at ON uploads (user, at);`);
   const st = {
     balance: q('SELECT COALESCE(SUM(delta), 0) AS b FROM entries WHERE user = ?'),
     count: q('SELECT COUNT(*) AS n FROM entries WHERE user = ?'),
@@ -29,9 +27,6 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
     pruneUploads: q('DELETE FROM uploads WHERE at < ?'),
     countUploads: q('SELECT COUNT(*) AS n FROM uploads WHERE user = ? AND at >= ?'),
     insertUpload: q('INSERT INTO uploads (user, at) VALUES (?, ?)'),
-    getCached: q('SELECT dir FROM lessons WHERE key = ?'),
-    putCached: q('INSERT OR REPLACE INTO lessons (key, dir, at) VALUES (?, ?, ?)'),
-    dropCached: q('DELETE FROM lessons WHERE dir = ?'),
   };
   const dayStart = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
   const balanceCache = new Map(), active = new Map();
@@ -90,18 +85,18 @@ export function openLedger(fileOrDb, { startCredits = 100, dailyCap = Infinity, 
       st.insertUpload.run(user, now);
       return true;
     }),
-    cached: (key) => st.getCached.get(key)?.dir || null,
-    remember: (key, dir) => st.putCached.run(key, dir, Date.now()),
-    forget: (dir) => st.dropCached.run(dir),
   };
 }
 
-const normText = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').replace(/([.,;:!?])\1+/g, '$1').trim();
-const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
 
-export function lessonKeys(q, settings = {}, constants = '', narrator = null, variant = '') {
-  const pick = (stages) => sorted(Object.fromEntries(Object.entries(settings || {}).filter(([k]) => stages.includes(STAGE[k] || 'plan'))));
-  const plan = hash([CACHE_VERSION, normText(q.text), (q.options || []).map(normText), q.key || null, normText(constants), pick(['plan']), ...(variant ? [variant] : [])]);
-  return { plan, full: hash([plan, pick(['narration', 'build', 'render']), narrator]) };
+export function planStyleKey(explanation = 'teach', settings = {}, key = null, variant = '') {
+  const planOpts = sorted(Object.fromEntries(Object.entries(settings || {}).filter(([k]) => (STAGE[k] || 'plan') === 'plan' && k !== 'explanation')));
+  return [
+    explanation || 'teach',
+    key ? `k:${key}` : '',
+    Object.keys(planOpts).length ? JSON.stringify(planOpts) : '',
+    variant,
+    explanation === 'topic' ? `v${TOPIC_VERSION}` : '',
+  ].filter(Boolean).join('|');
 }
