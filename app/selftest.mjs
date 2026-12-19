@@ -119,12 +119,22 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
     ['4.2 kilojoules', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
     ['19.74 flurbles', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
     ['3 moles of gas', { options: [], unit: 'mol', answer: { value: 3, unit: 'mol' } }],
+    ['60 mph', { options: [], unit: 'mi/h', answer: { value: 60, unit: 'mi/h' } }],
+    ['60 kph', { options: [], unit: 'km/h', answer: { value: 60, unit: 'km/h' } }],
+    ['60 kmh', { options: [], unit: 'km/h', answer: { value: 60, unit: 'km/h' } }],
+    ['5 kgs', { options: [], unit: 'kg', answer: { value: 5, unit: 'kg' } }],
+    ['2 mols', { options: [], unit: 'mol', answer: { value: 2, unit: 'mol' } }],
+    ['3 lbs', { options: [], unit: 'lb', answer: { value: 3, unit: 'lb' } }],
+    ['12 cms', { options: [], unit: 'cm', answer: { value: 12, unit: 'cm' } }],
+    ['100 cms', { options: [], unit: 'm', answer: { value: 1, unit: 'm' } }],
   ];
   for (const [typed, q] of naturalCases) {
     assert.equal(judge(typed, q.answer), true, `judge(${typed})`);
     assert.equal(judgeDetail(typed, q.answer).correct, true, `judgeDetail(${typed})`);
     assert.equal(checkReply(q, typed).correct, true, `checkReply(${typed})`);
   }
+  assert.equal(inUnit({ value: 5000, unit: 'g' }, 'kgs'), 5);
+  assert.equal(inUnit({ value: 5, unit: 'ms' }, 's'), 0.005);
   // Megaohms must not trigger the molarity rewrite (M -> mol/L).
   assert.equal(inUnit({ value: 4.7, unit: 'MΩ' }, 'kΩ'), 4700);
   assert.equal(inUnit({ value: 4700, unit: 'kΩ' }, 'MΩ'), 4.7);

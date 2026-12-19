@@ -7,7 +7,7 @@ const BASE_UNITS = new Set([
   '°C', '°F', 'deg', 'rad', 'sr', 'lm', 'lx', 'Bq', 'Gy', 'Sv', 'kat',
   'bar', 'atm', 'torr', 'mmHg', 'psi', 'cal', 'eV', 'u', 'Da', 'amu',
   'in', 'ft', 'yd', 'mi', 'oz', 'lb', 'gal', 'qt', 'pt', 'fl',
-  '%', 'ppm', 'ppb', 'Å', 'rpm', 'mph', 'kph', 'kmh', 'bit', 'B', 'ohm',
+  '%', 'ppm', 'ppb', 'Å', 'rpm', 'bit', 'B', 'ohm',
 ]);
 const SINGLE_CI = new Set(['j', 'k', 'n', 'v', 'w']);
 const pre = (p) => (p ? WORD_PRE[p.toLowerCase()] : '');
@@ -32,13 +32,30 @@ const normUnit = (u) => String(u ?? '').trim()
   .replace(/\bkilohms?\b/gi, 'kΩ')
   .replace(/\bkelvins?\b/gi, 'K').replace(/\bhertz\b/gi, 'Hz')
   .replace(/\b(?:seconds?|secs?)\b/gi, 's').replace(/\b(?:minutes?|mins?)\b/gi, 'min').replace(/\b(?:hours?|hrs?)\b/gi, 'h')
+  .replace(/\bmph\b/gi, '(mi/h)').replace(/\b(?:kph|kmh)\b/gi, '(km/h)')
   .replace(/\bkj\b/gi, 'kJ').replace(/\bkpa\b/gi, 'kPa')
   .replace(/(?<![A-Za-zµμ])([mµμunp]?)M(?![A-Za-zΩ])/g, (_, x) => `(${x === 'u' || x === 'μ' ? 'µ' : x}mol/L)`)
   .replace(/\bmolar\b/gi, '(mol/L)')
   .replace(/\bdeg(?:rees?)?\s*([CF])\b/gi, '°$1').replace(/\^\s*°/g, '°').replace(/[·×⋅]/g, '*').trim();
 
-const canonAtom = (r) => (/^°[CF]$/i.test(r) ? `°${r[1].toUpperCase()}` : r === 'l' ? 'L'
-  : /^[GMkdcmµμunp]l$/.test(r) ? `${r[0]}L` : r.replace(/μ/g, 'µ'));
+const isKnownAtom = (a) => {
+  if (BASE_UNITS.has(a) || SINGLE_CI.has(a)) return true;
+  const low = a.toLowerCase();
+  for (const b of BASE_UNITS) if (b.length > 1 && b.toLowerCase() === low) return true;
+  if (a.length >= 2 && PREFIX[a[0]]) {
+    const rest = a.slice(1);
+    if (BASE_UNITS.has(rest) || SINGLE_CI.has(rest)) return true;
+    const rlow = rest.toLowerCase();
+    for (const b of BASE_UNITS) if (b.length > 1 && b.toLowerCase() === rlow) return true;
+  }
+  return false;
+};
+
+const canonAtom = (r) => {
+  const c = /^°[CF]$/i.test(r) ? `°${r[1].toUpperCase()}` : r === 'l' ? 'L'
+    : /^[GMkdcmµμunp]l$/.test(r) ? `${r[0]}L` : r.replace(/μ/g, 'µ');
+  return c.endsWith('s') && c.length > 2 && !isKnownAtom(c) && isKnownAtom(c.slice(0, -1)) ? c.slice(0, -1) : c;
+};
 
 export function unitFactors(u) {
   const s = normUnit(u);
@@ -103,21 +120,6 @@ export function unitFactors(u) {
 const keyOf = (f) => f && Object.keys(f).sort().map((k) => `${k}^${f[k]}`).join(' ');
 export const unitKey = (u) => keyOf(unitFactors(u));
 export const sameUnit = (a, b) => { const ka = unitKey(a); return ka !== null && ka === unitKey(b); };
-
-const isKnownCore = (a) => {
-  if (BASE_UNITS.has(a) || SINGLE_CI.has(a)) return true;
-  const low = a.toLowerCase();
-  for (const b of BASE_UNITS) if (b.length > 1 && b.toLowerCase() === low) return true;
-  if (a.length >= 2 && PREFIX[a[0]]) {
-    const rest = a.slice(1);
-    if (BASE_UNITS.has(rest) || SINGLE_CI.has(rest)) return true;
-    const rlow = rest.toLowerCase();
-    for (const b of BASE_UNITS) if (b.length > 1 && b.toLowerCase() === rlow) return true;
-  }
-  return false;
-};
-
-const isKnownAtom = (a) => isKnownCore(a) || (a.endsWith('s') && a.length > 2 && isKnownCore(a.slice(0, -1)));
 
 /** True when a non-empty parsed unit string uses only recognised unit symbols (including cancelled units like m/m). */
 export function isKnownUnit(u) {
