@@ -124,6 +124,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     deleteCacheByJob: q('DELETE FROM lesson_cache WHERE source_job = ?'),
     deleteCacheByKey: q('DELETE FROM lesson_cache WHERE key = ?'),
     putTemplate: q('INSERT INTO question_bank (id, source_key, concepts_json, level, kind, template_json, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(id) DO UPDATE SET source_key=excluded.source_key, concepts_json=excluded.concepts_json, level=excluded.level, kind=excluded.kind, template_json=excluded.template_json'),
+    getTemplate: q('SELECT * FROM question_bank WHERE id = ?'),
     deleteTplConcepts: q('DELETE FROM question_bank_concepts WHERE template_id = ?'),
     insertTplConcept: q('INSERT OR IGNORE INTO question_bank_concepts (template_id, concept) VALUES (?, ?)'),
     deleteBankByJob: q('DELETE FROM question_bank WHERE source_key = ? OR source_key LIKE ?'),
@@ -142,6 +143,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     cacheStats: q('SELECT COUNT(*) AS lessons FROM lesson_cache'),
   };
   const mapJob = (row) => { const d = row && safeJsonParse(row.data_json, null); return d && typeof d === 'object' ? { ...d, userId: row.user_id } : null; };
+  const mapTemplate = (r) => (r ? { id: r.id, sourceKey: r.source_key, concepts: safeJsonParse(r.concepts_json, []), level: r.level, kind: r.kind, template: safeJsonParse(r.template_json, {}), uses: r.uses, createdAt: r.created_at } : null);
 
   return {
     db, checkpoint, close,
@@ -265,23 +267,27 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       });
       return finalId;
     },
-    findQuestionTemplates({ sourceKey = '', concepts = [], level = null, limit = 10 } = {}) {
+    getQuestionTemplate: (id) => mapTemplate(st.getTemplate.get(String(id || ''))),
+    findQuestionTemplates({ sourceKey = '', concepts = [], level = null, fallbackLevel = false, limit = 10 } = {}) {
       const wanted = normConcepts(concepts), key = String(sourceKey || ''), cap = Math.max(1, Number(limit) || 10);
       const where = [], params = [];
-      if (level != null) { where.push('qb.level = ?'); params.push(Number(level)); }
+      const hasLevel = level != null, lvl = hasLevel ? Number(level) : null;
+      if (hasLevel && !fallbackLevel) { where.push('qb.level = ?'); params.push(lvl); }
       if (key || wanted.length) {
         const or = [];
         if (key) { or.push('qb.source_key = ?'); params.push(key); }
         if (wanted.length) { or.push(`qb.id IN (SELECT template_id FROM question_bank_concepts WHERE concept IN (${wanted.map(() => '?').join(', ')}))`); params.push(...wanted); }
         where.push(`(${or.join(' OR ')})`);
       }
+      const orderBy = hasLevel && fallbackLevel ? 'ABS(qb.level - ?) ASC, qb.uses ASC, qb.created_at DESC' : 'qb.uses ASC, qb.created_at DESC';
+      if (hasLevel && fallbackLevel) params.push(lvl);
       params.push(Math.max(cap * 4, 40));
-      return q(`SELECT qb.* FROM question_bank qb${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY qb.uses ASC, qb.created_at DESC LIMIT ?`).all(...params)
+      return q(`SELECT qb.* FROM question_bank qb${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${orderBy} LIMIT ?`).all(...params)
         .map((r) => {
-          const rowConcepts = safeJsonParse(r.concepts_json, []);
-          const score = (key && r.source_key === key ? 1000 : 0) + wanted.filter((c) => rowConcepts.includes(c)).length;
-          return { score, item: { id: r.id, sourceKey: r.source_key, concepts: rowConcepts, level: r.level, kind: r.kind, template: safeJsonParse(r.template_json, {}), uses: r.uses, createdAt: r.created_at } };
-        }).sort((a, b) => (b.score - a.score) || (a.item.uses - b.item.uses) || (b.item.createdAt - a.item.createdAt)).slice(0, cap).map((m) => m.item);
+          const item = mapTemplate(r);
+          const score = (key && r.source_key === key ? 1000 : 0) + wanted.filter((c) => item.concepts.includes(c)).length;
+          return { score, levelDist: hasLevel ? Math.abs(r.level - lvl) : 0, item };
+        }).sort((a, b) => (b.score - a.score) || (a.levelDist - b.levelDist) || (a.item.uses - b.item.uses) || (b.item.createdAt - a.item.createdAt)).slice(0, cap).map((m) => m.item);
     },
     bumpTemplateUse: (id) => st.bumpTemplateUse.run(String(id || '')),
 

@@ -1,14 +1,14 @@
 // Learner hooks (watch, tutor, quiz, changes) and spaced-repetition review routes.
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { answerText, checkReply, publicQuestion, questionValues } from '../../engine/ai/quiz.mjs';
+import { answerText, checkReply, questionValues } from '../../engine/ai/quiz.mjs';
 import { vetEvents } from '../../engine/ai/tutor.mjs';
 import { clampTz, readJson, send, startNdjson } from '../http.mjs';
 import { DAY, boardConcepts, confidence, jobEntries, lessonConcepts, lookupJob, mastery, normalizeConcept, openLearner, statusOf, two } from '../learner.mjs';
-import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
+import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from '../quiz-service.mjs';
 
 const ROUND = { lessons: 3, questions: 4, perLesson: 2, keep: 3 * DAY };
-const outcome = (correct, tries) => (correct ? (tries > 1 ? 0.6 : 1) : 0);
+const outcome = (correct, tries, hintsUsed = 0) => (correct ? (tries > 1 ? 0.6 : hintsUsed > 0 ? 0.7 : 1) : 0);
 
 export function createLearning({ data, user, jobs, context, llm, log = console.log, db = null, memory = null, resolveUser = null }) {
   const learner = openLearner(db?.db || join(data, 'app.sqlite'));
@@ -277,22 +277,31 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       } catch (e) { log(`review: ${e.message}`); return send(res, 502, { error: 'The review could not be made just now. Try again.' }); }
       if (!round) return send(res, 404, { error: 'Nothing to review yet: finish a lesson first.' });
       learner.saveRound(uid, round, 'served');
-      return send(res, 200, { round: round.id, concepts: round.concepts, ...(round.fromBank && { fromBank: true }), questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })) });
+      return send(res, 200, { round: round.id, concepts: round.concepts, ...(round.fromBank && { fromBank: true }), questions: round.questions.map((q) => ({ ...clientQuestion(q), concepts: q.concepts })) });
     }
     if ((p === '/api/review/answer' || p === '/api/practice/answer') && req.method === 'POST') {
       const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
       if (!q) return send(res, 404, { error: 'no such question' });
       if (q.final) return send(res, 200, q.final);
-      const { result, done, reply } = gradeQuizAnswer(q, body);
-      if (done) {
+      const { result, done, isHint, reply } = gradeQuizAnswer(q, body);
+      if (done && !isHint) {
         const cs = q.concepts?.length ? q.concepts : (round.concepts?.slice(0, 1) || []);
-        reply.mastery = cs.length ? (learner.record(uid, { kind: 'review', job: q.job || null, part: q.part || null, concepts: cs, o: outcome(result.correct, q.tries),
-          ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, mistake: q.mistake, ...(round.mode && { mode: round.mode }) } }) || []) : [];
+        reply.mastery = cs.length ? (learner.record(uid, { kind: 'review', job: q.job || null, part: q.part || null, concepts: cs, o: outcome(result.correct, q.tries, q.hintsUsed || 0),
+          ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, ...(q.hintsUsed && { hintsUsed: q.hintsUsed }), mistake: q.mistake, ...(round.mode && { mode: round.mode }) } }) || []) : [];
         q.final = reply;
       }
       learner.saveRound(uid, round, 'served');
-      if (p === '/api/review/answer' && round.questions.every((x) => x.final)) prepare(uid);
+      if (p === '/api/review/answer' && done && round.questions.every((x) => x.final)) prepare(uid);
       return send(res, 200, reply);
+    }
+    if (p === '/api/practice/twin' && req.method === 'POST') {
+      const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
+      if (!q) return send(res, 404, { error: 'no such question' });
+      const twin = await makeTwin(db, q, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
+      if (!twin) return send(res, 404, { error: 'no twin available for this question' });
+      round.questions.push(twin);
+      learner.saveRound(uid, round, 'served');
+      return send(res, 200, { round: round.id, question: { ...clientQuestion(twin), concepts: twin.concepts } });
     }
     if (p === '/api/practice/round' && req.method === 'POST') {
       const body = await readJson(req, 32 * 1024);
@@ -304,7 +313,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
         try {
           const round = await makePractice(uid, body, { onQuestion: (q, r) => {
             if (!opened) { opened = true; write({ type: 'round', round: r.id, mode: r.mode, topic: r.topic, courseId: r.courseId, courseName: r.courseName }); }
-            write({ type: 'question', question: { ...publicQuestion(q), concepts: q.concepts } });
+            write({ type: 'question', question: { ...clientQuestion(q), concepts: q.concepts } });
           } });
           if (!round) write({ type: 'error', error: 'Provide a topic, course, or concept to practise.' });
           else { learner.saveRound(uid, round, 'served'); write({ type: 'done', durationSec: round.durationSec, concepts: round.concepts, ...(round.fromBank && { fromBank: true }) }); }
@@ -320,7 +329,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       return send(res, 200, {
         round: round.id, mode: round.mode, topic: round.topic, courseId: round.courseId, courseName: round.courseName,
         durationSec: round.durationSec, concepts: round.concepts, ...(round.fromBank && { fromBank: true }),
-        questions: round.questions.map((q) => ({ ...publicQuestion(q), concepts: q.concepts })),
+        questions: round.questions.map((q) => ({ ...clientQuestion(q), concepts: q.concepts })),
       });
     }
     if (p === '/api/practice/submit' && req.method === 'POST') {
@@ -361,7 +370,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       if (result.mistake && !firstMistake.has(ref)) { firstMistake.set(ref, result.mistake.says); if (firstMistake.size > 500) firstMistake.delete(firstMistake.keys().next().value); }
       if (!done) return;
       const mistake = firstMistake.get(ref); firstMistake.delete(ref);
-      signal(job, part, 'quiz', conceptsOf(job, part, ctx), { o: outcome(result.correct, q.tries), ref, data: { correct: result.correct, tries: q.tries || 0, mistake } });
+      signal(job, part, 'quiz', conceptsOf(job, part, ctx), { o: outcome(result.correct, q.tries, q.hintsUsed || 0), ref, data: { correct: result.correct, tries: q.tries || 0, ...(q.hintsUsed && { hintsUsed: q.hintsUsed }), mistake } });
     }),
     changed: guard((job, part, ctx, kind, bi) => { signal(job, part, kind === 'slower' ? 'slower' : 'detour', boardConcepts(ctx.plan, bi, conceptsOf(job, part, ctx)), { data: { board: bi } }); }),
     profile: guard((job, part) => learner.learnerProfile(jobUid(job), conceptsOf(job, part)), ''),

@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { evalExpr, exprNames } from '../plan/components.mjs';
 import { knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
+import { diagnoseReply, near, parseReply } from '../shared/answer-check.mjs';
 import { LETTERS, formatOptions } from '../shared/text.mjs';
 import { inUnit } from '../shared/units.mjs';
 import { leaked, workedNumbers } from './check.mjs';
@@ -25,7 +26,6 @@ const VERIFY_SYSTEM = `Solve the question independently, from first principles, 
 In the program compute the answer and call answer(value, unit="...") for a numeric answer, or answer(choice="...") with the exact text of the right choice. If the question is impossible, ambiguous or self-contradictory as written (an actual yield above the theoretical one, missing data), call invalid("why") instead. Everything in math is imported; sympy and fractions may be imported. No print.`;
 
 const MAX = { questions: 8, steps: 4, options: 4, given: 4 };
-const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
 const POSITIVE = /^(?:[pnµμmckM]?(?:m|g|L|l|mol|s|Hz)|K|min|h|days?|years?|atoms?|molecules?|cm\^?[23]|m\^?[23]|dm\^?3|in|ft)$/;
 const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
 const sameChoice = (option, choice) => choice != null && bare(option) === bare(choice);
@@ -189,7 +189,7 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
   // Only digits the template itself types count: a filled value or a worked-out {{n-1}} is the program's.
   const typed = template.steps.flatMap((s) => numbersIn(s.replace(PLACE, ' @ '))).find((t) => !matchNumber(t, known).ok && !worked.has(t));
   if (typed) return { why: `a step types ${typed}, which the program did not compute` };
-  const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, facts, steps };
+  const r = rng(`${seed}:options`), q = { id: randomBytes(4).toString('hex'), text, unit: clean(answer.unit, 20), concepts: template.concepts, givens: Object.keys(template.given || {}), facts, steps };
   if (template.options.length) {
     const k = template.options.findIndex((o) => sameChoice(o, answer.choice));
     if (k < 0) return { why: `the program chose "${clean(answer.choice, 60)}", which is not one of the choices` };
@@ -297,10 +297,11 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
       const check = await crossCheck(p.question, { llm, log });
       calls++; addUsage(usage, check.usage);
       if (!check.ok) return void rejected.push(check.why);
+      const saved = { ...p.template, kind: p.question.options.length ? 'mc' : 'open', unit: p.question.unit };
+      templates.push(saved);
       if (questions.length >= n) return;
       questions.push(p.question);
-      templates.push({ ...p.template, kind: p.question.options.length ? 'mc' : 'open', unit: p.question.unit });
-      await onQuestion(p.question);
+      await onQuestion(p.question, saved);
     });
   };
   for (let attempt = 1; attempt <= 2 && questions.length < n; attempt++) {
@@ -351,40 +352,11 @@ export function topicRequest({ topic = '', course = '', concepts = [], summary =
 }
 
 // ── answering ───────────────────────────────────────────────────────────────────────────────────
-export function parseReply(s) {
-  const t = String(s || '').trim();
-  const opt = /^\(?([A-Ha-h])\)?[.)]?$/.exec(t);
-  if (opt) return { option: opt[1].toUpperCase() };
-  const m = /^([-−+]?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*([-−+]?\d+))?\s*(.*)$/.exec(t);
-  if (!m) return null;
-  const value = Number(m[1].replace(',', '.').replace('−', '-')) * 10 ** Number((m[2] || '0').replace('−', '-'));
-  return Number.isFinite(value) ? { value, unit: m[3].trim() } : null;
-}
-const optionValue = (o) => parseReply(o)?.value ?? null;
+export { parseReply };
 
 export function checkReply(q, reply, { tol = 0.02 } = {}) {
-  const r = parseReply(reply);
-  if (!r) return { correct: false, why: 'unreadable' };
-  const named = (m) => (m ? { why: 'mistake', mistake: { name: m.name, says: m.says } } : {});
-  if (q.options.length) {
-    let given = r.option;
-    if (!given) {
-      const k = q.options.findIndex((o) => optionValue(o) != null && near(r.value, optionValue(o), tol));
-      if (k < 0) return { correct: false, why: 'not an option' };
-      given = LETTERS[k];
-    }
-    const correct = given === q.answer.option;
-    return { correct, given, ...(!correct && named(q.mistakes?.find((m) => m.option === given))) };
-  }
-  if (r.value == null || q.answer.value == null) return { correct: false, why: 'unreadable' };
-  const v = inUnit(r, q.unit), ans = q.answer.value;
-  if (v != null && near(v, ans, tol)) return { correct: true };
-  if (near(r.value, ans, tol)) return { correct: false, why: 'unit' };
-  if (v == null) return { correct: false };
-  const m = q.mistakes?.find((x) => typeof x.value === 'number' && near(v, x.value, tol));
-  if (m) return { correct: false, ...named(m) };
-  const ratio = v / ans, p10 = Math.round(Math.log10(Math.abs(ratio)));
-  return p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol ? { correct: false, why: 'power of ten' } : { correct: false };
+  const { value, unit, ...rest } = diagnoseReply(q, reply, { tol });
+  return rest;
 }
 
 export const questionValues = (q) => knownValues({ facts: Object.fromEntries(Object.entries(q.facts || {}).filter(([, f]) => f?.value != null)), source: { text: q.text, options: q.options } }).values;
@@ -400,6 +372,7 @@ export async function drawFromBank(db, { userId, jobId, part, sourceKey, concept
   for (let i = 0; i < Math.max(tpls.length, n * 2) && questions.length < n; i++) {
     const entry = tpls[i % tpls.length], made = await instantiate(entry.template, { kind, index: questions.length });
     if (!made.question || seen.has(made.question.text.toLowerCase())) continue;
+    made.question.templateId = entry.id;
     db.bumpTemplateUse(entry.id);
     seen.add(made.question.text.toLowerCase());
     questions.push(made.question);
