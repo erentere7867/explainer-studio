@@ -54,6 +54,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
   const hasColumn = (table, column) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
   if (!hasColumn('lesson_cache', 'audio_sig')) db.exec('ALTER TABLE lesson_cache ADD COLUMN audio_sig TEXT');
   if (!hasColumn('lesson_runs', 'unchecked')) db.exec('ALTER TABLE lesson_runs ADD COLUMN unchecked INTEGER');
+  if (!hasColumn('question_bank', 'language')) db.exec("ALTER TABLE question_bank ADD COLUMN language TEXT NOT NULL DEFAULT ''");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_question_bank_lang_level ON question_bank(language, level, uses ASC, created_at DESC)');
   // Numbered schema changes, each run once in order; PRAGMA user_version records how many have run.
   const MIGRATIONS = [
     // 1. Sessions keep only a hash of their token (and every old session ends); sign-in by email code, Google or Apple;
@@ -123,7 +125,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     findLooseCache: q('SELECT * FROM lesson_cache WHERE loose_fp = ? AND style = ? AND cache_version = ? ORDER BY created_at DESC'),
     deleteCacheByJob: q('DELETE FROM lesson_cache WHERE source_job = ?'),
     deleteCacheByKey: q('DELETE FROM lesson_cache WHERE key = ?'),
-    putTemplate: q('INSERT INTO question_bank (id, source_key, concepts_json, level, kind, template_json, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(id) DO UPDATE SET source_key=excluded.source_key, concepts_json=excluded.concepts_json, level=excluded.level, kind=excluded.kind, template_json=excluded.template_json'),
+    putTemplate: q('INSERT INTO question_bank (id, source_key, concepts_json, level, kind, language, template_json, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(id) DO UPDATE SET source_key=excluded.source_key, concepts_json=excluded.concepts_json, level=excluded.level, kind=excluded.kind, language=excluded.language, template_json=excluded.template_json'),
     getTemplate: q('SELECT * FROM question_bank WHERE id = ?'),
     deleteTplConcepts: q('DELETE FROM question_bank_concepts WHERE template_id = ?'),
     insertTplConcept: q('INSERT OR IGNORE INTO question_bank_concepts (template_id, concept) VALUES (?, ?)'),
@@ -133,7 +135,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     upsertRollup: q('INSERT INTO usage_rollups (user_id, total_usd, lesson_usd_sum, lesson_paid_count, quiz_usd_sum, quiz_paid_count, cache_lessons, cache_quizzes, saved_usd_explicit, input_tokens, cached_tokens, output_tokens, thinking_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET total_usd=total_usd+excluded.total_usd, lesson_usd_sum=lesson_usd_sum+excluded.lesson_usd_sum, lesson_paid_count=lesson_paid_count+excluded.lesson_paid_count, quiz_usd_sum=quiz_usd_sum+excluded.quiz_usd_sum, quiz_paid_count=quiz_paid_count+excluded.quiz_paid_count, cache_lessons=cache_lessons+excluded.cache_lessons, cache_quizzes=cache_quizzes+excluded.cache_quizzes, saved_usd_explicit=saved_usd_explicit+excluded.saved_usd_explicit, input_tokens=input_tokens+excluded.input_tokens, cached_tokens=cached_tokens+excluded.cached_tokens, output_tokens=output_tokens+excluded.output_tokens, thinking_tokens=thinking_tokens+excluded.thinking_tokens'),
     getRollup: q('SELECT * FROM usage_rollups WHERE user_id = ?'),
     globalAverages: q('SELECT COALESCE(SUM(lesson_usd_sum), 0) AS lessonUsd, COALESCE(SUM(lesson_paid_count), 0) AS lessonCount, COALESCE(SUM(quiz_usd_sum), 0) AS quizUsd, COALESCE(SUM(quiz_paid_count), 0) AS quizCount FROM usage_rollups'),
-    usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth, COALESCE(SUM(CASE WHEN from_cache = 0 AND at >= ? THEN usd ELSE 0 END), 0) AS usdMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
+    usageWindowCounts: q("SELECT COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsMonth, COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND at >= ? THEN 1 ELSE 0 END), 0) AS lessonsCachedMonth, COALESCE(SUM(CASE WHEN kind = 'video' AND at >= ? THEN 1 ELSE 0 END), 0) AS videosMonth, COALESCE(SUM(CASE WHEN kind IN ('tutor', 'agent', 'quiz', 'review', 'practice', 'exam') AND at >= ? THEN 1 ELSE 0 END), 0) AS tutorDay, COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND at >= ? THEN 1 ELSE 0 END), 0) AS bankHitsMonth, COALESCE(SUM(CASE WHEN from_cache = 0 AND at >= ? THEN usd ELSE 0 END), 0) AS usdMonth FROM usage_events WHERE user_id = ? AND at >= ?"),
     anonymizeUsageByJob: q('UPDATE usage_events SET job_id = NULL, part = NULL WHERE job_id = ?'),
     listUsageEvents: q('SELECT id, user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, credits, from_cache, ms, at FROM usage_events WHERE user_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
     insertLessonRun: q('INSERT INTO lesson_runs (job_id, part, user_id, style, first_board, last_board, stall, boards, held, dropped, fallbacks, repairs, checks, unchecked, usd, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -143,7 +145,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     cacheStats: q('SELECT COUNT(*) AS lessons FROM lesson_cache'),
   };
   const mapJob = (row) => { const d = row && safeJsonParse(row.data_json, null); return d && typeof d === 'object' ? { ...d, userId: row.user_id } : null; };
-  const mapTemplate = (r) => (r ? { id: r.id, sourceKey: r.source_key, concepts: safeJsonParse(r.concepts_json, []), level: r.level, kind: r.kind, template: safeJsonParse(r.template_json, {}), uses: r.uses, createdAt: r.created_at } : null);
+  const mapTemplate = (r) => (r ? { id: r.id, sourceKey: r.source_key, concepts: safeJsonParse(r.concepts_json, []), level: r.level, kind: r.kind, language: r.language || 'en', template: safeJsonParse(r.template_json, {}), uses: r.uses, createdAt: r.created_at } : null);
+  const normLang = (l) => String(l || '').trim().toLowerCase().slice(0, 16);
 
   return {
     db, checkpoint, close,
@@ -257,22 +260,27 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       return firstMatch;
     },
 
-    putQuestionTemplate({ id = null, sourceKey = '', concepts = [], level = 1, kind = 'mc', template }) {
-      const cleanLevel = Number(level) || 1, cleanKind = String(kind || 'mc'), cleanConcepts = normConcepts(concepts), tpl = template ?? {};
-      const finalId = id || createHash('sha256').update(JSON.stringify([cleanLevel, cleanKind, String(tpl.text_tpl || tpl.text || '').replace(/\s+/g, ' ').trim(), String(tpl.python || '').trim()])).digest('hex').slice(0, 16);
+    putQuestionTemplate({ id = null, sourceKey = '', concepts = [], level = 1, kind = 'mc', language = 'en', template }) {
+      const cleanLevel = Number(level) || 1, cleanKind = String(kind || 'mc'), cleanLang = normLang(language) || 'en', cleanConcepts = normConcepts(concepts), tpl = template ?? {};
+      const finalId = id || createHash('sha256').update(JSON.stringify([cleanLevel, cleanKind, cleanLang, String(tpl.text_tpl || tpl.text || '').replace(/\s+/g, ' ').trim(), String(tpl.python || '').trim()])).digest('hex').slice(0, 16);
       tx(() => {
-        st.putTemplate.run(finalId, String(sourceKey || ''), JSON.stringify(cleanConcepts), cleanLevel, cleanKind, JSON.stringify(tpl), Date.now());
+        st.putTemplate.run(finalId, String(sourceKey || ''), JSON.stringify(cleanConcepts), cleanLevel, cleanKind, cleanLang, JSON.stringify(tpl), Date.now());
         st.deleteTplConcepts.run(finalId);
         for (const c of cleanConcepts) st.insertTplConcept.run(finalId, c);
       });
       return finalId;
     },
     getQuestionTemplate: (id) => mapTemplate(st.getTemplate.get(String(id || ''))),
-    findQuestionTemplates({ sourceKey = '', concepts = [], level = null, fallbackLevel = false, limit = 10 } = {}) {
+    findQuestionTemplates({ sourceKey = '', concepts = [], level = null, fallbackLevel = false, language = null, limit = 10 } = {}) {
       const wanted = normConcepts(concepts), key = String(sourceKey || ''), cap = Math.max(1, Number(limit) || 10);
       const where = [], params = [];
       const hasLevel = level != null, lvl = hasLevel ? Number(level) : null;
       if (hasLevel && !fallbackLevel) { where.push('qb.level = ?'); params.push(lvl); }
+      if (language != null && String(language).trim() !== '') {
+        const lang = normLang(language);
+        if (lang === 'en') where.push("qb.language IN ('en', '')");
+        else { where.push('qb.language = ?'); params.push(lang); }
+      }
       if (key || wanted.length) {
         const or = [];
         if (key) { or.push('qb.source_key = ?'); params.push(key); }

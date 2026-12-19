@@ -422,17 +422,13 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
   ].join('\n');
 }
 
-/** Where the student stands, coarsely (names, not percentages or counts of slips, so the cached prefix holds). */
-export function standingLine(overview, reminders = []) {
+/** Where the student stands, coarsely (stable names only — no volatile counts, dates, or plans — so the cached prefix holds). */
+export function standingLine(overview) {
   const weak = (overview?.concepts || []).filter((x) => x.status === 'shaky').map((x) => x.concept).slice(0, 4);
   const topSlip = overview?.mistakeRadar?.[0]?.category || '';
-  const todayPlan = overview?.todayPlan || '';
   const parts = [
     weak.length && `shaky ideas: ${weak.join(', ')}`,
-    overview?.counts?.due && `${overview.counts.due} idea(s) due for review`,
     topSlip && `top slip pattern: ${topSlip}`,
-    todayPlan && `today's plan: ${clip(todayPlan, 80, true)}`,
-    reminders.length && `${reminders.length} reminder(s) set`,
   ].filter(Boolean);
   return parts.length ? `Where they stand: ${parts.join('; ')}.` : null;
 }

@@ -45,17 +45,23 @@ function maskAnswer(step, q) {
 }
 
 export async function generateQuizSet({ db, userId, jobId = null, part = null, sourceKey, concepts = [], plan = null, solved = null, topic = '', course = '', summary = '',
-  formulas = [], llm, level = 2, bankLevel = level, n = 3, min = n, partialBank = false, asked = [], focus = [], learner = '', kind = 'mixed', stage = 'quiz', limit = 10,
-  log = console.log, onQuestion = () => {} }) {
-  const banked = await drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level: bankLevel, n, min: partialBank ? 1 : min, asked, limit, kind })
+  formulas = [], llm, level = 2, bankLevel = level, language = null, n = 3, min = n, partialBank = false, asked = [], focus = [], learner = '', kind = 'mixed', stage = 'quiz', limit = 10,
+  signal, beforeGenerate = null, log = console.log, onQuestion = () => {} }) {
+  const banked = await drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level: bankLevel, language, n, min: partialBank ? 1 : min, asked, limit, kind, uniqueTemplates: true })
     .catch((e) => { log(`${stage}: the bank failed: ${e.message}`); return null; });
   const questions = banked?.questions ? [...banked.questions] : [];
   for (const q of questions) await onQuestion(q);
   if (questions.length >= min) return { questions, fromBank: true, usage: { cost: 0 }, ms: banked.ms, rejected: [] };
+  if (beforeGenerate) await beforeGenerate();
   const want = partialBank ? n - questions.length : n, avoid = [...asked, ...questions.map((q) => q.text)];
   const request = plan ? lessonRequest({ plan, solved, level, asked: avoid, focus, learner }) : topicRequest({ topic, course, concepts, summary, formulas, level, asked: avoid, learner });
-  const putTpl = (tpl) => db?.putQuestionTemplate?.({ sourceKey, concepts: tpl.concepts?.length ? tpl.concepts : concepts, level, kind: tpl.kind, template: tpl }) || null;
+  const putTpl = (tpl) => db?.putQuestionTemplate?.({ sourceKey, concepts: tpl.concepts?.length ? tpl.concepts : concepts, level, kind: tpl.kind, ...(language != null && { language }), template: tpl }) || null;
   const savedIds = new Map();
+  const saveSpare = (tpl) => {
+    if (!tpl || savedIds.has(tpl)) return;
+    try { const id = putTpl(tpl); if (id) savedIds.set(tpl, id); }
+    catch (e) { log(`${stage}: saving spare template failed: ${e.message}`); }
+  };
   const handleQuestion = async (q, tpl) => {
     if (tpl) {
       const id = putTpl(tpl);
@@ -63,13 +69,13 @@ export async function generateQuizSet({ db, userId, jobId = null, part = null, s
     }
     await onQuestion(q);
   };
-  const r = await writeRound({ request, llm, n: want, kind, stage, log, onQuestion: handleQuestion });
+  const r = await writeRound({ request, llm, n: want, kind, stage, signal, log, onQuestion: handleQuestion, onSpare: saveSpare });
   // Persist any extra cross-checked templates generated beyond n so paid verified work is never wasted.
-  for (const tpl of r.templates) if (!savedIds.has(tpl)) putTpl(tpl);
+  for (const tpl of r.templates) saveSpare(tpl);
   db?.recordUsage?.({ userId, kind: stage, jobId, part, model: llm, usage: r.usage, fromCache: 0, ms: r.ms });
   const all = [...questions, ...r.questions], u = r.usage;
   log(`${stage} ${sourceKey} level ${level}: ${all.length} of ${n} (${questions.length} from the bank), ${r.calls} calls, ${u.input ?? 0} in (${u.cached ?? 0} cached), ${u.output ?? 0} out, ${(r.ms / 1000).toFixed(1)} s, ${dollars(u.cost)}`);
-  return all.length ? { questions: all, fromBank: false, usage: u, ms: r.ms, rejected: r.rejected } : null;
+  return all.length ? { questions: all, fromBank: false, usage: u, ms: r.ms, rejected: r.rejected, spareDone: r.spareDone } : null;
 }
 
 /** Builds a fresh numeric twin ($0.00 LLM, ~50 ms Python) from q.templateId with adaptive MC/open scaffolding. */

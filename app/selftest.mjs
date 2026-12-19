@@ -311,7 +311,12 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   const twoDaysAgo = Date.now() - 2 * DAY;
   ['j1', 'j2'].forEach((id, i) => pre.record('u', { kind: 'finished', at: twoDaysAgo + i, job: id, part: 'q01', concepts: [plans[id].topic], ref: id }));
   pre.close();
-  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [{ ...sticks, text: `${sticks.text} (Set ${n}a)` }, { ...sticks, text: `${sticks.text} (Set ${n}b)` }].map((x) => JSON.stringify(x)).join('\n'));
+  for (const n of [1]) writeFileSync(join(dir2, `review-${n}.txt`), [
+    { ...sticks, text: `${sticks.text} (UC a)`, concepts: ['unit conversion'] },
+    { ...sticks, text: `${sticks.text} (MF a)`, concepts: ['mole fraction'] },
+    { ...sticks, text: `${sticks.text} (UC b)`, concepts: ['unit conversion'] },
+    { ...sticks, text: `${sticks.text} (MF b)`, concepts: ['mole fraction'] },
+  ].map((x) => JSON.stringify(x)).join('\n'));
   for (const n of [1, 2, 3, 4]) writeFileSync(join(dir2, `verify-${n}.txt`), sticksSolved);
   const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
   const reply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -374,10 +379,9 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
       for (const c of ['alpha', 'beta', 'gamma']) {
         l3.record('u1', { kind: 'review', at: tDue, concepts: [c], o: 0, ref: `seed/${c}`, data: { correct: false } });
       }
-      for (const n of [1, 2, 3]) {
-        writeFileSync(join(dir3b, `review-${n}.txt`), JSON.stringify({ ...sticks, text: `${sticks.text} #${n}` }));
-        writeFileSync(join(dir3b, `verify-${n}.txt`), sticksSolved);
-      }
+      // Batched cold review: 3 due targets trigger ONE generator call (review-1.txt) and interleave distinct concepts.
+      writeFileSync(join(dir3b, 'review-1.txt'), ['alpha', 'beta', 'gamma'].map((c, i) => JSON.stringify({ ...sticks, text: `${sticks.text} #${i + 1}`, concepts: [c] })).join('\n'));
+      for (const n of [1, 2, 3]) writeFileSync(join(dir3b, `verify-${n}.txt`), sticksSolved);
       const l3Learn = createLearning({ data: dir3b, user: 'u1', jobs: new Map(), context: () => null, llm: `replay:${dir3b}`, db: l3Db, log: () => {} });
       const req3 = Object.assign([Buffer.from('{}')], { method: 'POST' });
       const res3 = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -385,6 +389,7 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
       assert.equal(res3.code, 200, JSON.stringify(res3.body));
       assert.equal(res3.body.questions.length, 3);
       assert.deepEqual(res3.body.questions.map((q) => q.concepts[0]).sort(), ['alpha', 'beta', 'gamma']);
+      assert.equal(existsSync(join(dir3b, 'review-2.prompt.md')), false); // single batched generator call!
       l3Db.close();
     } finally { rmSync(dir3b, { recursive: true, force: true }); }
 
@@ -524,11 +529,11 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
     assert.ok(allM.some((m) => m.source === 'check' && m.slip === 'sign error on friction'));
     assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnrel.id).done, false);
 
-    // standingLine includes top slip pattern (no counts) and todayPlan, prefix-cache safe.
-    const line = standingLine({ counts: { due: 2 }, concepts: [{ concept: 'vectors', status: 'shaky' }], mistakeRadar: [{ category: 'Unit Conversion', count: 5 }], todayPlan: 'Review vectors' });
+    // standingLine includes only stable names (no volatile counts, todayPlan, or reminders).
+    const line = standingLine({ counts: { due: 2 }, concepts: [{ concept: 'vectors', status: 'shaky' }], mistakeRadar: [{ category: 'Unit Conversion', count: 5 }], todayPlan: 'Review vectors' }, [{ id: 'r1' }]);
+    assert.match(line, /shaky ideas: vectors/);
     assert.match(line, /top slip pattern: Unit Conversion/);
-    assert.match(line, /today's plan: Review vectors/);
-    assert.ok(!/5x|\(5\)/.test(line));
+    assert.ok(!/due|today's plan|reminder|5x|\(5\)/i.test(line));
     mDb.close();
   } finally { rmSync(dir3, { recursive: true, force: true }); }
   console.log('ok app: mastery-review-loop migration, diagnostic SRS, 3-target n=1 interleaved review, level fallback, decaying Mistake Radar, autoCompletePlan, unified mistakes, personalFocus, standingLine');
@@ -2233,7 +2238,8 @@ try {
         writeFileSync(join(extraDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${f2.n} * 0.08206 * ${f2.T} / 2.0, unit="atm")` }));
         const wr = await writeRound({ request: 'TOPIC: gas', llm: `replay:${extraDir}`, n: 1, stage: 'quiz', log: () => {} });
         assert.equal(wr.questions.length, 1);
-        assert.equal(wr.templates.length, 2); // extra passing template kept!
+        await wr.spareDone;
+        assert.equal(wr.templates.length, 2); // extra passing template kept in background!
         // partialBank: 1 unique banked template (given: {}) reused + 2 generated (instead of 3 fresh LLM templates)
         const pbDb = openAppDb(join(extraDir, 'pb.sqlite'));
         const fixedTpl = readTemplate({ ...sticks, concepts: ['pb gas'] }).template;
@@ -2415,6 +2421,242 @@ try {
       assert.ok(typeof metrics.promptCachePct === 'number' && Array.isArray(metrics.stages) && metrics.bank && metrics.lessonCache);
 
       console.log('ok platform: $0 pickCourse fast-path, multi-STEM Mistake Radar, lecture notes guide, persistent study plan, standalone mock exam + post-mortem, course cheatsheet, owner metrics');
+    }
+
+    // ── interactive-ai-smart: KV-cache exact replay, screen volatility/window dedup, non-sticky deltas,
+    //    <note> oneStep, quiz spare/repair/uniqueTemplates, bank language migration, purgeJob hintsUsed,
+    //    quotas/busy lock, decide() pre-quota, idle summary skip, dangling tool trim, course directMatch ─
+    {
+      const { SCREEN_UNCHANGED_STUB, canReuseScreen, hashScreen, questionRecord, tutorMessages, vetEvents } = await import('../engine/ai/tutor.mjs');
+      const { drawFromBank } = await import('../engine/ai/quiz.mjs');
+      const { directMatch } = await import('../engine/ai/course.mjs');
+      const { runTurn } = await import('../engine/ai/agent.mjs');
+      const { createAgentRoutes } = await import('./routes/agent.mjs');
+      const { openThreads } = await import('./threads.mjs');
+      const { periodBounds } = await import('./entitlements.mjs');
+
+      // 1. Tutor exact modelContent replay (byte-for-byte identical) + volatile screen stripping + window-wide dedup + non-sticky learner delta + <note> oneStep + cached questionRecord
+      const b1Play = 'SCREEN: board 1 of 4+ (more being written) "Moles", at 0:12 of 2:30, playing\nOn the board:\n- eq1 [equation] 10,10 100×40: $n=m/M$\nbuilding board 2...';
+      const b1Pause = 'SCREEN: board 1 of 4 "Moles", at 1:05 of 2:30, paused\nOn the board:\n- eq1 [equation] 10,10 100×40: $n=m/M$';
+      const b2 = 'SCREEN: board 2 of 4 "Ratio", at 0:20 of 2:30, paused\nOn the board:\n- eq2 [equation] 20,20 100×40: $2:1$';
+      assert.equal(hashScreen(b1Play), hashScreen(b1Pause));
+      assert.notEqual(hashScreen(b1Play), hashScreen(b2));
+      const turnsHist = [
+        { role: 'user', text: 'q1', modelContent: 'EXACT USER 1', screen: b1Play },
+        { role: 'assistant', text: '<circle target="eq1"/>Look at eq1.', modelContent: '<circle target="eq1"/>Look at eq1.' },
+        { role: 'user', text: 'q2', modelContent: 'EXACT USER 2', screen: b2 },
+        { role: 'assistant', text: 'Now ratio.', modelContent: 'Now ratio.' },
+      ];
+      assert.equal(canReuseScreen({ turns: turnsHist, screen: b1Pause }), true); // Board 1 -> Board 2 -> Board 1 reuses Board 1!
+      const tmExact = tutorMessages({
+        record: 'REC', turns: turnsHist, screen: b1Pause, message: 'back to b1',
+        learner: 'Language: Turkish.', learnerAnchor: '', learnerSent: '',
+      });
+      assert.equal(tmExact[2].content, 'EXACT USER 1');
+      assert.equal(tmExact[3].content, '<circle target="eq1"/>Look at eq1.');
+      assert.ok(tmExact.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
+      assert.ok(tmExact.at(-1).content.includes('at 1:05 of 2:30, paused'));
+      assert.match(tmExact.at(-1).content, /STUDENT PROFILE: Language: Turkish\./);
+      assert.doesNotMatch(tmExact.at(-1).content, /from earlier sessions/);
+      // Next turn with learnerSent updated does NOT repeat the student profile delta!
+      const tmNoRepeat = tutorMessages({
+        record: 'REC', turns: [...turnsHist, { role: 'user', text: 'back to b1', modelContent: tmExact.at(-1).content }, { role: 'assistant', text: 'ok', modelContent: 'ok' }],
+        screen: b1Pause, message: 'next', learner: 'Language: Turkish.', learnerAnchor: '', learnerSent: 'Language: Turkish.', learnerSentTurnIdx: 4,
+      });
+      assert.doesNotMatch(tmNoRepeat.at(-1).content, /STUDENT PROFILE:/);
+      // questionRecord caches repeated calls on the same plan object reference
+      const pObj = { label: 'Q1', source: { text: 'Find mass' }, facts: { m: { value: 2, unit: 'mol' } }, boards: [{ role: 'concept', title: 'T', beats: [] }] };
+      const rA = questionRecord({ plan: pObj, solved: null, verified: null });
+      const rB = questionRecord({ plan: pObj, solved: null, verified: null });
+      assert.equal(rA, rB);
+      // <note> allows oneStep arithmetic (2 * 1.008 = 2.016)
+      const noteOut = vetEvents([{ type: 'tag', name: 'note', attrs: { at: '100,100' }, body: '2.016 g' }], { scope: {}, values: [{ name: 'H', value: 1.008 }] });
+      assert.equal(noteOut[0]?.type, 'tag');
+      assert.equal(noteOut[0]?.name, 'note');
+
+      // 2. writeRound: n=1 sets spare=0; repair keeps exact initial user message; uniqueTemplates on drawFromBank
+      const qDir = mkdtempSync(join(tmpdir(), 'smart-quiz-'));
+      try {
+        const gTpl = { text: 'Gas P for {{n}} mol at 300 K in 2.00 L? (R = 0.08206)', given: { n: [1, 4, 1] },
+          python: "P = n * 0.08206 * 300 / 2.0\nanswer(P, unit='atm')", steps: ['P = {{n}} * 0.08206 * 300 / 2 = {{P}} atm.'], concepts: ['gas'] };
+        const nVal = (await instantiate(readTemplate(gTpl).template, { seed: templateSeed(readTemplate(gTpl).template) })).values.n;
+        // agent: writes quiz-1.prompt.md when reply file is absent (spare=0 for n=1)
+        await writeRound({ request: 'TOPIC: gas', llm: `agent:${qDir}`, n: 1, stage: 'quiz', log: () => {} }).catch((e) => { if (!e.needResponse) throw e; });
+        assert.match(readFileSync(join(qDir, 'quiz-1.prompt.md'), 'utf8'), /Write 1 question\./);
+        // Repair preserves exact initial "Write 3 questions." prompt text
+        const rDir = mkdtempSync(join(tmpdir(), 'smart-repair-'));
+        try {
+          writeFileSync(join(rDir, 'quiz-1.txt'), JSON.stringify({ ...gTpl, steps: ['P = {{missing_var}} atm.'] }));
+          writeFileSync(join(rDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${nVal} * 0.08206 * 300 / 2.0, unit='atm')` }));
+          await writeRound({ request: 'TOPIC: gas', llm: `agent:${rDir}`, n: 2, stage: 'quiz', log: () => {} }).catch((e) => { if (!e.needResponse) throw e; });
+          assert.match(readFileSync(join(rDir, 'quiz-repair-1.prompt.md'), 'utf8'), /Write 3 questions\./);
+        } finally { rmSync(rDir, { recursive: true, force: true }); }
+        // drawFromBank uniqueTemplates: true caps at 1 per template; default false allows multi-variant draws
+        const usedIds = [], fakeBank = {
+          findQuestionTemplates: () => [{ id: 't1', template: { ...gTpl, v: 2, options: [] } }],
+          bumpTemplateUse: (id) => usedIds.push(id), recordUsage: () => {},
+        };
+        const uniq = await drawFromBank(fakeBank, { userId: 'u', sourceKey: 'k', concepts: [], level: 1, n: 3, min: 1, uniqueTemplates: true });
+        assert.equal(uniq.questions.length, 1);
+        assert.deepEqual(usedIds, ['t1']);
+        usedIds.length = 0;
+        const multi = await drawFromBank(fakeBank, { userId: 'u', sourceKey: 'k', concepts: [], level: 1, n: 2, min: 2 });
+        assert.equal(multi.questions.length, 2);
+        assert.deepEqual(usedIds, ['t1', 't1']);
+        // Background spare triggers onSpare and resolves via spareDone without rejecting
+        const spDir = mkdtempSync(join(tmpdir(), 'smart-spare-'));
+        try {
+          const g2Tpl = { ...gTpl, text: 'Gas B P for {{n}} mol at 300 K in 2.00 L? (R = 0.08206)' };
+          const n2Val = (await instantiate(readTemplate(g2Tpl).template, { seed: templateSeed(readTemplate(g2Tpl).template) })).values.n;
+          writeFileSync(join(spDir, 'quiz-1.txt'), `${JSON.stringify(gTpl)}\n${JSON.stringify(g2Tpl)}`);
+          writeFileSync(join(spDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${nVal} * 0.08206 * 300 / 2.0, unit='atm')` }));
+          writeFileSync(join(spDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${n2Val} * 0.08206 * 300 / 2.0, unit='atm')` }));
+          const spared = [];
+          const wrSp = await writeRound({ request: 'TOPIC: gas', llm: `replay:${spDir}`, n: 1, stage: 'quiz', log: () => {}, onSpare: (tpl) => spared.push(tpl) });
+          assert.equal(wrSp.questions.length, 1);
+          await wrSp.spareDone;
+          assert.equal(spared.length, 1);
+        } finally { rmSync(spDir, { recursive: true, force: true }); }
+      } finally { rmSync(qDir, { recursive: true, force: true }); }
+
+      // 3. question_bank in-place language migration + scoping + usageWindowCounts + purgeJob hintsUsed replay
+      const lDir = mkdtempSync(join(tmpdir(), 'smart-db-'));
+      try {
+        const dbPath = join(lDir, 'app.sqlite');
+        const oldDb = new DatabaseSync(dbPath);
+        oldDb.exec(`CREATE TABLE question_bank (id TEXT PRIMARY KEY, source_key TEXT NOT NULL, concepts_json TEXT NOT NULL, level INTEGER NOT NULL, kind TEXT NOT NULL, template_json TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+          INSERT INTO question_bank VALUES ('legacy1', 'k1', '["moles"]', 1, 'open', '{"v":2}', 0, 1000);`);
+        oldDb.close();
+        const migDb = openAppDb(dbPath);
+        assert.ok(migDb.db.prepare('PRAGMA table_info(question_bank)').all().some((c) => c.name === 'language'));
+        migDb.putQuestionTemplate({ sourceKey: 'k1', concepts: ['moles'], level: 1, kind: 'open', language: 'en', template: { text: 'English Q', python: 'answer(1)' } });
+        migDb.putQuestionTemplate({ sourceKey: 'k1', concepts: ['moles'], level: 1, kind: 'open', language: 'tr', template: { text: 'Turkce S', python: 'answer(1)' } });
+        assert.equal(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'en' }).length, 2); // includes legacy '' + 'en'
+        assert.deepEqual(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'tr' }).map((x) => x.template.text), ['Turkce S']);
+        // usageWindowCounts counts quiz, review, practice, exam toward tutorDay
+        for (const k of ['tutor', 'agent', 'quiz', 'review', 'practice', 'exam']) migDb.recordUsage({ userId: 'u-cap', kind: k, usd: 0.001 });
+        assert.equal(migDb.usageSummary('u-cap', periodBounds()).tutorDay, 6);
+        // purgeJob replay preserves hintsUsed = 0.7 outcome weight
+        const lr = openLearner(migDb.db);
+        lr.record('u-p', { kind: 'quiz', job: 'j-keep', part: 'q01', concepts: ['kinematics'], o: 0.7, ref: 'k1', data: { correct: true, tries: 1, hintsUsed: 1 } });
+        lr.record('u-p', { kind: 'quiz', job: 'j-drop', part: 'q01', concepts: ['kinematics'], o: 1, ref: 'k2', data: { correct: true, tries: 1 } });
+        lr.purgeJob('u-p', 'j-drop');
+        const kin = lr.state('u-p', 'kinematics');
+        assert.ok(Math.abs(kin.s - 0.7) < 1e-6 && Math.abs(kin.w - 1) < 1e-6);
+        migDb.close();
+      } finally { rmSync(lDir, { recursive: true, force: true }); }
+
+      // 4. course.mjs directMatch aligns slice sizes (4/6) and recognizes STEM/bilingual abbreviations
+      const cList = [
+        { id: 'c1', name: 'Calculus I' }, { id: 'c2', name: 'Chemistry 101' },
+        { id: 'c3', name: 'Physics I' }, { id: 'c4', name: 'Biology I' },
+        { id: 'c5', name: 'Algebra' }, { id: 'c6', name: 'Statistics' },
+      ];
+      assert.equal(directMatch({ name: 'calc midterm', courses: cList })?.id, 'c1');
+      assert.equal(directMatch({ name: 'kim sınavı', courses: cList })?.id, 'c2');
+      assert.equal(directMatch({ name: 'fiz notes', courses: cList })?.id, 'c3');
+      assert.equal(directMatch({ topics: [{ title: '1' }, { title: '2' }, { title: '3' }, { title: '4' }, { title: '5' }, { title: 'bio cell' }], courses: cList })?.id, 'c4');
+      assert.equal(directMatch({ questions: [{ text: '1' }, { text: '2' }, { text: '3' }, { text: 'alg review' }], courses: cList })?.id, 'c5');
+      assert.equal(directMatch({ name: 'stat homework', courses: cList })?.id, 'c6');
+
+      // 5. Agent: decide() bypasses quotaCheck for capped users; idle summary skipped for <4 msgs/<400 chars;
+      //    no dangling tool history on error; AbortSignal stops runTurn cleanly
+      const aDir = mkdtempSync(join(tmpdir(), 'smart-agent-'));
+      try {
+        const aDb = openAppDb(join(aDir, 'app.sqlite'));
+        const aUser = aDb.createUser({ email: 'cap@example.com', name: 'Cap' });
+        for (let i = 0; i < 30; i++) aDb.recordUsage({ userId: aUser.id, kind: 'tutor', usd: 0.0001 });
+        const aThreads = openThreads(aDb.db);
+        const aMem = openMemory(aDb.db);
+        const aLearn = createLearning({ data: aDir, user: aUser.id, jobs: new Map(), context: () => null, llm: 'replay:/nonexistent', db: aDb, memory: aMem, log: () => {} });
+        const aRoute = createAgentRoutes({
+          config: { AGENT_MODEL: 'replay:/nonexistent', AGENT_STEPS: 4, AGENT_IDLE_MS: 0, UPLOADS_PER_HOUR: 5 },
+          db: aDb, ledger: { upload: () => true }, jobs: { listForUser: () => [], get: () => null, canAccess: () => false },
+          learning: aLearn, memory: aMem, threads: aThreads,
+        });
+        // Seed a thread with a pending confirmation card for a capped user
+        const th = aThreads.create(aUser.id, 'Start');
+        aThreads.save(th.id, [
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: '', tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'teach_topic', arguments: '{}' } }] },
+          { role: 'tool', tool_call_id: 'tc1', name: 'teach_topic', content: '', pending: true, args: { topic: 'Vectors' }, ui: { confirm: { id: 'tc1', title: 'Vectors', yes: 'Start', no: 'Not now' } } },
+        ]);
+        const sendA = async (urlPath, body) => {
+          const req = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
+          let raw = '', status = 200;
+          const res = { headersSent: false, writableEnded: false, destroyed: false, writableFinished: false, on() {},
+            writeHead(code) { status = code; this.headersSent = true; }, write(c) { raw += c; }, end(c) { if (c) raw += c; this.writableEnded = true; this.writableFinished = true; } };
+          await aRoute(req, res, new URL(`http://x${urlPath}`), aUser);
+          return { status, raw };
+        };
+        const confirmRes = await sendA(`/api/agent/threads/${th.id}`, { confirm: 'tc1', action: 'no' });
+        assert.equal(confirmRes.status, 200);
+        assert.match(confirmRes.raw, /No lesson started\./);
+        // Normal message by capped user IS blocked with 402
+        const blockedRes = await sendA('/api/agent/threads', { message: 'hello' });
+        assert.equal(blockedRes.status, 402);
+        // Capped user: LLM-needing /api/practice/round returns 402; $0 bank hit returns 200
+        const callL = async (path, body, userArg) => {
+          const req = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
+          const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+          await aLearn.route(req, res, new URL(`http://x${path}`), userArg);
+          return res;
+        };
+        const capPrac = await callL('/api/practice/round', { topic: 'uncached-quantum', count: 2 }, aUser);
+        assert.equal(capPrac.code, 402);
+        const bankTpl = { ...readTemplate({ ...sticks, concepts: ['banked-cap'] }).template, v: 2, options: [] };
+        aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: bankTpl });
+        aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: { ...bankTpl, text: 'Second pair of sticks of 3.0 cm and 4.5 cm laid end to end. Total length in mm?' } });
+        const bankPrac = await callL('/api/practice/round', { topic: 'banked-cap', concepts: ['banked-cap'], count: 2 }, aUser);
+        assert.equal(bankPrac.code, 200, JSON.stringify(bankPrac.body));
+        assert.equal(bankPrac.body.fromBank, true);
+        // AbortSignal stops runTurn cleanly
+        const ac = new AbortController();
+        ac.abort();
+        const ab = await runTurn({ model: 'replay:/nonexistent', system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], signal: ac.signal });
+        assert.equal(ab.stopped, 'aborted');
+        // Dangling tool-call history is NOT persisted when runTurn fails mid-tool-loop
+        const eDir = mkdtempSync(join(tmpdir(), 'smart-dangle-'));
+        try {
+          const oUser = aDb.ensureOwner('owner@example.com');
+          writeFileSync(join(eDir, 'agent-1.txt'), JSON.stringify({ tool_calls: [{ id: 't1', type: 'function', function: { name: 'study_status', arguments: '{}' } }] }));
+          // No agent-2.txt -> step 2 fails with error!
+          const eRoute = createAgentRoutes({
+            config: { AGENT_MODEL: `replay:${eDir}`, AGENT_STEPS: 4, AGENT_IDLE_MS: 0, UPLOADS_PER_HOUR: 5 },
+            db: aDb, ledger: { upload: () => true }, jobs: { listForUser: () => [], get: () => null, canAccess: () => false },
+            learning: aLearn, memory: aMem, threads: aThreads,
+          });
+          const req = Object.assign([Buffer.from(JSON.stringify({ message: 'status?' }))], { method: 'POST' });
+          let raw = '';
+          const res = { headersSent: false, writableEnded: false, destroyed: false, writableFinished: false, on() {},
+            writeHead() { this.headersSent = true; }, write(c) { raw += c; }, end(c) { if (c) raw += c; this.writableEnded = true; this.writableFinished = true; } };
+          await eRoute(req, res, new URL('http://x/api/agent/threads'), oUser);
+          assert.match(raw, /"type":"error"/);
+          assert.equal(aThreads.list(oUser.id).length, 0); // failed dangling tool turn was rolled back cleanly!
+        } finally { rmSync(eDir, { recursive: true, force: true }); }
+        // Idle thread with < 4 msgs / < 400 chars skips agent-summary LLM call
+        const sDir = mkdtempSync(join(tmpdir(), 'smart-summary-'));
+        try {
+          const oUser = aDb.ensureOwner('owner@example.com');
+          const tiny = aThreads.create(oUser.id, 'Tiny');
+          aThreads.save(tiny.id, [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
+          writeFileSync(join(sDir, 'agent-1.txt'), 'Hi again.');
+          const sRoute = createAgentRoutes({
+            config: { AGENT_MODEL: `replay:${sDir}`, AGENT_STEPS: 4, AGENT_IDLE_MS: 0, UPLOADS_PER_HOUR: 5 },
+            db: aDb, ledger: { upload: () => true }, jobs: { listForUser: () => [], get: () => null, canAccess: () => false },
+            learning: aLearn, memory: aMem, threads: aThreads,
+          });
+          const req = Object.assign([Buffer.from(JSON.stringify({ message: 'back' }))], { method: 'POST' });
+          let raw = '';
+          const res = { headersSent: false, writableEnded: false, destroyed: false, writableFinished: false, on() {},
+            writeHead() { this.headersSent = true; }, write(c) { raw += c; }, end(c) { if (c) raw += c; this.writableEnded = true; this.writableFinished = true; } };
+          await sRoute(req, res, new URL(`http://x/api/agent/threads/${tiny.id}`), oUser);
+          assert.equal(existsSync(join(sDir, 'agent-summary-1.prompt.md')), false);
+        } finally { rmSync(sDir, { recursive: true, force: true }); }
+        aDb.close();
+      } finally { rmSync(aDir, { recursive: true, force: true }); }
+
+      console.log('ok interactive-ai-smart: KV prefix replay, screen volatility/window dedup, non-sticky deltas, <note> oneStep, batched review, repair cache, uniqueTemplates, bank language migration, purgeJob hintsUsed, quotas/decide bypass/abort/dangling trim/idle summary skip, course directMatch');
     }
   } catch (e) {
     console.error(v2Out);

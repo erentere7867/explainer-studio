@@ -68,7 +68,12 @@ function summarizeBoard(b) {
   return line.length > 160 ? `${line.slice(0, 157)}...` : line;
 }
 
+const recordCache = new WeakMap();
 export function questionRecord({ plan, solved, verified }) {
+  if (plan && typeof plan === 'object') {
+    const hit = recordCache.get(plan);
+    if (hit && hit.solved === solved && hit.verified === verified) return hit.record;
+  }
   const q = plan.source || {}, { values } = knownValues(plan);
   const facts = Object.entries(plan.facts || {}).map(([k, f]) => `  ${k} = ${fmtNum(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`);
   const derived = derivedEntries(plan).map((d) => {
@@ -76,7 +81,7 @@ export function questionRecord({ plan, solved, verified }) {
     return `  ${d.name} = ${d.expr}${v ? ` = ${fmtNum(v.value)}` : ''}${d.unit ? ` ${d.unit}` : ''}`;
   });
   const boards = plan.boards.map((b, i) => { const s = summarizeBoard(b); return `Board ${i + 1} · ${b.role} · "${b.title}"${s ? ` — ${s}` : ''}`; });
-  return [
+  const record = [
     `QUESTION ${plan.label || ''}`.trim(), q.text || '',
     q.options?.length ? `Options: ${formatOptions(q.options)}` : '(open question)',
     q.constants ? `Data given: ${q.constants}` : '',
@@ -87,6 +92,8 @@ export function questionRecord({ plan, solved, verified }) {
     `KEY SENTENCE: ${plan.key_sentence || ''}`,
     `THE LESSON (${STYLES[plan.style]?.name || plan.style}, ${plan.boards.length} boards — board index)\n${boards.join('\n')}`,
   ].filter(Boolean).join('\n\n');
+  if (plan && typeof plan === 'object') recordCache.set(plan, { solved, verified, record });
+  return record;
 }
 
 export function calcScope(plan) {
@@ -267,7 +274,7 @@ export function vetEvents(events, { scope, values, boardCount = 0, validTargets 
       if (VERDICTS.includes(attrs.status)) out.push({ type: 'tag', name, attrs: { status: attrs.status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }) }, body: '' });
       continue;
     }
-    if (name === 'note' && (!body || body.length > 60 || numbersIn(body).some((t) => !matchNumber(t, values).ok))) {
+    if (name === 'note' && (!body || body.length > 60 || numbersIn(body).some((t) => !matchNumber(t, values).ok && !oneStep(t, values, failCache)))) {
       out.push({ type: 'dropped', name, body, why: body.length > 60 ? 'too long' : 'a number that is not computed' });
       continue;
     }
@@ -295,7 +302,25 @@ export async function saveSessionAsync(dir, session) {
 
 export const tutorEffort = ({ intent, image }) => (intent === 'check' || (image && intent !== 'circle') ? 'low' : 'none');
 
-export const hashScreen = (screen) => createHash('sha1').update(String(screen || '')).digest('hex').slice(0, 12);
+const PLAYBACK_RE = /,\s*at\s+\d+(?::\d+)+\s+of\s+\d+(?::\d+)+,\s*(?:playing|paused)\b/i;
+const BUILDING_HEADER_RE = /\+\s*\(more being written\)/gi;
+const BUILDING_LINE_RE = /^\s*(?:building|still building|more boards? being written)\b.*$/i;
+
+export function splitScreenVolatility(screen) {
+  const raw = String(screen || '');
+  let note = '';
+  const lines = raw.split('\n').map((line, i) => {
+    if (i === 0 && line.startsWith('SCREEN:')) {
+      const m = PLAYBACK_RE.exec(line);
+      if (m) note = m[0].replace(/^,\s*/, '').trim();
+      return line.replace(PLAYBACK_RE, '').replace(BUILDING_HEADER_RE, '').replace(/\s+/g, ' ').trim();
+    }
+    return line;
+  }).filter((line, i) => i === 0 || !BUILDING_LINE_RE.test(line));
+  return { stable: lines.join('\n').trim(), note };
+}
+
+export const hashScreen = (screen) => createHash('sha1').update(splitScreenVolatility(screen).stable).digest('hex').slice(0, 12);
 
 const shortClip = (s, max) => {
   const c = String(s || '').replace(/\s+/g, ' ').trim();
@@ -372,21 +397,29 @@ function historyWindow(turns, keep, chunk) {
 }
 
 export function canReuseScreen({ turns = [], screen = '', screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1, keep = 12, chunk = 6 }) {
-  if (!screen || !lastScreenHash || lastScreenTurnIdx < 0 || lastScreenTurnIdx >= turns.length) return false;
-  const { firstIdx } = historyWindow(turns, keep, chunk);
-  if (lastScreenTurnIdx < firstIdx || !turns[lastScreenTurnIdx]?.screen) return false;
-  return (screenHash || hashScreen(screen)) === lastScreenHash;
+  if (!screen) return false;
+  const targetHash = screenHash || hashScreen(screen);
+  const { slice, firstIdx } = historyWindow(turns, keep, chunk);
+  for (const t of slice) {
+    if (t.role !== 'user' || !t.screen) continue;
+    if ((t.screenHash || hashScreen(t.screen)) === targetHash) return true;
+  }
+  if (lastScreenHash && lastScreenTurnIdx >= firstIdx && lastScreenTurnIdx < turns.length && turns[lastScreenTurnIdx]?.screen) {
+    return targetHash === lastScreenHash;
+  }
+  return false;
 }
 
-// Prefix-cache-friendly history window: never mutates earlier turns in place; drops oldest turns in fixed chunks.
+// Prefix-cache-friendly history window: replays exact prior modelContent verbatim; drops oldest turns in fixed chunks.
 export function tutorMessages({
   record, turns = [], screen = '', message = '', intent = null, image = null, imageMime = 'image/jpeg',
-  source = null, learner = '', learnerAnchor, keep = 12, chunk = 6, mode = 'direct', hintStep = 0, quiz = '',
+  source = null, learner = '', learnerAnchor, learnerSent, learnerSentTurnIdx = -1, keep = 12, chunk = 6, mode = 'direct', hintStep = 0, quiz = '',
   screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1,
 }) {
-  const { slice } = historyWindow(turns, keep, chunk);
+  const { slice, firstIdx } = historyWindow(turns, keep, chunk);
   const history = slice.map((t) => {
-    if (t.role !== 'user') return { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' };
+    if (t.role !== 'user') return { role: 'assistant', content: typeof t.modelContent === 'string' ? t.modelContent : (cleanAssistantHistory(t.text) || 'Done.') };
+    if (typeof t.modelContent === 'string') return { role: 'user', content: t.modelContent };
     const label = [t.where, t.about].filter(Boolean).join(' · ');
     const body = label ? `[${label}] ${t.text}` : t.text;
     return { role: 'user', content: t.screen ? `${t.screen}\n\n${body}` : body };
@@ -405,11 +438,14 @@ export function tutorMessages({
   }[intent];
   const stepNum = Math.min(3, Math.max(1, hintStep || 1));
   const guided = mode === 'guided' ? GUIDED_PROMPTS[stepNum] : '';
-  const learnerDelta = learner && learner !== anchor
-    ? (anchor ? `UPDATED STUDENT PROFILE: ${learner}` : `ABOUT THE STUDENT (from earlier sessions): ${learner}`)
+  const sent = learnerSent !== undefined ? learnerSent : anchor;
+  const effectiveSent = learnerSentTurnIdx >= 0 && learnerSentTurnIdx < firstIdx ? anchor : sent;
+  const learnerDelta = learner && learner !== effectiveSent
+    ? (anchor ? `UPDATED STUDENT PROFILE: ${learner}` : `STUDENT PROFILE: ${learner}`)
     : '';
   const reused = canReuseScreen({ turns, screen, screenHash, lastScreenHash, lastScreenTurnIdx, keep, chunk });
-  const screenBlock = reused ? SCREEN_UNCHANGED_STUB : screen;
+  const { note: playbackNote } = splitScreenVolatility(screen);
+  const screenBlock = reused ? `${SCREEN_UNCHANGED_STUB}${playbackNote ? ` (${playbackNote})` : ''}` : screen;
   const header = [guided, learnerDelta, quiz].filter(Boolean);
   const content = `${header.length ? `${header.join('\n\n')}\n\n` : ''}${screenBlock}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
