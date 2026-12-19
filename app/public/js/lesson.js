@@ -125,6 +125,7 @@ export function lessonView(root, jobId, part) {
     },
   });
   stageBelow.append(explore.bar);
+  cleanups.push(() => explore.exit({ notify: false }));
 
   const syncExploreBtn = () => {
     const on = explore.isActive();

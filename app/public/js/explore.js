@@ -95,13 +95,24 @@ function mapCoords(gEl, overlay) {
   const gCtm = gEl?.getScreenCTM?.(), oCtm = overlay?.getScreenCTM?.();
   if (!gCtm || !oCtm) return null;
   const oInv = oCtm.inverse(), gInv = gCtm.inverse();
+  // Inside the 1920×1080 lesson iframe, getScreenCTM() already yields overlay viewBox coordinates.
+  const sameDoc = gEl.ownerDocument === overlay.ownerDocument;
+  const toOverlay = (x, y) => {
+    const p = new DOMPoint(x, y).matrixTransform(gCtm);
+    const q = sameDoc ? p.matrixTransform(oInv) : p;
+    return [q.x, q.y];
+  };
   return {
-    toOverlay: (x, y) => { const p = new DOMPoint(x, y).matrixTransform(gCtm).matrixTransform(oInv); return [p.x, p.y]; },
-    toLocal: (cx, cy) => { const p = new DOMPoint(cx, cy).matrixTransform(gInv); return [p.x, p.y]; },
+    toOverlay,
+    toLocal: (cx, cy) => {
+      const p = new DOMPoint(cx, cy);
+      const q = (sameDoc ? p : p.matrixTransform(oInv)).matrixTransform(gInv);
+      return [q.x, q.y];
+    },
     scale: () => {
-      const a = new DOMPoint(0, 0).matrixTransform(gCtm).matrixTransform(oInv);
-      const b = new DOMPoint(100, 0).matrixTransform(gCtm).matrixTransform(oInv);
-      return Math.hypot(b.x - a.x, b.y - a.y) / 100 || 1;
+      const [ax, ay] = toOverlay(0, 0);
+      const [bx, by] = toOverlay(100, 0);
+      return Math.hypot(bx - ax, by - ay) / 100 || 1;
     },
   };
 }
