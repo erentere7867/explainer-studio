@@ -1708,4 +1708,93 @@ await test('runtime: idle loop skips redundant seek, ops stay cached, and fit bi
   assert.equal(b1.classList.removes, removesAfterFirst, 'unchanged active op must not strip class');
 });
 
+await test('runtime: trailing words fade past t1 and scrubbing back resets show op when an earlier op stays active', async () => {
+  const src = readFileSync(new URL('../runtime.js', import.meta.url), 'utf8');
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cs) => cs.forEach((c) => set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id, { cls = [], parent = null, words = [], showUnits = [] } = {}) => {
+    const children = [];
+    const el = {
+      id, children, parentElement: parent, classList: makeClassList(cls),
+      style: { fontSize: '', setProperty(k, v) { this[k] = v; } },
+      dataset: {}, clientWidth: 100, clientHeight: 100, scrollWidth: 80, scrollHeight: 80,
+      firstElementChild: null, lastElementChild: null,
+      append(...ns) { for (const x of ns) { x.parentElement = el; children.push(x); } el.firstElementChild = children[0] || null; el.lastElementChild = children.at(-1) || null; },
+      contains(t) { let cur = t; while (cur) { if (cur === el) return true; cur = cur.parentElement; } return false; },
+      closest() { return null; },
+      matches(sel) { return sel.split(',').some((s) => s.trim().startsWith('.') && el.classList.contains(s.trim().slice(1))); },
+      querySelector(sel) { return sel === 'i' ? (this._i ||= makeEl(`${id}-i`)) : sel === 'span' ? (this._span ||= makeEl(`${id}-s`)) : null; },
+      querySelectorAll(sel) {
+        if (sel === '.w') return words;
+        if (sel === '.d, .f') return showUnits;
+        return [];
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 50 }),
+    };
+    if (parent) parent.append(el);
+    return el;
+  };
+  const main = makeEl('main'), s0 = makeEl('s0', { parent: main });
+  const w0 = makeEl('w0', { cls: ['w'] }), w1 = makeEl('w1', { cls: ['w'] });
+  const bWords = makeEl('bWords', { parent: s0, cls: ['blk'], words: [w0, w1] });
+  const laterUnit = makeEl('laterUnit', { cls: ['f'] });
+  const target = makeEl('target', { parent: s0, cls: ['blk'], showUnits: [laterUnit] });
+  laterUnit.parentElement = target;
+  const subEl = makeEl('sub'), subSpan = makeEl('sub-span', { parent: subEl });
+  const pauseEl = makeEl('pause'), barEl = makeEl('bar');
+  const els = new Map([['main', main], ['s0', s0], ['bWords', bWords], ['target', target], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
+  const document = {
+    body: { classList: makeClassList(), addEventListener() {} },
+    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    getElementById: (id) => els.get(id) || makeEl(id),
+    querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
+    querySelectorAll: () => [],
+    createElement: () => makeEl('tmp'),
+  };
+  const tl = {
+    dur: 10, audio: 'a.m4a',
+    scenes: [{ id: 's0', role: 'idea', t0: 0, t1: 10 }],
+    blocks: [
+      { id: 'bWords', rev: 'words', t0: 0, t1: 0.2 },
+      { id: 'target', rev: 'fade', t0: 0, t1: 1 },
+    ],
+    ops: [
+      { id: 'target', op: 'hl', t: 2, dur: 0.3, hold: 5 },
+      { id: 'target', op: 'show', t: 5, dur: 0.5 },
+    ],
+    subs: [], pauses: [],
+  };
+  class Audio extends EventTarget { constructor() { super(); this.currentTime = 0; } play() { return Promise.resolve(); } pause() {} }
+  const win = { TL: tl }; win.parent = win;
+  const AsyncFunction = (async () => {}).constructor;
+  await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame', src)(
+    win, document, { webdriver: true }, Audio, () => {},
+  );
+
+  // Trailing word continues fading past t1 = 0.2 until t1 + WORD_FADE (0.32).
+  win.seek(0.15);
+  win.seek(0.2);
+  const atT1 = w1.style.opacity;
+  win.seek(0.21);
+  const midFade = w1.style.opacity;
+  assert.ok(midFade > atT1 && midFade < 1, `expected trailing word to keep fading past t1 (${atT1} -> ${midFade})`);
+  win.seek(0.32);
+  assert.equal(w1.style.opacity, 1, 'trailing word must finish fading to opacity 1 at t1 + WORD_FADE');
+
+  // Scrubbing backward resets a later show op even when an earlier hl op keeps the element in next.
+  win.seek(6);
+  assert.equal(laterUnit.style.opacity, 1, 'show op visible at t=6');
+  assert.ok(target.classList.contains('hl'));
+  win.seek(3);
+  assert.ok(target.classList.contains('hl'), 'earlier hl op stays active at t=3');
+  assert.equal(laterUnit.style.opacity, 0, 'later show op unit must reset to 0 on scrub-back');
+});
+
 console.log(`${n} passed`);

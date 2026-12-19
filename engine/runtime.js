@@ -106,7 +106,7 @@ function register(tl) {
   scenes.push(...added);
   for (const b of tl.blocks) {
     const el = $(b.id), scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
-    const x = { ...b, el, scene, col: el?.parentElement || null, _p: -1, _vis: undefined };
+    const x = { ...b, el, scene, col: el?.parentElement || null, _p: null, _vis: undefined };
     if (b.rev === 'words') x.units = [...el.querySelectorAll('.w')];
     else if (b.rev === 'rows') x.units = [...el.querySelectorAll('.row, .opt')];
     else if (b.rev === 'draw') x.units = units(el);
@@ -238,7 +238,7 @@ function resetSceneOps(s) {
 }
 function resetScene(s) {
   resetSceneOps(s);
-  for (const b of s.blocks) { b._p = -1; b._vis = undefined; b._dimmed = false; b.el?.classList?.remove('dim-soft'); }
+  for (const b of s.blocks) { b._p = null; b._vis = undefined; b._dimmed = false; b.el?.classList?.remove('dim-soft'); }
 }
 function applySceneOps(s, t, hlBlocks) {
   if (!s.ops.length) return;
@@ -272,9 +272,14 @@ function applySceneOps(s, t, hlBlocks) {
       if ((pm & bit) !== (cur.mask & bit)) el?.classList?.[cur.mask & bit ? 'add' : 'remove'](name);
     }
     if (!prev || prev.p !== cur.p) el?.style?.setProperty?.('--p', cur.p);
-    if (cur.showQ >= 0 && (!prev || prev.showQ !== cur.showQ)) {
+    if (cur.showQ >= 0) {
+      if (!prev || prev.showQ !== cur.showQ) {
+        const us = later.get(id);
+        if (us) us.forEach((u, i) => setUnit(u, clamp(cur.showQ * us.length - i)));
+      }
+    } else if (prev && prev.showQ >= 0) {
       const us = later.get(id);
-      if (us) us.forEach((u, i) => setUnit(u, clamp(cur.showQ * us.length - i)));
+      if (us) us.forEach((u) => setUnit(u, 0));
     }
     s._opState.set(id, cur);
   }
@@ -314,12 +319,15 @@ window.seek = (t) => {
   const hlBlocks = new Set();
   for (const s of visible) {
     for (const b of s.blocks) {
+      const isUnitFade = b.units && b.rev !== 'draw';
+      const fade = isUnitFade ? (b.rev === 'rows' ? ROW_FADE : WORD_FADE) : 0;
       const p = clamp((t - b.t0) / (b.t1 - b.t0)), vis = t >= b.t0 ? 'visible' : 'hidden';
+      const pk = isUnitFade ? (t < b.t0 ? -1 : t >= b.t1 + fade ? 2 : t) : p;
       if (b._vis !== vis) { b.el.style.visibility = vis; b._vis = vis; }
-      if (b._p === p) continue;
-      b._p = p;
-      if (b.units && b.rev !== 'draw') {
-        const n = b.units.length, span = b.t1 - b.t0, fade = b.rev === 'rows' ? ROW_FADE : WORD_FADE;
+      if (b._p === pk) continue;
+      b._p = pk;
+      if (isUnitFade) {
+        const n = b.units.length, span = b.t1 - b.t0;
         b.units.forEach((u, i) => { u.style.opacity = ease(clamp((t - b.t0 - (i / n) * span) / fade)); });
       } else if (b.rev === 'draw') b.units.forEach((u, i) => setUnit(u, clamp(p * b.units.length - i)));
       else if (b.rev === 'wipe') b.el.style.clipPath = `inset(-30px ${(1 - ease(p)) * 100}% -30px -30px)`;
