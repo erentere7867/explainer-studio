@@ -1,6 +1,6 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null };
+export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null, overview: null };
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick', topic: 'Lesson' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve', topic: 'Topic lesson' };
 
@@ -18,9 +18,14 @@ export function friendly(e) {
   return m || 'That did not work. Try again.';
 }
 
-export async function api(path, opts = {}) {
+export async function apiFetch(path, opts = {}) {
   const r = await fetch(path, opts);
   if (r.status === 401) { location.reload(); throw new Error('signed out'); }
+  return r;
+}
+
+export async function api(path, opts = {}) {
+  const r = await apiFetch(path, opts);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `request failed (${r.status})`);
   return j;
@@ -158,8 +163,11 @@ export const setSetting = (k, v) => { values[k] = v; setPref(KEY, values); };
 export const currentSettings = () => Object.fromEntries(store.settings.map((s) => [s.key, getSetting(s.key)]));
 
 export async function loadSettings() {
-  const d = await api('/api/settings');
-  Object.assign(store, { settings: d.settings, styles: d.styles, steps: d.steps || null, expectedBoards: d.expectedBoards || null });
+  try {
+    const d = await api('/api/settings');
+    Object.assign(store, { settings: d.settings, styles: d.styles, steps: d.steps || null, expectedBoards: d.expectedBoards || null });
+    emit();
+  } catch (e) { console.warn(e); }
 }
 
 export async function loadAccount() {
@@ -173,7 +181,7 @@ export async function loadAccount() {
 
 // Student memory
 const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit(); };
-export async function loadMemory() { try { store.memory = await api('/api/memory'); } catch (e) { console.warn(e); } }
+export async function loadMemory() { try { store.memory = await api('/api/memory'); emit(); } catch (e) { console.warn(e); } }
 export const saveProfile = async (patch) => remember(await apiJson('/api/memory/profile', 'PATCH', patch));
 export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const addCourse = async (name) => remember({ courses: [...store.memory.courses, (await apiJson('/api/memory/courses', 'POST', { name })).course] });
@@ -193,11 +201,6 @@ export async function dropPreference(id) {
 export async function addExam(courseId, exam) {
   const { course } = await apiJson(`/api/memory/courses/${courseId}/exams`, 'POST', exam);
   remember({ courses: store.memory.courses.map((c) => (c.id === courseId ? course : c)) });
-  return course;
-}
-export async function updateExam(examId, patch) {
-  const { course } = await apiJson(`/api/memory/exams/${examId}`, 'PATCH', patch);
-  remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) });
   return course;
 }
 export async function removeExam(examId) {
@@ -284,12 +287,24 @@ export async function logout() { try { await fetch('/api/auth/logout', { method:
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
 export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet`);
 export const fetchConceptDetail = (name) => api(`/api/learning/concepts/${encodeURIComponent(name)}`);
-export const loadReviewOverview = (tz = new Date().getTimezoneOffset()) => api(`/api/review?tz=${tz}`);
+// In-flight deduped + TTL-cached review overview so cold loads issue one GET /api/review and nav badge stays live.
+let overviewAt = 0, overviewFlight = null, overviewSeq = 0;
+export function loadOverview({ force = false, tz = new Date().getTimezoneOffset() } = {}) {
+  if (!force && store.overview && Date.now() - overviewAt < 60e3) return Promise.resolve(store.overview);
+  if (!force && overviewFlight) return overviewFlight;
+  const seq = ++overviewSeq;
+  const flight = api(`/api/review?tz=${tz}`).then((d) => {
+    if (seq === overviewSeq) { store.overview = d; overviewAt = Date.now(); emit(); }
+    return d;
+  }).finally(() => { if (overviewFlight === flight) overviewFlight = null; });
+  overviewFlight = flight;
+  return flight;
+}
+export function invalidateOverview() { overviewAt = 0; return loadOverview({ force: true }).catch(() => null); }
 export const startPracticeRound = (body) => apiJson('/api/practice/round', 'POST', body);
 /** A practice round as it is made: `onEvent` gets the round, then each question as it passes its checks, then done. */
 export async function streamPracticeRound(body, onEvent) {
-  const res = await fetch('/api/practice/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }) });
-  if (res.status === 401) { location.reload(); throw new Error('signed out'); }
+  const res = await apiFetch('/api/practice/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }) });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `request failed (${res.status})`);
   await readNdjson(res, onEvent);
 }

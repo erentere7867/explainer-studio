@@ -1,27 +1,21 @@
 // Lesson tutor sidebar: NDJSON streaming replies, board marks, handwritten photo grading, guided mode, and quizzes.
 import { answerCard, goalCard } from './answer.js';
-import { autoGrow, h, icon, menu, scribble, toast } from './dom.js';
+import { autoGrow, h, icon, menu, scaleImageToCanvas, scribble, toast } from './dom.js';
 import { bboxOf } from './ink.js';
 import { quizCard } from './quiz.js';
-import { inlineReply, renderReply } from './reply.js';
-import { apiJson, friendly, readNdjson } from './store.js';
+import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
+import { api, apiFetch, apiJson, friendly, readNdjson } from './store.js';
 
 const TUTOR_MODE_KEY = 'es-tutor-mode';
 const readTutorMode = () => { try { const v = localStorage.getItem(TUTOR_MODE_KEY); return v === 'direct' || v === 'guided' ? v : 'guided'; } catch { return 'guided'; } };
 
 async function compressWorkPhoto(file) {
-  const srcUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this image.')); i.src = srcUrl; });
-    const scale = Math.min(1, 1400 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-    const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale)), hh = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
-    const canvas = h('canvas', { width: w, height: hh });
-    canvas.getContext('2d').drawImage(img, 0, 0, w, hh);
-    for (const q of [0.84, 0.72, 0.58]) {
-      const dataUrl = canvas.toDataURL('image/jpeg', q), base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-      if (base64.length < 1_050_000 || q === 0.58) return { base64, mime: 'image/jpeg', previewUrl: dataUrl };
-    }
-  } finally { URL.revokeObjectURL(srcUrl); }
+  const scaled = await scaleImageToCanvas(file, 1400);
+  if (!scaled) throw new Error('Could not read this image.');
+  for (const q of [0.84, 0.72, 0.58]) {
+    const dataUrl = scaled.canvas.toDataURL('image/jpeg', q), base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    if (base64.length < 1_050_000 || q === 0.58) return { base64, mime: 'image/jpeg', previewUrl: dataUrl };
+  }
 }
 
 function expandCalcPieces(pieces) {
@@ -45,8 +39,8 @@ function renderTutorPieces(pieces) {
     if (!(node instanceof Element)) continue;
     for (const el of node.matches('.num.computed') ? [node] : node.querySelectorAll('.num.computed')) {
       el.classList.add('calc-val');
-      const raw = el.getAttribute('title') || '', expr = raw.startsWith('Computed by code: ') ? raw.slice(18) : raw;
-      el.setAttribute('title', expr && expr !== 'undefined' ? expr : 'Computed');
+      const raw = el.getAttribute('title') || '', expr = raw.startsWith('Verified: ') ? raw.slice(10) : raw;
+      el.setAttribute('title', expr && expr !== 'undefined' ? expr : 'Verified');
     }
   }
   return nodes;
@@ -94,7 +88,7 @@ function createTutorQuiz({ chat, url, scroll, onDetour, onExplain }) {
       const r = await apiJson(`${url}/quiz`, 'POST', opts?.fresh ? { ...(opts.level != null && { level: opts.level }), ...(opts.kind != null && { kind: opts.kind }), fresh: true } : {});
       const freshBtn = r.fromBank ? h('button', { class: 'btn quiet sm', onclick: () => { freshBtn.disabled = true; start({ fresh: true, level: r.level, kind: r.kind }); } }, icon('replay'), 'Fresh numbers') : null;
       note.replaceChildren(
-        h('span', { class: 'quiz-meta-line' }, icon('quiz'), ` Quiz · level ${r.level} of 3 · answers computed by code`),
+        h('span', { class: 'quiz-meta-line' }, icon('quiz'), ` Quiz · level ${r.level} of 3 · verified answers`),
         r.fromBank ? h('span', { class: 'quiz-meta-actions' }, h('span', { class: 'badge-instant' }, icon('sparkle'), 'Instant · Verified'), freshBtn) : null);
       let left = r.questions.length, right = 0;
       const finished = ({ correct }) => {
@@ -211,9 +205,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   const update = () => { sendBtn.disabled = busy || !(box.value.trim() || circled || attachedPhoto); lostBtn.disabled = busy; moreBtn.disabled = busy; cameraBtn.disabled = busy; };
   update();
 
-  const scroll = () => requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+  const near = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+  const scroll = (force = false) => { if (force || near()) requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; }); };
   const quiz = createTutorQuiz({
-    chat, url, scroll,
+    chat, url, scroll: () => scroll(true),
     onDetour: (text) => onChange('detour', `I got this practice question wrong: ${text}`),
     onExplain: (q) => ask({ message: `Why was my answer wrong for: "${String(q.text || '').slice(0, 120)}"?` }),
   });
@@ -232,17 +227,21 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     const again = h('button', { class: 'linkish', hidden: true, title: 'Draw these marks on the board again',
       onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show the marks again');
     m.append(verdictBox, offers, again);
+    const renderer = createStreamRenderer(body, renderTutorPieces);
     let done = !live;
-    const draw = () => {
-      body.replaceChildren(...renderTutorPieces(pieces));
-      if (!done) body.append(pieces.length ? h('span', { class: 'caret' }) : h('span', { class: 'typing' }, h('i'), h('i'), h('i')));
-      again.hidden = !marks.length || !done;
-    };
-    draw();
+    const renderOpts = (stick = false) => ({
+      live: !done,
+      trailing: done ? null : pieces.length ? h('span', { class: 'caret' }) : h('span', { class: 'typing' }, h('i'), h('i'), h('i')),
+      onDraw: () => { again.hidden = !marks.length || !done; if (stick) chat.scrollTop = chat.scrollHeight; },
+    });
+    renderer.flush(pieces, renderOpts(false));
     return {
       add(e) {
-        if (e.type === 'text') pieces.push(e);
-        else if (e.name === 'offer') {
+        const stick = live && near();
+        if (e.type === 'text') {
+          pieces.push(e);
+          if (live) renderer.update(pieces, renderOpts(stick));
+        } else if (e.name === 'offer') {
           offers.append(h('button', { class: 'btn soft sm offer', onclick: (ev) => { ev.currentTarget.disabled = true; e.attrs.kind === 'quiz' ? quiz.start() : onChange(e.attrs.kind, e.attrs.request || e.body); } }, icon('sparkle'), e.body || 'Apply to board'));
         } else if (e.name === 'seek') {
           const n = Number(e.attrs?.board), idx = n - 1, label = boardTitle?.(idx);
@@ -254,9 +253,15 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
             e.attrs?.mistake ? h('span', { class: 'verdict-note' }, ` · ${e.attrs.mistake}`) : null));
         } else if (e.name === 'clear') { if (live) board.clearMarks(); }
         else { marks.push(e); if (live) board.mark(e); }
-        draw();
+        if (live && e.type !== 'text') renderer.update(pieces, renderOpts(stick));
       },
-      end(error) { done = true; draw(); if (error) body.append(h('p', { class: 'error' }, error)); scroll(); },
+      end(error) {
+        done = true;
+        const stick = live && near();
+        renderer.flush(pieces, renderOpts(stick));
+        if (error) body.append(h('p', { class: 'error' }, error));
+        if (stick || !live) scroll(stick);
+      },
     };
   }
 
@@ -264,16 +269,14 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     if (loaded) return;
     loading ||= (async () => {
       try {
-        const r = await fetch(url);
-        if (!r.ok) return;
-        const { turns } = await r.json();
+        const { turns } = await api(url);
         if (loaded) return;
         loaded = true;
         for (const t of turns) {
           if (t.role === 'user') userMessage(t.text, t.where, t.about);
           else { const msg = tutorMessage(); (t.shown || []).forEach((e) => msg.add(e)); msg.end(); }
         }
-        scroll();
+        scroll(true);
       } catch {} finally { loading = null; }
     })();
     return loading;
@@ -313,19 +316,19 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     if (c) screen += `\nThe student circled: ${c.items.map((a) => a.id).join(', ')}`;
     const where = `board ${now.index + 1} "${now.title}" at ${now.time}`, about = c ? aboutLine(c.items) : '';
     userMessage(p ? (message || 'Check my handwritten work') : ({ lost: 'I didn’t understand here', check: 'Check my work' }[intent] || message), where, about, p?.previewUrl || null);
-    const reply = tutorMessage({ live: true }); scroll();
+    const reply = tutorMessage({ live: true }); scroll(true);
     (async () => {
       let error = null;
       try {
         const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
-        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        const r = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
           intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(), ...(p && { imageMime: p.mime }),
         }) });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
         await readNdjson(r, (e) => {
           if (e.type === 'error') throw new Error(e.error);
-          if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
+          if (e.type === 'text' || e.type === 'tag') reply.add(e);
         });
         loaded = true;
       } catch (e) { error = friendly(e); }
@@ -334,7 +337,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     return true;
   }
 
-  function note(...nodes) { empty.remove(); const n = h('div', { class: 'msg system' }, ...nodes); chat.append(n); scroll(); return n; }
+  function note(...nodes) { empty.remove(); const n = h('div', { class: 'msg system' }, ...nodes); chat.append(n); scroll(true); return n; }
 
   return {
     el, load, circle, check, note, scroll,

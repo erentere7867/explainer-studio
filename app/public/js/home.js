@@ -6,7 +6,7 @@ import { inlineReply } from './reply.js';
 import { confirmSheet, openLibrary, qLabel, renamePrompt, sheet, typePicker } from './sheets.js';
 import {
   LABEL, addExam, courseOf, friendly, getSetting, hrefOf, job as jobOf,
-  loadReviewOverview, moveJob, nounOf, removeJob, renameJob,
+  loadOverview, moveJob, nounOf, removeJob, renameJob,
   setSetting, startLesson, startTopicLesson, store, subscribe, titleOf, whyFailed,
 } from './store.js';
 import { createToday } from './today.js';
@@ -35,7 +35,7 @@ export function homeView(root) {
   const acct = topBar({ title: h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio') });
   root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
 
-  let filter = '', tab = 'all', overview = null, coursesKey = '';
+  let filter = '', tab = 'all', coursesKey = '', alive = true;
   const today = createToday();
   const coursesSec = h('section', { class: 'section', hidden: true });
   const find = h('input', { class: 'input search-sm', type: 'search', placeholder: 'Filter library…', 'aria-label': 'Filter library', oninput: (e) => { filter = e.target.value.toLowerCase(); drawLibrary(); } });
@@ -53,7 +53,7 @@ export function homeView(root) {
   drawTabs();
 
   function drawCourses() {
-    const key = JSON.stringify([store.memory?.courses, store.memory?.plans?.length, overview?.concepts?.length, overview?.due?.length, store.jobs.map((j) => [j.id, j.courseId, j.rev])]);
+    const key = JSON.stringify([store.memory?.courses, store.memory?.plans?.length, store.overview?.concepts?.length, store.overview?.due?.length, store.jobs.map((j) => [j.id, j.courseId, j.rev])]);
     if (key === coursesKey) return;
     coursesKey = key;
     coursesSec.hidden = !store.memory;
@@ -62,7 +62,7 @@ export function homeView(root) {
       h('div', { class: 'head-actions' },
         store.memory.courses.length ? h('button', { class: 'btn quiet sm', onclick: () => go('/courses') }, 'View all') : null,
         h('button', { class: 'btn secondary sm', onclick: editCourses }, icon('plus'), store.memory.courses.length ? 'Edit' : 'Add course'))),
-    courseGrid(overview));
+    courseGrid(store.overview));
   }
 
   const cardCache = new Map();
@@ -98,11 +98,12 @@ export function homeView(root) {
     }));
   }
 
-  const draw = () => { acct.sync(); today.draw(overview); drawCourses(); drawLibrary(); };
+  const draw = () => { if (!alive) return; acct.sync(); today.draw(store.overview); drawCourses(); drawLibrary(); };
   draw();
-  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
+  loadOverview().catch(() => {});
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) today.focus();
-  return subscribe(draw);
+  const off = subscribe(draw);
+  return () => { alive = false; off(); };
 }
 
 export function uploadCard(j) {
@@ -153,7 +154,7 @@ function courseChip(j) {
   if (!store.memory?.courses.length) return null;
   const c = courseOf(j);
   return h('button', { class: 'chip filed', 'aria-label': c ? `Filed under ${c.name}. Change` : 'File under a course', onclick: () => courseSheet(j) },
-    icon('library'), h('span', {}, c ? c.name : 'File under a course'), j.filed === 'auto' && c ? h('small', {}, 'auto-filed') : null);
+    icon('library'), h('span', {}, c ? c.name : 'File under a course'), j.filed === 'auto' && c ? h('small', {}, 'filed') : null);
 }
 
 const removeSheet = (j, building) => {
@@ -278,7 +279,7 @@ export function uploadView(root, id, params) {
     }
     const actions = hasLessonsOrSolved(j) ? h('div', { class: 'upload-actions' },
       h('span', { class: 'muted small' }, 'Formulas, verified answers & common traps'),
-      h('button', { class: 'btn soft sm', onclick: () => go(`/cheat/${j.id}`) }, icon('notes'), 'Exam Cheat Sheet')) : null;
+      h('button', { class: 'btn soft sm', onclick: () => go(`/cheat/${j.id}`) }, icon('notes'), 'Exam cheat sheet')) : null;
     const streamBanner = reading ? h('div', { class: 'card reading-banner', role: 'status' }, h('i', { class: 'dot pulse' }), h('span', {}, 'Reading more questions…'), h('div', { class: 'progress busy' }, h('i'))) : null;
     fill(body, j.status === 'ready' ? courseChip(j) : null, actions, h('div', { class: 'questions' }, (j.questions || []).map((q) => questionCard(j, q, opened)), streamBanner));
   };

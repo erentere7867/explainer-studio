@@ -85,7 +85,7 @@ export function answerCard({ onPractice } = {}) {
     el.hidden = false;
     const st = readState(key);
     const result = [solved.option && `Option ${solved.option}`, Number.isFinite(solved.value) && `${show(solved.value)}${solved.unit ? ` ${solved.unit}` : ''}`].filter(Boolean).join(' · ');
-    const head = h('div', { class: 'answer-head' }, h('span', { class: 'answer-badge' }, icon('check'), 'Checked by code'), h('b', {}, 'Answer'));
+    const head = h('div', { class: 'answer-head' }, h('span', { class: 'answer-badge' }, icon('check'), 'Verified'), h('b', {}, 'Answer'));
 
     if (!st.open) {
       const input = h('input', {

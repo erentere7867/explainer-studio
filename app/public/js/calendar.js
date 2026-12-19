@@ -2,10 +2,9 @@
 // the dated steps of the study plans (the ones the study assistant writes, and the ones added by hand) and the
 // reminders the assistant set. Tapping a day lists it; plan steps can be started or ticked off, reminders cancelled.
 import { daysTo, launchPlanStep } from './courses.js';
-import { fill, h, icon, plural, toast } from './dom.js';
+import { fill, h, icon, localDay, plural, toast } from './dom.js';
 import { go } from './main.js';
 import { api, friendly, store, subscribe, updatePlanItem } from './store.js';
-import { localDay } from './today.js';
 import { topBar } from './top.js';
 
 const KIND = { lesson: 'Lesson', drill: 'Practice', mock: 'Mock exam', review: 'Review', notes: 'Cheat sheet' };

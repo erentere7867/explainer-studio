@@ -1,12 +1,12 @@
 // Active Recall Studio (#/review): Daily Spaced Review, Timed Mock Exam Simulator, and Instant Topic Diagnostic.
-import { fill, fmt, h, icon, plural, radarList, scribble, toast } from './dom.js';
+import { fill, fmt, h, icon, plural, radarList, scribble, skel, toast } from './dom.js';
 import { launchTopicGap } from './home.js';
 import { go } from './main.js';
 import { quizCard } from './quiz.js';
 import { inlineReply, renderReply } from './reply.js';
 import { openConceptSheet, qLabel } from './sheets.js';
 import {
-  answerPractice, apiJson, friendly, loadMemory, loadReviewOverview, startPracticeRound, streamPracticeRound,
+  answerPractice, apiJson, friendly, invalidateOverview, loadMemory, loadOverview, startPracticeRound, streamPracticeRound,
   store, submitPracticeExam,
 } from './store.js';
 import { topBar } from './top.js';
@@ -14,8 +14,6 @@ import { topBar } from './top.js';
 const STATUS = { secure: 'Secure', learning: 'Learning', shaky: 'To practise', new: 'New' };
 const TONE = { secure: 'good', learning: 'accent', shaky: 'warn', new: '' };
 const LETTERS = 'ABCDEFGH';
-const load = () => loadReviewOverview(new Date().getTimezoneOffset()).then((d) => { store.overview = d; return d; });
-let lastOverview = null;
 
 export function when(ms) {
   const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
@@ -75,10 +73,10 @@ export function reviewView(root, params) {
 
   function renderHub() {
     clearTimer();
-    const d = lastOverview;
+    const d = store.overview;
     if (mode === 'exam') return renderExamSetup();
     if (mode === 'diagnostic') return renderDiagnosticSetup();
-    if (!d) return fill(stageEl, h('div', { class: 'card review-intro' }, h('div', { class: 'skeleton', style: { height: '140px', borderRadius: 'var(--r-md)' } })));
+    if (!d) return fill(stageEl, h('div', { class: 'card review-intro' }, skel(140)));
     renderDailyReviewHub(d);
   }
 
@@ -91,7 +89,7 @@ export function reviewView(root, params) {
       h('div', { class: 'head' },
         h('div', {},
           h('h1', {}, due ? `${plural(due, 'concept')} due today` : d.counts.concepts ? 'All caught up today' : 'Start active recall'),
-          h('p', { class: 'byline' }, 'Spaced repetition, with every number checked in Python.')),
+          h('p', { class: 'byline' }, 'Spaced repetition, with every number verified.')),
         streakPill(d.streak)),
       h('p', { class: 'muted' }, due
         ? 'Fresh verified numbers every time. Any wrong answer identifies the exact slip that produced it.'
@@ -105,7 +103,7 @@ export function reviewView(root, params) {
         d.counts.concepts ? h('button', { class: 'btn secondary', onclick: () => { mode = 'exam'; drawModes(); renderHub(); } }, icon('quiz'), 'Timed mock exam') : null));
 
     const radar = d.mistakeRadar?.length ? h('section', { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', {}, 'Mistake radar'), h('span', { class: 'muted small' }, 'Recurring error patterns detected across your work')),
+      h('div', { class: 'section-head' }, h('h2', {}, 'Common mistakes'), h('span', { class: 'muted small' }, 'Recurring error patterns detected across your work')),
       radarList(d.mistakeRadar, { card: true, onDrill: (m) => go(`/review?mistake=${encodeURIComponent(m.category)}`) })) : null;
 
     const allConcepts = d.concepts || [];
@@ -159,7 +157,7 @@ export function reviewView(root, params) {
       h('div', {},
         h('h1', {}, 'Timed mock exam'),
         h('p', { class: 'byline' }, 'An exam simulator: no hints until you submit.'),
-        h('p', { class: 'muted' }, 'Mixed Python-verified questions under a real countdown clock. Submit to get your score, concept breakdown, Mistake Radar diagnosis, and 1-click lessons on anything you missed.')),
+        h('p', { class: 'muted' }, 'Mixed verified questions under a real countdown clock. Submit to get your score, concept breakdown, common mistakes, and lessons on anything you missed.')),
       h('div', { class: 'setup-grid' },
         courses.length ? h('label', { class: 'field' }, h('span', {}, 'Course'), courseSel) : null,
         h('label', { class: 'field' }, h('span', {}, courses.length ? 'Focus topic (optional)' : 'Topic or subject'), topicIn),
@@ -179,7 +177,7 @@ export function reviewView(root, params) {
       const done = round.questions.filter((q) => String(answers[q.id] || '').trim()).length;
       countEl.textContent = `${done} of ${round.questions.length} answered`;
     };
-    const submitBtn = h('button', { class: 'btn primary sm', onclick: () => finishExam() }, icon('check'), h('span', {}, 'Submit Exam'));
+    const submitBtn = h('button', { class: 'btn primary sm', onclick: () => finishExam() }, icon('check'), h('span', {}, 'Submit exam'));
     const bar = h('div', { class: 'exam-bar card' },
       h('div', { class: 'exam-bar-left' }, h('b', {}, round.courseName || round.topic || 'Timed mock exam'), countEl),
       h('div', { class: 'exam-bar-right' }, timerEl, submitBtn));
@@ -215,10 +213,10 @@ export function reviewView(root, params) {
       try {
         const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
         const report = await submitPracticeExam({ round: round.round || round.id, answers, elapsedSec });
-        lastOverview = await load().catch(() => lastOverview);
+        await invalidateOverview();
         loadMemory().catch(() => {});
         if (alive) renderExamReport(report);
-      } catch (e) { submitBtn.disabled = false; submitBtn.lastChild.textContent = 'Submit Exam'; toast(friendly(e)); }
+      } catch (e) { submitBtn.disabled = false; submitBtn.lastChild.textContent = 'Submit exam'; toast(friendly(e)); }
     }
 
     timerId = setInterval(() => {
@@ -230,7 +228,7 @@ export function reviewView(root, params) {
     }, 1000);
 
     fill(stageEl, bar, h('div', { class: 'review-cards' }, cards),
-      h('div', { class: 'exam-foot' }, h('button', { class: 'btn primary', onclick: () => finishExam() }, icon('check'), 'Submit & Grade Exam')));
+      h('div', { class: 'exam-foot' }, h('button', { class: 'btn primary', onclick: () => finishExam() }, icon('check'), 'Submit and grade exam')));
   }
 
   function renderExamReport(rep) {
@@ -282,7 +280,7 @@ export function reviewView(root, params) {
           h('h1', {}, rep.pct >= 80 ? 'Strong exam performance' : rep.pct >= 55 ? 'Solid progress — a few gaps to close' : 'Good diagnostic — now you know exactly what to study'),
           h('p', { class: 'muted small' }, `${rep.courseName || rep.topic || 'Mock exam'}, finished in ${fmt(rep.elapsedSec)}`),
           h('div', { class: 'go', style: { justifyContent: 'flex-start', marginTop: 'var(--s3)' } },
-            h('button', { class: 'btn secondary sm', onclick: () => renderExamSetup() }, icon('replay'), 'New Mock Exam'),
+            h('button', { class: 'btn secondary sm', onclick: () => renderExamSetup() }, icon('replay'), 'New mock exam'),
             rep.courseId ? h('button', { class: 'btn quiet sm', onclick: () => go(`/c/${rep.courseId}`) }, 'Back to course') : null))),
       gapCards, breakdown, slips, qRows);
   }
@@ -298,7 +296,7 @@ export function reviewView(root, params) {
     const drawLvl = () => fill(lvlSeg, [[1, 'Foundations'], [2, 'Standard'], [3, 'Hard']].map(([lv, l]) => h('button', { 'aria-pressed': String(level === lv), onclick: () => { level = lv; drawLvl(); } }, l)));
     drawLvl();
     const err = h('p', { class: 'error small', hidden: true });
-    const goBtn = h('button', { class: 'btn primary', onclick: () => launch() }, icon('sparkle'), h('span', {}, 'Start 4-Question Diagnostic'));
+    const goBtn = h('button', { class: 'btn primary', onclick: () => launch() }, icon('sparkle'), h('span', {}, 'Start 4-question diagnostic'));
 
     async function launch() {
       err.hidden = true;
@@ -318,7 +316,7 @@ export function reviewView(root, params) {
         if (!view) throw new Error('Could not generate verified questions right now. Try again.');
       } catch (e) {
         if (view) return view.done({}, friendly(e)); // the round shows what it has and why it stopped
-        err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start 4-Question Diagnostic';
+        err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start 4-question diagnostic';
       }
     }
 
@@ -327,7 +325,7 @@ export function reviewView(root, params) {
       h('div', {},
         h('h1', {}, 'Topic diagnostic'),
         h('p', { class: 'byline' }, 'Test first, and watch only what you miss.'),
-        h('p', { class: 'muted' }, 'No prior lesson required. Get 4 Python-verified questions immediately — if you miss one, launch a custom narrated board lesson for that exact gap in one click.')),
+        h('p', { class: 'muted' }, 'No prior lesson required. Get 4 verified questions right away — if you miss one, start a lesson for that gap in one tap.')),
       h('div', { class: 'setup-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Topic'), topicIn),
         courses.length ? h('label', { class: 'field' }, h('span', {}, 'Course (optional)'), courseSel) : null,
@@ -347,13 +345,12 @@ export function reviewView(root, params) {
     const missedConcepts = new Set();
     const describe = (problem = null) => {
       note.textContent = problem ? `${problem}${questions.length ? '' : ' Go back and try again.'}`
-        : closed ? `${plural(questions.length, 'Python-verified question')}${r.concepts?.length ? ` on ${r.concepts.join(', ')}` : ''}. Two tries each.`
+        : closed ? `${plural(questions.length, 'verified question')}${r.concepts?.length ? ` on ${r.concepts.join(', ')}` : ''}. Two tries each.`
           : `${plural(questions.length, 'verified question')} ready; checking the next…`;
     };
     const end = async () => {
-      const [d] = await Promise.all([load().catch(() => null), loadMemory().catch(() => null)]);
+      await Promise.all([invalidateOverview(), loadMemory().catch(() => null)]);
       if (!alive) return;
-      if (d) lastOverview = d;
       const all = right === questions.length;
       const teachAll = missedConcepts.size ? h('button', {
         class: 'btn primary',
@@ -368,7 +365,7 @@ export function reviewView(root, params) {
         h('b', { class: 'score' }, h('span', {}, `${right} of ${questions.length} right`), all ? scribble('ring') : null),
         h('p', { class: 'muted' }, all ? 'Mastery moved up across every question.' : 'Turn any missed concept into a focused 4-minute board lesson.'),
         h('div', { class: 'go' },
-          h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice'),
+          h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to practice'),
           teachAll,
           h('button', { class: 'btn secondary', onclick: () => (endpoint === 'practice' ? renderDiagnosticSetup() : startSpacedRound(true)) }, icon('quiz'), 'More practice')));
       list.append(endCard);
@@ -421,14 +418,14 @@ export function reviewView(root, params) {
       closed = true;
       Object.assign(r, meta);
       describe(problem);
-      if (!questions.length) list.append(h('div', { class: 'go' }, h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice')));
+      if (!questions.length) list.append(h('div', { class: 'go' }, h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to practice')));
       else if (answered === questions.length) end();
     };
 
     fill(stageEl,
       h('div', { class: 'review-head' },
         h('div', { class: 'review-head-row' },
-          h('h1', {}, title || r.topic || (endpoint === 'practice' ? 'Diagnostic Practice' : 'Review')),
+          h('h1', {}, title || r.topic || (endpoint === 'practice' ? 'Diagnostic practice' : 'Review')),
           r.fromBank ? h('span', { class: 'badge-instant' }, icon('sparkle'), 'Instant, verified') : null,
           h('button', { class: 'btn quiet sm', onclick: () => (targetedReview ? go('/review') : renderHub()) }, icon('left'), 'Back')),
         note),
@@ -462,14 +459,14 @@ export function reviewView(root, params) {
   fill(body, targetedReview ? null : h('div', { class: 'practice-top' }, modeSeg), stageEl);
 
   if (targetedReview) {
-    fill(stageEl, h('div', { class: 'card review-intro' }, h('h1', {}, `Drilling: ${conceptLabel || mistakeParam}`), h('div', { class: 'skeleton', style: { height: '120px', borderRadius: 'var(--r-md)' } })));
+    fill(stageEl, h('div', { class: 'card review-intro' }, h('h1', {}, `Drilling: ${conceptLabel || mistakeParam}`), skel(120)));
     startSpacedRound(true);
   } else if (mode === 'diagnostic' && (topicParam || courseParam || jobParam)) {
     renderDiagnosticSetup({ autoStart: true });
-    load().then((d) => { if (alive) lastOverview = d; }).catch(() => {});
+    loadOverview().catch(() => {});
   } else {
     renderHub();
-    load().then((d) => { if (!alive) return; lastOverview = d; if (mode === 'review') renderHub(); }).catch((e) => {
+    loadOverview().then(() => { if (alive && mode === 'review') renderHub(); }).catch((e) => {
       if (alive && mode === 'review') fill(stageEl, h('div', { class: 'empty' }, h('b', {}, 'Could not load practice overview'), friendly(e)));
     });
   }
