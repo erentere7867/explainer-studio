@@ -1,7 +1,7 @@
 // Engine event reducer for job lesson state and coalesced async persistence.
 import { leaked } from '../engine/ai/check.mjs';
-import { writeAtomic, writeAtomicSync } from '../engine/shared/fs.mjs';
-export { writeAtomic, writeAtomicSync };
+import { writeAtomic } from '../engine/shared/fs.mjs';
+export { writeAtomic };
 
 export const STEPS = {
   designing: ['Planning the lesson', 2], reading: ['Reading the question', 2], solving: ['Solving it with code', 10],

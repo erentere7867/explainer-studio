@@ -74,15 +74,16 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
   course/job cheat sheets, `$0` `personalFocus` metadata), `lessons`, `learning` (concept-first interleaved review,
   practice, twins, `autoCompletePlan`, unified mistake history), `memory` (profile, courses, exams, study plan),
   `reminders`, `tutor`, `media` (static files, lesson output, allow-listed `/engine/shared/*.mjs`).
-- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, language-scoped question bank with `fallbackLevel`
-  lookup, usage), `memory.mjs` (profile, courses, exams, unified `studyPlan()` engine), `learner.mjs` (mastery, spaced
-  repetition, time-decayed resolvable Mistake Radar, readiness, `personalFocus`, course-linked `sources`),
-  `threads.mjs` (assistant threads), `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits),
-  `quiz-service.mjs` (language-scoped question-bank lookup with unique templates per round, progressive hints, `$0`
-  isomorphic twins).
-- Lessons: `jobs.mjs` (job lifecycle, queue, clean shared lesson cache free of per-student mastery, announcements,
-  cleanup), `jobs/runner.mjs` (spawns the engine with a watchdog), `jobs/live.mjs` (streams boards over SSE),
-  `state.mjs` (engine events → job state).
+- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, SHA-256 `extract_cache`, `meta`, language-scoped
+  question bank with `fallbackLevel` lookup, usage with O(1) daily budget cache), `memory.mjs` (profile, courses, exams,
+  unified `studyPlan()` engine), `learner.mjs` (mastery, spaced repetition, time-decayed resolvable Mistake Radar,
+  readiness, `personalFocus`, course-linked `sources`), `threads.mjs` (assistant threads), `reminders.mjs`, `ledger.mjs`
+  (lessons in progress, rate limits), `quiz-service.mjs` (language-scoped question-bank lookup with unique templates per
+  round, progressive hints, `$0` isomorphic twins).
+- Lessons: `jobs.mjs` (job lifecycle, queue, content-addressed hardlinked shared lesson cache under `cache/lessons/`
+  decoupled from job deletion, singleflight coalescing, SHA-256 upload extraction cache, per-user SSE announcements,
+  cleanup), `jobs/runner.mjs` (spawns the engine with a watchdog, isolated lanes including `extract`, and process-group
+  kill), `jobs/live.mjs` (streams boards over SSE), `state.mjs` (engine events → job state).
 - Accounts and money: `auth.mjs` (email code, Google, Apple; session cookie), `entitlements.mjs` (what a plan allows),
   `billing.mjs` + `billing-paddle.mjs` (web) + `billing-revenuecat.mjs` (app stores).
 - Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, CSP), `sse.mjs`, `sqlite.mjs`, `mail.mjs`,

@@ -1845,14 +1845,15 @@ try {
     assert.notEqual(dbCheck.findLessonCache({ fp: m3Fp, style: 'quick', cacheVersion: 1, audioSig: 'sig-other' })?.audio_sig, 'sig-other');
     dbCheck.close();
 
-    // H2 + single unified DB: deleting a job purges jobs, lesson_resume, lesson_cache, question_bank, learner tables, and anonymizes usage_events
+    // H2 + single unified DB: deleting a job purges jobs, lesson_resume, learner tables, and anonymizes usage_events while preserving shared caches
     assert.equal(existsSync(join(v2Data, 'ledger.sqlite')), false);
     assert.equal(existsSync(join(v2Data, 'learner.sqlite')), false);
     const delOwnerJob = await callAs(ownerCk2, `/api/jobs/${legId}`, { method: 'DELETE' });
     assert.equal(delOwnerJob.status, 200);
     const dbAfter = openAppDb(join(v2Data, 'app.sqlite'));
     assert.equal(dbAfter.getJob(legId), null);
-    assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM lesson_cache WHERE source_job = ?').get(legId).n, 0);
+    assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM lesson_cache WHERE source_job = ?').get(legId).n, 1);
+    assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM question_bank WHERE source_key LIKE ?').get(`${legId}/%`).n, 1);
     assert.equal(dbAfter.db.prepare('SELECT COUNT(*) AS n FROM usage_events WHERE job_id = ?').get(legId).n, 0);
     const learnerAfter = openLearner(dbAfter.db);
     assert.equal(learnerAfter.sources('owner', 'ideal gas law').length, 0);
@@ -2823,6 +2824,275 @@ try {
       } finally { rmSync(aDir, { recursive: true, force: true }); }
 
       console.log('ok interactive-ai-smart: KV prefix replay, screen volatility/window dedup, non-sticky deltas, <note> oneStep, batched review, repair cache, uniqueTemplates, bank language migration, purgeJob hintsUsed, quotas/decide bypass/abort/dangling trim/idle summary skip, course directMatch');
+    }
+
+    // ── server-cache-jobs: shared bundles, hardlinks, singleflight, extract_cache, topicKey, covering indexes, daily budget cache, SSE isolation, live/orphan/runner fixes ──
+    {
+      const { statSync } = await import('node:fs');
+      const { topicKey } = await import('../engine/ai/topic.mjs');
+      const { createLiveWatcher } = await import('./jobs/live.mjs');
+      const { pruneOrphans } = await import('./jobs/media.mjs');
+      const { createRunner } = await import('./jobs/runner.mjs');
+      const { openLedger } = await import('./ledger.mjs');
+
+      // 1. topicKey is word-order-insensitive and strips common request filler words
+      const baseTopic = topicKey({ topic: 'chain rule' });
+      for (const phrased of ['Explain the chain rule please', 'rule chain', 'teach me how the chain rule works', 'why does chain rule work', 'review chain rule']) {
+        assert.equal(topicKey({ topic: phrased }).exact, baseTopic.exact, `topicKey mismatch for "${phrased}"`);
+      }
+
+      // 2. Covering indexes, extract_cache, legacy missing-file skip, migrateLegacy skip, quiz_spare rollup, O(1) overDailyBudget cache + UTC rollover
+      const scDir = mkdtempSync(join(tmpdir(), 'sc-db-'));
+      try {
+        const scDb = openAppDb(join(scDir, 'app.sqlite'), { dailyUsdCap: 0.05 });
+        const idxNames = scDb.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);
+        for (const req of ['idx_usage_events_daily', 'idx_usage_events_user_at_id', 'idx_lesson_cache_exact_audio', 'idx_lesson_cache_loose_audio']) {
+          assert.ok(idxNames.includes(req), `missing index ${req}`);
+        }
+        // findLessonCache skips missing-file rows across all exact rows
+        const fFp = { exact: 'ex-skip', loose: 'lo-skip', words: ['chain', 'rule'] };
+        const validFile = join(scDir, 'good-plan.json');
+        writeFileSync(validFile, '{}');
+        scDb.putLessonCache({ key: 'old-good', fp: fFp, style: 'teach', cacheVersion: 3, sourceJob: 'j1', sourcePart: 'q01', planPath: validFile, audioSig: 's1' });
+        scDb.db.prepare('UPDATE lesson_cache SET created_at = 100 WHERE key = ?').run('old-good');
+        scDb.putLessonCache({ key: 'new-dead', fp: fFp, style: 'teach', cacheVersion: 3, sourceJob: 'j2', sourcePart: 'q01', planPath: join(scDir, 'missing.json'), audioSig: 's1' });
+        scDb.db.prepare('UPDATE lesson_cache SET created_at = 200 WHERE key = ?').run('new-dead');
+        assert.equal(scDb.findLessonCache({ fp: fFp, style: 'teach', cacheVersion: 3, audioSig: 's1', accept: (r) => existsSync(r.plan_path) })?.key, 'old-good');
+
+        // migrateLegacy runs once and skips subsequent rescans
+        const legacyJobsDir = join(scDir, 'jobs', 'abcdef012345');
+        mkdirSync(legacyJobsDir, { recursive: true });
+        writeFileSync(join(legacyJobsDir, 'job.json'), JSON.stringify({ name: 'Leg 1', userId: 'owner', created: 1 }));
+        assert.equal(scDb.migrateLegacy({ dataDir: scDir }).jobsImported, 1);
+        const lateJobsDir = join(scDir, 'jobs', '123456abcdef');
+        mkdirSync(lateJobsDir, { recursive: true });
+        writeFileSync(join(lateJobsDir, 'job.json'), JSON.stringify({ name: 'Leg 2', userId: 'owner', created: 2 }));
+        assert.equal(scDb.migrateLegacy({ dataDir: scDir }).jobsImported, 0);
+
+        // quiz_spare and review_spare count toward quiz_usd_sum without incrementing quiz_paid_count
+        scDb.recordUsage({ userId: 'u-roll', kind: 'quiz', usd: 0.004 });
+        scDb.recordUsage({ userId: 'u-roll', kind: 'quiz_spare', usd: 0.003 });
+        scDb.recordUsage({ userId: 'u-roll', kind: 'review_spare', usd: 0.002 });
+        const roll = scDb.db.prepare("SELECT quiz_usd_sum, quiz_paid_count FROM usage_rollups WHERE user_id = 'u-roll'").get();
+        assert.ok(Math.abs(roll.quiz_usd_sum - 0.009) < 1e-9);
+        assert.equal(roll.quiz_paid_count, 1);
+
+        // overDailyBudget uses O(1) cached total updated by recordUsage and reset at UTC midnight
+        assert.equal(scDb.overDailyBudget(), false);
+        // Directly inserting a SQL row after priming the cache must not change the cached reading for today
+        scDb.db.prepare("INSERT INTO usage_events (user_id, kind, usd, from_cache, at) VALUES ('u-sql', 'lesson', 1.0, 0, ?)").run(Date.now());
+        assert.equal(scDb.overDailyBudget(), false);
+        // recordUsage updates the in-memory running daily total immediately
+        scDb.recordUsage({ userId: 'u-b', kind: 'lesson', usd: 0.06 });
+        assert.equal(scDb.overDailyBudget(), true);
+        // Advancing UTC day resets the cached daily total
+        const realDateNow = Date.now;
+        try {
+          Date.now = () => realDateNow() + 2 * 86400e3;
+          assert.equal(scDb.overDailyBudget(), false);
+        } finally { Date.now = realDateNow; }
+
+        // ledger uploads_at index + throttled pruning
+        const scLedger = openLedger(scDb.db);
+        const ledIdx = scDb.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'uploads'").all().map((r) => r.name);
+        assert.ok(ledIdx.includes('uploads_at'));
+        assert.equal(scLedger.upload('u-th', 5), true);
+        scDb.db.prepare("INSERT INTO uploads (user, at) VALUES ('old-u', ?)").run(Date.now() - 48 * 3600e3);
+        assert.equal(scLedger.upload('u-th', 5), true); // throttled: old row not pruned immediately
+        assert.equal(scDb.db.prepare("SELECT COUNT(*) AS n FROM uploads WHERE user = 'old-u'").get().n, 1);
+        scDb.close();
+      } finally { rmSync(scDir, { recursive: true, force: true }); }
+
+      // 3. pruneOrphans cleans orphaned dataDir/lessons dirs while leaving cache/ and active jobs alone
+      const opDir = mkdtempSync(join(tmpdir(), 'sc-orphan-'));
+      try {
+        const outDir = join(opDir, 'out'), dataDir = join(opDir, 'data');
+        const oldTime = new Date(Date.now() - 10 * 3600e3);
+        const orphanLesson = join(dataDir, 'lessons', 'job-aaaaaaaaaaaa-q01');
+        const activeLesson = join(dataDir, 'lessons', 'job-bbbbbbbbbbbb-q01');
+        const cacheLesson = join(dataDir, 'cache', 'lessons', 'deadbeef0123');
+        for (const d of [outDir, orphanLesson, activeLesson, cacheLesson]) mkdirSync(d, { recursive: true });
+        const { utimesSync } = await import('node:fs');
+        for (const d of [orphanLesson, activeLesson, cacheLesson]) utimesSync(d, oldTime, oldTime);
+        const nRemoved = await pruneOrphans({ out: outDir, dataDir, hasJob: (id) => id === 'bbbbbbbbbbbb', maxAgeMs: 3600e3 });
+        assert.equal(nRemoved, 1);
+        assert.equal(existsSync(orphanLesson), false);
+        assert.equal(existsSync(activeLesson), true);
+        assert.equal(existsSync(cacheLesson), true);
+      } finally { rmSync(opDir, { recursive: true, force: true }); }
+
+      // 4. pushLive returns immediately after scheduling its 100 ms retry instead of broadcasting premature empty status
+      const lvDir = mkdtempSync(join(tmpdir(), 'sc-live-'));
+      try {
+        writeFileSync(join(lvDir, 'live.json'), JSON.stringify({ status: 'building', built: 0, total: 1, error: null }));
+        const { pushLive, watchLive } = createLiveWatcher({ partDir: () => lvDir });
+        const writes = [], listeners = {};
+        const req = {};
+        const res = {
+          writableEnded: false, destroyed: false, writableLength: 0,
+          writeHead() {}, write(chunk) { writes.push(chunk); }, end() { this.writableEnded = true; },
+          on(ev, fn) { listeners[ev] = fn; },
+        };
+        watchLive(req, res, { id: 'j1', lessons: { q01: { status: 'running' } } }, 'q01', 0);
+        await delay(20);
+        const before = writes.length;
+        await pushLive(lvDir, { status: 'running' }, 1, 0);
+        assert.equal(writes.length, before, 'pushLive must return immediately when scheduling retry');
+        listeners.close?.();
+      } finally { rmSync(lvDir, { recursive: true, force: true }); }
+
+      // 5. runner extract lane isolation + process-group kill on abort
+      const rnDir = mkdtempSync(join(tmpdir(), 'sc-runner-'));
+      try {
+        const counterScript = join(rnDir, 'grandchild.mjs');
+        const pidFile = join(rnDir, 'gc.pid');
+        writeFileSync(counterScript, `
+          import { spawn } from 'node:child_process';
+          import { writeFileSync } from 'node:fs';
+          const gc = spawn(process.execPath, ['-e', 'setInterval(()=>{},1e6)'], { stdio: 'ignore' });
+          writeFileSync(${JSON.stringify(pidFile)}, String(gc.pid));
+          setInterval(() => {}, 1e6);
+        `);
+        const runner = createRunner({ root: rnDir, dataDir: rnDir, engine: counterScript, outDir: rnDir, watchdogMs: 30e3, parallel: 1 });
+        // Fill the single model slot and prove extract lane still executes immediately
+        let releaseModel;
+        const modelStarted = new Promise((r) => runner.enqueue(Object.assign(() => new Promise((res) => { releaseModel = res; r(); }), { job: 'm1', part: 'q01' }), 'model'));
+        await modelStarted;
+        let extractRan = false;
+        await new Promise((r) => runner.enqueue(Object.assign(() => { extractRan = true; r(); }, { job: 'e1', part: 'read' }), 'extract'));
+        assert.equal(extractRan, true);
+        releaseModel();
+
+        const ac = new AbortController();
+        const runP = runner.runCli([], { signal: ac.signal });
+        for (let i = 0; i < 40 && !existsSync(pidFile); i++) await delay(25);
+        assert.ok(existsSync(pidFile));
+        const gcPid = Number(readFileSync(pidFile, 'utf8'));
+        ac.abort();
+        await runP;
+        await delay(100);
+        let gcAlive = true;
+        try { process.kill(gcPid, 0); } catch { gcAlive = false; }
+        if (gcAlive) try { process.kill(gcPid, 'SIGKILL'); } catch {}
+        assert.equal(gcAlive, false, 'aborting runCli must kill the entire process group including grandchildren');
+      } finally { rmSync(rnDir, { recursive: true, force: true }); }
+
+      // 6. Full job manager integration: shared cache survives A's deletion, B gets $0 hardlinked hit,
+      //    answer-key presence shares cache, singleflight coalesces concurrent identical requests (engine runs ONCE) + leader failure fallback,
+      //    extract_cache deduplicates identical upload SHA-256, and DELETE pushes 'removed' SSE ONLY to owning user.
+      const jmDir = mkdtempSync(join(tmpdir(), 'sc-jm-'));
+      const prevStubMs = process.env.STUB_STEP_MS;
+      const prevLiveCheck = process.env.APP_LIVE_CHECK;
+      try {
+        const countFile = join(jmDir, 'engine-runs.log');
+        const failFlag = join(jmDir, 'fail-next');
+        const wrapEngine = join(jmDir, 'wrap-engine.mjs');
+        const stubPath = fileURLToPath(new URL('./stub-engine.mjs', import.meta.url));
+        writeFileSync(wrapEngine, `
+          import { appendFileSync, existsSync, rmSync } from 'node:fs';
+          appendFileSync(${JSON.stringify(countFile)}, process.argv.slice(2).join(' ') + '\\n');
+          if (existsSync(${JSON.stringify(failFlag)})) { rmSync(${JSON.stringify(failFlag)}, { force: true }); process.env.STUB_FAIL = process.argv[process.argv.indexOf('--only') + 1]; }
+          await import(${JSON.stringify(`file://${stubPath}`)});
+        `);
+        const replayDir = join(jmDir, 'replay');
+        mkdirSync(replayDir, { recursive: true });
+        writeFileSync(join(replayDir, 'extract-1.txt'), JSON.stringify({ subject: 'Physics', constants: '', questions: [{ text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'] }] }));
+        const jmDb = openAppDb(join(jmDir, 'app.sqlite'));
+        const userA = jmDb.createUser({ id: 'uA', email: 'a@sc.test', name: 'Alice' });
+        const userB = jmDb.createUser({ id: 'uB', email: 'b@sc.test', name: 'Bob' });
+        jmDb.setUserPlan('uA', 'pro'); jmDb.setUserPlan('uB', 'pro');
+        const jmLedger = openLedger(jmDb.db);
+        const pushed = [];
+        const jmSse = {
+          clientCount: () => 2,
+          pushToUser: (uid, ev, data) => pushed.push({ uid, ev, data }),
+          pushAll: (ev, data) => pushed.push({ uid: '*', ev, data }),
+          closeAll() {},
+        };
+        process.env.STUB_STEP_MS = '40';
+        process.env.APP_LIVE_CHECK = '0';
+        const jm = createJobManager({
+          config: {
+            ROOT: fileURLToPath(new URL('..', import.meta.url)), DATA: jmDir, OUT: join(jmDir, 'out'),
+            SHARED_SOLVED: join(jmDir, 'shared'), ENGINE: wrapEngine, EXTRACT_MODEL: `replay:${replayDir}`,
+            PLANNER_MODEL: 'stub', SOLVER_MODEL: 'stub', NARRATOR: 'fake', WATCHDOG_MS: 30e3, PARALLEL: 2, SAVE_MS: 10, ACTIVE_LESSONS: 10,
+          },
+          db: jmDb, ledger: jmLedger, sse: jmSse,
+        });
+
+        // 6a. Upload SHA-256 extract_cache dedup: only extract-1.txt exists, so 2nd upload must hit cache without calling extractQuestions
+        const mkFile = () => ({ name: 'hw.txt', arrayBuffer: async () => Buffer.from('Sheet: Find the force for 2 kg at 3 m/s^2. Extra notes.') });
+        const upA = await jm.createUpload(userA, { file: mkFile(), ext: '.txt' });
+        for (let i = 0; i < 100 && upA.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(upA.lessons?.q01?.status, 'done');
+        const upB = await jm.createUpload(userB, { file: mkFile(), ext: '.txt' });
+        for (let i = 0; i < 100 && upB.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(upB.lessons?.q01?.status, 'done');
+        assert.equal(upB.lessons.q01.fromCache, true);
+        assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.from_cache === 1 && e.usd === 0));
+        // Verify hardlinked bundle (same inode between user B's out and shared cache dir)
+        const cacheRows = jmDb.db.prepare('SELECT plan_path FROM lesson_cache').all();
+        assert.ok(cacheRows.length >= 1 && cacheRows[0].plan_path.includes(join('cache', 'lessons')));
+        assert.equal(statSync(join(jm.partDir(upB.id, 'q01'), 'index.html')).ino, statSync(join(cacheRows[0].plan_path, 'index.html')).ino);
+
+        // 6b. Deleting user A's job preserves shared bundle & pushes 'removed' SSE ONLY to uA
+        pushed.length = 0;
+        const delRes = await jm.deleteJob(upA);
+        assert.equal(delRes.ok, true);
+        await delay(90);
+        const remEvs = pushed.filter((e) => e.ev === 'removed');
+        assert.deepEqual(remEvs.map((e) => [e.uid, e.data.id]), [['uA', upA.id]]);
+        assert.equal(pushed.some((e) => e.uid === '*'), false);
+        assert.equal(existsSync(join(cacheRows[0].plan_path, 'index.html')), true);
+        assert.equal(existsSync(join(cacheRows[0].plan_path, 'ai', 'plan.json')), true);
+        // User C with answer key present still gets $0 cache hit against lesson created without answer key
+        const userC = jmDb.createUser({ id: 'uC', email: 'c@sc.test', name: 'Cara' });
+        jmDb.setUserPlan('uC', 'pro');
+        const jc = { id: 'c00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: {}, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'], key: 'A' }] };
+        jm.map.set(jc.id, jc);
+        const hc = await jm.startLesson(jc, 'q01', {}, { user: userC });
+        assert.equal(hc.cached, true);
+        assert.equal(jc.lessons.q01.fromCache, true);
+        // Different audio signature after creator deletion reuses the shared bundle's ai/plan.json via narrateAgain
+        const jd = { id: 'd00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: { speed: 1.25 }, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'] }] };
+        jm.map.set(jd.id, jd);
+        const hd = await jm.startLesson(jd, 'q01', { speed: 1.25 }, { user: userC });
+        assert.equal(hd.ok, true);
+        assert.equal(jd.lessons.q01.reused, true);
+        for (let i = 0; i < 100 && jd.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(jd.lessons.q01.status, 'done');
+
+        // 6c. Singleflight coalescing: two concurrent identical requests run the engine ONCE and both finish cleanly
+        const beforeRuns = readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length;
+        const sf1 = await jm.createTopic(userA, { topic: 'Lorentz factor derivation' });
+        const sf2 = await jm.createTopic(userB, { topic: 'Explain the Lorentz factor derivation please' });
+        assert.equal(sf2.coalesced, true);
+        for (let i = 0; i < 120 && (sf1.job.lessons?.[sf1.part]?.status !== 'done' || sf2.job.lessons?.[sf2.part]?.status !== 'done'); i++) await delay(30);
+        assert.equal(sf1.job.lessons[sf1.part].status, 'done');
+        assert.equal(sf2.job.lessons[sf2.part].status, 'done');
+        assert.equal(sf2.job.lessons[sf2.part].fromCache, true);
+        const afterRuns = readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length;
+        assert.equal(afterRuns - beforeRuns, 1, 'singleflight must invoke engine exactly once');
+
+        // 6d. Singleflight failure fallback: if leader fails, waiter runs normally and succeeds
+        writeFileSync(failFlag, '1');
+        const fl1 = await jm.createTopic(userA, { topic: 'Bernoulli equation intuition' });
+        const fl2 = await jm.createTopic(userB, { topic: 'Bernoulli equation intuition' });
+        assert.equal(fl2.coalesced, true);
+        for (let i = 0; i < 160 && (fl1.job.lessons?.[fl1.part]?.status !== 'failed' || fl2.job.lessons?.[fl2.part]?.status !== 'done'); i++) await delay(30);
+        assert.equal(fl1.job.lessons[fl1.part].status, 'failed');
+        assert.equal(fl2.job.lessons[fl2.part].status, 'done');
+
+        jm.shutdown();
+        await jm.closeAsync();
+        jmDb.close();
+      } finally {
+        if (prevStubMs === undefined) delete process.env.STUB_STEP_MS; else process.env.STUB_STEP_MS = prevStubMs;
+        if (prevLiveCheck === undefined) delete process.env.APP_LIVE_CHECK; else process.env.APP_LIVE_CHECK = prevLiveCheck;
+        rmSync(jmDir, { recursive: true, force: true });
+      }
+
+      console.log('ok server-cache-jobs: shared bundles, hardlinks, singleflight + failure fallback, extract_cache SHA-256 dedup, topicKey normalization, covering indexes, O(1) daily budget cache, quiz_spare rollup, owner-only removed SSE, pushLive retry return, orphan lessons GC, extract lane & process-group kill');
     }
   } catch (e) {
     console.error(v2Out);

@@ -12,11 +12,16 @@ export function createLiveWatcher({ partDir }) {
     if (!ws?.size) return;
     const feed = await liveFeedAsync(dir, Math.min(...[...ws].map((w) => w.next))).catch(() => null);
     if (!feed || !ws.size) return;
-    if (feed.built < published && tries < 20) setTimeout(() => { pushLive(dir, lesson, published, tries + 1); }, 100);
+    if (feed.built < published && tries < 20) {
+      setTimeout(() => { pushLive(dir, lesson, published, tries + 1); }, 100);
+      return;
+    }
     const status = feed.status === 'building' && lesson?.status === 'failed' ? 'failed' : feed.status;
     const msg = `event: status\ndata: ${JSON.stringify({ status, built: feed.built, total: feed.total, error: feed.error ?? lesson?.error ?? null })}\n\n`;
+    const segMsgs = new Map();
+    for (const seg of feed.segments) segMsgs.set(seg.k, `id: ${seg.k}\nevent: segment\ndata: ${JSON.stringify(seg)}\n\n`);
     for (const w of ws) {
-      for (const seg of feed.segments) if (seg.k === w.next) { w.write(`id: ${seg.k}\nevent: segment\ndata: ${JSON.stringify(seg)}\n\n`); w.next++; }
+      for (const seg of feed.segments) if (seg.k === w.next) { w.write(segMsgs.get(seg.k)); w.next++; }
       w.write(msg);
       if (status !== 'building') w.end();
     }
