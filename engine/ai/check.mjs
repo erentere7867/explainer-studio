@@ -232,8 +232,8 @@ export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.b
   const warnings = pedagogyWarnings(plan, board, { facts, bi: at });
   const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(warnings.length && { warnings }), ...(leak && { why: `leaked reasoning: "${leak}"` }) };
   if (leak || !llm || (SETUP.has(board.role) && !untraced.length)) return verdict;
-  // On solver-verified question lessons, skip LLM check on clean non-answer boards (no untraced numbers or warnings).
-  if (plan.style !== 'topic' && board.role !== 'answer' && !untraced.length && !warnings.length) return verdict;
+  // On solver-verified question lessons, skip LLM check on clean non-step, non-answer boards (no untraced numbers or warnings).
+  if (plan.style !== 'topic' && board.role !== 'answer' && board.role !== 'step' && !untraced.length && !warnings.length) return verdict;
   const needsLow = untraced.length > 0 && (board.role === 'answer' || (plan.style === 'topic' && WORKED.has(board.role)));
   const effort = needsLow ? 'low' : 'none', open = batchesOf(plan);
   return new Promise((resolve, reject) => {

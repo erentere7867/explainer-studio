@@ -145,7 +145,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         res.on?.('close', () => { if (!res.writableFinished) abort.abort(); });
         let locked = false;
         const beforeGenerate = () => {
-          const quota = quotaCheck(db, user, 'tutor');
+          const quota = quotaCheck(db, user, 'quiz');
           if (!quota.ok) throw httpError(quota.status, quota.error);
           if (quizBusy.has(user.id)) throw httpError(409, 'still generating questions; wait for it to finish');
           quizBusy.add(user.id);

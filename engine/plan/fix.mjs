@@ -20,7 +20,6 @@ const CUE_ALIASES = {
   ans: 'answer',
   pk: 'pick',
   str: 'strike',
-  hi: 'dim',
 };
 const BLOCK_SHORTHANDS = { text: ['text', 'text'], math: ['math', 'tex'], list: ['list', 'items'], code: ['code', 'lines'] };
 const FIELD_NAMES = {

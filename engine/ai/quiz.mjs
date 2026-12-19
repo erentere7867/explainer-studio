@@ -345,9 +345,19 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
       }
     }
   }
-  const spareDone = background.length ? Promise.allSettled(background).then(() => {}) : Promise.resolve();
+  const baseUsage = { ...usage };
+  const spareDone = background.length ? Promise.allSettled(background).then(() => {
+    const extra = {
+      input: (usage.input || 0) - (baseUsage.input || 0),
+      cached: (usage.cached || 0) - (baseUsage.cached || 0),
+      output: (usage.output || 0) - (baseUsage.output || 0),
+      thinking: (usage.thinking || 0) - (baseUsage.thinking || 0),
+      cost: usage.cost === null || baseUsage.cost === null ? null : (usage.cost || 0) - (baseUsage.cost || 0),
+    };
+    return (extra.input || extra.cached || extra.output || extra.thinking || extra.cost) ? extra : null;
+  }) : Promise.resolve(null);
   if (rejected.length) log(`${stage}: ${questions.length} of ${n} kept; refused: ${rejected.join('; ')}`);
-  return { questions, templates, usage, calls, rejected, ms: Date.now() - t0, spareDone };
+  return { questions, templates, usage: baseUsage, calls, rejected, ms: Date.now() - t0, spareDone };
 }
 
 /** What a lesson's practice is about: its question, how it was solved, and the lesson's own program as a model. */

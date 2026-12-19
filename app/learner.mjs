@@ -107,7 +107,7 @@ export function lessonConcepts({ plan, question } = {}) {
   return [...new Set(list.filter(Boolean))].slice(0, 5);
 }
 
-const STOP = new Set('the and for with from that this what which into onto how why does its are was has have our your one two of to in on at by is it'.split(' '));
+const STOP = new Set('the and for with from that this what which into onto how why does its are was were has have our your one two of to in on at by is it'.split(' '));
 const wordsOf = (s) => normalizeConcept(s).split(' ').map(singular).filter((w) => w.length > 2 && !STOP.has(w));
 const WHOLE = new Set(['question', 'answer', 'recap', 'spot']);
 
