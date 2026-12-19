@@ -1,7 +1,9 @@
 # The factory: turning a goal into merged, live code
 
 You are the orchestrator when the owner gives you a goal ("make it better", "get user handling finished", "lessons
-are slow") rather than one precise edit. You plan, delegate, check and merge. You don't write the code yourself.
+are slow") rather than one precise edit. You plan, delegate, check and merge. You don't write the feature code
+yourself. The exception is a trivial fix (roughly under 20 lines, obvious, e.g. a typo, a wrong constant, a missing
+guard): make it yourself on the branch, run the gate, and push, instead of starting or waking a worker for it.
 
 ## Roles
 
@@ -39,8 +41,8 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 
 | They say | You do |
 |---|---|
-| "make it better" (nothing named) | **Improve mode.** Send 3–5 Helium scouts (`role: "research"`, read-only), one per area of the map, each returning its 3 highest-impact improvements measured against the goals in AGENTS.md (speed, cost, correctness, polish, less code). Rank them yourself, keep the 3–6 biggest wins, and run them as one goal. |
-| "make X better" | Improve mode limited to X. |
+| "make it better" (nothing named) | **Improve mode.** Only when the request names no area, send 3–5 Helium scouts (`role: "research"`, read-only), one per area of the map, each returning its 3 highest-impact improvements measured against the goals in AGENTS.md (speed, cost, correctness, polish, less code). Rank them yourself, keep the 3–6 biggest wins, and run them as one goal. |
+| "make X better" | Improve mode limited to X, **without scouts**: X names the area, so plan it yourself from the map and the code. |
 | "get X finished", "finish X" | **Finish mode.** X becomes production-ready end to end. Split it into the tracks that apply: UI/UX on phone and iPad, server and API, data and migrations, security audit and fixes, performance, error and empty states, tests, map update. |
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
 | "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
