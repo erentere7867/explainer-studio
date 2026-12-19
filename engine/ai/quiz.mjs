@@ -262,7 +262,7 @@ function addUsage(total, u) {
 export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 'quiz', signal, log = () => {}, onQuestion = () => {}, onSpare = () => {} }) {
   const questions = [], templates = [], rejected = [], usage = {}, t0 = Date.now();
   const background = [];
-  let calls = 0, index = 0, order = Promise.resolve();
+  let calls = 0, index = 0, emitted = 0, order = Promise.resolve();
   // Reading and running a template (Python, milliseconds) happens in stream order; the cross-checks (model calls) run
   // side by side, started in that order.
   const prepare = async (raw) => {
@@ -304,6 +304,7 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
       if (questions.length >= n) { await onSpare(saved, p.question); return; }
       questions.push(p.question);
       await onQuestion(p.question, saved);
+      emitted++;
     });
   };
   for (let attempt = 1; attempt <= 2 && questions.length < n && !signal?.aborted; attempt++) {
@@ -313,7 +314,7 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
     let notifyFull;
     const full = new Promise((resolve) => { notifyFull = resolve; });
     const track = (promise) => {
-      const wrapped = promise.then(() => { if (questions.length >= n) notifyFull(); });
+      const wrapped = promise.then(() => { if (emitted >= n) notifyFull(); });
       wrapped.catch(() => {});
       pending.push(wrapped);
     };
@@ -329,13 +330,13 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
     catch (e) { if (signal?.aborted || attempt === 1 || e.needResponse) throw e; log(`${stage}: asking for the rest failed: ${e.message}`); break; }
     split.end().forEach(line);
     calls++; addUsage(usage, r.usage);
-    // Resolve as soon as n verified questions pass; let any spare finish in background to populate the bank.
+    // Resolve as soon as n verified questions pass and finish onQuestion; let any spare finish in background for the bank.
     if (pending.length) {
       const all = Promise.allSettled(pending);
-      if (questions.length < n) {
+      if (emitted < n) {
         await Promise.race([all, full]);
       }
-      if (questions.length >= n) {
+      if (questions.length >= n && emitted >= n) {
         background.push(all.catch(() => {}));
       } else {
         const settled = await all;

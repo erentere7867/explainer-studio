@@ -449,8 +449,17 @@ export function tutorMessages({
     ? (anchor ? `UPDATED STUDENT PROFILE: ${learner}` : `STUDENT PROFILE: ${learner}`)
     : '';
   const reused = canReuseScreen({ turns, screen, screenHash, lastScreenHash, lastScreenTurnIdx, keep, chunk });
-  const { note: playbackNote } = splitScreenVolatility(screen);
-  const screenBlock = reused ? `${SCREEN_UNCHANGED_STUB}${playbackNote ? ` (${playbackNote})` : ''}` : screen;
+  const { stable, note: playbackNote } = splitScreenVolatility(screen);
+  const targetHash = screen ? (screenHash || hashScreen(screen)) : null;
+  const prevScreen = lastScreenHash || (() => {
+    const prev = slice.findLast((t) => t.role === 'user' && t.screen);
+    return prev ? (prev.screenHash || hashScreen(prev.screen)) : null;
+  })();
+  const returnedBoard = reused && targetHash && prevScreen && targetHash !== prevScreen
+    ? stable.split('\n')[0].replace(/^SCREEN:\s*/i, '').trim()
+    : '';
+  const stubNote = [returnedBoard, playbackNote].filter(Boolean).join(', ');
+  const screenBlock = reused ? `${SCREEN_UNCHANGED_STUB}${stubNote ? ` (${stubNote})` : ''}` : screen;
   const header = [guided, learnerDelta, quiz].filter(Boolean);
   const content = `${header.length ? `${header.join('\n\n')}\n\n` : ''}${screenBlock}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [

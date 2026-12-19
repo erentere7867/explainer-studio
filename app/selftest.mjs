@@ -2455,9 +2455,15 @@ try {
       assert.equal(tmExact[2].content, 'EXACT USER 1');
       assert.equal(tmExact[3].content, '<circle target="eq1"/>Look at eq1.');
       assert.ok(tmExact.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
-      assert.ok(tmExact.at(-1).content.includes('at 1:05 of 2:30, paused'));
+      assert.ok(tmExact.at(-1).content.includes('board 1 of 4 "Moles", at 1:05 of 2:30, paused')); // identifies returned-to earlier board
       assert.match(tmExact.at(-1).content, /STUDENT PROFILE: Language: Turkish\./);
       assert.doesNotMatch(tmExact.at(-1).content, /from earlier sessions/);
+      // Staying on the same immediately preceding board omits the redundant board header.
+      const tmSameBoard = tutorMessages({
+        record: 'REC', turns: turnsHist, screen: b2, message: 'stay on b2',
+        lastScreenHash: hashScreen(b2), lastScreenTurnIdx: 2,
+      });
+      assert.ok(tmSameBoard.at(-1).content.includes(`${SCREEN_UNCHANGED_STUB} (at 0:20 of 2:30, paused)`));
       // Next turn with learnerSent updated does NOT repeat the student profile delta!
       const tmNoRepeat = tutorMessages({
         record: 'REC', turns: [...turnsHist, { role: 'user', text: 'back to b1', modelContent: tmExact.at(-1).content }, { role: 'assistant', text: 'ok', modelContent: 'ok' }],
@@ -2518,11 +2524,44 @@ try {
           writeFileSync(join(spDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${nVal} * 0.08206 * 300 / 2.0, unit='atm')` }));
           writeFileSync(join(spDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${n2Val} * 0.08206 * 300 / 2.0, unit='atm')` }));
           const spared = [];
-          const wrSp = await writeRound({ request: 'TOPIC: gas', llm: `replay:${spDir}`, n: 1, stage: 'quiz', log: () => {}, onSpare: (tpl) => spared.push(tpl) });
+          let onQFinished = false;
+          const wrSp = await writeRound({
+            request: 'TOPIC: gas', llm: `replay:${spDir}`, n: 1, stage: 'quiz', log: () => {},
+            onQuestion: async () => { await delay(25); onQFinished = true; },
+            onSpare: (tpl) => spared.push(tpl),
+          });
+          assert.equal(onQFinished, true); // writeRound waits for async onQuestion before resolving
           assert.equal(wrSp.questions.length, 1);
           await wrSp.spareDone;
           assert.equal(spared.length, 1);
         } finally { rmSync(spDir, { recursive: true, force: true }); }
+        // Batched review spare for target 2 is saved under target 2's concept (not misfiled under missing[0])
+        const spRevDir = mkdtempSync(join(tmpdir(), 'smart-rev-spare-'));
+        try {
+          const spDb = openAppDb(join(spRevDir, 'app.sqlite'));
+          const spLearner = openLearner(spDb.db);
+          const dueAt = Date.now() - 2 * DAY;
+          spLearner.record('u1', { kind: 'review', at: dueAt, concepts: ['alpha'], o: 0, ref: 'sp/a', data: { correct: false } });
+          spLearner.record('u1', { kind: 'review', at: dueAt + 1, concepts: ['beta'], o: 0, ref: 'sp/b', data: { correct: false } });
+          const revLines = [
+            { ...sticks, text: `${sticks.text} (A1)`, concepts: ['alpha'] },
+            { ...sticks, text: `${sticks.text} (A2)`, concepts: ['alpha'] },
+            { ...sticks, text: `${sticks.text} (B1)`, concepts: ['beta'] },
+            { ...sticks, text: `${sticks.text} (B2)`, concepts: ['beta'] },
+            { ...sticks, text: `${sticks.text} (B3 spare)`, concepts: ['beta'] },
+          ];
+          writeFileSync(join(spRevDir, 'review-1.txt'), revLines.map((x) => JSON.stringify(x)).join('\n'));
+          for (const k of [1, 2, 3, 4, 5]) writeFileSync(join(spRevDir, `verify-${k}.txt`), sticksSolved);
+          const spLearn = createLearning({ data: spRevDir, user: 'u1', jobs: new Map(), context: () => null, llm: `replay:${spRevDir}`, db: spDb, log: () => {} });
+          const spReq = Object.assign([Buffer.from('{}')], { method: 'POST' });
+          const spRes = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+          await spLearn.route(spReq, spRes, new URL('http://x/api/review/round'), 'u1');
+          assert.equal(spRes.code, 200);
+          for (let tries = 0; tries < 20 && spDb.findQuestionTemplates({ concepts: ['beta'] }).length < 3; tries++) await delay(25);
+          assert.equal(spDb.findQuestionTemplates({ concepts: ['beta'] }).length, 3);
+          assert.equal(spDb.findQuestionTemplates({ concepts: ['alpha'] }).length, 2);
+          spDb.close();
+        } finally { rmSync(spRevDir, { recursive: true, force: true }); }
       } finally { rmSync(qDir, { recursive: true, force: true }); }
 
       // 3. question_bank in-place language migration + scoping + usageWindowCounts + purgeJob hintsUsed replay
@@ -2566,6 +2605,10 @@ try {
       assert.equal(directMatch({ topics: [{ title: '1' }, { title: '2' }, { title: '3' }, { title: '4' }, { title: '5' }, { title: 'bio cell' }], courses: cList })?.id, 'c4');
       assert.equal(directMatch({ questions: [{ text: '1' }, { text: '2' }, { text: '3' }, { text: 'alg review' }], courses: cList })?.id, 'c5');
       assert.equal(directMatch({ name: 'stat homework', courses: cList })?.id, 'c6');
+      // Multi-level courses: exact match wins over base-subject match; ambiguous base match returns null.
+      const multiCalc = [{ id: 'c1', name: 'Calculus I' }, { id: 'c2', name: 'Calculus II' }];
+      assert.equal(directMatch({ name: 'Calculus II Midterm', courses: multiCalc })?.id, 'c2');
+      assert.equal(directMatch({ name: 'calc midterm', courses: multiCalc }), null);
 
       // 5. Agent: decide() bypasses quotaCheck for capped users; idle summary skipped for <4 msgs/<400 chars;
       //    no dangling tool history on error; AbortSignal stops runTurn cleanly
@@ -2614,6 +2657,14 @@ try {
         assert.equal(capPrac.code, 402);
         const bankTpl = { ...readTemplate({ ...sticks, concepts: ['banked-cap'] }).template, v: 2, options: [] };
         aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: bankTpl });
+        // Capped user with 1 banked question out of count: 2 gets 402/error WITHOUT emitting the partial banked question.
+        const partialStreamReq = Object.assign([Buffer.from(JSON.stringify({ topic: 'banked-cap', concepts: ['banked-cap'], count: 2, stream: true }))], { method: 'POST' });
+        let partialRaw = '';
+        const partialStreamRes = { headersSent: false, writableEnded: false, destroyed: false, writableFinished: false, on() {},
+          writeHead() { this.headersSent = true; }, write(c) { partialRaw += c; }, end(c) { if (c) partialRaw += c; this.writableEnded = true; this.writableFinished = true; } };
+        await aLearn.route(partialStreamReq, partialStreamRes, new URL('http://x/api/practice/round'), aUser);
+        const partialEvs = partialRaw.trim().split('\n').map((l) => JSON.parse(l));
+        assert.deepEqual(partialEvs.map((e) => e.type), ['error']);
         aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: { ...bankTpl, text: 'Second pair of sticks of 3.0 cm and 4.5 cm laid end to end. Total length in mm?' } });
         const bankPrac = await callL('/api/practice/round', { topic: 'banked-cap', concepts: ['banked-cap'], count: 2 }, aUser);
         assert.equal(bankPrac.code, 200, JSON.stringify(bankPrac.body));

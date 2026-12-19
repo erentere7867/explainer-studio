@@ -185,7 +185,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const exact = missing.find((m) => m.added.length < m.need && qConcepts.has(normalizeConcept(m.target.concept)));
     if (exact) return exact;
     const open = missing.filter((m) => m.added.length < m.need);
-    if (!open.length) return missing[0];
+    if (!open.length) return missing.find((m) => qConcepts.has(normalizeConcept(m.target.concept))) || missing[0];
     return open.sort((a, b) => a.added.length - b.added.length)[0];
   }
 

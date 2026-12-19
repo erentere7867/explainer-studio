@@ -50,9 +50,12 @@ export async function generateQuizSet({ db, userId, jobId = null, part = null, s
   const banked = await drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level: bankLevel, language, n, min: partialBank ? 1 : min, asked, limit, kind, uniqueTemplates: true })
     .catch((e) => { log(`${stage}: the bank failed: ${e.message}`); return null; });
   const questions = banked?.questions ? [...banked.questions] : [];
-  for (const q of questions) await onQuestion(q);
-  if (questions.length >= min) return { questions, fromBank: true, usage: { cost: 0 }, ms: banked.ms, rejected: [] };
+  if (questions.length >= min) {
+    for (const q of questions) await onQuestion(q);
+    return { questions, fromBank: true, usage: { cost: 0 }, ms: banked.ms, rejected: [] };
+  }
   if (beforeGenerate) await beforeGenerate();
+  for (const q of questions) await onQuestion(q);
   const want = partialBank ? n - questions.length : n, avoid = [...asked, ...questions.map((q) => q.text)];
   const request = plan ? lessonRequest({ plan, solved, level, asked: avoid, focus, learner }) : topicRequest({ topic, course, concepts, summary, formulas, level, asked: avoid, learner });
   const putTpl = (tpl) => db?.putQuestionTemplate?.({ sourceKey, concepts: tpl.concepts?.length ? tpl.concepts : concepts, level, kind: tpl.kind, ...(language != null && { language }), template: tpl }) || null;
