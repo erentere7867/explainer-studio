@@ -31,7 +31,7 @@ restart() {
   fi
   set -a; . ./.env; set +a
   node deploy/move-lessons.mjs
-  nohup node app/server.mjs >> app-data/server.log 2>&1 &
+  setsid nohup node app/server.mjs >> app-data/server.log 2>&1 < /dev/null &
   for _ in $(seq 1 40); do
     [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/")" = 200 ] && return 0; sleep 1
   done
