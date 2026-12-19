@@ -141,19 +141,32 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
       }
 
       if (sub === '/twin') {
-        const source = await serially(lockKey, async () => {
+        const roundId = Number(body.round);
+        const found = await serially(lockKey, async () => {
           const session = await loadSessionAsync(dir, ctx.qid);
-          return (session.quizzes || []).find((r) => r.id === Number(body.round))?.questions.find((x) => x.id === body.id) || null;
+          const round = (session.quizzes || []).find((r) => r.id === roundId);
+          const source = round?.questions.find((x) => x.id === body.id) || null;
+          if (!source) return null;
+          const rootId = source.twinOf || source.id;
+          return { source, rootId, used: round.questions.filter((x) => x.twinOf === rootId).length };
         });
-        if (!source) return reply(res, 404, { error: 'no such question' });
-        const twin = await makeTwin(db, source, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
+        if (!found) return reply(res, 404, { error: 'no such question' });
+        if (found.used >= 3) return reply(res, 429, { error: "You've practised 3 similar versions of this one — try a fresh round." });
+        const twin = await makeTwin(db, found.source, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
         if (!twin) return reply(res, 404, { error: 'no twin available for this question' });
-        await serially(lockKey, async () => {
+        twin.twinOf = found.rootId;
+        const saved = await serially(lockKey, async () => {
           const session = await loadSessionAsync(dir, ctx.qid);
-          const round = (session.quizzes || []).find((r) => r.id === Number(body.round));
-          if (round) { round.questions.push(twin); await saveSessionAsync(dir, session); }
+          const round = (session.quizzes || []).find((r) => r.id === roundId);
+          if (!round) return false;
+          if (round.questions.filter((x) => x.twinOf === found.rootId).length >= 3) return 'limit';
+          round.questions.push(twin);
+          await saveSessionAsync(dir, session);
+          return true;
         });
-        return reply(res, 200, { round: Number(body.round), question: clientQuestion(twin) });
+        if (!saved) return reply(res, 404, { error: 'no such question' });
+        if (saved === 'limit') return reply(res, 429, { error: "You've practised 3 similar versions of this one — try a fresh round." });
+        return reply(res, 200, { round: roundId, question: clientQuestion(twin) });
       }
 
       const graded = await serially(lockKey, async () => {

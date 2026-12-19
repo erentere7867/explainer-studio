@@ -107,6 +107,36 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   assert.deepEqual(diagnoseReply(chemQ, '18.02 g/mol'), { correct: false, why: 'intermediate', fact: 'molar_mass', value: 18.02, unit: 'g/mol' });
   assert.equal(diagnoseReply({ options: [], unit: '', answer: { value: 2, unit: 'mol' } }, '2 kg').why, 'unit');
   assert.deepEqual(diagnoseReply(chemQ, '0 mol'), { correct: false, value: 0, unit: 'mol' });
+  // Natural student unit typing (plurals, case, trailing punctuation, molarity) and unrecognised-unit fallback.
+  const naturalCases = [
+    ['3 moles', { options: [], unit: 'mol', answer: { value: 3, unit: 'mol' } }],
+    ['4.2 kj', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['4.2 kJ.', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['0.5 M', { options: [], unit: 'mol/L', answer: { value: 0.5, unit: 'mol/L' } }],
+    ['500 mM', { options: [], unit: 'mol/L', answer: { value: 0.5, unit: 'mol/L' } }],
+    ['10 ohms', { options: [], unit: 'Ω', answer: { value: 10, unit: 'Ω' } }],
+    ['4.2 kilojoules', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['19.74 flurbles', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['3 moles of gas', { options: [], unit: 'mol', answer: { value: 3, unit: 'mol' } }],
+  ];
+  for (const [typed, q] of naturalCases) {
+    assert.equal(judge(typed, q.answer), true, `judge(${typed})`);
+    assert.equal(judgeDetail(typed, q.answer).correct, true, `judgeDetail(${typed})`);
+    assert.equal(checkReply(q, typed).correct, true, `checkReply(${typed})`);
+  }
+  // Recognised wrong/incompatible units (including trailing punctuation and m/M prefix mismatch) still fail with why: 'unit'.
+  const wrongUnitCases = [
+    ['19.74 kg', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['19.74 kg.', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['19.74 mL', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['2 kg', { options: [], unit: 'mol', answer: { value: 2, unit: 'mol' } }],
+    ['4.2 MJ', { options: [], unit: 'mJ', answer: { value: 4.2, unit: 'mJ' } }],
+    ['19.74 j', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+  ];
+  for (const [typed, q] of wrongUnitCases) {
+    assert.deepEqual(judgeDetail(typed, q.answer).why, 'unit', `judgeDetail(${typed})`);
+    assert.equal(checkReply(q, typed).why, 'unit', `checkReply(${typed})`);
+  }
   console.log('ok app: answer-check diagnoses unit, sign, reciprocal, percent, intermediate, and power of ten at $0');
 
   const typed = readTypedQuestion('3. Determine the wavelength of the He+ line from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm');
@@ -458,6 +488,12 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
     const twinOut = await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' });
     assert.equal(twinOut.code, 200);
     assert.equal(mLearner.round('u1', 'tw1').questions.at(-1).courseId, planCourse.id);
+    // Cap twins at 3 per source question (including chained twins); 4th returns 429.
+    assert.equal((await callP('/api/practice/twin', { round: 'tw1', id: twinOut.body.question.id })).code, 200);
+    assert.equal((await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' })).code, 200);
+    const twin4 = await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' });
+    assert.equal(twin4.code, 429);
+    assert.match(twin4.body.error, /3 similar versions/);
     // Mock exam submission stores q.mistake (non-null slip in mistake()) and auto-completes mock plan row.
     await callP('/api/practice/submit', { round: 'ex1', answers: { [examQ.id]: '7.5 mm' }, elapsedSec: 30 });
     assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pMock.id).done, true);
@@ -1685,6 +1721,12 @@ try {
     assert.equal(ownerTutorTwin.round, qzData.round);
     assert.equal(ownerTutorTwin.question.hasTwin, true);
     assert.notEqual(ownerTutorTwin.question.id, firstOq.id);
+    // Cap tutor quiz twins at 3 per source question (including chained twins); 4th returns 429.
+    assert.equal((await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: ownerTutorTwin.question.id }))).status, 200);
+    assert.equal((await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }))).status, 200);
+    const tutorTwin4 = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(tutorTwin4.status, 429);
+    assert.match((await tutorTwin4.json()).error, /3 similar versions/);
 
     // Bob seeds a job with an OCR-typo variant of origQuestion ("dissoIved" instead of "dissolved") and starts a lesson -> hits Owner's fuzzy lesson cache!
     const bobJobId = '222233334444';
@@ -2268,11 +2310,13 @@ try {
         hlDb.close();
       } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
 
-      // Media route serves allow-listed /engine/shared/*.mjs and blocks traversal
+      // Media route serves only allow-listed browser modules under /engine/shared/ and blocks server-only fs.mjs and traversal
       const sharedCheck = await callAs(aliceCk, '/engine/shared/answer-check.mjs');
       assert.equal(sharedCheck.status, 200);
       assert.match(sharedCheck.headers.get('content-type') || '', /javascript/);
+      assert.equal((await callAs(aliceCk, '/engine/shared/expr.mjs')).status, 200);
       assert.equal((await callAs(aliceCk, '/engine/shared/units.mjs')).status, 200);
+      assert.equal((await callAs(aliceCk, '/engine/shared/fs.mjs')).status, 404);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/../ai/provider.mjs')).status, 200);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/bad..file.mjs')).status, 200);
       console.log('ok quiz-hints-twins: hints ladder, outcome penalty, $0 twins (user-scoped), partialBank, extra templates, shared asset route');
