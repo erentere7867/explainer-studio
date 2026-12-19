@@ -232,11 +232,13 @@ export function openLearner(fileOrDb) {
     return false;
   };
 
-  const mistakeRadar = (user, limit = 5, { states: preStates = null, filterConcepts = null, now = Date.now() } = {}) => {
+  const parseMistakeEvents = (user) => st.mistakeEvents.all(user).map((ev) => ({
+    kind: ev.kind, at: ev.at || 0, concepts: safeJsonParse(ev.concepts, []).map(normalizeConcept).filter(Boolean), data: safeJsonParse(ev.data, {}),
+  }));
+
+  const mistakeRadar = (user, limit = 5, { states: preStates = null, events: preEvents = null, filterConcepts = null, now = Date.now() } = {}) => {
     const scope = filterConcepts ? new Set([...filterConcepts].map(normalizeConcept).filter(Boolean)) : null;
-    const events = st.mistakeEvents.all(user).map((ev) => ({
-      kind: ev.kind, at: ev.at || 0, concepts: safeJsonParse(ev.concepts, []).map(normalizeConcept).filter(Boolean), data: safeJsonParse(ev.data, {}),
-    }));
+    const events = preEvents || parseMistakeEvents(user);
     const buckets = new Map(), seen = new Set();
     const add = (mistakeText, normList = [], at = 0) => {
       const text = String(mistakeText || '').trim();
@@ -334,9 +336,16 @@ export function openLearner(fileOrDb) {
     return null;
   };
 
-  const personalFocus = (user, concepts = [], now = Date.now()) => {
+  const personalFocusContext = (user, now = Date.now()) => {
+    const allStates = states(user), events = parseMistakeEvents(user);
+    return { states: allStates, events, radar: mistakeRadar(user, 2, { states: allStates, events, now }), now };
+  };
+
+  const personalFocus = (user, concepts = [], nowOrCached = Date.now()) => {
+    const cached = nowOrCached && typeof nowOrCached === 'object' ? nowOrCached : null;
+    const now = cached ? (cached.now ?? Date.now()) : (nowOrCached ?? Date.now());
     const scope = new Set((Array.isArray(concepts) ? concepts : [concepts]).map(normalizeConcept).filter(Boolean));
-    const allStates = states(user);
+    const allStates = cached?.states ?? states(user);
     const inScope = scope.size ? allStates.filter((s) => scope.has(s.concept)) : allStates;
     const shaky = inScope.filter((s) => statusOf(s, now) === 'shaky').sort((a, b) => mastery(a, now) - mastery(b, now))[0];
     if (shaky) {
@@ -346,9 +355,17 @@ export function openLearner(fileOrDb) {
         concept: shaky.concept,
       };
     }
-    const scopedRadar = scope.size ? mistakeRadar(user, 2, { states: allStates, filterConcepts: scope, now }) : [];
+    const cachedRadar = cached?.radar;
+    const scopedRadar = scope.size
+      ? (cached?.events
+        ? mistakeRadar(user, 2, { states: allStates, events: cached.events, filterConcepts: scope, now })
+        : cachedRadar
+          ? cachedRadar.filter((m) => (m.concepts || []).some((c) => scope.has(normalizeConcept(c)))).slice(0, 2)
+          : mistakeRadar(user, 2, { states: allStates, filterConcepts: scope, now }))
+      : [];
+    const baseRadar = cachedRadar || mistakeRadar(user, 2, { states: allStates, events: cached?.events, now });
     const topSlip = scopedRadar.find((m) => m.weight >= 1 || m.count >= 2)
-      || mistakeRadar(user, 2, { states: allStates, now }).find((m) => m.count >= 2 && m.weight >= 1)
+      || baseRadar.find((m) => m.count >= 2 && m.weight >= 1)
       || null;
     if (topSlip) {
       return {
@@ -434,7 +451,7 @@ export function openLearner(fileOrDb) {
       const slips = mistakeRadar(user, 2, { states: allStates, now: t }).filter((m) => m.count >= 2 && m.weight >= 0.75).map((m) => m.category);
       return profileText([...here.map(item), ...rest.sort((a, b) => rank[a.status] - rank[b.status])], 120, slips);
     },
-    mistakeRadar, examReadiness, recommendedNext, conceptDetail, personalFocus,
+    mistakeRadar, examReadiness, recommendedNext, conceptDetail, personalFocus, personalFocusContext,
     saveRound: (user, round, status, lesson = null) => st.saveRound.run(round.id, user, round.at, status, lesson, JSON.stringify(round)),
     round: (user, id) => { const r = st.round.get(user, String(id)); return r ? JSON.parse(r.body) : null; },
     asked: (user, n = 20) => st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))),

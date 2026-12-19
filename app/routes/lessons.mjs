@@ -29,7 +29,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const body = await readJson(req, 1e5);
       if (!job.questions?.some((q) => q.id === body.qid)) return reply(res, 400, { error: 'no such question' });
       const r = await jobs.startLesson(job, body.qid, body.settings || job.settings, { user });
-      return r.ok ? reply(res, 200, { ok: true, part: r.part, job: jobs.publicJob(job) }) : reply(res, r.status, { error: r.error });
+      return r.ok ? reply(res, 200, { ok: true, part: r.part, job: jobs.publicJobFor(user, job) }) : reply(res, r.status, { error: r.error });
     }
 
     const vidMatch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/video$/.exec(p);

@@ -6,7 +6,6 @@ import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
 import { parseMultipart, readJson, reply } from '../http.mjs';
 import { MAX_UPLOAD, userSettingsFor } from '../jobs.mjs';
-import { lessonConcepts } from '../learner.mjs';
 import { planOf } from '../entitlements.mjs';
 import { clip } from '../sqlite.mjs';
 import { EXPECTED, STEPS, readable } from '../state.mjs';
@@ -90,31 +89,13 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
     };
   }
 
-  function withPersonalFocus(job, user) {
-    if (!job?.lessons || !learning?.personalFocus) return job;
-    const entries = Object.entries(job.lessons);
-    if (!entries.length) return job;
-    let changed = false;
-    const lessons = {};
-    for (const [part, l] of entries) {
-      const q = job.questions?.find((x) => x.id === l.qid);
-      const focus = learning.personalFocus(user.id, q ? lessonConcepts({ question: q }) : []);
-      if (focus) { lessons[part] = { ...l, personalFocus: focus }; changed = true; }
-      else lessons[part] = l;
-    }
-    return changed ? { ...job, lessons } : job;
-  }
-
   return async function handleJobsRoute(req, res, url, user) {
     const p = url.pathname;
     if (p === '/api/settings' && req.method === 'GET') {
       const list = userSettingsFor(config.NARRATOR);
       return reply(res, 200, { settings: config.FREE_TEXT_SETTINGS ? list : list.map(({ allowText, ...s }) => s), styles: STYLES, steps: STEPS, expectedBoards: EXPECTED, model: config.PLANNER_MODEL, ttsModel: config.NARRATOR });
     }
-    if (p === '/api/jobs' && req.method === 'GET') {
-      const payload = jobs.libraryPayload(user);
-      return reply(res, 200, { ...payload, jobs: payload.jobs.map((j) => withPersonalFocus(j, user)) });
-    }
+    if (p === '/api/jobs' && req.method === 'GET') return reply(res, 200, jobs.libraryPayload(user));
     if (p === '/api/events' && req.method === 'GET') {
       const payload = jobs.libraryPayload(user);
       sse.addClient(user.id, req, res, [
@@ -153,7 +134,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
           if (title) job.title = title; else delete job.title;
         }
         jobs.changed(job, { now: true });
-        return reply(res, 200, { ok: true, job: withPersonalFocus(jobs.publicJob(job), user) });
+        return reply(res, 200, { ok: true, job: jobs.publicJobFor(user, job) });
       }
       const r = await jobs.deleteJob(job);
       return reply(res, r.ok ? 200 : (r.status || 409), r.ok ? { ok: true } : { error: r.error });
@@ -171,7 +152,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
         depth: body.depth || 'standard', settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
         courseId: courseObj ? courseObj.id : null,
       });
-      return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: withPersonalFocus(jobs.publicJob(r.job), user) })
+      return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJobFor(user, r.job) })
         : reply(res, r.status || 400, { error: r.error || 'the lesson could not be started' });
     }
     const ccs = /^\/api\/courses\/([a-f0-9]{12})\/cheatsheet$/.exec(p);

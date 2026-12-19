@@ -16,6 +16,7 @@ import { send } from './http.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
 import { downscale, ensureCoverBackground as ensureCoverBg, liveCount, makeCover as makeCoverFile, pageInfo, pruneOrphans as pruneOrphanDirs } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
+import { lessonConcepts } from './learner.mjs';
 import { CACHE_VERSION, planStyleKey } from './ledger.mjs';
 import { lessonText } from './memory.mjs';
 import { accountSummary, quotaCheck } from './entitlements.mjs';
@@ -136,6 +137,28 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     lessons: Object.fromEntries(Object.entries(job.lessons || {}).map(([part, { ref, end, log, ...l }]) => [part, l.status === 'queued' ? { ...l, position: position(job.id, part) } : l])),
   }));
 
+  const focusCtxFor = (uid) => (learning?.personalFocusContext ? learning.personalFocusContext(uid) : undefined);
+
+  // Attach per-student personalFocus onto a fresh shallow copy so pubCache and in-memory jobs stay clean.
+  const publicJobFor = (user, job, focusCtx = undefined) => {
+    if (!job) return job;
+    const pub = publicJob(job);
+    if (!pub?.lessons || !learning?.personalFocus) return pub;
+    const entries = Object.entries(pub.lessons);
+    if (!entries.length) return pub;
+    const uid = typeof user === 'string' ? user : (user?.id || job.userId || 'owner');
+    const ctx = focusCtx === undefined ? focusCtxFor(uid) : focusCtx;
+    let any = false;
+    const lessons = {};
+    for (const [part, l] of entries) {
+      const q = pub.questions?.find((x) => x.id === l.qid);
+      const focus = learning.personalFocus(uid, q ? lessonConcepts({ question: q }) : [], ctx);
+      if (focus) { lessons[part] = { ...l, personalFocus: focus }; any = true; }
+      else lessons[part] = l;
+    }
+    return any ? { ...pub, lessons } : pub;
+  };
+
   function statusForUser(user) {
     const u = resolveUser(user);
     const summary = db ? accountSummary(db, u) : null;
@@ -149,7 +172,12 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     return [...ids].map((id) => jobs.get(id)).filter(Boolean).sort((a, b) => b.created - a.created);
   }
 
-  const libraryPayload = (user) => ({ jobs: listForUser(user).map(publicJob), ...statusForUser(user) });
+  const libraryPayload = (user) => {
+    const uid = typeof user === 'string' ? user : (user?.id || 'owner');
+    const list = listForUser(user);
+    const focusCtx = list.length ? focusCtxFor(uid) : undefined;
+    return { jobs: list.map((j) => publicJobFor(uid, j, focusCtx)), ...statusForUser(user) };
+  };
 
   function announce(id) {
     pubCache.delete(id); toAnnounce.add(id);
@@ -157,12 +185,17 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       announceTimer = null;
       const ids = [...toAnnounce]; toAnnounce.clear();
       if (!sse.clientCount()) return;
-      const touched = new Set();
+      const touched = new Set(), focusByUser = new Map();
+      const focusFor = (uid) => {
+        if (!focusByUser.has(uid)) focusByUser.set(uid, focusCtxFor(uid));
+        return focusByUser.get(uid);
+      };
       for (const x of ids) {
         const job = jobs.get(x), uid = job?.userId || 'owner';
         touched.add(uid);
-        if (job) sse.pushToUser(uid, 'job', publicJob(job));
-        else sse.pushAll('removed', { id: x });
+        if (job) {
+          if (sse.clientCount(uid)) sse.pushToUser(uid, 'job', publicJobFor(uid, job, focusFor(uid)));
+        } else sse.pushAll('removed', { id: x });
       }
       if (!touched.size) touched.add('owner');
       for (const uid of touched) {
@@ -535,7 +568,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   return {
     map: jobs, get: (id) => jobs.get(id) || null, setLearning: (l) => { learning = l; }, canAccess, requireJob,
-    partDir, publicJob, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
+    partDir, publicJob, publicJobFor, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
     createText, createUpload, createTopic, startLesson, startVideo, deleteJob,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd), runCmd, watchLive, tutorContext, backfillBoards,
     pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ out: OUT, dataDir: DATA, hasJob: (id) => jobs.has(id), maxAgeMs }),

@@ -41,9 +41,12 @@ const markWeak = (topics, weak) => topics.map((t) => (typeof t === 'string'
   ? { title: t, weak: weak.some((w) => planWords(w).some((x) => x.length > 3 && planWords(t).includes(x))) }
   : t));
 
-function studyDays({ today, examDate = '', days = 14, restDays = [], minSpan = 14, topicCount = 1 }) {
-  const end = examDate ? addDays(examDate, -1) : addDays(today, days - 1);
-  const start = examDate ? [today, addDays(examDate, -Math.max(minSpan, 4 * topicCount))].sort().at(-1) : today;
+function studyDays({ today, examDate = '', days = 14, restDays = [], minSpan = 14, topicCount = 1, fromToday = false }) {
+  const cap = addDays(today, Math.min(days, 14) - 1);
+  const end = fromToday
+    ? (examDate ? [addDays(examDate, -1), cap].sort()[0] : cap)
+    : (examDate ? addDays(examDate, -1) : addDays(today, days - 1));
+  const start = fromToday ? today : (examDate ? [today, addDays(examDate, -Math.max(minSpan, 4 * topicCount))].sort().at(-1) : today);
   const rest = new Set(Array.isArray(restDays) ? restDays : []);
   const open = [];
   for (let d = start; d <= end && open.length < 120; d = addDays(d, 1)) if (!rest.has(new Date(`${d}T00:00:00Z`).getUTCDay())) open.push(d);
@@ -131,7 +134,7 @@ export function studyPlan({ topics = null, course = null, today = dayOf(), examD
   push({ title: `Timed Mock Exam · ${course.name}`, kind: 'mock', topic: course.name });
   push({ title: `Review ${course.name} Living Cheat Sheet & personal traps`, kind: 'notes', topic: course.name });
 
-  const open = studyDays({ today, examDate: targetExamDate, days: Math.min(days, 7), restDays, minSpan: 7, topicCount: items.length });
+  const open = studyDays({ today, examDate: targetExamDate, days, restDays, fromToday: true });
   if (!open.length) return items.map((it) => ({ ...it, targetDate: today }));
   const load = new Map();
   return items.map((it, idx) => {

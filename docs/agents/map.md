@@ -41,7 +41,7 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 |---|---|---|
 | Home (greeting, ask box, continue, plan, courses, library) | `home.js`, `today.js`, `ask.js` | `#/` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
-| Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js` | `#/l/<job>/<part>` |
+| Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js`, `explore.js` | `#/l/<job>/<part>` |
 | Tutor beside a lesson | `tutor.js`, `quiz.js`, `judge.js` | inside the lesson |
 | Practice and review | `review.js`, `quiz.js` | `#/review` |
 | Calendar | `calendar.js` | `#/calendar` |

@@ -43,22 +43,29 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     : null);
   const boardOf = (where) => Number(/^board (\d+)/.exec(where || '')?.[1]) - 1;
 
-  function autoCompletePlan(uid, { jobId = '', part = '', kind = '', courseId = '', concepts = [], roundComplete = false } = {}) {
+  function autoCompletePlan(uid, { jobId = '', part = '', kind = '', courseId = '', courses = [], concepts = [], roundComplete = false, clearedDue = false, tz = 0 } = {}) {
     if (!memory?.allPlans || !memory?.updatePlanItem) return [];
     const open = memory.allPlans(uid).filter((p) => !p.done);
     if (!open.length) return [];
+    const today = dayOf(tz);
     const normConcepts = new Set((Array.isArray(concepts) ? concepts : [concepts]).map(normalizeConcept).filter(Boolean));
-    const dueNow = kind === 'review' && roundComplete
-      ? learner.states(uid).filter((s) => s.due && s.due <= Date.now()).length
-      : null;
+    const courseIds = new Set((Array.isArray(courses) ? courses : []).filter(Boolean));
+    if (courseId) courseIds.add(courseId);
+    const courseMatch = (item) => !courseId || !item.courseId || item.courseId === courseId;
+    const notFuture = (item) => !item.targetDate || item.targetDate <= today;
+    const graded = kind === 'quiz' || kind === 'review' || kind === 'drill';
     const doneIds = [];
     for (const item of open) {
       let hit = false;
-      if (jobId && part && item.jobId === jobId && item.part === part) hit = true;
+      if ((!kind || kind === 'lesson') && jobId && part && item.jobId === jobId && item.part === part) hit = true;
       else if (kind === 'mock' && courseId && item.kind === 'mock' && item.courseId === courseId) hit = true;
-      else if (item.kind === 'review' && dueNow === 0) hit = true;
-      else if ((kind === 'quiz' || kind === 'review' || kind === 'drill') && item.concept && (item.kind === 'drill' || item.kind === 'review') && normConcepts.has(normalizeConcept(item.concept))) {
-        if (!courseId || !item.courseId || item.courseId === courseId) hit = true;
+      else if (item.kind === 'review' && graded && notFuture(item)) {
+        const conceptHit = item.concept && normConcepts.has(normalizeConcept(item.concept)) && courseMatch(item);
+        const courseHit = roundComplete && clearedDue && item.courseId && !item.concept && courseIds.has(item.courseId);
+        const genericCleared = roundComplete && clearedDue && !item.concept && !item.courseId;
+        if (conceptHit || courseHit || genericCleared) hit = true;
+      } else if (item.kind === 'drill' && graded && item.concept && normConcepts.has(normalizeConcept(item.concept)) && courseMatch(item)) {
+        hit = true;
       }
       if (hit) { memory.updatePlanItem(uid, item.id, { done: true }); doneIds.push(item.id); }
     }
@@ -382,23 +389,32 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
         if (!round && focus.length) round = await makePractice(uid, { mode: 'drill', topic: focus.join(', '), concepts: focus });
       } catch (e) { log(`review: ${e.message}`); return send(res, 502, { error: 'The review could not be made just now. Try again.' }); }
       if (!round) return send(res, 404, { error: 'Nothing to review yet: finish a lesson or run a diagnostic first.' });
+      if (learner.states(uid).some((s) => s.due && s.due <= Date.now())) round.hadDue = true;
       learner.saveRound(uid, round, 'served');
       return send(res, 200, { round: round.id, concepts: round.concepts, ...(round.fromBank && { fromBank: true }), questions: round.questions.map((q) => ({ ...clientQuestion(q), concepts: q.concepts })) });
     }
     if ((p === '/api/review/answer' || p === '/api/practice/answer') && req.method === 'POST') {
       const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
       if (!q) return send(res, 404, { error: 'no such question' });
+      if (round.mode === 'exam' && !round.submitted) return send(res, 400, { error: 'Submit the timed exam before checking answers or hints.' });
       if (q.final) return send(res, 200, q.final);
       const { result, done, isHint, reply } = gradeQuizAnswer(q, body);
       if (done && !isHint) {
         const cs = q.concepts?.length ? q.concepts : (round.concepts?.slice(0, 1) || []);
         const courseId = round.courseId || q.courseId || (q.job && getJob(q.job)?.courseId) || null;
+        const dueBefore = learner.states(uid).filter((s) => s.due && s.due <= Date.now()).length;
+        if (dueBefore > 0) round.hadDue = true;
         reply.mastery = cs.length ? (learner.record(uid, { kind: 'review', job: q.job || null, part: q.part || null, courseId, concepts: cs, o: outcome(result.correct, q.tries, q.hintsUsed || 0),
           ref: `${round.id}/${q.id}`, data: { correct: result.correct, tries: q.tries || 0, ...(q.hintsUsed && { hintsUsed: q.hintsUsed }), mistake: q.mistake, ...(round.mode && { mode: round.mode }) } }) || []) : [];
         q.final = reply;
         const roundComplete = round.questions.every((x) => x.final);
         if (result.correct || roundComplete) {
-          autoCompletePlan(uid, { kind: round.mode === 'exam' ? 'mock' : 'review', courseId: courseId || '', concepts: result.correct ? cs : [], roundComplete });
+          const clearedDue = Boolean(roundComplete && round.hadDue && !learner.states(uid).some((s) => s.due && s.due <= Date.now()));
+          const roundCourses = roundComplete ? [...new Set([round.courseId, ...round.questions.map((x) => x.courseId || (x.job && getJob(x.job)?.courseId))].filter(Boolean))] : [];
+          autoCompletePlan(uid, {
+            kind: round.mode === 'exam' ? 'mock' : 'review', courseId: courseId || '', courses: roundCourses,
+            concepts: result.correct ? cs : [], roundComplete, clearedDue, tz: clampTz(url.searchParams.get('tz') ?? body.tz),
+          });
         }
       }
       learner.saveRound(uid, round, 'served');
@@ -407,8 +423,10 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     if (p === '/api/practice/twin' && req.method === 'POST') {
       const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
       if (!q) return send(res, 404, { error: 'no such question' });
+      if (round.mode === 'exam' && !round.submitted) return send(res, 400, { error: 'Submit the timed exam before asking for a twin.' });
       const twin = await makeTwin(db, q, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
       if (!twin) return send(res, 404, { error: 'no twin available for this question' });
+      if (q.courseId) twin.courseId = q.courseId;
       round.questions.push(twin);
       learner.saveRound(uid, round, 'served');
       return send(res, 200, { round: round.id, question: { ...clientQuestion(twin), concepts: twin.concepts } });
@@ -458,7 +476,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       if (!r || learner.had(uid, kind, ref)) return;
       const concepts = conceptsOf(job, part);
       if (signal(job, part, kind, concepts, { ref }) && kind === 'finished') {
-        autoCompletePlan(uid, { jobId: job.id, part, courseId: job.courseId || '', concepts });
+        autoCompletePlan(uid, { jobId: job.id, part, kind: 'lesson', courseId: job.courseId || '', concepts });
       }
     }),
     tutorTurn: guard((job, part, ctx, { intent, where, shown = [] }) => {
@@ -488,7 +506,8 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     }),
     changed: guard((job, part, ctx, kind, bi) => { signal(job, part, kind === 'slower' ? 'slower' : 'detour', boardConcepts(ctx.plan, bi, conceptsOf(job, part, ctx)), { data: { board: bi } }); }),
     profile: guard((job, part) => learner.learnerProfile(jobUid(job), conceptsOf(job, part)), ''),
-    personalFocus: guard((uid, concepts = []) => learner.personalFocus(uid, concepts), null),
+    personalFocus: guard((uid, concepts = [], cached = undefined) => learner.personalFocus(uid, concepts, cached), null),
+    personalFocusContext: guard((uid) => learner.personalFocusContext(uid), null),
     readinessFor: guard((uid, opts) => {
       const st = learner.states(uid);
       if (!st.length) return null;
