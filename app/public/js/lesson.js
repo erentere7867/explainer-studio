@@ -1,6 +1,8 @@
 // Lesson view (#/l/<upload>/<part>): 1920×1080 player, scrub/chapters, pinch-zoom, ink bar, versions, and tutor.
+import { canCheckAnswer, diagHint, getAnswerState, onAnswerChange, submitAnswer } from './answer.js';
 import { createBoard, createInkBar } from './board.js';
 import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, toast } from './dom.js';
+import { createExploreOverlay, findExplorables } from './explore.js';
 import { go } from './main.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
 import { LONG, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, startTopicLesson, store, subscribe, whyFailed } from './store.js';
@@ -18,6 +20,10 @@ export function lessonView(root, jobId, part) {
   let picturesShown = false, failedNote = false, stepsTicked = null, lastSave = 0;
   let zoom = { scale: 1, x: 0, y: 0 }, pinchStart, fullscreenFit, tutorBeforeFocus = false;
   let lastTitleKey = '', lastDrawRev = -1, dragging = false, lastBoard = -1, rev = -1, calmTimer = 0, ending = null;
+  let lastExploreKey = '', explorables = [], wasPlayingBeforeExplore = false, lastActiveBlock = null;
+  let followAnim = 0, focusDismissed = false, lastPauseKey = '', pickedNote = '';
+  const narrowMq = matchMedia('(max-width: 640px)');
+  let followOn = narrowMq.matches;
   const dropPoster = () => { poster?.remove(); poster = null; };
   const lesson = () => jobOf(jobId)?.lessons?.[part];
   const cleanups = [];
@@ -34,7 +40,11 @@ export function lessonView(root, jobId, part) {
 
   const screen = h('div', { class: 'screen' }), boardContent = h('div', { class: 'board-content' });
   const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
+  const focusPill = h('div', { class: 'focus-pill', hidden: true, role: 'note' });
   const stage = h('div', { class: 'stage' }, screen);
+
+  const captionBar = h('div', { class: 'caption-bar', hidden: true, 'aria-live': 'polite' }, h('span'));
+  const pauseBar = h('div', { class: 'pause-bar', hidden: true, role: 'region', 'aria-label': 'Pause and try' });
 
   const playBtn = h('button', { class: 'icon-btn play', 'aria-label': 'Play', onclick: () => P?.toggle() }, icon('play'));
   const time = h('span', { class: 'time tabular' }, '0:00 / 0:00');
@@ -42,21 +52,47 @@ export function lessonView(root, jobId, part) {
   const scrub = h('div', { class: 'scrub', role: 'slider', tabindex: 0, 'aria-label': 'Lesson time', 'aria-valuemin': 0 }, h('div', { class: 'track' }, fill, ticks), knob, tip);
   const rateBtn = h('button', { class: 'rate', 'aria-label': 'Playback speed', 'aria-haspopup': 'menu', title: 'Playback speed' }, '1×');
   let cc = pref('es-cc', true);
-  const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''} hide-sm`, 'aria-label': 'Subtitles', 'aria-pressed': String(cc), title: 'Subtitles' }, icon('cc'));
+  const ccBtn = h('button', { class: `icon-btn ${cc ? 'on' : ''}`, 'aria-label': 'Subtitles', 'aria-pressed': String(cc), title: 'Subtitles' }, icon('cc'));
+  const followBtn = h('button', { class: `btn quiet sm follow-btn ${followOn ? 'soft' : ''}`, hidden: !narrowMq.matches, 'aria-label': 'Follow active step', 'aria-pressed': String(followOn), onclick: () => toggleFollow() }, 'Follow');
+  const exploreBtn = h('button', { class: 'btn quiet sm explore-btn', hidden: true, 'aria-label': 'Explore figure', 'aria-pressed': 'false', onclick: () => toggleExplore() }, icon('sparkle'), 'Explore');
   const writeBtn = h('button', { class: 'icon-btn', 'aria-label': 'Write on the board', 'aria-pressed': 'false', title: 'Write on the board (the Pencil always writes)', onclick: () => setWriting(!board.state.writing) }, icon('pen'));
   const fsBtn = h('button', { class: 'icon-btn', 'aria-label': 'Full screen', title: 'Full screen (F)', onclick: () => toggleFs() }, icon('expand'));
   const controls = h('div', { class: 'controls' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back 10 seconds', title: 'Back 10 seconds', onclick: () => P?.seek(st.t - 10) }, icon('back10')), playBtn,
     h('button', { class: 'icon-btn', 'aria-label': 'Forward 10 seconds', title: 'Forward 10 seconds', onclick: () => P?.seek(st.t + 10) }, icon('fwd10')),
-    time, scrub, rateBtn, ccBtn, writeBtn, fsBtn);
+    time, scrub, exploreBtn, followBtn, rateBtn, ccBtn, writeBtn, fsBtn);
+  const stageBelow = h('div', { class: 'stage-below' }, captionBar, pauseBar);
   const thumbs = edgeFade(h('div', { class: 'thumbs', role: 'group', 'aria-label': 'Boards' }));
-  const main = h('section', { class: 'lesson-main' }, stage, controls, thumbs);
+  const main = h('section', { class: 'lesson-main' }, focusPill, stage, stageBelow, controls, thumbs);
 
   const current = () => Math.max(0, boards.findLastIndex((b) => st.t >= b.t - 0.05));
   const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`, saving = new Map();
   const board = createBoard({
     host: screen, getFrame: () => boardContent.querySelector('iframe'), onTap: () => P?.toggle(), onPinch,
-    onLoop: (items, poly, kept) => (kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly)),
+    onOptionTap: (opt) => {
+      const solved = lesson()?.solved;
+      if (solved?.option && opt.letter) {
+        const next = submitAnswer(solved, opt.letter);
+        if (next) {
+          if (next.verdict) toast(`Option ${opt.letter} is right!`);
+          else toast(next.open ? `Not option ${opt.letter} — the answer is ${solved.option}.` : `Not option ${opt.letter} — try another option.`);
+          lastPauseKey = '';
+          drawPauseBar();
+          return next.verdict ? 'good' : 'bad';
+        }
+      }
+      if (opt.letter) {
+        pickedNote = `Picked option ${opt.letter} — press Continue to check.`;
+        toast(pickedNote);
+        lastPauseKey = '';
+        drawPauseBar();
+      }
+      return 'neutral';
+    },
+    onLoop: (items, poly, kept) => {
+      if (followOn) setFollow(false, { reset: false });
+      return kept ? board.offer(poly, () => tutor.circle(items, poly)) : tutor.circle(items, poly);
+    },
     onInk: (id, strokes) => {
       const state = saving.get(id) || {};
       clearTimeout(state.timer); state.latest = strokes;
@@ -77,9 +113,62 @@ export function lessonView(root, jobId, part) {
   board.setPencilOnly(Boolean(getSetting('pencilOnly')));
   fetch(inkUrl).then((r) => (r.ok ? r.json() : {})).then((all) => board.setInk(all)).catch(() => {});
 
+  const explore = createExploreOverlay({
+    board,
+    getPlayer: () => P,
+    onExit: () => {
+      syncExploreBtn();
+      lastPauseKey = '';
+      drawPauseBar();
+      if (wasPlayingBeforeExplore && !st.waiting && !st.ended) P?.play();
+      wasPlayingBeforeExplore = false;
+    },
+  });
+  stageBelow.append(explore.bar);
+  cleanups.push(() => explore.exit({ notify: false }));
+
+  const syncExploreBtn = () => {
+    const on = explore.isActive();
+    exploreBtn.hidden = !on && !explorables.length;
+    exploreBtn.classList.toggle('soft', on);
+    exploreBtn.classList.toggle('quiet', !on);
+    exploreBtn.setAttribute('aria-pressed', String(on));
+    exploreBtn.replaceChildren(icon('sparkle'), on ? 'Done' : 'Explore');
+  };
+
+  function toggleExplore() {
+    if (explore.isActive()) { explore.exit(); return; }
+    const list = findExplorables(board.getSceneEl());
+    if (!list.length) return;
+    wasPlayingBeforeExplore = st.playing;
+    P?.pause();
+    if (board.state.writing || main.classList.contains('writing')) setWriting(false);
+    if (followOn) setFollow(false, { reset: true });
+    else if (zoom.scale !== 1) easeZoomTo({ scale: 1, x: 0, y: 0 });
+    explorables = list;
+    explore.enter(list);
+    syncExploreBtn();
+    lastPauseKey = '';
+    drawPauseBar();
+  }
+
   const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false),
-    onCircle: () => { const on = !board.state.armed; board.arm(on); if (on) toast('Draw a loop around what you want to ask about.'); } });
-  function setWriting(on, finger = on) { main.classList.toggle('writing', on); board.setWriting(finger); writeBtn.classList.toggle('on', on); writeBtn.setAttribute('aria-pressed', String(on)); }
+    onCircle: () => {
+      const on = !board.state.armed;
+      if (on && followOn) setFollow(false, { reset: false });
+      board.arm(on);
+      if (on) toast('Draw a loop around what you want to ask about.');
+    } });
+  function setWriting(on, finger = on) {
+    if (on && explore.isActive()) explore.exit();
+    if (on && followOn) setFollow(false, { reset: true });
+    main.classList.toggle('writing', on);
+    board.setWriting(finger);
+    writeBtn.classList.toggle('on', on);
+    writeBtn.setAttribute('aria-pressed', String(on));
+    lastPauseKey = '';
+    drawPauseBar();
+  }
   board.layer.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'pen' || main.classList.contains('writing')) return;
     setWriting(true, false); fit();
@@ -95,9 +184,16 @@ export function lessonView(root, jobId, part) {
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
+  view.addEventListener('es:practice', () => { setTutor(true); tutor.quiz(); });
   root.replaceChildren(top, view);
 
-  const phone = matchMedia('(max-width: 640px)').matches;
+  const phone = narrowMq.matches;
+  const onNarrowChange = () => {
+    followBtn.hidden = !narrowMq.matches;
+    if (!narrowMq.matches && followOn) setFollow(false, { reset: true });
+  };
+  narrowMq.addEventListener?.('change', onNarrowChange);
+  cleanups.push(() => narrowMq.removeEventListener?.('change', onNarrowChange));
   let tutorOpen = phone ? false : pref('es-tutor', true);
   function setTutor(open) {
     tutorOpen = open;
@@ -164,7 +260,135 @@ export function lessonView(root, jobId, part) {
         h('button', { class: 'btn primary', onclick: () => { setPref(offKey, [...off]); close(); picturesShown = false; loadPage(lesson()); } }, 'Play this version')] });
   }
 
-  // Stage fit, pinch zoom, fullscreen
+  function drawFocusPill() {
+    const pf = lesson()?.personalFocus;
+    if (!pf || focusDismissed || (!pf.label && !pf.tip)) { focusPill.hidden = true; return; }
+    focusPill.hidden = false;
+    focusPill.replaceChildren(
+      icon('sparkle'),
+      h('span', { class: 'focus-copy' }, pf.label ? h('b', {}, pf.label) : null, pf.label && pf.tip ? ' · ' : null, pf.tip || null),
+      h('button', { class: 'icon-btn', 'aria-label': 'Dismiss focus tip', onclick: () => { focusDismissed = true; focusPill.hidden = true; } }, icon('close')),
+    );
+  }
+
+  function drawPauseBar() {
+    const show = Boolean(st.waiting && !explore.isActive());
+    if (!show) { pauseBar.hidden = true; lastPauseKey = ''; return; }
+    const solved = lesson()?.solved;
+    const hasCheck = canCheckAnswer(solved);
+    const ans = hasCheck ? getAnswerState(solved) : null;
+    const writing = main.classList.contains('writing');
+    const key = `${show}:${hasCheck}:${ans?.tries || 0}:${ans?.open || false}:${ans?.verdict ?? ''}:${ans?.diag?.why || ''}:${writing}:${pickedNote}`;
+    if (key === lastPauseKey) return;
+    lastPauseKey = key;
+    pauseBar.hidden = false;
+
+    const kids = [];
+    if (hasCheck && !ans.open) {
+      const tryWrong = ans.tries === 1 && ans.verdict === false;
+      const input = h('input', {
+        class: 'input pause-input',
+        value: ans.lastTyped || '',
+        placeholder: solved.option ? 'Try it first (letter or value)' : 'Try it first',
+        'aria-label': 'Try your answer first',
+        onkeydown: (e) => { if (e.key === 'Enter') check(); },
+      });
+      const check = () => {
+        const next = submitAnswer(solved, input.value);
+        if (!next) { input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
+        pickedNote = '';
+        if (!next.open) requestAnimationFrame(() => pauseBar.querySelector('input')?.focus());
+      };
+      kids.push(h('div', { class: 'pause-try' }, input, h('button', { class: 'btn soft', onclick: check }, tryWrong ? 'Try again' : 'Check')));
+      if (tryWrong) {
+        kids.push(h('p', { class: 'pause-diag', role: 'status' },
+          diagHint(ans.diag?.why, solved),
+          solved.trap ? h('span', { class: 'muted' }, ' · Watch out: ', rich(solved.trap)) : null));
+      } else if (pickedNote) {
+        kids.push(h('p', { class: 'pause-note muted small', role: 'status' }, pickedNote));
+      }
+    } else if (hasCheck && ans.open) {
+      kids.push(h('p', { class: `pause-diag ${ans.verdict ? 'good' : 'bad'}`, role: 'status' },
+        icon(ans.verdict ? 'check' : 'close'),
+        ans.verdict ? 'Right! Press Continue to see why it works.' : 'Answer unlocked in the tutor — press Continue to walk through it.'));
+    } else if (pickedNote) {
+      kids.push(h('p', { class: 'pause-note muted small', role: 'status' }, pickedNote));
+    } else {
+      kids.push(h('span', { class: 'pause-label' }, 'Pause and try it before moving on.'));
+    }
+
+    const actions = h('div', { class: 'pause-actions' },
+      h('button', { class: `btn ${writing ? 'soft' : 'secondary'}`, onclick: () => setWriting(!main.classList.contains('writing')) }, icon('pen'), writing ? 'Done writing' : 'Scratch on board'),
+      h('button', { class: 'btn primary', onclick: () => P?.play() }, icon('play'), 'Continue'));
+    kids.push(actions);
+    pauseBar.replaceChildren(...kids);
+  }
+
+  cleanups.push(onAnswerChange(() => { lastPauseKey = ''; drawPauseBar(); }));
+
+  const drawCaptions = (said) => {
+    const show = Boolean(cc && said);
+    captionBar.hidden = !show;
+    if (show) captionBar.firstChild.textContent = said;
+  };
+
+  // Stage fit, pinch zoom, Follow zoom, fullscreen
+  const cancelFollowAnim = () => { if (followAnim) { cancelAnimationFrame(followAnim); followAnim = 0; } };
+  const syncFollowBtn = () => {
+    followBtn.classList.toggle('soft', followOn);
+    followBtn.classList.toggle('quiet', !followOn);
+    followBtn.setAttribute('aria-pressed', String(followOn));
+  };
+  function easeZoomTo(target) {
+    cancelFollowAnim();
+    const start = { ...zoom }, t0 = performance.now(), dur = 260;
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / dur), e = 1 - (1 - p) ** 3;
+      zoom = {
+        scale: start.scale + (target.scale - start.scale) * e,
+        x: start.x + (target.x - start.x) * e,
+        y: start.y + (target.y - start.y) * e,
+      };
+      applyZoom();
+      if (p < 1) followAnim = requestAnimationFrame(step);
+      else followAnim = 0;
+    };
+    followAnim = requestAnimationFrame(step);
+  }
+  function setFollow(on, { reset = true } = {}) {
+    followOn = Boolean(on && narrowMq.matches);
+    syncFollowBtn();
+    if (followOn) followBlock(st.activeBlock);
+    else if (reset) easeZoomTo({ scale: 1, x: 0, y: 0 });
+    else cancelFollowAnim();
+  }
+  function toggleFollow() {
+    if (followOn) setFollow(false, { reset: true });
+    else {
+      if (main.classList.contains('writing')) setWriting(false);
+      if (explore.isActive()) explore.exit();
+      setFollow(true);
+    }
+  }
+  function followBlock(blockId) {
+    if (!followOn || !narrowMq.matches || !blockId || main.classList.contains('writing') || explore.isActive()) return;
+    const frame = boardContent.querySelector('iframe'), doc = frame?.contentDocument;
+    const el = doc?.getElementById(blockId);
+    const w = screen.clientWidth, hh = screen.clientHeight;
+    if (!el || !w || !hh) return;
+    const area = el.closest?.('.col') || el;
+    const br = area.getBoundingClientRect(), blkR = el.getBoundingClientRect();
+    if (!br.width || !br.height) return;
+    const targetScale = Math.max(1, Math.min(2.4, (1920 * 0.92) / br.width));
+    const cx = br.left + br.width / 2;
+    const cy = blkR.height ? blkR.top + blkR.height / 2 : br.top + br.height / 2;
+    const sFit = w / 1920;
+    const x = w / 2 - cx * sFit * targetScale;
+    const y = hh / 2 - cy * sFit * targetScale;
+    easeZoomTo({ scale: targetScale, x, y });
+  }
+  cleanups.push(cancelFollowAnim);
+
   function applyZoom() {
     const { scale } = zoom;
     const clampPan = (offset, viewport, slide) => {
@@ -176,8 +400,11 @@ export function lessonView(root, jobId, part) {
     zoom.y = clampPan(zoom.y, hh, fullscreenFit ? 1080 * fullscreenFit : hh);
     boardContent.style.transform = scale === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
     board.positionOffer();
+    explore.rerender();
   }
   function onPinch(x, y, distance, start) {
+    if (followOn) setFollow(false, { reset: false });
+    else cancelFollowAnim();
     const r = screen.getBoundingClientRect(), point = { x: x - r.left, y: y - r.top };
     if (start) pinchStart = { point, distance: Math.max(1, distance), zoom: { ...zoom } };
     else if (pinchStart) {
@@ -222,6 +449,8 @@ export function lessonView(root, jobId, part) {
       return;
     }
     tutor.setLesson({ topic: l.explanation === 'topic', solved: l.solved, design: l.design });
+    drawFocusPill();
+    drawPauseBar();
     const revKey = `${j.rev || 0}:${l.status}:${l.built || 0}:${l.step || ''}:${l.progress || 0}`;
     if (revKey === lastDrawRev && shown === 'page') return;
     lastDrawRev = revKey;
@@ -260,7 +489,7 @@ export function lessonView(root, jobId, part) {
 
   function loadPage(l) {
     const frame = h('iframe', { src: l.page, title: 'Lesson', allow: 'autoplay; fullscreen' });
-    boardContent.replaceChildren(frame, board.layer);
+    boardContent.replaceChildren(frame, board.layer, explore.layer);
     const first = Array.isArray(l.boards) && l.boards[0]?.id;
     poster = first && l.status === 'done' ? h('button', { class: 'poster', 'aria-label': 'Play the lesson', onclick: () => P?.play() },
       h('img', { src: `/lesson/${jobId}/${part}/board/${first}.jpg`, alt: '', onerror: () => dropPoster() }), h('span', { class: 'poster-play' }, icon('play'))) : null;
@@ -272,7 +501,8 @@ export function lessonView(root, jobId, part) {
       for (let i = 0; i < 200 && !w.player; i++) await new Promise((r) => setTimeout(r, 100));
       P = w.player;
       if (!P) return;
-      P.setSubtitles(cc);
+      P.setEmbed?.(true);
+      P.setSubtitles(false);
       const r = l.resume;
       if (r && r.t > 3 && !r.done) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
       else if (l.status !== 'done' && Date.now() - (l.started || 0) < 5 * 60e3) P.play();
@@ -298,13 +528,27 @@ export function lessonView(root, jobId, part) {
     wake(s.playing); endCard(s);
     if (ticks.childElementCount !== Math.max(0, boards.length - 1) || s.building || lastBoard === -1) ticks.replaceChildren(...boards.slice(1).map((b) => h('i', { class: 'tick', style: { left: `${(100 * b.t) / s.dur}%` } })));
     coming.hidden = !s.stalled;
+    drawCaptions(s.said);
+    drawPauseBar();
     const i = current();
     if (boards[i]) board.setBoard(boards[i].id);
     tutor.setContext(boards[i] ? `Board ${i + 1} · ${boards[i].title}` : '', s.said);
     if (i !== lastBoard) {
       lastBoard = i;
+      pickedNote = '';
+      if (explore.isActive()) explore.exit({ notify: false });
       [...thumbs.children].forEach((t, k) => { t.classList.toggle('now', k === i); if (!t.classList.contains('pending')) k === i ? t.setAttribute('aria-current', 'true') : t.removeAttribute('aria-current'); });
       thumbs.children[i]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+    const exploreKey = `${boards[i]?.id || ''}:${s.activeBlock || ''}:${s.rev}`;
+    if (exploreKey !== lastExploreKey) {
+      lastExploreKey = exploreKey;
+      explorables = findExplorables(board.getSceneEl());
+      syncExploreBtn();
+    }
+    if (s.activeBlock !== lastActiveBlock) {
+      lastActiveBlock = s.activeBlock || null;
+      if (followOn && !main.classList.contains('writing') && !explore.isActive()) followBlock(lastActiveBlock);
     }
     const seen = thumbs.children[i]?.querySelector('.seen');
     if (seen) seen.style.width = `${Math.min(100, (100 * (s.t - boards[i].t)) / Math.max(1, (boards[i + 1]?.t ?? s.dur) - boards[i].t))}%`;
@@ -315,7 +559,7 @@ export function lessonView(root, jobId, part) {
   const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
   const setRate = (r) => { P?.setRate(r); rateBtn.textContent = `${r}×`; };
   rateBtn.onclick = () => P && menu(rateBtn, RATES.map((r) => ({ label: `${r}×`, hint: r === 1 ? 'Normal' : '', radio: true, on: (st.rate || 1) === r, onclick: () => setRate(r) })), { label: 'Playback speed' });
-  const toggleCc = () => { cc = !cc; setPref('es-cc', cc); P?.setSubtitles(cc); ccBtn.classList.toggle('on', cc); ccBtn.setAttribute('aria-pressed', String(cc)); };
+  const toggleCc = () => { cc = !cc; setPref('es-cc', cc); P?.setSubtitles(false); ccBtn.classList.toggle('on', cc); ccBtn.setAttribute('aria-pressed', String(cc)); drawCaptions(st.said); };
   ccBtn.onclick = toggleCc;
   const at = (e) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
   const showTip = (f) => { const t = f * st.dur, b = boards[Math.max(0, boards.findLastIndex((x) => t >= x.t))]; tip.hidden = false; tip.style.left = `${f * 100}%`; tip.textContent = `${fmt(t)}${b ? ` · ${b.title}` : ''}`; };
@@ -327,6 +571,7 @@ export function lessonView(root, jobId, part) {
 
   const stepBoard = (d) => { const b = boards[Math.max(0, Math.min(boards.length - 1, current() + d))]; if (b) P.seek(b.t + 0.01); };
   const keys = (e) => {
+    if (e.key === 'Escape' && explore.isActive()) { e.preventDefault(); explore.exit(); return; }
     if (!P || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('textarea, input, select, [role=dialog], [role=menu]')) return;
     const k = e.key.toLowerCase();
     if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); P.toggle(); }

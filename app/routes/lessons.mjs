@@ -29,7 +29,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const body = await readJson(req, 1e5);
       if (!job.questions?.some((q) => q.id === body.qid)) return reply(res, 400, { error: 'no such question' });
       const r = await jobs.startLesson(job, body.qid, body.settings || job.settings, { user });
-      return r.ok ? reply(res, 200, { ok: true, part: r.part, job: jobs.publicJob(job) }) : reply(res, r.status, { error: r.error });
+      return r.ok ? reply(res, 200, { ok: true, part: r.part, job: jobs.publicJobFor(user, job) }) : reply(res, r.status, { error: r.error });
     }
 
     const vidMatch = /^\/api\/jobs\/([a-f0-9]{12})\/lessons\/([a-z0-9-]+)\/video$/.exec(p);
@@ -71,7 +71,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const st = resolveSettings({ settings: { ...(l.settings || {}), ...(config.TTS_MODEL && { ttsModel: config.TTS_MODEL }) } });
       const t0 = Date.now(), n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
       try {
-        const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: config.TUTOR_MODEL, n, outDir: dir,
+        const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), learner: learning?.profile?.(job, part) || null, llm: config.TUTOR_MODEL, n, outDir: dir,
           lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`) });
         const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
         changes.push(change);

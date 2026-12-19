@@ -1,7 +1,11 @@
 // npm test: the plan harness must accept the reference plan, refuse the typical mistakes of a cheap model with a
 // useful message, and draw every component's catalogue example.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildPart, buildSegment, joinSegments } from '../build.mjs';
+import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { effectiveStyle, fullSchema } from './schema.mjs';
@@ -847,11 +851,12 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
-    assert.equal(boards[0].role, 'question');
+    assert.ok(!boards.some((b) => b.role === 'question'), `${style} plannerSystem must omit the question board`);
     const original = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    assert.equal(original.boards[0].role, 'question');
     for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
     assert.ok(!Object.hasOwn(header.answer, 'option'));
-    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards };
+    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards: [original.boards[0], ...boards] };
     assert.equal(validatePlan(restored).ok, true);
     assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
@@ -1196,4 +1201,279 @@ test('a lesson\'s length is judged by its own budget; the engine\'s opening card
   assert.deepEqual(order(topic), []);
   assert.match(order({ ...topic, boards: [topic.boards[1], card, ...topic.boards] })[0] || '', /title/);
 });
+test('shared expr evaluator: zero-dependency parsing, caching, prototype safety, and components re-export', () => {
+  assert.equal(sharedEvalExpr, evalExpr);
+  assert.equal(sharedEvalExpr('x^2 + 2(x - 1)', 3), 13);
+  assert.equal(typeof sharedParseExpr('sin(x) + cos(x)'), 'function');
+  assert.deepEqual(sharedExprNames('a*sin(x) + b + pi + e'), ['a', 'x', 'b']);
+  assert.throws(() => sharedEvalExpr('toString(1)', {}), /cannot read|unknown name|unexpected|needs/);
+  assert.throws(() => sharedEvalExpr('constructor', {}), /unknown name/);
+  assert.throws(() => sharedEvalExpr('__proto__', {}), /unknown name/);
+  assert.throws(() => sharedEvalExpr('2 * k', Object.create({ k: 5 })), /unknown name "k"/);
+});
+
+test('bars: renders Not to scale only when a segment is clamped to minimum width', () => {
+  const clamped = COMPONENTS.bars.render({
+    rows: [
+      { label: 'Total', segments: [{ value: 100, label: '100', color: 'blue' }] },
+      { label: 'Split', segments: [{ value: 98, label: '98', color: 'orange' }, { value: 2, label: '2', color: 'green' }] },
+    ],
+    guide: true,
+  });
+  assert.ok(clamped.parts.some(([k, svg]) => k === 'scale_note' && svg.includes('Not to scale')));
+
+  const proportional = COMPONENTS.bars.render({
+    rows: [
+      { label: 'Total', segments: [{ value: 100, label: '100', color: 'blue' }] },
+      { label: 'Split', segments: [{ value: 98, label: '98', color: 'orange' }, { value: 2, label: '2', color: 'green' }] },
+    ],
+    proportional: true,
+  });
+  assert.ok(!proportional.parts.some(([k, svg]) => k === 'scale_note' || svg.includes('Not to scale')));
+
+  const unclamped = COMPONENTS.bars.render({
+    rows: [{ label: 'Even', segments: [{ value: 60, label: '60' }, { value: 40, label: '40' }] }],
+  });
+  assert.ok(!unclamped.parts.some(([k, svg]) => k === 'scale_note' || svg.includes('Not to scale')));
+});
+
+test('compile: graph, field, number_line, bars, and multi-component figure carry valid data-fig JSON', () => {
+  const blocks = [
+    { type: 'graph', id: 'g', ...COMPONENTS.graph.example },
+    { type: 'field', id: 'fld', ...COMPONENTS.field.example },
+    { type: 'number_line', id: 'nl', ...COMPONENTS.number_line.example },
+    { type: 'bars', id: 'b', ...COMPONENTS.bars.example },
+    { type: 'figure', id: 'fig', items: [
+      { type: 'bars', id: 'fb', ...COMPONENTS.bars.example },
+      { type: 'number_line', id: 'fnl', ...COMPONENTS.number_line.example },
+    ] },
+  ];
+  const plan = structuredClone(ref);
+  plan.boards[0].beats[0].show.push(...blocks);
+  const { part } = compilePlan(plan);
+  const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const getFig = (id) => {
+    const html = part.scenes[0].beats[0].items.find((x) => x.id === `p0_${id}`).html;
+    const m = /data-fig='([^']*)'/.exec(html);
+    assert.ok(m, `${id} missing data-fig`);
+    return JSON.parse(decode(m[1]));
+  };
+  for (const kind of ['graph', 'field', 'number_line', 'bars']) {
+    const entry = blocks.find((x) => x.type === kind);
+    const { type, id, ...params } = entry;
+    assert.deepEqual(getFig(id), { component: kind, id, params });
+  }
+  const fig = getFig('fig');
+  assert.ok(Array.isArray(fig) && fig.length === 2);
+  assert.deepEqual(fig.map((x) => [x.component, x.id]), [['bars', 'fb'], ['number_line', 'fnl']]);
+  assert.deepEqual(fig[0].params, COMPONENTS.bars.example);
+  assert.deepEqual(fig[1].params, COMPONENTS.number_line.example);
+});
+
+await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, and optId when options exist', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tl-meta-'));
+  try {
+    const plan = structuredClone(ref);
+    // Ensure one board with options has a pause and one without options has a pause.
+    const scenes = compilePlan(plan).part.scenes;
+    const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
+    const tl = await buildPart(lesson, { label: 'Q1', topic: 'Test', scenes }, dir, { log: () => {} });
+    assert.deepEqual(tl.scenes.map((s) => s.role), plan.boards.map((b) => b.role));
+    assert.ok(tl.pauses.length >= 1);
+    for (const p of tl.pauses) {
+      const sc = tl.scenes.find((s) => s.id === p.sceneId);
+      assert.ok(sc, `pause references missing scene ${p.sceneId}`);
+      assert.equal(p.role, sc.role);
+      const bi = Number(p.sceneId.slice(1));
+      const hasOpts = plan.boards[bi].beats.some((bt) => (bt.show || []).some((b) => b.type === 'options'));
+      if (hasOpts) assert.ok(typeof p.optId === 'string' && p.optId.length > 0);
+      else assert.equal(p.optId, undefined);
+    }
+    // Verify joinSegments preserves role, sceneId, and optId across segments.
+    const b0 = scenes[0];
+    b0.beats[0].items.push({ kind: 'pause', secs: 3 });
+    const s0 = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
+    const s1 = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
+    const joined = joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
+    assert.equal(joined.scenes[0].role, plan.boards[0].role);
+    assert.equal(joined.pauses[0].sceneId, 's0');
+    assert.equal(joined.pauses[0].role, plan.boards[0].role);
+    assert.ok(joined.pauses[0].optId, 'options board pause must preserve optId');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('runtime: skips hidden scenes, tracks activeBlock, handles .dim-soft focus rules, orbit deltas, embed mode, and keeps webdriver clean', async () => {
+  const src = readFileSync(new URL('../runtime.js', import.meta.url), 'utf8');
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cs) => cs.forEach((c) => set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, force) => { const on = force === undefined ? !set.has(c) : !!force; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+      has: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id, { rev = '', cls = [], parent = null, match = '' } = {}) => {
+    const children = [];
+    const el = {
+      id, children, parentElement: parent, classList: makeClassList(cls),
+      style: { setProperty(k, v) { this[k] = v; } },
+      dataset: {},
+      clientWidth: 400, clientHeight: 400, scrollWidth: 100, scrollHeight: 100,
+      firstElementChild: null, lastElementChild: null,
+      append(...nodes) { for (const x of nodes) { x.parentElement = el; children.push(x); } el.firstElementChild = children[0] || null; el.lastElementChild = children.at(-1) || null; },
+      contains(target) { let cur = target; while (cur) { if (cur === el) return true; cur = cur.parentElement; } return false; },
+      closest(sel) {
+        let cur = el;
+        while (cur) { if (sel === '.blk' && cur.classList.contains('blk')) return cur; cur = cur.parentElement; }
+        return null;
+      },
+      matches(sel) { return sel.split(',').some((s) => s.trim() === match || (s.trim().startsWith('.') && el.classList.contains(s.trim().slice(1)))); },
+      querySelector(sel) {
+        if (sel === 'i') return this._i ||= makeEl(`${id}-i`);
+        if (sel === 'span') return this._span ||= makeEl(`${id}-span`);
+        if (sel === '.mol') return children.find((c) => c.classList.contains('mol')) || null;
+        if (sel === '.txt, .list, .note') return children.some((c) => ['txt', 'list', 'note'].some((k) => c.classList.contains(k))) ? children[0] : null;
+        if (sel === 'svg, .mol, .box.answer, .picked, .struck') {
+          return children.some((c) => c.tag === 'svg' || c.classList.contains('mol') || (c.classList.contains('box') && c.classList.contains('answer')) || c.classList.contains('picked') || c.classList.contains('struck')) ? children[0] : null;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.w') return rev === 'words' ? [makeEl(`${id}-w`)] : [];
+        if (sel === '.row, .opt') return [];
+        if (sel === '.d, .f') return [];
+        return [];
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
+    };
+    if (parent) parent.append(el);
+    return el;
+  };
+  const runRuntime = async ({ webdriver = false, embedded = false } = {}) => {
+    const els = new Map();
+    const reg = (e) => { els.set(e.id, e); return e; };
+    const main = reg(makeEl('main'));
+    const s0 = reg(makeEl('s0', { parent: main }));
+    const col0 = reg(makeEl('col0', { parent: s0, cls: ['col'] }));
+    const bTxt1 = reg(makeEl('bTxt1', { rev: 'words', cls: ['blk'], parent: col0 }));
+    makeEl('bTxt1-p', { cls: ['txt'], parent: bTxt1 });
+    const bMath1 = reg(makeEl('bMath1', { rev: 'wipe', cls: ['blk'], parent: col0 }));
+    const bSvg = reg(makeEl('bSvg', { rev: 'draw', cls: ['blk'], parent: col0 }));
+    bSvg.append(Object.assign(makeEl('bSvg-svg'), { tag: 'svg' }));
+    const bAns = reg(makeEl('bAns', { rev: 'words', cls: ['blk'], parent: col0 }));
+    makeEl('bAns-box', { cls: ['box', 'answer'], parent: bAns });
+    const bTxt2 = reg(makeEl('bTxt2', { rev: 'words', cls: ['blk'], parent: col0 }));
+    makeEl('bTxt2-p', { cls: ['txt'], parent: bTxt2 });
+
+    const s1 = reg(makeEl('s1', { parent: main }));
+    const col1 = reg(makeEl('col1', { parent: s1, cls: ['col'] }));
+    const bS1 = reg(makeEl('bS1', { rev: 'words', cls: ['blk'], parent: col1 }));
+    makeEl('bS1-p', { cls: ['txt'], parent: bS1 });
+    const bS1b = reg(makeEl('bS1b', { rev: 'wipe', cls: ['blk'], parent: col1 }));
+
+    const subEl = reg(makeEl('sub'));
+    const subSpan = makeEl('sub-span', { parent: subEl });
+    const pauseEl = reg(makeEl('pause'));
+    const barEl = reg(makeEl('bar'));
+    const body = { classList: makeClassList(), addEventListener() {} };
+    const document = {
+      body, fonts: { ready: Promise.resolve() }, addEventListener() {},
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
+      querySelectorAll: () => [],
+      createElement: () => makeEl('tmp'),
+    };
+    const tl = {
+      dur: 20, audio: 'a.m4a',
+      scenes: [
+        { id: 's0', role: 'step', t0: 0, t1: 10 },
+        { id: 's1', role: 'step', t0: 10, t1: 20 },
+      ],
+      blocks: [
+        { id: 'bTxt1', rev: 'words', t0: 1, t1: 2 },
+        { id: 'bMath1', rev: 'wipe', t0: 3, t1: 4 },
+        { id: 'bSvg', rev: 'draw', t0: 4, t1: 5 },
+        { id: 'bAns', rev: 'words', t0: 4.5, t1: 5 },
+        { id: 'bTxt2', rev: 'words', t0: 6, t1: 7 },
+        { id: 'bS1', rev: 'words', t0: 11, t1: 12 },
+        { id: 'bS1b', rev: 'wipe', t0: 13, t1: 14 },
+      ],
+      ops: [{ id: 'bTxt1', op: 'hl', t: 2, dur: 0.3, hold: 3 }],
+      subs: [],
+      pauses: [{ t0: 9, t1: 10, sceneId: 's0', role: 'step', optId: 'p0_opts' }, { t0: 15, t1: 16, sceneId: 's1', role: 'step' }],
+    };
+    class Audio extends EventTarget { constructor() { super(); this.currentTime = 0; } play() { return Promise.resolve(); } pause() {} }
+    const win = { TL: tl };
+    win.parent = embedded ? {} : win;
+    const AsyncFunction = (async () => {}).constructor;
+    await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame', src)(win, document, { webdriver }, Audio, () => {});
+    return { win, body, els, bTxt1, bMath1, bSvg, bAns, bTxt2, bS1, bS1b, s0, s1 };
+  };
+
+  // Interactive mode checks
+  const inter = await runRuntime({ webdriver: false, embedded: true });
+  assert.ok(inter.body.classList.contains('player-embed'), 'embedded iframe auto-enables player-embed');
+  inter.win.player.setEmbed(false);
+  assert.ok(!inter.body.classList.contains('player-embed'));
+  inter.win.player.setEmbed(true);
+  assert.ok(inter.body.classList.contains('player-embed'));
+
+  // Hidden scene skipped on seek(4.8): s1 block visibility stays unset.
+  inter.win.seek(4.8);
+  assert.equal(inter.bS1.style.visibility, undefined, 'hidden scene block must not be updated');
+  assert.equal(inter.win.player.state().activeBlock, 'bAns');
+  // bTxt1 has active hl (t=4.8, o.t=2, hold=3 -> active until 5.5), so it must NOT dim.
+  assert.ok(!inter.bTxt1.classList.contains('dim-soft'), 'active hl prevents dim-soft');
+  assert.ok(!inter.bMath1.classList.contains('dim-soft'), 'latest math stays bright');
+  assert.ok(!inter.bSvg.classList.contains('dim-soft'), 'svg never dims');
+  assert.ok(!inter.bAns.classList.contains('dim-soft'), 'box.answer never dims');
+
+  // At t=6.5, bTxt2 is latest and bTxt1 hl has expired (5.5), so both bTxt1 and bMath1 gently dim.
+  inter.win.seek(6.5);
+  assert.equal(inter.win.player.state().activeBlock, 'bTxt2');
+  assert.ok(inter.bTxt1.classList.contains('dim-soft'));
+  assert.ok(inter.bMath1.classList.contains('dim-soft'));
+  assert.ok(!inter.bSvg.classList.contains('dim-soft'));
+  assert.ok(!inter.bAns.classList.contains('dim-soft'));
+  assert.ok(!inter.bTxt2.classList.contains('dim-soft'));
+
+  // Opt-out class removes dim-soft.
+  inter.body.classList.add('no-focus-dim');
+  inter.win.seek(6.5);
+  assert.ok(!inter.bTxt1.classList.contains('dim-soft'));
+  assert.ok(!inter.bMath1.classList.contains('dim-soft'));
+  inter.body.classList.remove('no-focus-dim');
+
+  // Transitioning out of s0 resets dim-soft & hl classes on s0.
+  inter.win.seek(14);
+  assert.ok(!inter.bTxt1.classList.contains('dim-soft'));
+  assert.ok(!inter.bTxt1.classList.contains('hl'));
+  assert.ok(inter.bS1.classList.contains('dim-soft'));
+  assert.equal(inter.win.player.state().activeBlock, 'bS1b');
+
+  // orbitMolecule & resetOrbit exist and do not throw.
+  inter.win.player.orbitMolecule(100, -50);
+  inter.win.player.resetOrbit();
+
+  // cutRange preserves role/sceneId/optId on surviving shifted pauses & scenes.
+  inter.win.cutRange(0, 10);
+  assert.equal(inter.win.TL.scenes.length, 1);
+  assert.equal(inter.win.TL.scenes[0].role, 'step');
+  assert.equal(inter.win.TL.scenes[0].t0, 0);
+  assert.equal(inter.win.TL.pauses.length, 1);
+  assert.deepEqual(inter.win.TL.pauses[0], { t0: 5, t1: 6, sceneId: 's1', role: 'step' });
+
+  // Headless webdriver mode: no player-embed, no dim-soft, no player API.
+  const head = await runRuntime({ webdriver: true, embedded: true });
+  assert.ok(!head.body.classList.contains('player-embed'), 'webdriver must not enable player-embed');
+  assert.equal(head.win.player, undefined, 'webdriver must not attach player API');
+  head.win.seek(6.5);
+  assert.ok(!head.bTxt1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
+  assert.ok(!head.bMath1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
+});
+
 console.log(`${n} passed`);

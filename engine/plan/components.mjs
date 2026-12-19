@@ -1,5 +1,8 @@
+import { evalExpr, exprNames, parseExpr } from '../shared/expr.mjs';
 import { createLruCache } from '../shared/fs.mjs';
 import { escapeHtml } from '../shared/text.mjs';
+
+export { evalExpr, exprNames, parseExpr };
 
 const COLOR_NAMES = ['blue', 'orange', 'green', 'purple', 'grey', 'yellow', 'pink', 'ink', 'muted'];
 const VAR = { blue: 'var(--q-blue)', orange: 'var(--q-orange)', green: 'var(--q-green)', purple: 'var(--q-purple)',
@@ -61,13 +64,17 @@ export const COMPONENTS = {
     render(p) {
       const labelW = Math.max(...p.rows.map((r) => textWidth(r.label, 28, true))) + 40, W = 620, top = p.total ? 60 : 10, pitch = 120;
       const sums = p.rows.map((r) => r.segments.reduce((a, s) => a + s.value, 0)), max = Math.max(...sums);
+      let clamped = false;
       const widths = p.rows.map((r, i) => {
         const target = (sums[i] / max) * W;
         let ws = r.segments.map((s) => (s.value / max) * W);
         if (!p.proportional && r.segments.length > 1) {
           const min = 0.12 * W, small = ws.map((x) => x < min);
-          const fixed = small.reduce((a, s) => a + (s ? min : 0), 0), big = ws.reduce((a, x, k) => a + (small[k] ? 0 : x), 0);
-          ws = ws.map((x, k) => (small[k] ? min : (x * (target - fixed)) / big));
+          if (small.some(Boolean)) {
+            clamped = true;
+            const fixed = small.reduce((a, s) => a + (s ? min : 0), 0), big = ws.reduce((a, x, k) => a + (small[k] ? 0 : x), 0);
+            ws = ws.map((x, k) => (small[k] ? min : (x * (target - fixed)) / big));
+          }
         }
         return ws;
       });
@@ -90,8 +97,13 @@ export const COMPONENTS = {
         const c = p.total.color || 'blue';
         parts.push(['total', svgPath(`M${labelW} 46 V30 H${labelW + W} V46`, c, 5) + text(labelW + W / 2, 22, p.total.label, { size: 25, weight: 700, color: c })]);
       }
-      const h = top + (p.rows.length - 1) * pitch + (below === p.rows.length - 1 ? 104 : 64);
+      let h = top + (p.rows.length - 1) * pitch + (below === p.rows.length - 1 ? 104 : 64);
       if (p.guide) parts.push(['guide', ln(labelW + W, 40, labelW + W, top + (p.rows.length - 1) * pitch + 70, p.total?.color || 'blue', 3, ' class="d" stroke-dasharray="8 6"')]);
+      // Surface minimum-width clamping so students are not misled by distorted proportions.
+      if (clamped) {
+        parts.push(['scale_note', text(labelW + W - (p.guide ? 10 : 0), h + 16, 'Not to scale', { size: 18, color: 'muted', anchor: 'end' })]);
+        h += 28;
+      }
       return { w: labelW + W + 20, h, parts };
     },
   },
@@ -440,47 +452,6 @@ export const COMPONENTS = {
     },
   },
 };
-
-const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, ln: Math.log, log: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
-const compiled = createLruCache(512);
-export const evalExpr = (src, scope) => compiled.getOrSet(src, () => parseExpr(src))(typeof scope === 'number' ? { x: scope } : scope);
-export const exprNames = (src) => [...new Set((src.match(/[a-z_][a-z0-9_]*/gi) || []).filter((t) => !FN[t] && t !== 'pi' && t !== 'e'))];
-
-export function parseExpr(src) {
-  const toks = src.match(/\d+\.?\d*(?:e[+-]?\d+)?|[a-z_][a-z0-9_]*|[-+*/^()]/gi);
-  if (!toks || toks.join('') !== src.replace(/\s+/g, '')) throw new Error(`cannot read expression "${src}"`);
-  let i = 0;
-  const peek = () => toks[i], next = () => toks[i++];
-  const primary = () => {
-    const t = next();
-    if (t === undefined) throw new Error(`expression "${src}" ends early`);
-    if (t === '(') { const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return e; }
-    if (t === '-') { const e = power(); return (s) => -e(s); }
-    if (/^\d/.test(t)) { const v = Number(t); return () => v; }
-    if (t === 'pi') return () => Math.PI;
-    if (t === 'e') return () => Math.E;
-    if (FN[t]) { if (next() !== '(') throw new Error(`${t} needs ( in "${src}"`); const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return (s) => FN[t](e(s)); }
-    if (/^[a-z_]/i.test(t)) return (s) => { if (!(t in s)) throw new Error(`unknown name "${t}" in "${src}"`); return s[t]; };
-    throw new Error(`unexpected "${t}" in "${src}"`);
-  };
-  const power = () => { const b = primary(); if (peek() === '^') { next(); const ex = power(); return (s) => b(s) ** ex(s); } return b; };
-  const product = () => {
-    let a = power();
-    while (peek() === '*' || peek() === '/' || (peek() && /^[\d(a-z_]/i.test(peek()))) {
-      const op = /^[*/]$/.test(peek()) ? next() : '*', b = power(), l = a;
-      a = op === '*' ? (s) => l(s) * b(s) : (s) => l(s) / b(s);
-    }
-    return a;
-  };
-  const sum = () => {
-    let a = product();
-    while (peek() === '+' || peek() === '-') { const op = next(), b = product(), l = a; a = op === '+' ? (s) => l(s) + b(s) : (s) => l(s) - b(s); }
-    return a;
-  };
-  const e = sum();
-  if (i !== toks.length) throw new Error(`unexpected "${toks[i]}" in "${src}"`);
-  return e;
-}
 
 const renderCache = createLruCache(256);
 const renderComponent = (component, params) => renderCache.getOrSet(`${component}:${JSON.stringify(params || {})}`, () => COMPONENTS[component].render(params || {}));

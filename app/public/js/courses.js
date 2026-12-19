@@ -27,7 +27,8 @@ const inCourse = (id) => (j) => (id === 'none' ? !courseOf(j) : j.courseId === i
 
 export function courseStats(id, overview) {
   const jobs = store.jobs.filter(inCourse(id)), ids = new Set(jobs.map((j) => j.id));
-  const match = (list) => (list || []).filter((c) => (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
+  const match = (list) => (list || []).filter((c) => (id !== 'none' && (c.courses || []).includes(id))
+    || (c.jobs || c.lessons?.map((l) => l.job) || []).some((j) => ids.has(j)));
   const ideas = match(overview?.concepts), due = match(overview?.due);
   const conceptSet = new Set(ideas.map((c) => c.concept));
   const radar = (overview?.mistakeRadar || []).filter((m) => conceptSet.size && (m.concepts || []).some((c) => conceptSet.has(c)));
@@ -132,9 +133,9 @@ export async function launchPlanStep(it, course) {
   if (it.jobId && it.part) return go(`/l/${it.jobId}/${it.part}`);
   if (it.kind === 'mock') return go(`/review?mode=exam&course=${course.id}`);
   if (it.kind === 'notes') return go(`/cheat/course/${course.id}`);
-  if (it.kind === 'review') return go(it.concept ? `/review?concept=${encodeURIComponent(it.concept)}&label=${encodeURIComponent(course.name)}` : '/review');
+  if (it.kind === 'review') return go(it.concept ? `/review?concept=${encodeURIComponent(it.concept)}&course=${encodeURIComponent(course.id)}&label=${encodeURIComponent(course.name)}` : '/review');
   if (it.kind === 'drill') {
-    if (it.concept) return go(`/review?concept=${encodeURIComponent(it.concept)}&label=${encodeURIComponent(course.name)}`);
+    if (it.concept) return go(`/review?concept=${encodeURIComponent(it.concept)}&course=${encodeURIComponent(course.id)}&label=${encodeURIComponent(course.name)}`);
     return go(`/review?mode=diagnostic&course=${course.id}${it.topic ? `&topic=${encodeURIComponent(it.topic)}` : ''}`);
   }
   if (it.jobId) return go(`/u/${it.jobId}`);
@@ -253,7 +254,7 @@ export function courseView(root, id) {
       h('button', { class: 'btn primary sm', onclick: () => go(`/review?mode=exam&course=${c.id}`) }, icon('quiz'), 'Timed mock exam'),
       h('button', { class: 'btn secondary sm', onclick: () => go(`/cheat/course/${c.id}`) }, icon('notes'), 'Living cheat sheet'),
       s.due.length
-        ? h('button', { class: 'btn soft sm', onclick: () => go(`/review?${s.due.map((x) => `concept=${encodeURIComponent(x.concept)}`).join('&')}&label=${encodeURIComponent(c.name)}`) }, icon('replay'), `Drill ${s.due.length} due`)
+        ? h('button', { class: 'btn soft sm', onclick: () => go(`/review?${s.due.map((x) => `concept=${encodeURIComponent(x.concept)}`).join('&')}&course=${encodeURIComponent(c.id)}&label=${encodeURIComponent(c.name)}`) }, icon('replay'), `Drill ${s.due.length} due`)
         : h('button', { class: 'btn secondary sm', onclick: () => go(`/review?mode=diagnostic&course=${c.id}`) }, icon('sparkle'), 'Quick diagnostic'));
 
     fill(head,

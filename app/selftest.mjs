@@ -16,13 +16,17 @@ import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonC
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
-import { SYSTEM, TOOLS, contextFor, localTime, studentBlock, studyPlan } from './agent.mjs';
+import { SYSTEM, TOOLS, contextFor, localTime, standingLine, studentBlock } from './agent.mjs';
+import { dayOf, openMemory, studyPlan } from './memory.mjs';
 import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
-import { instantiate, readTemplate, templateSeed } from '../engine/ai/quiz.mjs';
-import { userSettingsFor } from './jobs.mjs';
+import { checkReply, instantiate, readTemplate, templateSeed, writeRound } from '../engine/ai/quiz.mjs';
+import { diagnoseReply } from '../engine/shared/answer-check.mjs';
+import { inUnit } from '../engine/shared/units.mjs';
+import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from './quiz-service.mjs';
+import { createJobManager, userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
-import { judge, readAnswer } from './public/js/judge.js';
+import { judge, judgeDetail, readAnswer } from './public/js/judge.js';
 import { readTypedQuestion } from '../engine/ai/extract.mjs';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
@@ -63,6 +67,97 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   assert.equal(judge('19.5', open), false);
   assert.equal(judge('A', open), null); // a letter cannot answer an open question
   assert.equal(judge('no idea', mc), null);
+
+  // judgeDetail() returns { correct, why, value, unit } with 1% tolerance and $0 misconception diagnosis
+  assert.deepEqual(judgeDetail('19.74 L', open), { correct: true, why: null, value: 19.74, unit: 'L' });
+  assert.equal(judgeDetail('19.55 L', open).correct, true); // within 1%
+  assert.equal(judgeDetail('19.45 L', open).correct, false); // outside 1% (lesson judge uses 1%, not 2%)
+  assert.deepEqual(judgeDetail('19.74 kg', open), { correct: false, why: 'unit', value: 19.74, unit: 'kg' });
+  assert.deepEqual(judgeDetail('-19.74 L', open), { correct: false, why: 'sign', value: -19.74, unit: 'L' });
+  assert.equal(judgeDetail('0.0507', open).why, 'reciprocal');
+  assert.equal(judgeDetail('1974 L', open).why, 'percent');
+  assert.equal(judgeDetail('0.1974 L', open).why, 'percent');
+  assert.equal(judgeDetail('197.4 L', open).why, 'power of ten');
+  assert.equal(judgeDetail('no idea', mc), null);
+
+  // diagnoseReply() / checkReply() detect all $0 misconceptions including intermediate steps (skipping givens & 0/1)
+  const chemQ = {
+    options: [], unit: 'mol', answer: { value: 2.0, unit: 'mol' }, givens: ['mass', 'zero_g', 'one_g'],
+    facts: {
+      mass: { value: 36.032, unit: 'g' },
+      molar_mass: { value: 18.016, unit: 'g/mol' },
+      zero_g: { value: 0, unit: '' },
+      one_f: { value: 1, unit: '' },
+      zero_f: { value: 0, unit: '' },
+      answer: { value: 2.0, unit: 'mol' },
+    },
+    mistakes: [{ name: 'one_h', value: 2.118, says: 'used one hydrogen atom' }],
+  };
+  assert.equal(checkReply(chemQ, '2.03 mol').correct, true); // 2% quiz tolerance
+  assert.equal(checkReply(chemQ, '2.12').why, 'mistake');
+  assert.equal(checkReply(chemQ, '2.0 kg').why, 'unit');
+  assert.equal(checkReply(chemQ, '-2.0').why, 'sign');
+  assert.equal(checkReply(chemQ, '0.5').why, 'reciprocal');
+  assert.equal(checkReply(chemQ, '200').why, 'percent');
+  assert.equal(checkReply(chemQ, '0.02').why, 'percent');
+  assert.deepEqual(checkReply(chemQ, '18.016'), { correct: false, why: 'intermediate', fact: 'molar_mass' });
+  assert.equal(checkReply(chemQ, '36.032').why, undefined); // raw given is skipped
+  assert.equal(checkReply(chemQ, '1').why, undefined); // trivial 1 is skipped
+  assert.equal(checkReply(chemQ, '0').why, undefined); // trivial 0 is skipped
+  assert.equal(checkReply(chemQ, '20').why, 'power of ten');
+  assert.deepEqual(diagnoseReply(chemQ, '18.02 g/mol'), { correct: false, why: 'intermediate', fact: 'molar_mass', value: 18.02, unit: 'g/mol' });
+  assert.equal(diagnoseReply({ options: [], unit: '', answer: { value: 2, unit: 'mol' } }, '2 kg').why, 'unit');
+  assert.deepEqual(diagnoseReply(chemQ, '0 mol'), { correct: false, value: 0, unit: 'mol' });
+  // Natural student unit typing (plurals, case, trailing punctuation, molarity) and unrecognised-unit fallback.
+  const naturalCases = [
+    ['3 moles', { options: [], unit: 'mol', answer: { value: 3, unit: 'mol' } }],
+    ['4.2 kj', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['4.2 kJ.', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['0.5 M', { options: [], unit: 'mol/L', answer: { value: 0.5, unit: 'mol/L' } }],
+    ['500 mM', { options: [], unit: 'mol/L', answer: { value: 0.5, unit: 'mol/L' } }],
+    ['10 ohms', { options: [], unit: 'Ω', answer: { value: 10, unit: 'Ω' } }],
+    ['4.2 kilojoules', { options: [], unit: 'kJ', answer: { value: 4.2, unit: 'kJ' } }],
+    ['19.74 flurbles', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['3 moles of gas', { options: [], unit: 'mol', answer: { value: 3, unit: 'mol' } }],
+    ['60 mph', { options: [], unit: 'mi/h', answer: { value: 60, unit: 'mi/h' } }],
+    ['60 kph', { options: [], unit: 'km/h', answer: { value: 60, unit: 'km/h' } }],
+    ['60 kmh', { options: [], unit: 'km/h', answer: { value: 60, unit: 'km/h' } }],
+    ['5 kgs', { options: [], unit: 'kg', answer: { value: 5, unit: 'kg' } }],
+    ['2 mols', { options: [], unit: 'mol', answer: { value: 2, unit: 'mol' } }],
+    ['3 lbs', { options: [], unit: 'lb', answer: { value: 3, unit: 'lb' } }],
+    ['12 cms', { options: [], unit: 'cm', answer: { value: 12, unit: 'cm' } }],
+    ['100 cms', { options: [], unit: 'm', answer: { value: 1, unit: 'm' } }],
+  ];
+  for (const [typed, q] of naturalCases) {
+    assert.equal(judge(typed, q.answer), true, `judge(${typed})`);
+    assert.equal(judgeDetail(typed, q.answer).correct, true, `judgeDetail(${typed})`);
+    assert.equal(checkReply(q, typed).correct, true, `checkReply(${typed})`);
+  }
+  assert.equal(inUnit({ value: 5000, unit: 'g' }, 'kgs'), 5);
+  assert.equal(inUnit({ value: 5, unit: 'ms' }, 's'), 0.005);
+  // Megaohms must not trigger the molarity rewrite (M -> mol/L).
+  assert.equal(inUnit({ value: 4.7, unit: 'MΩ' }, 'kΩ'), 4700);
+  assert.equal(inUnit({ value: 4700, unit: 'kΩ' }, 'MΩ'), 4.7);
+  assert.equal(inUnit({ value: 2, unit: 'megaohms' }, 'Ω'), 2e6);
+  assert.equal(diagnoseReply({ answer: { value: 4700, unit: 'kΩ' }, unit: 'kΩ' }, '4.7 MΩ').correct, true);
+  assert.equal(judge('4.7 MΩ', { value: 4700, unit: 'kΩ' }), true);
+  // Recognised wrong/incompatible units (including trailing punctuation and m/M prefix mismatch) still fail with why: 'unit'.
+  const wrongUnitCases = [
+    ['19.74 kg', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['19.74 kg.', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['19.74 mL', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+    ['2 kg', { options: [], unit: 'mol', answer: { value: 2, unit: 'mol' } }],
+    ['4.2 MJ', { options: [], unit: 'mJ', answer: { value: 4.2, unit: 'mJ' } }],
+    ['4.2 mj', { options: [], unit: 'MJ', answer: { value: 4.2, unit: 'MJ' } }],
+    ['3 mph', { options: [], unit: 'm/s', answer: { value: 3, unit: 'm/s' } }],
+    ['19.74 kgs', { options: [], unit: 'J', answer: { value: 19.74, unit: 'J' } }],
+    ['19.74 j', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
+  ];
+  for (const [typed, q] of wrongUnitCases) {
+    assert.deepEqual(judgeDetail(typed, q.answer).why, 'unit', `judgeDetail(${typed})`);
+    assert.equal(checkReply(q, typed).why, 'unit', `checkReply(${typed})`);
+  }
+  console.log('ok app: answer-check diagnoses unit, sign, reciprocal, percent, intermediate, and power of ten at $0');
 
   const typed = readTypedQuestion('3. Determine the wavelength of the He+ line from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm');
   assert.deepEqual([typed.number, typed.options], [3, ['78.6 nm', '91.5 nm', '108.5 nm']]);
@@ -197,7 +292,8 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   };
   const made = await call('/api/review/round', { practice: true });
   assert.equal(made.code, 200, JSON.stringify(made.body));
-  assert.deepEqual(made.body.questions.map((x) => x.concepts), [['titration', 'mole fraction']]);
+  assert.ok(made.body.questions.length >= 1);
+  assert.deepEqual(made.body.questions[0].concepts, ['titration']);
   assert.equal((await call('/api/review/answer', { round: made.body.round, id: made.body.questions[0].id, reply: '7.5 mm' })).body.mistake,
     'did not convert the lengths from cm to mm');
   const profile = learning.profile(job1, 'q01');
@@ -207,8 +303,7 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   rmSync(dir0, { recursive: true, force: true });
   console.log('ok app: lessons, tutor turns, checks, quizzes and changes are signals, each counted once, on the right concept');
 
-  // Two lessons finished two days ago: the home screen's overview writes each one's questions ahead (one call per
-  // lesson), and the round takes them both, without another call.
+  // Two lessons finished two days ago: a concept-first review round requests questions per concept and interleaves them.
   const dir2 = mkdtempSync(join(tmpdir(), 'learner-'));
   const two = new Map(['j1', 'j2'].map((id) => [id, { id, lessons: { q01: { qid: 'q01' } }, questions: [{ id: 'q01', text: `Question of ${id}` }] }]));
   const plans = { j1: { topic: 'Unit conversion', boards: [] }, j2: { topic: 'Mole fraction', boards: [] } };
@@ -216,7 +311,7 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   const twoDaysAgo = Date.now() - 2 * DAY;
   ['j1', 'j2'].forEach((id, i) => pre.record('u', { kind: 'finished', at: twoDaysAgo + i, job: id, part: 'q01', concepts: [plans[id].topic], ref: id }));
   pre.close();
-  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [sticks, { ...sticks, text: `${sticks.text} Again.` }].map((x) => JSON.stringify(x)).join('\n'));
+  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [{ ...sticks, text: `${sticks.text} (Set ${n}a)` }, { ...sticks, text: `${sticks.text} (Set ${n}b)` }].map((x) => JSON.stringify(x)).join('\n'));
   for (const n of [1, 2, 3, 4]) writeFileSync(join(dir2, `verify-${n}.txt`), sticksSolved);
   const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
   const reply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -224,9 +319,219 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   assert.deepEqual(reply.body.due.map((c) => c.concept), ['unit conversion', 'mole fraction']);
   const served = Object.create(reply);
   await pair.route(Object.assign([Buffer.from('{}')], { method: 'POST' }), served, new URL('http://x/api/review/round'));
-  assert.deepEqual(served.body.questions.map((x) => x.concepts.join()), ['unit conversion', 'unit conversion', 'mole fraction', 'mole fraction']);
+  assert.deepEqual(served.body.questions.map((x) => x.concepts.join()), ['unit conversion', 'mole fraction', 'unit conversion', 'mole fraction']);
   rmSync(dir2, { recursive: true, force: true });
-  console.log('ok app: each lesson due gets its own review questions written ahead; a round takes them all');
+  console.log('ok app: concept-first review interleaves questions across due concepts');
+
+  // Mastery loop upgrades: in-place sources migration, diagnostic/exam SRS without lessons,
+  // 3-target n=1 review with level fallback + slip scoring, time-decayed resolvable Mistake Radar,
+  // struggle-due clearing, autoCompletePlan, unified mistakes(), personalFocus, and standingLine.
+  const dir3 = mkdtempSync(join(tmpdir(), 'mastery-loop-'));
+  try {
+    const migPath = join(dir3, 'app.sqlite');
+    const legacyDb = new DatabaseSync(migPath);
+    legacyDb.exec(`CREATE TABLE sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL, part TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
+      INSERT INTO sources (user, concept, job, part, at) VALUES ('u1', 'stoichiometry', 'oldjob', 'q01', ${Date.now() - 5 * DAY});`);
+    legacyDb.close();
+    const mDb = openAppDb(migPath);
+    const mMem = openMemory(mDb.db);
+    const mLearner = openLearner(mDb.db);
+    // In-place migration added nullable course_id and preserved existing rows without data loss.
+    const srcCols = mDb.db.prepare('PRAGMA table_info(sources)').all();
+    assert.ok(srcCols.some((c) => c.name === 'course_id' && c.notnull === 0));
+    assert.deepEqual(mLearner.sources('u1', 'stoichiometry').map((s) => s.job), ['oldjob']);
+
+    // Course + diagnostic/exam SRS entry with job: null, part: null, courseId.
+    const course = mMem.addCourse('u1', { name: 'Chemistry 101' });
+    const oldAt = Date.now() - 2 * DAY;
+    mLearner.record('u1', { kind: 'review', at: oldAt, courseId: course.id, concepts: ['thermodynamics'], o: 0, ref: 'diag/1', data: { correct: false, mistake: 'wrong sign on exothermic heat' } });
+    assert.equal(mLearner.sources('u1', 'thermodynamics')[0].courseId, course.id);
+    assert.equal(mLearner.sources('u1', 'thermodynamics')[0].job, null);
+
+    // Seed level-1 bank template for level-2 student to prove +/-1 fallbackLevel reuse at $0.
+    const thermoTpl = { ...readTemplate(sticks).template, v: 2, concepts: ['thermodynamics'] };
+    mDb.putQuestionTemplate({ sourceKey: `course:${course.id}`, concepts: ['thermodynamics'], level: 1, kind: 'open', template: thermoTpl });
+    const mLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent-should-not-run', db: mDb, memory: mMem, log: () => {} });
+    const callM = async (method, path, body = null) => {
+      const req = Object.assign(body ? [Buffer.from(JSON.stringify(body))] : [], { method });
+      const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+      await mLearn.route(req, res, new URL(`http://x${path}`), 'u1');
+      return res;
+    };
+    const ov = (await callM('GET', '/api/review?tz=0')).body;
+    assert.ok(ov.due.some((c) => c.concept === 'thermodynamics' && c.lessons.length === 0 && c.courses.includes(course.id)));
+    const diagRev = await callM('POST', '/api/review/round', {});
+    assert.equal(diagRev.code, 200, JSON.stringify(diagRev.body));
+    assert.equal(diagRev.body.fromBank, true);
+    assert.equal(diagRev.body.questions[0].concepts[0], 'thermodynamics');
+
+    // 3 due targets request n = 1 each (zero discarded paid questions) and interleave distinct concepts.
+    const dir3b = mkdtempSync(join(tmpdir(), 'review-3-'));
+    try {
+      const l3Db = openAppDb(join(dir3b, 'app.sqlite'));
+      const l3 = openLearner(l3Db.db);
+      const tDue = Date.now() - 2 * DAY;
+      for (const c of ['alpha', 'beta', 'gamma']) {
+        l3.record('u1', { kind: 'review', at: tDue, concepts: [c], o: 0, ref: `seed/${c}`, data: { correct: false } });
+      }
+      for (const n of [1, 2, 3]) {
+        writeFileSync(join(dir3b, `review-${n}.txt`), JSON.stringify({ ...sticks, text: `${sticks.text} #${n}` }));
+        writeFileSync(join(dir3b, `verify-${n}.txt`), sticksSolved);
+      }
+      const l3Learn = createLearning({ data: dir3b, user: 'u1', jobs: new Map(), context: () => null, llm: `replay:${dir3b}`, db: l3Db, log: () => {} });
+      const req3 = Object.assign([Buffer.from('{}')], { method: 'POST' });
+      const res3 = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+      await l3Learn.route(req3, res3, new URL('http://x/api/review/round'), 'u1');
+      assert.equal(res3.code, 200, JSON.stringify(res3.body));
+      assert.equal(res3.body.questions.length, 3);
+      assert.deepEqual(res3.body.questions.map((q) => q.concepts[0]).sort(), ['alpha', 'beta', 'gamma']);
+      l3Db.close();
+    } finally { rmSync(dir3b, { recursive: true, force: true }); }
+
+    // Mistake Radar scoring in review rounds picks the template matching the drilled mistake category.
+    const mmDb = openAppDb(join(dir3, 'mm.sqlite'));
+    const mmLearner = openLearner(mmDb.db);
+    const otherTpl = { ...readTemplate({ ...sticks, text: 'Plain mass? {{a}} cm', python: "x = a * 2\nmistake('wrong_sign', -x, 'flipped the sign')\nanswer(x, unit='mm')", steps: ['x = {{x}} mm.'] }).template, v: 2, concepts: ['conversion'] };
+    const unitTpl = { ...readTemplate(sticks).template, v: 2, concepts: ['conversion'] };
+    const otherId = mmDb.putQuestionTemplate({ sourceKey: 't/c', concepts: ['conversion'], level: 2, kind: 'open', template: otherTpl });
+    const unitId = mmDb.putQuestionTemplate({ sourceKey: 't/c', concepts: ['conversion'], level: 2, kind: 'open', template: unitTpl });
+    assert.notEqual(otherId, unitId);
+    mmLearner.record('u1', { kind: 'review', at: Date.now() - 2000, concepts: ['conversion'], o: 0, ref: 'mm/1', data: { correct: false, mistake: 'left length in cm instead of mm' } });
+    mmLearner.record('u1', { kind: 'review', at: Date.now() - 1000, concepts: ['conversion'], o: 0, ref: 'mm/2', data: { correct: false, mistake: 'forgot unit conversion from mL to L' } });
+    const mmLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent', db: mmDb, log: () => {} });
+    const mmRes = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+    await mmLearn.route(Object.assign([Buffer.from(JSON.stringify({ mistakeCategory: 'Unit Conversion' }))], { method: 'POST' }), mmRes, new URL('http://x/api/review/round'), 'u1');
+    assert.equal(mmRes.code, 200);
+    assert.match(mmRes.body.questions[0].text, /stick/i); // matched unitTpl, not otherTpl
+    mmDb.close();
+
+    // Time-decayed & resolvable Mistake Radar + learnerProfile + personalFocus + struggle-due clearing.
+    const decDb = openAppDb(join(dir3, 'decay.sqlite'));
+    const dec = openLearner(decDb.db);
+    const nowT = Date.now();
+    // 45-day-old slips decay below active threshold.
+    dec.record('u1', { kind: 'review', at: nowT - 45 * DAY, concepts: ['optics'], o: 0, ref: 'd/old1', data: { correct: false, mistake: 'wrong sign on lens distance' } });
+    dec.record('u1', { kind: 'review', at: nowT - 44 * DAY, concepts: ['optics'], o: 0, ref: 'd/old2', data: { correct: false, mistake: 'reversed sign of focal length' } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT }).length, 0);
+    // Fresh recurring slips appear in radar, recommendedNext, learnerProfile, and personalFocus.
+    dec.record('u1', { kind: 'review', at: nowT - 3000, concepts: ['kinematics'], o: 0, ref: 'd/u1', data: { correct: false, mistake: 'did not convert km to m' } });
+    dec.record('u1', { kind: 'review', at: nowT - 2000, concepts: ['kinematics'], o: 0, ref: 'd/u2', data: { correct: false, mistake: 'wrong unit conversion mL to L' } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT })[0].category, 'Unit Conversion');
+    assert.match(dec.learnerProfile('u1', ['vectors'], nowT), /Recurring slips: Unit Conversion\./);
+    assert.match(dec.personalFocus('u1', ['kinematics'], nowT).label, /kinematics|Unit Conversion/);
+    // 2 consecutive clean graded passes resolve the category and advance recommendedNext.
+    dec.record('u1', { kind: 'review', at: nowT - 1000, concepts: ['kinematics'], o: 1, ref: 'd/p1', data: { correct: true, tries: 1 } });
+    dec.record('u1', { kind: 'review', at: nowT - 500, concepts: ['kinematics'], o: 1, ref: 'd/p2', data: { correct: true, tries: 1 } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT }).length, 0);
+    assert.doesNotMatch(dec.recommendedNext('u1', [], nowT)?.title || '', /Unit Conversion/);
+    // Struggle-triggered due advances after passing a graded check right away.
+    const stLost = applySignal({}, { kind: 'lost' }, nowT);
+    assert.ok(stLost.due === nowT + DAY);
+    const stCleared = applySignal(stLost, { kind: 'quiz', o: 1 }, nowT + 60e3);
+    assert.ok(stCleared.due > nowT + DAY);
+    decDb.close();
+
+    // autoCompletePlan on lesson watch, drill pass, and mock exam submission + unified mistakes() with mock-exam slip.
+    const planCourse = mMem.addCourse('u1', { name: 'Physics Plan' });
+    const otherPlanCourse = mMem.addCourse('u1', { name: 'Other Plan' });
+    const todayStr = dayOf();
+    const pJob = { id: 'pjob12345678', userId: 'u1', courseId: planCourse.id, lessons: { q01: { qid: 'q01', resume: { t: 100, done: true } } }, questions: [{ id: 'q01', text: 'Force', concepts: ['newtons second law'] }] };
+    const pLesson = mMem.addPlanItem('u1', planCourse.id, { title: 'Watch force lesson', kind: 'lesson', jobId: pJob.id, part: 'q01' });
+    const pUnwatched = mMem.addPlanItem('u1', planCourse.id, { title: 'Watch unwatched lesson', kind: 'lesson', jobId: pJob.id, part: 'q02' });
+    const pDrill = mMem.addPlanItem('u1', planCourse.id, { title: 'Drill kinematics', kind: 'drill', concept: 'kinematics' });
+    const pMock = mMem.addPlanItem('u1', planCourse.id, { title: 'Mock exam', kind: 'mock' });
+    const pUnrel = mMem.addPlanItem('u1', planCourse.id, { title: 'Read unrelated chapter', kind: 'lesson', concept: 'entropy' });
+    const pTodayRev = mMem.addPlanItem('u1', planCourse.id, { title: 'Daily review', kind: 'review', targetDate: todayStr });
+    const pFutureRev = mMem.addPlanItem('u1', planCourse.id, { title: 'Exam-eve review', kind: 'review', targetDate: '2099-12-31' });
+    const pOtherRev = mMem.addPlanItem('u1', otherPlanCourse.id, { title: 'Other course review', kind: 'review', targetDate: todayStr });
+    const pLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map([[pJob.id, pJob]]), context: () => ({ plan: { topic: 'Newtons second law', concepts: ['newtons second law'], boards: [] } }), llm: 'fake', db: mDb, memory: mMem, log: () => {} });
+    pLearn.watched(pJob, 'q01', pJob.lessons.q01);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pLesson.id).done, true);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnrel.id).done, false);
+    // Quiz pass on an unwatched lesson never marks its lesson plan step done.
+    const qCopy = { id: 'qz1', tries: 1 };
+    pLearn.quizAnswer(pJob, 'q02', { plan: { concepts: ['newtons second law'], boards: [] } }, qCopy, { correct: false, mistake: { says: 'used mass instead of weight' } }, false);
+    pLearn.quizAnswer(pJob, 'q02', { plan: { concepts: ['newtons second law'], boards: [] } }, { ...qCopy, tries: 2 }, { correct: true }, true);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnwatched.id).done, false);
+    pLearn.tutorTurn(pJob, 'q01', { plan: { concepts: ['newtons second law'], boards: [] } }, { intent: 'check', where: 'board 1', shown: [{ type: 'tag', name: 'verdict', attrs: { status: 'wrong', mistake: 'sign error on friction' } }] });
+    // 0-due practice round must NOT auto-complete even today's review step.
+    const callP = async (path, body) => {
+      const r = { writeHead(code) { this.code = code; }, end(b) { this.body = b ? JSON.parse(b) : null; } };
+      await pLearn.route(Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' }), r, new URL(`http://x${path}`), 'u1');
+      return r;
+    };
+    mLearner.saveRound('u1', { id: 'dr1', at: Date.now(), mode: 'drill', courseId: planCourse.id, concepts: ['kinematics'], questions: [
+      { id: 'qd', text: 'Q', options: [], unit: 'm', concepts: ['kinematics'], answer: { value: 5, unit: 'm' }, explain: '5 m' },
+    ] }, 'served');
+    await callP('/api/practice/answer', { round: 'dr1', id: 'qd', reply: '5' });
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pDrill.id).done, true);
+    // Clearing an actual due concept completes today's same-course review step, never future or other-course steps.
+    const clrDb = openAppDb(join(dir3, 'clear-due.sqlite'));
+    const clrMem = openMemory(clrDb.db), clrLearner = openLearner(clrDb.db);
+    const cA = clrMem.addCourse('u1', { name: 'Course A' }), cB = clrMem.addCourse('u1', { name: 'Course B' });
+    const revTodayA = clrMem.addPlanItem('u1', cA.id, { title: 'Review A today', kind: 'review', targetDate: todayStr });
+    const revFutureA = clrMem.addPlanItem('u1', cA.id, { title: 'Review A exam eve', kind: 'review', targetDate: '2099-12-31' });
+    const revOtherB = clrMem.addPlanItem('u1', cB.id, { title: 'Review B today', kind: 'review', targetDate: todayStr });
+    const clrLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map(), context: () => null, llm: 'fake', db: clrDb, memory: clrMem, log: () => {} });
+    // 0-due practice pass keeps revTodayA open.
+    clrLearner.saveRound('u1', { id: 'zd1', at: Date.now(), mode: 'drill', courseId: cA.id, concepts: ['momentum'], questions: [
+      { id: 'q0', text: 'Q', options: [], unit: 'N', concepts: ['momentum'], answer: { value: 3, unit: 'N' }, explain: '3' },
+    ] }, 'served');
+    await clrLearn.route(Object.assign([Buffer.from(JSON.stringify({ round: 'zd1', id: 'q0', reply: '3' }))], { method: 'POST' }),
+      { writeHead() {}, end() {} }, new URL('http://x/api/practice/answer'), 'u1');
+    assert.equal(clrMem.plan('u1', cA.id).find((x) => x.id === revTodayA.id).done, false);
+    // Due concept cleared in Course A completes revTodayA, keeps revFutureA and revOtherB open.
+    clrLearner.record('u1', { kind: 'finished', at: Date.now() - 3 * DAY, courseId: cA.id, concepts: ['impulse'], ref: 'clr/due' });
+    clrLearner.saveRound('u1', { id: 'dr2', at: Date.now(), mode: 'drill', hadDue: true, courseId: cA.id, concepts: ['impulse'], questions: [
+      { id: 'q1', text: 'Q', options: [], unit: 'N', concepts: ['impulse'], answer: { value: 4, unit: 'N' }, explain: '4' },
+    ] }, 'served');
+    await clrLearn.route(Object.assign([Buffer.from(JSON.stringify({ round: 'dr2', id: 'q1', reply: '4' }))], { method: 'POST' }),
+      { writeHead() {}, end() {} }, new URL('http://x/api/practice/answer'), 'u1');
+    assert.equal(clrMem.plan('u1', cA.id).find((x) => x.id === revTodayA.id).done, true);
+    assert.equal(clrMem.plan('u1', cA.id).find((x) => x.id === revFutureA.id).done, false);
+    assert.equal(clrMem.plan('u1', cB.id).find((x) => x.id === revOtherB.id).done, false);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pTodayRev.id).done, false);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pFutureRev.id).done, false);
+    assert.equal(mMem.plan('u1', otherPlanCourse.id).find((x) => x.id === pOtherRev.id).done, false);
+    clrDb.close();
+    // Unsubmitted timed exam rejects /api/practice/answer, /api/review/answer, and /api/practice/twin with 400.
+    const examQ = (await instantiate(readTemplate(sticks).template)).question;
+    mLearner.saveRound('u1', { id: 'ex1', at: Date.now() + 1000, mode: 'exam', submitted: false, courseId: planCourse.id, concepts: ['unit conversion'], questions: [{ ...examQ, concepts: ['unit conversion'], courseId: planCourse.id }] }, 'served');
+    assert.equal((await callP('/api/practice/answer', { round: 'ex1', id: examQ.id, hint: true })).code, 400);
+    assert.equal((await callP('/api/review/answer', { round: 'ex1', id: examQ.id, reply: '7.5 mm' })).code, 400);
+    assert.equal((await callP('/api/practice/twin', { round: 'ex1', id: examQ.id })).code, 400);
+    // Twin in a review/drill round preserves q.courseId.
+    const twinTplId = mDb.putQuestionTemplate({ sourceKey: 'tw/c', concepts: ['unit conversion'], level: 1, kind: 'open', template: { ...readTemplate(sticks).template, v: 2, concepts: ['unit conversion'] } });
+    mLearner.saveRound('u1', { id: 'tw1', at: Date.now() + 500, mode: 'drill', concepts: ['unit conversion'], questions: [
+      { ...examQ, id: 'qt1', templateId: twinTplId, courseId: planCourse.id, concepts: ['unit conversion'] },
+    ] }, 'served');
+    const twinOut = await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' });
+    assert.equal(twinOut.code, 200);
+    assert.equal(mLearner.round('u1', 'tw1').questions.at(-1).courseId, planCourse.id);
+    // Cap twins at 3 per source question (including chained twins); 4th returns 429.
+    assert.equal((await callP('/api/practice/twin', { round: 'tw1', id: twinOut.body.question.id })).code, 200);
+    assert.equal((await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' })).code, 200);
+    const twin4 = await callP('/api/practice/twin', { round: 'tw1', id: 'qt1' });
+    assert.equal(twin4.code, 429);
+    assert.match(twin4.body.error, /3 similar versions/);
+    // Mock exam submission stores q.mistake (non-null slip in mistake()) and auto-completes mock plan row.
+    await callP('/api/practice/submit', { round: 'ex1', answers: { [examQ.id]: '7.5 mm' }, elapsedSec: 30 });
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pMock.id).done, true);
+    assert.equal(pLearn.mistake('u1', `ex1/${examQ.id}`).slip, 'did not convert the lengths from cm to mm');
+    const allM = pLearn.mistakes('u1', 10);
+    assert.ok(allM.some((m) => m.ref === `ex1/${examQ.id}` && m.slip === 'did not convert the lengths from cm to mm'));
+    assert.ok(allM.some((m) => m.source === 'quiz' && m.slip === 'used mass instead of weight'));
+    assert.ok(allM.some((m) => m.source === 'check' && m.slip === 'sign error on friction'));
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnrel.id).done, false);
+
+    // standingLine includes top slip pattern (no counts) and todayPlan, prefix-cache safe.
+    const line = standingLine({ counts: { due: 2 }, concepts: [{ concept: 'vectors', status: 'shaky' }], mistakeRadar: [{ category: 'Unit Conversion', count: 5 }], todayPlan: 'Review vectors' });
+    assert.match(line, /top slip pattern: Unit Conversion/);
+    assert.match(line, /today's plan: Review vectors/);
+    assert.ok(!/5x|\(5\)/.test(line));
+    mDb.close();
+  } finally { rmSync(dir3, { recursive: true, force: true }); }
+  console.log('ok app: mastery-review-loop migration, diagnostic SRS, 3-target n=1 interleaved review, level fallback, decaying Mistake Radar, autoCompletePlan, unified mistakes, personalFocus, standingLine');
 }
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
@@ -240,14 +545,14 @@ writeFileSync(join(dir, 'job.json'), JSON.stringify({ id: job, lessons: { [qid]:
 writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: [], quizzes: [{ id: 1, level: 1,
   questions: [{ id: 'a', text: 'How many sides does a line segment have?', options: [], unit: '', facts: {},
     explain: 'Count its two ends.', answer: { value: 2 } }] }] }));
-// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the lesson's review questions
-// are written ahead (checked by their programs here, as the server would: `sticks`, above).
-const seed = openLearner(join(data, 'app.sqlite'));
+// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the permanent question bank
+// holds a checked template for it (served at $0 with no model call).
+const seedDb = openAppDb(join(data, 'app.sqlite'));
+const seed = openLearner(seedDb.db);
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
-const ahead = { id: 'set1', at: Date.now(), concepts: ['arithmetic'], usage: {},
-  questions: [{ ...(await instantiate(readTemplate(sticks).template)).question, concepts: ['arithmetic'], job, part: qid }] };
-seed.saveRound('owner', ahead, 'ready', `${job}/${qid}`);
+seedDb.putQuestionTemplate({ sourceKey: `${job}/${qid}`, concepts: ['arithmetic'], level: 2, kind: 'open', template: { ...readTemplate(sticks).template, v: 2, concepts: ['arithmetic'] } });
 seed.close();
+seedDb.close();
 
 const lesson = `/api/jobs/${job}/lessons/${qid}`;
 const tutor = `/api/tutor/${job}/${qid}`;
@@ -255,10 +560,12 @@ let app, base, stopped, cookie;
 let output = '';
 let appData;
 const login = async (email) => (cookie = await signIn(base, email, appData));
+const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
 async function start(ownerEmail, env = {}) {
   appData = env.APP_DATA || data;
   app = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-    env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: ownerEmail, APP_TUTOR: `agent:${data}`, PORT: '', ...env },
+    env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: ownerEmail, APP_TUTOR: `agent:${data}`, PORT: '',
+      ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   stopped = once(app, 'exit');
@@ -312,8 +619,8 @@ try {
   assert.deepEqual(due.due[0].lessons.map((l) => `${l.job}/${l.part}`), [`${job}/${qid}`]);
   assert.equal(due.counts.due, 1);
   const round = await (await json('/api/review/round', 'POST', {})).json();
-  assert.ok(!existsSync(join(data, 'review-1.prompt.md'))); // the questions written ahead: no model call
-  assert.equal(round.questions.length, 1);
+  assert.ok(!existsSync(join(data, 'review-1.prompt.md'))); // served from question_bank: no model call
+  assert.ok(round.fromBank && round.questions.length >= 1);
   const rq = round.questions[0];
   assert.ok(rq.concepts.join() === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
   const answer1 = (reply) => json('/api/review/answer', 'POST', { round: round.round, id: rq.id, reply }).then((r) => r.json());
@@ -326,7 +633,7 @@ try {
   const after = await (await api('/api/review?tz=0')).json();
   assert.ok(after.due.length === 0 && after.streak === 1 && after.next > Date.now() + DAY);
   assert.equal(after.concepts[0].status, 'learning');
-  console.log('ok app: review: what is due, a round written ahead, a computed mistake named, mastery moved');
+  console.log('ok app: review: what is due, bank served at $0, a computed mistake named, mastery moved');
 
   const stroke = { pts: [[1, 2, 0.5]] };
   const older = await slowSave({ board: 's0', strokes: [stroke] });
@@ -346,7 +653,7 @@ try {
   const prompt = join(data, 'tutor-1.prompt.md');
   for (let i = 0; i < 100 && !existsSync(prompt); i++) await delay(20);
   assert.ok(existsSync(prompt));
-  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // the profile, on this turn only
+  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n=== ASSISTANT ===\nNoted\.\n\n=== USER ===\nMODE: GUIDED STEP 1\/3[^\n]*\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // profile anchored once in prefix, guided default
   const answer = await json(tutor + '/quiz/answer', 'POST', { round: 1, id: 'a', reply: '2' });
   assert.equal(answer.status, 200, await answer.text());
   writeFileSync(join(data, 'tutor-1.txt'), 'Here is an explanation.');
@@ -826,6 +1133,8 @@ try {
     assert.equal(tool('exam').run({ action: 'list' }, ctxFor('b')), 'No exams saved.');
     assert.match(tool('exam').run({ action: 'remove', exam_id: mem.exams('a')[1].id }, A).content, /^Removed: Final on 2099-06-01/);
     assert.match(tool('set_teaching').run({ pace: 'slower' }, A).content, /pace slower/);
+    assert.match(tool('set_teaching').run({ language: 'tr' }, A).content, /cached lessons stay in their original language/);
+    tool('set_teaching').run({ language: 'en' }, A);
     assert.throws(() => tool('set_teaching').run({ pace: 'warp' }, A), (e) => e.status === 400);
     // Notes: one call changes several, a repeat is refused, the room is checked on the result, and nobody reaches another student's.
     const note = (changes, c = A) => tool('remember').run({ changes }, c);
@@ -917,6 +1226,15 @@ try {
     assert.deepEqual(weekPlan.map((x) => [x.kind, x.title, x.targetDate]), [['lesson', 'Learn: Vectors', '2099-01-05'], ['drill', 'Practise: Vectors', '2099-01-06'],
       ['lesson', 'Learn: Forces', '2099-01-12'], ['drill', 'Practise: Forces', '2099-01-13'], ['drill', 'Practise again: Forces', '2099-01-15']]);
     assert.ok(weekPlan.every((x) => new Date(`${x.targetDate}T00:00:00Z`).getUTCDay() !== 0));
+    // Course-driven plan starts from today even when the exam is 60 days away (capped to <=14 days).
+    const farPlan = studyPlan({
+      course: { id: 'c-far', name: 'Physics I', exams: [{ id: 'e1', date: '2099-03-06' }] },
+      today: '2099-01-05',
+      userJobs: [{ id: 'jf1', courseId: 'c-far', status: 'ready', lessons: { q01: { qid: 'q01', status: 'done', resume: { t: 10, done: false } } }, questions: [{ id: 'q01', text: 'Kinematics' }] }],
+      overview: { due: [{ concept: 'vectors', courses: ['c-far'] }], concepts: [{ concept: 'vectors', status: 'shaky', mastery: 0.3, courses: ['c-far'] }], mistakeRadar: [] },
+    });
+    assert.equal(farPlan[0].targetDate, '2099-01-05');
+    assert.ok(farPlan.every((x) => x.targetDate >= '2099-01-05' && x.targetDate <= '2099-01-18'));
     const prac = tool('start_practice').run({ mode: 'exam', course_id: phys.id, topic: 'Kinematics' }, A);
     assert.match(prac.content, /timed mock exam/);
     assert.deepEqual(prac.ui, { cards: [{ type: 'practice', mode: 'exam', topic: 'Kinematics', courseId: phys.id, courseName: 'Physics I' }] });
@@ -1165,7 +1483,6 @@ try {
 
   let v2Proc, v2Base, v2Stop;
   let v2Out = '';
-  const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
   const startV2 = async () => {
     v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
       env: { ...process.env, APP_DATA: v2Data, APP_OWNER_EMAIL: 'owner@v2.test', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
@@ -1406,6 +1723,30 @@ try {
     assert.equal(qzData.fromBank, true);
     assert.ok(qzData.questions.length >= 1 && qzData.questions[0].text && Array.isArray(qzData.questions[0].options));
     assert.ok(!existsSync(join(tplDir, 'quiz-1.txt')));
+    // Safe keys only (no steps/facts/mistakes/template/templateId), progressive hint forwarding, and user-scoped $0 twin
+    const firstOq = qzData.questions[0];
+    assert.deepEqual(Object.keys(firstOq), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin']);
+    assert.equal(firstOq.hasTwin, true);
+    const oqHintRes = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/answer`, json('POST', { round: qzData.round, id: firstOq.id, hint: true }));
+    assert.equal(oqHintRes.status, 200);
+    const oqHint = await oqHintRes.json();
+    assert.equal(oqHint.done, false);
+    assert.equal(typeof oqHint.hintsLeft, 'number');
+    // Bob cannot mint a twin from owner's lesson quiz
+    const bobTutorTwin = await callAs(bobCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(bobTutorTwin.status, 404);
+    const ownerTutorTwinRes = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(ownerTutorTwinRes.status, 200);
+    const ownerTutorTwin = await ownerTutorTwinRes.json();
+    assert.equal(ownerTutorTwin.round, qzData.round);
+    assert.equal(ownerTutorTwin.question.hasTwin, true);
+    assert.notEqual(ownerTutorTwin.question.id, firstOq.id);
+    // Cap tutor quiz twins at 3 per source question (including chained twins); 4th returns 429.
+    assert.equal((await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: ownerTutorTwin.question.id }))).status, 200);
+    assert.equal((await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }))).status, 200);
+    const tutorTwin4 = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(tutorTwin4.status, 429);
+    assert.match((await tutorTwin4.json()).error, /3 similar versions/);
 
     // Bob seeds a job with an OCR-typo variant of origQuestion ("dissoIved" instead of "dissolved") and starts a lesson -> hits Owner's fuzzy lesson cache!
     const bobJobId = '222233334444';
@@ -1481,6 +1822,14 @@ try {
     const tpl2 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/2', concepts: ['enthalpy'], level: 1, kind: 'mc', template: { text_tpl: 'Find {x}', python: 'answer(1)' } });
     assert.equal(tpl1, tpl2);
     assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 1 }).length, 1);
+    assert.equal(dbCheck.getQuestionTemplate(tpl1)?.id, tpl1);
+    assert.equal(dbCheck.getQuestionTemplate('missing'), null);
+    // fallbackLevel orders by ABS(level - target) while keeping exact-level default intact
+    const tplL3 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/3', concepts: ['enthalpy'], level: 3, kind: 'open', template: { text_tpl: 'Hard {x}', python: 'answer(3)' } });
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 2 }).length, 0);
+    assert.deepEqual(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 2, fallbackLevel: true }).map((x) => x.id).sort(), [tpl1, tplL3].sort());
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 1, fallbackLevel: true })[0].id, tpl1);
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 3, fallbackLevel: true })[0].id, tplL3);
 
     // M3: lesson_cache stores audio_sig and prefers matching voice/speed signatures
     const m3Fp = { exact: 'ex-m3', loose: 'lo-m3', words: ['ideal', 'gas'] };
@@ -1821,10 +2170,176 @@ try {
       const streamed = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'drill', topic: 'Ideal gas', concepts: ['ideal gas law'], count: 2, level: 1, stream: true }));
       const evs = (await streamed.text()).trim().split('\n').map((l) => JSON.parse(l));
       assert.deepEqual(evs.map((e) => e.type), ['round', 'question', 'question', 'done']);
-      assert.deepEqual(Object.keys(evs[1].question), ['id', 'text', 'options', 'unit', 'concepts']); // no answer, no mistakes
+      assert.deepEqual(Object.keys(evs[1].question), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin', 'concepts']); // no answer, no mistakes, no templateId
+      assert.equal(evs[1].question.hasTwin, true);
       const firstAnswer = await callAs(aliceCk, '/api/practice/answer', json('POST', { round: evs[0].round, id: evs[1].question.id, reveal: true }));
       assert.equal(firstAnswer.status, 200);
       assert.ok((await firstAnswer.json()).answer);
+
+      // Progressive hint ladder on a multi-step question & outcome penalty (1.0 clean, 0.7 hinted, 0.6 second try)
+      const multi = { id: 'mh', text: 'Find moles.', options: [], unit: 'mol', templateId: 'tid1',
+        steps: ['Step 1: molar mass is 18.02 g/mol.', 'Step 2: divide mass by 18.02.', 'Answer: 2 mol.'],
+        answer: { value: 2, unit: 'mol' }, explain: 'Step 1\nStep 2\nAnswer: 2 mol.' };
+      assert.deepEqual(Object.keys(clientQuestion(multi)), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin']);
+      assert.equal(clientQuestion(multi).hintsLeft, 2);
+      assert.equal(clientQuestion(multi).hasTwin, true);
+      const h1 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h1.isHint, h1.done, h1.reply.hint, h1.reply.hintsLeft, multi.tries], [true, false, 'Step 1: molar mass is 18.02 g/mol.', 1, undefined]);
+      const h2 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h2.reply.hint, h2.reply.hintsLeft], ['Step 2: divide mass by 18.02.', 0]);
+      const h3 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h3.reply.hint, h3.reply.hintsLeft], [null, 0]); // never leaks final step
+      // 1-step question masks final answer when hinted (including earlier =, MC with =, repeats, TeX scientific notation)
+      const oneStep = { id: 'os', text: 'Heat?', options: [], unit: 'kJ',
+        steps: ['q = C × ΔT = 2 kJ/K × 10 K = 20 kJ.'], answer: { value: 20, unit: 'kJ' }, explain: 'q = 20 kJ.' };
+      const oh = gradeQuizAnswer(oneStep, { hint: true });
+      assert.equal(oh.reply.hintsLeft, 0);
+      assert.ok(!oh.reply.hint.includes('20'), `single-step hint leaked answer: ${oh.reply.hint}`);
+      assert.ok(oh.reply.hint.includes('___'));
+      const oneStepCases = [
+        { q: { id: 'os2', options: [], unit: 'kJ', steps: ['Since m = 10 g, the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os3', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['Since Ka = 1.8e-5, the limiting reagent is HCl.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os4', options: [], unit: 'kJ', steps: ['q = 20 kJ, so the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os5', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['HCl reacts completely; HCl is the limiting reagent.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os6', options: [], unit: 'J', steps: ['$E = mc^2 = 3.0 \\times 10^{8}$ J'], answer: { value: 3e8, unit: 'J' } }, bad: ['3.0', '10^{8}'] },
+        { q: { id: 'os7', options: [], unit: 'M', steps: ['Using Ka = 1.8e-5, we get 1.8e-5 M.'], answer: { value: 1.8e-5, unit: 'M' } }, bad: ['1.8e-5'] },
+      ];
+      for (const { q: oq, bad } of oneStepCases) {
+        const res = gradeQuizAnswer(oq, { hint: true }).reply.hint;
+        assert.ok(res.includes('___'), `expected mask in: ${res}`);
+        for (const b of bad) assert.ok(!res.includes(b), `single-step hint leaked ${b}: ${res}`);
+      }
+
+      // Twin endpoints: scoped strictly to user.id, $0 LLM calls, fresh variant from templateId
+      const bobTwinDenied = await callAs(bobCk2, '/api/practice/twin', json('POST', { round: evs[0].round, id: evs[1].question.id }));
+      assert.equal(bobTwinDenied.status, 404);
+      const pracTwinRes = await callAs(aliceCk, '/api/practice/twin', json('POST', { round: evs[0].round, id: evs[1].question.id }));
+      assert.equal(pracTwinRes.status, 200);
+      const pracTwin = await pracTwinRes.json();
+      assert.equal(pracTwin.round, evs[0].round);
+      assert.deepEqual(Object.keys(pracTwin.question), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin', 'concepts']);
+      assert.equal(pracTwin.question.hasTwin, true);
+      assert.notEqual(pracTwin.question.id, evs[1].question.id);
+      assert.notEqual(pracTwin.question.text, evs[1].question.text);
+
+      // writeRound keeps extra passing templates beyond n; generateQuizSet saves them and attaches templateId
+      const extraDir = mkdtempSync(join(tmpdir(), 'quiz-extra-'));
+      try {
+        const g1 = { ...gas, text: 'Extra gas A: {{n}} mol at {{T}} K in 2.00 L. Find P (R = 0.08206).' };
+        const g2 = { ...gas, text: 'Extra gas B: {{n}} mol at {{T}} K in 2.00 L. Find P (R = 0.08206).' };
+        const f1 = await first(g1), f2 = await first(g2);
+        writeFileSync(join(extraDir, 'quiz-1.txt'), `${JSON.stringify(g1)}\n${JSON.stringify(g2)}`);
+        writeFileSync(join(extraDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${f1.n} * 0.08206 * ${f1.T} / 2.0, unit="atm")` }));
+        writeFileSync(join(extraDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${f2.n} * 0.08206 * ${f2.T} / 2.0, unit="atm")` }));
+        const wr = await writeRound({ request: 'TOPIC: gas', llm: `replay:${extraDir}`, n: 1, stage: 'quiz', log: () => {} });
+        assert.equal(wr.questions.length, 1);
+        assert.equal(wr.templates.length, 2); // extra passing template kept!
+        // partialBank: 1 unique banked template (given: {}) reused + 2 generated (instead of 3 fresh LLM templates)
+        const pbDb = openAppDb(join(extraDir, 'pb.sqlite'));
+        const fixedTpl = readTemplate({ ...sticks, concepts: ['pb gas'] }).template;
+        const fixedId = pbDb.putQuestionTemplate({ sourceKey: 'pb/1', concepts: ['pb gas'], level: 1, kind: 'open', template: { ...fixedTpl, v: 2, options: [] } });
+        const pbReplay = mkdtempSync(join(tmpdir(), 'quiz-pb-'));
+        try {
+          const g1b = { ...g1, concepts: ['pb gas'] }, g2b = { ...g2, concepts: ['pb gas'] };
+          const f1b = await first(g1b), f2b = await first(g2b);
+          writeFileSync(join(pbReplay, 'quiz-1.txt'), `${JSON.stringify(g1b)}\n${JSON.stringify(g2b)}`);
+          writeFileSync(join(pbReplay, 'verify-1.txt'), JSON.stringify({ python: `answer(${f1b.n} * 0.08206 * ${f1b.T} / 2.0, unit="atm")` }));
+          writeFileSync(join(pbReplay, 'verify-2.txt'), JSON.stringify({ python: `answer(${f2b.n} * 0.08206 * ${f2b.T} / 2.0, unit="atm")` }));
+          const pbLogs = [];
+          const pbSet = await generateQuizSet({ db: pbDb, userId: 'u', sourceKey: 'pb/1', concepts: ['pb gas'], topic: 'gas', llm: `replay:${pbReplay}`, level: 1, n: 3, partialBank: true, log: (m) => pbLogs.push(m) });
+          assert.equal(pbSet.questions.length, 3, pbLogs.join('\n'));
+          assert.equal(pbSet.fromBank, false);
+          assert.equal(pbSet.questions[0].templateId, fixedId); // reused the 1 banked question
+          assert.ok(pbSet.questions.every((x) => Boolean(x.templateId)));
+          assert.equal(pbDb.findQuestionTemplates({ concepts: ['pb gas'], level: 1 }).length, 3);
+          // partialBank: true with min: 1 returns fromBank: true without invoking the LLM
+          const pbMin1 = await generateQuizSet({ db: pbDb, userId: 'u2', sourceKey: 'pb/1', concepts: ['pb gas'], topic: 'gas', llm: 'replay:/nonexistent-should-not-run', level: 1, n: 3, min: 1, partialBank: true, log: () => {} });
+          assert.equal(pbMin1.fromBank, true);
+          assert.ok(pbMin1.questions.length >= 1);
+          assert.equal(pbMin1.usage.cost, 0);
+          // Adaptive scaffolding in makeTwin: MC miss -> open; 2 open misses -> MC (both q.result and q.final)
+          const tplWithMistakes = { text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
+            python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
+            steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['scaffolding'] };
+          const sId = pbDb.putQuestionTemplate({ sourceKey: 'sc/1', concepts: ['scaffolding'], level: 1, kind: 'mc', template: { ...readTemplate(tplWithMistakes).template, v: 2 } });
+          const mcMissed = { templateId: sId, text: 'old', options: ['A', 'B', 'C'], result: { correct: false }, tries: 1 };
+          const openTwin = await makeTwin(pbDb, mcMissed);
+          assert.equal(openTwin.options.length, 0);
+          const openMissed2 = { templateId: sId, text: 'old', options: [], result: { correct: false }, tries: 2 };
+          const mcTwin = await makeTwin(pbDb, openMissed2);
+          assert.ok(mcTwin.options.length >= 2);
+          const mcMissedFinal = { templateId: sId, text: 'old', options: ['A', 'B', 'C'], final: { correct: false }, tries: 1 };
+          assert.equal((await makeTwin(pbDb, mcMissedFinal)).options.length, 0);
+          const openMissedFinal = { templateId: sId, text: 'old', options: [], final: { correct: false }, tries: 2 };
+          assert.ok((await makeTwin(pbDb, openMissedFinal)).options.length >= 2);
+          // Invalid kind and malformed templates return null instead of throwing
+          assert.equal(await makeTwin(pbDb, mcMissed, { kind: 'bogus' }), null);
+          const noPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad1', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {} } });
+          assert.equal(await makeTwin(pbDb, { templateId: noPyId, text: 'bad', options: [] }), null);
+          const badPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad2', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {}, python: 'raise RuntimeError("boom")' } });
+          assert.equal(await makeTwin(pbDb, { templateId: badPyId, text: 'bad', options: [] }), null);
+          rmSync(pbReplay, { recursive: true, force: true });
+        } finally { pbDb.close(); }
+      } finally { rmSync(extraDir, { recursive: true, force: true }); }
+
+      // Outcome penalty when hintsUsed > 0 recorded in learner model
+      const hintLearnDir = mkdtempSync(join(tmpdir(), 'hint-learn-'));
+      try {
+        const hlDb = openAppDb(join(hintLearnDir, 'app.sqlite'));
+        const hlLearn = createLearning({ data: hintLearnDir, user: 'u1', jobs: {}, context: () => null, llm: 'fake', db: hlDb, log: () => {} });
+        const hlRound = { id: 'hr1', at: Date.now(), mode: 'drill', concepts: ['stoich'], questions: [
+          { id: 'qclean', text: 'Q1', options: [], unit: 'mol', concepts: ['stoich-clean'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+          { id: 'qhint', text: 'Q2', options: [], unit: 'mol', concepts: ['stoich-hint'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+          { id: 'qtwo', text: 'Q3', options: [], unit: 'mol', concepts: ['stoich-two'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+        ] };
+        const hlStore = openLearner(hlDb.db);
+        hlStore.saveRound('u1', hlRound, 'served');
+        const callHl = async (path, body) => {
+          let code, payload;
+          await hlLearn.route({ method: 'POST', headers: { 'content-type': 'application/json' }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)); } },
+            { statusCode: 200, setHeader() {}, writeHead(c) { code = c; }, end(b) { payload = JSON.parse(b); } }, new URL(`http://x${path}`), 'u1');
+          return { code, payload };
+        };
+        const rClean = await callHl('/api/practice/answer', { round: 'hr1', id: 'qclean', reply: '2' });
+        await callHl('/api/practice/answer', { round: 'hr1', id: 'qhint', hint: true });
+        const rHint = await callHl('/api/practice/answer', { round: 'hr1', id: 'qhint', reply: '2' });
+        await callHl('/api/practice/answer', { round: 'hr1', id: 'qtwo', reply: '99' });
+        const rTwo = await callHl('/api/practice/answer', { round: 'hr1', id: 'qtwo', reply: '2' });
+        assert.ok(rClean.payload.mastery[0].after > rHint.payload.mastery[0].after);
+        assert.ok(rHint.payload.mastery[0].after > rTwo.payload.mastery[0].after);
+        const hintEv = hlDb.db.prepare("SELECT data FROM events WHERE user = 'u1' AND ref = 'hr1/qhint'").get();
+        assert.equal(JSON.parse(hintEv.data).hintsUsed, 1);
+        // End-to-end /api/practice/twin uses q.final.correct for adaptive MC <-> open scaffolding
+        const scTpl = readTemplate({ text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
+          python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
+          steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['stoich'] }).template;
+        const scId = hlDb.putQuestionTemplate({ sourceKey: 'hl/1', concepts: ['stoich'], level: 1, kind: 'mc', template: { ...scTpl, v: 2 } });
+        hlStore.saveRound('u1', { id: 'hr2', at: Date.now(), mode: 'drill', concepts: ['stoich'], questions: [
+          { id: 'qmc', text: 'old mc', templateId: scId, options: ['1', '2', '3'], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { option: 'B' }, explain: 'B' },
+          { id: 'qop', text: 'old open', templateId: scId, options: [], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: '2' },
+        ] }, 'served');
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qmc', reveal: true });
+        const tOpen = await callHl('/api/practice/twin', { round: 'hr2', id: 'qmc' });
+        assert.equal(tOpen.code, 200);
+        assert.equal(tOpen.payload.question.options.length, 0);
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        const tMc = await callHl('/api/practice/twin', { round: 'hr2', id: 'qop' });
+        assert.equal(tMc.code, 200);
+        assert.ok(tMc.payload.question.options.length >= 2);
+        hlDb.close();
+      } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
+
+      // Media route serves only allow-listed browser modules under /engine/shared/ and blocks server-only fs.mjs and traversal
+      const sharedCheck = await callAs(aliceCk, '/engine/shared/answer-check.mjs');
+      assert.equal(sharedCheck.status, 200);
+      assert.match(sharedCheck.headers.get('content-type') || '', /javascript/);
+      assert.equal((await callAs(aliceCk, '/engine/shared/expr.mjs')).status, 200);
+      assert.equal((await callAs(aliceCk, '/engine/shared/units.mjs')).status, 200);
+      assert.equal((await callAs(aliceCk, '/engine/shared/fs.mjs')).status, 404);
+      assert.notEqual((await callAs(aliceCk, '/engine/shared/../ai/provider.mjs')).status, 200);
+      assert.notEqual((await callAs(aliceCk, '/engine/shared/bad..file.mjs')).status, 200);
+      console.log('ok quiz-hints-twins: hints ladder, outcome penalty, $0 twins (user-scoped), partialBank, extra templates, shared asset route');
 
       // Course Living Cheat Sheet (200 for owner of course, 404 for Bob)
       const ccsRes = await callAs(aliceCk, `/api/courses/${aliceChem.id}/cheatsheet`);
@@ -1834,6 +2349,60 @@ try {
       assert.equal(ccs.title, 'Ideal Gas Lab');
       assert.ok(Array.isArray(ccs.formulas) && Array.isArray(ccs.personalTraps));
       assert.equal((await callAs(bobCk2, `/api/courses/${aliceChem.id}/cheatsheet`)).status, 404);
+
+      // Shared lesson_cache stays free of per-student mastery profile while libraryPayload / SSE / GET /api/jobs attach $0 personalFocus once per user without mutating pubCache.
+      const jobsSrc = readFileSync(fileURLToPath(new URL('./jobs.mjs', import.meta.url)), 'utf8');
+      assert.ok(!/writeLessonFile\([^)]*learning\?\.profile/.test(jobsSrc), 'writeLessonFile must not pass per-student mastery profile into shared lesson cache');
+      const focusRes = await (await callAs(aliceCk, '/api/jobs')).json();
+      assert.ok(Array.isArray(focusRes.jobs));
+      const { createJobsRoutes } = await import('./routes/jobs.mjs');
+      const pfData = mkdtempSync(join(tmpdir(), 'es-pf-'));
+      try {
+        const pfUser = { id: 'u1', role: 'student', plan: 'free' };
+        const pfDbJobs = [
+          { id: 'f1a2b3c4d5e6', userId: 'u1', created: 2, rev: 1, lessons: { q01: { qid: 'q01', status: 'done' } }, questions: [{ id: 'q01', text: 'Ideal gas law', concepts: ['ideal gas law'] }] },
+          { id: 'f2a2b3c4d5e6', userId: 'u1', created: 1, rev: 1, lessons: { q01: { qid: 'q01', status: 'done' } }, questions: [{ id: 'q01', text: 'Kinematics', concepts: ['kinematics'] }] },
+        ];
+        let ctxCalls = 0;
+        const sseEvents = [];
+        const pfJm = createJobManager({
+          config: { ROOT: fileURLToPath(new URL('..', import.meta.url)), DATA: pfData, OUT: join(pfData, 'out'), SHARED_SOLVED: join(pfData, 'shared'), ENGINE: 'engine/cli.mjs', WATCHDOG_MS: 60e3, PARALLEL: 1, SAVE_MS: 10, NARRATOR: 'fake' },
+          db: { listAllJobs: () => pfDbJobs, getUserById: () => pfUser, usageSummary: () => ({ usdMonth: 0, lessonsMonth: 0 }), upsertJob() {} },
+          ledger: { finish() {} },
+          sse: { clientCount: () => 1, pushToUser: (_u, ev, data) => sseEvents.push({ ev, data }), pushAll() {}, addClient: (_u, _req, _res, init) => sseEvents.push(...init), closeAll() {} },
+        });
+        pfJm.setLearning({
+          personalFocusContext: (uid) => { ctxCalls++; return { uid, states: [], radar: [] }; },
+          personalFocus: (uid, concepts, cached) => {
+            assert.equal(cached?.uid, 'u1');
+            return uid === 'u1' && concepts.includes('ideal gas law') ? { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' } : null;
+          },
+        });
+        const lib = pfJm.libraryPayload(pfUser);
+        assert.equal(ctxCalls, 1); // single context load per libraryPayload (no N+1)
+        assert.deepEqual(lib.jobs[0].lessons.q01.personalFocus, { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' });
+        assert.equal(lib.jobs[1].lessons.q01.personalFocus, undefined);
+        assert.equal(pfJm.publicJob(pfJm.get('f1a2b3c4d5e6')).lessons.q01.personalFocus, undefined); // cached publicJob stays clean
+        assert.equal(pfJm.get('f1a2b3c4d5e6').lessons.q01.personalFocus, undefined); // raw job stays clean
+        const pfRoute = createJobsRoutes({
+          config: { DATA: pfData, NARRATOR: 'fake', FREE_TEXT_SETTINGS: false, UPLOADS_PER_HOUR: 5, PLANNER_MODEL: 'fake' },
+          ledger: { upload: () => true }, sse: { addClient: (_u, _req, _res, init) => sseEvents.push(...init) },
+          jobs: pfJm, learning: null,
+        });
+        await pfRoute({ method: 'GET' }, { writeHead() {}, end() {} }, new URL('http://x/api/events'), pfUser);
+        const sseLib = sseEvents.find((e) => e.event === 'library')?.data;
+        assert.deepEqual(sseLib.jobs[0].lessons.q01.personalFocus, { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' });
+        assert.equal(pfJm.publicJob(pfJm.get('f1a2b3c4d5e6')).lessons.q01.personalFocus, undefined);
+        // SSE announce pushes personalFocus for the owning user without mutating cached publicJob.
+        sseEvents.length = 0;
+        pfJm.changed(pfJm.get('f1a2b3c4d5e6'));
+        await delay(90);
+        const sseJob = sseEvents.find((e) => e.ev === 'job')?.data;
+        assert.deepEqual(sseJob?.lessons.q01.personalFocus, { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' });
+        assert.equal(pfJm.publicJob(pfJm.get('f1a2b3c4d5e6')).lessons.q01.personalFocus, undefined);
+        pfJm.shutdown();
+        await pfJm.closeAsync();
+      } finally { rmSync(pfData, { recursive: true, force: true }); }
 
       // Direct topic launch validation
       assert.equal((await callAs(aliceCk, '/api/topics', json('POST', { topic: 'x' }))).status, 400);

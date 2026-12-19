@@ -1,4 +1,5 @@
 // Side-by-side lesson tutor: cached question record, inline board-mark tag stream, server-side <calc>, and session IO.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,6 +17,16 @@ const TAGS = {
 const OFFERS = ['edit', 'detour', 'slower', 'example', 'quiz'];
 const VERDICTS = ['right', 'partial', 'wrong'];
 const WITH_BODY = new Set(['note', 'offer']);
+const MARK_TAGS = new Set(['circle', 'underline', 'box', 'highlight', 'arrow', 'tick', 'cross', 'note']);
+const COORD_RE = /^\d{1,4}\s*,\s*\d{1,4}$/;
+const INK_RE = /^ink:\d+$/;
+const MARK_TAG_RE = /<(note|offer)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*>([\s\S]*?)<\/\1>|<(circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*\/?>/g;
+const GUIDED_PROMPTS = {
+  1: 'MODE: GUIDED STEP 1/3 — Give one short orienting nudge and point at a relevant board element (with a board mark if helpful). Do not name the full formula yet and do not give the final answer.',
+  2: 'MODE: GUIDED STEP 2/3 — Name the rule, formula, or next intermediate step clearly, still withholding the final answer. Ask one bite-sized next-step question.',
+  3: 'MODE: GUIDED STEP 3/3 — The student has already tried twice; walk through the full step clearly and plainly, still concise and reusing the board.',
+};
+export const SCREEN_UNCHANGED_STUB = 'SCREEN: unchanged (same board, pause time, and ink as earlier turn)';
 
 export const TUTOR_SYSTEM = `You are the tutor beside a narrated board lesson (1920×1080). You see the lesson (THE LESSON) and current board state (SCREEN: visible ids/positions, current narration, student Pencil ink ink:1, ink:2...). You also receive a crop/photo when checking work or explaining circled regions.
 
@@ -149,28 +160,70 @@ function parseCalcVars(raw) {
 // A number written by hand is still computed when one arithmetic step on known values (or a small factor) gives it:
 // "2 × 1.008 = 2.016", then "16.00 + 2.016 = 18.016". Each one found joins the known values, so a chain of written
 // steps checks out step by step. Numbers with fewer than two significant figures are left to matchNumber.
-function oneStep(t, values) {
+function relevantValues(values, cap = 24) {
+  const seen = new Set(), out = [];
+  const push = (v) => {
+    if (out.length >= cap || !Number.isFinite(v) || v === 0 || seen.has(v)) return;
+    seen.add(v);
+    out.push(v);
+  };
+  // Keep recent worked/calc results and facts ahead of noisy screen coordinates and timestamps.
+  for (let i = values.length - 1; i >= 0 && out.length < cap; i--) {
+    if (values[i].name === 'worked' || values[i].name === 'calc') push(values[i].value);
+  }
+  for (let i = values.length - 1; i >= 0 && out.length < cap; i--) {
+    const n = values[i].name;
+    if (n !== 'worked' && n !== 'calc' && n !== 'screen') push(values[i].value);
+  }
+  for (const k of [2, 3, 4, 10, 100, 1000]) push(k);
+  for (let i = values.length - 1; i >= 0 && out.length < cap; i--) {
+    if (values[i].name === 'screen') push(values[i].value);
+  }
+  return out;
+}
+
+function oneStep(t, values, failCache) {
   const n = Number(t), sigDigits = t.replace(/^-?0*\.?0*/, '').replace('.', '').length, digits = t.includes('.') ? t.split('.')[1].length : 0;
   if (!Number.isFinite(n) || sigDigits < 2) return false;
-  const tol = 0.5 * 10 ** -digits * 1.0001, xs = [...new Set([...values.map((v) => v.value).filter((v) => Number.isFinite(v) && v !== 0), 2, 3, 4, 10, 100, 1000])].slice(-80);
+  if (failCache?.has(t)) return false;
+  const tol = 0.5 * 10 ** -digits * 1.0001, xs = relevantValues(values, 24);
   for (const a of xs) for (const b of xs) for (const r of [a + b, a - b, a * b, a / b]) {
-    if (Math.abs(Math.abs(r) - Math.abs(n)) <= tol) { values.push({ name: 'worked', value: n }); return true; }
+    if (Math.abs(Math.abs(r) - Math.abs(n)) <= tol) {
+      values.push({ name: 'worked', value: n });
+      failCache?.clear();
+      return true;
+    }
   }
+  failCache?.add(t);
   return false;
 }
+
+export function parseValidTargets(screen) {
+  const ids = new Set();
+  for (const line of String(screen || '').split('\n')) {
+    const m = /^\s*- (\S+) \[/.exec(line);
+    if (m) ids.add(m[1]);
+  }
+  return ids;
+}
+
+const isValidTarget = (ref, validTargets) => {
+  const r = String(ref || '').trim();
+  return Boolean(r) && (validTargets.has(r) || INK_RE.test(r) || COORD_RE.test(r));
+};
 
 // Angles: "cos(60°)" is in degrees, and so is trig of a whole number of degrees ("cos(60)"), which no tutor means in
 // radians; any other argument is radians.
 const degrees = (expr) => expr.replace(/(\d+(?:\.\d+)?)\s*°/g, '($1*pi/180)')
   .replace(/\b(sin|cos|tan)\(\s*(\d+)\s*\)/g, (m, fn, n) => (Number(n) % 5 === 0 && n >= 5 && n <= 360 ? `${fn}(${n}*pi/180)` : m));
 
-export function vetEvents(events, { scope, values, boardCount = 0 }) {
+export function vetEvents(events, { scope, values, boardCount = 0, validTargets = null, failCache = new Set() }) {
   const out = [];
   for (const e of events) {
     if (e.type === 'text') {
       let at = 0;
       for (const m of e.text.matchAll(/\d+(?:[.,]\d+)*/g)) {
-        if (!numbersIn(m[0]).some((t) => !matchNumber(t, values).ok && !oneStep(t, values))) continue;
+        if (!numbersIn(m[0]).some((t) => !matchNumber(t, values).ok && !oneStep(t, values, failCache))) continue;
         if (m.index > at) out.push({ type: 'text', text: e.text.slice(at, m.index) });
         out.push({ type: 'text', text: m[0], flag: 'unverified' });
         at = m.index + m[0].length;
@@ -189,6 +242,7 @@ export function vetEvents(events, { scope, values, boardCount = 0 }) {
         if (!Number.isFinite(v)) throw new Error('non-finite');
         text = formatValue(v, Number(attrs.digits) || 4) + (attrs.unit ? ` ${attrs.unit}` : '');
         values.push({ name: 'calc', value: v });
+        failCache?.clear();
       } catch (err) {
         // Not computable (a name that is not a fact): the expression is shown as written, never a "?" or a guess.
         out.push({ type: 'dropped', name: 'calc', body: expr, why: err.message });
@@ -199,6 +253,10 @@ export function vetEvents(events, { scope, values, boardCount = 0 }) {
       continue;
     }
     if (!TAGS[name] || TAGS[name].some((k) => !attrs[k])) continue;
+    if (MARK_TAGS.has(name) && validTargets && TAGS[name].some((k) => !isValidTarget(attrs[k], validTargets))) {
+      out.push({ type: 'dropped', name, body: body || TAGS[name].map((k) => attrs[k]).join('->'), why: 'unknown target' });
+      continue;
+    }
     if (name === 'offer' && !OFFERS.includes(attrs.kind)) continue;
     if (name === 'seek') {
       const n = Number(attrs.board);
@@ -237,33 +295,125 @@ export async function saveSessionAsync(dir, session) {
 
 export const tutorEffort = ({ intent, image }) => (intent === 'check' || (image && intent !== 'circle') ? 'low' : 'none');
 
-function cleanAssistantHistory(text) {
-  return String(text || '')
-    .replace(/<(?:circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict)[^>]*\/>/g, '')
-    .replace(/<(?:note|offer)[^>]*>[\s\S]*?<\/(?:note|offer)>/g, '')
-    .replace(/\s+/g, ' ').trim();
+export const hashScreen = (screen) => createHash('sha1').update(String(screen || '')).digest('hex').slice(0, 12);
+
+const shortClip = (s, max) => {
+  const c = String(s || '').replace(/\s+/g, ' ').trim();
+  return c.length > max ? `${c.slice(0, max - 3)}...` : c;
+};
+
+export function cleanAssistantHistory(text) {
+  const marks = [];
+  const prose = String(text || '').replace(MARK_TAG_RE, (_, bodyName, bodyAttrs, bodyText, selfName, selfAttrs) => {
+    const name = bodyName || selfName;
+    const attrs = parseAttrs(bodyAttrs || selfAttrs || '');
+    if (marks.length < 6) {
+      if ((name === 'circle' || name === 'underline' || name === 'box' || name === 'highlight') && attrs.target) marks.push(`${name} ${attrs.target}`);
+      else if (name === 'arrow' && attrs.from && attrs.to) marks.push(`arrow ${attrs.from}->${attrs.to}`);
+      else if ((name === 'tick' || name === 'cross') && attrs.at) marks.push(`${name} ${attrs.at}`);
+      else if (name === 'note' && bodyText?.trim()) marks.push(`note "${shortClip(bodyText, 24)}"`);
+      else if (name === 'offer' && attrs.kind) marks.push(`offered ${attrs.kind}`);
+      else if (name === 'seek' && attrs.board) marks.push(`seek board ${attrs.board}`);
+      else if (name === 'verdict' && attrs.status) marks.push(`verdict ${attrs.status}${attrs.mistake ? ` (${shortClip(attrs.mistake, 28)})` : ''}`);
+    }
+    return '';
+  }).replace(/\s+/g, ' ').trim();
+  const summary = marks.length ? `[marked: ${marks.join(', ')}]` : '';
+  return [prose, summary].filter(Boolean).join(' ');
+}
+
+const boardKey = (where) => {
+  const m = /^(board\s+\d+)/i.exec(String(where || '').trim());
+  return m ? m[1].toLowerCase() : String(where || '').trim();
+};
+
+export function guidedHintStep(turns = [], where = '', mode = 'guided') {
+  if (mode !== 'guided') return 0;
+  const here = boardKey(where);
+  let count = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.role !== 'user') continue;
+    if (t.mode !== 'guided' || boardKey(t.where) !== here) break;
+    count++;
+    if (count >= 2) break;
+  }
+  return count + 1;
+}
+
+export function quizDigest(quizzes = [], maxItems = 3, maxChars = 460) {
+  const answered = [];
+  for (const round of quizzes || []) {
+    for (const q of round.questions || []) {
+      if (q?.result && typeof q.result.correct === 'boolean') answered.push(q);
+    }
+  }
+  if (!answered.length) return '';
+  const lines = [];
+  for (const q of answered.slice(-maxItems)) {
+    const stem = shortClip(q.text, 80);
+    const bits = [];
+    if (!q.result.correct && q.lastReply) bits.push(`replied "${shortClip(q.lastReply, 24)}"`);
+    if (!q.result.correct && q.mistake) bits.push(shortClip(q.mistake, 48));
+    else if (!q.result.correct && q.result.why) bits.push(shortClip(q.result.why, 24));
+    else if (q.result.correct && q.hintsUsed) bits.push(`${q.hintsUsed} hint${q.hintsUsed === 1 ? '' : 's'}`);
+    lines.push(`- "${stem}" -> ${q.result.correct ? 'right' : 'wrong'}${bits.length ? ` (${bits.join(', ')})` : ''}`);
+  }
+  const out = `RECENT QUIZ:\n${lines.join('\n')}`;
+  return out.length > maxChars ? `${out.slice(0, maxChars - 3)}...` : out;
+}
+
+function historyWindow(turns, keep, chunk) {
+  const step = Math.max(2, chunk - (chunk % 2));
+  const drop = turns.length > keep ? Math.ceil((turns.length - keep) / step) * step : 0;
+  let firstIdx = drop;
+  while (firstIdx < turns.length && turns[firstIdx].role !== 'user') firstIdx++;
+  return { slice: turns.slice(firstIdx), firstIdx };
+}
+
+export function canReuseScreen({ turns = [], screen = '', screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1, keep = 12, chunk = 6 }) {
+  if (!screen || !lastScreenHash || lastScreenTurnIdx < 0 || lastScreenTurnIdx >= turns.length) return false;
+  const { firstIdx } = historyWindow(turns, keep, chunk);
+  if (lastScreenTurnIdx < firstIdx || !turns[lastScreenTurnIdx]?.screen) return false;
+  return (screenHash || hashScreen(screen)) === lastScreenHash;
 }
 
 // Prefix-cache-friendly history window: never mutates earlier turns in place; drops oldest turns in fixed chunks.
-export function tutorMessages({ record, turns, screen, message, intent, image, imageMime = 'image/jpeg', source = null, learner = '', keep = 12, chunk = 6, mode = 'direct' }) {
-  const step = Math.max(2, chunk - (chunk % 2));
-  const drop = turns.length > keep ? Math.ceil((turns.length - keep) / step) * step : 0;
-  const slice = turns.slice(drop);
-  const history = slice.map((t) => (t.role === 'user'
-    ? { role: 'user', content: [t.where, t.about].filter(Boolean).length ? `[${[t.where, t.about].filter(Boolean).join(' · ')}] ${t.text}` : t.text }
-    : { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' }));
-  while (history.length && history[0].role !== 'user') history.shift();
+export function tutorMessages({
+  record, turns = [], screen = '', message = '', intent = null, image = null, imageMime = 'image/jpeg',
+  source = null, learner = '', learnerAnchor, keep = 12, chunk = 6, mode = 'direct', hintStep = 0, quiz = '',
+  screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1,
+}) {
+  const { slice } = historyWindow(turns, keep, chunk);
+  const history = slice.map((t) => {
+    if (t.role !== 'user') return { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' };
+    const label = [t.where, t.about].filter(Boolean).join(' · ');
+    const body = label ? `[${label}] ${t.text}` : t.text;
+    return { role: 'user', content: t.screen ? `${t.screen}\n\n${body}` : body };
+  });
+  const anchor = learnerAnchor !== undefined ? learnerAnchor : learner;
+  const prefix = [
+    { role: 'user', content: record },
+    { role: 'assistant', content: 'Ready.' },
+    ...(anchor ? [{ role: 'user', content: `ABOUT THE STUDENT (from earlier sessions): ${anchor}` }, { role: 'assistant', content: 'Noted.' }] : []),
+  ];
   const ask = {
     lost: "I didn't understand here. Explain the point being made right now in another way.", circle: 'About what I circled:',
     check: source === 'photo'
       ? 'Check my handwritten work in the attached photo line by line against the verified solution and facts. Confirm correct steps, pinpoint the first mistake with a concise hint, include <seek board="N"/> for the matching lesson board, and end with <verdict status="right|partial|wrong" mistake="..."/>.'
       : 'Check my work: look at what I wrote on the board and mark it.',
   }[intent];
-  const guided = mode === 'guided' ? 'MODE: GUIDED — do not give the final answer away; give one concrete hint or ask one bite-sized next-step question.\n\n' : '';
-  const content = `${guided}${learner ? `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\n` : ''}${screen}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
+  const stepNum = Math.min(3, Math.max(1, hintStep || 1));
+  const guided = mode === 'guided' ? GUIDED_PROMPTS[stepNum] : '';
+  const learnerDelta = learner && learner !== anchor
+    ? (anchor ? `UPDATED STUDENT PROFILE: ${learner}` : `ABOUT THE STUDENT (from earlier sessions): ${learner}`)
+    : '';
+  const reused = canReuseScreen({ turns, screen, screenHash, lastScreenHash, lastScreenTurnIdx, keep, chunk });
+  const screenBlock = reused ? SCREEN_UNCHANGED_STUB : screen;
+  const header = [guided, learnerDelta, quiz].filter(Boolean);
+  const content = `${header.length ? `${header.join('\n\n')}\n\n` : ''}${screenBlock}\n\nSTUDENT: ${[ask, message].filter(Boolean).join(' ')}`;
   return [
-    { role: 'user', content: record },
-    { role: 'assistant', content: 'Ready.' },
+    ...prefix,
     ...history,
     { role: 'user', content, ...(image && { files: [{ mimeType: imageMime, data: image, path: source === 'photo' ? 'student-work.jpg' : 'board.jpg' }] }) },
   ];

@@ -84,28 +84,43 @@ function molecule(el, t0) {
   mol.traverse((o) => { if (o.isMesh) radius = Math.max(radius, o.position.length() + Math.max(...o.scale.toArray()) * (o.geometry.parameters.radius || 0.1)); });
   camera.position.set(0, 0, (radius * 1.1) / Math.sin((16 * Math.PI) / 180));
   const tilt = spec.tilt ?? 0.35, spin = spec.spin ?? 0.45;
-  return (t) => { mol.rotation.set(tilt, (spec.start ?? 0.5) + spin * Math.max(0, t - t0), 0); renderer.render(scene, camera); };
+  return (t) => {
+    const pitch = orbitPitch ? Math.max(-1.45, Math.min(1.45, tilt + orbitPitch)) : tilt;
+    mol.rotation.set(pitch, (spec.start ?? 0.5) + spin * Math.max(0, t - t0) + orbitYaw, 0);
+    renderer.render(scene, camera);
+  };
 }
 
 const TL = (window.TL ||= { scenes: [], blocks: [], ops: [], subs: [], pauses: [], dur: 0 });
 const segs = TL.audio ? [{ t0: 0, dur: TL.dur, audio: TL.audio, aoff: 0 }] : [];
-const blocks = [], scenes = [], later = new Map(), opTargets = new Map();
+const FOCUS_ROLES = new Set(['step', 'build', 'example']);
+const FOCUS_DIM_EXEMPT = 'svg, .mol, .box.answer, .picked, .struck';
+const blocks = [], scenes = [], later = new Map(), opTargets = new Map(), opScenes = new Map();
+let activeBlock = null, orbitYaw = 0, orbitPitch = 0;
 
 function register(tl) {
-  const added = tl.scenes.map((s) => ({ ...s, el: $(s.id) }));
+  const added = tl.scenes.map((s) => ({ ...s, el: $(s.id), blocks: [], opIds: new Set() }));
   scenes.push(...added);
   for (const b of tl.blocks) {
-    const el = $(b.id), x = { ...b, el, scene: added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el)) };
+    const el = $(b.id), scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
+    const x = { ...b, el, scene, col: el?.parentElement || null };
     if (b.rev === 'words') x.units = [...el.querySelectorAll('.w')];
     else if (b.rev === 'rows') x.units = [...el.querySelectorAll('.row, .opt')];
     else if (b.rev === 'draw') x.units = units(el);
+    if (b.rev === 'wipe') x.focusable = true;
+    else if (b.rev === 'words') x.focusable = !!el?.querySelector?.('.txt, .list, .note');
     blocks.push(x);
+    if (scene) scene.blocks.push(x);
   }
   for (const o of tl.ops) {
     const el = $(o.id);
     if (!el) throw new Error(`op ${o.op}: no element #${o.id}`);
     if (o.op === 'show') later.set(o.id, el.matches('.d, .f') ? [unit(el)] : units(el));
-    if (!opTargets.has(o.id)) opTargets.set(o.id, el);
+    if (!opTargets.has(o.id)) {
+      opTargets.set(o.id, el);
+      const scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
+      if (scene) { opScenes.set(o.id, scene); scene.opIds.add(o.id); }
+    }
   }
 }
 if (TL.blocks.length) register(TL);
@@ -172,40 +187,92 @@ window.insertSegment = async (seg, T) => { splitAt(T); shift(T, seg.dur); await 
 window.cutRange = (t0, t1) => {
   splitAt(t0); splitAt(t1);
   const within = (t) => t >= t0 - EPS && t < t1 - EPS;
-  for (const sc of scenes) if (within(sc.t0)) sc.el.style.display = 'none';
+  for (const sc of scenes) if (within(sc.t0)) {
+    sc.el.style.display = 'none';
+    for (const id of sc.opIds) opScenes.delete(id);
+  }
   for (const list of [TL.scenes, scenes, TL.blocks, blocks, TL.subs, TL.pauses, segs]) list.splice(0, list.length, ...list.filter((x) => !within(x.t0)));
   TL.ops.splice(0, TL.ops.length, ...TL.ops.filter((o) => !within(o.t)));
-  shift(t1, t0 - t1); rev++;
+  shift(t1, t0 - t1); activeBlock = null; rev++;
 };
 
 const OP_CLS = { hl: 'hl', strike: 'struck', pick: 'picked', dim: 'dimmed' };
+function resetSceneOps(s) {
+  for (const id of s.opIds) {
+    opTargets.get(id)?.classList?.remove('hl', 'struck', 'picked', 'dimmed');
+    const us = later.get(id);
+    if (us) us.forEach((u) => setUnit(u, 0));
+  }
+}
+function resetScene(s) {
+  resetSceneOps(s);
+  for (const b of s.blocks) b.el?.classList?.remove('dim-soft');
+}
+const canSoftDim = (b, hlBlocks) => b.focusable && !hlBlocks.has(b.el)
+  && !b.el.classList?.contains('picked') && !b.el.classList?.contains('struck')
+  && !b.el.classList?.contains('dimmed') && !b.el.querySelector?.(FOCUS_DIM_EXEMPT);
+
+function updateFocusDim(s, t, hlBlocks) {
+  if (!FOCUS_ROLES.has(s.role) || navigator.webdriver || document.body.classList?.contains?.('no-focus-dim')) {
+    for (const b of s.blocks) b.el?.classList?.remove('dim-soft');
+    return;
+  }
+  const latestByCol = new Map();
+  for (const b of s.blocks) {
+    if (!b.focusable || t < b.t0) continue;
+    const prev = latestByCol.get(b.col);
+    if (!prev || b.t0 >= prev.t0) latestByCol.set(b.col, b);
+  }
+  for (const b of s.blocks) {
+    const latest = latestByCol.get(b.col);
+    const dimIt = latest && latest !== b && t >= b.t0 && canSoftDim(b, hlBlocks);
+    b.el?.classList?.toggle?.('dim-soft', !!dimIt);
+  }
+}
+
 window.seek = (t) => {
   lastT = t;
+  const visible = [];
   scenes.forEach((s, i) => {
-    const next = scenes[i + 1];
+    const next = scenes[i + 1], was = s.visible;
     const o = (i ? ease(clamp((t - s.t0 - 0.05) / 0.3)) : 1) * (next ? 1 - ease(clamp((t - next.t0) / 0.25)) : 1);
     s.el.style.opacity = o; s.el.style.visibility = o > 0 ? 'visible' : 'hidden'; s.visible = o > 0;
+    if (s.visible) visible.push(s);
+    else if (was) resetScene(s);
   });
-  for (const b of blocks) {
-    const p = clamp((t - b.t0) / (b.t1 - b.t0));
-    b.el.style.visibility = t >= b.t0 ? 'visible' : 'hidden';
-    if (b.units && b.rev !== 'draw') {
-      const n = b.units.length, span = b.t1 - b.t0, fade = b.rev === 'rows' ? ROW_FADE : WORD_FADE;
-      b.units.forEach((u, i) => { u.style.opacity = ease(clamp((t - b.t0 - (i / n) * span) / fade)); });
-    } else if (b.rev === 'draw') b.units.forEach((u, i) => setUnit(u, clamp(p * b.units.length - i)));
-    else if (b.rev === 'wipe') b.el.style.clipPath = `inset(-30px ${(1 - ease(p)) * 100}% -30px -30px)`;
-    else { b.el.style.opacity = ease(p); b.el.style.transform = `translateY(${(1 - ease(p)) * 14}px)`; }
+  for (const s of visible) {
+    for (const b of s.blocks) {
+      const p = clamp((t - b.t0) / (b.t1 - b.t0));
+      b.el.style.visibility = t >= b.t0 ? 'visible' : 'hidden';
+      if (b.units && b.rev !== 'draw') {
+        const n = b.units.length, span = b.t1 - b.t0, fade = b.rev === 'rows' ? ROW_FADE : WORD_FADE;
+        b.units.forEach((u, i) => { u.style.opacity = ease(clamp((t - b.t0 - (i / n) * span) / fade)); });
+      } else if (b.rev === 'draw') b.units.forEach((u, i) => setUnit(u, clamp(p * b.units.length - i)));
+      else if (b.rev === 'wipe') b.el.style.clipPath = `inset(-30px ${(1 - ease(p)) * 100}% -30px -30px)`;
+      else { b.el.style.opacity = ease(p); b.el.style.transform = `translateY(${(1 - ease(p)) * 14}px)`; }
+    }
+    resetSceneOps(s);
   }
-  for (const us of later.values()) us.forEach((u) => setUnit(u, 0));
-  for (const el of opTargets.values()) el.classList.remove('hl', 'struck', 'picked', 'dimmed');
+  const hlBlocks = new Set();
   for (const o of TL.ops) {
     if (t < o.t) continue;
+    const sc = opScenes.get(o.id);
+    if (sc && !sc.visible) continue;
     const el = opTargets.get(o.id), q = clamp((t - o.t) / o.dur), hold = o.op === 'hl' && o.hold !== null ? (o.hold ?? 3) : Infinity;
     el.style.setProperty('--p', ease(q) * (1 - ease(clamp((t - o.t - hold) / 0.5))));
     if (o.op === 'show') { const us = later.get(o.id); us.forEach((u, i) => setUnit(u, clamp(q * us.length - i))); }
     else el.classList.add(OP_CLS[o.op]);
+    if (o.op === 'hl' && t - o.t < hold + 0.5) hlBlocks.add(el.closest?.('.blk') || el);
   }
-  for (const b of blocks) if (b.render && t >= b.t0 && b.scene?.visible) b.render(t);
+  let topScene = null;
+  for (const s of visible) {
+    updateFocusDim(s, t, hlBlocks);
+    for (const b of s.blocks) if (b.render && t >= b.t0) b.render(t);
+    if (t >= s.t0) topScene = s;
+  }
+  let latest = null;
+  for (const b of topScene?.blocks || []) if (t >= b.t0 && (!latest || b.t0 >= latest.t0)) latest = b;
+  activeBlock = latest ? latest.id : null;
   const hold = TL.pauses.find((x) => t >= x.t0 && t < x.t1);
   pauseEl.style.visibility = hold ? 'visible' : 'hidden';
   if (hold) pauseEl.querySelector('i').style.width = `${100 * (1 - (t - hold.t0) / (hold.t1 - hold.t0))}%`;
@@ -232,6 +299,7 @@ window.keyFrames = (fps) => {
 };
 
 if (!navigator.webdriver) {
+  if (window.parent && window.parent !== window) document.body.classList?.add?.('player-embed');
   await window.ready;
   // Safari grants autoplay permission to the element, not each source.
   const audio = new Audio(); audio.preload = 'auto';
@@ -242,7 +310,7 @@ if (!navigator.webdriver) {
   const badge = pauseEl.querySelector('span'), listeners = new Set();
   const state = () => {
     const t = Math.min(now(), TL.dur);
-    return { t, dur: TL.dur, playing, rate, waiting: !!waiting, building: !done, stalled, failed, rev,
+    return { t, dur: TL.dur, playing, rate, waiting: !!waiting, building: !done, stalled, failed, rev, activeBlock,
       ended: done && !playing && t >= TL.dur - 0.1, said: TL.subs.find((x) => t >= x.t0 && t < x.t1)?.text || '' };
   };
   const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };
@@ -259,6 +327,7 @@ if (!navigator.webdriver) {
     else if (!done) stalled = true; else playing = false;
     emit();
   }
+  const renderMols = () => { for (const b of blocks) if (b.render && lastT >= b.t0 && b.scene?.visible) b.render(lastT); };
   const player = (window.player = {
     autoPause: true,
     play() {
@@ -278,6 +347,22 @@ if (!navigator.webdriver) {
     },
     setRate(r) { rate = r; audio.playbackRate = r; emit(); },
     setSubtitles(on) { $('sub').style.display = on ? '' : 'none'; },
+    setEmbed(on) {
+      const cl = document.body.classList;
+      if (!cl?.toggle) return;
+      const next = !!on;
+      if (cl.contains?.('player-embed') === next) return;
+      cl.toggle('player-embed', next);
+      for (const c of document.querySelectorAll('.scene .col, .col')) c.style.fontSize = '';
+      fit();
+    },
+    orbitMolecule(dx = 0, dy = 0) {
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      orbitYaw += dx * 0.008;
+      orbitPitch = Math.max(-1.4, Math.min(1.4, orbitPitch + dy * 0.008));
+      renderMols();
+    },
+    resetOrbit() { orbitYaw = 0; orbitPitch = 0; renderMols(); },
     boards: () => TL.scenes.map((s) => ({ id: s.id, t: s.t0, title: document.querySelector(`#${s.id} .scene-title`)?.textContent || s.id })),
     async change(seg, afterId, { replace = false } = {}) {
       const sc = TL.scenes.find((x) => x.id === afterId);

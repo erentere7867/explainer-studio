@@ -1,7 +1,8 @@
 // Checks on model output before a student sees it.
 import { evalExpr } from '../plan/components.mjs';
 import { checkBoardNumbers, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
-import { boardTexts, factTable } from './prompts.mjs';
+import { spokenText } from '../shared/speech.mjs';
+import { boardTexts, compactPython, factTable } from './prompts.mjs';
 import { atEffort, mergeUsage, parseJsonAnswer, stream } from './provider.mjs';
 
 // A model correcting itself: never teaching, wherever it appears (narration included).
@@ -61,13 +62,13 @@ export function workedNumbers(texts, values) {
   return ok;
 }
 
-export const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a number said in words that disagrees with the computed facts ("ten times faster" when the facts give four). Ignore style, wording and length.
+export const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a number said in words that disagrees with FACTS ("ten times faster" when the facts give four). Ignore style, wording and length.
 Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}],"drop":[{"board":N,"why":"≤12 words"}]}. Usually {"fixes":[],"drop":[]}.
-- "find" is copied exactly from the board's narration or board text, as short as still unique. When the narration and the board text are both wrong, give one fix for each.
+- "find" is copied exactly from the board's narration or board text, as short as still unique. When both are wrong, give one fix for each.
 - Write numbers the way the board already writes them; in narration, say symbols in words.
 - "drop" only a board whose teaching is false beyond a short fix.
-- A board may show a wrong method on purpose (a trap, a common mistake, "the wrong way round"): that is teaching, not an error.
-- Not errors: wording, rounding the board already says is approximate, a missing clarification, a correct statement you would phrase differently.`;
+- TRAP NUMBERS and wrong methods shown on purpose (a trap, a common mistake, "the wrong way round") are teaching, not errors.
+- Not errors: wording, stated rounding, a missing clarification, or phrasing preferences.`;
 
 // What a quick read flags is decided by a careful one: most of a no-reasoning reader's changes are wrong (it "fixes"
 // a correct formula or sentence), so a change goes out only if a reasoning read of that board keeps it.
@@ -76,11 +77,14 @@ Reply with one JSON object: {"keep":[{"board":N,"find":"exact text copied from t
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-function checkPrompt(plan, facts, items) {
+export function checkPrompt(plan, facts, items, python = '') {
   const first = Math.min(...items.map((x) => x.bi)), before = (plan.boards || []).slice(0, first).filter(Boolean);
-  const table = factTable(facts);
+  const table = factTable(facts), py = compactPython(python || plan.solved?.python || plan.example?.python || '', 25);
+  const question = clip(plan.source?.text, 400);
   return [
+    question ? `QUESTION: ${question}` : '',
     table ? `FACTS (computed by code; these are right):\n${table}` : '',
+    py ? `VERIFIED PYTHON (trust its formulas and values; do not re-derive):\n${py}` : '',
     plan.key_sentence ? `KEY SENTENCE: ${plan.key_sentence}` : '',
     before.length ? `EARLIER BOARDS (already checked): ${before.map((b, i) => `${i + 1}. ${b.role} "${clip(b.title, 60)}"`).join('; ')}` : '',
     `CHECK THESE BOARDS:\n${items.map(({ bi, board, verdict }) => `BOARD ${bi + 1} · ${board.role} · "${clip(board.title, 80)}"
@@ -89,8 +93,7 @@ function checkPrompt(plan, facts, items) {
   ].filter(Boolean).join('\n\n');
 }
 
-// Boards wait here a moment for the boards written just after them, and go in one call; each effort has its own batch.
-// Once the writer has finished (flushChecks), what waits goes at once, and so does what follows.
+// Boards wait for company and go in one call per effort; once the writer finishes (flushChecks), waiting boards go at once.
 const batches = new WeakMap(), ended = new WeakSet();
 const batchesOf = (plan) => batches.get(plan) || (batches.set(plan, new Map()), batches.get(plan));
 async function flush(plan, batch) {
@@ -99,9 +102,9 @@ async function flush(plan, batch) {
   clearTimeout(batch.timer);
   const open = batchesOf(plan), { effort } = batch;
   if (open.get(effort) === batch) open.delete(effort);
-  const { llm, facts, log } = batch.opts, t0 = Date.now();
+  const { llm, facts, log, python } = batch.opts, t0 = Date.now();
   // A check gates publication: a call that has not answered in DEADLINE (a provider latency spike) is asked once more.
-  const ask = () => stream(atEffort(llm, effort), { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items) }], json: true, maxTokens: 6144,
+  const ask = () => stream(atEffort(llm, effort), { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items, python) }], json: true, maxTokens: CHECK_MAX_TOKENS[effort],
     log, signal: AbortSignal.timeout(DEADLINE[effort]) });
   try {
     const r = await ask().catch((e) => { if (e.needResponse) throw e; log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
@@ -111,8 +114,8 @@ async function flush(plan, batch) {
       const proposed = flagged.map((it) => { const c = found.get(it);
         return `BOARD ${it.bi + 1}: ${c.drop ? `drop (${clip(c.drop.why, 120)})` : c.fixes.map((f) => `"${f.find}" → "${f.replace}" (${f.why})`).join('; ')}`; }).join('\n');
       try {
-        const c = await stream(atEffort(llm, 'low'), { stage: 'check-confirm', system: CONFIRM_SYSTEM, json: true, maxTokens: 6144, log, signal: AbortSignal.timeout(DEADLINE.low),
-          messages: [{ role: 'user', content: `${checkPrompt(plan, facts, flagged)}\n\nPROPOSED CHANGES:\n${proposed}` }] });
+        const c = await stream(atEffort(llm, 'low'), { stage: 'check-confirm', system: CONFIRM_SYSTEM, json: true, maxTokens: CHECK_MAX_TOKENS.low, log, signal: AbortSignal.timeout(DEADLINE.low),
+          messages: [{ role: 'user', content: `${checkPrompt(plan, facts, flagged, python)}\n\nPROPOSED CHANGES:\n${proposed}` }] });
         const kept = changesOf(parseJsonAnswer(c.text), flagged, ['keep', 'false_board']);
         found = new Map(batch.items.map((it) => [it, kept.get(it) || { fixes: [], drop: null }]));
         usage = mergeUsage({ usage: { ...c.usage } }, { usage: usage || {} }).usage;
@@ -144,13 +147,64 @@ function changesOf(out, items, [fixKey, dropKey] = ['fixes', 'drop']) {
     drop: drops.find((d) => Number(d?.board) === it.bi + 1) || null }]));
 }
 
-// The check gates publication, so its worst case is what a student waits for: it reads without reasoning, given the
-// exact numbers code could not settle. A topic's worked example and the student's turn (they play minutes in, and work
-// a new case out from scratch) are read with low reasoning. Boards that set a lesson up rather than teach (the question
-// as asked, the engine's title card, a drawing of the question, the opening situation) are read only for a number
-// nothing computed.
+// Checks batch into one low-cost effort:'none' call by default. Low-effort reasoning is reserved for untraced numbers
+// on worked/answer boards and for check-confirm, with tight token caps so thinking stays bounded.
 const WORKED = new Set(['example', 'try']), SETUP = new Set(['question', 'title', 'picture', 'hook']);
-const DEADLINE = { none: 15e3, low: 45e3 };
+const DEADLINE = { none: 15e3, low: 45e3 }, CHECK_MAX_TOKENS = { none: 1024, low: 2048 }, MAX_BATCH = 8;
+
+const nearAnchor = (t, anchors) => {
+  const n = Number(t);
+  if (!Number.isFinite(n) || n === 0) return null;
+  let best = null;
+  for (const a of anchors) {
+    if (!Number.isFinite(a) || a === 0 || (a < 0) !== (n < 0)) continue;
+    const rel = Math.abs(n - a) / Math.max(Math.abs(n), Math.abs(a));
+    if (rel > 0 && rel <= 0.25 && (!best || rel < best.rel)) best = { value: a, rel };
+  }
+  return best ? best.value : null;
+};
+
+/** Non-fatal $0 pedagogy checks: narration-visual number drift and pauses without an answer beat. */
+export function pedagogyWarnings(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board) } = {}) {
+  const at = bi >= 0 ? bi : (plan.boards || []).length, beats = Array.isArray(board?.beats) ? board.beats : [];
+  const { values } = knownValues({ ...plan, facts, boards: [...(plan.boards || []).slice(0, at), board] });
+  const traced = values.filter((v) => !v.option), warnings = [];
+  const factNums = values.filter((v) => !v.option && !v.source).map((v) => v.value);
+  const said = beats.map((b) => b?.say).filter((x) => typeof x === 'string');
+  const worked = workedNumbers([...said, ...boardTexts(board)], values);
+  const stripTpl = (s) => String(s).replace(/\{\{[^}]+\}\}/g, ' ');
+  const matchedAnchors = (nums) => [...new Set([...nums.filter((t) => matchNumber(t, traced).by).map(Number), ...factNums])];
+  beats.forEach((beat, ki) => {
+    if (!beat || typeof beat !== 'object') return;
+    const say = typeof beat.say === 'string' ? beat.say : '';
+    const showTexts = boardTexts({ beats: [{ show: (Array.isArray(beat.show) ? beat.show : []).filter((b) => b?.type !== 'options') }] });
+    const sayNums = numbersIn(spokenText(stripTpl(say)), { spoken: true }), showNums = showTexts.flatMap((s) => numbersIn(stripTpl(s)));
+    const saySet = new Set(sayNums), showSet = new Set(showNums);
+    const showAnchors = matchedAnchors(showNums), sayAnchors = matchedAnchors(sayNums);
+    for (const t of saySet) {
+      if (showSet.has(t) || worked.has(t) || matchNumber(t, traced).ok) continue;
+      const near = nearAnchor(t, showAnchors);
+      if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'say', value: t, near, message: `beat ${ki + 1} says ${t}, near computed/shown ${+near.toPrecision(7)}` });
+    }
+    for (const t of showSet) {
+      if (saySet.has(t) || worked.has(t) || matchNumber(t, traced).ok) continue;
+      const near = nearAnchor(t, sayAnchors);
+      if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'show', value: t, near, message: `beat ${ki + 1} shows ${t}, near spoken/computed ${+near.toPrecision(7)}` });
+    }
+    if (Number(beat.pause) > 0) {
+      const next = beats[ki + 1];
+      if (!next) {
+        if (board?.role !== 'hook') warnings.push({ code: 'PAUSE_WITHOUT_ANSWER', beat: ki + 1, message: `beat ${ki + 1} pauses on the last beat with no answer beat after it` });
+      } else {
+        const hasSay = typeof next.say === 'string' && next.say.trim().length > 0;
+        const hasShow = Array.isArray(next.show) && next.show.length > 0;
+        const hasCue = Array.isArray(next.cues) && next.cues.some((c) => c && ['reveal', 'answer', 'highlight'].includes(c.do));
+        if (!hasSay && !hasShow && !hasCue) warnings.push({ code: 'PAUSE_WITHOUT_ANSWER', beat: ki + 1, message: `beat ${ki + 1} pauses with no answer text, show block, or reveal cue on the next beat` });
+      }
+    }
+  });
+  return warnings;
+}
 
 /** Numbers on a board that neither the code nor the board's own written arithmetic accounts for. */
 export function untracedNumbers(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board) } = {}) {
@@ -163,29 +217,31 @@ export function untracedNumbers(plan, board, { facts = plan.facts, bi = (plan.bo
 /**
  * The content check of one lesson board before it is published (the pipeline gates every board on it).
  * ok: false = do not show the board as it is (`why` says what is wrong); `fixes` are exact find → replace patches;
- * unchecked: the model could not read it. Deterministic first: leaked reasoning fails a board; `untraced` lists numbers
- * neither the code nor the board's own written arithmetic accounts for. With an `llm`, a model reads every teaching
- * board (a wrong formula or explanation carries no wrong number), and any board with an untraced number; boards
- * arriving within `wait` ms (or three at once) share one call, whose usage, model and time come back on one verdict.
+ * unchecked: the model could not read it; `warnings` holds non-fatal pedagogy checks (number drift, unanswered pauses).
+ * With an `llm`, teaching boards batch into one effort:'none' call flushed at end-of-lesson (or on `wait` / buffer-low
+ * flush); effort:'low' runs only for untraced numbers on worked/answer boards or check-confirm.
  */
-export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 1500 } = {}) {
+export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 10000, python = '' } = {}) {
   const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string');
   const leak = said.map((x) => leaked(x, { spoken: true })).find(Boolean) || boardTexts(board).map((t) => leaked(t)).find(Boolean);
   const untraced = untracedNumbers(plan, board, { facts, bi: at });
-  const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(leak && { why: `leaked reasoning: "${leak}"` }) };
+  const warnings = pedagogyWarnings(plan, board, { facts, bi: at });
+  const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(warnings.length && { warnings }), ...(leak && { why: `leaked reasoning: "${leak}"` }) };
   if (leak || !llm || (SETUP.has(board.role) && !untraced.length)) return verdict;
-  const effort = plan.style === 'topic' && WORKED.has(board.role) ? 'low' : 'none', open = batchesOf(plan);
+  const needsLow = untraced.length > 0 && (board.role === 'answer' || (plan.style === 'topic' && WORKED.has(board.role)));
+  const effort = needsLow ? 'low' : 'none', open = batchesOf(plan);
   return new Promise((resolve, reject) => {
     let batch = open.get(effort);
-    if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log } }));
+    if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log, python } }));
+    else if (python && !batch.opts.python) batch.opts.python = python;
     batch.items.push({ bi: at, board, verdict, resolve, reject });
-    if (batch.items.length >= 3 || ended.has(plan)) flush(plan, batch);
-    else batch.timer ??= setTimeout(() => flush(plan, batch), wait);
+    if (batch.items.length >= MAX_BATCH || ended.has(plan)) flush(plan, batch);
+    else if (wait > 0) batch.timer ??= setTimeout(() => flush(plan, batch), wait);
   });
 }
 
-/** The lesson's writer is done: boards waiting for company are checked now, and later ones without waiting. */
-export function flushChecks(plan) {
-  ended.add(plan);
+/** Flush queued check batches; pass `{ end: false }` to flush early without ending batching for later boards. */
+export function flushChecks(plan, { end = true } = {}) {
+  if (end) ended.add(plan);
   for (const batch of [...batchesOf(plan).values()]) flush(plan, batch);
 }

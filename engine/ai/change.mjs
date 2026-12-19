@@ -8,7 +8,7 @@ import { formatReport, lessonContext } from '../plan/validate.mjs';
 import { prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatOptions } from '../shared/text.mjs';
 import { MAX_TOKENS } from './writer.mjs';
-import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
+import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable, studentSection } from './prompts.mjs';
 import { capHit, complete, parseJsonAnswer } from './provider.mjs';
 
 export const CHANGE_KINDS = new Set(['edit', 'detour', 'slower', 'example']);
@@ -30,7 +30,7 @@ const REQUEST_LABEL = {
   example: 'example: write 1 concrete worked-example board (verified via "derived") to insert after this board.',
 };
 
-function changePrompt({ plan, bi, kind, request }) {
+function changePrompt({ plan, bi, kind, request, learner = null }) {
   const b = plan.boards[bi], derived = derivedEntries(plan);
   return `QUESTION: ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${formatOptions(plan.source.options)}` : ''}
@@ -42,10 +42,10 @@ ${factTable(plan.facts)}
 ${derived.length ? `DERIVED (defined): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}${bi > 0 ? `THE BOARD BEFORE: ${JSON.stringify(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${JSON.stringify(b)}
 
 REQUEST: ${REQUEST_LABEL[kind] || REQUEST_LABEL.detour}
-${request ? `Student instruction: "${request}"` : ''}`;
+${request ? `Student instruction: "${request}"` : ''}${studentSection(learner)}`;
 }
 
-export async function makeChange({ plan, bi, kind = 'detour', request, llm, lesson, outDir, n, log = console.log, maxRepairs = 1 }) {
+export async function makeChange({ plan, bi, kind = 'detour', request, learner = null, llm, lesson, outDir, n, log = console.log, maxRepairs = 1 }) {
   const mode = CHANGE_KINDS.has(kind) ? kind : 'detour';
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
@@ -62,7 +62,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, llm, less
   const role = (b) => b.role || (mode === 'slower' || mode === 'edit' ? plan.boards[bi].role : mode === 'example' ? 'step' : 'concept');
   const maxBoards = mode === 'example' ? 1 : mode === 'detour' ? 3 : 2;
   const noPauses = (b) => { delete b.pause; for (const k of b.beats || []) if (k) delete k.pause; return b; };
-  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind: mode, request }) }];
+  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind: mode, request, learner }) }];
   let boards = [];
   for (let attempt = 1; attempt <= 2 && !boards.length; attempt++) {
     const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 6144, effort: 'none' });
