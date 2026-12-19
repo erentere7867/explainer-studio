@@ -74,11 +74,12 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
   course/job cheat sheets, `$0` `personalFocus` metadata), `lessons`, `learning` (concept-first interleaved review,
   practice, twins, `autoCompletePlan`, unified mistake history), `memory` (profile, courses, exams, study plan),
   `reminders`, `tutor`, `media` (static files, lesson output, allow-listed `/engine/shared/*.mjs`).
-- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, question bank with `fallbackLevel` lookup, usage),
-  `memory.mjs` (profile, courses, exams, unified `studyPlan()` engine), `learner.mjs` (mastery, spaced repetition,
-  time-decayed resolvable Mistake Radar, readiness, `personalFocus`, course-linked `sources`), `threads.mjs`
-  (assistant threads), `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits), `quiz-service.mjs`
-  (question-bank lookup, progressive hints, `$0` isomorphic twins).
+- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, language-scoped question bank with `fallbackLevel`
+  lookup, usage), `memory.mjs` (profile, courses, exams, unified `studyPlan()` engine), `learner.mjs` (mastery, spaced
+  repetition, time-decayed resolvable Mistake Radar, readiness, `personalFocus`, course-linked `sources`),
+  `threads.mjs` (assistant threads), `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits),
+  `quiz-service.mjs` (language-scoped question-bank lookup with unique templates per round, progressive hints, `$0`
+  isomorphic twins).
 - Lessons: `jobs.mjs` (job lifecycle, queue, clean shared lesson cache free of per-student mastery, announcements,
   cleanup), `jobs/runner.mjs` (spawns the engine with a watchdog), `jobs/live.mjs` (streams boards over SSE),
   `state.mjs` (engine events → job state).
@@ -101,11 +102,13 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
 **Where:**
 - `cli.mjs` is the entry the server spawns: `live` (make a lesson), `solve`, `check`, `build`, `render`, `validate`,
   `preview`, `snapshot`.
-- `plan/` is the lesson plan: `schema.mjs` (board roles and fields), `components.mjs` (parametrised SVG drawings),
-  `validate.mjs`, `fix.mjs` (canonicalising and repairing model output deterministically, degrading a broken board
-  instead of dropping it), `numbers.mjs`, `compile.mjs`.
-- `build.mjs` turns a settled board into a playable segment; `dsl.mjs` renders KaTeX and text; `runtime.js` is the
-  player inside the lesson page; `style.css` holds the board styles.
+- `plan/` is the lesson plan: `schema.mjs` (board roles, fields, compact catalogue), `components.mjs` (parametrised SVG
+  drawings, batched `field` SVG), `validate.mjs` (lazy Ajv compilation), `fix.mjs` (single-pass compact wire-format
+  expansion, canonicalising and repairing model output deterministically, degrading a broken board instead of dropping
+  it), `numbers.mjs`, `compile.mjs`.
+- `build.mjs` turns a settled board into a playable segment and joins segments with async streaming ffmpeg
+  (`joinSegments`); `dsl.mjs` renders KaTeX and text; `runtime.js` is the idle-skipping player inside the lesson page;
+  `style.css` holds the board styles.
 - `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, units, text helpers,
   `answer-check.mjs` (`$0` misconception diagnosis), and `expr.mjs` (safe expression parsing/evaluation).
 - `render.mjs` makes video files.
@@ -121,17 +124,19 @@ The most expensive and most sensitive code: every change here changes cost and q
 - `provider.mjs` is the only way to call a model (DeepSeek by default, plus Gemini, OpenRouter, OpenAI, replay). It
   handles streaming, caching, usage and cost (`prices.mjs`).
 - Lesson flow: `extract.mjs` (read an upload into questions or notes) → `question-board.mjs` (first board, no model
-  call) → `solve.mjs` + `solver-prompts.mjs` + `python.mjs` (sandboxed, verified answer) → `live.mjs` (orchestrates the
-  stream) → `writer.mjs` (the writer's model calls) + `prompts.mjs` (prompts built from the schema, trap-separated
-  `factTable`, compact `solved.python`, question-board-free non-topic examples, actionable tail `studentSection`) →
-  `jsonl.mjs` (incremental stream reader) → `check.mjs` (deterministic leak, untraced-number, narration–visual drift,
-  and pause-without-answer checks; batched `effort:'none'` LLM pass flushed at lesson end or when playback buffer runs
-  low, with `effort:'low'` reserved for untraced numbers on worked/answer boards and `check-confirm`). `topic.mjs`
-  handles lessons on a topic; `change.mjs` handles mid-lesson edits (slower, detour, example) with optional learner
-  adaptation.
-- Around the lesson: `tutor.mjs` (tutor with board marks and server-side `<calc>`), `quiz.mjs` (practice questions as
-  programs, so later variants cost $0), `agent.mjs` (tool loop of the study assistant; its tools live in
-  `app/agent.mjs`), `course.mjs` (which course an upload belongs to).
+  call) → `solve.mjs` + slimmed cache-warm `solver-prompts.mjs` + `python.mjs` (sandboxed, verified answer) →
+  `live.mjs` (orchestrates the stream, skipping question-board LLM checks) → `writer.mjs` (the writer's model calls) +
+  `prompts.mjs` (compact wire-format prompts built from the schema, trap-separated `factTable`, compact `solved.python`,
+  question-board-free non-topic examples, actionable tail `studentSection`) → `jsonl.mjs` (incremental stream reader) →
+  `check.mjs` (deterministic leak, untraced-number, narration–visual drift, and pause-without-answer checks; batched
+  `effort:'none'` LLM pass flushed at lesson end or when playback buffer runs low, with `effort:'low'` reserved for
+  untraced numbers on worked/answer boards and separately logged `check-confirm`). `topic.mjs` handles lessons on a
+  topic; `change.mjs` handles mid-lesson edits (slower, detour, example) with optional learner adaptation and
+  drawing-repair / degrade fallback before full rewrite.
+- Around the lesson: `tutor.mjs` (board-aware tutor with exact multi-turn KV-cache replay, window-wide screen dedup,
+  board marks and server-side `<calc>`), `quiz.mjs` (batched cold review, non-blocking spares, practice questions as
+  programs so later variants cost $0), `agent.mjs` (KV-cache-stable tool loop of the study assistant; its tools live in
+  `app/agent.mjs`), `course.mjs` (which course an upload belongs to, with abbreviation/level-aware `$0` `directMatch`).
 - `examples/` holds the reference lessons the prompts use. `fixtures/` and `evals/cassette/` hold recorded model
   answers for the tests.
 

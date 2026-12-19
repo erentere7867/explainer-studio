@@ -601,7 +601,7 @@ await test('live: a topic lesson is designed and written in one streamed call; i
   assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it climbing/);
   assert.ok(r.summary.timeline.designed <= r.summary.timeline['first lesson board written']);
   assert.deepEqual(r.summary.lesson.errors, []);
-  assert.ok(logs.some((m) => /worked example computed: 13 facts, result 8 m\/s/.test(m)));
+  assert.ok(logs.some((m) => /worked example computed: 8 facts, result 8 m\/s/.test(m)));
   // The topic prompt is built like every style's: the cached core first, the design rules, the example's header with its program.
   const system = plannerSystem('topic');
   assert.ok(system.startsWith(SHARED_CORE_SYSTEM));
@@ -708,7 +708,7 @@ await test('live: a non-array show on an answer beat goes to repair', async () =
   const plan = structuredClone(good);
   const bi = plan.boards.findIndex((b) => b.role === 'answer');
   const beat = plan.boards[bi].beats.find((b) => b.show?.length);
-  beat.show = beat.show[0];
+  beat.show = 42;
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[bi]));
@@ -803,7 +803,10 @@ await test('live: a question with the reader\'s fields gets its board at once, f
   assert.equal(r.plan.boards[0].beats[0].say.startsWith('Question one. A reaction occurs'), true);
   assert.equal(r.plan.colors.blue, 'heat capacity of the bomb'); // the question board's colours keep their meaning
   assert.match(liveFeed(outDir).segments[0].html, /4\.12/);
-  assert.match(readFileSync(join(outDir, 'ai', 'planner-1.prompt.txt'), 'utf8'), /THE QUESTION BOARD \(already written and playing/);
+  const plannerPromptText = readFileSync(join(outDir, 'ai', 'planner-1.prompt.txt'), 'utf8');
+  const plannerUserText = plannerPromptText.slice(plannerPromptText.indexOf('--- user'));
+  assert.match(plannerUserText, /starting AFTER the question board \(already playing; do not write it again\)/);
+  assert.doesNotMatch(plannerUserText, /"beats":/); // qboard is not dumped into the prompt
 });
 await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
   const { tagStream } = await import('./tutor.mjs');
@@ -1293,33 +1296,26 @@ await test('fingerprint: OCR noise still finds a shared solution; other numbers,
     outDir: join(dir, 'c'), log: () => {} }), /no recorded response/);
 });
 
-await test('reader: the spoken question, its quantities, topic and concepts are checked; a field that does not fit is dropped', async () => {
+await test('reader: the spoken question, topic and concepts are checked; dead raw.quantities is ignored', async () => {
   const { extractQuestions, readingFields } = await import('./extract.mjs');
   const text = 'A 2.16 g sample of oxalic acid (H2C2O4) and NaCl needs 29.58 mL 0.55 M NaOH(aq). Calculate mole fraction of NaCl.';
   const spoken = 'A 2.16 gram sample of oxalic acid and sodium chloride needs 29.58 millilitres of 0.55 molar sodium hydroxide. Calculate the mole fraction of sodium chloride.';
-  const quantity = (t, sp, kind = 'given', means = 'a quantity') => ({ text: t, spoken: sp, means, kind });
   const f = readingFields(text, { spoken, topic: 'Acid-base titration', concepts: ['Mole Fraction', 'titration', 'mole fraction', 'a concept name far too long to be a concept', 7],
-    quantities: [quantity('29.58 mL', '29.58 millilitres', 'given', 'volume of the sodium hydroxide solution added'), quantity('2.16 g', '2.16 gram'),
-      quantity('mole fraction of NaCl', 'mole fraction of sodium chloride', 'unknown'), quantity('0.55 M', '0.55 molar'),
-      quantity('3.00 g', '3.00 grams'), quantity('2.16 g sample', '2.16 gram sample'), quantity('NaCl', 'sodium chloride', 'unknown'),
-      quantity('0.55 M NaOH', 'point five five molar'), quantity('H2C2O4', 'oxalic acid', 'other'), quantity('29.58', '29.58 millilitres')] });
+    quantities: [{ text: '2.16 g', spoken: '2.16 gram', means: 'mass', kind: 'given' }] });
   assert.equal(f.spoken, spoken);
-  // In reading order, the unknown last; not in the text, overlapping, a second unknown, a spoken form not said, a kind
-  // that is neither, the same spoken phrase twice: dropped. "means" is cut to six words.
-  assert.deepEqual(f.quantities.map((x) => [x.text, x.kind]), [['2.16 g', 'given'], ['29.58 mL', 'given'], ['0.55 M', 'given'], ['mole fraction of NaCl', 'unknown']]);
-  assert.equal(f.quantities[1].means, 'volume of the sodium hydroxide solution');
+  assert.equal('quantities' in f, false);
   assert.equal(f.topic, 'Acid-base titration');
   assert.deepEqual(f.concepts, ['mole fraction', 'titration']);
-  // A spoken form with a number the text does not have (a digit the reader changed): no spoken form, no quantities.
-  assert.deepEqual(readingFields(text, { spoken: spoken.replace('29.58', '29.85'), quantities: [quantity('2.16 g', '2.16 gram')], concepts: ['titration'] }), { concepts: ['titration'] });
+  // A spoken form with a number the text does not have (a digit the reader changed): no spoken form.
+  assert.deepEqual(readingFields(text, { spoken: spoken.replace('29.58', '29.85'), concepts: ['titration'] }), { concepts: ['titration'] });
   assert.deepEqual(readingFields(text, { spoken: 42, quantities: 'none', topic: { a: 1 }, concepts: 'titration' }), {});
   // Through the reader: the fields come with each question, and a question without them is read as before.
   const dir = mkdtempSync(join(tmpdir(), 'reader-'));
   writeFileSync(join(dir, 'extract-1.txt'), JSON.stringify({ is_study_question: true, subject: 'chemistry', constants: '',
-    questions: [{ id: 'q01', text, options: ['0.52', '0.64'], key: null, spoken, quantities: [quantity('2.16 g', '2.16 gram')], topic: 'Titration', concepts: ['titration', 'mole fraction'] },
+    questions: [{ id: 'q01', text, options: ['0.52', '0.64'], key: null, spoken, topic: 'Titration', concepts: ['titration', 'mole fraction'] },
       { id: 'q02', text: 'What is 2 + 2?', options: [], key: 'Z' }] }));
   const set = await extractQuestions({ text: 'pasted', llm: `replay:${dir}` });
-  assert.deepEqual(set.questions[0], { id: 'q01', text, options: ['0.52', '0.64'], key: null, spoken, quantities: [{ ...quantity('2.16 g', '2.16 gram') }], topic: 'Titration', concepts: ['titration', 'mole fraction'] });
+  assert.deepEqual(set.questions[0], { id: 'q01', text, options: ['0.52', '0.64'], key: null, spoken, topic: 'Titration', concepts: ['titration', 'mole fraction'] });
   assert.deepEqual(set.questions[1], { id: 'q02', text: 'What is 2 + 2?', options: [], key: null });
   // The material stays untrusted data, and non-study material is still refused.
   const { EXTRACT_LEAN_SYSTEM } = await import('./extract.mjs');
@@ -1471,23 +1467,20 @@ await test('v2 sandbox & solver prelude: trap(), _computed capture, closePythonP
   }
 });
 
-await test('v2 solver: round-1 direct solve + round-2 run_python fallback + minimal VERIFIER_SYSTEM for solver-b', async () => {
+await test('v2 solver: round-1 direct solve + cache-warm round-2 retry without tools + minimal VERIFIER_SYSTEM for solver-b', async () => {
   const { solve } = await import('./solve.mjs');
   const { VERIFIER_SYSTEM } = await import('./solver-prompts.mjs');
   const replayDir = mkdtempSync(join(tmpdir(), 'v2-solve-replay-'));
   const outDir = mkdtempSync(join(tmpdir(), 'v2-solve-out-'));
-  // solver round 1 (direct, fails check because value=30 matches no option) -> triggers round 2 with run_python tool
+  // solver round 1 (direct, fails check because value=30 matches no option) -> triggers cache-warm round 2 (no tools!)
+  // and because round 1 was a genuine numeric mismatch (not a mechanical slip), adaptive still runs solver-b.
   writeFileSync(join(replayDir, 'solver-1.txt'), JSON.stringify({
-    asked: 'volume', big_idea: 'PV=nRT', steps: ['Step 1'], trap: 'sign',
+    big_idea: 'PV=nRT', trap: 'sign',
     python: 'v = fact("v", 30, "L", "wrong"); answer(v, option="B", unit="L")',
   }));
   writeFileSync(join(replayDir, 'solver-2.txt'), JSON.stringify({
-    tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'run_python',
-      arguments: JSON.stringify({ code: 'v = fact("v", 19.74, "L", "expansion"); answer(v, option="E", unit="L")' }) } }],
-  }));
-  writeFileSync(join(replayDir, 'solver-3.txt'), JSON.stringify({
-    asked: 'volume', big_idea: 'bomb minus work', steps: ['Find work'], trap: 'subtract backwards',
-    python: 'same as last run',
+    big_idea: 'bomb minus work', trap: 'subtract backwards',
+    python: 'v = fact("v", 19.74, "L", "expansion"); answer(v, option="E", unit="L")',
   }));
   // solver-b uses VERIFIER_SYSTEM: only {"python": "..."} required
   writeFileSync(join(replayDir, 'solver-b-1.txt'), JSON.stringify({
@@ -1500,17 +1493,51 @@ await test('v2 solver: round-1 direct solve + round-2 run_python fallback + mini
     const res = await solve({ q: { ...q, key: null }, constants, llm: `replay:${replayDir}`, outDir, log: () => {} });
     assert.equal(res.verified.option, 'E');
     assert.equal(res.run.facts.v.value, 19.74);
+    assert.deepEqual(res.solved.steps, ['expansion']); // derived from non-trap fact().means
     assert.equal(res.summary.solver.agreement, 'agree');
     const p1 = readFileSync(join(outDir, 'ai', 'solver-1.prompt.txt'), 'utf8');
     const p2 = readFileSync(join(outDir, 'ai', 'solver-2.prompt.txt'), 'utf8');
     const pb = readFileSync(join(outDir, 'ai', 'solver-b-1.prompt.txt'), 'utf8');
     assert.doesNotMatch(p1, /You have a tool, run_python/);
-    assert.match(p2, /You have a tool, run_python/);
+    assert.doesNotMatch(p2, /You have a tool, run_python/); // same prefix for KV cache hit
     assert.ok(pb.startsWith(VERIFIER_SYSTEM));
   } finally {
     if (prevTools === undefined) delete process.env.APP_SOLVER_TOOLS;
     else process.env.APP_SOLVER_TOOLS = prevTools;
   }
+
+  // Mechanical round-1 Python syntax error fixed cleanly in round 2 matches MC option -> verified-single (no solver-b).
+  const mechDir = mkdtempSync(join(tmpdir(), 'v2-solve-mech-'));
+  writeFileSync(join(mechDir, 'solver-1.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: 'def broken(:' }));
+  writeFileSync(join(mechDir, 'solver-2.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: python }));
+  const mechRes = await solve({ q: { ...q, key: null }, constants, llm: `replay:${mechDir}`, outDir: join(mechDir, 'out'), log: () => {} });
+  assert.equal(mechRes.summary.solver.agreement, 'verified-single');
+  assert.equal(mechRes.calls.length, 2); // round 1 + cache-warm round 2, no solver-b
+  assert.ok(Array.isArray(mechRes.solved.steps) && mechRes.solved.steps.length >= 1 && mechRes.solved.steps.length <= 5);
+  assert.doesNotMatch(readFileSync(join(mechDir, 'out', 'ai', 'solver-2.prompt.txt'), 'utf8'), /You have a tool, run_python/);
+
+  // solver-high keeps run_python tool from call 1 (stable prefix from turn 1).
+  const escDir = mkdtempSync(join(tmpdir(), 'v2-solve-high-'));
+  writeFileSync(join(escDir, 'solver-1.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def broken(:' }));
+  writeFileSync(join(escDir, 'solver-2.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def still_broken(:' }));
+  writeFileSync(join(escDir, 'solver-high-1.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: python }));
+  const escRes = await solve({ q: { ...q, key: null }, constants, llm: `replay:${escDir}`, outDir: join(escDir, 'out'), log: () => {} });
+  assert.equal(escRes.summary.solver.agreement, 'escalated');
+  assert.match(readFileSync(join(escDir, 'out', 'ai', 'solver-high-1.prompt.txt'), 'utf8'), /You have a tool, run_python/);
+
+  // same() ignores LaTeX/Unicode subscript & unit spacing differences without falsely marking corrected.
+  const subDir = mkdtempSync(join(tmpdir(), 'v2-solve-sub-'));
+  const subQ = { id: 'q02', text: 'Find moles in 18 g of H2O.', options: ['95.8 g', '48.0 g'], key: null };
+  writeFileSync(join(subDir, 'solver-1.txt'), JSON.stringify({
+    question: { text: 'Find moles in 18 g of $\\ce{H_2O}$.', options: ['$95.8\\ \\mathrm{g}$', '48.0 g'] },
+    big_idea: 'm = nM', trap: 'flip',
+    python: 'm = fact("m", 95.8, "g", "mass of sample")\ntrap("t", 48.0, "g", "half mass")\nanswer(m, option="A", unit="g")',
+  }));
+  const subRes = await solve({ q: subQ, constants: '', files: [{ mimeType: 'image/png', data: 'AA==' }], llm: `replay:${subDir}`, outDir: join(subDir, 'out'), log: () => {} });
+  assert.equal(subRes.summary.corrected, undefined);
+  assert.equal(subRes.summary.solver.agreement, 'verified-single');
+  assert.deepEqual(subRes.solved.steps, ['mass of sample']); // trap excluded
+  for (const d of [replayDir, outDir, mechDir, escDir, subDir]) rmSync(d, { recursive: true, force: true });
 });
 
 await test('v2 gemini tools: functionDeclarations, functionCall, and functionResponse serialization', async () => {
@@ -2226,18 +2253,35 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   assert.deepEqual([v3.unchecked, v4.unchecked], [undefined, undefined]);
   assert.deepEqual(v4.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
 
-  // Untraced number on an answer board likewise splits from effort:'none' into effort:'low'.
+  // On solver-verified question lessons, clean concept/idea/recap boards skip LLM check; step and answer boards batch together.
   const splitAns = { ...topic, style: 'teach', boards: [] };
-  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  const bConcept = { role: 'concept', title: 'Concept', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bIdea = { role: 'idea', title: 'Idea', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bRecap = { role: 'recap', title: 'Recap', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bStep = { role: 'step', title: 'Step 1', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bCleanAns = { role: 'answer', title: 'Answer', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
   writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
-  const p5 = checkBoard(splitAns, b1, { bi: 0, llm: `replay:${dir}` });
-  const p6 = checkBoard(splitAns, b5, { bi: 1, llm: `replay:${dir}` });
+  const [pConcept, pIdea, pRecap, pStep, pCleanAns] = [bConcept, bIdea, bRecap, bStep, bCleanAns].map((b, bi) => checkBoard(splitAns, b, { bi, llm: `replay:${dir}` }));
   flushChecks(splitAns);
-  const [v5, v6] = await Promise.all([p5, p6]);
-  assert.ok(v5.usage && v6.usage); // separate batches: none (check-4) and low (check-5)
-  assert.deepEqual([v5.unchecked, v6.unchecked], [undefined, undefined]);
+  const [vConcept, vIdea, vRecap, vStep, vCleanAns] = await Promise.all([pConcept, pIdea, pRecap, pStep, pCleanAns]);
+  assert.deepEqual([vConcept.usage, vIdea.usage, vRecap.usage], [null, null, null]); // clean non-step, non-answer boards skip LLM check
+  assert.equal(Boolean(vStep.usage) !== Boolean(vCleanAns.usage), true); // step and answer batch into one #none call
+  assert.ok((vStep.model || vCleanAns.model).endsWith('#none'));
+  // Untraced answer board still splits into effort:'low'.
+  const lowAnsPlan = { ...topic, style: 'teach', boards: [] };
+  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 1, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p6 = checkBoard(lowAnsPlan, b5, { bi: 0, llm: `replay:${dir}` });
+  flushChecks(lowAnsPlan);
+  const v6 = await p6;
+  assert.ok(v6.usage && v6.model.endsWith('#low')); // untraced answer board ran effort:'low'
+  assert.equal(v6.unchecked, undefined);
   assert.deepEqual(v6.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
+  // checkPrompt keeps static cacheable sections before changing EARLIER BOARDS.
+  const cpOrdered = checkPrompt({ ...topic, boards: [b1, b2] }, topic.facts, [{ bi: 1, board: b2, verdict: { untraced: [] } }], py);
+  assert.ok(cpOrdered.indexOf('QUESTION:') < cpOrdered.indexOf('EARLIER BOARDS'));
+  assert.ok(cpOrdered.indexOf('FACTS') < cpOrdered.indexOf('EARLIER BOARDS'));
+  assert.ok(cpOrdered.indexOf('VERIFIED PYTHON') < cpOrdered.indexOf('EARLIER BOARDS'));
   rmSync(dir, { recursive: true, force: true });
 
   // changePrompt includes actionable studentSection when learner is passed.
@@ -2389,5 +2433,52 @@ await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hint
   assert.ok(failCache.has('53.79'));
   vetEvents([{ type: 'tag', name: 'calc', attrs: { expr: 'H + 1' }, body: '' }], { scope: { H: 1.008 }, values: noisyValues, failCache });
   assert.equal(failCache.size, 0);
+});
+
+await test('efficiency: live check batches into 1 end-of-lesson call with check-confirm & effort logged; change uses drawing-repair/degrade; prompts slimmed', async () => {
+  const { makeChange } = await import('./change.mjs');
+  const { plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const { SOLVER_SYSTEM } = await import('./solver-prompts.mjs');
+
+  // 1. Live multi-board topic lesson batches check into 1 end-of-lesson call, logging #none and check-confirm (#low) separately.
+  const { boards, version, style: _s, label: _l, facts: _f, source: _src, ...header } = JSON.parse(read('./examples/compact-topic.json'));
+  const bDir = mkdtempSync(join(tmpdir(), 'live-batch-'));
+  writeFileSync(join(bDir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(bDir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 4, find: '0.1', replace: '0.2', why: 'test flag' }], drop: [] }));
+  writeFileSync(join(bDir, 'check-confirm-1.txt'), JSON.stringify({ keep: [], false_board: [] }));
+  const topic = { topic: 'Derivatives', course: 'Calculus I', knows: 'speed is distance over time', depth: 'standard' };
+  const br = await liveLesson({ q: { id: 't02', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
+    label: 'Derivatives', llm: `replay:${bDir}`, outDir: join(bDir, 'out'), log: () => {} });
+  assert.deepEqual(br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']), [['planner', ''], ['check', 'none'], ['check-confirm', 'low']]);
+  assert.equal(Object.keys(br.plan.facts).length, 8);
+  rmSync(bDir, { recursive: true, force: true });
+
+  // 2. change.mjs tries drawing-repair and $0 degradeBoard before full change-repair.
+  const basePlan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  const drDir = mkdtempSync(join(tmpdir(), 'change-draw-'));
+  writeFileSync(join(drDir, 'change-1.txt'), JSON.stringify({ boards: [{ role: 'concept', title: 'Bars', beats: [{ say: 'Compare heat.', show: [{ type: 'bars', id: 'bb', rows: 'not an array' }] }] }] }));
+  writeFileSync(join(drDir, 'drawing-repair-1.txt'), JSON.stringify({ type: 'bars', id: 'bb', rows: [{ label: 'heat', segments: [{ value: 2 }] }] }));
+  const dr = await makeChange({ plan: basePlan, bi: 4, kind: 'detour', request: 'Show bars', llm: `replay:${drDir}`, n: 1, outDir: join(drDir, 'out'), lesson: fakeLesson, log: () => {} });
+  assert.deepEqual(dr.calls.map((c) => c.stage), ['change', 'drawing-repair']);
+  rmSync(drDir, { recursive: true, force: true });
+
+  const dgDir = mkdtempSync(join(tmpdir(), 'change-degrade-'));
+  writeFileSync(join(dgDir, 'change-1.txt'), JSON.stringify({ boards: [{ role: 'concept', title: 'List', beats: [{ say: 'Simple point.', show: [{ type: 'list', items: 'not an array' }] }] }] }));
+  const dg = await makeChange({ plan: basePlan, bi: 4, kind: 'detour', request: 'Simplify', llm: `replay:${dgDir}`, n: 1, outDir: join(dgDir, 'out'), lesson: fakeLesson, log: () => {} });
+  assert.deepEqual(dg.calls.map((c) => c.stage), ['change']);
+  rmSync(dgDir, { recursive: true, force: true });
+
+  // 3. Slim SOLVER_SYSTEM and plannerSystem / plannerPrompt.
+  assert.match(SOLVER_SYSTEM, /never override just for LaTeX\/spacing/);
+  for (const dropped of ['"asked":', '"visual":', '"steps":']) assert.ok(!SOLVER_SYSTEM.includes(dropped), dropped);
+  const leanPrompt = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, { big_idea: 'v = d/t', trap: 'flip' }, {}, { option: null, value: 5, unit: 'm/s' }, 'teach');
+  assert.doesNotMatch(leanPrompt, /\n  asked:|\n  visual anchor:/);
+  assert.ok(plannerSystem('teach').length < 9800, `teach prompt ${plannerSystem('teach').length}`);
+  assert.ok(plannerSystem('topic').length < 16500, `topic prompt ${plannerSystem('topic').length}`);
+  assert.match(plannerSystem('teach'), /\n- picture:/);
+  assert.match(plannerSystem('topic'), /\n- hook:/);
+  assert.match(plannerSystem('teach'), /\{"options":true,"id":"o"\}/);
+  assert.match(plannerSystem('teach'), /\["rev","s\.step","tiny step"\]/);
+  assert.match(plannerSystem('teach'), /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
 });
 console.log(`${n} passed`);

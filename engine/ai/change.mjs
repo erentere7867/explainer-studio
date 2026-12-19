@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
-import { formatReport, lessonContext } from '../plan/validate.mjs';
-import { prepareBoard, settleBoard } from '../plan/fix.mjs';
+import { formatReport, isUntraced, lessonContext } from '../plan/validate.mjs';
+import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatOptions } from '../shared/text.mjs';
-import { MAX_TOKENS } from './writer.mjs';
+import { MAX_TOKENS, repairDrawing } from './writer.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable, studentSection } from './prompts.mjs';
-import { capHit, complete, parseJsonAnswer } from './provider.mjs';
+import { completeWithCap, parseJsonAnswer } from './provider.mjs';
 
 export const CHANGE_KINDS = new Set(['edit', 'detour', 'slower', 'example']);
 
@@ -50,13 +50,17 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
   const calls = [];
-  const ask = async (name, stage, system, messages, opts) => {
-    writeFileSync(join(ai, `${name}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
-    const r = await complete(llm, { stage, system, messages, json: true, log, wait: 10 * 60e3, ...opts });
-    if (capHit(r.finish)) throw new Error(`${stage}: capped, not using a cut answer`);
-    writeFileSync(join(ai, `${name}.txt`), r.text);
+  const logCall = (stage, r) => {
     calls.push({ stage, ...r.usage, ms: r.ms });
     log(`change ${n}: ${stage}: ${r.usage.input ?? '?'} in (${r.usage.cached ?? 0} cached), ${r.usage.output ?? '?'} out, ${r.usage.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(1)} s`);
+  };
+  const cx = { id: `change-${n}`, llm, ai, log, record: (stage, _k, _model, r) => logCall(stage, r) };
+  const ask = async (name, stage, system, messages, opts) => {
+    writeFileSync(join(ai, `${name}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
+    const r = await completeWithCap(llm, { stage, system, messages, json: true, log, wait: 10 * 60e3, retry: stage !== 'change-repair', ...opts },
+      { allowCapRetry: stage !== 'change-repair', label: `change ${n}: ${stage}`, log });
+    writeFileSync(join(ai, `${name}.txt`), r.text);
+    logCall(stage, r);
     return r.text;
   };
   const role = (b) => b.role || (mode === 'slower' || mode === 'edit' ? plan.boards[bi].role : mode === 'example' ? 'step' : 'concept');
@@ -87,6 +91,29 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
     const prep = (b) => prepareBoard({ ...work, boards: work.boards.slice(0, at) }, b);
     prep(work.boards[at]);
     let r = settleBoard(work, at, ctx, null).report;
+    // Try targeted drawing repair and $0 structural degradation before a full change-repair call (leave untraced numbers for repair).
+    const structural = (rep) => rep.errors.filter((e) => !isUntraced(e));
+    let sErrs = structural(r);
+    if (sErrs.length) {
+      const drawings = degradeCost(work.boards[at], { errors: sErrs }).drawings;
+      if (drawings.length) {
+        await Promise.all(drawings.map(async (block) => {
+          const ki = work.boards[at].beats.findIndex((beat) => Array.isArray(beat?.show) && beat.show.includes(block));
+          const si = work.boards[at].beats[ki].show.indexOf(block);
+          const fixed = await repairDrawing(cx, { plan: work, bi: at, ki, block, errors: sErrs.filter((e) => e.path.startsWith(`boards[${at}].beats[${ki}].show[${si}]`)) });
+          if (fixed && work.boards[at].beats[ki].show[si] === block) work.boards[at].beats[ki].show[si] = fixed;
+        }));
+        r = settleBoard(work, at, ctx, null).report;
+        sErrs = structural(r);
+      }
+      for (let pass = 0; pass < 3 && sErrs.length; pass++) {
+        const changes = degradeBoard(work, at, { errors: sErrs });
+        if (!changes.length) break;
+        for (const c of changes) log(`change ${n}: degraded: ${c}`);
+        r = settleBoard(work, at, ctx, null).report;
+        sErrs = structural(r);
+      }
+    }
     for (let attempt = 1; attempt <= maxRepairs && r.errors.length; attempt++) {
       const prompt = boardRepairPrompt(work, at, formatReport({ errors: r.errors, warnings: [] }), { style: plan.style, options: plan.options, after });
       const text = await ask(`change-${n}-repair-${++repairs}`, 'change-repair', BOARD_SYSTEM, [{ role: 'user', content: prompt }], { maxTokens: MAX_TOKENS.board, effort: 'none' });

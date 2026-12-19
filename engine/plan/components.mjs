@@ -24,10 +24,11 @@ const ln = (x1, y1, x2, y2, c, w = 4, ex = '') => `<line x1="${r1(x1)}" y1="${r1
 const svgPath = (d, c, w = 5, ex = '') => `<path class="d" d="${d}" fill="none" stroke="${col(c)}" stroke-width="${w}"${ex}/>`;
 const cap = (parts, p, cx, y) => { if (p.caption) parts.push(['caption', text(cx, y, p.caption, { size: 24, color: 'yellow' })]); };
 
-function arrow(x1, y1, x2, y2, color, width = 5, head = 16) {
+function arrowPath(x1, y1, x2, y2, head = 16) {
   const a = Math.atan2(y2 - y1, x2 - x1), s = 0.5;
-  return svgPath(`M${r1(x1)} ${r1(y1)} L${r1(x2)} ${r1(y2)} M${r1(x2 - head * Math.cos(a - s))} ${r1(y2 - head * Math.sin(a - s))} L${r1(x2)} ${r1(y2)} L${r1(x2 - head * Math.cos(a + s))} ${r1(y2 - head * Math.sin(a + s))}`, color, width);
+  return `M${r1(x1)} ${r1(y1)} L${r1(x2)} ${r1(y2)} M${r1(x2 - head * Math.cos(a - s))} ${r1(y2 - head * Math.sin(a - s))} L${r1(x2)} ${r1(y2)} L${r1(x2 - head * Math.cos(a + s))} ${r1(y2 - head * Math.sin(a + s))}`;
 }
+const arrow = (x1, y1, x2, y2, color, width = 5, head = 16) => svgPath(arrowPath(x1, y1, x2, y2, head), color, width);
 
 const haloed = (parts) => parts.map(([n, svg]) => [n, svg.replaceAll('<text class="f"', '<text class="f halo"')]);
 function sampleCurve(pts, X, Y, lo, hi) {
@@ -273,7 +274,13 @@ export const COMPONENTS = {
         if (miss.length) errs.push({ message: `shape "${s.id}" (${s.kind}) needs ${miss.join(', ')}` });
         if (s.kind === 'curve') {
           if (!s.expr && !s.points) errs.push({ message: `curve "${s.id}" needs expr (in x) or points` });
-          if (s.expr) try { evalExpr(s.expr, 1); } catch (e) { errs.push({ message: `curve "${s.id}": ${e.message}`, fix: 'use x, numbers, + - * / ^ and sin cos tan exp ln log sqrt abs' }); }
+          if (s.expr) {
+            try {
+              parseExpr(s.expr);
+              const other = exprNames(s.expr).filter((n) => n !== 'x');
+              if (other.length) errs.push({ message: `curve "${s.id}" uses ${other.join(', ')}; a curve is a function of x only`, fix: 'write the numbers into the expression' });
+            } catch (e) { errs.push({ message: `curve "${s.id}": ${e.message}`, fix: 'use x, numbers, + - * / ^ and sin cos tan exp ln log sqrt abs' }); }
+          }
         }
         for (const q of [s.at, s.from, s.to, ...(s.points || [])].filter(Boolean)) {
           if (q[0] < p.x[0] - pad || q[0] > p.x[1] + pad || q[1] < p.y[0] - pad || q[1] > p.y[1] + pad) {
@@ -433,10 +440,11 @@ export const COMPONENTS = {
         if (Number.isFinite(u) && Number.isFinite(v)) vecs.push([x, y, u, v, Math.hypot(u, v)]);
       }
       const big = Math.max(1e-9, ...vecs.map((q) => q[4]));
-      parts.push(['arrows', vecs.filter((q) => q[4] > big * 1e-3).map(([x, y, u, v, m]) => {
+      const d = vecs.filter((q) => q[4] > big * 1e-3).map(([x, y, u, v, m]) => {
         const len = cell * 0.82 * Math.sqrt(m / big), dx = (u / m) * len, dy = -(v / m) * len;
-        return arrow(X(x) - dx / 2, Y(y) - dy / 2, X(x) + dx / 2, Y(y) + dy / 2, c, 3, Math.min(11, len * 0.4));
-      }).join('')]);
+        return arrowPath(X(x) - dx / 2, Y(y) - dy / 2, X(x) + dx / 2, Y(y) + dy / 2, Math.min(11, len * 0.4));
+      }).join(' ');
+      parts.push(['arrows', d ? svgPath(d, c, 3) : '']);
       if (p.loop) {
         const lc = p.loop.color || 'orange', cx = X(p.loop.at[0]), cy = Y(p.loop.at[1]), r = p.loop.r * k;
         parts.push(['loop', `<circle class="d" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(r)}" fill="none" stroke="${col(lc)}" stroke-width="5"/>${arrow(cx + 1, cy - r, cx - 1, cy - r, lc, 5, 18)}${text(cx, cy + r + 34, p.loop.label, { size: 24, weight: 700, color: lc })}`]);

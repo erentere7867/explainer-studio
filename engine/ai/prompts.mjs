@@ -9,7 +9,7 @@ const EXAMPLES = Object.fromEntries(['teach', 'explain', 'quick', 'topic'].map((
 
 const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
 const SAY_RULE = '"say" is read verbatim: no math, markup or stage directions. Spell symbols or use [[ΔV|delta V]]. Do not read question options.';
-const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":[{"name":"x","expr":"..."}] after "beats" (optional unit, means). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: {"name":"depth","expr":"1.2","unit":"m"}.';
+const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":{"x":["expr","unit?","means?"]} after "beats" (or "x":"expr"). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: "derived":{"depth":["1.2","m"]}.';
 const LAYOUT = 'Default layout: split with right-side blocks, else wide.';
 
 const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards):
@@ -50,39 +50,44 @@ export function compactPython(code, maxLines = 25) {
 /** Topic-specific craft rules (general rules live in PRINCIPLES in SHARED_CORE_SYSTEM). */
 export const TEACHING = `TOPIC CRAFT
 - Keep the hook's puzzle open until the build that earns it; recap confirms it.
-- Start from what the student knows; state the link aloud.
 - Name the wrong idea as a student would, grant its appeal, break it with one concrete case.
 - At most one everyday analogy, stating where it breaks.
-- Talk directly ("you", "we"), no hype or praise; end recap with mistake to avoid and next topic.`;
+- Direct voice ("you", "we"), no hype or praise; end recap with mistake to avoid and next topic.`;
 
 const DRAWING = `DRAWINGS
-- Picture board: 1 drawing with ≥3 parts revealed via cues; example board re-shows it or draws its own. Avoid text-only slides.
+- Picture board: 1 drawing (≥3 parts revealed via cues); example re-shows it or draws its own. Avoid text-only slides.
 - Pick kind: relationship → graph; spatial/forces/geometry → sketch; split/comparison → bars; process/causes → diagram (never geometry); vectors at points → field; scale/intervals → number_line.
-- Declare all shapes/parts in the drawing block up front (later beats only reveal/highlight them, one block/id per board).
-- Code goes in {"type":"code","lines":[...]} (indented with spaces), traced via table/diagram, never math.
-- Side-column diagrams run "down" (chains >4 always "down" or wide). "figure" holds catalogue drawings side-by-side only, never sketch shapes. Out/into-page vectors use a small labelled circle.
-- Sketch example (coordinate window, 3–7 well-spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with {"do":"reveal","target":"s.step","at":"one tiny step"}. segment/arrow/rect/brace use from/to; point/circle/label use at; angle uses at+start/end (deg, 0=right, 90=up); polygon/curve use points.`;
+- Declare all shapes/parts up front (later beats reveal/highlight, one block/id per board).
+- Code goes in {"code":[...]} (space-indented), traced via table/diagram, never math.
+- Side diagrams run "down" (chains >4 "down" or wide). "figure" holds catalogue drawings side-by-side only, never sketch shapes. Out/into-page vectors: small labelled circle.
+- Sketch example (3–7 spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with ["rev","s.step","one tiny step"]. segment/arrow/rect/brace: from/to; point/circle/label: at; angle: at+start/end (deg, 0=right, 90=up); polygon/curve: points.`;
 
-const TOPIC_DESIGN = `LESSON DESIGN (decide it in the header, then teach exactly that)
-- Scope: ONE load-bearing idea. A broad or two-part topic: teach the first part, name the rest in "next", say so in the title. A relationship between two quantities is one idea.
-- Prerequisites: "knows" lists 2–3 real prerequisites. If the student lacks one or asks to start from zero, teach it as the first build. Example, mistake, try and key sentence use only "knows" and the builds.
-- One carrying situation: the hook's specific, believable situation and its numbers recur in the picture and the builds; the build that earns it resolves the puzzle once, with those numbers.
-- Hook and picture: words and measured quantities only (no formula, equation or symbol); the puzzle stays open. The first formula enters in a build, with one sentence on why we want it and what each term means.
-- General method: never the special case where the idea collapses (straight line, right angle, zero). The example needs the real method of a first textbook exercise, one step harder than the builds, with small friendly numbers.
-- Picture: ONE drawing of the hook's situation, 3–6 named parts revealed in order. Builds: 1–3, each one new idea (plain words → name → symbol → unit).
-- Mistake: the slip students make when USING the idea (not the hook's puzzle), in a student's words, broken by one concrete case. Try: a new case matching the goal (1–2 mental steps), then its answer and one-line reason.
-- Key sentence: ≤16 plain words, sayable aloud, no symbols, one idea. 2–3 fixed quantity colours. Every statement true; name the convention where conventions differ.
+const TOPIC_DESIGN = `LESSON DESIGN (decide in header, then teach exactly that)
+- Scope: ONE load-bearing idea. Broad topic: teach part 1, name the rest in "next", say so in title.
+- Prerequisites: "knows" lists 2–3 real ones (if missing, teach as build 1). Example, mistake, try, key_sentence use only "knows" and the builds.
+- Hook situation & numbers recur in picture and builds; avoid special cases where the idea collapses (constant speed, straight line, zero). Example is one step harder with small friendly numbers.
+- Hook and picture: words and measured quantities only (no formula/symbol); first formula enters in a build (why we want it + what each term means).
+- Key sentence: ≤16 plain words, no symbols, one idea. Every statement true; name the convention when conventions differ.
 THE HEADER (first line) carries the design:
-- "plan": ≤40 words of notes: the situation and why it needs no formula yet; the special case avoided; the build where the first formula enters.
-- "hook": the situation and its numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what to learn after.
-- "example": {"question": the worked example asked in full, or "" when it is not numeric; "python": a program computing every number the lesson works out: the hook puzzle's resolution and each number the example shows}. Python: fact(name, value, unit="", means="") for each of them, trap(name, value, unit="", means="") for the common mistake's wrong value, and answer(value, unit="") for the example's result (when the result is an expression, also record its value at one point with fact()); imports only math, fractions, decimal, statistics, itertools, collections, sympy, numpy; never print.
-- On the boards, write every worked-out number as {{fact_name}} or {{fact_name:3}} (3 significant figures): the engine fills in the computed value, so it is right by construction. On the mistake board, contrast the computed trap value via {{trap_name}} and explain why it is wrong. Only the hook's givens and small counts are typed as digits.`;
+- "plan": ≤40 words (situation, why no formula yet, special case avoided, where formula enters).
+- "hook": situation + numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what follows.
+- "example": {"question": full worked example (or ""), "python": computes hook resolution + every example number via fact(name, value, unit="", means=""), trap(name, value, unit="", means=""), answer(value, unit=""); allowed libs only; never print}.
+- Boards write computed numbers as {{fact_name}} or {{fact_name:3}}; mistake contrasts {{trap_name}}. Only hook givens and small counts are typed as digits.`;
 
 const GUIDES = {
   teach: {
-    includesRoleList: false,
-    text: () => `TYPE: TEACH (length and pauses: as the request says)
-Teach from scratch: question (full text read, options shown not read) → picture (prediction pause) → concept boards only as needed → idea+plan → steps → optional formula → answer (sense check+trap: contrast any TRAP NUMBERS value via {{trap_name}} and explain why it is wrong) → spot → recap. Say each thing once.`,
+    includesRoleList: true,
+    text: (st) => `TYPE: TEACH (length and pauses: as the request says)
+Teach from scratch; say each thing once.
+- question: read full question (not options) + 1-line summary.
+- picture: main drawing, parts revealed, prediction pause.
+- concept (0..${st.max?.concept ?? 2}, optional): only fundamentals the steps need.
+- idea: picture, key sentence, 2–4 step plan.
+- step (1..${st.max?.step ?? 5}): numbers → symbols, box result.
+- formula (optional): only if question centres on a textbook equation.
+- answer: answer cue, sense check, 1-sentence trap (contrast any TRAP NUMBERS via {{trap_name}}).
+- spot: recognition clues, 3–4 step recipe, exact key sentence.
+- recap: pause + answer recalling key sentence and core steps.`,
   },
   explain: {
     includesRoleList: true,
@@ -106,10 +111,17 @@ Revise directly: justify steps, define each new concept in 1 clause. No pauses/c
 - spot: 1-sentence recognition + exact key sentence.`,
   },
   topic: {
-    includesRoleList: false,
+    includesRoleList: true,
     format: 'the lesson header (the design and its program), then one board per line',
     text: (st) => `TYPE: TOPIC LESSON (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
-Design one idea for one student in the header, then teach exactly that design.
+Design one idea in the header, then teach it:
+- hook: puzzle in words/numbers (no formula), prediction pause.
+- picture: 1 drawing of the hook's situation (3–6 parts), pause.
+- build (1..${st.max?.build ?? 3}): one new idea each (plain words → name → symbol → unit).
+- example: harder worked case via {{fact_name}}; Python computes every number.
+- mistake: slip in a student's words, broken with {{trap_name}}.
+- try: new 1–2 step mental case, pause, then answer + reason.
+- recap: key sentence, mistake to avoid, next topic.
 ${TEACHING}
 ${DRAWING}
 ${TOPIC_DESIGN}`,
@@ -192,7 +204,7 @@ export function lessonOutline(style, options = {}, solved = {}, { label = 'Quest
   const n = Math.max(1, Math.min(asked.length, st.max?.step ?? asked.length));
   const groups = Array.from({ length: n }, (_, k) => asked.slice(Math.floor((k * asked.length) / n), Math.floor(((k + 1) * asked.length) / n)));
   return roles.flatMap((role) => {
-    if (role === 'step') return groups.map((g, k) => ({ role, title: `Step ${k + 1} of ${n} · …`, answers: g.join(' Then: ') || solved.asked || '' }));
+    if (role === 'step') return groups.map((g, k) => ({ role, title: `Step ${k + 1} of ${n} · …`, answers: g.join(' Then: ') || solved.asked || solved.big_idea || '' }));
     if (!st.required[role]) return [{ role, optional: true }];
     return [{ role, title: role === 'question' ? label : TITLES[role] }];
   });
@@ -229,23 +241,19 @@ ${q.options?.length ? `Options: ${formatOptions(q.options)}` : '(open question: 
 VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value != null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. Computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ' Answer board picks it with an "answer" cue on its options block.' : ' Show the answer in a box; no options block or answer cue.'}
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
-  asked: ${solved.asked}
-  big idea: ${solved.big_idea}${solved.visual ? `\n  visual anchor: ${solved.visual}` : ''}
-  trap: ${solved.trap}
+${[solved.asked && `  asked: ${solved.asked}`, solved.big_idea && `  big idea: ${solved.big_idea}`, solved.visual && `  visual anchor: ${solved.visual}`, solved.trap && `  trap: ${solved.trap}`].filter(Boolean).join('\n')}
 ${py ? `\nVERIFIED METHOD (Python; match its formulas, order, and units; translate math to plain words and TeX — never copy Python syntax onto the board):\n${py}\n` : ''}
 ${outlineText(lessonOutline(style, options, solved, { label, budget }), { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use besides question values, small integers and round estimates):
 ${factTable(facts)}
 
-LENGTH (sized to this problem; say each thing once): ${boards ? `${boards[0]}–${boards[1]} boards in all, the question board included; ` : ''}about ${words[0]}–${words[1]} spoken words; ${pauses[0] === pauses[1] ? pauses[0] : `${pauses[0]}–${pauses[1]}`} pauses.${q.concepts?.length ? '' : ' In the header, add "concepts": 2–5 lower-case concept names.'}${STREAM_FORMAT(stream?.qboard ?? null, stream?.colors ?? {}, stream?.corrected)}${studentSection(options.learner)}`;
+LENGTH (sized to this problem; say each thing once): ${boards ? `${boards[0]}–${boards[1]} boards in all, the question board included; ` : ''}about ${words[0]}–${words[1]} spoken words; ${pauses[0] === pauses[1] ? pauses[0] : `${pauses[0]}–${pauses[1]}`} pauses.${q.concepts?.length ? '' : ' In the header, add "concepts": 2–5 lower-case concept names.'}${streamFormat(stream?.qboard ?? null, stream?.colors ?? {}, stream?.corrected)}${studentSection(options.learner)}`;
 }
 
-export const STREAM_FORMAT = (qboard, colors, corrected = null, firstRole = 'question') => `
-STREAMED OUTPUT: header first, then boards in order${qboard ? ', starting AFTER the question board' : `, starting with the ${firstRole} board`}.${qboard ? `
-Keep the question board's colours (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.
-THE QUESTION BOARD (already written and playing; do not write it again):
-${JSON.stringify(qboard)}` : ''}${qboard && corrected ? `
+const streamFormat = (qboard, colors, corrected = null, firstRole = 'question') => `
+STREAMED OUTPUT: header first, then boards in order${qboard ? ', starting AFTER the question board (already playing; do not write it again)' : `, starting with the ${firstRole} board`}.${qboard && Object.keys(colors || {}).length ? `
+Keep the question board's colours (${Object.entries(colors).map(([k, v]) => `${k}: ${v}`).join('; ')}); add more if needed.` : ''}${qboard && corrected ? `
 The solver corrected a quick-reader copy error:
   copied: ${corrected.before?.text}
   really: ${corrected.after?.text}
@@ -255,7 +263,7 @@ Open the next board with one short correction ("On the paper it is really ..."),
 export const BOARD_SYSTEM = `${SHARED_CORE_SYSTEM}
 
 SINGLE-BOARD MODE: Request says FIX or WRITE. Reply with one single-line JSON object:
-{"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":[...]}
+{"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":{...}}
 ${LAYOUT} ("derived" optional after "beats"; "pause": <seconds> only where allowed.)
 - Keep math short; ≤ ~6 blocks/board. FIX: change only what errors name. WRITE: match neighbours without repeating.`;
 
@@ -303,7 +311,7 @@ ${JSON.stringify(block)}`;
 }
 
 // ── What a board says ─────────────────────────────────────────────────────────────────────────
-const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
+export const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
 /** The text a board shows (not its ids, colours or layout): what a check needs to read. */
 export function boardTexts(board) {
   const out = [];

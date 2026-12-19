@@ -7,22 +7,19 @@ const PYTHON_LIMITS = '- Allowed imports: math, fractions, decimal, statistics, 
 
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths) for a teaching video and prove every number with code.
 
-When original material (photo, scan or PDF) is attached, it is truth: check numbers, units, signs, options and figure details against it. Keep the copied text as-is and OMIT "question" unless the quick copy actually got a number, sign, unit, symbol, figure detail or option wrong or missing (never omit-override just for LaTeX/spacing).
+When original material (photo, scan or PDF) is attached, it is truth: check numbers, units, signs, options and figure details against it. Keep the copied text as-is and OMIT "question" unless the quick copy actually got a number, sign, unit, symbol, figure detail or option wrong or missing (never override just for LaTeX/spacing).
 
 Return one concise JSON object:
 {
   "question": omit unless fixing a real error/missing figure detail: { "text": "...", "options": ["...", ...] or [] },
-  "asked": "one short plain sentence of what is asked",
   "big_idea": "one short sentence of the core principle",
-  "steps": ["the solution's real steps as brief questions, one per calculation: 1 for a one-step problem, at most 5"],
-  "visual": "optional ≤10-word idea for the single clearest diagram/graph/sketch",
   "trap": "one short sentence naming the likely mistake",
   "python": "a concise Python program (~10–25 lines)"
 }
 
 Python rules:
 - Helpers: fact(name, value, unit="", means=""), trap(name, value, unit="", means=""), answer(value=None, option=None, unit=""). Do not print yourself.
-- Call fact() ONLY for the 3–8 main intermediate and final results the lesson shows (snake_case), plus trap() for 1–2 tempting mistakes. Do NOT call fact() for givens, all options, small integers, or rounded duplicates (numeric locals are captured automatically).
+- Call fact() ONLY for the 3–8 main intermediate and final results the lesson shows (snake_case, concise means="short step label"), plus trap() for 1–2 tempting mistakes. Do NOT call fact() for givens, all options, small integers, or rounded duplicates (numeric locals are captured automatically).
 - Use given values and exam constants verbatim; cross-check symbolic (sympy) work numerically when practical.
 ${MC_RULE}
 ${PYTHON_LIMITS}`;
@@ -73,7 +70,7 @@ def _record(name, value, unit="", means="", is_trap=False):
     return value
 def fact(name, value, unit="", means=""): return _record(name, value, unit, means, False)
 def trap(name, value, unit="", means=""): return _record(name, value, unit, means, True)
-def answer(value=None, option=None, unit=""):
+def answer(value=None, option=None, unit="", **_extra):
     v, text = None, None
     if value is not None:
         try:

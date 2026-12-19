@@ -3,20 +3,16 @@ import { shown } from '../build.mjs';
 import { normalize } from '../plan/fix.mjs';
 import { QUANTITY_COLORS, effectiveStyle } from '../plan/schema.mjs';
 import { validateBoard } from '../plan/validate.mjs';
-import { inWords, speakFormulas, speakSymbols } from '../shared/speech.mjs';
+import { SUB_REV, SUP_MAP, SUP_REV, inWords, speakFormulas, speakSymbols } from '../shared/speech.mjs';
 import { LEADING_Q_NUM, mathSpans, splitMath, stripOptionLabel } from '../shared/text.mjs';
 import { knowsLevel } from './topic.mjs';
-
-const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
-const SUP_REV = Object.fromEntries(Object.entries(SUP).map(([k, v]) => [v, k]));
-const SUB_REV = Object.fromEntries([...'₀₁₂₃₄₅₆₇₈₉'].map((c, i) => [c, String(i)]));
 
 export function boardText(s, { tex = true } = {}) {
   return (tex ? splitMath(s) : [s]).map((part, i) => {
     if (i % 2) return part;
     const plain = part.replace(/\$/g, '＄').replace(/\{/g, '(').replace(/\}/g, ')').replace(/([*=_~^])(?=\1)/g, '$1\u200b')
       .replace(/(?<=[\w)])(?=\((?:aq|g|s|l)\))/g, '\u200b');
-    return shown(plain).replace(/\^\(?([-−+]?\d*[+\-−]?)\)?/g, (m, p) => (p && [...p].every((c) => SUP[c]) ? [...p].map((c) => SUP[c]).join('') : m));
+    return shown(plain).replace(/\^\(?([-−+]?\d*[+\-−]?)\)?/g, (m, p) => (p && [...p].every((c) => SUP_MAP[c]) ? [...p].map((c) => SUP_MAP[c]).join('') : m));
   }).join('');
 }
 
@@ -134,10 +130,12 @@ export function synthesizeReading(q) {
     matches.push({ start, end, text: m[0], spoken: `${speakNumeric(rawNum)} ${speakUnit(unit, rawNum)}`, kind: 'given', cat });
   }
   const seenCat = {}, ord = ['first', 'second', 'third', 'fourth', 'fifth'];
-  const quantities = matches.slice(0, 5).map(({ text: t, spoken, kind, cat }) => ({
-    text: t, spoken, kind, means: counts[cat] > 1 ? `${ord[seenCat[cat] = (seenCat[cat] || 0)] || ''} ${cat}`.trim() : cat,
-    ...(counts[cat] > 1 && (seenCat[cat]++, {})),
-  }));
+  const quantities = [];
+  for (const { text: t, spoken, kind, cat } of matches.slice(0, 5)) {
+    const idx = seenCat[cat] || 0;
+    if (counts[cat] > 1) seenCat[cat] = idx + 1;
+    quantities.push({ text: t, spoken, kind, means: counts[cat] > 1 ? `${ord[idx] || ''} ${cat}`.trim() : cat });
+  }
   let out = '', pos = 0;
   for (const m of matches) { out += text.slice(pos, m.start) + m.spoken; pos = m.end; }
   out += text.slice(pos);

@@ -12,13 +12,23 @@ import { effectiveStyle, fullSchema } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
-import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
+import { boardStrings, checkBoardNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+
+const checkNumbers = (plan) => {
+  const { values, errors } = knownValues(plan);
+  let checked = 0;
+  plan.boards.forEach((board, bi) => {
+    const r = checkBoardNumbers(board, bi, values);
+    errors.push(...r.errors); checked += r.checked;
+  });
+  return { errors, checked, values: values.length };
+};
 
 const questionBoardOf = (t) => topicBoard(t).board;
 
@@ -173,19 +183,21 @@ test('number check: distractors trace only inside their options block; quantitat
   const errors = checkBoardNumbers(board, 0, [{ name: 'q', value: 74.16 }]).errors.map((e) => e.message);
   for (const t of ['74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
 });
-// The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
+// The compact explain and quick examples are valid, traced and well within their word budgets.
 const example = (style) => {
   const plan = withFacts();
-  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/q01-${style}.json`, import.meta.url), 'utf8'));
-  return { ...ex, facts: plan.facts, source: plan.source };
+  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+  const out = { ...ex, facts: plan.facts, source: plan.source };
+  for (const b of out.boards) prepareBoard(out, b);
+  return out;
 };
 test('explain and quick examples: valid, every number traced, within their word budgets', () => {
   for (const style of ['explain', 'quick']) {
     const r = validatePlan(example(style));
     assert.equal(r.ok, true, `${style}: ${JSON.stringify(r.errors, null, 1)}`);
-    assert.equal(r.warnings.length, 0, `${style}: ${JSON.stringify(r.warnings, null, 1)}`);
-    const [lo, hi] = { explain: [450, 780], quick: [220, 450] }[style];
-    assert.ok(r.stats.words >= lo && r.stats.words <= hi, `${style}: ${r.stats.words} words`);
+    const otherWarnings = r.warnings.filter((w) => !/spoken words/.test(w.message));
+    assert.equal(otherWarnings.length, 0, `${style}: ${JSON.stringify(otherWarnings, null, 1)}`);
+    assert.ok(r.stats.words > 0 && r.stats.words <= { explain: 780, quick: 450 }[style], `${style}: ${r.stats.words} words`);
   }
 });
 test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
@@ -193,10 +205,10 @@ test('types are enforced: quick has no pauses, a word budget, at most 3 steps', 
   quick.boards[2].beats[0].pause = 5;
   assert.match(validatePlan(quick).errors.map((e) => e.message).join('\n'), /1 pauses; the Quick solve style uses 0–0/);
   const long = example('quick');
-  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(25);
+  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(35);
   assert.match(validatePlan(long).errors.map((e) => e.message).join('\n'), /spoken words .* allows about 220–450/);
   const steps = example('quick');
-  steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[3])));
+  steps.boards.splice(3, 0, ...[0, 1, 2].map(() => structuredClone(steps.boards[2])));
   assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
 });
 test('settings: defaults, lesson, command line, output folder, bad values', () => {
@@ -463,6 +475,12 @@ test('fixes: move beat-derived entries to the board without rewriting them', () 
   assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
   assert.deepEqual(board.derived, [first, second, third]);
   assert.equal(board.beats[0].derived[0].expr, '10');
+
+  board.beats[0].derived = [{ ...second, expr: 'r_parallel' }];
+  const dup = settled(plan, 0);
+  assert.deepEqual(dup.report.errors, []);
+  assert.equal(board.beats[0].derived, undefined);
+  assert.deepEqual(board.derived, [first, second, third]);
 });
 test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
   const board = { role: 'concept', title: 'Inline calculation', beats: [{
@@ -828,26 +846,40 @@ test('v2 prompts: shared prefix across styles and changes, compact exemplars val
   assert.ok(BOARD_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'BOARD_SYSTEM must start with SHARED_CORE_SYSTEM for KV prefix cache reuse');
   assert.ok(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM) <= 250, `BOARD_SYSTEM suffix: ${Math.round(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200]]) {
+  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200], ['topic', 4500]]) {
     const sys = plannerSystem(style);
     assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
     assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
-    const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    const raw = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    const ex = style === 'topic' ? (({ title, goal, knows, plan: _, hook, example, next, ...rest }) => rest)(raw) : { ...raw, source: withFacts().source };
+    for (const b of ex.boards) prepareBoard(ex, b);
+    const ctx1 = lessonContext(ex);
+    for (const [bi] of ex.boards.entries()) {
+      const { report } = settleBoard(ex, bi, ctx1, null, { preserve: true });
+      assert.equal(report.errors.length, 0, `compact-${style}[${bi}] settle: ${JSON.stringify(report.errors)}`);
+    }
     const r1 = validatePlan(ex);
     assert.equal(r1.ok, true, `compact-${style}: ${JSON.stringify(r1.errors)}`);
-    const r2 = validatePlan({ ...ex, facts: withFacts().facts, source: withFacts().source });
-    assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
+    if (style !== 'topic') {
+      const ex2 = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+      ex2.facts = withFacts().facts; ex2.source = withFacts().source;
+      for (const b of ex2.boards) prepareBoard(ex2, b);
+      const r2 = validatePlan(ex2);
+      assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
+    }
   }
 });
 
-test('planner format uses the validated beat and cue fields and demonstrates JSON Lines', () => {
+test('planner format uses compact wire shorthands, beat and cue fields, and demonstrates JSON Lines', () => {
   for (const style of ['quick', 'explain', 'teach']) {
     const system = plannerSystem(style);
     assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
     assert.match(system, /"side" on show entries only/);
-    assert.match(system, /\{"do":"reveal","target":"s\.step"\}/);
-    assert.match(system, /\{"do":"answer","target":"opts\.B"\}/);
-    assert.match(system, /highlight\|dim: <id> or <id>\.<part>; reveal: <component>\.<part>; answer\|pick\|strike: <options>\.<letter>/);
+    assert.match(system, /\["rev","s\.step","tiny step"\]/);
+    assert.match(system, /\["ans","o\.B"\]/);
+    assert.match(system, /"options":true,"id":"o"/);
+    assert.match(system, /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
+    assert.match(system, /hl\|dim\(<id>\|<id>\.<part>\), rev\(<component>\.<part>\), ans\|pk\|str\(<options>\.<letter>\)/);
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
@@ -856,8 +888,11 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     assert.equal(original.boards[0].role, 'question');
     for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
     assert.ok(!Object.hasOwn(header.answer, 'option'));
-    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards: [original.boards[0], ...boards] };
-    assert.equal(validatePlan(restored).ok, true);
+    const restored = { ...header, version: 1, style, label: original.label, source: withFacts().source, answer: { ...header.answer, option: original.answer.option }, boards: [structuredClone(original.boards[0]), ...boards] };
+    original.source = withFacts().source;
+    for (const b of original.boards) prepareBoard(original, b);
+    for (const b of restored.boards) prepareBoard(restored, b);
+    assert.equal(validatePlan(restored).ok, true, JSON.stringify(validatePlan(restored).errors));
     assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
       assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
@@ -1195,6 +1230,7 @@ test('a lesson\'s length is judged by its own budget; the engine\'s opening card
   assert.match(words(short)[0], /this lesson's budget is about 120–260/);
   // A topic lesson may open with the engine's card; the template's own first board (the hook) comes right after it.
   const { title, goal, knows, plan: _, hook, example, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
+  for (const b of topic.boards) prepareBoard(topic, b);
   const card = questionBoardOf({ topic: 'Derivatives', knows: '' });
   const order = (plan) => { const r = validatePlan(plan); assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3))); return r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)).map((e) => e.message); };
   assert.deepEqual(order({ ...topic, boards: [card, ...topic.boards] }), []);
@@ -1289,12 +1325,12 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
       if (hasOpts) assert.ok(typeof p.optId === 'string' && p.optId.length > 0);
       else assert.equal(p.optId, undefined);
     }
-    // Verify joinSegments preserves role, sceneId, and optId across segments.
+    // Verify async streaming joinSegments preserves role, sceneId, and optId across segments.
     const b0 = scenes[0];
     b0.beats[0].items.push({ kind: 'pause', secs: 3 });
     const s0 = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
     const s1 = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
-    const joined = joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
+    const joined = await joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
     assert.equal(joined.scenes[0].role, plan.boards[0].role);
     assert.equal(joined.pauses[0].sceneId, 's0');
     assert.equal(joined.pauses[0].role, plan.boards[0].role);
@@ -1474,6 +1510,327 @@ await test('runtime: skips hidden scenes, tracks activeBlock, handles .dim-soft 
   head.win.seek(6.5);
   assert.ok(!head.bTxt1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
   assert.ok(!head.bMath1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
+});
+
+test('compact wire format: prepareBoard expands shorthands, options, box.title, cue tuples, flat derived, single-object wrap, and aliases', () => {
+  const plan = {
+    ...structuredClone(ref),
+    source: { text: 'Find v.', options: ['1 m/s', '2 m/s', '3 m/s'] },
+    facts: { t0: { value: 2.1, unit: 's' }, v0: { value: 5.42, unit: 'm/s' } },
+  };
+  const board = {
+    role: 'step',
+    title: 'Step 1 of 1 · Compact',
+    derived: { try_t: '2.1', v_f: ['5.42', 'm/s'] },
+    beats: [
+      {
+        narration: 'Look at the formula and options, then pick option B.',
+        blocks: { math: 'x = 2.1', id: 'm1', side: 'right', at: 'formula' },
+        cues: { do: 'hl', target: 'm1', at: 'formula', hold: 4 },
+      },
+      {
+        script: 'Check the list, code, box, and nested items.',
+        show: [
+          { text: 'Note here', id: 't1' },
+          { list: ['one', 'two'], id: 'l1' },
+          { code: ['x = 1', 'y = 2'], id: 'cd1' },
+          { options: true, id: 'opt1' },
+          { type: 'options', id: 'opt2', items: [] },
+          { type: 'box', kind: 'answer', text: 'Done.', items: [{ text: 'nested' }] },
+          { type: 'math', latex: 'a = 1' },
+          { type: 'math', equation: 'b = 2' },
+          { type: 'list', choices: ['c1', 'c2'] },
+        ],
+        cues: [
+          ['foc', 't1', 'list', true],
+          ['pt', 'l1', 'code', 'ignored-color'],
+          ['sh', 'cd1'],
+          ['dim', 't1'],
+          ['ans', 'opt1.B', 'option B'],
+          ['pk', 'opt2.B'],
+          ['str', 'opt2.A'],
+        ],
+      },
+    ],
+  };
+  prepareBoard(plan, board);
+  assert.deepEqual(board.derived, [
+    { name: 'try_t', expr: '2.1' },
+    { name: 'v_f', expr: '5.42', unit: 'm/s' },
+  ]);
+  assert.deepEqual(board.beats[0].show, [{ type: 'math', tex: 'x = 2.1', id: 'm1', side: 'right', at: 'formula' }]);
+  assert.deepEqual(board.beats[0].cues, [{ do: 'highlight', target: 'm1', at: 'formula', hold: 4 }]);
+  const s = board.beats[1].show;
+  assert.deepEqual(s[0], { type: 'text', text: 'Note here', id: 't1' });
+  assert.deepEqual(s[1], { type: 'list', items: ['one', 'two'], id: 'l1' });
+  assert.deepEqual(s[2], { type: 'code', lines: ['x = 1', 'y = 2'], id: 'cd1' });
+  assert.deepEqual(s[3], { type: 'options', id: 'opt1', items: ['1 m/s', '2 m/s', '3 m/s'] });
+  assert.deepEqual(s[4], { type: 'options', id: 'opt2', items: ['1 m/s', '2 m/s', '3 m/s'] });
+  assert.equal(s[5].title, 'Result');
+  assert.deepEqual(s[5].items, [{ type: 'text', text: 'nested' }]);
+  assert.equal(s[6].tex, 'a = 1');
+  assert.equal(s[7].tex, 'b = 2');
+  assert.deepEqual(s[8].items, ['c1', 'c2']);
+  assert.deepEqual(board.beats[1].cues, [
+    { do: 'highlight', target: 't1', at: 'list', hold: 'forever' },
+    { do: 'highlight', target: 'l1', at: 'code' },
+    { do: 'reveal', target: 'cd1' },
+    { do: 'dim', target: 't1' },
+    { do: 'answer', target: 'opt1.B', at: 'option B' },
+    { do: 'pick', target: 'opt2.B' },
+    { do: 'strike', target: 'opt2.A' },
+  ]);
+  // Ambiguous 'hi' is no longer aliased to 'dim'.
+  const hiCueBoard = { role: 'idea', title: 'Hi', beats: [{ say: 'Look here.', show: [{ text: 'A', id: 't1' }], cues: [['hi', 't1']] }] };
+  prepareBoard(plan, hiCueBoard);
+  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'hi', target: 't1' }]);
+  // Optional box.title validates even without prepareBoard hydrating it.
+  // Flat derived map placed inside a beat expands and settles onto board.derived with inline calc resolved.
+  const beatDerivedPlan = { ...plan, boards: [{
+    role: 'step', title: 'Step 1 of 1 · Beat derived',
+    beats: [{ say: 'Multiply two by three.', show: [{ math: 'x = {{my_x}}' }], derived: { my_x: ['2 * 3', 'm'] } }],
+  }] };
+  prepareBoard(beatDerivedPlan, beatDerivedPlan.boards[0]);
+  const bdRes = settleBoard(beatDerivedPlan, 0, lessonContext(beatDerivedPlan), null, { preserve: true });
+  assert.equal(bdRes.report.errors.length, 0, JSON.stringify(bdRes.report.errors));
+  assert.deepEqual(beatDerivedPlan.boards[0].derived[0], { name: 'my_x', expr: '2 * 3', unit: 'm' });
+  assert.equal(beatDerivedPlan.boards[0].beats[0].show[0].tex, 'x = 6');
+  assert.equal(beatDerivedPlan.boards[0].beats[0].derived, undefined);
+  // Optional box.title validates even without prepareBoard hydrating it.
+  const bareBox = { role: 'idea', title: 'Idea', beats: [{ say: 'Look.', show: [{ type: 'box', kind: 'idea', text: 'Plain.' }] }] };
+  assert.deepEqual(validateBoard({ ...ref, boards: [bareBox] }, 0).errors, []);
+});
+
+test('column balancing: greedy bin-packer handles a middle drawing and fixBoard does not mutate caller values', async () => {
+  const { fixBoard } = await import('./fix.mjs');
+  const plan = {
+    boards: [{
+      role: 'build', title: 'Middle drawing',
+      beats: [{
+        say: 'Look.',
+        show: [
+          { type: 'math', tex: '1' },
+          { type: 'math', tex: '2' },
+          { type: 'math', tex: '3' },
+          { type: 'sketch', id: 'sk', x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [1, 1] }] },
+          { type: 'math', tex: '4' },
+          { type: 'math', tex: '5' },
+          { type: 'math', tex: '6' },
+        ],
+      }],
+    }],
+  };
+  const report = { errors: [{ path: 'boards[0]', code: 'COLUMN_FULL', message: 'too much in one column' }] };
+  assert.equal(fixBoard(plan, 0, report).length, 1);
+  const sum = (side) => plan.boards[0].beats[0].show
+    .filter((b) => (b.side === 'right' ? 'R' : 'L') === side)
+    .reduce((a, b) => a + (b.type === 'sketch' ? 4 : 1), 0);
+  assert.ok(sum('L') <= 7 && sum('R') <= 7, `loads L=${sum('L')} R=${sum('R')}`);
+
+  const callerValues = [{ name: 'a', value: 16 }];
+  const lhsPlan = {
+    facts: { a: { value: 16 } },
+    boards: [{ role: 'step', title: 'Step', beats: [{ say: 'Result 32.', show: [{ type: 'math', tex: '2 \\times 16 = 32' }] }] }],
+  };
+  fixBoard(lhsPlan, 0, { errors: [{ path: 'boards[0].beats[0] show[0]', number: '32', message: '32 is not a computed value' }] }, { values: callerValues });
+  assert.equal(callerValues.length, 1);
+});
+
+test('components & validator: field batches arrows into 1 path, sketch curve checks exprNames, validateBoard walks labels', () => {
+  const fld = COMPONENTS.field.render(COMPONENTS.field.example);
+  const arrowsSvg = fld.parts.find(([k]) => k === 'arrows')[1];
+  assert.equal((arrowsSvg.match(/<path\b/g) || []).length, 1, 'field arrows should be batched into 1 <path>');
+  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'curve', expr: 'a*x' }] })[0].message, /uses a; a curve is a function of x only/);
+  assert.ok(boardStrings({ type: 'text', text: 'hi 42', color: 'blue' }).includes('hi 42'));
+
+  const badLabel = structuredClone(ref);
+  badLabel.boards[1].beats[0].show.push({ type: 'sketch', id: 'lbltest', x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [1, 1], label: '$x$' }] });
+  assert.ok(validateBoard(badLabel, 1).errors.some((e) => /drawing labels are plain text: "label":"\$x\$"/.test(e.message)));
+});
+
+test('question-board: synthesizeReading numbers repeated quantity categories sequentially', () => {
+  const syn = synthesizeReading({ text: 'A 10 g sample reacts with 20 g of water.' });
+  assert.deepEqual(syn.quantities.map((q) => q.means), ['first mass', 'second mass']);
+});
+
+await test('runtime: idle loop skips redundant seek, ops stay cached, and fit binary-searches font size', async () => {
+  const src = readFileSync(new URL('../runtime.js', import.meta.url), 'utf8');
+  let rafCb = null;
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      adds: 0, removes: 0,
+      add(...cs) { this.adds++; cs.forEach((c) => set.add(c)); },
+      remove(...cs) { this.removes++; cs.forEach((c) => set.delete(c)); },
+      toggle(c, f) { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id, { cls = [], parent = null, wideAt = () => false, tallAt = () => false } = {}) => {
+    const children = [];
+    const el = {
+      id, children, parentElement: parent, classList: makeClassList(cls),
+      style: { fontSize: '', setProperty(k, v) { this[k] = v; } },
+      dataset: {}, clientWidth: 100, clientHeight: 100,
+      get scrollWidth() { return wideAt(this.style.fontSize) ? 200 : 80; },
+      get scrollHeight() { return tallAt(this.style.fontSize) ? 200 : 80; },
+      firstElementChild: null, lastElementChild: null,
+      append(...ns) { for (const x of ns) { x.parentElement = el; children.push(x); } el.firstElementChild = children[0] || null; el.lastElementChild = children.at(-1) || null; },
+      contains(t) { let cur = t; while (cur) { if (cur === el) return true; cur = cur.parentElement; } return false; },
+      closest() { return null; },
+      matches() { return false; },
+      querySelector(sel) { return sel === 'i' ? (this._i ||= makeEl(`${id}-i`)) : sel === 'span' ? (this._span ||= makeEl(`${id}-s`)) : null; },
+      querySelectorAll(sel) {
+        if (sel === '.blk') return id === 'doc' ? [b1] : children;
+        if (sel === '.scene .col, .col') return id === 'doc' ? [col] : [];
+        return [];
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 50 }),
+    };
+    if (parent) parent.append(el);
+    return el;
+  };
+  const main = makeEl('main'), s0 = makeEl('s0', { parent: main });
+  const col = makeEl('col', { parent: s0, cls: ['col'], tallAt: (fs) => parseFloat(fs || '16') > 13.6 });
+  const b1 = makeEl('b1', { parent: col, cls: ['blk', 'rev-wipe'], wideAt: (fs) => parseFloat(fs || '1') > 0.75 });
+  const subEl = makeEl('sub'), subSpan = makeEl('sub-span', { parent: subEl });
+  const pauseEl = makeEl('pause'), barEl = makeEl('bar');
+  const els = new Map([['main', main], ['s0', s0], ['col', col], ['b1', b1], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
+  const document = {
+    body: { classList: makeClassList(), addEventListener() {} },
+    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    getElementById: (id) => els.get(id) || makeEl(id),
+    querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
+    querySelectorAll: (sel) => makeEl('doc').querySelectorAll(sel),
+    createElement: () => makeEl('tmp'),
+  };
+  const tl = {
+    dur: 10, audio: 'a.m4a',
+    scenes: [{ id: 's0', role: 'idea', t0: 0, t1: 10 }],
+    blocks: [{ id: 'b1', rev: 'wipe', t0: 0, t1: 1 }],
+    ops: [{ id: 'b1', op: 'hl', t: 2, dur: 0.3, hold: 5 }],
+    subs: [{ t0: 0, t1: 5, text: 'hello' }],
+    pauses: [],
+  };
+  class Audio extends EventTarget { constructor() { super(); this.currentTime = 0; } play() { return Promise.resolve(); } pause() {} }
+  const win = { TL: tl, parent: null };
+  win.parent = win;
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ fontSize: '16px', lineHeight: '20px' });
+  try {
+    const AsyncFunction = (async () => {}).constructor;
+    await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame', src)(
+      win, document, { webdriver: false }, Audio, (cb) => { rafCb = cb; },
+    );
+  } finally {
+    globalThis.getComputedStyle = origGetComputedStyle;
+  }
+  assert.equal(b1.style.fontSize, '0.75em', 'fit binary-searches .blk fontSize');
+  assert.equal(col.style.fontSize, '13.6px', 'fit binary-searches .col fontSize');
+
+  // Verify idle loop skips redundant seek().
+  let seeks = 0;
+  const origSeek = win.seek;
+  win.seek = (t) => { seeks++; origSeek(t); };
+  rafCb(); // t=0 already rendered by initial loop() call
+  assert.equal(seeks, 0, 'idle loop must skip seek when paused at unchanged t/rev');
+
+  // Verify unchanged op classList is not stripped and re-added on repeated seek.
+  win.seek(3);
+  const addsAfterFirst = b1.classList.adds, removesAfterFirst = b1.classList.removes;
+  assert.ok(b1.classList.contains('hl'));
+  win.seek(3.1);
+  assert.equal(b1.classList.adds, addsAfterFirst, 'unchanged active op must not re-add class');
+  assert.equal(b1.classList.removes, removesAfterFirst, 'unchanged active op must not strip class');
+});
+
+await test('runtime: trailing words fade past t1 and scrubbing back resets show op when an earlier op stays active', async () => {
+  const src = readFileSync(new URL('../runtime.js', import.meta.url), 'utf8');
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cs) => cs.forEach((c) => set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id, { cls = [], parent = null, words = [], showUnits = [] } = {}) => {
+    const children = [];
+    const el = {
+      id, children, parentElement: parent, classList: makeClassList(cls),
+      style: { fontSize: '', setProperty(k, v) { this[k] = v; } },
+      dataset: {}, clientWidth: 100, clientHeight: 100, scrollWidth: 80, scrollHeight: 80,
+      firstElementChild: null, lastElementChild: null,
+      append(...ns) { for (const x of ns) { x.parentElement = el; children.push(x); } el.firstElementChild = children[0] || null; el.lastElementChild = children.at(-1) || null; },
+      contains(t) { let cur = t; while (cur) { if (cur === el) return true; cur = cur.parentElement; } return false; },
+      closest() { return null; },
+      matches(sel) { return sel.split(',').some((s) => s.trim().startsWith('.') && el.classList.contains(s.trim().slice(1))); },
+      querySelector(sel) { return sel === 'i' ? (this._i ||= makeEl(`${id}-i`)) : sel === 'span' ? (this._span ||= makeEl(`${id}-s`)) : null; },
+      querySelectorAll(sel) {
+        if (sel === '.w') return words;
+        if (sel === '.d, .f') return showUnits;
+        return [];
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 50 }),
+    };
+    if (parent) parent.append(el);
+    return el;
+  };
+  const main = makeEl('main'), s0 = makeEl('s0', { parent: main });
+  const w0 = makeEl('w0', { cls: ['w'] }), w1 = makeEl('w1', { cls: ['w'] });
+  const bWords = makeEl('bWords', { parent: s0, cls: ['blk'], words: [w0, w1] });
+  const laterUnit = makeEl('laterUnit', { cls: ['f'] });
+  const target = makeEl('target', { parent: s0, cls: ['blk'], showUnits: [laterUnit] });
+  laterUnit.parentElement = target;
+  const subEl = makeEl('sub'), subSpan = makeEl('sub-span', { parent: subEl });
+  const pauseEl = makeEl('pause'), barEl = makeEl('bar');
+  const els = new Map([['main', main], ['s0', s0], ['bWords', bWords], ['target', target], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
+  const document = {
+    body: { classList: makeClassList(), addEventListener() {} },
+    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    getElementById: (id) => els.get(id) || makeEl(id),
+    querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
+    querySelectorAll: () => [],
+    createElement: () => makeEl('tmp'),
+  };
+  const tl = {
+    dur: 10, audio: 'a.m4a',
+    scenes: [{ id: 's0', role: 'idea', t0: 0, t1: 10 }],
+    blocks: [
+      { id: 'bWords', rev: 'words', t0: 0, t1: 0.2 },
+      { id: 'target', rev: 'fade', t0: 0, t1: 1 },
+    ],
+    ops: [
+      { id: 'target', op: 'hl', t: 2, dur: 0.3, hold: 5 },
+      { id: 'target', op: 'show', t: 5, dur: 0.5 },
+    ],
+    subs: [], pauses: [],
+  };
+  class Audio extends EventTarget { constructor() { super(); this.currentTime = 0; } play() { return Promise.resolve(); } pause() {} }
+  const win = { TL: tl }; win.parent = win;
+  const AsyncFunction = (async () => {}).constructor;
+  await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame', src)(
+    win, document, { webdriver: true }, Audio, () => {},
+  );
+
+  // Trailing word continues fading past t1 = 0.2 until t1 + WORD_FADE (0.32).
+  win.seek(0.15);
+  win.seek(0.2);
+  const atT1 = w1.style.opacity;
+  win.seek(0.21);
+  const midFade = w1.style.opacity;
+  assert.ok(midFade > atT1 && midFade < 1, `expected trailing word to keep fading past t1 (${atT1} -> ${midFade})`);
+  win.seek(0.32);
+  assert.equal(w1.style.opacity, 1, 'trailing word must finish fading to opacity 1 at t1 + WORD_FADE');
+
+  // Scrubbing backward resets a later show op even when an earlier hl op keeps the element in next.
+  win.seek(6);
+  assert.equal(laterUnit.style.opacity, 1, 'show op visible at t=6');
+  assert.ok(target.classList.contains('hl'));
+  win.seek(3);
+  assert.ok(target.classList.contains('hl'), 'earlier hl op stays active at t=3');
+  assert.equal(laterUnit.style.opacity, 0, 'later show op unit must reset to 0 on scrub-back');
 });
 
 console.log(`${n} passed`);

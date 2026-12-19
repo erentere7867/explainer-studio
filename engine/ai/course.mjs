@@ -7,22 +7,35 @@ Reply with ONLY valid JSON {"course": N} where N is the course number (matching 
 
 const normCode = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const normWords = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const ABBREV = [
+  [/\bcalc\b/g, 'calculus'],
+  [/\b(?:chem|kim)\b/g, 'chemistry'],
+  [/\b(?:phys|fiz)\b/g, 'physics'],
+  [/\bbio\b/g, 'biology'],
+  [/\balg\b/g, 'algebra'],
+  [/\bstat\b/g, 'statistics'],
+];
+const expandAbbrev = (s) => ABBREV.reduce((acc, [re, full]) => acc.replace(re, full), normWords(s));
+const stripLevel = (s) => s.replace(/\s+(?:i{1,3}|iv|v|\d{1,3}[a-z]?)$/i, '').trim();
 
-function directMatch({ name = '', subject = '', questions = [], topics = [], courses = [] }) {
-  const hay = [name, subject, ...questions.slice(0, 3).map((q) => q.text || ''), ...topics.slice(0, 4).map((t) => t.title || '')].join(' ');
-  const hayNorm = ` ${normWords(hay)} `, hayCompact = normCode(hay);
-  const hits = [];
+export function directMatch({ name = '', subject = '', questions = [], topics = [], courses = [] }) {
+  const hay = [name, subject, ...questions.slice(0, 4).map((q) => q.text || ''), ...topics.slice(0, 6).map((t) => t.title || '')].join(' ');
+  const hayNorm = ` ${expandAbbrev(hay)} `, hayCompact = normCode(hay);
+  const exactHits = [], baseHits = [];
   for (const c of courses) {
-    const cname = normWords(c.name), ccompact = normCode(c.name);
+    const cname = expandAbbrev(c.name), cbase = stripLevel(cname), ccompact = normCode(c.name);
     if (!cname) continue;
-    // Match exact full course name, compact full code, or embedded course code token (e.g. KIM101E, MAK 203, PHYS211).
+    // Match exact full course name, compact full code, or embedded course code token ahead of base-subject matches
+    // (so "Calculus II Midterm" picks Calculus II directly while "calc midterm" across Calc I & II stays ambiguous).
     const codeTokens = (String(c.name || '').match(/[a-z]{2,6}\s*-?\s*\d{2,4}[a-z]?/gi) || []).map(normCode).filter((x) => x.length >= 4);
     const codeMatch = (/\d{2,}/.test(ccompact) && ccompact.length >= 4 && hayCompact.includes(ccompact))
       || codeTokens.some((tok) => hayCompact.includes(tok));
-    const phraseMatch = cname.length >= 4 && hayNorm.includes(` ${cname} `);
-    if (codeMatch || phraseMatch) hits.push(c);
+    if (codeMatch || (cname.length >= 4 && hayNorm.includes(` ${cname} `))) exactHits.push(c);
+    else if (cbase !== cname && cbase.length >= 4 && hayNorm.includes(` ${cbase} `)) baseHits.push(c);
   }
-  return hits.length === 1 ? hits[0] : null;
+  if (exactHits.length === 1) return exactHits[0];
+  if (exactHits.length > 1) return null;
+  return baseHits.length === 1 ? baseHits[0] : null;
 }
 
 export async function pickCourse({ name = '', subject = '', questions = [], topics = [], courses = [], llm, log }) {

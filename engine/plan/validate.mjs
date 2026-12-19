@@ -1,17 +1,18 @@
 import Ajv from 'ajv';
 import { tex, words } from '../dsl.mjs';
-import { shownText, spokenText } from '../shared/speech.mjs';
+import { VOICE_DIRECTION as STAGE_DIRECTION, shownText, spokenText } from '../shared/speech.mjs';
 import { LETTERS, splitMath } from '../shared/text.mjs';
 import { COMPONENTS, partNames } from './components.mjs';
 import { addDerived, checkBoardNumbers, knownValues } from './numbers.mjs';
 import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, blockFieldSchema, effectiveStyle, planSchema } from './schema.mjs';
 
-export { shownText, spokenText };
+export { STAGE_DIRECTION, shownText, spokenText };
 
-const ajv = new Ajv({ allErrors: true, strict: false });
-const checkPlan = ajv.compile(planSchema);
+let ajvInst, planChecker, boardChecker, derivedChecker, headerChecker;
+const getAjv = () => (ajvInst ||= new Ajv({ allErrors: true, strict: false }));
+const getCheckPlan = () => (planChecker ||= getAjv().compile(planSchema));
 const fieldCheckers = new Map();
-const fieldsOf = (type) => fieldCheckers.get(type) || fieldCheckers.set(type, ajv.compile(blockFieldSchema(type))).get(type);
+const fieldsOf = (type) => fieldCheckers.get(type) || fieldCheckers.set(type, getAjv().compile(blockFieldSchema(type))).get(type);
 
 const WORDS_PER_SECOND = 2.6, SCENE_GAP = 1.2;
 const norm = (s) => s.toLowerCase().replace(/[’']/g, "'").replace(/[—–-]+/g, ' ').replace(/[^a-z0-9.' ]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -32,7 +33,7 @@ function ajvMessages(errors, base) {
 function blockTexts(b) {
   if (b.type === 'text' || b.type === 'heading' || b.type === 'note') return [b.text];
   if (b.type === 'list' || b.type === 'options') return b.items || [];
-  if (b.type === 'box') return [b.title, b.text];
+  if (b.type === 'box') return [b.title, b.text].filter((x) => typeof x === 'string');
   return b.type === 'table' ? (b.rows || []).flat() : [];
 }
 
@@ -81,16 +82,26 @@ function componentColors(params, out = []) {
   return out;
 }
 
-export const STAGE_DIRECTION = /^\s*(?:say|read|speak)(?: (?:it|this|that|the following))?(?:,? (?:and )?(?:\w+ly|aloud|with (?:enthusiasm|energy|emphasis|feeling|a smile)|in an? [\w -]{1,25}(?:tone|voice)))+\s*:/i;
+const LABEL_KEYS = new Set(['label', 'note', 'title', 'caption']);
+function walkLabels(params, fn) {
+  if (Array.isArray(params)) for (const p of params) walkLabels(p, fn);
+  else if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      if (LABEL_KEYS.has(k) && typeof v === 'string') fn(k, v);
+      else if (v && typeof v === 'object') walkLabels(v, fn);
+    }
+  }
+}
+
 const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫πθλ₀₁₂₃₄₅₆₇₈₉]/;
 
 const boardSchema = planSchema.properties.boards.items;
-const checkBoardShape = ajv.compile(boardSchema);
-export const isDerivedList = ajv.compile(boardSchema.properties.derived);
-const checkHeaderShape = ajv.compile({
+const getCheckBoardShape = () => (boardChecker ||= getAjv().compile(boardSchema));
+export const isDerivedList = (v) => (derivedChecker ||= getAjv().compile(boardSchema.properties.derived))(v);
+const getCheckHeaderShape = () => (headerChecker ||= getAjv().compile({
   ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')),
-});
+}));
 
 export function lessonContext(plan) {
   return {
@@ -103,7 +114,8 @@ export function lessonContext(plan) {
 }
 
 export function validateHeader(header) {
-  const errors = checkHeaderShape(header) ? [] : ajvMessages(checkHeaderShape.errors, 'header');
+  const check = getCheckHeaderShape();
+  const errors = check(header) ? [] : ajvMessages(check.errors, 'header');
   return { ok: !errors.length, errors, warnings: [] };
 }
 
@@ -117,6 +129,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const err = (path, message, fix, extra) => errors.push({ path, message, fix, ...extra });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
   const res = { errors, warnings, held: new Set(), words: 0, pauses: 0, pauseSecs: 0, keyCount: 0, answerCue: null };
+  const checkBoardShape = getCheckBoardShape();
   if (!checkBoardShape(board) || !board.beats.every((b) => b && typeof b === 'object')) {
     if (checkBoardShape.errors) errors.push(...ajvMessages(checkBoardShape.errors, bpath));
     else err(bpath, 'malformed beats');
@@ -160,9 +173,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           for (const x of COMPONENTS[type].check?.(fields) || []) err(p, x.message, x.fix);
           if (id) addId(p, id, { kind: 'component', type, parts });
           for (const c of componentColors(fields)) checkColor(p, c);
-          for (const s of JSON.stringify(fields).match(/"(label|note|title|caption)":"([^"]*)"/g) || []) {
-            if (/\$|\\/.test(s)) err(p, `drawing labels are plain text: ${s}`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
-          }
+          walkLabels(fields, (k, v) => {
+            if (/\$|\\/.test(v)) err(p, `drawing labels are plain text: "${k}":"${v}"`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
+          });
         } else {
           if (id) addId(p, id, type === 'options' ? { kind: 'options', letters: (fields.items || []).map((_, k) => LETTERS[k]) } : { kind: 'block' });
           for (const t of blockTexts(b)) {
@@ -321,6 +334,7 @@ export const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYL
 export const liveBoardReport = (report) => ({ ...report, errors: report.errors.filter((e) => !isBoardWarning(e)), warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] });
 
 export function validatePlan(plan, { live = false } = {}) {
+  const checkPlan = getCheckPlan();
   if (!checkPlan(plan)) return { ok: false, errors: ajvMessages(checkPlan.errors, '').map((e) => ({ path: e.path, message: e.message })), warnings: [], stats: null };
   const ctx = lessonContext(plan);
   const boards = plan.boards.map((_, bi) => { const r = validateBoard(plan, bi, ctx); return live ? liveBoardReport(r) : r; });

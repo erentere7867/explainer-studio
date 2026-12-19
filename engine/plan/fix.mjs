@@ -1,12 +1,12 @@
 // Unified board canonicalization, cue recovery, and deterministic structural repair (single pipeline).
 import { COLORS } from '../dsl.mjs';
-import { SPOKEN_SYMBOL, STAGE_DIRECTION, mapSpoken, sayAloud, sayMarkup, speakFormulas, speakSymbols, spokenFormula, spokenSymbol } from '../shared/speech.mjs';
+import { SPOKEN_SYMBOL, STAGE_DIRECTION, VOICE_DIRECTION, mapSpoken, sayAloud, sayMarkup, speakFormulas, speakSymbols, spokenFormula, spokenSymbol } from '../shared/speech.mjs';
 import { mathSpans, splitMath } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr } from './components.mjs';
-import { addDerived, buildScope, matchNumber, numbersIn } from './numbers.mjs';
-import { BLOCKS, CUES, QUANTITY_COLORS, effectiveStyle, fullSchema } from './schema.mjs';
-import { COLUMN_LOAD, STAGE_DIRECTION as VOICE_DIRECTION, blockLoad, cueTargetIndex, isDerivedList, shownText, validateBoard } from './validate.mjs';
+import { SKIP_KEYS, addDerived, buildScope, matchNumber, numbersIn } from './numbers.mjs';
+import { BLOCKS, CUES, QUANTITY_COLORS, effectiveStyle } from './schema.mjs';
+import { COLUMN_LOAD, blockLoad, cueTargetIndex, isDerivedList, shownText, validateBoard } from './validate.mjs';
 
 export { speakSymbols, spokenFormula };
 
@@ -14,20 +14,37 @@ const TEX_COLOURS = Object.keys(COLORS);
 const BLOCK_TYPES = new Set([...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)]);
 const BOX_TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', warn: 'Watch out' };
 const COLOR_ALIASES = { red: 'pink', gray: 'grey', white: 'ink', black: 'ink', violet: 'purple', magenta: 'pink', cyan: 'blue', teal: 'green' };
-const FIELD_NAMES = { el: ['element', 'elem', 'atom', 'symbol'], p: ['pos', 'position', 'xyz', 'coords'], color: ['colour'], rows: ['table', 'data', 'cells'], do: ['action', 'op', 'kind'] };
-const SKIP_STRINGS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr']);
+const CUE_ALIASES = {
+  hl: 'highlight', foc: 'highlight', focus: 'highlight', pt: 'highlight', point: 'highlight',
+  rev: 'reveal', sh: 'reveal', show: 'reveal',
+  ans: 'answer',
+  pk: 'pick',
+  str: 'strike',
+};
+const BLOCK_SHORTHANDS = { text: ['text', 'text'], math: ['math', 'tex'], list: ['list', 'items'], code: ['code', 'lines'] };
+const FIELD_NAMES = {
+  el: ['element', 'elem', 'atom', 'symbol'],
+  p: ['pos', 'position', 'xyz', 'coords'],
+  color: ['colour'],
+  rows: ['table', 'data', 'cells'],
+  do: ['action', 'op', 'kind'],
+  tex: ['latex', 'equation'],
+  items: ['choices'],
+  say: ['narration', 'script', 'speech'],
+  show: ['blocks'],
+  lines: ['code'],
+};
+const TEXT_KEYS = new Set(['say', 'title', 'text', 'tex', 'label', 'note', 'caption', 'x_label', 'y_label', 'unit', 'means', 'expr']);
 const OPTION_CUES = new Set(['answer', 'pick', 'strike']);
 const TEX_SYMBOL = /\\(?:times|div|cdot|pm|approx|to|rightarrow|Rightarrow|leftarrow|longrightarrow|rightleftharpoons|Delta|delta|leq|geq|neq|le|ge|ne|sim|propto|infty|circ|degree)(?![A-Za-z])/g;
 
+const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const itemSlots = (b) => (Array.isArray(b.items) ? b.items.map((_, i) => [b.items, i]) : []);
 const TEXT_FIELDS = {
   text: (b) => [[b, 'text']], heading: (b) => [[b, 'text']], note: (b) => [[b, 'text']], box: (b) => [[b, 'title'], [b, 'text']],
   list: itemSlots, options: itemSlots,
   table: (b) => (Array.isArray(b.rows) ? b.rows.flatMap((r) => (Array.isArray(r) ? r.map((_, i) => [r, i]) : [])) : []),
 };
-
-let schemaCache = null;
-const boardSchemaInfo = () => (schemaCache ||= fullSchema());
 
 // ── Text, TeX, and inline calculation helpers ──────────────────────────────────────────────────
 
@@ -42,7 +59,7 @@ function closing(s, open) {
 function eachString(x, fn, key) {
   if (typeof x === 'string' || typeof x === 'number') return fn(x, key);
   if (Array.isArray(x)) { x.forEach((y, i) => { const r = eachString(y, fn, key); if (r !== undefined) x[i] = r; }); return; }
-  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (SKIP_STRINGS.has(k)) continue; const r = eachString(v, fn, k); if (r !== undefined) x[k] = r; }
+  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (SKIP_KEYS.has(k)) continue; const r = eachString(v, fn, k); if (r !== undefined) x[k] = r; }
 }
 
 export function chemInMaths(s) {
@@ -168,9 +185,122 @@ export function resolveInlineCalc(board, scope = {}) {
 const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 const angleDeg = (at, p) => (Math.atan2(p[1] - at[1], p[0] - at[0]) * 180) / Math.PI;
 
+function expandCompact(plan, board) {
+  const fixes = [];
+  if (!isPlainObj(board)) return fixes;
+  const applyAliases = (obj, map, path) => {
+    for (const [want, aliases] of map) {
+      if (obj[want] !== undefined) continue;
+      for (const a of aliases) {
+        if (obj[a] !== undefined) {
+          obj[want] = obj[a]; delete obj[a];
+          fixes.push(`${path}: "${a}" -> "${want}"`);
+          break;
+        }
+      }
+    }
+  };
+  const expandBlock = (blk, path) => {
+    if (!isPlainObj(blk)) return blk;
+    if (blk.type === undefined) {
+      if (blk.options === true) {
+        delete blk.options; blk.type = 'options';
+        fixes.push(`${path}: options shorthand -> {"type":"options"}`);
+      } else {
+        const hits = Object.keys(BLOCK_SHORTHANDS).filter((k) => blk[k] !== undefined);
+        if (hits.length === 1) {
+          const sk = hits[0], [type, field] = BLOCK_SHORTHANDS[sk];
+          blk.type = type;
+          if (sk !== field) { blk[field] = blk[sk]; delete blk[sk]; }
+          fixes.push(`${path}: shorthand "${sk}" -> "${type}"`);
+        }
+      }
+    }
+    if (blk.type === 'math') applyAliases(blk, [['tex', FIELD_NAMES.tex]], path);
+    else if (blk.type === 'options' || blk.type === 'list') applyAliases(blk, [['items', FIELD_NAMES.items]], path);
+    if (blk.type === 'options' && (blk.items === undefined || (Array.isArray(blk.items) && !blk.items.length))
+      && Array.isArray(plan?.source?.options) && plan.source.options.length) {
+      blk.items = [...plan.source.options];
+      fixes.push(`${path}: options items populated from source`);
+    }
+    if (blk.type === 'box' && !blk.title && BOX_TITLES[blk.kind]) {
+      blk.title = BOX_TITLES[blk.kind];
+      fixes.push(`${path}: title "${blk.title}"`);
+    }
+    if (Array.isArray(blk.items) && blk.items.some(isPlainObj)) {
+      blk.items.forEach((it, i) => expandBlock(it, `${path}.items[${i}]`));
+    }
+    if (Array.isArray(blk.rows)) {
+      blk.rows.forEach((r, i) => {
+        if (isPlainObj(r) && Array.isArray(r.items) && r.items.some(isPlainObj)) {
+          r.items.forEach((it, j) => expandBlock(it, `${path}.rows[${i}].items[${j}]`));
+        }
+      });
+    }
+    return blk;
+  };
+  const expandCue = (c, path) => {
+    if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'string') {
+      const [rawVerb, target, at, hold] = c;
+      const lower = rawVerb.toLowerCase();
+      const verb = CUE_ALIASES[lower] || lower;
+      const out = { do: verb, target };
+      if (typeof at === 'string' && at) out.at = at;
+      if (hold === true || hold === 'forever') out.hold = 'forever';
+      else if (typeof hold === 'number' && Number.isFinite(hold) && hold > 0) out.hold = hold;
+      fixes.push(`${path}: cue tuple -> "${verb}"`);
+      return out;
+    }
+    if (isPlainObj(c) && typeof c.do === 'string') {
+      const mapped = CUE_ALIASES[c.do.toLowerCase()];
+      if (mapped && mapped !== c.do) { fixes.push(`${path}: "${c.do}" -> "${mapped}"`); c.do = mapped; }
+    }
+    return c;
+  };
+  const expandDerived = (obj, path) => {
+    if (!isPlainObj(obj.derived) || !Object.keys(obj.derived).length) return;
+    obj.derived = Object.entries(obj.derived).map(([name, spec]) => {
+      if (Array.isArray(spec)) {
+        const [expr, unit, means] = spec;
+        return {
+          name,
+          expr: typeof expr === 'number' && Number.isFinite(expr) ? String(expr) : expr,
+          ...(unit ? { unit } : {}),
+          ...(means ? { means } : {}),
+        };
+      }
+      return { name, expr: typeof spec === 'number' && Number.isFinite(spec) ? String(spec) : spec };
+    });
+    fixes.push(`${path}.derived: expanded flat map`);
+  };
+  expandDerived(board, 'board');
+  if (isPlainObj(board.show) && Object.keys(board.show).length > 0) {
+    board.show = [board.show];
+    fixes.push('board.show: wrapped single object');
+  }
+  if (Array.isArray(board.beats)) {
+    board.beats.forEach((beat, ki) => {
+      if (!isPlainObj(beat)) return;
+      const kpath = `board.beats[${ki}]`;
+      applyAliases(beat, [['say', FIELD_NAMES.say], ['show', FIELD_NAMES.show]], kpath);
+      expandDerived(beat, kpath);
+      if (isPlainObj(beat.show) && Object.keys(beat.show).length > 0) {
+        beat.show = [beat.show];
+        fixes.push(`${kpath}.show: wrapped single object`);
+      }
+      if (isPlainObj(beat.cues) && Object.keys(beat.cues).length > 0) {
+        beat.cues = [beat.cues];
+        fixes.push(`${kpath}.cues: wrapped single object`);
+      }
+      if (Array.isArray(beat.show)) beat.show.forEach((blk, si) => expandBlock(blk, `${kpath}.show[${si}]`));
+      if (Array.isArray(beat.cues)) beat.cues = beat.cues.map((c, ci) => expandCue(c, `${kpath}.cues[${ci}]`));
+    });
+  }
+  return fixes;
+}
+
 export function coerceBoardText(board) {
   const fixes = [];
-  const { definitions, properties } = boardSchemaInfo();
   const recolor = (o, path) => {
     if (Array.isArray(o)) return o.forEach((v) => recolor(v, path));
     if (!o || typeof o !== 'object') return;
@@ -223,12 +353,15 @@ export function coerceBoardText(board) {
       }
       if (isPair(blk.x) && isPair(blk.y)) {
         const pts = blk.shapes.flatMap((s) => [s?.at, s?.from, s?.to, ...(Array.isArray(s?.points) ? s.points : [])]).filter(isPair);
-        const was = JSON.stringify([blk.x, blk.y]);
+        let widened = false;
         for (const [px, py] of pts) {
-          blk.x = [Math.min(blk.x[0], Math.floor(px)), Math.max(blk.x[1], Math.ceil(px))];
-          blk.y = [Math.min(blk.y[0], Math.floor(py)), Math.max(blk.y[1], Math.ceil(py))];
+          const x0 = Math.min(blk.x[0], Math.floor(px)), x1 = Math.max(blk.x[1], Math.ceil(px));
+          const y0 = Math.min(blk.y[0], Math.floor(py)), y1 = Math.max(blk.y[1], Math.ceil(py));
+          if (x0 !== blk.x[0] || x1 !== blk.x[1] || y0 !== blk.y[0] || y1 !== blk.y[1]) {
+            blk.x = [x0, x1]; blk.y = [y0, y1]; widened = true;
+          }
         }
-        if (JSON.stringify([blk.x, blk.y]) !== was) fixes.push(`${path}: sketch window widened`);
+        if (widened) fixes.push(`${path}: sketch window widened`);
       }
     }
     if (blk.type === 'figure' && Array.isArray(blk.items)) blk.items.forEach((it, i) => visitBlock(it, `${path}.items[${i}]`));
@@ -240,25 +373,31 @@ export function coerceBoardText(board) {
     }
     if (Array.isArray(beat?.show)) beat.show.forEach((blk, i) => visitBlock(blk, `board.beats[${k}].show[${i}]`));
   });
-  const coerceSchema = (value, schema, path) => {
-    if (!schema || (value && typeof value === 'object' && value.type === 'code')) return value;
-    if (schema.anyOf && value && typeof value === 'object' && typeof value.type === 'string' && Object.hasOwn(definitions, value.type)) schema = definitions[value.type];
-    if (schema.type === 'string' && typeof value === 'number' && Number.isFinite(value)) {
-      fixes.push(`${path}: converted number to string`);
-      return Object.is(value, -0) ? '-0' : String(value);
+  const coerceWalk = (value, key, path, parentType) => {
+    if (value && typeof value === 'object' && value.type === 'code') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      const asText = TEXT_KEYS.has(key)
+        || (key === 'items' && (parentType === 'list' || parentType === 'options'))
+        || (key === 'rows' && parentType === 'table');
+      if (asText) {
+        fixes.push(`${path}: converted number to string`);
+        return Object.is(value, -0) ? '-0' : String(value);
+      }
+      return value;
     }
     if (typeof value === 'string' && /&nbsp;|\u00a0/.test(value)) {
       fixes.push(`${path}: non-breaking spaces made plain`);
       return value.replace(/&nbsp;|\u00a0/g, ' ');
     }
-    if (Array.isArray(value) && schema.items) {
-      value.forEach((item, i) => { value[i] = coerceSchema(item, Array.isArray(schema.items) ? schema.items[i] : schema.items, `${path}[${i}]`); });
-    } else if (value && typeof value === 'object' && schema.properties) {
-      for (const key of Object.keys(value)) if (Object.hasOwn(schema.properties, key)) value[key] = coerceSchema(value[key], schema.properties[key], `${path}.${key}`);
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) value[i] = coerceWalk(value[i], key, `${path}[${i}]`, parentType);
+    } else if (value && typeof value === 'object') {
+      const nextType = typeof value.type === 'string' ? value.type : parentType;
+      for (const k of Object.keys(value)) value[k] = coerceWalk(value[k], k, `${path}.${k}`, nextType);
     }
     return value;
   };
-  coerceSchema(board, properties.boards.items, 'board');
+  coerceWalk(board, '', 'board', '');
   return fixes;
 }
 
@@ -347,11 +486,16 @@ export function normalize(plan, { preserve = false } = {}) {
   }
   if (plan.boards) {
     plan.colors ||= {};
-    const text = JSON.stringify(plan.boards), used = new Map();
-    for (const m of text.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|([^}]*)\}/g)) if (!used.has(m[1])) used.set(m[1], m[2]);
-    for (const m of text.matchAll(/\\\\(blue|orange|green|purple|grey)\{|"color":"([a-z]+)"/g)) {
-      const c = m[1] || m[2]; if (!used.has(c)) used.set(c, c);
-    }
+    const used = new Map();
+    const scanColors = (x, key) => {
+      if (typeof x === 'string') {
+        if (key === 'color') { if (!used.has(x)) used.set(x, x); return; }
+        for (const m of x.matchAll(/\{([a-z]+)(?:#[\w-]+)?\|([^}]*)\}/g)) if (!used.has(m[1])) used.set(m[1], m[2]);
+        for (const m of x.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) if (!used.has(m[1])) used.set(m[1], m[1]);
+      } else if (Array.isArray(x)) for (const v of x) scanColors(v, key);
+      else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) scanColors(v, k);
+    };
+    scanColors(plan.boards);
     for (const [c, phrase] of used) {
       if (!QUANTITY_COLORS.includes(c) || plan.colors[c]) continue;
       plan.colors[c] = phrase.replace(/[$*=]/g, '').trim().slice(0, 60) || c;
@@ -669,7 +813,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   }
   if (fixes.length) return fixes;
   const evalScope = scope ? { ...scope } : buildScope(plan, bi + 1).scope;
-  const nonOptionValues = values.filter((v) => !v.option);
+  const localValues = [...values], nonOptionValues = localValues.filter((v) => !v.option);
   const fix = (path, what) => fixes.push(`${path}: ${what}`);
   const beatOf = (path) => { const m = /^boards\[\d+\]\.beats\[(\d+)\]/.exec(path); return m ? board.beats[Number(m[1])] : null; };
   const ids = cueTargetIndex(board), reserved = new Set(ids.keys());
@@ -684,13 +828,24 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
       const beat = beatOf(path), entries = beat?.derived;
       if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
-      const names = new Set([...Object.keys(evalScope), ...(board.derived || []).map((x) => x.name)]);
-      if (entries.some(({ name }) => (names.has(name) ? true : (names.add(name), false)))) continue;
-      const ds = { ...evalScope };
-      if (addDerived(entries, ds, [], () => path).length) continue;
-      if (entries.length) (board.derived ||= []).push(...entries);
-      Object.assign(evalScope, ds); delete beat.derived; movedDerived ||= entries.length > 0;
-      fix(path, 'moved derived entries to board');
+      const ds = { ...evalScope }, fresh = [], seen = new Set();
+      let conflict = false;
+      for (const entry of entries) {
+        if (seen.has(entry.name)) { conflict = true; break; }
+        seen.add(entry.name);
+        if (Object.hasOwn(ds, entry.name)) {
+          let v;
+          try { v = evalExpr(entry.expr, ds); } catch { conflict = true; break; }
+          if (!Number.isFinite(v) || Math.abs(v - ds[entry.name]) > 1e-6 * Math.max(1, Math.abs(ds[entry.name]))) { conflict = true; break; }
+          continue;
+        }
+        if (addDerived([entry], ds, [], () => path).length) { conflict = true; break; }
+        fresh.push(entry);
+      }
+      if (conflict) continue;
+      if (fresh.length) (board.derived ||= []).push(...fresh);
+      Object.assign(evalScope, ds); delete beat.derived; movedDerived ||= fresh.length > 0;
+      fix(path, fresh.length ? 'moved derived entries to board' : 'dropped duplicate beat derived entries');
     } else if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
       const block = objectAt(plan, path);
       if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
@@ -698,13 +853,9 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       block.id = `${block.type}${n}`; reserved.add(block.id);
       fix(path, `assigned id "${block.id}"`);
     } else if (code === 'COLUMN_FULL') {
-      const blocks = beats.flatMap((b) => (Array.isArray(b?.show) ? b.show : [])).filter((b) => b && typeof b === 'object');
-      const loads = blocks.map(blockLoad), total = loads.reduce((a, b) => a + b, 0);
-      let best = -1, bestMax = Infinity, left = 0;
-      for (let k = 1; k < blocks.length; k++) { left += loads[k - 1]; const m = Math.max(left, total - left); if (m <= bestMax) { bestMax = m; best = k; } }
-      if (best < 0 || bestMax > COLUMN_LOAD) continue;
-      blocks.forEach((b, i) => { if (i < best) delete b.side; else b.side = 'right'; });
-      fix(path, `moved last ${blocks.length - best} block(s) to right column`);
+      const moved = balanceColumns(board, bi);
+      if (!moved.length) continue;
+      fixes.push(...moved);
     } else if (code === 'AT_NOT_IN_SAY' && !/\.cues\[\d+\]/.test(path)) {
       const o = objectAt(plan, path), beat = beatOf(path);
       if (!o || !beat || typeof beat.say !== 'string') continue;
@@ -758,7 +909,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
         let vk = 0; while (`_v${vk}` in evalScope) vk++;
         const name = `_v${vk}`, entry = { name, value: verifiedLHS.value };
         (board.derived ||= []).push({ name, expr: verifiedLHS.expr });
-        evalScope[name] = verifiedLHS.value; values.push(entry); nonOptionValues.push(entry);
+        evalScope[name] = verifiedLHS.value; localValues.push(entry); nonOptionValues.push(entry);
         fix(path, `${e.number} verified from ${verifiedLHS.expr}`);
       }
     }
@@ -809,11 +960,12 @@ function checkBoard(plan, bi, ctx, verified) {
 
 /** The harness's own fixes for one board as it arrives (none changes what it teaches); returns what was fixed. */
 export function prepareBoard(plan, board) {
+  const expanded = expandCompact(plan, board);
   const coerced = coerceBoardText(board);
   if (!Array.isArray(board.beats) || board.beats.some((beat) => !beat || typeof beat !== 'object'
-    || (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return coerced;
+    || (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return [...expanded, ...coerced];
   const derived = [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => (b && b !== board ? b.derived || [] : []))];
-  return [...coerced, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true })];
+  return [...expanded, ...coerced, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true })];
 }
 
 export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
@@ -900,7 +1052,7 @@ export function degradeBoard(plan, bi, report) {
       if (b.say !== before) done.push(`${e.path}: narration cleaned (${e.message})`);
       continue;
     }
-    if (e.code === 'COLUMN_FULL') done.push(...lightenColumns(board, bi));
+    if (e.code === 'COLUMN_FULL') done.push(...balanceColumns(board, bi, { drop: true }));
     const key = /never says the key sentence word for word/.test(e.message) && plan.key_sentence;
     const last = board.beats.at(-1);
     if (key && last && typeof last === 'object') { last.say = `${String(last.say || '').trim()} ${key}`.trim(); done.push(`boards[${bi}]: key sentence added to the last beat`); }
@@ -928,31 +1080,47 @@ export function degradeBoard(plan, bi, report) {
   return done;
 }
 
-// An overfull column (topic boards): move writing to the other column while it fits, then take out the lightest
-// writing (notes, headings, plain text first). The drawing always stays whole.
-function lightenColumns(board, bi) {
-  const done = [], all = board.beats.flatMap((beat) => (Array.isArray(beat.show) ? beat.show : []));
-  const side = (b) => (b.side === 'right' ? 'R' : 'L'), load = { L: 0, R: 0 };
-  for (const b of all) load[side(b)] += blockLoad(b);
-  for (const from of ['L', 'R']) {
-    const to = from === 'L' ? 'R' : 'L';
-    for (const b of [...all].reverse()) {
-      if (load[from] <= COLUMN_LOAD) break;
-      if (side(b) !== from || isDrawing(b) || load[to] + blockLoad(b) > COLUMN_LOAD) continue;
-      if (to === 'R') b.side = 'right'; else delete b.side;
-      load[from] -= blockLoad(b); load[to] += blockLoad(b);
-      done.push(`boards[${bi}]: ${b.type} moved to the ${to === 'R' ? 'right' : 'left'} column`);
+// Greedy 2-column bin-packer: keeps drawings whole, balances writing across left/right while keeping order,
+// and in drop mode removes the lightest un-id'd writing from any column still over COLUMN_LOAD.
+function balanceColumns(board, bi, { drop = false } = {}) {
+  const all = board.beats.flatMap((beat) => (Array.isArray(beat.show) ? beat.show : [])).filter((b) => b && typeof b === 'object');
+  if (!all.length) return [];
+  const load = { L: 0, R: 0 }, plan = new Map(), total = all.reduce((s, b) => s + blockLoad(b), 0);
+  const target = Math.min(COLUMN_LOAD, Math.ceil(total / 2));
+  const sideOf = (b) => (b.side === 'right' ? 'R' : 'L');
+  const place = (b, s) => { plan.set(b, s); load[s] += blockLoad(b); };
+  for (const b of all) {
+    if (!isDrawing(b)) continue;
+    const w = blockLoad(b), cur = sideOf(b), other = cur === 'L' ? 'R' : 'L';
+    place(b, load[cur] + w <= COLUMN_LOAD ? cur : load[other] + w <= COLUMN_LOAD ? other : load.L <= load.R ? 'L' : 'R');
+  }
+  for (const b of all) {
+    if (isDrawing(b)) continue;
+    const w = blockLoad(b);
+    place(b, load.L + w <= target ? 'L' : load.R + w <= COLUMN_LOAD ? 'R' : load.L + w <= COLUMN_LOAD ? 'L' : load.L <= load.R ? 'L' : 'R');
+  }
+  if (!drop && Math.max(load.L, load.R) > COLUMN_LOAD) return [];
+  const done = [];
+  let moved = 0;
+  for (const b of all) {
+    const next = plan.get(b);
+    if (sideOf(b) !== next) {
+      if (next === 'R') b.side = 'right'; else delete b.side;
+      moved++;
     }
   }
-  for (const col of ['L', 'R']) {
-    for (const type of LIGHT_FIRST) {
-      for (const beat of [...board.beats].reverse()) {
-        if (load[col] <= COLUMN_LOAD || !Array.isArray(beat.show)) continue;
-        for (let s = beat.show.length - 1; s >= 0 && load[col] > COLUMN_LOAD; s--) {
-          const b = beat.show[s];
-          if (b?.type !== type || side(b) !== col || b.id) continue;
-          beat.show.splice(s, 1); load[col] -= blockLoad(b);
-          done.push(`boards[${bi}]: ${type} taken out of the overfull ${col === 'R' ? 'right' : 'left'} column`);
+  if (moved) done.push(`boards[${bi}]: balanced ${moved} block(s) across columns`);
+  if (drop) {
+    for (const col of ['L', 'R']) {
+      for (const type of LIGHT_FIRST) {
+        for (const beat of [...board.beats].reverse()) {
+          if (load[col] <= COLUMN_LOAD || !Array.isArray(beat.show)) continue;
+          for (let s = beat.show.length - 1; s >= 0 && load[col] > COLUMN_LOAD; s--) {
+            const b = beat.show[s];
+            if (b?.type !== type || sideOf(b) !== col || b.id) continue;
+            beat.show.splice(s, 1); load[col] -= blockLoad(b);
+            done.push(`boards[${bi}]: ${type} taken out of the overfull ${col === 'R' ? 'right' : 'left'} column`);
+          }
         }
       }
     }
