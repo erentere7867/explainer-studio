@@ -70,7 +70,7 @@ def _record(name, value, unit="", means="", is_trap=False):
     return value
 def fact(name, value, unit="", means=""): return _record(name, value, unit, means, False)
 def trap(name, value, unit="", means=""): return _record(name, value, unit, means, True)
-def answer(value=None, option=None, unit=""):
+def answer(value=None, option=None, unit="", **_extra):
     v, text = None, None
     if value is not None:
         try:
