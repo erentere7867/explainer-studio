@@ -101,7 +101,7 @@ export function answerCard({ onPractice } = {}) {
         if (!next.open) requestAnimationFrame(() => el.querySelector('input')?.focus());
       };
       const tryWrong = st.tries === 1 && st.verdict === false;
-      el.replaceChildren(
+      el.replaceChildren(...[
         head,
         tryWrong
           ? h('p', { class: 'answer-diag', role: 'status' }, icon('close'), h('span', {}, diagHint(st.diag?.why, solved)))
@@ -113,7 +113,7 @@ export function answerCard({ onPractice } = {}) {
         h('div', { class: 'answer-actions' },
           tryWrong ? h('span', { class: 'muted small' }, '1 try left before revealing') : null,
           h('button', { class: 'btn quiet sm answer-reveal', onclick: () => revealAnswer(solved) }, 'Reveal the answer')),
-      );
+      ].filter(Boolean));
       return;
     }
 
