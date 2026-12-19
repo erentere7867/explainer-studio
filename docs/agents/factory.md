@@ -16,7 +16,7 @@ One goal per thread: start a new thread for the next goal, so your context holds
 | Orchestrator | Gemini Neon (this session) | — | Plans the goal, briefs workers, answers their questions, checks each track, merges, reports |
 | Worker (default) | Gemini Helium | `{providerInstanceId: "antigravity", model: "gemini-helium", options: {thought_level: "high"}}` | Builds one track in its own worktree, asks you when unsure, opens a PR into the goal branch |
 | Worker (open-ended or escalated) | Orchestrator (Neon): Neon plans, Helium executes | `{providerInstanceId: "antigravity", model: "gemini-pro-orchestrator-neon"}` | Same job, for tracks that need exploring: root-cause hunts, changes across many files, or a track Helium failed twice |
-| Runner (free) | DeepSeek V4.1 Flash Free via OpenCode | `{providerInstanceId: "opencode", model: "opencode/deepseek-v4.1-flash-free"}` | Jobs that change no code: re-running the gate on a branch, reproducing a bug, gathering data from logs or the stub app, screenshots, counting and searching. Never writes code |
+| Runner and janitor (free) | DeepSeek V4.1 Flash Free via OpenCode | `{providerInstanceId: "opencode", model: "opencode/deepseek-v4.1-flash-free"}` | Everything worth doing that isn't worth paying for: re-running the gate, reproducing bugs, gathering data, screenshots, and the janitor jobs below (docs, cleanup, reports). Never builds or reviews features |
 | Fresh checker (risky tracks only) | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Independent review of tracks touching sign-in, billing or database migrations |
 | Final gate | Claude Opus 5.5 | `{providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: {effort: "high"}}` | Reviews the whole goal PR into `main`: GO or NO-GO |
 
@@ -51,6 +51,7 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
 | "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
 | "clean up X", "slim down" | **Shrink mode.** Delete dead code, merge duplicates, simplify. Success is fewer lines with every test still passing. |
+| "tidy up", "janitor", "clean up after yourself" | **Janitor mode.** Hand the matching janitor jobs (below) to DeepSeek. Spend no Neon beyond checking its diffs. |
 | "audit X" | Read-only report from a fresh Neon session, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
 | A question ("why…", "how does…") | Answer it. Change nothing. |
 
@@ -98,6 +99,33 @@ students use, deleting student data, or a new paid service. Otherwise decide and
 9. **Report** to the owner in a few lines: what changed for students, the PR link, lines added and deleted, the
    measured before → after (if any) and its cost, the deploy result, and anything left for them to decide. Add paid
    runs to the spend log in `docs/OVERHAUL.md` §7 (commit it straight to `main`).
+10. **Clean up (free).** Hand the after-ship janitor jobs below to DeepSeek and don't wait for them.
+
+## Janitor jobs (DeepSeek, free)
+
+DeepSeek is strong, but it stays out of the feature loop: it doesn't build features, review them, or decide
+anything. Give it one job per task with the files to look at. Its rules:
+- It may edit only docs (`docs/agents/`, `README.md`) and tests (`*selftest.mjs`), and delete code that a report
+  has proven dead. Anything else becomes a report for you.
+- Every change goes on its own branch `janitor/<job>` and must pass `scripts/factory/gate.sh`. Then you read the diff.
+  Docs and tests only: merge to `main` yourself; they don't need a deploy. Deleted code: put it in the next goal
+  branch so the Opus final gate sees it, or open a small PR for an Opus re-check on just that diff.
+- A report goes back to you as text. You decide what (if anything) becomes work.
+
+**After every shipped goal:**
+- Update `docs/agents/map.md` to match the merged code: new or moved modules, changed seams. Only what's true now.
+- Delete merged `factory/*`, `goal/*` and `janitor/*` branches on GitHub, and remove leftover `/tmp/fix-*` and
+  `/tmp/es-before-*` worktrees. Never touch T3's own worktrees.
+- Read the shipped diff for dead code it left behind (unused exports, old paths it replaced) and report it.
+
+**Any time ("run the janitor"):**
+- Check `docs/agents/map.md` against the code, section by section, and fix what's wrong.
+- Report dead code: unused exports, unreachable files, duplicate helpers that do the same thing.
+- Report behaviour without a self-test check, and write the missing checks for the plain cases.
+- Check student-facing text for the style rules (sentence case, plain words, no jargon, no exclamation marks) and
+  report the strings that break them.
+- Run `npm audit --omit=dev` and `npm outdated` and report anything real.
+- Screenshot the main screens of the stub app at 390, 820 and 1180 px and report anything broken or overflowing.
 
 ## Worker brief (fill in every <…>)
 
