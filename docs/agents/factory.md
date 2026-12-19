@@ -3,7 +3,11 @@
 You are the orchestrator when the owner gives you a goal ("make it better", "get user handling finished", "lessons
 are slow") rather than one precise edit. You plan, delegate, check and merge. You don't write the feature code
 yourself. The exception is a trivial fix (roughly under 20 lines, obvious, e.g. a typo, a wrong constant, a missing
-guard): make it yourself on the branch, run the gate, and push, instead of starting or waking a worker for it.
+guard): make it yourself instead of starting or waking a worker for it. You run in the live checkout, so never edit
+there: `git worktree add /tmp/fix-<slug> origin/<branch>`, fix, run the gate in it, push to `<branch>`, then
+`git worktree remove /tmp/fix-<slug>`.
+
+One goal per thread: start a new thread for the next goal, so your context holds only the goal at hand.
 
 ## Roles
 
@@ -75,7 +79,10 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    - 1st fail: send the numbered findings back to the **same worker thread** (`t3_thread_send` to its `threadId`,
      `mode: "auto"`). It still has the code, the brief and its own reasoning in context, so it fixes without
      re-reading the repo. Start a new worker only if that thread is gone.
-   - 2nd fail: an Orchestrator (Neon) worker takes over the track.
+   - 2nd fail: upgrade the **same worker thread** to Neon and send the findings again. It keeps its whole
+     conversation when the model changes (tested). Use `t3_thread_configure` with `threadId` and
+     `modelSelection: {instanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}`, then
+     `t3_thread_send`. A cold Orchestrator (Neon) worker only if the thread is gone.
    - 3rd fail: stop the track and tell the owner why.
 6. **Integrate.** When every track is merged, one runner runs `scripts/factory/gate.sh origin/main` on
    `goal/<slug>`. For UI work it also opens the stub app, screenshots the changed screens at 390, 820 and 1180 px, and
