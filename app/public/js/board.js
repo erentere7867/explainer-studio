@@ -147,12 +147,12 @@ function arrowMark(a, b) {
   return [stroke(`M${p0[0]},${p0[1]} Q${mx},${my} ${p1[0]},${p1[1]}`, TUTOR, 5, 0.55), stroke(`M${head[0][0]},${head[0][1]} L${p1[0]},${p1[1]} L${head[1][0]},${head[1][1]}`, TUTOR, 5, 0.2, 0.5)];
 }
 
-export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pictureUrl }) {
+export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pictureUrl, onOptionTap }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
-  const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
-  layer.append(inkG, marksG, liveG);
+  const inkG = svg('g'), marksG = svg('g'), optPickG = svg('g'), liveG = svg('g');
+  layer.append(inkG, marksG, optPickG, liveG);
   let boardId = null, ink = {}, tool = 'pen', color = getSetting('penColor') || INK[0], hlColor = getSetting('hlColor') || HIGHLIGHTER;
-  let writing = false, armed = false, precise = getSetting('eraserMode') === 'precise', pencilOnly = false, targetCache = null;
+  let writing = false, armed = false, exploring = false, precise = getSetting('eraserMode') === 'precise', pencilOnly = false, targetCache = null;
   const undo = [], listeners = new Set(), fingers = new Map();
   let cur = null, down = null, pinching = false, offerAnchor;
 
@@ -185,7 +185,42 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   function discardStroke() { if (cur?.raf) cancelAnimationFrame(cur.raf); if (cur?.kind === 'eraser') drawInk(); cur = null; liveG.replaceChildren(); }
   const renderLive = (c) => c && c.el.setAttribute('d', c.kind === 'loop' ? path(c.pts) : strokePath(asStroke(c)));
 
+  const PICK_NEUTRAL = '#7cc3ee';
+  function highlightOption(box, status = 'neutral') {
+    if (!box) { optPickG.replaceChildren(); return; }
+    const col = status === 'good' ? GOOD : status === 'bad' ? BAD : PICK_NEUTRAL;
+    const g = svg('g', { class: 'opt-pick-ring' });
+    g.append(svg('rect', { x: box.x - 4, y: box.y - 4, width: box.w + 8, height: box.h + 8, rx: 14, fill: col, 'fill-opacity': 0.12, stroke: col, 'stroke-width': 5 }));
+    if (status === 'good' || status === 'bad') {
+      const cx = box.x + box.w - 22, cy = box.y + box.h / 2;
+      g.append(svg('circle', { cx, cy, r: 18, fill: col }));
+      g.append(svg('path', {
+        d: status === 'good' ? `M${cx - 8},${cy} L${cx - 2},${cy + 6} L${cx + 9},${cy - 7}` : `M${cx - 6},${cy - 6} L${cx + 6},${cy + 6} M${cx + 6},${cy - 6} L${cx - 6},${cy + 6}`,
+        fill: 'none', stroke: '#0b0c0f', 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      }));
+    }
+    optPickG.replaceChildren(g);
+  }
+
+  function hitOption(clientX, clientY) {
+    const frame = getFrame(), fr = frame?.getBoundingClientRect();
+    if (!fr || fr.width < 1 || fr.height < 1) return null;
+    const fx = ((clientX - fr.left) * 1920) / fr.width, fy = ((clientY - fr.top) * 1080) / fr.height;
+    for (const [id, t] of targets()) {
+      if (t.kind !== 'option') continue;
+      const b = t.box;
+      if (fx >= b.x && fx <= b.x + b.w && fy >= b.y && fy <= b.y + b.h) {
+        const badge = t.el.querySelector?.('.opt-l')?.textContent?.trim();
+        const m = /[-.]([A-H])$/i.exec(id);
+        const letter = (badge && /^[A-H]$/i.test(badge) ? badge : m?.[1] || '').toUpperCase();
+        return { id, letter, text: t.text, box: b };
+      }
+    }
+    return null;
+  }
+
   layer.addEventListener('pointerdown', (e) => {
+    if (exploring) return;
     if (e.pointerType === 'touch') {
       fingers.set(e.pointerId, e);
       if (fingers.size > 1) { pinching = true; down = null; if (cur && !cur.pen) discardStroke(); pinch(true); }
@@ -228,7 +263,17 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (!c) {
       if (down?.id !== e.pointerId) return;
       const { x, y, t } = down; down = null;
-      if (Math.hypot(e.clientX - x, e.clientY - y) < 12 && Date.now() - t < 500) onTap?.();
+      if (Math.hypot(e.clientX - x, e.clientY - y) < 12 && Date.now() - t < 500) {
+        if (onOptionTap && !exploring) {
+          const hit = hitOption(e.clientX, e.clientY);
+          if (hit) {
+            const status = onOptionTap(hit);
+            highlightOption(hit.box, status === 'good' || status === 'bad' ? status : 'neutral');
+            return;
+          }
+        }
+        onTap?.();
+      }
       return;
     }
     if (c.id !== e.pointerId) return;
@@ -376,10 +421,10 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setBoard(id) {
       if (id === boardId) return;
       if (cur?.kind === 'eraser') { finishErase(cur.erased); cur = null; }
-      boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); liveG.replaceChildren();
+      boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); optPickG.replaceChildren(); liveG.replaceChildren();
     },
     setInk(all) { ink = all || {}; drawInk(); },
-    get state() { return { tool, color, hlColor, writing, armed, precise }; },
+    get state() { return { tool, color, hlColor, writing, armed, exploring, precise }; },
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
     setTool(t) { tool = t; if (armed) this.arm(false); changed(); },
     setColor(c) { color = c; setSetting('penColor', c); changed(); },
@@ -387,8 +432,13 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setPrecise(on) { precise = on; setSetting('eraserMode', on ? 'precise' : 'stroke'); changed(); },
     scale: () => layer.getScreenCTM()?.a || 0.5,
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
+    setExploring(on) { exploring = !!on; if (exploring) { down = null; discardStroke(); } layer.classList.toggle('exploring', exploring); changed(); },
     setPencilOnly(on) { pencilOnly = on; },
     arm(on = true) { armed = on; layer.classList.toggle('armed', on); changed(); },
+    getSceneEl: () => sceneEl(),
+    getTargets: () => targets(),
+    highlightOption,
+    clearOptionPicks: () => optPickG.replaceChildren(),
     undo() {
       const i = undo.findLastIndex(([b]) => b === boardId);
       if (i < 0) return;

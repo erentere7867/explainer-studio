@@ -7,7 +7,7 @@ import { inlineReply, renderReply } from './reply.js';
 import { apiJson, friendly, readNdjson } from './store.js';
 
 const TUTOR_MODE_KEY = 'es-tutor-mode';
-const readTutorMode = () => { try { const v = localStorage.getItem(TUTOR_MODE_KEY); return v === 'guided' || v === 'direct' ? v : 'direct'; } catch { return 'direct'; } };
+const readTutorMode = () => { try { const v = localStorage.getItem(TUTOR_MODE_KEY); return v === 'direct' || v === 'guided' ? v : 'guided'; } catch { return 'guided'; } };
 
 async function compressWorkPhoto(file) {
   const srcUrl = URL.createObjectURL(file);
@@ -52,8 +52,38 @@ function renderTutorPieces(pieces) {
   return nodes;
 }
 
-function createTutorQuiz({ chat, url, scroll, onDetour }) {
+function createTutorQuiz({ chat, url, scroll, onDetour, onExplain }) {
   let busy = false;
+  function mountCard(round, q, label, onDone) {
+    const wrappedDone = (res, el) => {
+      if (!res.correct && onExplain) {
+        const whyBtn = h('button', {
+          class: 'btn quiet sm offer',
+          onclick: () => { if (onExplain(q)) whyBtn.disabled = true; },
+        }, icon('help'), 'Why was that wrong?');
+        (el.querySelector('.quiz-feedback') || el).append(whyBtn);
+        scroll();
+      }
+      onDone?.(res, el);
+    };
+    const card = quizCard({
+      q, label, scroll, onDetour, onDone: wrappedDone,
+      answer: (reply, reveal) => apiJson(`${url}/quiz/answer`, 'POST', { round, id: q.id, reply, reveal }),
+      onHint: () => apiJson(`${url}/quiz/answer`, 'POST', { round, id: q.id, hint: true }),
+      onTwin: async (_item, el) => {
+        try {
+          const tr = await apiJson(`${url}/quiz/twin`, 'POST', { round, id: q.id });
+          const twinCard = mountCard(tr.round, tr.question, 'Similar question (new numbers)', null);
+          el.after(twinCard);
+          scroll();
+        } catch (e) {
+          toast(friendly(e));
+          el.querySelector('.quiz-feedback .btn.primary')?.removeAttribute('disabled');
+        }
+      },
+    });
+    return card;
+  }
   async function start(opts = {}) {
     if (busy) return;
     busy = true;
@@ -75,8 +105,7 @@ function createTutorQuiz({ chat, url, scroll, onDetour }) {
           h('button', { class: 'btn soft sm', onclick: (e) => { e.currentTarget.disabled = true; start(); } }, icon('quiz'), right >= 2 ? 'Harder questions' : 'More questions')));
         scroll();
       };
-      r.questions.forEach((q, i) => chat.append(quizCard({ q, label: `Question ${i + 1} of ${r.questions.length}`, scroll, onDetour, onDone: finished,
-        answer: (reply, reveal) => apiJson(`${url}/quiz/answer`, 'POST', { round: r.round, id: q.id, reply, reveal }) })));
+      r.questions.forEach((q, i) => chat.append(mountCard(r.round, q, `Question ${i + 1} of ${r.questions.length}`, finished)));
     } catch (e) { note.replaceChildren(friendly(e)); }
     busy = false; scroll();
   }
@@ -183,7 +212,11 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   update();
 
   const scroll = () => requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
-  const quiz = createTutorQuiz({ chat, url, scroll, onDetour: (text) => onChange('detour', `I got this practice question wrong: ${text}`) });
+  const quiz = createTutorQuiz({
+    chat, url, scroll,
+    onDetour: (text) => onChange('detour', `I got this practice question wrong: ${text}`),
+    onExplain: (q) => ask({ message: `Why was my answer wrong for: "${String(q.text || '').slice(0, 120)}"?` }),
+  });
   const bubble = (role) => { empty.remove(); const body = h('div', { class: 'msg-body' }), m = h('div', { class: `msg ${role}` }, body); chat.append(m); return { m, body }; };
 
   function userMessage(text, where, about, photoUrl = null) {
@@ -265,10 +298,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     if (box.value.trim() || circled) ask({ message: box.value.trim() || 'Explain this.' });
   }
 
-  async function ask({ message = '', intent = null, photo = null }) {
-    if (busy) return;
+  function ask({ message = '', intent = null, photo = null }) {
+    if (busy) return false;
     const now = info();
-    if (!now) return toast('The tutor joins as soon as the first board plays.');
+    if (!now) { toast('The tutor joins as soon as the first board plays.'); return false; }
     busy = true; update(); onOpen(); pause(); board.clearMarks();
     const c = circled, p = photo;
     circled = null; chip.hidden = true;
@@ -281,21 +314,24 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     const where = `board ${now.index + 1} "${now.title}" at ${now.time}`, about = c ? aboutLine(c.items) : '';
     userMessage(p ? (message || 'Check my handwritten work') : ({ lost: 'I didn’t understand here', check: 'Check my work' }[intent] || message), where, about, p?.previewUrl || null);
     const reply = tutorMessage({ live: true }); scroll();
-    let error = null;
-    try {
-      const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
-        intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(), ...(p && { imageMime: p.mime }),
-      }) });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
-      await readNdjson(r, (e) => {
-        if (e.type === 'error') throw new Error(e.error);
-        if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
-      });
-      loaded = true;
-    } catch (e) { error = friendly(e); }
-    reply.end(error); busy = false; update();
+    (async () => {
+      let error = null;
+      try {
+        const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
+          intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(), ...(p && { imageMime: p.mime }),
+        }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
+        await readNdjson(r, (e) => {
+          if (e.type === 'error') throw new Error(e.error);
+          if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
+        });
+        loaded = true;
+      } catch (e) { error = friendly(e); }
+      reply.end(error); busy = false; update();
+    })();
+    return true;
   }
 
   function note(...nodes) { empty.remove(); const n = h('div', { class: 'msg system' }, ...nodes); chat.append(n); scroll(); return n; }

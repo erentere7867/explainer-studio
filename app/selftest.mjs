@@ -546,7 +546,7 @@ try {
   const prompt = join(data, 'tutor-1.prompt.md');
   for (let i = 0; i < 100 && !existsSync(prompt); i++) await delay(20);
   assert.ok(existsSync(prompt));
-  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // the profile, on this turn only
+  assert.match(readFileSync(prompt, 'utf8'), /=== USER ===\nABOUT THE STUDENT \(from earlier sessions\): Learning: arithmetic\.\n\n=== ASSISTANT ===\nNoted\.\n\n=== USER ===\nMODE: GUIDED STEP 1\/3[^\n]*\n\n\n\nSTUDENT: Please explain this\.\n\n=== YOUR TURN/); // profile anchored once in prefix, guided default
   const answer = await json(tutor + '/quiz/answer', 'POST', { round: 1, id: 'a', reply: '2' });
   assert.equal(answer.status, 200, await answer.text());
   writeFileSync(join(data, 'tutor-1.txt'), 'Here is an explanation.');
