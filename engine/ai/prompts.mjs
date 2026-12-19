@@ -40,21 +40,20 @@ ${FORMAT}
 CATALOGUE
 ${catalogue({ compact: true })}`;
 
-/** Pedagogical craft rules for topic lessons. */
-export const TEACHING = `HOW TO TEACH
-1. One idea/board; each answers what the previous opened and sets up the next.
-2. Problem before tool: hook's puzzle is solved during builds; recap confirms it.
-3. Thing → picture → words → name → symbol (definition after example).
-4. Start from what the student knows; state the link aloud.
-5. Concrete friendly numbers before general formulas; explain every term in words.
-6. Sync voice and visual: reveal drawing parts with "at" as named; say where to look; never contradict or read the board verbatim.
-7. One picture and fixed quantity colours carry the whole lesson.
-8. Make the student think before telling (ask, pause, answer first then reason).
-9. Name the wrong idea as a student would, grant its appeal, break it with one concrete case.
-10. At most one everyday analogy, stating where it breaks.
-11. Sense-check size, sign, or extreme case aloud.
-12. Talk directly ("you", "we"), short plain sentences, no filler/hype/praise ("in this video", "simply", "obviously").
-13. Leave space (≤ ~5 items/board); recap with exact key sentence, mistake to avoid, and next topic.`;
+/** Strip blank lines and full-line comments from Python code, capped at maxLines. */
+export function compactPython(code, maxLines = 25) {
+  if (typeof code !== 'string') return '';
+  const lines = code.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() && !l.trimStart().startsWith('#'));
+  return lines.length > maxLines ? [...lines.slice(0, maxLines), '# ...'].join('\n') : lines.join('\n');
+}
+
+/** Topic-specific craft rules (general rules live in PRINCIPLES in SHARED_CORE_SYSTEM). */
+export const TEACHING = `TOPIC CRAFT
+- Keep the hook's puzzle open until the build that earns it; recap confirms it.
+- Start from what the student knows; state the link aloud.
+- Name the wrong idea as a student would, grant its appeal, break it with one concrete case.
+- At most one everyday analogy, stating where it breaks.
+- Talk directly ("you", "we"), no hype or praise; end recap with mistake to avoid and next topic.`;
 
 const DRAWING = `DRAWINGS
 - Picture board: 1 drawing with ≥3 parts revealed via cues; example board re-shows it or draws its own. Avoid text-only slides.
@@ -76,14 +75,14 @@ const TOPIC_DESIGN = `LESSON DESIGN (decide it in the header, then teach exactly
 THE HEADER (first line) carries the design:
 - "plan": ≤40 words of notes: the situation and why it needs no formula yet; the special case avoided; the build where the first formula enters.
 - "hook": the situation and its numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what to learn after.
-- "example": {"question": the worked example asked in full, or "" when it is not numeric; "python": a program computing every number the lesson works out: the hook puzzle's resolution and each number the example shows}. Python: fact(name, value, unit="", means="") for each of them and answer(value, unit="") for the example's result (when the result is an expression, also record its value at one point with fact()); imports only math, fractions, decimal, statistics, itertools, collections, sympy, numpy; never print.
-- On the boards, write every worked-out number as {{fact_name}} or {{fact_name:3}} (3 significant figures): the engine fills in the computed value, so it is right by construction. Only the hook's givens and small counts are typed as digits.`;
+- "example": {"question": the worked example asked in full, or "" when it is not numeric; "python": a program computing every number the lesson works out: the hook puzzle's resolution and each number the example shows}. Python: fact(name, value, unit="", means="") for each of them, trap(name, value, unit="", means="") for the common mistake's wrong value, and answer(value, unit="") for the example's result (when the result is an expression, also record its value at one point with fact()); imports only math, fractions, decimal, statistics, itertools, collections, sympy, numpy; never print.
+- On the boards, write every worked-out number as {{fact_name}} or {{fact_name:3}} (3 significant figures): the engine fills in the computed value, so it is right by construction. On the mistake board, contrast the computed trap value via {{trap_name}} and explain why it is wrong. Only the hook's givens and small counts are typed as digits.`;
 
 const GUIDES = {
   teach: {
     includesRoleList: false,
     text: () => `TYPE: TEACH (length and pauses: as the request says)
-Teach from scratch: question (full text read, options shown not read) → picture (prediction pause) → concept boards only as needed → idea+plan → steps → optional formula → answer (sense check+trap) → spot → recap. Say each thing once.`,
+Teach from scratch: question (full text read, options shown not read) → picture (prediction pause) → concept boards only as needed → idea+plan → steps → optional formula → answer (sense check+trap: contrast any [TRAP] value via {{trap_name}} and explain why it is wrong) → spot → recap. Say each thing once.`,
   },
   explain: {
     includesRoleList: true,
@@ -93,7 +92,7 @@ Explain concepts inline when first used (1–2 plain sentences); no concept/pict
 - idea: picture (parts revealed), key sentence, 2–4 step plan.
 - step (1..${st.max.step}): explain new terms inline, numbers → symbols, box result.
 - formula: optional, only if question centres on a textbook equation.
-- answer: answer cue, 1 sense check, 1-sentence trap.
+- answer: answer cue, 1 sense check, 1-sentence trap (contrast any [TRAP] value via {{trap_name}} and explain why it is wrong).
 - spot: recognition clues, 3–4 step recipe, exact key sentence.`,
   },
   quick: {
@@ -123,7 +122,8 @@ export function plannerSystem(style) {
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
   const required = Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
   const { version, style: _, label, facts, source, boards, answer, ...header } = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
-  const example = [{ ...header, answer: { text: answer.text } }, ...boards.map(({ derived, ...board }) => {
+  const shownBoards = style === 'topic' ? boards : boards.filter((b) => b.role !== 'question');
+  const example = [{ ...header, answer: { text: answer.text } }, ...shownBoards.map(({ derived, ...board }) => {
     if (board.layout === defaultBoardLayout(board)) delete board.layout;
     return derived ? { ...board, derived } : board;
   })];
@@ -149,8 +149,16 @@ export function boardNumber(v) {
   return String(+v.toPrecision(10));
 }
 
-export const factTable = (facts) => Object.entries(facts || {})
-  .map(([k, f]) => `  ${k} = ${boardNumber(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`).join('\n');
+export const factTable = (facts) => {
+  const entries = Object.entries(facts || {});
+  const fmt = ([k, f]) => `  ${k} = ${boardNumber(f.value)}${f.unit ? ` ${f.unit}` : ''}${f.means ? `   (${f.means})` : ''}`;
+  const normal = entries.filter(([, f]) => f?.trap !== true).map(fmt);
+  const traps = entries.filter(([, f]) => f?.trap === true).map(fmt);
+  return [
+    normal.join('\n'),
+    traps.length ? `TRAP NUMBERS (use only to contrast the mistake, never as the answer):\n${traps.join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+};
 
 const TITLES = { question: null, picture: 'Picture it: …', idea: 'The big idea', answer: 'Answer and sense check', spot: 'Spot it next time',
   recap: 'Recap: say it back', mistake: 'The usual mistake', try: 'Your turn' };
@@ -200,13 +208,18 @@ function outlineText(outline, { qboard = false } = {}) {
   return `LESSON OUTLINE (write these boards in order; step titles keep "Step k of N · " + ≤8-word question):\n${outline.map(line).join('\n')}`;
 }
 
-export const studentSection = (learner) => (learner ? `\n\nSTUDENT (adapt explanations, never structure or numbers):\n${String(learner).trim()}` : '');
+export const studentSection = (learner) => {
+  const text = String(learner ?? '').trim();
+  if (!text) return '';
+  return `\n\nSTUDENT (adapt explanations, never structure or numbers):\n${text}\n- Secure concepts: 1 brief clause only, move on.\n- Shaky concepts: add a 1-line recall and aim the trap or prediction pause at their past slip.`;
+};
 
 export function plannerPrompt(q, solved, facts, verified, style, options = {}, { stream = null, budget = lessonBudget(style, solved, options) } = {}) {
   const st = effectiveStyle(style, options);
   const [words, boards, pauses] = budget ? [budget.words, budget.boards, budget.pauses] : [st.words, null, st.pauses];
   const off = [options.recap === false && 'the recap', options.pauses === false && 'pauses'].filter(Boolean);
   const label = `Question ${questionNumberOf(q)}`;
+  const py = compactPython(solved.python, 25);
   return `Write the ${st.name} lesson plan for this question.
 ${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
 QUESTION ${q.id} (label it "${label}")
@@ -219,7 +232,7 @@ THE SOLVER'S ANALYSIS (use it, improve the teaching):
   asked: ${solved.asked}
   big idea: ${solved.big_idea}${solved.visual ? `\n  visual anchor: ${solved.visual}` : ''}
   trap: ${solved.trap}
-
+${py ? `\nVERIFIED METHOD (Python; match its formulas, order, and units; translate math to plain words and TeX — never copy Python syntax onto the board):\n${py}\n` : ''}
 ${outlineText(lessonOutline(style, options, solved, { label, budget }), { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use besides question values, small integers and round estimates):

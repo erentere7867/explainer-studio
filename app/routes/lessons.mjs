@@ -71,7 +71,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const st = resolveSettings({ settings: { ...(l.settings || {}), ...(config.TTS_MODEL && { ttsModel: config.TTS_MODEL }) } });
       const t0 = Date.now(), n = changes.reduce((a, c) => Math.max(a, c.id), 0) + 1;
       try {
-        const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), llm: config.TUTOR_MODEL, n, outDir: dir,
+        const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), learner: learning?.profile?.(job, part) || null, llm: config.TUTOR_MODEL, n, outDir: dir,
           lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`) });
         const change = { id: n, kind, after: `s${bi}`, title: r.boards[0].title, request: body.request || '', at: Date.now(), segs: r.segs.map((x) => x.k), usage: r.calls };
         changes.push(change);

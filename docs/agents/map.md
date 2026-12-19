@@ -119,9 +119,13 @@ The most expensive and most sensitive code: every change here changes cost and q
   handles streaming, caching, usage and cost (`prices.mjs`).
 - Lesson flow: `extract.mjs` (read an upload into questions or notes) → `question-board.mjs` (first board, no model
   call) → `solve.mjs` + `solver-prompts.mjs` + `python.mjs` (sandboxed, verified answer) → `live.mjs` (orchestrates the
-  stream) → `writer.mjs` (the writer's model calls) + `prompts.mjs` (prompts built from the schema) → `jsonl.mjs`
-  (incremental stream reader) → `check.mjs` (content checks before a student sees a board). `topic.mjs` handles lessons
-  on a topic; `change.mjs` handles mid-lesson edits (slower, detour, example).
+  stream) → `writer.mjs` (the writer's model calls) + `prompts.mjs` (prompts built from the schema, trap-separated
+  `factTable`, compact `solved.python`, question-board-free non-topic examples, actionable tail `studentSection`) →
+  `jsonl.mjs` (incremental stream reader) → `check.mjs` (deterministic leak, untraced-number, narration–visual drift,
+  and pause-without-answer checks; batched `effort:'none'` LLM pass flushed at lesson end or when playback buffer runs
+  low, with `effort:'low'` reserved for untraced numbers on worked/answer boards and `check-confirm`). `topic.mjs`
+  handles lessons on a topic; `change.mjs` handles mid-lesson edits (slower, detour, example) with optional learner
+  adaptation.
 - Around the lesson: `tutor.mjs` (tutor with board marks and server-side `<calc>`), `quiz.mjs` (practice questions as
   programs, so later variants cost $0), `agent.mjs` (tool loop of the study assistant; its tools live in
   `app/agent.mjs`), `course.mjs` (which course an upload belongs to).
