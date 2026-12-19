@@ -50,7 +50,7 @@ function courseCard(c, overview) {
     s.notes && plural(s.notes, 'study guide'),
     s.due.length && `${s.due.length} due`,
     openPlan && `${openPlan} plan ${openPlan === 1 ? 'step' : 'steps'}`,
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(', ');
 
   return h('button', { class: 'course', onclick: () => go(`/c/${c.id}`) },
     h('span', { class: 'course-name' }, h('b', {}, c.name),
@@ -92,7 +92,7 @@ function openAddExamSheet(course) {
     catch (e) { err.textContent = friendly(e); err.hidden = false; }
   };
   const close = sheet({
-    title: `Add exam · ${course.name}`,
+    title: `Add an exam to ${course.name}`,
     body: [
       h('label', { class: 'field' }, h('span', {}, 'Type'), kindSel),
       h('label', { class: 'field' }, h('span', {}, 'Label'), titleIn),
@@ -119,7 +119,7 @@ export function coursesView(root) {
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   let overview = null;
   fill(body, h('div', { class: 'hello split' },
-    h('div', {}, h('h1', {}, 'Courses'), h('p', {}, 'Each course holds its lecture slides, countdown study plan, living cheat sheet, and timed mock exams.')),
+    h('div', {}, h('h1', {}, 'Courses'), h('p', {}, 'Each course keeps its slides, a study plan counting down to the exam, a living cheat sheet and mock exams.')),
     h('button', { class: 'btn secondary', onclick: editCourses }, icon('plus'), 'Manage courses')), list);
   const draw = () => { top.sync(); fill(list, courseGrid(overview)); };
   draw();
@@ -194,12 +194,12 @@ function planSection(course, s) {
       !it.done ? h('button', { class: 'btn soft sm', onclick: () => launchPlanStep(it, course) }, 'Start', icon('chevron')) : null,
       h('button', { class: 'icon-btn plan-del', 'aria-label': 'Remove step', onclick: async () => { try { await removePlanItem(it.id); } catch (e) { toast(friendly(e)); } } }, icon('close')));
   })) : h('div', { class: 'plan-empty card' },
-    h('div', {}, h('b', {}, 'No countdown study plan yet'), h('p', { class: 'muted small', style: { margin: '4px 0 0' } }, 'Build an adaptive roadmap from your exam date, shaky concepts, Mistake Radar, and lecture modules — at zero cost.')),
+    h('div', {}, h('b', {}, 'No study plan yet'), h('p', { class: 'muted small', style: { margin: '4px 0 0' } }, 'A day-by-day plan to the exam, built from your shaky ideas, recurring mistakes and lecture modules. It costs nothing to make.')),
     genBtn);
 
   fill(sec,
     h('div', { class: 'section-head' },
-      h('div', { class: 'stack-inline' }, h('h2', {}, 'Exam Study Plan'), s.plan.length ? h('span', { class: 'muted small tabular' }, `${doneCount}/${s.plan.length} done`) : null),
+      h('div', { class: 'stack-inline' }, h('h2', {}, 'Study plan'), s.plan.length ? h('span', { class: 'muted small tabular' }, `${doneCount}/${s.plan.length} done`) : null),
       s.plan.length ? genBtn : null),
     rows, addForm);
   return sec;
@@ -244,24 +244,24 @@ export function courseView(root, id) {
         const d = daysTo(e.date), soon = d != null && d >= 0 && d <= 7;
         return h('span', { class: `exam-pill${soon ? ' soon' : ''}` },
           h('b', {}, examLabel(e)), h('span', {}, ` ${longDate(e.date)}`),
-          d != null && d >= 0 ? h('small', { class: 'tabular' }, ` · ${countdown(d)}`) : h('small', {}, ' · passed'),
+          d != null && d >= 0 ? h('small', { class: 'tabular' }, `, ${countdown(d)}`) : h('small', {}, ', passed'),
           h('button', { class: 'exam-x', 'aria-label': `Remove ${examLabel(e)}`, onclick: async () => { try { await removeExam(e.id); toast('Exam removed.'); } catch (err) { toast(friendly(err)); } } }, icon('close')));
       }),
       h('button', { class: 'exam-add-btn', onclick: () => openAddExamSheet(c) }, icon('plus'), exams.length ? 'Add exam' : 'Add exam date'));
 
     const actionBar = id === 'none' ? null : h('div', { class: 'course-actions' },
-      h('button', { class: 'btn primary sm', onclick: () => go(`/review?mode=exam&course=${c.id}`) }, icon('quiz'), 'Timed Mock Exam'),
-      h('button', { class: 'btn secondary sm', onclick: () => go(`/cheat/course/${c.id}`) }, icon('notes'), 'Living Cheat Sheet'),
+      h('button', { class: 'btn primary sm', onclick: () => go(`/review?mode=exam&course=${c.id}`) }, icon('quiz'), 'Timed mock exam'),
+      h('button', { class: 'btn secondary sm', onclick: () => go(`/cheat/course/${c.id}`) }, icon('notes'), 'Living cheat sheet'),
       s.due.length
         ? h('button', { class: 'btn soft sm', onclick: () => go(`/review?${s.due.map((x) => `concept=${encodeURIComponent(x.concept)}`).join('&')}&label=${encodeURIComponent(c.name)}`) }, icon('replay'), `Drill ${s.due.length} due`)
-        : h('button', { class: 'btn secondary sm', onclick: () => go(`/review?mode=diagnostic&course=${c.id}`) }, icon('sparkle'), 'Quick Diagnostic'));
+        : h('button', { class: 'btn secondary sm', onclick: () => go(`/review?mode=diagnostic&course=${c.id}`) }, icon('sparkle'), 'Quick diagnostic'));
 
     fill(head,
       h('div', { class: 'course-hero-top' },
         h('div', {},
           h('h1', {}, c.name),
           h('p', { class: 'muted small' }, id === 'none' ? 'Items not assigned to a course yet.'
-            : [plural(s.lessons, 'lesson'), s.notes && plural(s.notes, 'study guide'), pct != null && `${pct}% ideas secure (${s.secure}/${s.ideas.length})`].filter(Boolean).join(' · ') || 'Upload lecture slides, paste problems, or run a diagnostic to begin.')),
+            : [plural(s.lessons, 'lesson'), s.notes && plural(s.notes, 'study guide'), pct != null && `${pct}% ideas secure (${s.secure}/${s.ideas.length})`].filter(Boolean).join(', ') || 'Upload lecture slides, paste problems, or run a diagnostic to begin.')),
         pct != null ? h('div', { class: 'course-ring' }, h('b', { class: 'tabular' }, `${pct}%`), h('span', {}, 'secured')) : null),
       examChips,
       actionBar);
@@ -282,10 +282,10 @@ export function courseView(root, id) {
       h('div', { class: 'chips-row' }, [...s.ideas].sort((a, b) => a.mastery - b.mastery).map(conceptChip)));
     }
 
-    fill(matSec, h('div', { class: 'section-head' }, h('h2', {}, 'Materials & Lessons'),
+    fill(matSec, h('div', { class: 'section-head' }, h('h2', {}, 'Materials and lessons'),
       s.jobs.length ? h('span', { class: 'muted small tabular' }, plural(s.jobs.length, 'item')) : null),
     s.jobs.length ? h('div', { class: 'uploads' }, s.jobs.map(uploadCard))
-      : h('div', { class: 'empty' }, h('b', {}, 'No materials yet'), id === 'none' ? 'Unfiled lessons and uploads appear here.' : 'Drop lecture slides, a syllabus, or past exam photos above — or launch a Quick Diagnostic to map your gaps first.'));
+      : h('div', { class: 'empty' }, h('b', {}, 'No materials yet'), id === 'none' ? 'Unfiled lessons and uploads appear here.' : 'Drop lecture slides, a syllabus or photos of past exams in the box above, or run a quick diagnostic to find your gaps first.'));
   };
 
   draw();

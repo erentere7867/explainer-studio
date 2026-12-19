@@ -1,5 +1,6 @@
 // Client router, persistent navigation rail/bar, keyboard "/" shortcut, and standalone iOS height fix.
 import { agentView } from './agent.js';
+import { calendarView } from './calendar.js';
 import { cheatView } from './cheat.js';
 import { courseView, coursesView } from './courses.js';
 import { h, icon, toast } from './dom.js';
@@ -13,8 +14,8 @@ import { listen, loadAccount, loadMemory, loadReviewOverview, loadSettings, stor
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
 
-const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['review', '/review', 'quiz', 'Practice'], ['assistant', '/a', 'tutor', 'Assistant']];
-const PLACE_OF = { home: 'home', u: 'home', s: 'home', cheat: 'courses', memory: 'home', courses: 'courses', c: 'courses', review: 'review', practice: 'review', a: 'assistant' };
+const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['review', '/review', 'quiz', 'Practice'], ['calendar', '/calendar', 'calendar', 'Calendar'], ['assistant', '/a', 'tutor', 'Assistant']];
+const PLACE_OF = { home: 'home', u: 'home', s: 'home', cheat: 'courses', memory: 'home', courses: 'courses', c: 'courses', review: 'review', practice: 'review', calendar: 'calendar', a: 'assistant' };
 const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
@@ -60,6 +61,7 @@ function route() {
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
   else if (path === '/courses') leave = coursesView(app);
+  else if (path === '/calendar') leave = calendarView(app);
   else if (/^\/a(\/[a-f0-9]{12}|\/new)?$/.test(path)) leave = agentView(app);
   else if (path === '/review' || path === '/practice') leave = reviewView(app, params);
   else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) { leave = welcomeView(app); welcome = true; }

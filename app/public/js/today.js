@@ -112,13 +112,13 @@ function planCard(steps, exam, rebuild) {
   if (steps.length) {
     const total = steps.reduce((n, s) => n + s.minutes, 0), course = steps.find((s) => s.course)?.course || exam?.course;
     return h('section', { class: 'card plan-card', 'aria-labelledby': 'today-plan' },
-      h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-plan' }, 'Today’s plan'), h('span', { class: 'tabular' }, `${plural(steps.length, 'step')} · ${total} min`)),
+      h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-plan' }, 'Today’s plan'), h('span', { class: 'tabular' }, `${plural(steps.length, 'step')}, ${total} min`)),
       h('ol', { class: 'today-steps' }, steps.map((s, i) => h('li', {}, h('button', { class: `step k-${s.kind}${i ? '' : ' next'}`, onclick: s.run },
         h('span', { class: 'n', 'aria-hidden': 'true' }),
-        h('span', { class: 'what' }, h('b', {}, s.title), h('small', {}, h('span', { class: 'kind' }, KIND[s.kind]), s.sub ? ` · ${s.sub}` : '')),
+        h('span', { class: 'what' }, h('b', {}, s.title), h('small', {}, h('span', { class: 'kind' }, KIND[s.kind]), s.sub ? `, ${s.sub}` : '')),
         h('span', { class: 'min tabular' }, `${s.minutes} min`))))),
       h('div', { class: 'plan-foot' },
-        h('button', { class: 'btn primary', onclick: steps[0].run }, icon('play'), `Start today’s plan · ${total} min`),
+        h('button', { class: 'btn primary', onclick: steps[0].run }, icon('play'), `Start today’s plan (${total} min)`),
         course ? h('button', { class: 'btn secondary', onclick: () => go(`/c/${course.id}`) }, 'Change the plan') : null));
   }
   if (!exam) return null;
@@ -152,7 +152,7 @@ function examCard(exam, rebuild) {
     try { await generateCoursePlan(course.id); rebuild(); } catch (e) { toast(friendly(e)); build.disabled = false; }
   } }, icon('sparkle'), 'Plan my days');
   return h('section', { class: 'card exam-card', 'aria-labelledby': 'today-exam' },
-    h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-exam' }, `${course.name} · ${label}`), h('span', {}, dayName(exam.exam.date))),
+    h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-exam' }, `${course.name} ${label.toLowerCase()}`), h('span', {}, dayName(exam.exam.date))),
     h('p', { class: 'count', 'aria-label': `${plural(days, 'day')} to the ${label.toLowerCase()}` }, h('b', { 'aria-hidden': 'true' }, String(days)), h('span', { 'aria-hidden': 'true' }, days === 0 ? 'days: it is today' : days === 1 ? 'day to go' : 'days to go')),
     h('ol', { class: 'days', 'aria-label': 'Planned steps per day' }, per.map(({ d, n }, i) => h('li', {
       class: i === 0 ? 'now' : i === days ? 'exam-day' : null, style: { '--n': (n / most).toFixed(2) },
@@ -167,7 +167,7 @@ function mapCard({ ideas, course }) {
   for (const c of ideas) counts[c.status] = (counts[c.status] || 0) + 1;
   const shown = [...ideas].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || byMastery(a, b)).slice(0, 14);
   return h('section', { class: 'card map-card', 'aria-labelledby': 'today-map' },
-    h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-map' }, course ? `Your map · ${course.name}` : 'Your map'),
+    h('div', { class: 'card-head' }, h('h2', { class: 'kicker', id: 'today-map' }, course ? `Your map of ${course.name}` : 'Your map'),
       h('button', { class: 'link', onclick: () => go(course ? `/c/${course.id}` : '/review') }, course ? 'Open course' : 'Practice')),
     h('p', { class: 'legend' }, ['secure', 'learning', 'shaky', 'new'].filter((s) => counts[s]).map((s) => h('span', {}, h('i', { class: `st ${s}` }), `${counts[s]} ${s}`))),
     h('div', { class: 'concepts' }, shown.map((c) => h('button', { class: `concept ${c.status}`, title: `${c.concept}: about ${Math.round(c.mastery * 100)}%`, onclick: () => openConceptSheet(c.concept) },
@@ -184,8 +184,8 @@ function resumeCard() {
   return h('button', { class: 'card resume', 'aria-label': `Resume ${title}`, onclick: () => go(`/l/${job.id}/${part}`) },
     h('span', { class: 'pic' }, pic ? h('img', { src: `/lesson/${job.id}/${part}/thumb/${pic}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
       dur ? h('i', { style: { width: `${Math.min(100, (100 * t) / dur)}%` } }) : null),
-    h('span', { class: 'what' }, h('small', { class: 'kicker' }, ['Continue', courseOf(job)?.name].filter(Boolean).join(' · ')), h('b', {}, rich(title)),
-      h('small', {}, [at >= 0 && boards.length ? `Board ${at + 1} of ${boards.length}` : null, left ? `${left} min left` : null].filter(Boolean).join(' · '))),
+    h('span', { class: 'what' }, h('small', { class: 'kicker' }, courseOf(job)?.name ? `Continue in ${courseOf(job).name}` : 'Continue'), h('b', {}, rich(title)),
+      h('small', {}, [at >= 0 && boards.length ? `Board ${at + 1} of ${boards.length}` : null, left ? `${left} min left` : null].filter(Boolean).join(', '))),
     h('span', { class: 'go', 'aria-hidden': 'true' }, icon('play')));
 }
 
@@ -195,7 +195,7 @@ export function createToday() {
   const head = h('header', { class: 'today-head' }), planSlot = h('div', { class: 'plan-slot' });
   const ask = askBox({ onAsk: (t) => askAgent(t, currentSettings()) }), askText = ask.querySelector('textarea');
   const tries = h('div', { class: 'tries' });
-  const side = h('aside', { class: 'today-side', 'aria-label': 'Exam, ideas and lesson to resume' });
+  const side = h('aside', { class: 'today-side', 'aria-label': 'Lesson to resume, exam and ideas' });
   const el = h('section', { class: 'today', 'aria-label': 'Today' }, h('div', { class: 'today-main' }, head, planSlot, h('div', { class: 'today-ask' }, ask, tries)), side);
   let key = '', last = null;
   const prompt = (text) => { askText.value = text; askText.dispatchEvent(new Event('input')); askText.focus(); };
@@ -218,7 +218,7 @@ export function createToday() {
       next && { label: `Teach me ${next}`, prompt: `Teach me ${next}` },
       { label: 'Test me with a quick diagnostic', run: () => go('/review?mode=diagnostic') }].filter(Boolean);
     fill(tries, store.loaded ? chips.map((c) => h('button', { class: 'chip try', onclick: () => (c.run ? c.run() : prompt(c.prompt)) }, c.label)) : null);
-    const cards = [examCard(exam, rebuild), mapCard(scope), resumeCard()].filter(Boolean);
+    const cards = [resumeCard(), examCard(exam, rebuild), mapCard(scope)].filter(Boolean);
     fill(side, cards);
     side.hidden = !cards.length;
     el.classList.toggle('solo', !cards.length);

@@ -318,7 +318,7 @@ export function setLook(l) {
   try { localStorage.setItem('es-look', l); } catch {}
   const root = document.documentElement;
   if (l === 'studio') delete root.dataset.look; else root.dataset.look = l;
-  for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0a0b0e');
+  for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0b0c0f');
 }
 
 export async function startLesson(jobId, qid, explanation) {

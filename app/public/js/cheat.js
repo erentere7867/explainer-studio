@@ -66,8 +66,8 @@ export function cheatView(root, id, { kind = 'job' } = {}) {
 
     const hero = h('section', { class: 'card cheat-hero' }, h('div', { class: 'cheat-hero-top' },
       h('div', { class: 'cheat-hero-meta' },
-        h('span', { class: 'eyebrow' }, isCourse ? 'Living Course Cheat Sheet' : (subject || 'Exam Cheat Sheet')),
         h('h1', {}, title),
+        h('p', { class: 'byline' }, isCourse ? 'The living cheat sheet for this course' : subject ? `Exam cheat sheet for ${subject}` : 'Exam cheat sheet'),
         h('p', { class: 'muted small' }, [
           formulas.length && plural(formulas.length, 'formula'),
           items.length && plural(items.length, 'verified takeaway'),

@@ -47,7 +47,7 @@ export function homeView(root) {
   fill(body, today.el, installHint(), coursesSec, libSec);
 
   const drawTabs = () => {
-    const items = [['all', 'All'], ['lessons', 'Lessons'], ['notes', 'Notes & Slides'], ['sets', 'Question Sets']];
+    const items = [['all', 'All'], ['lessons', 'Lessons'], ['notes', 'Notes and slides'], ['sets', 'Question sets']];
     fill(tabsEl, items.map(([k, label]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { tab = k; drawTabs(); drawLibrary(); } }, label)));
   };
   drawTabs();
@@ -114,14 +114,14 @@ export function uploadCard(j) {
     ...(store.memory?.courses.length ? [{ label: 'Move to a course', icon: 'library', onclick: () => courseSheet(j) }] : []),
     { label: 'Remove', icon: 'trash', onclick: () => removeSheet(j, building) }], { label: nounOf(j) }) }, icon('more'));
 
-  const kindTag = j.kind === 'notes' ? h('span', { class: 'chip accent' }, icon('notes'), 'Study Guide')
+  const kindTag = j.kind === 'notes' ? h('span', { class: 'chip accent' }, icon('notes'), 'Study guide')
     : j.kind === 'topic' ? h('span', { class: 'chip' }, 'Topic lesson') : null;
   const subParts = [
     courseOf(j)?.name || j.subject,
     j.kind === 'notes' ? plural(n, 'module') : j.kind === 'topic' ? null : plural(n, 'question'),
     lessons.length && j.kind !== 'topic' ? plural(lessons.length, 'lesson') : null,
     ago(j.opened || j.created),
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(', ');
 
   return h('div', { class: 'upload-wrap' },
     h('button', { class: 'upload', onclick: () => go(hrefOf(j)) },
@@ -187,7 +187,7 @@ function renderNotesGuide(j) {
         },
       }, icon('plus'), course ? `Add to ${course.name}` : 'File to a course first');
       return h('div', { class: 'detected-exam' },
-        h('div', {}, h('b', {}, e.title || e.kind), h('span', { class: 'muted small' }, ` · ${shortDate(e.date)}`)),
+        h('div', {}, h('b', {}, e.title || e.kind), h('span', { class: 'muted small' }, `, ${shortDate(e.date)}`)),
         btn);
     }))) : null;
 
@@ -229,8 +229,8 @@ function renderNotesGuide(j) {
     h('section', { class: 'card guide-hero' },
       h('div', { class: 'guide-hero-top' },
         h('div', { class: 'guide-hero-copy' },
-          h('span', { class: 'eyebrow' }, j.subject ? `${j.subject} · Lecture Study Guide` : 'Lecture Study Guide'),
           h('h1', {}, rich(titleOf(j))),
+          h('p', { class: 'byline' }, j.subject ? `Study guide for ${j.subject}` : 'Study guide'),
           n.summary ? h('p', { class: 'muted' }, rich(n.summary)) : null),
         h('div', { class: 'guide-hero-cta' },
           h('button', { class: 'btn primary', onclick: () => go(`/review?mode=diagnostic&job=${j.id}${j.courseId ? `&course=${j.courseId}` : ''}`) }, icon('quiz'), 'Quiz me on this'),
@@ -255,7 +255,7 @@ export function uploadView(root, id, params) {
     const j = jobOf(id);
     if (!j) return fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This is not in your library.') : null);
     const kindSub = j.kind === 'notes' ? plural(j.topics?.length || 0, 'module') : j.kind === 'topic' ? 'Topic lesson' : j.questions?.length ? plural(j.questions.length, 'question') : null;
-    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, kindSub].filter(Boolean).join(' · ')));
+    fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, kindSub].filter(Boolean).join(', ')));
     seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
     if (j.kind !== 'notes' && j.status !== 'reading' && j.status !== 'queued' && params.get('new') && j.questions?.length === 1) {
       const part = Object.keys(j.lessons || {}).find((p) => !seen.has(p));

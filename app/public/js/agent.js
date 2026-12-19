@@ -20,28 +20,28 @@ function cardFor(c) {
     if (!x) return null;
     const next = (x.exams || []).filter((e) => daysTo(e.date) >= 0);
     return row(`/c/${x.id}`, 'layers', x.name, next.length
-      ? next.slice(0, 2).map((e) => `${e.title || KINDS[e.kind] || 'Exam'} ${shortDate(e.date)}, ${countdown(daysTo(e.date))}`).join(' · ') + (next.length > 2 ? ` · ${next.length - 2} more` : '')
+      ? next.slice(0, 2).map((e) => `${e.title || KINDS[e.kind] || 'Exam'} ${shortDate(e.date)}, ${countdown(daysTo(e.date))}`).join(', ') + (next.length > 2 ? `, ${next.length - 2} more` : '')
       : 'Open course workspace & study plan');
   }
   if (c.type === 'practice') {
     const q = new URLSearchParams({ mode: c.mode === 'exam' ? 'exam' : 'diagnostic' });
     if (c.topic) q.set('topic', c.topic);
     if (c.courseId) q.set('course', c.courseId);
-    const label = c.mode === 'exam' ? `Timed Mock Exam · ${c.courseName || c.topic || 'Practice'}` : `Verified Diagnostic · ${c.topic || c.courseName || 'Practice'}`;
-    return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'Countdown timer · Score & gap breakdown' : '4 Python-verified questions · Instant feedback');
+    const label = c.mode === 'exam' ? `Timed mock exam: ${c.courseName || c.topic || 'Practice'}` : `Diagnostic: ${c.topic || c.courseName || 'Practice'}`;
+    return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'A countdown, then your score and gaps' : 'Four questions checked in Python, marked at once');
   }
   if (c.type === 'review' && c.concepts?.length) {
     const q = new URLSearchParams(c.concepts.map((x) => ['concept', x]));
     if (c.label) q.set('label', c.label);
-    return row(`/review?${q}`, 'replay', `Practise ${c.label || c.concepts.join(', ')}`, c.concepts.join(' · '));
+    return row(`/review?${q}`, 'replay', `Practise ${c.label || c.concepts.join(', ')}`, c.concepts.join(', '));
   }
   if (c.type === 'review') return row(c.concept ? `/review?concept=${encodeURIComponent(c.concept)}` : '/review', 'replay', c.concept ? `Practise ${c.concept}` : 'Daily review', 'Spaced repetition questions');
   if (c.type === 'reminder') return h('div', { class: 'agent-card' }, h('span', { class: 'glyph' }, icon('clock')), h('span', { class: 'what' }, h('b', {}, c.text), h('small', {}, c.when)));
   if (c.type === 'memory' && c.changes?.length) {
     const d = c.changes[0], more = c.changes.length - 1;
-    return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated study memory', remove: 'Forgot' }[d.action] || 'Study profile', `${d.text}${more ? ` · and ${more} more` : ''}`, 'wraps');
+    return row('/memory', 'user', { add: 'Remembered', rewrite: 'Updated study memory', remove: 'Forgot' }[d.action] || 'Study profile', `${d.text}${more ? `, and ${more} more` : ''}`, 'wraps');
   }
-  if (c.type === 'memory') return row('/memory', 'user', 'Study profile', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'note')].filter(Boolean).join(' · '));
+  if (c.type === 'memory') return row('/memory', 'user', 'Study profile', [store.memory?.profile && `${store.memory.profile.pace} pace`, store.memory?.preferences.length && plural(store.memory.preferences.length, 'note')].filter(Boolean).join(', '));
   const j = jobOf(c.job);
   if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
   if (c.type === 'lesson') {
@@ -50,7 +50,7 @@ function cardFor(c) {
     const q = j.questions?.find((x) => x.id === l.qid);
     const state = l.status === 'done' ? (l.resume?.done ? 'Watched' : l.resume?.t > 5 ? 'Continue' : 'Ready') : l.status === 'failed' ? 'Could not be made' : 'Being written';
     return row(`/l/${j.id}/${c.part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner',
-      cleanQText((q?.teach?.topic || q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'} · ${state}${l.status === 'failed' ? `. ${whyFailed(l.error)}` : ''}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
+      cleanQText((q?.teach?.topic || q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation] || 'Lesson'}, ${state.toLowerCase()}${l.status === 'failed' ? `. ${whyFailed(l.error)}` : ''}`, l.status === 'done' || l.status === 'failed' ? '' : 'working');
   }
   const [part, l] = Object.entries(j.lessons || {})[0] || [];
   if (l && j.kind !== 'notes') return cardFor({ type: 'lesson', job: j.id, part });
@@ -81,7 +81,7 @@ export function agentView(root) {
   let busy = false, alive = true, abort = null, live = null, pendingAsk = null, timer = 0, here = null;
   let cards = [];
   const more = h('button', { class: 'icon-btn', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
-  const top = topBar({ title: 'Study Assistant', actions: [more] });
+  const top = topBar({ title: 'Study assistant', actions: [more] });
   const log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
 
   const fileIn = h('input', { type: 'file', accept: 'image/*,application/pdf,.txt,.md', hidden: true, onchange: async () => {

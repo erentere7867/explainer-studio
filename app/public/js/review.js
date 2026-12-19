@@ -60,13 +60,13 @@ export function reviewView(root, params) {
   const modeSeg = h('div', { class: 'seg practice-modes', role: 'group', 'aria-label': 'Practice mode' });
   const stageEl = h('div', { class: 'practice-stage' });
   const top = topBar({
-    title: targetedReview ? `Drilling: ${conceptLabel || mistakeParam}` : 'Practice & Review',
+    title: targetedReview ? `Drilling: ${conceptLabel || mistakeParam}` : 'Practice and review',
     back: targetedReview ? { to: '/review', label: 'Practice' } : null,
   });
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
 
   const drawModes = () => {
-    const items = [['review', 'Daily Review'], ['exam', 'Timed Mock Exam'], ['diagnostic', 'Topic Diagnostic']];
+    const items = [['review', 'Daily review'], ['exam', 'Timed mock exam'], ['diagnostic', 'Topic diagnostic']];
     fill(modeSeg, items.map(([k, label]) => h('button', {
       'aria-pressed': String(mode === k),
       onclick: () => { if (mode === k) return; clearTimer(); mode = k; drawModes(); renderHub(); },
@@ -90,22 +90,22 @@ export function reviewView(root, params) {
     const hero = h('section', { class: 'card review-intro' },
       h('div', { class: 'head' },
         h('div', {},
-          h('span', { class: 'eyebrow' }, 'Spaced repetition · Python-verified'),
-          h('h1', {}, due ? `${plural(due, 'concept')} due today` : d.counts.concepts ? 'All caught up today' : 'Start active recall')),
+          h('h1', {}, due ? `${plural(due, 'concept')} due today` : d.counts.concepts ? 'All caught up today' : 'Start active recall'),
+          h('p', { class: 'byline' }, 'Spaced repetition, with every number checked in Python.')),
         streakPill(d.streak)),
       h('p', { class: 'muted' }, due
         ? 'Fresh verified numbers every time. Any wrong answer identifies the exact slip that produced it.'
         : d.next
-          ? `Your next scheduled review is ${when(d.next)}. You can drill weak ideas now or run a Topic Diagnostic on anything new.`
-          : 'Try a Topic Diagnostic or Timed Mock Exam right now — or finish a lesson and its concepts will schedule automatically here.'),
+          ? `Your next scheduled review is ${when(d.next)}. You can drill weak ideas now or run a topic diagnostic on anything new.`
+          : 'Try a topic diagnostic or a timed mock exam now, or finish a lesson and its concepts schedule themselves here.'),
       due ? h('ul', { class: 'due-list' }, d.due.map((c) => h('li', {}, conceptChip(c), c.lessons[0] ? h('span', { class: 'from' }, `${qLabel(c.lessons[0].qid)} · ${c.lessons[0].title}`) : null))) : null,
-      d.counts.concepts ? h('div', { class: 'counts muted small tabular' }, [`${plural(d.counts.concepts, 'concept')} tracked`, d.counts.secure && `${d.counts.secure} secure`, d.counts.shaky && `${d.counts.shaky} shaky`].filter(Boolean).join(' · ')) : null,
+      d.counts.concepts ? h('div', { class: 'counts muted small tabular' }, [`${plural(d.counts.concepts, 'concept')} tracked`, d.counts.secure && `${d.counts.secure} secure`, d.counts.shaky && `${d.counts.shaky} shaky`].filter(Boolean).join(', ')) : null,
       h('div', { class: 'go' }, err,
-        d.counts.concepts ? startBtn : h('button', { class: 'btn primary', onclick: () => { mode = 'diagnostic'; drawModes(); renderHub(); } }, icon('sparkle'), 'Start a Topic Diagnostic'),
-        d.counts.concepts ? h('button', { class: 'btn secondary', onclick: () => { mode = 'exam'; drawModes(); renderHub(); } }, icon('quiz'), 'Timed Mock Exam') : null));
+        d.counts.concepts ? startBtn : h('button', { class: 'btn primary', onclick: () => { mode = 'diagnostic'; drawModes(); renderHub(); } }, icon('sparkle'), 'Start a topic diagnostic'),
+        d.counts.concepts ? h('button', { class: 'btn secondary', onclick: () => { mode = 'exam'; drawModes(); renderHub(); } }, icon('quiz'), 'Timed mock exam') : null));
 
     const radar = d.mistakeRadar?.length ? h('section', { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', {}, 'Mistake Radar'), h('span', { class: 'muted small' }, 'Recurring error patterns detected across your work')),
+      h('div', { class: 'section-head' }, h('h2', {}, 'Mistake radar'), h('span', { class: 'muted small' }, 'Recurring error patterns detected across your work')),
       radarList(d.mistakeRadar, { card: true, onDrill: (m) => go(`/review?mistake=${encodeURIComponent(m.category)}`) })) : null;
 
     const allConcepts = d.concepts || [];
@@ -137,7 +137,7 @@ export function reviewView(root, params) {
       h('option', { value: '', selected: !selectedCourse }, 'General / custom topic'));
     const countSeg = h('div', { class: 'seg' }), lvlSeg = h('div', { class: 'seg' });
     const drawSegs = () => {
-      fill(countSeg, [[4, '4 Qs · 12m'], [6, '6 Qs · 18m'], [8, '8 Qs · 24m']].map(([n, l]) => h('button', { 'aria-pressed': String(count === n), onclick: () => { count = n; drawSegs(); } }, l)));
+      fill(countSeg, [[4, '4 in 12 min'], [6, '6 in 18 min'], [8, '8 in 24 min']].map(([n, l]) => h('button', { 'aria-pressed': String(count === n), onclick: () => { count = n; drawSegs(); } }, l)));
       fill(lvlSeg, [[1, 'Foundations'], [2, 'Exam level'], [3, 'Challenge']].map(([lv, l]) => h('button', { 'aria-pressed': String(level === lv), onclick: () => { level = lv; drawSegs(); } }, l)));
     };
     drawSegs();
@@ -151,14 +151,14 @@ export function reviewView(root, params) {
         try {
           const r = await startPracticeRound({ mode: 'exam', courseId: selectedCourse || undefined, topic: topicIn.value.trim() || undefined, count, level });
           if (alive) renderActiveExam(r);
-        } catch (e) { err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start Timed Mock Exam'; }
+        } catch (e) { err.textContent = friendly(e); err.hidden = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Start the mock exam'; }
       },
-    }, icon('quiz'), h('span', {}, 'Start Timed Mock Exam'));
+    }, icon('quiz'), h('span', {}, 'Start the mock exam'));
 
     fill(stageEl, h('section', { class: 'card review-intro' },
       h('div', {},
-        h('span', { class: 'eyebrow' }, 'Exam simulator · No hints until submit'),
-        h('h1', {}, 'Timed Mock Exam'),
+        h('h1', {}, 'Timed mock exam'),
+        h('p', { class: 'byline' }, 'An exam simulator: no hints until you submit.'),
         h('p', { class: 'muted' }, 'Mixed Python-verified questions under a real countdown clock. Submit to get your score, concept breakdown, Mistake Radar diagnosis, and 1-click lessons on anything you missed.')),
       h('div', { class: 'setup-grid' },
         courses.length ? h('label', { class: 'field' }, h('span', {}, 'Course'), courseSel) : null,
@@ -181,7 +181,7 @@ export function reviewView(root, params) {
     };
     const submitBtn = h('button', { class: 'btn primary sm', onclick: () => finishExam() }, icon('check'), h('span', {}, 'Submit Exam'));
     const bar = h('div', { class: 'exam-bar card' },
-      h('div', { class: 'exam-bar-left' }, h('b', {}, round.courseName || round.topic || 'Timed Mock Exam'), countEl),
+      h('div', { class: 'exam-bar-left' }, h('b', {}, round.courseName || round.topic || 'Timed mock exam'), countEl),
       h('div', { class: 'exam-bar-right' }, timerEl, submitBtn));
 
     const cards = round.questions.map((q, i) => {
@@ -203,7 +203,7 @@ export function reviewView(root, params) {
         oninput: (e) => { answers[q.id] = e.target.value; updateCount(); },
       });
       return h('article', { class: 'quiz-card' },
-        h('div', { class: 'quiz-n' }, `Question ${i + 1} of ${round.questions.length}${q.concepts?.length ? ` · ${q.concepts[0]}` : ''}`),
+        h('div', { class: 'quiz-n' }, `Question ${i + 1} of ${round.questions.length}${q.concepts?.length ? `, ${q.concepts[0]}` : ''}`),
         h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
         opts.length ? h('div', { class: 'quiz-opts' }, opts) : h('div', { class: 'quiz-input' }, input));
     });
@@ -266,7 +266,7 @@ export function reviewView(root, params) {
       h('div', { class: 'section-head' }, h('h2', {}, 'Verified answer breakdown')),
       h('div', { class: 'review-cards' }, rep.results.map((r, i) => h('article', { class: `quiz-card ${r.correct ? 'right' : ''}` },
         h('div', { class: 'quiz-n-row' },
-          h('span', { class: 'quiz-n' }, `Question ${i + 1} · ${(r.concepts || []).join(', ')}`),
+          h('span', { class: 'quiz-n' }, `Question ${i + 1}: ${(r.concepts || []).join(', ')}`),
           h('span', { class: `chip ${r.correct ? 'good' : 'bad'}` }, r.correct ? 'Correct' : r.given ? 'Missed' : 'Skipped')),
         h('div', { class: 'msg-body' }, ...renderReply([{ text: r.text }])),
         r.given && !r.correct ? h('div', { class: 'muted small' }, `Your answer: ${r.given}`) : null,
@@ -279,7 +279,7 @@ export function reviewView(root, params) {
         h('div', { class: 'report-score' }, h('b', { class: 'mono' }, `${rep.pct}%`), h('span', {}, `${rep.score} of ${rep.total} right`)),
         h('div', { class: 'report-meta' },
           h('h1', {}, rep.pct >= 80 ? 'Strong exam performance' : rep.pct >= 55 ? 'Solid progress — a few gaps to close' : 'Good diagnostic — now you know exactly what to study'),
-          h('p', { class: 'muted small' }, `${rep.courseName || rep.topic || 'Mock Exam'} · Finished in ${fmt(rep.elapsedSec)}`),
+          h('p', { class: 'muted small' }, `${rep.courseName || rep.topic || 'Mock exam'}, finished in ${fmt(rep.elapsedSec)}`),
           h('div', { class: 'go', style: { justifyContent: 'flex-start', marginTop: 'var(--s3)' } },
             h('button', { class: 'btn secondary sm', onclick: () => renderExamSetup() }, icon('replay'), 'New Mock Exam'),
             rep.courseId ? h('button', { class: 'btn quiet sm', onclick: () => go(`/c/${rep.courseId}`) }, 'Back to course') : null))),
@@ -324,8 +324,8 @@ export function reviewView(root, params) {
     const quickTopics = ['Limiting reagent & percent yield', 'Integration by parts', 'Newton’s laws on inclines', 'First law of thermodynamics'];
     fill(stageEl, h('section', { class: 'card review-intro' },
       h('div', {},
-        h('span', { class: 'eyebrow' }, 'Test first, watch only what you miss'),
-        h('h1', {}, 'Instant Topic Diagnostic'),
+        h('h1', {}, 'Topic diagnostic'),
+        h('p', { class: 'byline' }, 'Test first, and watch only what you miss.'),
         h('p', { class: 'muted' }, 'No prior lesson required. Get 4 Python-verified questions immediately — if you miss one, launch a custom narrated board lesson for that exact gap in one click.')),
       h('div', { class: 'setup-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Topic'), topicIn),
@@ -391,7 +391,7 @@ export function reviewView(root, params) {
     const add = (q) => {
       questions.push(q);
       list.append(quizCard({
-        q, label: `Question ${questions.length}${total ? ` of ${total}` : ''}${q.concepts?.length ? ` · ${q.concepts.join(', ')}` : ''}`,
+        q, label: `Question ${questions.length}${total ? ` of ${total}` : ''}${q.concepts?.length ? `, ${q.concepts.join(', ')}` : ''}`,
         onDone: (v, card) => finished(v, card, q),
         answer: (reply, reveal) => (endpoint === 'practice'
           ? answerPractice({ round: r.round, id: q.id, reply, reveal })
@@ -412,7 +412,7 @@ export function reviewView(root, params) {
       h('div', { class: 'review-head' },
         h('div', { class: 'review-head-row' },
           h('h1', {}, title || r.topic || (endpoint === 'practice' ? 'Diagnostic Practice' : 'Review')),
-          r.fromBank ? h('span', { class: 'badge-instant' }, icon('sparkle'), 'Instant · Verified') : null,
+          r.fromBank ? h('span', { class: 'badge-instant' }, icon('sparkle'), 'Instant, verified') : null,
           h('button', { class: 'btn quiet sm', onclick: () => (targetedReview ? go('/review') : renderHub()) }, icon('left'), 'Back')),
         note),
       list);
@@ -426,7 +426,7 @@ export function reviewView(root, params) {
     const payload = targetedReview ? { practice: true, ...(concepts.length && { focus: concepts }), ...(mistakeParam && { mistakeCategory: mistakeParam }) } : { practice };
     try {
       const r = await apiJson('/api/review/round', 'POST', payload);
-      if (alive) renderInteractivePractice(r, { endpoint: 'review', title: targetedReview ? `Drilling: ${conceptLabel || mistakeParam}` : practice ? 'Practice' : 'Daily Review' });
+      if (alive) renderInteractivePractice(r, { endpoint: 'review', title: targetedReview ? `Drilling: ${conceptLabel || mistakeParam}` : practice ? 'Practice' : 'Daily review' });
     } catch (e) {
       if (btn) { btn.disabled = false; btn.lastChild.textContent = 'Try again'; }
       if (err) { err.textContent = friendly(e); err.hidden = false; }

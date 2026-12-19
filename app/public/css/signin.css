@@ -29,3 +29,8 @@ body.signin { overflow: auto; min-height: 100dvh; background: var(--ambient), va
 .si-fine { margin: 0; color: var(--faint); font-size: var(--fs-sm); text-align: center; }
 .si-err { margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-sm); }
 .si-err[hidden] { display: none; }
+.si-head img { box-shadow: none; }
+.si-provider { box-shadow: none; border-radius: var(--r-full); }
+.si-btn { border-radius: var(--r-full); }
+.si-input { border-radius: var(--r-md); }
+.si-head h1 { font-size: clamp(28px, 7vw, 34px); }

@@ -156,7 +156,7 @@ export function lessonView(root, jobId, part) {
     const off = new Set(pref(offKey, []));
     const tagOf = { edit: 'Edited: ', slower: 'Slower: ', example: 'Example: ', detour: 'Added: ' };
     const rows = changes.map((c) => h('label', { class: 'version' },
-      h('span', {}, h('b', {}, tagOf[c.kind] || 'Added: '), c.title, h('span', { class: 'muted small' }, ` · board ${Number(c.after.slice(1)) + 1}`)),
+      h('span', {}, h('b', {}, tagOf[c.kind] || 'Added: '), c.title, h('span', { class: 'muted small' }, `, board ${Number(c.after.slice(1)) + 1}`)),
       h('input', { type: 'checkbox', checked: !off.has(c.id), onchange: (e) => (e.target.checked ? off.delete(c.id) : off.add(c.id)) })));
     const close = sheet({ title: 'Versions of this lesson',
       body: h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'The original lesson is always kept. Choose which of your added boards play.'), ...rows),
@@ -230,8 +230,8 @@ export function lessonView(root, jobId, part) {
     const titleKey = `${qLabel(l.qid, q)}|${q?.text?.split('\n')[0] || j.name}|${l.explanation}|${l.seconds || 0}|${jobLabel || ''}|${cached}`;
     if (titleKey !== lastTitleKey) {
       lastTitleKey = titleKey;
-      titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid, q)} · `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
-        h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, jobLabel].filter(Boolean).join(' · '),
+      titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid, q)}: `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
+        h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, jobLabel].filter(Boolean).join(', '),
           cached ? h('span', { class: 'chip cache-pill' }, 'Instant cache') : null));
     }
     const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));

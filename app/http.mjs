@@ -70,8 +70,9 @@ export function warmFiles(files) {
     }).catch(() => {});
   }
 }
-// Paddle.js (web checkout) loads from Paddle's CDN and opens its card form in Paddle's own frame.
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.paddle.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://*.paddle.com; frame-src https://buy.paddle.com https://sandbox-buy.paddle.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
+// Paddle.js (web checkout) loads from Paddle's CDN and opens its card form in Paddle's own frame. frame-src keeps
+// 'self': the lesson player is a same-origin frame, and naming only Paddle there blocks every lesson.
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.paddle.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://*.paddle.com; frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
 
 export const httpError = (status, message) => Object.assign(new Error(message), { status });
 export const clampTz = (v) => Math.max(-840, Math.min(840, Number(v) || 0));

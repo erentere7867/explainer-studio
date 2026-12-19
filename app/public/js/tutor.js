@@ -93,7 +93,8 @@ const aboutLine = (items) => {
   return `About: ${parts.join(' · ')}`;
 };
 
-const ASKS = { topic: ['Explain it another way', 'Give me an example', 'Quiz me on this'], question: ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'] };
+// Quiz me sits in the tutor's own row of actions, so the suggestions leave it out.
+const ASKS = { topic: ['Explain it another way', 'Give me an example'], question: ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'] };
 
 export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange, onSeek, boardTitle }) {
   const url = `/api/tutor/${jobId}/${part}`;
@@ -174,9 +175,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
       h('span', { class: 'grab', onclick: () => el.classList.toggle('full') }),
       h('span', { class: 'avatar' }, icon('sparkle')),
       h('div', { class: 'who' }, h('b', {}, 'Tutor'), h('div', { class: 'sees' }, icon('eye'), ctxText)),
+      modeSeg,
       h('button', { class: 'icon-btn', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
     chat,
-    h('div', { class: 'tutor-foot' }, fileInput, chips, editPanel, chip, photoChip, h('div', { class: 'tutor-mode-row' }, modeSeg), h('div', { class: 'composer' }, circleBtn, cameraBtn, box, sendBtn)));
+    h('div', { class: 'tutor-foot' }, fileInput, chips, editPanel, chip, photoChip, h('div', { class: 'composer' }, circleBtn, cameraBtn, box, sendBtn)));
   const update = () => { sendBtn.disabled = busy || !(box.value.trim() || circled || attachedPhoto); lostBtn.disabled = busy; moreBtn.disabled = busy; cameraBtn.disabled = busy; };
   update();
 
