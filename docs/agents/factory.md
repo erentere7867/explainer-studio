@@ -37,7 +37,9 @@ students use, deleting student data, or a new paid service. Otherwise decide and
 1. **Understand.** Read AGENTS.md and the map sections the goal touches, plus the header comments of the files
    involved. Pick the mode from the table above.
 2. **Plan.** Name the goal `<slug>` (2–4 words, kebab-case). Write the tracks. Each track has: the files or area it owns,
-   the outcome, acceptance checks a reviewer can verify, and what it should delete. Two tracks must not edit the same
+   the outcome, acceptance checks a reviewer can verify, and what it should delete. A track that changes model use or
+   lesson quality gets a paid before/after measurement. Only one track per goal measures, so nothing is paid for
+   twice, and checkers read its numbers rather than re-running it. Two tracks must not edit the same
    file at the same time; if they would, run them one after the other. Show the owner the plan in a few lines
    (`send_to_user`) and continue without waiting.
 3. **Goal branch.** From the live checkout, without switching its branch:
@@ -56,8 +58,9 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    check again (step 5) and send the PR back to Opus. After 2 NO-GOs, stop and report to the owner.
 8. **Ship.** On GO: `gh pr merge <n> --squash --delete-branch`, then `bash scripts/factory/deploy.sh` from
    `/home/ubuntu/explainer-studio`. If the deploy rolls back, open a revert PR at once and report it.
-9. **Report** to the owner in a few lines: what changed for students, the PR link, lines added and deleted, the deploy
-   result, and anything left for them to decide.
+9. **Report** to the owner in a few lines: what changed for students, the PR link, lines added and deleted, the
+   measured before → after (if any) and its cost, the deploy result, and anything left for them to decide. Add paid
+   runs to the spend log in `docs/OVERHAUL.md` §7 (commit it straight to `main`).
 
 ## Worker brief (fill in every <…>)
 
@@ -72,6 +75,7 @@ Acceptance checks: <bullet list a reviewer can verify>
 Delete: <known bloat or dead code in your area, or "anything you find that the outcome makes unnecessary">
 
 Aim for the best version of this, not the smallest diff: if the existing code is the problem, replace it.
+Paid measurement: <"not needed" | "required: before/after on case(s) <ids>, see map 'Measuring with the real model'">.
 
 Setup: git fetch origin && git checkout -b factory/<slug>/<track> origin/goal/<slug>
 (no node_modules? run: npm ci --no-audit --no-fund)

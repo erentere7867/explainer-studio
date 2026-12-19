@@ -130,8 +130,28 @@ The most expensive and most sensitive code: every change here changes cost and q
 
 **How:** count the cost. Keep the cached prompt prefix stable (the order of system text and tools matters). Prefer
 code (Python, deterministic repair) over another model call. Any behaviour change needs a test in
-`engine/ai/selftest.mjs` against recorded answers. Never run live model calls; if a change needs a measured run, say
-so in the PR and the owner will run it.
+`engine/ai/selftest.mjs` against recorded answers. If the change should make lessons cheaper, faster or better,
+prove it with a measured run (next section).
+
+## Measuring with the real model (paid, keep it minimal)
+
+Only for changes to model use or lesson quality, to compare the change with what it replaces. Never just to try
+something.
+
+1. Choose the 1–2 cases from `bench/cases.json` (`lessons` ids) that exercise your change.
+2. Measure before and after with identical arguments, once each. After means your worktree. Before means a clean
+   checkout of the base:
+   `git worktree add /tmp/es-before-<goal> origin/main && ln -s "$PWD/node_modules" /tmp/es-before-<goal>/`
+   Run this in each of the two folders:
+   `node --env-file=/home/ubuntu/explainer-studio/.env bench/run.mjs --only <id>[,<id>] --label <before|after> --json /tmp/<goal>-<label>.json`
+   Each run starts its own isolated server and data folder with fake narration; the live app is not touched. Remove
+   the before worktree afterwards (`git worktree remove /tmp/es-before-<goal>`).
+3. Use what the live app uses. The live `.env` already picks DeepSeek Flash for every stage, each at its default
+   effort (low or none). Don't set or override any `APP_*` model or effort variable on the command line.
+4. Avoid peak hours, when DeepSeek charges double: weekdays 01:00–04:00 and 06:00–10:00 UTC. Stop if a goal's runs
+   would pass $0.05.
+5. Put the comparison in the PR: time to first board, mid-lesson waits, model calls, tokens and cost, before → after,
+   plus the total spent. The orchestrator adds the spend to `docs/OVERHAUL.md` §7 when the goal ships.
 
 ## Tests — `npm test` (free, offline, about 2 minutes)
 

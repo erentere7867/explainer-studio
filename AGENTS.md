@@ -38,9 +38,13 @@ What matters, in order:
 
 ## Hard rules
 
-1. **Never spend money.** Don't load `.env` or run `bench/`, `evals/`, `engine/ai/bench.mjs` or anything that calls a
-   paid model or API. `npm test` is free and is the test you run.
-2. **Never touch** `.env*`, `app-data/`, `out/`, `cache/` or `lessons/*/solved/`, or any process you didn't start. The
+1. **Spend money only to measure, and as little as possible.** `npm test` is free and is the test you always run.
+   A paid run is allowed only to show that a change to model use or lesson quality is cheaper or better than before.
+   Run it as a before/after pair on the same 1–2 cases with `bench/run.mjs` (see the map, "Measuring with the real
+   model"). Use the app's default model (DeepSeek Flash) at each stage's default effort, and never override the model
+   or effort settings. Stay under $0.05 per goal unless the owner says otherwise. Never run `evals/` or any other paid
+   API.
+2. **Never touch** `.env*` (a paid run reads it in place, see the map; never copy, print or commit it), `app-data/`, `out/`, `cache/` or `lessons/*/solved/`, or any process you didn't start. The
    live app runs on port 8788 from `/home/ubuntu/explainer-studio`: never stop it, restart it, or change that
    checkout's branch. Work in your own worktree.
 3. **Prove it.** Run `bash scripts/factory/gate.sh` and make it pass before you hand work back. A behaviour change in
