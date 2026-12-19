@@ -8,7 +8,7 @@ export const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.heic': 'image/heic', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/plain',
 };
-export const READ_EFFORT = { text: 'none', file: process.env.APP_EXTRACT_EFFORT || 'none' };
+const READ_EFFORT = { text: 'none', file: process.env.APP_EXTRACT_EFFORT || 'none' };
 const MAX_QUESTIONS = 25, MAX_TOPICS = 10, CAP = 16384;
 
 export const EXTRACT_LEAN_SYSTEM = `Read uploaded STEM study material (exam/homework questions, lecture slides, notes, textbook pages, or a course syllabus). Do not solve questions.
@@ -49,15 +49,6 @@ export function readingFields(text, raw = {}) {
   const known = new Set(text.normalize('NFKC').match(NUMBER) || []);
   if (spoken && spoken.length <= 3 * text.length + 200 && (spoken.match(NUMBER) || []).every((n) => known.has(n))) {
     out.spoken = spoken;
-    const kept = [];
-    for (const x of Array.isArray(raw.quantities) ? raw.quantities : []) {
-      const at = typeof x?.text === 'string' && x.text.trim() ? text.indexOf(x.text) : -1, end = at + (x?.text?.length || 0);
-      const kind = ['given', 'unknown'].includes(x?.kind) ? x.kind : null, means = typeof x?.means === 'string' ? words(x.means, 6) : '';
-      if (at < 0 || !kind || !means || typeof x.spoken !== 'string' || !x.spoken.trim() || !spoken.includes(x.spoken)) continue;
-      if (kept.some((k) => (at < k.end && k.at < end) || k.spoken === x.spoken) || (kind === 'unknown' && kept.some((k) => k.kind === 'unknown'))) continue;
-      kept.push({ text: x.text, spoken: x.spoken, means, kind, at, end });
-    }
-    out.quantities = kept.sort((a, b) => (a.kind === 'unknown') - (b.kind === 'unknown') || a.at - b.at).slice(0, 8).map(({ at, end, ...x }) => x);
   }
   if (typeof raw.topic === 'string' && raw.topic.trim() && raw.topic.length <= 80) out.topic = words(raw.topic, 12);
   const concepts = [...new Set((Array.isArray(raw.concepts) ? raw.concepts : []).filter((c) => typeof c === 'string')

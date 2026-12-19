@@ -14,6 +14,8 @@ import { formatReport, isBlockingLessonError, lessonContext, liveBoardReport, va
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { ttsUsage } from '../tts.mjs';
 import { checkBoard, flushChecks, untracedNumbers } from './check.mjs';
+import { SKIP_KEYS } from './prompts.mjs';
+import { atEffort } from './provider.mjs';
 import { totals } from './prices.mjs';
 import { runPythonAsync, warmPython } from './python.mjs';
 import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
@@ -47,15 +49,21 @@ export function computePlaybackStall(boards) {
   return { initial: +initial.toFixed(1), midLesson: +midLesson.toFixed(1), total: +(initial + midLesson).toFixed(1), gaps };
 }
 
-const TEXT_SKIP = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'expr', 'do', 'target']);
+const estBoardDur = (board) => {
+  const beats = Array.isArray(board?.beats) ? board.beats : [];
+  const words = beats.reduce((a, b) => a + (typeof b?.say === 'string' ? b.say.trim().split(/\s+/).filter(Boolean).length : 0), 0);
+  const pauses = beats.reduce((a, b) => a + (Number(b?.pause) || 0), 0);
+  return Math.max(5, words / 2.5 + pauses + 1.5);
+};
+
 /** A copy of the board with the first exact occurrence of `find` replaced in its narration or shown text, or null. */
-export function replaceInBoard(board, find, replace) {
+function replaceInBoard(board, find, replace) {
   const copy = structuredClone(board);
   let done = false;
   const swap = (s) => { if (done || typeof s !== 'string' || !s.includes(find)) return s; done = true; return s.replace(find, () => replace); };
   const walk = (v) => {
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, TEXT_SKIP.has(k) ? x : walk(x)]));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SKIP_KEYS.has(k) ? x : walk(x)]));
     return swap(v);
   };
   copy.beats = (copy.beats || []).map((beat) => (beat && typeof beat === 'object' ? { ...beat, say: swap(beat.say), ...(beat.show && { show: walk(beat.show) }) } : beat));
@@ -92,12 +100,18 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   publish();
 
   // Boards publish in the order they were written, each as soon as it is ready (a board resolved to null is left out).
-  let published = Promise.resolve(), firstBoardAt = 0, publishedDur = 0;
+  let published = Promise.resolve(), firstBoardAt = 0, publishedDur = 0, buildingDur = 0;
+  const reports = new WeakMap();
   const place = (bi, ready) => {
     published = published.then(async () => {
       const r = await ready;
       if (!r) return;
-      const k = segs.length, seg = await buildSegment(lesson, compileBoard(r.board, bi, r.held), k, outDir, { log, keepPcm: true });
+      const est = estBoardDur(r.board);
+      buildingDur += est;
+      let seg;
+      try { seg = await buildSegment(lesson, compileBoard(r.board, bi, r.held), segs.length, outDir, { log, keepPcm: true }); }
+      finally { buildingDur -= est; }
+      const k = segs.length;
       segs.push(seg); shown.push(r.board);
       publishedDur += seg.dur;
       publish();
@@ -195,6 +209,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         return null;
       }
       accepted[bi] = plan.boards[bi];
+      reports.set(plan.boards[bi], r);
       const ctxAt = ctx;
       if (plan.boards[bi].derived?.length) ctx = contextOf();
       return { board: plan.boards[bi], held: r.held, ctx: ctxAt };
@@ -208,6 +223,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       const r = settle(bi);
       if (r.errors.length) { log(`${q.id}: the answer board could not be made: ${r.errors[0].message}`); return null; }
       accepted[bi] = board;
+      reports.set(board, r);
       note('fallback', { bi, role: 'answer' });
       return { board, held: r.held, bi };
     };
@@ -216,10 +232,11 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const vet = async (bi, a, written) => {
       if (!a) return null;
       narrate(bi, a);
-      const pendingCheck = check(plan, a.board, { facts, bi, llm, log, python: checkPython });
-      if (firstBoardAt && (publishedDur - (Date.now() - firstBoardAt) / 1000) < 8) flushChecks(plan, { end: false });
+      const pendingCheck = check(plan, a.board, { facts, bi, llm, log, wait: 0, python: checkPython });
+      if (firstBoardAt && (publishedDur + buildingDur - (Date.now() - firstBoardAt) / 1000) < 5) flushChecks(plan, { end: false });
       const verdict = await pendingCheck;
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
+      if (verdict.confirm?.usage) cx.record('check-confirm', checks, verdict.confirm.model || atEffort(llm, 'low'), { usage: verdict.confirm.usage, ms: verdict.confirm.ms || 0 });
       if (verdict.untraced?.length) note('untraced', { board: bi + 1, numbers: verdict.untraced });
       for (const w of verdict.warnings || []) {
         note('pedagogy', { board: bi + 1, role: a.board.role, ...w });
@@ -239,12 +256,14 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         plan.boards[bi] = after;
         // A fix is taken only if the board still passes its checks and the fix brings no number nothing computed.
         const before = new Set(untracedNumbers(plan, board, { facts, bi })), added = untracedNumbers(plan, after, { facts, bi }).filter((t) => !before.has(t));
-        if (added.length || liveBoardReport(validateBoard(plan, bi, a.ctx)).errors.length) {
+        const fixedReport = liveBoardReport(validateBoard(plan, bi, a.ctx));
+        if (added.length || fixedReport.errors.length) {
           plan.boards[bi] = board;
           log(`${q.id}: check: a fix to board ${bi + 1} was refused (${added.length ? `it brings ${added.join(', ')}, which nothing computed` : 'by the board check'})`);
           continue;
         }
         board = accepted[bi] = after;
+        reports.set(after, fixedReport);
         note('checked', { board: bi + 1, find: f.find, replace: f.replace, why: String(f.why || '') });
         log(`${q.id}: check: board ${bi + 1}: "${f.find}" -> "${f.replace}" (${f.why || 'no reason given'})`);
       }
@@ -256,7 +275,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         const instead = fallbackAnswer(bi);
         return instead && { ...instead, written };
       }
-      if (board !== a.board) narrate(bi, { ...a, board });
       return { board, held: a.held, written };
     };
 
@@ -321,7 +339,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     emit('stage', { stage: 'checking', label: 'Checking the boards' });
 
     const final = { ...plan, boards: shown }, fctx = lessonContext(final);
-    const report = validateLesson(final, final.boards.map((_, i) => validateBoard(final, i, fctx)), fctx);
+    const report = validateLesson(final, final.boards.map((b, i) => reports.get(b) || validateBoard(final, i, fctx)), fctx);
     const blocking = report.errors.filter(isBlockingLessonError), shape = report.errors.filter((e) => !isBlockingLessonError(e));
     summary.lesson = { errors: blocking, shape, warnings: report.warnings.length, stats: report.stats };
     if (shape.length) log(`${q.id}: kept with ${shape.length} shape problem(s): ${shape.map((e) => e.message).join('; ')}`);

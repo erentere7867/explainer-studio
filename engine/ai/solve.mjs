@@ -42,6 +42,26 @@ function optionQuantity(s) {
 
 export const optionValue = (s) => optionQuantity(s)?.value ?? null;
 
+// Normalize LaTeX/Unicode formatting differences (subscripts, spacing, wrappers) without masking real math/number edits.
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉';
+const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const normQuestion = (s) => fold(plainMath(s))
+  .replace(/\\(?:left|right|quad|qquad)\b/g, '')
+  .replace(/\\ce\{([^{}]*)\}/g, '$1')
+  .replace(/[₀-₉]/g, (c) => String(SUBSCRIPTS.indexOf(c)))
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => `^${[...m].map((c) => SUPERSCRIPTS.indexOf(c)).join('')}`)
+  .replace(/_\{([^{}]*)\}|_([A-Za-z0-9])/g, '$1$2')
+  .replace(/\s+/g, '');
+
+function deriveSteps(facts) {
+  return Object.values(facts || {})
+    .filter((f) => f && f.trap !== true && typeof f.means === 'string' && f.means.trim())
+    .map((f) => f.means.trim())
+    .slice(0, 5);
+}
+
+const isMechanicalFailure = (msg) => /^(?:your answer could not be used:|your Python failed:|your Python recorded no facts$|the program did not call answer\(\)|numeric options need answer\(value, unit=)/.test(String(msg || ''));
+
 export function verifyAnswer(q, ans) {
   if (!ans || (!ans.option && ans.value == null)) return { problem: ans?.text ? `the answer is not a finite number (${String(ans.text).slice(0, 80)}): call answer() with its numeric value` : 'the program did not call answer()' };
   if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
@@ -294,7 +314,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
       const b = await second;
       agreement = 'agree';
       if (!passes(b) || !sameAnswer(chosen, b)) { agreement = 'escalated'; chosen = await escalate(!passes(b) ? 'the verification solve failed' : `the two solves disagree (${said(chosen)} and ${said(b)})`); }
-    } else if (passes(chosen) && chosen.rounds === 1 && chosen.verified.option != null && !chosen.corrected) agreement = 'verified-single';
+    } else if (passes(chosen) && chosen.verified.option != null && !chosen.corrected && (chosen.rounds === 1 || chosen.mechanicalRetry)) agreement = 'verified-single';
     else if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate('the solve failed'); }
     else {
       const b = await attempt('solver-b', firstLlm, { second: true });
@@ -345,7 +365,7 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
   const result = { track, model, q: ctx.q, problem: null, rounds: 0 };
   for (let round = 1; round <= 2; round++) {
     result.rounds = round;
-    const useTools = !isVerifier && ctx.tools && (track === 'solver-high' || track === 'solver-fallback' || round === 2 || alwaysTools || !isLowPrimary);
+    const useTools = !isVerifier && ctx.tools && (track === 'solver-high' || track === 'solver-fallback' || alwaysTools || !isLowPrimary);
     const sys = isVerifier ? VERIFIER_SYSTEM : (useTools ? SOLVER_SYSTEM + SOLVER_TOOLS : SOLVER_SYSTEM);
     let text;
     if (useTools) {
@@ -371,10 +391,10 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
     try {
       const solved = parseJsonAnswer(text);
       if (isVerifier) { if (!solved?.python) throw new Error('missing "python"'); }
-      else for (const k of ['asked', 'big_idea', 'steps', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
+      else for (const k of ['big_idea', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
       const fixed = solved.question, q = ctx.q;
-      // A copy that differs only in how it is written (LaTeX or plain, spacing) is the same question, not a correction.
-      const same = (a, b) => fold(plainMath(a)).replace(/\s+/g, '') === fold(plainMath(b)).replace(/\s+/g, '');
+      // A copy that differs only in how it is written (LaTeX, subscripts, spacing) is the same question, not a correction.
+      const same = (a, b) => normQuestion(a) === normQuestion(b);
       if (sent.length && fixed?.text && (!same(fixed.text, q.text) || (fixed.options || []).length !== (q.options || []).length
         || (fixed.options || []).some((o, i) => !same(o, q.options[i])))) {
         result.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
@@ -387,6 +407,10 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
       else {
         const out = JSON.parse(run.stdout.trim().split('\n').pop());
         Object.assign(run, { facts: out.facts || {}, computed: out.computed || {}, answer: out.answer });
+        if (!isVerifier && (!Array.isArray(solved.steps) || !solved.steps.length)) {
+          const steps = deriveSteps(run.facts);
+          if (steps.length) solved.steps = steps;
+        }
         if (!isVerifier && !Object.keys(run.facts).length) problem = 'your Python recorded no facts';
         else { result.verified = verifyAnswer(result.q, run.answer); problem = result.verified.problem ?? null; }
         if (problem) feedback = formatRunFeedback(run.stdout, out, result.verified || verifyAnswer({ options: result.q.options }, run.answer), { requireFacts: !isVerifier }).text;
@@ -396,6 +420,7 @@ async function solveOnce(ctx, track, model, { second = false } = {}) {
     result.problem = problem;
     if (!problem) break;
     if (round === 1) {
+      result.mechanicalRetry = isMechanicalFailure(problem);
       ctx.log(`${ctx.q.id}: ${track} problem: ${problem}`);
       msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}${feedback ? `\n\n${feedback}` : ''}\nReturn the complete corrected JSON.` });
     }
