@@ -34,6 +34,117 @@ export const dayOf = (tz = 0, at = Date.now()) => new Date(at - (Number(tz) || 0
 export const upcoming = (exams, today) => exams.filter((e) => e.date >= today);
 export const examName = (e) => e.title || KINDS[e.kind] || 'Exam';
 
+const DAY_MS = 864e5;
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const planWords = (s) => String(s || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const markWeak = (topics, weak) => topics.map((t) => (typeof t === 'string'
+  ? { title: t, weak: weak.some((w) => planWords(w).some((x) => x.length > 3 && planWords(t).includes(x))) }
+  : t));
+
+function studyDays({ today, examDate = '', days = 14, restDays = [], minSpan = 14, topicCount = 1, fromToday = false }) {
+  const cap = addDays(today, Math.min(days, 14) - 1);
+  const end = fromToday
+    ? (examDate ? [addDays(examDate, -1), cap].sort()[0] : cap)
+    : (examDate ? addDays(examDate, -1) : addDays(today, days - 1));
+  const start = fromToday ? today : (examDate ? [today, addDays(examDate, -Math.max(minSpan, 4 * topicCount))].sort().at(-1) : today);
+  const rest = new Set(Array.isArray(restDays) ? restDays : []);
+  const open = [];
+  for (let d = start; d <= end && open.length < 120; d = addDays(d, 1)) if (!rest.has(new Date(`${d}T00:00:00Z`).getUTCDay())) open.push(d);
+  return open;
+}
+
+/**
+ * Shared $0 study-plan engine for both the assistant (`plan_study` with explicit `topics`) and the course
+ * planner button (with `course`, `userJobs`, and `overview`). Respects `restDays`, `minutesPerDay`/`perDay`,
+ * lecture `notes` modules, unfinished lessons, due/shaky concepts, and Mistake Radar.
+ */
+export function studyPlan({ topics = null, course = null, today = dayOf(), examDate = '', days = 14, restDays = [], perDay = null, minutesPerDay = null, userJobs = [], overview = null } = {}) {
+  const slotsPerDay = Math.max(1, Math.min(4, Number(perDay) || (minutesPerDay ? Math.round(Number(minutesPerDay) / 25) : 2)));
+  const targetExamDate = examDate || (course ? upcoming(course.exams || [], today)[0]?.date || '' : '');
+  const weakNames = (overview?.concepts || []).filter((x) => x.status === 'shaky' || x.status === 'learning').map((x) => x.concept);
+
+  // Explicit topic sequence (assistant plan_study or custom syllabus): learn, drill next day, extra drill if weak, periodic reviews, finale.
+  if (Array.isArray(topics) && topics.length) {
+    const list = markWeak(topics, weakNames);
+    const open = studyDays({ today, examDate: targetExamDate, days, restDays, topicCount: list.length });
+    if (!open.length) return [];
+    const finale = targetExamDate && open.length >= 4 ? open.splice(-2) : [], load = new Map(), steps = [];
+    const place = (at, step) => {
+      let i = Math.min(Math.max(0, at), open.length - 1);
+      while (i < open.length - 1 && (load.get(i) || 0) >= slotsPerDay) i++;
+      load.set(i, (load.get(i) || 0) + 1);
+      steps.push({ ...step, i });
+      return i;
+    };
+    const n = list.length, reviewEvery = Math.max(2, Math.ceil(n / 3));
+    list.forEach((t, k) => {
+      const learned = place(Math.floor((k * open.length) / n), { kind: 'lesson', title: `Learn: ${t.title}`, topic: t.title });
+      const drilled = place(learned + 1, { kind: 'drill', title: `Practise: ${t.title}`, topic: t.title });
+      if (t.weak) place(drilled + 2, { kind: 'drill', title: `Practise again: ${t.title}`, topic: t.title });
+      if ((k + 1) % reviewEvery === 0 && k + 1 < n) place(drilled + 1, { kind: 'review', title: `Review: ${list.slice(Math.max(0, k + 1 - reviewEvery), k + 1).map((x) => x.title).join(', ')}` });
+    });
+    const dated = steps.sort((a, b) => a.i - b.i).map(({ i, ...s }) => ({ ...s, targetDate: open[i] }));
+    if (finale.length) dated.push({ kind: 'mock', title: 'Timed mock exam', targetDate: finale[0] }, { kind: 'review', title: 'Review your weakest ideas and the mock exam', targetDate: finale[1] });
+    return dated.slice(0, MAX_PLAN_ITEMS);
+  }
+
+  // Course-driven plan from due/shaky concepts, Mistake Radar, unfinished lessons, and lecture notes.
+  if (!course) return [];
+  const cJobs = (userJobs || []).filter((j) => j.courseId === course.id && !j.deleting);
+  const jobIds = new Set(cJobs.map((j) => j.id));
+  const matchCourse = (list) => (list || []).filter((c) => (c.courses || []).includes(course.id)
+    || (c.jobs || c.lessons?.map((l) => l.job) || []).some((jid) => jobIds.has(jid)));
+  const due = matchCourse(overview?.due), ideas = matchCourse(overview?.concepts);
+  const shaky = ideas.filter((c) => c.status === 'shaky' || c.status === 'learning').sort((a, b) => a.mastery - b.mastery);
+  const conceptSet = new Set(ideas.map((c) => c.concept));
+  const radar = (overview?.mistakeRadar || []).filter((m) => !conceptSet.size || (m.concepts || []).some((c) => conceptSet.has(c)));
+
+  const items = [];
+  const push = (it) => { if (items.length < 14) items.push(it); };
+  if (due.length) push({ title: `Review ${due.length} due ${due.length === 1 ? 'concept' : 'concepts'}: ${due.slice(0, 3).map((x) => x.concept).join(', ')}`, kind: 'review', concept: due[0].concept });
+  for (const s of shaky.slice(0, 3)) {
+    if (due.some((d) => d.concept === s.concept)) continue;
+    push({ title: `Strengthen ${s.concept} (${Math.round(s.mastery * 100)}% mastery)`, kind: 'drill', concept: s.concept });
+  }
+  for (const j of cJobs) {
+    for (const [part, l] of Object.entries(j.lessons || {})) {
+      if (l.status === 'done' && !l.resume?.done) {
+        const q = j.questions?.find((x) => x.id === l.qid);
+        push({ title: `Finish lesson: ${(q?.teach?.topic || q?.topic || q?.text || j.title || j.name || '').split('\n')[0].slice(0, 75)}`, kind: 'lesson', jobId: j.id, part });
+      }
+    }
+    if (j.kind === 'notes') {
+      const doneIds = new Set(Object.values(j.lessons || {}).filter((l) => l.resume?.done).map((l) => l.qid));
+      for (const t of (j.topics || []).slice(0, 5)) {
+        if (doneIds.has(t.id)) continue;
+        push({ title: `Learn: ${t.title}`, kind: 'lesson', topic: t.title, jobId: j.id, concept: t.concepts?.[0] || '' });
+      }
+    } else if (j.status === 'ready' && j.kind !== 'topic') {
+      const started = new Set(Object.values(j.lessons || {}).map((l) => l.qid));
+      for (const q of (j.questions || []).filter((x) => !started.has(x.id)).slice(0, 2)) {
+        push({ title: `Work through ${q.topic || q.text.split('\n')[0].slice(0, 70)}`, kind: 'lesson', jobId: j.id });
+      }
+    }
+  }
+  if (radar[0]) push({ title: `Fix recurring slip: ${radar[0].category}`, kind: 'drill', concept: radar[0].concepts?.[0] || '' });
+  if (!items.length) {
+    push({ title: `Run a 5-min diagnostic quiz for ${course.name}`, kind: 'drill', topic: course.name });
+    push({ title: `Learn the core foundations of ${course.name}`, kind: 'lesson', topic: `${course.name} fundamentals` });
+  }
+  push({ title: `Timed Mock Exam · ${course.name}`, kind: 'mock', topic: course.name });
+  push({ title: `Review ${course.name} Living Cheat Sheet & personal traps`, kind: 'notes', topic: course.name });
+
+  const open = studyDays({ today, examDate: targetExamDate, days, restDays, fromToday: true });
+  if (!open.length) return items.map((it) => ({ ...it, targetDate: today }));
+  const load = new Map();
+  return items.map((it, idx) => {
+    let i = items.length === 1 ? 0 : Math.min(open.length - 1, Math.round((idx / (items.length - 1)) * (open.length - 1)));
+    while (i < open.length - 1 && (load.get(i) || 0) >= slotsPerDay) i++;
+    load.set(i, (load.get(i) || 0) + 1);
+    return { ...it, targetDate: open[i] };
+  });
+}
+
 const SAYS = {
   'high-school': 'High-school student.', university: 'University student.', self: 'Studies on their own.',
   slower: 'Go slower: smaller steps, nothing skipped.', faster: 'Go faster: skip what is routine at their level.',

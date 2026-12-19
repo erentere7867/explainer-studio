@@ -41,7 +41,7 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 |---|---|---|
 | Home (greeting, ask box, continue, plan, courses, library) | `home.js`, `today.js`, `ask.js` | `#/` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
-| Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js` | `#/l/<job>/<part>` |
+| Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js`, `explore.js` | `#/l/<job>/<part>` |
 | Tutor beside a lesson | `tutor.js`, `quiz.js`, `judge.js` | inside the lesson |
 | Practice and review | `review.js`, `quiz.js` | `#/review` |
 | Calendar | `calendar.js` | `#/calendar` |
@@ -72,14 +72,18 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
 **Where:**
 - `server.mjs` wires everything: config, SQLite, auth, billing, jobs, and the ordered list of route handlers.
 - `config.mjs` reads every `APP_*` environment variable. New settings go there.
-- Routes, one file per area in `routes/`: `account`, `auth`, `agent` (assistant), `jobs` (uploads, topic requests),
-  `lessons`, `learning` (review, practice, mastery hooks), `memory` (profile, courses, exams, study plan), `reminders`,
-  `tutor`, `media` (static files and lesson output).
-- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, question bank, usage), `memory.mjs` (profile, courses,
-  exams), `learner.mjs` (mastery, spaced repetition, Mistake Radar, readiness), `threads.mjs` (assistant threads),
-  `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits).
-- Lessons: `jobs.mjs` (job lifecycle, queue, cache, announcements), `jobs/runner.mjs` (spawns the engine with a
-  watchdog), `jobs/live.mjs` (streams boards over SSE), `state.mjs` (engine events → job state).
+- Routes, one file per area in `routes/`: `account`, `auth`, `agent` (assistant), `jobs` (uploads, topic requests,
+  course/job cheat sheets, `$0` `personalFocus` metadata), `lessons`, `learning` (concept-first interleaved review,
+  practice, twins, `autoCompletePlan`, unified mistake history), `memory` (profile, courses, exams, study plan),
+  `reminders`, `tutor`, `media` (static files, lesson output, allow-listed `/engine/shared/*.mjs`).
+- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, question bank with `fallbackLevel` lookup, usage),
+  `memory.mjs` (profile, courses, exams, unified `studyPlan()` engine), `learner.mjs` (mastery, spaced repetition,
+  time-decayed resolvable Mistake Radar, readiness, `personalFocus`, course-linked `sources`), `threads.mjs`
+  (assistant threads), `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits), `quiz-service.mjs`
+  (question-bank lookup, progressive hints, `$0` isomorphic twins).
+- Lessons: `jobs.mjs` (job lifecycle, queue, clean shared lesson cache free of per-student mastery, announcements,
+  cleanup), `jobs/runner.mjs` (spawns the engine with a watchdog), `jobs/live.mjs` (streams boards over SSE),
+  `state.mjs` (engine events → job state).
 - Accounts and money: `auth.mjs` (email code, Google, Apple; session cookie), `entitlements.mjs` (what a plan allows),
   `billing.mjs` + `billing-paddle.mjs` (web) + `billing-revenuecat.mjs` (app stores).
 - Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, CSP), `sse.mjs`, `sqlite.mjs`, `mail.mjs`,
@@ -104,7 +108,8 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
   instead of dropping it), `numbers.mjs`, `compile.mjs`.
 - `build.mjs` turns a settled board into a playable segment; `dsl.mjs` renders KaTeX and text; `runtime.js` is the
   player inside the lesson page; `style.css` holds the board styles.
-- `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, units and text helpers.
+- `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, units, text helpers,
+  `answer-check.mjs` (`$0` misconception diagnosis), and `expr.mjs` (safe expression parsing/evaluation).
 - `render.mjs` makes video files.
 
 **How:** the engine runs as a child process and reports progress as events on stdout (`events.mjs`). Keep it free of

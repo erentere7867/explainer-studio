@@ -3,7 +3,7 @@
 // student says yes; dates and times are worked out here, never by the model.
 import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
-import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf, examName, upcoming } from './memory.mjs';
+import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf, examName, studyPlan, upcoming } from './memory.mjs';
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
@@ -44,7 +44,6 @@ const DATE = str('YYYY-MM-DD.'), TITLE = str('Optional title.');
 const bad = (message) => httpError(400, message);
 const DAY = 864e5;
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
-const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : `${-n} day${n === -1 ? '' : 's'} ago`);
 const weekday = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -99,41 +98,6 @@ function lessonRows(c) {
   }
   return rows.sort((a, b) => b.at - a.at);
 }
-
-/**
- * A dated study plan from topics in teaching order: each topic is learned (a lesson) and practised the next study
- * day; a weak topic is practised again a few days later; reviews revisit what came before; a timed mock exam two days
- * before the exam and a last review the day before. `perDay` steps fit in a day.
- */
-export function studyPlan({ topics, today, examDate = '', days = 14, restDays = [], perDay = 2 }) {
-  // An exam far away is planned for its last weeks (about four days a topic, at least two weeks), not smeared over months.
-  const end = examDate ? addDays(examDate, -1) : addDays(today, days - 1), open = [];
-  const start = examDate ? [today, addDays(examDate, -Math.max(14, 4 * topics.length))].sort().at(-1) : today;
-  for (let d = start; d <= end && open.length < 120; d = addDays(d, 1)) if (!restDays.includes(new Date(`${d}T00:00:00Z`).getUTCDay())) open.push(d);
-  if (!open.length) return [];
-  const finale = examDate && open.length >= 4 ? open.splice(-2) : [], load = new Map(), steps = [];
-  const place = (at, step) => {
-    let i = Math.min(Math.max(0, at), open.length - 1);
-    while (i < open.length - 1 && (load.get(i) || 0) >= perDay) i++;
-    load.set(i, (load.get(i) || 0) + 1);
-    steps.push({ ...step, i });
-    return i;
-  };
-  const n = topics.length, reviewEvery = Math.max(2, Math.ceil(n / 3));
-  topics.forEach((t, k) => {
-    const learned = place(Math.floor((k * open.length) / n), { kind: 'lesson', title: `Learn: ${t.title}`, topic: t.title });
-    const drilled = place(learned + 1, { kind: 'drill', title: `Practise: ${t.title}`, topic: t.title });
-    if (t.weak) place(drilled + 2, { kind: 'drill', title: `Practise again: ${t.title}`, topic: t.title });
-    if ((k + 1) % reviewEvery === 0 && k + 1 < n) place(drilled + 1, { kind: 'review', title: `Review: ${topics.slice(Math.max(0, k + 1 - reviewEvery), k + 1).map((x) => x.title).join(', ')}` });
-  });
-  const dated = steps.sort((a, b) => a.i - b.i).map(({ i, ...s }) => ({ ...s, targetDate: open[i] }));
-  if (finale.length) dated.push({ kind: 'mock', title: 'Timed mock exam', targetDate: finale[0] }, { kind: 'review', title: 'Review your weakest ideas and the mock exam', targetDate: finale[1] });
-  return dated.slice(0, 40);
-}
-
-const words = (s) => String(s || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-/** Topics whose words meet a weak idea of the student's are marked weak (practised twice). */
-const markWeak = (topics, weak) => topics.map((title) => ({ title, weak: weak.some((w) => words(w).some((x) => x.length > 3 && words(title).includes(x))) }));
 
 // Fixed tool order (cached prompt prefix; append any future tools at the end).
 export const TOOLS = [
@@ -247,7 +211,10 @@ export const TOOLS = [
       const patch = Object.fromEntries(['pace', 'order', 'language'].filter((k) => a[k] != null).map((k) => [k, a[k]]));
       if (!Object.keys(patch).length) throw bad('say what changes: pace, order or language');
       const { profile: p } = c.memory.setProfile(c.uid, patch);
-      return { content: `Saved. Now: pace ${p.pace}, ${ORDERS[p.order]?.toLowerCase() || 'no fixed order'}, answers in ${LANGUAGES[p.language]}. Lessons made from now on follow it.`, ui: { ...card({ type: 'memory' }), refresh: 'memory' } };
+      const langNote = patch.language
+        ? ` Tutor and assistant replies use ${LANGUAGES[p.language]}; cached lessons stay in their original language.`
+        : ' Lessons made from now on follow it.';
+      return { content: `Saved. Now: pace ${p.pace}, ${ORDERS[p.order]?.toLowerCase() || 'no fixed order'}, answers in ${LANGUAGES[p.language]}.${langNote}`, ui: { ...card({ type: 'memory' }), refresh: 'memory' } };
     },
   },
   {
@@ -350,9 +317,8 @@ export const TOOLS = [
       if (!list.length) throw bad('give the topics to plan, in teaching order');
       const exams = upcoming(course.exams || [], c.today), exam = exam_id ? exams.find((e) => e.id === String(exam_id)) : exams[0];
       if (exam_id && !exam) throw bad('no upcoming exam with that id on this course');
-      const weak = (c.learning?.overview(c.tz, c.uid)?.concepts || []).filter((x) => x.status === 'shaky' || x.status === 'learning').map((x) => x.concept);
-      const perDay = Math.max(1, Math.min(4, Math.round((Number(minutes_per_day) || 45) / 25)));
-      const steps = studyPlan({ topics: markWeak(list, weak), today: c.today, examDate: exam?.date || '', restDays: (Array.isArray(rest_days) ? rest_days : []).map((d) => WEEKDAYS.indexOf(String(d).toLowerCase())).filter((d) => d >= 0), perDay });
+      const overview = c.learning?.overview(c.tz, c.uid);
+      const steps = studyPlan({ topics: list, overview, today: c.today, examDate: exam?.date || '', restDays: (Array.isArray(rest_days) ? rest_days : []).map((d) => WEEKDAYS.indexOf(String(d).toLowerCase())).filter((d) => d >= 0), minutesPerDay: Number(minutes_per_day) || 45 });
       if (!steps.length) throw bad('there is no study day left before that exam');
       const saved = c.memory.replacePlan(c.uid, course.id, steps, { keepDone: true });
       const first = steps.slice(0, 3).map((s) => `${shortDay(s.targetDate)}: ${s.title}`).join('; ');
@@ -456,11 +422,18 @@ export function studentBlock({ profile: p, courses, preferences }, today, summar
   ].join('\n');
 }
 
-/** Where the student stands, coarsely (names, not percentages, so it changes rarely and the cached prefix holds). */
+/** Where the student stands, coarsely (names, not percentages or counts of slips, so the cached prefix holds). */
 export function standingLine(overview, reminders = []) {
   const weak = (overview?.concepts || []).filter((x) => x.status === 'shaky').map((x) => x.concept).slice(0, 4);
-  const parts = [weak.length && `shaky ideas: ${weak.join(', ')}`, overview?.counts?.due && `${overview.counts.due} idea(s) due for review`,
-    reminders.length && `${reminders.length} reminder(s) set`].filter(Boolean);
+  const topSlip = overview?.mistakeRadar?.[0]?.category || '';
+  const todayPlan = overview?.todayPlan || '';
+  const parts = [
+    weak.length && `shaky ideas: ${weak.join(', ')}`,
+    overview?.counts?.due && `${overview.counts.due} idea(s) due for review`,
+    topSlip && `top slip pattern: ${topSlip}`,
+    todayPlan && `today's plan: ${clip(todayPlan, 80, true)}`,
+    reminders.length && `${reminders.length} reminder(s) set`,
+  ].filter(Boolean);
   return parts.length ? `Where they stand: ${parts.join('; ')}.` : null;
 }
 

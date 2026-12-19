@@ -79,19 +79,10 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
     }
     const overview = learning?.overview ? learning.overview(0, user.id) : null;
     const jobIds = new Set(cJobs.map((j) => j.id));
-    const cConcepts = (overview?.concepts || []).filter((c) => (c.jobs || []).some((id) => jobIds.has(id)) || conceptSet.has(c.concept));
+    const cConcepts = (overview?.concepts || []).filter((c) => (c.courses || []).includes(course.id) || (c.jobs || []).some((id) => jobIds.has(id)) || conceptSet.has(c.concept));
     for (const c of cConcepts) conceptSet.add(c.concept);
     const personalTraps = (overview?.mistakeRadar || []).filter((m) => !conceptSet.size || (m.concepts || []).some((c) => conceptSet.has(c)));
-    const breakdown = { secure: 0, learning: 0, shaky: 0, new: 0 };
-    let wSum = 0, wTot = 0;
-    for (const c of cConcepts) {
-      breakdown[c.status] = (breakdown[c.status] || 0) + 1;
-      const w = 0.25 + 0.75 * (c.confidence || 0);
-      wSum += (c.status === 'new' ? 0.25 : c.status === 'secure' ? Math.max(c.mastery, 0.85) : c.mastery) * w;
-      wTot += w;
-    }
-    const pct = wTot > 0 ? Math.max(0, Math.min(100, Math.round((wSum / wTot) * 100))) : null;
-    const readiness = pct != null ? { pct, percent: pct, label: pct >= 80 ? 'Exam ready' : pct >= 55 ? 'Building momentum' : 'Needs practice', breakdown } : null;
+    const readiness = cConcepts.length ? (learning?.readinessFor?.(user.id, { courseId: course.id, conceptSet }) || null) : null;
     return {
       courseId: course.id, title: course.name, subject: course.name, exam: course.exam || '', exams: course.exams || [],
       readiness, constants, formulas, traps, personalTraps, questions,
@@ -143,7 +134,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
           if (title) job.title = title; else delete job.title;
         }
         jobs.changed(job, { now: true });
-        return reply(res, 200, { ok: true, job: jobs.publicJob(job) });
+        return reply(res, 200, { ok: true, job: jobs.publicJobFor(user, job) });
       }
       const r = await jobs.deleteJob(job);
       return reply(res, r.ok ? 200 : (r.status || 409), r.ok ? { ok: true } : { error: r.error });
@@ -161,7 +152,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
         depth: body.depth || 'standard', settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
         courseId: courseObj ? courseObj.id : null,
       });
-      return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJob(r.job) })
+      return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJobFor(user, r.job) })
         : reply(res, r.status || 400, { error: r.error || 'the lesson could not be started' });
     }
     const ccs = /^\/api\/courses\/([a-f0-9]{12})\/cheatsheet$/.exec(p);

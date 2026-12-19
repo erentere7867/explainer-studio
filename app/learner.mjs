@@ -12,7 +12,7 @@ const SIGNALS = {
 };
 const ACTIVE = ['finished', 'check', 'quiz', 'review'];
 
-const halfLife = (st) => 14 + 2 * (st.gap || 0);
+const halfLife = (st) => Math.max(14, 2 * (st.gap || 0));
 const evidenceAt = (st, t) => {
   const f = st.at ? 0.5 ** (Math.max(0, t - st.at) / DAY / halfLife(st)) : 1;
   return { s: (st.s || 0) * f, w: (st.w || 0) * f };
@@ -28,7 +28,9 @@ function schedule(st, kind, o, t) {
   const sig = SIGNALS[kind], gap = st.gap || 0;
   if (sig.graded) {
     if (o < PASS) { const next = Math.max(1, gap * 0.25); return { gap: next, sched: t, due: Math.round(t + next * DAY), lapses: (st.lapses || 0) + 1 }; }
-    if (gap && t - st.sched < (gap * DAY) / 2) return {};
+    // Advance overdue or struggle-pulled due dates; only skip rescheduling right after a normal graded pass.
+    const dueSoon = st.due != null && st.due <= t + DAY;
+    if (gap && st.sched != null && t - st.sched < (gap * DAY) / 2 && !dueSoon) return {};
     const next = Math.min(MAX_GAP, Math.max(1, gap) * (1.5 + 1.5 * mastery(st, t)));
     return { gap: next, sched: t, due: Math.round(t + next * DAY) };
   }
@@ -127,15 +129,19 @@ const detail = (x, quoted) => {
   return why.length ? `${x.concept} (${why.join(', ')})` : x.concept;
 };
 const GROUPS = [['secure', (x) => x.concept], ['shaky', detail], ['learning', (x) => x.concept], ['new', (x) => x.concept]];
-function renderProfile(items) {
+function renderProfile(items, slips = []) {
   const quoted = new Set();
-  return GROUPS.map(([k, f]) => [k, items.filter((x) => x.status === k).map((x) => f(x, quoted))])
-    .filter(([, l]) => l.length).map(([k, l]) => `${k[0].toUpperCase() + k.slice(1)}: ${l.join(', ')}.`).join(' ');
+  return [
+    ...GROUPS.map(([k, f]) => [k, items.filter((x) => x.status === k).map((x) => f(x, quoted))])
+      .filter(([, l]) => l.length).map(([k, l]) => `${k[0].toUpperCase() + k.slice(1)}: ${l.join(', ')}.`),
+    slips.length ? `Recurring slips: ${slips.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
 }
-export function profileText(items, max = 120) {
+export function profileText(items, max = 120, slips = []) {
   const list = [...items];
-  while (list.length && tokens(renderProfile(list)) > max) list.pop();
-  return renderProfile(list);
+  while (list.length && tokens(renderProfile(list, slips)) > max) list.pop();
+  const out = renderProfile(list, slips);
+  return tokens(out) > max ? renderProfile(list) : out;
 }
 
 const MISTAKE_RULES = [
@@ -173,17 +179,19 @@ export function openLearner(fileOrDb) {
     CREATE UNIQUE INDEX IF NOT EXISTS events_once ON events (user, kind, ref) WHERE ref IS NOT NULL;
     CREATE TABLE IF NOT EXISTS concepts (user TEXT NOT NULL, concept TEXT NOT NULL, s REAL NOT NULL DEFAULT 0, w REAL NOT NULL DEFAULT 0, at INTEGER, met INTEGER, seen INTEGER, attempts INTEGER NOT NULL DEFAULT 0, correct INTEGER NOT NULL DEFAULT 0, lost INTEGER NOT NULL DEFAULT 0, wrong INTEGER NOT NULL DEFAULT 0, mistake TEXT, gap REAL NOT NULL DEFAULT 0, sched INTEGER, due INTEGER, lapses INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, concept));
     CREATE INDEX IF NOT EXISTS concepts_user_due ON concepts (user, due) WHERE due IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL, part TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
+    CREATE TABLE IF NOT EXISTS sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL DEFAULT '', part TEXT NOT NULL DEFAULT '', course_id TEXT, at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
     CREATE TABLE IF NOT EXISTS rounds (id TEXT PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, lesson TEXT, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS rounds_user ON rounds (user, status, lesson, at);`);
+  if (!q('PRAGMA table_info(sources)').all().some((c) => c.name === 'course_id')) db.exec('ALTER TABLE sources ADD COLUMN course_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS sources_user_course ON sources (user, course_id) WHERE course_id IS NOT NULL');
   const st = {
     event: q('INSERT INTO events (user, kind, at, job, part, concepts, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING'),
     get: q('SELECT * FROM concepts WHERE user = ? AND concept = ?'),
     all: q('SELECT * FROM concepts WHERE user = ? ORDER BY seen DESC'),
     put: q(`INSERT OR REPLACE INTO concepts (user, concept, ${FIELDS.join(', ')}) VALUES (?, ?, ${FIELDS.map(() => '?').join(', ')})`),
-    source: q('INSERT OR REPLACE INTO sources (user, concept, job, part, at) VALUES (?, ?, ?, ?, ?)'),
-    sources: q('SELECT job, part, at FROM sources WHERE user = ? AND concept = ? ORDER BY at DESC'),
-    allSources: q('SELECT concept, job, part, at FROM sources WHERE user = ? ORDER BY at DESC'),
+    source: q('INSERT OR REPLACE INTO sources (user, concept, job, part, course_id, at) VALUES (?, ?, ?, ?, ?, ?)'),
+    sources: q('SELECT job, part, course_id, at FROM sources WHERE user = ? AND concept = ? ORDER BY at DESC'),
+    allSources: q('SELECT concept, job, part, course_id, at FROM sources WHERE user = ? ORDER BY at DESC'),
     sourcesForJob: q('SELECT DISTINCT concept FROM sources WHERE user = ? AND job = ?'),
     eventsForJob: q('SELECT concepts FROM events WHERE user = ? AND job = ?'),
     deleteSourcesByJob: q('DELETE FROM sources WHERE user = ? AND job = ?'),
@@ -194,22 +202,22 @@ export function openLearner(fileOrDb) {
     hasSource: q('SELECT 1 FROM sources WHERE user = ? AND concept = ? LIMIT 1'),
     had: q('SELECT 1 FROM events WHERE user = ? AND kind = ? AND ref = ?'),
     active: q(`SELECT at FROM events WHERE user = ? AND at >= ? AND kind IN (${ACTIVE.map(() => '?').join(', ')})`),
-    mistakeEvents: q("SELECT kind, at, job, part, concepts, data FROM events WHERE user = ? AND kind IN ('quiz', 'review', 'check') ORDER BY at DESC, id DESC LIMIT 120"),
+    mistakeEvents: q("SELECT kind, at, job, part, concepts, data, ref FROM events WHERE user = ? AND kind IN ('quiz', 'review', 'check') ORDER BY at DESC, id DESC LIMIT 200"),
     saveRound: q('INSERT OR REPLACE INTO rounds (id, user, at, status, lesson, body) VALUES (?, ?, ?, ?, ?, ?)'),
     round: q('SELECT body FROM rounds WHERE user = ? AND id = ?'),
-    ready: q("SELECT body FROM rounds WHERE user = ? AND status = 'ready' AND lesson = ? AND at >= ? ORDER BY at DESC LIMIT 1"),
     recent: q("SELECT body FROM rounds WHERE user = ? AND status = 'served' ORDER BY at DESC LIMIT ?"),
   };
   const row = (r) => r && { ...r };
+  const mapSource = (r) => ({ job: r.job || null, part: r.job && r.part ? r.part : null, courseId: r.course_id || null, at: r.at });
   const states = (user) => st.all.all(user).map(row);
   const allSources = (user) => {
     const map = new Map();
-    for (const r of st.allSources.all(user)) (map.get(r.concept) || (map.set(r.concept, []), map.get(r.concept))).push({ job: r.job, part: r.part, at: r.at });
+    for (const r of st.allSources.all(user)) (map.get(r.concept) || (map.set(r.concept, []), map.get(r.concept))).push(mapSource(r));
     return map;
   };
   const lessonsForConcept = (user, concept, jobs, sourcesMap = null, limit = 5) => {
-    const key = normalizeConcept(concept), srcs = sourcesMap ? (sourcesMap.get(key) || []) : st.sources.all(user, key);
-    return srcs.map(({ job: id, part }) => {
+    const key = normalizeConcept(concept), srcs = sourcesMap ? (sourcesMap.get(key) || []) : st.sources.all(user, key).map(mapSource);
+    return srcs.filter((s) => s.job && s.part).map(({ job: id, part }) => {
       const j = lookupJob(jobs, id), l = j?.lessons?.[part];
       if (!l) return null;
       const qItem = j.questions?.find((x) => x.id === l.qid);
@@ -217,36 +225,67 @@ export function openLearner(fileOrDb) {
     }).filter(Boolean).slice(0, limit);
   };
 
-  const mistakeRadar = (user, limit = 5, { states: preStates = null, filterConcepts = null } = {}) => {
+  const isCleanPass = (ev, data) => {
+    if (data?.mistake) return false;
+    if (ev.kind === 'quiz' || ev.kind === 'review') return data?.correct === true && !(data?.hintsUsed > 0) && (data?.tries ?? 1) <= 1;
+    if (ev.kind === 'check') return data?.status === 'right' || ((data?.ticks || 0) > 0 && !(data?.crosses || 0));
+    return false;
+  };
+
+  const parseMistakeEvents = (user) => st.mistakeEvents.all(user).map((ev) => ({
+    kind: ev.kind, at: ev.at || 0, concepts: safeJsonParse(ev.concepts, []).map(normalizeConcept).filter(Boolean), data: safeJsonParse(ev.data, {}),
+  }));
+
+  const mistakeRadar = (user, limit = 5, { states: preStates = null, events: preEvents = null, filterConcepts = null, now = Date.now() } = {}) => {
     const scope = filterConcepts ? new Set([...filterConcepts].map(normalizeConcept).filter(Boolean)) : null;
+    const events = preEvents || parseMistakeEvents(user);
     const buckets = new Map(), seen = new Set();
-    const add = (mistakeText, conceptList = [], at = 0) => {
+    const add = (mistakeText, normList = [], at = 0) => {
       const text = String(mistakeText || '').trim();
       if (!text) return;
-      const normList = conceptList.map(normalizeConcept).filter(Boolean);
       if (scope && !normList.some((c) => scope.has(c))) return;
       const category = classifyMistake(text);
-      const entry = buckets.get(category) || { category, count: 0, example: text, concepts: new Set(), latestAt: at };
+      const decay = 0.5 ** (Math.max(0, now - at) / DAY / 14);
+      const entry = buckets.get(category) || { category, count: 0, weight: 0, example: text, concepts: new Set(), latestAt: at };
       buckets.set(category, entry);
       entry.count++;
+      entry.weight += decay;
       if (at > entry.latestAt) { entry.latestAt = at; entry.example = text; }
       for (const nc of normList) { entry.concepts.add(nc); seen.add(`${nc}::${text}`); }
     };
-    for (const ev of st.mistakeEvents.all(user)) {
-      const data = safeJsonParse(ev.data, {});
-      if (data?.mistake) add(data.mistake, safeJsonParse(ev.concepts, []), ev.at || 0);
-    }
+    for (const ev of events) if (ev.data?.mistake) add(ev.data.mistake, ev.concepts, ev.at);
     for (const s of (preStates || states(user))) if (s.mistake && !seen.has(`${s.concept}::${s.mistake}`)) add(s.mistake, [s.concept], s.at || s.seen || 0);
-    return [...buckets.values()].sort((a, b) => (b.count - a.count) || (b.latestAt - a.latestAt)).slice(0, Math.max(1, limit))
-      .map(({ category, count, example, concepts }) => ({ category, count, example, concepts: [...concepts] }));
+    const active = [];
+    for (const entry of buckets.values()) {
+      // Count consecutive clean graded passes on this category's concepts after the latest slip.
+      let cleanStreak = 0;
+      for (const ev of events) {
+        if (ev.at <= entry.latestAt) break;
+        if (!ev.concepts.some((c) => entry.concepts.has(c))) continue;
+        if (isCleanPass(ev, ev.data)) cleanStreak++;
+        else break;
+      }
+      if (cleanStreak >= 2) continue;
+      const weight = entry.weight * (cleanStreak === 1 ? 0.5 : 1);
+      if (weight < 0.25) continue;
+      active.push({ category: entry.category, count: entry.count, weight: two(weight), example: entry.example, concepts: [...entry.concepts], latestAt: entry.latestAt });
+    }
+    return active.sort((a, b) => (b.weight - a.weight) || (b.latestAt - a.latestAt)).slice(0, Math.max(1, limit))
+      .map(({ category, count, weight, example, concepts }) => ({ category, count, weight, example, concepts }));
   };
 
-  const examReadiness = (user, jobs, now = Date.now(), { scopeJob = null, states: preStates = null, sourcesMap = null } = {}) => {
+  const examReadiness = (user, jobs, now = Date.now(), { scopeJob = null, courseId = null, conceptSet = null, states: preStates = null, sourcesMap = null } = {}) => {
     const allStates = preStates || states(user), breakdown = { secure: 0, learning: 0, shaky: 0, new: 0 };
     if (!allStates.length) return { pct: 0, percent: 0, label: 'Needs practice', breakdown };
     const targetJob = scopeJob || (!Array.isArray(jobs) && !(jobs instanceof Map) && jobs?.id ? jobs : null);
     let scoped = allStates;
-    if (targetJob) {
+    if (courseId) {
+      const srcMap = sourcesMap || allSources(user);
+      const jobIds = new Set(jobEntries(jobs).filter((j) => j.courseId === courseId && !j.deleting).map((j) => j.id));
+      const wanted = new Set([...(conceptSet || [])].map(normalizeConcept).filter(Boolean));
+      scoped = allStates.filter((s) => wanted.has(s.concept) || (srcMap.get(s.concept) || []).some((src) => src.courseId === courseId || (src.job && jobIds.has(src.job))));
+      if (!scoped.length) return null;
+    } else if (targetJob) {
       const srcMap = sourcesMap || allSources(user), jobConcepts = new Set((targetJob.questions || []).flatMap((x) => lessonConcepts({ question: x })));
       const filtered = allStates.filter((s) => jobConcepts.has(s.concept) || (srcMap.get(s.concept) || []).some((src) => src.job === targetJob.id));
       if (filtered.length) scoped = filtered;
@@ -264,11 +303,11 @@ export function openLearner(fileOrDb) {
 
   const recommendedNext = (user, jobs, now = Date.now(), { states: preStates = null, sourcesMap = null, radar: preRadar = null } = {}) => {
     const allStates = preStates || states(user), srcMap = sourcesMap || allSources(user);
-    const due = allStates.filter((s) => s.due && s.due <= now && lessonsForConcept(user, s.concept, jobs, srcMap).length > 0)
+    const due = allStates.filter((s) => s.due && s.due <= now)
       .sort((a, b) => a.due - b.due || mastery(a, now) - mastery(b, now));
     if (due.length) return { title: `Review ${due.length} due ${due.length === 1 ? 'concept' : 'concepts'}`, subtitle: due.slice(0, 3).map((s) => s.concept).join(' · '), route: '/review', cta: 'Start review' };
-    const radar = preRadar || mistakeRadar(user, 3, { states: allStates });
-    if (radar[0]?.count >= 2) return { title: `Drill: ${radar[0].category}`, subtitle: radar[0].example || `${radar[0].count} recurring slips`, route: `/review?mistake=${encodeURIComponent(radar[0].category)}`, cta: 'Drill now' };
+    const radar = preRadar || mistakeRadar(user, 3, { states: allStates, now });
+    if (radar[0]?.count >= 2 && (radar[0].weight ?? radar[0].count) >= 1.5) return { title: `Drill: ${radar[0].category}`, subtitle: radar[0].example || `${radar[0].count} recurring slips`, route: `/review?mistake=${encodeURIComponent(radar[0].category)}`, cta: 'Drill now' };
     const shaky = allStates.filter((s) => statusOf(s, now) === 'shaky').sort((a, b) => mastery(a, now) - mastery(b, now));
     if (shaky.length) {
       const s = shaky[0], lessons = lessonsForConcept(user, s.concept, jobs, srcMap);
@@ -297,6 +336,47 @@ export function openLearner(fileOrDb) {
     return null;
   };
 
+  const personalFocusContext = (user, now = Date.now()) => {
+    const allStates = states(user), events = parseMistakeEvents(user);
+    return { states: allStates, events, radar: mistakeRadar(user, 2, { states: allStates, events, now }), now };
+  };
+
+  const personalFocus = (user, concepts = [], nowOrCached = Date.now()) => {
+    const cached = nowOrCached && typeof nowOrCached === 'object' ? nowOrCached : null;
+    const now = cached ? (cached.now ?? Date.now()) : (nowOrCached ?? Date.now());
+    const scope = new Set((Array.isArray(concepts) ? concepts : [concepts]).map(normalizeConcept).filter(Boolean));
+    const allStates = cached?.states ?? states(user);
+    const inScope = scope.size ? allStates.filter((s) => scope.has(s.concept)) : allStates;
+    const shaky = inScope.filter((s) => statusOf(s, now) === 'shaky').sort((a, b) => mastery(a, now) - mastery(b, now))[0];
+    if (shaky) {
+      return {
+        label: `Focus: ${shaky.concept}`,
+        tip: shaky.mistake ? `Watch out: ${clip(shaky.mistake, 90, true)}` : `You've found ${shaky.concept} tricky — take those steps slowly.`,
+        concept: shaky.concept,
+      };
+    }
+    const cachedRadar = cached?.radar;
+    const scopedRadar = scope.size
+      ? (cached?.events
+        ? mistakeRadar(user, 2, { states: allStates, events: cached.events, filterConcepts: scope, now })
+        : cachedRadar
+          ? cachedRadar.filter((m) => (m.concepts || []).some((c) => scope.has(normalizeConcept(c)))).slice(0, 2)
+          : mistakeRadar(user, 2, { states: allStates, filterConcepts: scope, now }))
+      : [];
+    const baseRadar = cachedRadar || mistakeRadar(user, 2, { states: allStates, events: cached?.events, now });
+    const topSlip = scopedRadar.find((m) => m.weight >= 1 || m.count >= 2)
+      || baseRadar.find((m) => m.count >= 2 && m.weight >= 1)
+      || null;
+    if (topSlip) {
+      return {
+        label: `Watch for: ${topSlip.category}`,
+        tip: topSlip.example ? `Recent slip: ${clip(topSlip.example, 90, true)}` : `Double-check ${topSlip.category.toLowerCase()} on each step.`,
+        ...(topSlip.concepts?.[0] && { concept: topSlip.concepts[0] }),
+      };
+    }
+    return null;
+  };
+
   const conceptDetail = (user, conceptName, jobs, now = Date.now()) => {
     const canonical = normalizeConcept(conceptName), s = row(st.get.get(user, canonical)), stObj = s || { ...ZERO }, mistakeMap = new Map();
     for (const ev of st.mistakeEvents.all(user)) {
@@ -317,7 +397,7 @@ export function openLearner(fileOrDb) {
   };
 
   return {
-    record(user, { kind, at = Date.now(), job = null, part = null, concepts = [], o, data = null, ref = null }) {
+    record(user, { kind, at = Date.now(), job = null, part = null, courseId = null, concepts = [], o, data = null, ref = null }) {
       if (!SIGNALS[kind]) throw new Error(`unknown signal "${kind}"`);
       const list = [...new Set(concepts.map(normalizeConcept).filter(Boolean))];
       return tx(() => {
@@ -325,14 +405,15 @@ export function openLearner(fileOrDb) {
         return list.map((concept) => {
           const before = row(st.get.get(user, concept)), after = applySignal(before || {}, { kind, o, mistake: data?.mistake }, at);
           st.put.run(user, concept, ...FIELDS.map((f) => after[f] ?? ZERO[f] ?? null));
-          if (job && part) st.source.run(user, concept, job, part, at);
+          if (job && part) st.source.run(user, concept, job, part, courseId || null, at);
+          else if (courseId) st.source.run(user, concept, '', `course:${courseId}`, courseId, at);
           return { concept, before: before ? mastery(before, at) : null, after: mastery(after, at), status: statusOf(after, at), due: after.due ?? null };
         });
       });
     },
     had: (user, kind, ref) => !!st.had.get(user, kind, ref),
     state: (user, concept) => row(st.get.get(user, normalizeConcept(concept))) || null,
-    states, sources: (user, concept) => st.sources.all(user, normalizeConcept(concept)).map(row),
+    states, sources: (user, concept) => st.sources.all(user, normalizeConcept(concept)).map(mapSource),
     allSources, lessonsForConcept,
     purgeJob(user, jobId) {
       const jid = String(jobId || '');
@@ -362,19 +443,23 @@ export function openLearner(fileOrDb) {
     },
     streak: (user, { t = Date.now(), tz = 0 } = {}) => streakOf(st.active.all(user, t - 400 * DAY, ...ACTIVE).map((r) => dayOf(r.at, tz)), dayOf(t, tz)),
     learnerProfile(user, concepts = [], t = Date.now()) {
-      const all = new Map(states(user).map((s) => [s.concept, s]));
+      const allStates = states(user), all = new Map(allStates.map((s) => [s.concept, s]));
       const item = (concept) => { const s = all.get(concept); return s ? { ...s, status: statusOf(s, t) } : { concept, status: 'new' }; };
       const here = [...new Set(concepts.map(normalizeConcept).filter(Boolean))];
       const rest = [...all.keys()].filter((c) => !here.includes(c)).map(item).filter((x) => x.status !== 'new');
       const rank = { shaky: 0, secure: 1, learning: 2 };
-      return profileText([...here.map(item), ...rest.sort((a, b) => rank[a.status] - rank[b.status])]);
+      const slips = mistakeRadar(user, 2, { states: allStates, now: t }).filter((m) => m.count >= 2 && m.weight >= 0.75).map((m) => m.category);
+      return profileText([...here.map(item), ...rest.sort((a, b) => rank[a.status] - rank[b.status])], 120, slips);
     },
-    mistakeRadar, examReadiness, recommendedNext, conceptDetail,
+    mistakeRadar, examReadiness, recommendedNext, conceptDetail, personalFocus, personalFocusContext,
     saveRound: (user, round, status, lesson = null) => st.saveRound.run(round.id, user, round.at, status, lesson, JSON.stringify(round)),
     round: (user, id) => { const r = st.round.get(user, String(id)); return r ? JSON.parse(r.body) : null; },
-    readyRound: (user, lesson, since) => { const r = st.ready.get(user, lesson, since); return r ? JSON.parse(r.body) : null; },
     asked: (user, n = 20) => st.recent.all(user, n).flatMap((r) => JSON.parse(r.body).questions.map(({ job, part, text }) => ({ job, part, text }))),
     rounds: (user, n = 20) => st.recent.all(user, n).map((r) => JSON.parse(r.body)),
+    mistakeEvents: (user) => st.mistakeEvents.all(user).map((ev) => ({
+      kind: ev.kind, at: ev.at || 0, job: ev.job || null, part: ev.part || null, ref: ev.ref || null,
+      concepts: safeJsonParse(ev.concepts, []), data: safeJsonParse(ev.data, {}),
+    })),
     checkpoint, close,
   };
 }
