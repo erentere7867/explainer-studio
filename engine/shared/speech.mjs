@@ -1,12 +1,14 @@
-const ELEMENT_NAMES = Object.fromEntries((
+export const ELEMENT_NAMES = Object.fromEntries((
   'H hydrogen,He helium,Li lithium,Be beryllium,B boron,C carbon,N nitrogen,O oxygen,' +
   'F fluorine,Ne neon,Na sodium,Mg magnesium,Al aluminium,Si silicon,P phosphorus,S sulfur,Cl chlorine,Ar argon,K potassium,' +
   'Ca calcium,Sc scandium,Ti titanium,V vanadium,Cr chromium,Mn manganese,Fe iron,Co cobalt,Ni nickel,Cu copper,Zn zinc,' +
   'Ga gallium,Ge germanium,As arsenic,Se selenium,Br bromine,Kr krypton,Rb rubidium,Sr strontium,Y yttrium,Zr zirconium,' +
   'Nb niobium,Mo molybdenum,Tc technetium,Ru ruthenium,Rh rhodium,Pd palladium,Ag silver,Cd cadmium,In indium,Sn tin,' +
-  'Sb antimony,Te tellurium,I iodine,Xe xenon,Cs caesium,Ba barium,La lanthanum,Ce cerium,Nd neodymium,Eu europium,' +
-  'Gd gadolinium,W tungsten,Pt platinum,Au gold,Hg mercury,Tl thallium,Pb lead,Bi bismuth,Po polonium,Rn radon,Ra radium,' +
-  'Th thorium,U uranium,Pu plutonium'
+  'Sb antimony,Te tellurium,I iodine,Xe xenon,Cs caesium,Ba barium,La lanthanum,Ce cerium,Pr praseodymium,Nd neodymium,' +
+  'Pm promethium,Sm samarium,Eu europium,Gd gadolinium,Tb terbium,Dy dysprosium,Ho holmium,Er erbium,Tm thulium,' +
+  'Yb ytterbium,Lu lutetium,Hf hafnium,Ta tantalum,W tungsten,Re rhenium,Os osmium,Ir iridium,Pt platinum,Au gold,' +
+  'Hg mercury,Tl thallium,Pb lead,Bi bismuth,Po polonium,At astatine,Rn radon,Fr francium,Ra radium,Th thorium,' +
+  'U uranium,Pu plutonium'
 ).split(',').map((x) => x.split(' ')));
 
 const NUM_W = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
@@ -32,7 +34,10 @@ const FORMULA_NAMES = Object.fromEntries((
   'Cr2O7^2- dichromate,CrO4^2- chromate,ClO3^- chlorate,ClO4^- perchlorate,ClO^- hypochlorite,CN^- cyanide,O^2- oxide,S^2- sulfide'
 ).split(',').map((x) => [x.slice(0, x.indexOf(' ')), x.slice(x.indexOf(' ') + 1)]));
 
-const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+export const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+export const SUP_MAP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
+export const SUP_REV = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', '⁺': '+' };
+export const SUB_REV = Object.fromEntries([...SUB].map((c, i) => [c, String(i)]));
 const FORMULA = /(?<![\w(^])([A-Z][a-z]?(?:[A-Z][a-z]?|[0-9₀-₉]+|\((?:[A-Z][a-z]?[0-9₀-₉]*)+\)[0-9₀-₉]*)*)(\^?[0-9⁰¹²³⁴-⁹]*[+\-−⁺⁻](?![\w(]))?(?![\w(₀-₉⁰¹²³⁴-⁹])/g;
 
 export const shownText = (say) => say.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1');
@@ -125,3 +130,4 @@ export const sayMarkup = (s) => mapSpoken(s, (p) => p
   .replace(/\$([\w .,%]+)\$/g, '$1'));
 
 export const STAGE_DIRECTION = /^\s*(?:\([^)]{1,40}\)|\[[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;
+export const VOICE_DIRECTION = /^\s*(?:say|read|speak)(?: (?:it|this|that|the following))?(?:,? (?:and )?(?:\w+ly|aloud|with (?:enthusiasm|energy|emphasis|feeling|a smile)|in an? [\w -]{1,25}(?:tone|voice)))+\s*:/i;

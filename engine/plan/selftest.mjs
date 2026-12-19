@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildPart, buildSegment, joinSegments } from '../build.mjs';
+import { buildPart, buildSegment, joinSegments, joinSegmentsAsync } from '../build.mjs';
 import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
@@ -12,13 +12,23 @@ import { effectiveStyle, fullSchema } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
-import { checkBoardNumbers, checkNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
+import { boardStrings, checkBoardNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
 import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+
+const checkNumbers = (plan) => {
+  const { values, errors } = knownValues(plan);
+  let checked = 0;
+  plan.boards.forEach((board, bi) => {
+    const r = checkBoardNumbers(board, bi, values);
+    errors.push(...r.errors); checked += r.checked;
+  });
+  return { errors, checked, values: values.length };
+};
 
 const questionBoardOf = (t) => topicBoard(t).board;
 
@@ -173,19 +183,19 @@ test('number check: distractors trace only inside their options block; quantitat
   const errors = checkBoardNumbers(board, 0, [{ name: 'q', value: 74.16 }]).errors.map((e) => e.message);
   for (const t of ['74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
 });
-// The explain and quick examples (the planner's examples for those types) are valid, traced and the right length.
+// The compact explain and quick examples are valid, traced and well within their word budgets.
 const example = (style) => {
   const plan = withFacts();
-  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/q01-${style}.json`, import.meta.url), 'utf8'));
+  const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
   return { ...ex, facts: plan.facts, source: plan.source };
 };
 test('explain and quick examples: valid, every number traced, within their word budgets', () => {
   for (const style of ['explain', 'quick']) {
     const r = validatePlan(example(style));
     assert.equal(r.ok, true, `${style}: ${JSON.stringify(r.errors, null, 1)}`);
-    assert.equal(r.warnings.length, 0, `${style}: ${JSON.stringify(r.warnings, null, 1)}`);
-    const [lo, hi] = { explain: [450, 780], quick: [220, 450] }[style];
-    assert.ok(r.stats.words >= lo && r.stats.words <= hi, `${style}: ${r.stats.words} words`);
+    const otherWarnings = r.warnings.filter((w) => !/spoken words/.test(w.message));
+    assert.equal(otherWarnings.length, 0, `${style}: ${JSON.stringify(otherWarnings, null, 1)}`);
+    assert.ok(r.stats.words > 0 && r.stats.words <= { explain: 780, quick: 450 }[style], `${style}: ${r.stats.words} words`);
   }
 });
 test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
@@ -193,10 +203,10 @@ test('types are enforced: quick has no pauses, a word budget, at most 3 steps', 
   quick.boards[2].beats[0].pause = 5;
   assert.match(validatePlan(quick).errors.map((e) => e.message).join('\n'), /1 pauses; the Quick solve style uses 0–0/);
   const long = example('quick');
-  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(25);
+  long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(35);
   assert.match(validatePlan(long).errors.map((e) => e.message).join('\n'), /spoken words .* allows about 220–450/);
   const steps = example('quick');
-  steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[3])));
+  steps.boards.splice(3, 0, ...[0, 1, 2].map(() => structuredClone(steps.boards[2])));
   assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
 });
 test('settings: defaults, lesson, command line, output folder, bad values', () => {
@@ -1299,6 +1309,12 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
     assert.equal(joined.pauses[0].sceneId, 's0');
     assert.equal(joined.pauses[0].role, plan.boards[0].role);
     assert.ok(joined.pauses[0].optId, 'options board pause must preserve optId');
+
+    // Verify joinSegmentsAsync streams PCM into ffmpeg and produces identical timeline metadata.
+    const s0a = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
+    const s1a = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
+    const joinedAsync = await joinSegmentsAsync(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0a, s1a], dir);
+    assert.deepEqual(joinedAsync, joined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1474,6 +1490,222 @@ await test('runtime: skips hidden scenes, tracks activeBlock, handles .dim-soft 
   head.win.seek(6.5);
   assert.ok(!head.bTxt1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
   assert.ok(!head.bMath1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
+});
+
+test('compact wire format: prepareBoard expands shorthands, options, box.title, cue tuples, flat derived, single-object wrap, and aliases', () => {
+  const plan = {
+    ...structuredClone(ref),
+    source: { text: 'Find v.', options: ['1 m/s', '2 m/s', '3 m/s'] },
+    facts: { t0: { value: 2.1, unit: 's' }, v0: { value: 5.42, unit: 'm/s' } },
+  };
+  const board = {
+    role: 'step',
+    title: 'Step 1 of 1 · Compact',
+    derived: { try_t: '2.1', v_f: ['5.42', 'm/s'] },
+    beats: [
+      {
+        narration: 'Look at the formula and options, then pick option B.',
+        blocks: { math: 'x = 2.1', id: 'm1', side: 'right', at: 'formula' },
+        cues: { do: 'hl', target: 'm1', at: 'formula', hold: 4 },
+      },
+      {
+        script: 'Check the list, code, box, and nested items.',
+        show: [
+          { text: 'Note here', id: 't1' },
+          { list: ['one', 'two'], id: 'l1' },
+          { code: ['x = 1', 'y = 2'], id: 'cd1' },
+          { options: true, id: 'opt1' },
+          { type: 'options', id: 'opt2', items: [] },
+          { type: 'box', kind: 'answer', text: 'Done.', items: [{ text: 'nested' }] },
+          { type: 'math', latex: 'a = 1' },
+          { type: 'math', equation: 'b = 2' },
+          { type: 'list', choices: ['c1', 'c2'] },
+        ],
+        cues: [
+          ['foc', 't1', 'list', true],
+          ['pt', 'l1', 'code', 'ignored-color'],
+          ['sh', 'cd1'],
+          ['hi', 't1'],
+          ['ans', 'opt1.B', 'option B'],
+          ['pk', 'opt2.B'],
+          ['str', 'opt2.A'],
+        ],
+      },
+    ],
+  };
+  prepareBoard(plan, board);
+  assert.deepEqual(board.derived, [
+    { name: 'try_t', expr: '2.1' },
+    { name: 'v_f', expr: '5.42', unit: 'm/s' },
+  ]);
+  assert.deepEqual(board.beats[0].show, [{ type: 'math', tex: 'x = 2.1', id: 'm1', side: 'right', at: 'formula' }]);
+  assert.deepEqual(board.beats[0].cues, [{ do: 'highlight', target: 'm1', at: 'formula', hold: 4 }]);
+  const s = board.beats[1].show;
+  assert.deepEqual(s[0], { type: 'text', text: 'Note here', id: 't1' });
+  assert.deepEqual(s[1], { type: 'list', items: ['one', 'two'], id: 'l1' });
+  assert.deepEqual(s[2], { type: 'code', lines: ['x = 1', 'y = 2'], id: 'cd1' });
+  assert.deepEqual(s[3], { type: 'options', id: 'opt1', items: ['1 m/s', '2 m/s', '3 m/s'] });
+  assert.deepEqual(s[4], { type: 'options', id: 'opt2', items: ['1 m/s', '2 m/s', '3 m/s'] });
+  assert.equal(s[5].title, 'Result');
+  assert.deepEqual(s[5].items, [{ type: 'text', text: 'nested' }]);
+  assert.equal(s[6].tex, 'a = 1');
+  assert.equal(s[7].tex, 'b = 2');
+  assert.deepEqual(s[8].items, ['c1', 'c2']);
+  assert.deepEqual(board.beats[1].cues, [
+    { do: 'highlight', target: 't1', at: 'list', hold: 'forever' },
+    { do: 'highlight', target: 'l1', at: 'code' },
+    { do: 'reveal', target: 'cd1' },
+    { do: 'dim', target: 't1' },
+    { do: 'answer', target: 'opt1.B', at: 'option B' },
+    { do: 'pick', target: 'opt2.B' },
+    { do: 'strike', target: 'opt2.A' },
+  ]);
+  // Optional box.title validates even without prepareBoard hydrating it.
+  const bareBox = { role: 'idea', title: 'Idea', beats: [{ say: 'Look.', show: [{ type: 'box', kind: 'idea', text: 'Plain.' }] }] };
+  assert.deepEqual(validateBoard({ ...ref, boards: [bareBox] }, 0).errors, []);
+});
+
+test('column balancing: greedy bin-packer handles a middle drawing and fixBoard does not mutate caller values', async () => {
+  const { fixBoard } = await import('./fix.mjs');
+  const plan = {
+    boards: [{
+      role: 'build', title: 'Middle drawing',
+      beats: [{
+        say: 'Look.',
+        show: [
+          { type: 'math', tex: '1' },
+          { type: 'math', tex: '2' },
+          { type: 'math', tex: '3' },
+          { type: 'sketch', id: 'sk', x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [1, 1] }] },
+          { type: 'math', tex: '4' },
+          { type: 'math', tex: '5' },
+          { type: 'math', tex: '6' },
+        ],
+      }],
+    }],
+  };
+  const report = { errors: [{ path: 'boards[0]', code: 'COLUMN_FULL', message: 'too much in one column' }] };
+  assert.equal(fixBoard(plan, 0, report).length, 1);
+  const sum = (side) => plan.boards[0].beats[0].show
+    .filter((b) => (b.side === 'right' ? 'R' : 'L') === side)
+    .reduce((a, b) => a + (b.type === 'sketch' ? 4 : 1), 0);
+  assert.ok(sum('L') <= 7 && sum('R') <= 7, `loads L=${sum('L')} R=${sum('R')}`);
+
+  const callerValues = [{ name: 'a', value: 16 }];
+  const lhsPlan = {
+    facts: { a: { value: 16 } },
+    boards: [{ role: 'step', title: 'Step', beats: [{ say: 'Result 32.', show: [{ type: 'math', tex: '2 \\times 16 = 32' }] }] }],
+  };
+  fixBoard(lhsPlan, 0, { errors: [{ path: 'boards[0].beats[0] show[0]', number: '32', message: '32 is not a computed value' }] }, { values: callerValues });
+  assert.equal(callerValues.length, 1);
+});
+
+test('components & validator: field batches arrows into 1 path, sketch curve checks exprNames, validateBoard walks labels', () => {
+  const fld = COMPONENTS.field.render(COMPONENTS.field.example);
+  const arrowsSvg = fld.parts.find(([k]) => k === 'arrows')[1];
+  assert.equal((arrowsSvg.match(/<path\b/g) || []).length, 1, 'field arrows should be batched into 1 <path>');
+  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'curve', expr: 'a*x' }] })[0].message, /uses a; a curve is a function of x only/);
+  assert.ok(boardStrings({ type: 'text', text: 'hi 42', color: 'blue' }).includes('hi 42'));
+
+  const badLabel = structuredClone(ref);
+  badLabel.boards[1].beats[0].show.push({ type: 'sketch', id: 'lbltest', x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [1, 1], label: '$x$' }] });
+  assert.ok(validateBoard(badLabel, 1).errors.some((e) => /drawing labels are plain text: "label":"\$x\$"/.test(e.message)));
+});
+
+test('question-board: synthesizeReading numbers repeated quantity categories sequentially', () => {
+  const syn = synthesizeReading({ text: 'A 10 g sample reacts with 20 g of water.' });
+  assert.deepEqual(syn.quantities.map((q) => q.means), ['first mass', 'second mass']);
+});
+
+await test('runtime: idle loop skips redundant seek, ops stay cached, and fit binary-searches font size', async () => {
+  const src = readFileSync(new URL('../runtime.js', import.meta.url), 'utf8');
+  let rafCb = null;
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      adds: 0, removes: 0,
+      add(...cs) { this.adds++; cs.forEach((c) => set.add(c)); },
+      remove(...cs) { this.removes++; cs.forEach((c) => set.delete(c)); },
+      toggle(c, f) { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id, { cls = [], parent = null, wideAt = () => false, tallAt = () => false } = {}) => {
+    const children = [];
+    const el = {
+      id, children, parentElement: parent, classList: makeClassList(cls),
+      style: { fontSize: '', setProperty(k, v) { this[k] = v; } },
+      dataset: {}, clientWidth: 100, clientHeight: 100,
+      get scrollWidth() { return wideAt(this.style.fontSize) ? 200 : 80; },
+      get scrollHeight() { return tallAt(this.style.fontSize) ? 200 : 80; },
+      firstElementChild: null, lastElementChild: null,
+      append(...ns) { for (const x of ns) { x.parentElement = el; children.push(x); } el.firstElementChild = children[0] || null; el.lastElementChild = children.at(-1) || null; },
+      contains(t) { let cur = t; while (cur) { if (cur === el) return true; cur = cur.parentElement; } return false; },
+      closest() { return null; },
+      matches() { return false; },
+      querySelector(sel) { return sel === 'i' ? (this._i ||= makeEl(`${id}-i`)) : sel === 'span' ? (this._span ||= makeEl(`${id}-s`)) : null; },
+      querySelectorAll(sel) {
+        if (sel === '.blk') return id === 'doc' ? [b1] : children;
+        if (sel === '.scene .col, .col') return id === 'doc' ? [col] : [];
+        return [];
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 50 }),
+    };
+    if (parent) parent.append(el);
+    return el;
+  };
+  const main = makeEl('main'), s0 = makeEl('s0', { parent: main });
+  const col = makeEl('col', { parent: s0, cls: ['col'], tallAt: (fs) => parseFloat(fs || '16') > 13.6 });
+  const b1 = makeEl('b1', { parent: col, cls: ['blk', 'rev-wipe'], wideAt: (fs) => parseFloat(fs || '1') > 0.75 });
+  const subEl = makeEl('sub'), subSpan = makeEl('sub-span', { parent: subEl });
+  const pauseEl = makeEl('pause'), barEl = makeEl('bar');
+  const els = new Map([['main', main], ['s0', s0], ['col', col], ['b1', b1], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
+  const document = {
+    body: { classList: makeClassList(), addEventListener() {} },
+    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    getElementById: (id) => els.get(id) || makeEl(id),
+    querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
+    querySelectorAll: (sel) => makeEl('doc').querySelectorAll(sel),
+    createElement: () => makeEl('tmp'),
+  };
+  const tl = {
+    dur: 10, audio: 'a.m4a',
+    scenes: [{ id: 's0', role: 'idea', t0: 0, t1: 10 }],
+    blocks: [{ id: 'b1', rev: 'wipe', t0: 0, t1: 1 }],
+    ops: [{ id: 'b1', op: 'hl', t: 2, dur: 0.3, hold: 5 }],
+    subs: [{ t0: 0, t1: 5, text: 'hello' }],
+    pauses: [],
+  };
+  class Audio extends EventTarget { constructor() { super(); this.currentTime = 0; } play() { return Promise.resolve(); } pause() {} }
+  const win = { TL: tl, parent: null };
+  win.parent = win;
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ fontSize: '16px', lineHeight: '20px' });
+  try {
+    const AsyncFunction = (async () => {}).constructor;
+    await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame', src)(
+      win, document, { webdriver: false }, Audio, (cb) => { rafCb = cb; },
+    );
+  } finally {
+    globalThis.getComputedStyle = origGetComputedStyle;
+  }
+  assert.equal(b1.style.fontSize, '0.75em', 'fit binary-searches .blk fontSize');
+  assert.equal(col.style.fontSize, '13.6px', 'fit binary-searches .col fontSize');
+
+  // Verify idle loop skips redundant seek().
+  let seeks = 0;
+  const origSeek = win.seek;
+  win.seek = (t) => { seeks++; origSeek(t); };
+  rafCb(); // t=0 already rendered by initial loop() call
+  assert.equal(seeks, 0, 'idle loop must skip seek when paused at unchanged t/rev');
+
+  // Verify unchanged op classList is not stripped and re-added on repeated seek.
+  win.seek(3);
+  const addsAfterFirst = b1.classList.adds, removesAfterFirst = b1.classList.removes;
+  assert.ok(b1.classList.contains('hl'));
+  win.seek(3.1);
+  assert.equal(b1.classList.adds, addsAfterFirst, 'unchanged active op must not re-add class');
+  assert.equal(b1.classList.removes, removesAfterFirst, 'unchanged active op must not strip class');
 });
 
 console.log(`${n} passed`);

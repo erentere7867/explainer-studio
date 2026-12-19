@@ -1,6 +1,7 @@
+import { SUP_REV } from './speech.mjs';
+
 const PREFIX = { G: 1e9, M: 1e6, k: 1e3, h: 1e2, d: 1e-1, c: 1e-2, m: 1e-3, µ: 1e-6, μ: 1e-6, u: 1e-6, n: 1e-9, p: 1e-12 };
 const WORD_PRE = { giga: 'G', mega: 'M', kilo: 'k', hecto: 'h', deci: 'd', centi: 'c', milli: 'm', micro: 'µ', nano: 'n', pico: 'p' };
-const SUP = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', '⁺': '+' };
 const BASE_UNITS = new Set([
   'm', 'g', 's', 'min', 'h', 'd', 'yr', 'A', 'K', 'mol', 'cd',
   'L', 'N', 'Pa', 'J', 'W', 'C', 'V', 'F', 'Ω', 'S', 'Wb', 'T', 'H', 'Hz',
@@ -14,7 +15,7 @@ const pre = (p) => (p ? WORD_PRE[p.toLowerCase()] : '');
 
 const normUnit = (u) => String(u ?? '').trim()
   .replace(/\s*[.,;!?]+$/g, '')
-  .replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r) => `^${[...r].map((c) => SUP[c]).join('')}`)
+  .replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r) => `^${[...r].map((c) => SUP_REV[c]).join('')}`)
   .normalize('NFKC').replace(/[−–]/g, '-')
   .replace(/\b(square|cubic)\s+(?:(kilo|centi|milli))?met(?:er|re)s?\b/gi,
     (_, p, x) => `${pre(x)}m^${p.toLowerCase() === 'square' ? 2 : 3}`)

@@ -33,7 +33,7 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
         case 'math': items.push(M(b.tex, o)); break;
         case 'list': items.push(List(b.items.map(ns), o)); break;
         case 'code': items.push(Code(b.lines, o)); break;
-        case 'box': items.push(Box(b.kind, ns(b.title), ns(b.text), o)); break;
+        case 'box': items.push(Box(b.kind, ns(b.title || ''), ns(b.text), o)); break;
         case 'table': items.push(Table(b.rows.map((r) => r.map(ns)), o)); break;
         case 'options': options.set(b.id, b.items.length); optId ||= o.id; items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
         case 'molecule': { const { type, id, side, at, ...spec } = b; items.push(Mol(spec, o)); break; }

@@ -102,7 +102,7 @@ export const BLOCKS = {
   math: { doc: 'One display equation (KaTeX). Long equations: split across several math blocks.', schema: obj({ tex: str }, ['tex']) },
   list: { doc: 'Bulleted list of short items.', schema: obj({ items: { type: 'array', minItems: 1, maxItems: 6, items: str } }, ['items']) },
   box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
-    schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'title', 'text']) },
+    schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'text']) },
   table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 2, maxItems: 8, items: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } } } }, ['rows']) },
   code: { doc: 'Program code or pseudocode, one string per line, written line by line in a monospace face (indent with spaces). Plain text: no markup, no TeX. Never put code in a math block.',
     schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', maxLength: 64 } } }, ['lines']) },
@@ -210,7 +210,7 @@ function compactParts(doc) {
 export function catalogue({ components = Object.keys(COMPONENTS), blocks = true, compact = false } = {}) {
   const lines = [];
   if (blocks) {
-    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), code(lines), box(kind:idea|rule|warn|answer,title,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
+    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), code(lines), box(kind:idea|rule|warn|answer,title?,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
     else { lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")', ...Object.entries(BLOCKS).map(([t, b]) => `- ${t}: ${b.doc}`), ''); }
   }
   if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings; n=num,i=int,b=bool; L={label?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');

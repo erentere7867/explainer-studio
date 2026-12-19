@@ -96,14 +96,17 @@ const segs = TL.audio ? [{ t0: 0, dur: TL.dur, audio: TL.audio, aoff: 0 }] : [];
 const FOCUS_ROLES = new Set(['step', 'build', 'example']);
 const FOCUS_DIM_EXEMPT = 'svg, .mol, .box.answer, .picked, .struck';
 const blocks = [], scenes = [], later = new Map(), opTargets = new Map(), opScenes = new Map();
-let activeBlock = null, orbitYaw = 0, orbitPitch = 0;
+let activeBlock = null, orbitYaw = 0, orbitPitch = 0, rev = 0, lastT = 0, lastSeekT = NaN, lastRev = -1;
+
+const OP_BIT = { hl: 1, strike: 2, pick: 4, dim: 8 };
+const OP_NAMES = [[1, 'hl'], [2, 'struck'], [4, 'picked'], [8, 'dimmed']];
 
 function register(tl) {
-  const added = tl.scenes.map((s) => ({ ...s, el: $(s.id), blocks: [], opIds: new Set() }));
+  const added = tl.scenes.map((s) => ({ ...s, el: $(s.id), blocks: [], opIds: new Set(), ops: [], _opState: new Map() }));
   scenes.push(...added);
   for (const b of tl.blocks) {
     const el = $(b.id), scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
-    const x = { ...b, el, scene, col: el?.parentElement || null };
+    const x = { ...b, el, scene, col: el?.parentElement || null, _p: -1, _vis: undefined };
     if (b.rev === 'words') x.units = [...el.querySelectorAll('.w')];
     else if (b.rev === 'rows') x.units = [...el.querySelectorAll('.row, .opt')];
     else if (b.rev === 'draw') x.units = units(el);
@@ -116,32 +119,44 @@ function register(tl) {
     const el = $(o.id);
     if (!el) throw new Error(`op ${o.op}: no element #${o.id}`);
     if (o.op === 'show') later.set(o.id, el.matches('.d, .f') ? [unit(el)] : units(el));
+    let scene = opScenes.get(o.id);
     if (!opTargets.has(o.id)) {
       opTargets.set(o.id, el);
-      const scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
+      scene = added.find((s) => s.el?.contains(el)) || scenes.find((s) => s.el?.contains(el));
       if (scene) { opScenes.set(o.id, scene); scene.opIds.add(o.id); }
     }
+    if (scene) scene.ops.push(o);
   }
 }
 if (TL.blocks.length) register(TL);
-const sub = document.querySelector('#sub span'), pauseEl = $('pause'), bar = $('bar');
+const sub = document.querySelector('#sub span'), pauseEl = $('pause'), pauseBar = pauseEl.querySelector('i'), bar = $('bar');
 
 function fit(root = document) {
   const wide = (b) => Math.max(b.scrollWidth, ...[...b.querySelectorAll('.katex-display, .opts, .tbl')].map((c) => c.scrollWidth)) > b.clientWidth + 2;
+  const maxFit = (lo, hi, test) => {
+    let ans = -1;
+    while (lo <= hi) { const mid = (lo + hi) >>> 1; if (test(mid)) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    return ans;
+  };
   for (const b of root.querySelectorAll('.blk')) {
-    const floor = b.classList.contains('rev-wipe') ? 0.6 : 0.7;
-    for (let s = 0.95; s >= floor - 1e-9 && wide(b); s -= 0.05) b.style.fontSize = `${s.toFixed(2)}em`;
+    if (!wide(b)) continue;
+    const minStep = b.classList.contains('rev-wipe') ? 12 : 14;
+    const hit = maxFit(minStep, 19, (k) => { b.style.fontSize = `${(k * 0.05).toFixed(2)}em`; return !wide(b); });
+    b.style.fontSize = `${((hit >= 0 ? hit : minStep) * 0.05).toFixed(2)}em`;
   }
   for (const c of root.querySelectorAll('.scene .col, .col')) {
     const base = parseFloat(getComputedStyle(c).fontSize);
-    for (let s = 0.95; s >= 0.8 - 1e-9 && c.scrollHeight > c.clientHeight + 2; s -= 0.05) c.style.fontSize = `${(base * s).toFixed(1)}px`;
+    if (c.scrollHeight > c.clientHeight + 2) {
+      const hit = maxFit(16, 19, (k) => { c.style.fontSize = `${(base * k * 0.05).toFixed(1)}px`; return c.scrollHeight <= c.clientHeight + 2; });
+      c.style.fontSize = `${(base * (hit >= 0 ? hit : 16) * 0.05).toFixed(1)}px`;
+      continue;
+    }
     if (c.style.fontSize) continue;
     const used = () => (c.lastElementChild ? c.lastElementChild.getBoundingClientRect().bottom - c.firstElementChild.getBoundingClientRect().top : 0);
     const wraps = () => [...c.querySelectorAll('.opt > span:last-child')].some((e) => e.offsetHeight > parseFloat(getComputedStyle(e).lineHeight) * 1.5);
     const fits = () => used() <= c.clientHeight * 0.7 && ![...c.querySelectorAll('.blk')].some(wide) && !wraps();
-    let s = 1;
-    while (s < 1.3 - 1e-9) { c.style.fontSize = `${(base * (s + 0.05)).toFixed(1)}px`; if (!fits()) break; s += 0.05; }
-    c.style.fontSize = s > 1 ? `${(base * s).toFixed(1)}px` : '';
+    const hit = maxFit(21, 26, (k) => { c.style.fontSize = `${(base * k * 0.05).toFixed(1)}px`; return fits(); });
+    c.style.fontSize = hit > 20 ? `${(base * hit * 0.05).toFixed(1)}px` : '';
   }
 }
 
@@ -152,7 +167,6 @@ window.ready = (async () => {
   for (const b of blocks) if (b.rev === 'mol') b.render = molecule(b.el.querySelector('.mol'), b.t0);
 })();
 
-let rev = 0, lastT = 0;
 const byT0 = (x, y) => x.t0 - y.t0;
 async function place(seg, at) {
   await window.ready;
@@ -187,26 +201,83 @@ window.insertSegment = async (seg, T) => { splitAt(T); shift(T, seg.dur); await 
 window.cutRange = (t0, t1) => {
   splitAt(t0); splitAt(t1);
   const within = (t) => t >= t0 - EPS && t < t1 - EPS;
-  for (const sc of scenes) if (within(sc.t0)) {
-    sc.el.style.display = 'none';
-    for (const id of sc.opIds) opScenes.delete(id);
+  for (const sc of scenes) {
+    if (within(sc.t0)) {
+      sc.el.style.display = 'none';
+      for (const id of sc.opIds) opScenes.delete(id);
+    } else {
+      sc.ops = sc.ops.filter((o) => !within(o.t));
+      sc._opState.clear();
+    }
   }
   for (const list of [TL.scenes, scenes, TL.blocks, blocks, TL.subs, TL.pauses, segs]) list.splice(0, list.length, ...list.filter((x) => !within(x.t0)));
   TL.ops.splice(0, TL.ops.length, ...TL.ops.filter((o) => !within(o.t)));
   shift(t1, t0 - t1); activeBlock = null; rev++;
 };
 
-const OP_CLS = { hl: 'hl', strike: 'struck', pick: 'picked', dim: 'dimmed' };
+function findSpan(list, t) {
+  let lo = 0, hi = list.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1, x = list[mid];
+    if (t < x.t0) hi = mid - 1;
+    else if (t >= x.t1) lo = mid + 1;
+    else return x;
+  }
+  return null;
+}
+
 function resetSceneOps(s) {
   for (const id of s.opIds) {
-    opTargets.get(id)?.classList?.remove('hl', 'struck', 'picked', 'dimmed');
+    const el = opTargets.get(id);
+    el?.classList?.remove('hl', 'struck', 'picked', 'dimmed');
+    el?.style?.setProperty?.('--p', 0);
     const us = later.get(id);
     if (us) us.forEach((u) => setUnit(u, 0));
   }
+  s._opState.clear();
 }
 function resetScene(s) {
   resetSceneOps(s);
-  for (const b of s.blocks) b.el?.classList?.remove('dim-soft');
+  for (const b of s.blocks) { b._p = -1; b._vis = undefined; b._dimmed = false; b.el?.classList?.remove('dim-soft'); }
+}
+function applySceneOps(s, t, hlBlocks) {
+  if (!s.ops.length) return;
+  const next = new Map();
+  for (const o of s.ops) {
+    if (t < o.t) continue;
+    const q = clamp((t - o.t) / o.dur), hold = o.op === 'hl' && o.hold !== null ? (o.hold ?? 3) : Infinity;
+    let st = next.get(o.id);
+    if (!st) { st = { mask: 0, p: 0, showQ: -1 }; next.set(o.id, st); }
+    st.p = ease(q) * (1 - ease(clamp((t - o.t - hold) / 0.5)));
+    if (o.op === 'show') st.showQ = q;
+    else st.mask |= OP_BIT[o.op];
+    if (o.op === 'hl' && t - o.t < hold + 0.5) {
+      const el = opTargets.get(o.id);
+      if (el) hlBlocks.add(el.closest?.('.blk') || el);
+    }
+  }
+  for (const [id, prev] of s._opState) {
+    if (next.has(id)) continue;
+    const el = opTargets.get(id);
+    for (const [bit, name] of OP_NAMES) if (prev.mask & bit) el?.classList?.remove(name);
+    if (prev.p !== 0) el?.style?.setProperty?.('--p', 0);
+    if (prev.showQ >= 0) { const us = later.get(id); if (us) us.forEach((u) => setUnit(u, 0)); }
+    s._opState.delete(id);
+  }
+  for (const [id, cur] of next) {
+    const prev = s._opState.get(id);
+    if (prev && prev.mask === cur.mask && prev.p === cur.p && prev.showQ === cur.showQ) continue;
+    const el = opTargets.get(id), pm = prev ? prev.mask : 0;
+    for (const [bit, name] of OP_NAMES) {
+      if ((pm & bit) !== (cur.mask & bit)) el?.classList?.[cur.mask & bit ? 'add' : 'remove'](name);
+    }
+    if (!prev || prev.p !== cur.p) el?.style?.setProperty?.('--p', cur.p);
+    if (cur.showQ >= 0 && (!prev || prev.showQ !== cur.showQ)) {
+      const us = later.get(id);
+      if (us) us.forEach((u, i) => setUnit(u, clamp(cur.showQ * us.length - i)));
+    }
+    s._opState.set(id, cur);
+  }
 }
 const canSoftDim = (b, hlBlocks) => b.focusable && !hlBlocks.has(b.el)
   && !b.el.classList?.contains('picked') && !b.el.classList?.contains('struck')
@@ -214,7 +285,7 @@ const canSoftDim = (b, hlBlocks) => b.focusable && !hlBlocks.has(b.el)
 
 function updateFocusDim(s, t, hlBlocks) {
   if (!FOCUS_ROLES.has(s.role) || navigator.webdriver || document.body.classList?.contains?.('no-focus-dim')) {
-    for (const b of s.blocks) b.el?.classList?.remove('dim-soft');
+    for (const b of s.blocks) if (b._dimmed) { b.el?.classList?.remove('dim-soft'); b._dimmed = false; }
     return;
   }
   const latestByCol = new Map();
@@ -225,13 +296,13 @@ function updateFocusDim(s, t, hlBlocks) {
   }
   for (const b of s.blocks) {
     const latest = latestByCol.get(b.col);
-    const dimIt = latest && latest !== b && t >= b.t0 && canSoftDim(b, hlBlocks);
-    b.el?.classList?.toggle?.('dim-soft', !!dimIt);
+    const dimIt = !!(latest && latest !== b && t >= b.t0 && canSoftDim(b, hlBlocks));
+    if (b._dimmed !== dimIt) { b.el?.classList?.toggle?.('dim-soft', dimIt); b._dimmed = dimIt; }
   }
 }
 
 window.seek = (t) => {
-  lastT = t;
+  lastT = t; lastSeekT = t; lastRev = rev;
   const visible = [];
   scenes.forEach((s, i) => {
     const next = scenes[i + 1], was = s.visible;
@@ -240,10 +311,13 @@ window.seek = (t) => {
     if (s.visible) visible.push(s);
     else if (was) resetScene(s);
   });
+  const hlBlocks = new Set();
   for (const s of visible) {
     for (const b of s.blocks) {
-      const p = clamp((t - b.t0) / (b.t1 - b.t0));
-      b.el.style.visibility = t >= b.t0 ? 'visible' : 'hidden';
+      const p = clamp((t - b.t0) / (b.t1 - b.t0)), vis = t >= b.t0 ? 'visible' : 'hidden';
+      if (b._vis !== vis) { b.el.style.visibility = vis; b._vis = vis; }
+      if (b._p === p) continue;
+      b._p = p;
       if (b.units && b.rev !== 'draw') {
         const n = b.units.length, span = b.t1 - b.t0, fade = b.rev === 'rows' ? ROW_FADE : WORD_FADE;
         b.units.forEach((u, i) => { u.style.opacity = ease(clamp((t - b.t0 - (i / n) * span) / fade)); });
@@ -251,18 +325,7 @@ window.seek = (t) => {
       else if (b.rev === 'wipe') b.el.style.clipPath = `inset(-30px ${(1 - ease(p)) * 100}% -30px -30px)`;
       else { b.el.style.opacity = ease(p); b.el.style.transform = `translateY(${(1 - ease(p)) * 14}px)`; }
     }
-    resetSceneOps(s);
-  }
-  const hlBlocks = new Set();
-  for (const o of TL.ops) {
-    if (t < o.t) continue;
-    const sc = opScenes.get(o.id);
-    if (sc && !sc.visible) continue;
-    const el = opTargets.get(o.id), q = clamp((t - o.t) / o.dur), hold = o.op === 'hl' && o.hold !== null ? (o.hold ?? 3) : Infinity;
-    el.style.setProperty('--p', ease(q) * (1 - ease(clamp((t - o.t - hold) / 0.5))));
-    if (o.op === 'show') { const us = later.get(o.id); us.forEach((u, i) => setUnit(u, clamp(q * us.length - i))); }
-    else el.classList.add(OP_CLS[o.op]);
-    if (o.op === 'hl' && t - o.t < hold + 0.5) hlBlocks.add(el.closest?.('.blk') || el);
+    applySceneOps(s, t, hlBlocks);
   }
   let topScene = null;
   for (const s of visible) {
@@ -273,10 +336,10 @@ window.seek = (t) => {
   let latest = null;
   for (const b of topScene?.blocks || []) if (t >= b.t0 && (!latest || b.t0 >= latest.t0)) latest = b;
   activeBlock = latest ? latest.id : null;
-  const hold = TL.pauses.find((x) => t >= x.t0 && t < x.t1);
+  const hold = findSpan(TL.pauses, t);
   pauseEl.style.visibility = hold ? 'visible' : 'hidden';
-  if (hold) pauseEl.querySelector('i').style.width = `${100 * (1 - (t - hold.t0) / (hold.t1 - hold.t0))}%`;
-  const s = TL.subs.find((x) => t >= x.t0 && t < x.t1);
+  if (hold) pauseBar.style.width = `${100 * (1 - (t - hold.t0) / (hold.t1 - hold.t0))}%`;
+  const s = findSpan(TL.subs, t);
   sub.textContent = s ? s.text : ''; sub.parentElement.style.visibility = s ? 'visible' : 'hidden';
   bar.style.width = `${(100 * t) / Math.max(TL.dur, EPS)}%`;
 };
@@ -432,7 +495,8 @@ if (!navigator.webdriver) {
       }
     }
     if (playing && !stalled && segs[cur + 1] && t >= segs[cur].t0 + segs[cur].dur - 0.02) next();
-    if (segs.length) window.seek(waiting ? waiting.t0 + 0.01 : t);
+    const nextT = waiting ? waiting.t0 + 0.01 : t;
+    if (segs.length && (playing || nextT !== lastSeekT || rev !== lastRev)) window.seek(nextT);
     requestAnimationFrame(loop);
   };
   loadAudio();
