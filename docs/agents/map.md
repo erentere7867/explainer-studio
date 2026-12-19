@@ -1,0 +1,159 @@
+# Code map
+
+Where things are and how to work in each area. Read the overview, then only the section you need. Every source file
+starts with a comment saying what it is: read that before you open the whole file. Keep this map true when you change
+the structure (AGENTS.md, rule 4).
+
+## Overview
+
+```
+browser (app/public, plain ES modules)
+   │  fetch /api/*  ·  SSE /api/events (library, live boards)  ·  NDJSON streams (tutor, assistant)
+   ▼
+app/server.mjs ── auth ── route handlers (app/routes/*) ── stores (SQLite via app/db.mjs, memory, learner, threads)
+   │
+   │  app/jobs.mjs queues a lesson, then app/jobs/runner.mjs spawns:  node engine/cli.mjs live lessons/<job> --only q01
+   ▼
+engine/ai/live.mjs   question board → model writes boards (stream) → each board fixed, checked, narrated, built
+   │                 numbers come from sandboxed Python (engine/ai/python.mjs, solve.mjs)
+   ▼
+out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/lesson.js
+```
+
+| Folder | What | Size |
+|---|---|---|
+| `app/` | Server: wiring, auth, billing, jobs, stores, routes | ~5k lines + 1.9k tests |
+| `app/public/` | Client: views, board and ink, tutor, design system | ~6.5k lines |
+| `engine/` | Lesson engine: plan schema and repair, build, narration, render | ~4k lines + 1.2k tests |
+| `engine/ai/` | Model stages: read, solve, write, check, tutor, quiz, assistant loop | ~4.4k lines + 2.1k tests |
+| `services/` | Python sandbox image, narration workers (Kokoro, Modal GPU) | small |
+| `mobile/` | Capacitor shells that load the live site. Rarely touched | small |
+| `deploy/` | `vps.sh` (full install), litestream backup | small |
+| `scripts/factory/` | `gate.sh` (the check every change passes), `deploy.sh` (put main live) | small |
+| `docs/` | `agents/` is for you. The other files are past reports: ignore them unless a task names one | |
+
+## Client — `app/public/`
+
+**Where:** `index.html` loads everything. `js/main.js` is the router: `PLACES` (the tab bar) and `route()` map
+`#/path` to a view. One file per screen:
+
+| Screen | File | Route |
+|---|---|---|
+| Home (greeting, ask box, continue, plan, courses, library) | `home.js`, `today.js`, `ask.js` | `#/` |
+| Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
+| Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js` | `#/l/<job>/<part>` |
+| Tutor beside a lesson | `tutor.js`, `quiz.js`, `judge.js` | inside the lesson |
+| Practice and review | `review.js`, `quiz.js` | `#/review` |
+| Calendar | `calendar.js` | `#/calendar` |
+| Study assistant chat | `agent.js` | `#/a` |
+| Cheat sheets, printable sheet | `cheat.js`, `sheet.js` | `#/cheat/...`, `#/s/...` |
+| Onboarding, student memory | `memory.js` | `#/welcome`, `#/memory` |
+| Modal sheets (settings, account, help, library) | `sheets.js` | — |
+
+Shared modules: `store.js` (all state and every API call, SSE sync), `dom.js` (`h()` builds elements, `icon()`,
+helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (push).
+
+**How:**
+- A view is `export function xView(root, ...args)`. It renders into `root` and returns a cleanup function that removes
+  its listeners. Add a route in `main.js`.
+- Build DOM with `h(tag, attrs, ...children)`. Never set `innerHTML` with data. Render model text with `reply.js`.
+- Talk to the server only through `store.js` (`api`, `apiJson`, `readNdjson`). Don't call `fetch` in a view.
+- Styles: `css/app.css` holds the design tokens (`:root`) and all component styles. Lesson board styles are in
+  `engine/style.css`. Use the existing tokens and components; don't add one-off colours or sizes.
+- Look: dark Studio by default (looks are chosen in Settings; Studio-only rules use `:root:not([data-look])`), Host
+  Grotesk, chalk-blue accent, filled cards without outlines or shadows, rounded pill buttons, sentence case. Navigation
+  is a floating tab bar: at the bottom below 1024 px, in the top bar from 1024 px up. Design for touch first and check
+  at 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways). Fewer, larger elements.
+- Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
+  tricks.
+
+## Server — `app/`
+
+**Where:**
+- `server.mjs` wires everything: config, SQLite, auth, billing, jobs, and the ordered list of route handlers.
+- `config.mjs` reads every `APP_*` environment variable. New settings go there.
+- Routes, one file per area in `routes/`: `account`, `auth`, `agent` (assistant), `jobs` (uploads, topic requests),
+  `lessons`, `learning` (review, practice, mastery hooks), `memory` (profile, courses, exams, study plan), `reminders`,
+  `tutor`, `media` (static files and lesson output).
+- Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, question bank, usage), `memory.mjs` (profile, courses,
+  exams), `learner.mjs` (mastery, spaced repetition, Mistake Radar, readiness), `threads.mjs` (assistant threads),
+  `reminders.mjs`, `ledger.mjs` (lessons in progress, rate limits).
+- Lessons: `jobs.mjs` (job lifecycle, queue, cache, announcements), `jobs/runner.mjs` (spawns the engine with a
+  watchdog), `jobs/live.mjs` (streams boards over SSE), `state.mjs` (engine events → job state).
+- Accounts and money: `auth.mjs` (email code, Google, Apple; session cookie), `entitlements.mjs` (what a plan allows),
+  `billing.mjs` + `billing-paddle.mjs` (web) + `billing-revenuecat.mjs` (app stores).
+- Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, CSP), `sse.mjs`, `sqlite.mjs`, `mail.mjs`,
+  `push.mjs`.
+
+**How:**
+- A route file exports `createXRoutes(deps)`, which returns `async (req, res, url, user) => boolean` (true when it
+  handled the request). Pass dependencies in; don't import other stores directly. Register it in `server.mjs`.
+- Read bodies with `readJson(req, maxBytes)` and answer with `reply(res, status, body)`. Throw `httpError(status, msg)`
+  for client errors. Every route except auth and billing webhooks receives a signed-in `user`; always scope data to
+  `user.id`.
+- Schema changes go in `db.mjs` and must migrate existing databases in place (the live database is real).
+- Plans and limits are decided only in `entitlements.mjs`. Never let a route change a plan.
+
+## Lesson engine — `engine/`
+
+**Where:**
+- `cli.mjs` is the entry the server spawns: `live` (make a lesson), `solve`, `check`, `build`, `render`, `validate`,
+  `preview`, `snapshot`.
+- `plan/` is the lesson plan: `schema.mjs` (board roles and fields), `components.mjs` (parametrised SVG drawings),
+  `validate.mjs`, `fix.mjs` (canonicalising and repairing model output deterministically, degrading a broken board
+  instead of dropping it), `numbers.mjs`, `compile.mjs`.
+- `build.mjs` turns a settled board into a playable segment; `dsl.mjs` renders KaTeX and text; `runtime.js` is the
+  player inside the lesson page; `style.css` holds the board styles.
+- `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, units and text helpers.
+- `render.mjs` makes video files.
+
+**How:** the engine runs as a child process and reports progress as events on stdout (`events.mjs`). Keep it free of
+server imports. Deterministic repair belongs in `plan/fix.mjs`, never in prompts or the server.
+
+## AI pipeline — `engine/ai/`
+
+The most expensive and most sensitive code: every change here changes cost and quality per lesson.
+
+**Where:**
+- `provider.mjs` is the only way to call a model (DeepSeek by default, plus Gemini, OpenRouter, OpenAI, replay). It
+  handles streaming, caching, usage and cost (`prices.mjs`).
+- Lesson flow: `extract.mjs` (read an upload into questions or notes) → `question-board.mjs` (first board, no model
+  call) → `solve.mjs` + `solver-prompts.mjs` + `python.mjs` (sandboxed, verified answer) → `live.mjs` (orchestrates the
+  stream) → `writer.mjs` (the writer's model calls) + `prompts.mjs` (prompts built from the schema) → `jsonl.mjs`
+  (incremental stream reader) → `check.mjs` (content checks before a student sees a board). `topic.mjs` handles lessons
+  on a topic; `change.mjs` handles mid-lesson edits (slower, detour, example).
+- Around the lesson: `tutor.mjs` (tutor with board marks and server-side `<calc>`), `quiz.mjs` (practice questions as
+  programs, so later variants cost $0), `agent.mjs` (tool loop of the study assistant; its tools live in
+  `app/agent.mjs`), `course.mjs` (which course an upload belongs to).
+- `examples/` holds the reference lessons the prompts use. `fixtures/` and `evals/cassette/` hold recorded model
+  answers for the tests.
+
+**How:** count the cost. Keep the cached prompt prefix stable (the order of system text and tools matters). Prefer
+code (Python, deterministic repair) over another model call. Any behaviour change needs a test in
+`engine/ai/selftest.mjs` against recorded answers. Never run live model calls; if a change needs a measured run, say
+so in the PR and the owner will run it.
+
+## Tests — `npm test` (free, offline, about 2 minutes)
+
+| File | Covers |
+|---|---|
+| `engine/plan/selftest.mjs` | Plan schema, validation, repair, components |
+| `engine/ai/selftest.mjs` | The question → lesson pipeline against recorded model answers |
+| `app/selftest.mjs` | The real server with a stub engine (`app/stub-engine.mjs`): routes, auth, jobs, stores, client logic |
+
+Each check prints `ok <area>: <what it proves>`. Add yours next to the checks of the same area in the same style.
+`bash scripts/factory/gate.sh` runs `npm test` plus checks for syntax, secrets and protected paths.
+
+## Trying it
+
+`node --env-file=.env.dev app/server.mjs` runs an isolated app on port 8890 with the stub engine and its own data; no
+model is called. Copy `.env.dev` from `/home/ubuntu/explainer-studio/` if your worktree has none. Its sign-in code is
+printed in the server log. Stop it when you're done. The live app on 8788 is never yours to touch.
+
+## Ops
+
+- Live: `/home/ubuntu/explainer-studio` on `main`, port 8788, data in `app-data/`, on a shared VPS (other services run
+  there too).
+- `scripts/factory/deploy.sh` puts `origin/main` live: it fast-forwards, gates, restarts the process on 8788, checks
+  that the app answers, and rolls back on failure.
+- `deploy/vps.sh` is a full install for a fresh server (system packages, Python, Docker sandbox image).
