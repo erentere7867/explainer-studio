@@ -55,7 +55,7 @@ export function diagnoseReply(q, reply, { tol = 0.02, loose = false } = {}) {
   }
 
   if (r.value == null || !Number.isFinite(answer.value)) return { correct: false, why: 'unreadable', value: null, unit: '' };
-  const ans = answer.value, targetUnit = q.unit ?? answer.unit ?? '';
+  const ans = answer.value, targetUnit = q.unit || answer.unit || '';
   const v = inUnit(r, targetUnit);
   const base = { value: r.value, unit: r.unit };
 
@@ -87,7 +87,7 @@ export function diagnoseReply(q, reply, { tol = 0.02, loose = false } = {}) {
 
   if (v == null) return { correct: false, ...base };
 
-  if (ans !== 0) {
+  if (ans !== 0 && v !== 0) {
     const ratio = v / ans, p10 = Math.round(Math.log10(Math.abs(ratio)));
     if (p10 && Math.abs(ratio / 10 ** p10 - 1) <= tol) return { correct: false, why: 'power of ten', ...base };
   }

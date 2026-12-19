@@ -19,24 +19,27 @@ export const clientQuestion = (q) => ({
 
 function maskAnswer(step, q) {
   let s = String(step || '');
-  const eq = s.lastIndexOf('=');
-  if (eq >= 0) {
-    const rhs = s.slice(eq + 1);
-    const masked = rhs.replace(/[-−+]?\d+(?:[.,]\d+)?(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*[-−+]?\d+)?/, '___');
-    if (masked !== rhs) return `${s.slice(0, eq + 1)}${masked}`;
-  }
   if (q.answer?.value != null) {
-    const forms = [...new Set([plain(q.answer.value), sig(q.answer.value), sig(q.answer.value, 4), String(q.answer.value)])]
-      .filter(Boolean).sort((a, b) => b.length - a.length);
+    const v = Number(q.answer.value);
+    const exp = Number.isFinite(v) ? v.toExponential() : '';
+    const forms = [...new Set([
+      plain(q.answer.value), sig(q.answer.value), sig(q.answer.value, 4), String(q.answer.value),
+      ...(exp ? [exp, exp.replace(/\.?0+e/, 'e'), exp.replace('e+', 'e'), exp.replace(/\.?0+e\+/, 'e')] : []),
+    ])].filter(Boolean).sort((a, b) => b.length - a.length);
     for (const f of forms) {
       const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(?<![\\d.])${esc}(?![\\d.])`);
-      if (re.test(s)) { s = s.replace(re, '___'); break; }
+      s = s.replace(new RegExp(`(?<![\\d.])${esc}(?![\\d.])`, 'g'), '___');
     }
   }
   if (q.answer?.option && Array.isArray(q.options)) {
     const opt = q.options['ABCDEFGH'.indexOf(q.answer.option)];
-    if (opt) s = s.replace(new RegExp(String(opt).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '___');
+    if (opt) s = s.replace(new RegExp(String(opt).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '___');
+  }
+  const eq = s.lastIndexOf('=');
+  if (eq >= 0) {
+    const rhs = s.slice(eq + 1);
+    const masked = rhs.replace(/[-−+]?\d+(?:[.,]\d+)?(?:\s*(?:[eE]|(?:[×x*]|\\times|\\cdot)\s*10\^?)\s*\{?[-−+]?\d+\}?)?/, '___');
+    if (masked !== rhs) s = `${s.slice(0, eq + 1)}${masked}`;
   }
   return s;
 }
@@ -48,7 +51,7 @@ export async function generateQuizSet({ db, userId, jobId = null, part = null, s
     .catch((e) => { log(`${stage}: the bank failed: ${e.message}`); return null; });
   const questions = banked?.questions ? [...banked.questions] : [];
   for (const q of questions) await onQuestion(q);
-  if (questions.length >= (partialBank ? n : min)) return { questions, fromBank: true, usage: { cost: 0 }, ms: banked.ms, rejected: [] };
+  if (questions.length >= min) return { questions, fromBank: true, usage: { cost: 0 }, ms: banked.ms, rejected: [] };
   const want = partialBank ? n - questions.length : n, avoid = [...asked, ...questions.map((q) => q.text)];
   const request = plan ? lessonRequest({ plan, solved, level, asked: avoid, focus, learner }) : topicRequest({ topic, course, concepts, summary, formulas, level, asked: avoid, learner });
   const putTpl = (tpl) => db?.putQuestionTemplate?.({ sourceKey, concepts: tpl.concepts?.length ? tpl.concepts : concepts, level, kind: tpl.kind, template: tpl }) || null;
@@ -71,22 +74,27 @@ export async function generateQuizSet({ db, userId, jobId = null, part = null, s
 
 /** Builds a fresh numeric twin ($0.00 LLM, ~50 ms Python) from q.templateId with adaptive MC/open scaffolding. */
 export async function makeTwin(db, q, { kind } = {}) {
+  if (kind != null && !['mc', 'open'].includes(kind)) return null;
   if (!q?.templateId || !db?.getQuestionTemplate) return null;
   const entry = db.getQuestionTemplate(q.templateId);
-  if (!entry?.template || entry.template.v !== 2) return null;
-  let targetKind = kind;
+  if (!entry?.template || entry.template.v !== 2 || typeof entry.template.python !== 'string' || !entry.template.python.trim()) return null;
+  let targetKind = ['mc', 'open'].includes(kind) ? kind : null;
   if (!targetKind) {
     const wasMc = q.options?.length > 0;
     const hasFixedOpts = entry.template.options?.length > 0;
+    const wasWrong = (q.result?.correct ?? q.final?.correct) === false;
     if (hasFixedOpts) targetKind = 'mc';
-    else if (wasMc && q.result?.correct === false) targetKind = 'open';
-    else if (!wasMc && (q.tries || 0) >= 2 && q.result?.correct === false) targetKind = 'mc';
+    else if (wasMc && wasWrong) targetKind = 'open';
+    else if (!wasMc && (q.tries || 0) >= 2 && wasWrong) targetKind = 'mc';
     else targetKind = wasMc ? 'mc' : 'open';
   }
+  const maxAttempts = Object.keys(entry.template.given || {}).length === 0 ? 1 : 4;
   let twin = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const made = await instantiate(entry.template, { kind: targetKind, index: 0 });
-    if (!made.question) continue;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let made;
+    try { made = await instantiate(entry.template, { kind: targetKind, index: 0 }); }
+    catch { continue; }
+    if (!made?.question) continue;
     twin = made.question;
     if (made.question.text !== q.text) break;
   }

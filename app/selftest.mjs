@@ -104,6 +104,8 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   assert.equal(checkReply(chemQ, '0').why, undefined); // trivial 0 is skipped
   assert.equal(checkReply(chemQ, '20').why, 'power of ten');
   assert.deepEqual(diagnoseReply(chemQ, '18.02 g/mol'), { correct: false, why: 'intermediate', fact: 'molar_mass', value: 18.02, unit: 'g/mol' });
+  assert.equal(diagnoseReply({ options: [], unit: '', answer: { value: 2, unit: 'mol' } }, '2 kg').why, 'unit');
+  assert.deepEqual(diagnoseReply(chemQ, '0 mol'), { correct: false, value: 0, unit: 'mol' });
   console.log('ok app: answer-check diagnoses unit, sign, reciprocal, percent, intermediate, and power of ten at $0');
 
   const typed = readTypedQuestion('3. Determine the wavelength of the He+ line from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm');
@@ -1908,13 +1910,26 @@ try {
       assert.deepEqual([h2.reply.hint, h2.reply.hintsLeft], ['Step 2: divide mass by 18.02.', 0]);
       const h3 = gradeQuizAnswer(multi, { hint: true });
       assert.deepEqual([h3.reply.hint, h3.reply.hintsLeft], [null, 0]); // never leaks final step
-      // 1-step question masks final answer when hinted
+      // 1-step question masks final answer when hinted (including earlier =, MC with =, repeats, TeX scientific notation)
       const oneStep = { id: 'os', text: 'Heat?', options: [], unit: 'kJ',
         steps: ['q = C × ΔT = 2 kJ/K × 10 K = 20 kJ.'], answer: { value: 20, unit: 'kJ' }, explain: 'q = 20 kJ.' };
       const oh = gradeQuizAnswer(oneStep, { hint: true });
       assert.equal(oh.reply.hintsLeft, 0);
       assert.ok(!oh.reply.hint.includes('20'), `single-step hint leaked answer: ${oh.reply.hint}`);
       assert.ok(oh.reply.hint.includes('___'));
+      const oneStepCases = [
+        { q: { id: 'os2', options: [], unit: 'kJ', steps: ['Since m = 10 g, the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os3', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['Since Ka = 1.8e-5, the limiting reagent is HCl.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os4', options: [], unit: 'kJ', steps: ['q = 20 kJ, so the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os5', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['HCl reacts completely; HCl is the limiting reagent.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os6', options: [], unit: 'J', steps: ['$E = mc^2 = 3.0 \\times 10^{8}$ J'], answer: { value: 3e8, unit: 'J' } }, bad: ['3.0', '10^{8}'] },
+        { q: { id: 'os7', options: [], unit: 'M', steps: ['Using Ka = 1.8e-5, we get 1.8e-5 M.'], answer: { value: 1.8e-5, unit: 'M' } }, bad: ['1.8e-5'] },
+      ];
+      for (const { q: oq, bad } of oneStepCases) {
+        const res = gradeQuizAnswer(oq, { hint: true }).reply.hint;
+        assert.ok(res.includes('___'), `expected mask in: ${res}`);
+        for (const b of bad) assert.ok(!res.includes(b), `single-step hint leaked ${b}: ${res}`);
+      }
 
       // Twin endpoints: scoped strictly to user.id, $0 LLM calls, fresh variant from templateId
       const bobTwinDenied = await callAs(bobCk2, '/api/practice/twin', json('POST', { round: evs[0].round, id: evs[1].question.id }));
@@ -1958,7 +1973,12 @@ try {
           assert.equal(pbSet.questions[0].templateId, fixedId); // reused the 1 banked question
           assert.ok(pbSet.questions.every((x) => Boolean(x.templateId)));
           assert.equal(pbDb.findQuestionTemplates({ concepts: ['pb gas'], level: 1 }).length, 3);
-          // Adaptive scaffolding in makeTwin: MC miss -> open; 2 open misses -> MC
+          // partialBank: true with min: 1 returns fromBank: true without invoking the LLM
+          const pbMin1 = await generateQuizSet({ db: pbDb, userId: 'u2', sourceKey: 'pb/1', concepts: ['pb gas'], topic: 'gas', llm: 'replay:/nonexistent-should-not-run', level: 1, n: 3, min: 1, partialBank: true, log: () => {} });
+          assert.equal(pbMin1.fromBank, true);
+          assert.ok(pbMin1.questions.length >= 1);
+          assert.equal(pbMin1.usage.cost, 0);
+          // Adaptive scaffolding in makeTwin: MC miss -> open; 2 open misses -> MC (both q.result and q.final)
           const tplWithMistakes = { text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
             python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
             steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['scaffolding'] };
@@ -1969,6 +1989,16 @@ try {
           const openMissed2 = { templateId: sId, text: 'old', options: [], result: { correct: false }, tries: 2 };
           const mcTwin = await makeTwin(pbDb, openMissed2);
           assert.ok(mcTwin.options.length >= 2);
+          const mcMissedFinal = { templateId: sId, text: 'old', options: ['A', 'B', 'C'], final: { correct: false }, tries: 1 };
+          assert.equal((await makeTwin(pbDb, mcMissedFinal)).options.length, 0);
+          const openMissedFinal = { templateId: sId, text: 'old', options: [], final: { correct: false }, tries: 2 };
+          assert.ok((await makeTwin(pbDb, openMissedFinal)).options.length >= 2);
+          // Invalid kind and malformed templates return null instead of throwing
+          assert.equal(await makeTwin(pbDb, mcMissed, { kind: 'bogus' }), null);
+          const noPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad1', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {} } });
+          assert.equal(await makeTwin(pbDb, { templateId: noPyId, text: 'bad', options: [] }), null);
+          const badPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad2', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {}, python: 'raise RuntimeError("boom")' } });
+          assert.equal(await makeTwin(pbDb, { templateId: badPyId, text: 'bad', options: [] }), null);
           rmSync(pbReplay, { recursive: true, force: true });
         } finally { pbDb.close(); }
       } finally { rmSync(extraDir, { recursive: true, force: true }); }
@@ -2000,6 +2030,24 @@ try {
         assert.ok(rHint.payload.mastery[0].after > rTwo.payload.mastery[0].after);
         const hintEv = hlDb.db.prepare("SELECT data FROM events WHERE user = 'u1' AND ref = 'hr1/qhint'").get();
         assert.equal(JSON.parse(hintEv.data).hintsUsed, 1);
+        // End-to-end /api/practice/twin uses q.final.correct for adaptive MC <-> open scaffolding
+        const scTpl = readTemplate({ text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
+          python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
+          steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['stoich'] }).template;
+        const scId = hlDb.putQuestionTemplate({ sourceKey: 'hl/1', concepts: ['stoich'], level: 1, kind: 'mc', template: { ...scTpl, v: 2 } });
+        hlStore.saveRound('u1', { id: 'hr2', at: Date.now(), mode: 'drill', concepts: ['stoich'], questions: [
+          { id: 'qmc', text: 'old mc', templateId: scId, options: ['1', '2', '3'], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { option: 'B' }, explain: 'B' },
+          { id: 'qop', text: 'old open', templateId: scId, options: [], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: '2' },
+        ] }, 'served');
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qmc', reveal: true });
+        const tOpen = await callHl('/api/practice/twin', { round: 'hr2', id: 'qmc' });
+        assert.equal(tOpen.code, 200);
+        assert.equal(tOpen.payload.question.options.length, 0);
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        const tMc = await callHl('/api/practice/twin', { round: 'hr2', id: 'qop' });
+        assert.equal(tMc.code, 200);
+        assert.ok(tMc.payload.question.options.length >= 2);
         hlDb.close();
       } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
 
