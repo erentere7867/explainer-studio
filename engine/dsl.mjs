@@ -47,7 +47,10 @@ export const List = (items, o = {}) => block('words', `<ul class="list">${items.
 export const Box = (kind, title, s, o = {}) => block('words', `<div class="box ${kind}"><div class="box-t">${words(title)}</div><p>${words(s)}</p></div>`, o);
 export const Table = (rows, o = {}) => block('rows', `<table class="tbl">${rows.map((r, i) => `<tr class="row">${r.map((c) => (i ? `<td>${words(c)}</td>` : `<th>${words(c)}</th>`)).join('')}</tr>`).join('')}</table>`, o);
 export const Code = (lines, o = {}) => block('rows', `<pre class="code">${lines.map((l) => `<div class="row">${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ' '}</div>`).join('')}</pre>`, o);
-export const Svg = (w, h, inner, o = {}) => block('draw', `<svg class="svg" viewBox="0 0 ${w} ${h}" style="width:${w * (o.scale || 1.6)}px">${inner}</svg>`, o);
+export const Svg = (w, h, inner, o = {}) => {
+  const fig = o.fig ? ` data-fig='${escapeHtml(JSON.stringify(o.fig))}'` : '';
+  return block('draw', `<svg class="svg"${fig} viewBox="0 0 ${w} ${h}" style="width:${w * (o.scale || 1.6)}px">${inner}</svg>`, o);
+};
 export const Mol = (spec, o = {}) => block('mol', `<div class="mol" data-spec='${escapeHtml(JSON.stringify(spec))}' style="height:${spec.height || 420}px"></div>`, o);
 export const Opts = (items, o = {}) => {
   const id = o.id || `b${++auto}`, cols = o.cols || (items.every((s) => s.length < 18) ? 5 : 1);
