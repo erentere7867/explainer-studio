@@ -11,7 +11,7 @@ are slow") rather than one precise edit. You plan, delegate, check and merge. Yo
 | Worker (default) | Gemini Helium | `{providerInstanceId: "antigravity", model: "gemini-helium", options: {thought_level: "high"}}` | Builds one track in its own worktree, asks you when unsure, opens a PR into the goal branch |
 | Worker (open-ended or escalated) | Orchestrator (Neon): Neon plans, Helium executes | `{providerInstanceId: "antigravity", model: "gemini-pro-orchestrator-neon"}` | Same job, for tracks that need exploring: root-cause hunts, changes across many files, or a track Helium failed twice |
 | Runner (free) | DeepSeek V4.1 Flash Free via OpenCode | `{providerInstanceId: "opencode", model: "opencode/deepseek-v4.1-flash-free"}` | Jobs that change no code: re-running the gate on a branch, reproducing a bug, gathering data from logs or the stub app, screenshots, counting and searching. Never writes code |
-| Fresh checker (risky tracks only) | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Independent review of tracks touching sign-in, billing, database migrations or `engine/ai/` |
+| Fresh checker (risky tracks only) | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Independent review of tracks touching sign-in, billing or database migrations |
 | Final gate | Claude Opus 5.5 | `{providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: {effort: "high"}}` | Reviews the whole goal PR into `main`: GO or NO-GO |
 
 Neon is the expensive model, so the factory uses one Neon (you) per goal. You plan, so workers don't re-plan; you
@@ -67,10 +67,12 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    brief below. Use Helium, or Orchestrator (Neon) for a track that is open-ended from the start. Precise briefs are
    what make Helium good: name the files and the approach you chose. Answer workers' questions as they come.
 5. **Check each track.** When a worker reports its PR, read the diff (`gh pr diff <n>`) against its brief, using the
-   checklist in "Checking a track" below. Tracks touching sign-in, billing, database migrations or `engine/ai/` also
-   go to a fresh Neon checker (the checker brief). If it passes, merge it into the goal branch:
+   checklist in "Checking a track" below. Only tracks touching sign-in, billing or database migrations also go to a
+   fresh Neon checker (the checker brief); for everything else your check plus the Opus final gate is enough. If it passes, merge it into the goal branch:
    `gh pr merge <n> --squash --delete-branch`. If not, the escalation ladder:
-   - 1st fail: a new Helium task on the same branch, with numbered findings.
+   - 1st fail: send the numbered findings back to the **same worker thread** (`t3_thread_send` to its `threadId`,
+     `mode: "auto"`). It still has the code, the brief and its own reasoning in context, so it fixes without
+     re-reading the repo. Start a new worker only if that thread is gone.
    - 2nd fail: an Orchestrator (Neon) worker takes over the track.
    - 3rd fail: stop the track and tell the owner why.
 6. **Integrate.** When every track is merged, one runner runs `scripts/factory/gate.sh origin/main` on
@@ -78,8 +80,10 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    reports any breakage. Look at the screenshots yourself. Problems become fix tracks (back to step 4). Past 6 tracks,
    split the goal into smaller goals so your context stays sharp.
 7. **Final gate.** Open the PR `goal/<slug>` → `main`. Its body lists the goal, the tracks, the results, and what was
-   deleted. Send it to Opus with the final-gate brief. On NO-GO, turn the findings into fix tracks (step 4), then
-   check again (step 5) and send the PR back to Opus. After 2 NO-GOs, stop and report to the owner.
+   deleted. Send it to Opus with the final-gate brief. On NO-GO, turn the findings into fix tracks (step 4), check
+   them (step 5), then send a **re-check** to a new Opus task with the re-check brief: it reviews only what changed
+   since the commit Opus last reviewed, against its own findings, not the whole PR again. Note that commit (the PR
+   head at review time) each round. After 2 NO-GOs, stop and report to the owner.
 8. **Ship.** On GO: `gh pr merge <n> --squash --delete-branch`, then `bash scripts/factory/deploy.sh` from
    `/home/ubuntu/explainer-studio`. If the deploy rolls back, open a revert PR at once and report it.
 9. **Report** to the owner in a few lines: what changed for students, the PR link, lines added and deleted, the
@@ -151,4 +155,17 @@ database, performance (request path, model calls, client render), AGENTS.md engi
 the goal. Do not merge.
 Reply "GO" with a two-line summary, or "NO-GO" with numbered findings (file:line, severity, what to do). Mark
 anything that is a matter of taste as "nit"; nits alone are not a NO-GO.
+```
+
+## Re-check brief (after a NO-GO)
+
+```
+You are the final gate before main in the Explainer Studio factory, re-checking PR <url> after your NO-GO.
+Read AGENTS.md first. You already reviewed the whole PR at commit <last-reviewed-sha>. Your findings were:
+<paste the numbered findings>
+
+Review only what changed since then: git fetch origin && git diff <last-reviewed-sha>..origin/goal/<slug>
+Run: bash scripts/factory/gate.sh origin/main
+Check that each finding is truly fixed and that the fixes broke nothing nearby. Don't re-review untouched code.
+Reply "GO" with a two-line summary, or "NO-GO" with numbered findings (file:line, severity, what to do).
 ```
