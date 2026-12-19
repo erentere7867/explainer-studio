@@ -338,7 +338,9 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
       if (questions.length >= n) {
         background.push(all.catch(() => {}));
       } else {
-        await all;
+        const settled = await all;
+        const need = settled.find((s) => s.status === 'rejected' && s.reason?.needResponse);
+        if (need) throw need.reason;
       }
     }
   }

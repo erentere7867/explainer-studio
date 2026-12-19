@@ -2427,7 +2427,7 @@ try {
     //    <note> oneStep, quiz spare/repair/uniqueTemplates, bank language migration, purgeJob hintsUsed,
     //    quotas/busy lock, decide() pre-quota, idle summary skip, dangling tool trim, course directMatch ─
     {
-      const { SCREEN_UNCHANGED_STUB, canReuseScreen, hashScreen, questionRecord, tutorMessages, vetEvents } = await import('../engine/ai/tutor.mjs');
+      const { SCREEN_UNCHANGED_STUB, canReuseScreen, effectiveLearnerSent, hashScreen, questionRecord, tutorMessages, vetEvents } = await import('../engine/ai/tutor.mjs');
       const { drawFromBank } = await import('../engine/ai/quiz.mjs');
       const { directMatch } = await import('../engine/ai/course.mjs');
       const { runTurn } = await import('../engine/ai/agent.mjs');
@@ -2464,6 +2464,10 @@ try {
         screen: b1Pause, message: 'next', learner: 'Language: Turkish.', learnerAnchor: '', learnerSent: 'Language: Turkish.', learnerSentTurnIdx: 4,
       });
       assert.doesNotMatch(tmNoRepeat.at(-1).content, /STUDENT PROFILE:/);
+      // After history window slides past learnerSentTurnIdx, effectiveLearnerSent falls back to anchor so tutor route refreshes learnerSentTurnIdx once.
+      const slidTurns = Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `m${i}` }));
+      assert.equal(effectiveLearnerSent({ turns: slidTurns, learnerAnchor: '', learnerSent: 'Language: Turkish.', learnerSentTurnIdx: 0, keep: 12, chunk: 6 }), '');
+      assert.equal(effectiveLearnerSent({ turns: slidTurns, learnerAnchor: '', learnerSent: 'Language: Turkish.', learnerSentTurnIdx: 14, keep: 12, chunk: 6 }), 'Language: Turkish.');
       // questionRecord caches repeated calls on the same plan object reference
       const pObj = { label: 'Q1', source: { text: 'Find mass' }, facts: { m: { value: 2, unit: 'mol' } }, boards: [{ role: 'concept', title: 'T', beats: [] }] };
       const rA = questionRecord({ plan: pObj, solved: null, verified: null });
@@ -2488,7 +2492,9 @@ try {
         try {
           writeFileSync(join(rDir, 'quiz-1.txt'), JSON.stringify({ ...gTpl, steps: ['P = {{missing_var}} atm.'] }));
           writeFileSync(join(rDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${nVal} * 0.08206 * 300 / 2.0, unit='atm')` }));
-          await writeRound({ request: 'TOPIC: gas', llm: `agent:${rDir}`, n: 2, stage: 'quiz', log: () => {} }).catch((e) => { if (!e.needResponse) throw e; });
+          let repairNeed = null;
+          await writeRound({ request: 'TOPIC: gas', llm: `agent:${rDir}`, n: 2, stage: 'quiz', log: () => {} }).catch((e) => { if (!e.needResponse) throw e; repairNeed = e; });
+          assert.ok(repairNeed?.needResponse); // Promise.allSettled must not swallow e.needResponse
           assert.match(readFileSync(join(rDir, 'quiz-repair-1.prompt.md'), 'utf8'), /Write 3 questions\./);
         } finally { rmSync(rDir, { recursive: true, force: true }); }
         // drawFromBank uniqueTemplates: true caps at 1 per template; default false allows multi-variant draws
@@ -2533,8 +2539,10 @@ try {
         migDb.putQuestionTemplate({ sourceKey: 'k1', concepts: ['moles'], level: 1, kind: 'open', language: 'tr', template: { text: 'Turkce S', python: 'answer(1)' } });
         assert.equal(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'en' }).length, 2); // includes legacy '' + 'en'
         assert.deepEqual(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'tr' }).map((x) => x.template.text), ['Turkce S']);
-        // usageWindowCounts counts quiz, review, practice, exam toward tutorDay
+        // usageWindowCounts counts paid quiz, review, practice, exam toward tutorDay and ignores from_cache=1 hits
         for (const k of ['tutor', 'agent', 'quiz', 'review', 'practice', 'exam']) migDb.recordUsage({ userId: 'u-cap', kind: k, usd: 0.001 });
+        migDb.recordUsage({ userId: 'u-cap', kind: 'quiz', fromCache: 1, usd: 0 });
+        migDb.recordUsage({ userId: 'u-cap', kind: 'review', fromCache: 1, usd: 0 });
         assert.equal(migDb.usageSummary('u-cap', periodBounds()).tutorDay, 6);
         // purgeJob replay preserves hintsUsed = 0.7 outcome weight
         const lr = openLearner(migDb.db);

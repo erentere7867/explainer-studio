@@ -410,13 +410,19 @@ export function canReuseScreen({ turns = [], screen = '', screenHash = null, las
   return false;
 }
 
+export function effectiveLearnerSent({ turns = [], learnerAnchor = '', learnerSent, learnerSentTurnIdx = -1, keep = 12, chunk = 6 }) {
+  const sent = learnerSent !== undefined ? learnerSent : learnerAnchor;
+  const { firstIdx } = historyWindow(turns, keep, chunk);
+  return learnerSentTurnIdx >= 0 && learnerSentTurnIdx < firstIdx ? learnerAnchor : sent;
+}
+
 // Prefix-cache-friendly history window: replays exact prior modelContent verbatim; drops oldest turns in fixed chunks.
 export function tutorMessages({
   record, turns = [], screen = '', message = '', intent = null, image = null, imageMime = 'image/jpeg',
   source = null, learner = '', learnerAnchor, learnerSent, learnerSentTurnIdx = -1, keep = 12, chunk = 6, mode = 'direct', hintStep = 0, quiz = '',
   screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1,
 }) {
-  const { slice, firstIdx } = historyWindow(turns, keep, chunk);
+  const { slice } = historyWindow(turns, keep, chunk);
   const history = slice.map((t) => {
     if (t.role !== 'user') return { role: 'assistant', content: typeof t.modelContent === 'string' ? t.modelContent : (cleanAssistantHistory(t.text) || 'Done.') };
     if (typeof t.modelContent === 'string') return { role: 'user', content: t.modelContent };
@@ -438,8 +444,7 @@ export function tutorMessages({
   }[intent];
   const stepNum = Math.min(3, Math.max(1, hintStep || 1));
   const guided = mode === 'guided' ? GUIDED_PROMPTS[stepNum] : '';
-  const sent = learnerSent !== undefined ? learnerSent : anchor;
-  const effectiveSent = learnerSentTurnIdx >= 0 && learnerSentTurnIdx < firstIdx ? anchor : sent;
+  const effectiveSent = effectiveLearnerSent({ turns, learnerAnchor: anchor, learnerSent, learnerSentTurnIdx, keep, chunk });
   const learnerDelta = learner && learner !== effectiveSent
     ? (anchor ? `UPDATED STUDENT PROFILE: ${learner}` : `STUDENT PROFILE: ${learner}`)
     : '';

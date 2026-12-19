@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { dollars } from '../../engine/ai/prices.mjs';
 import { stream } from '../../engine/ai/provider.mjs';
-import { TUTOR_SYSTEM, calcScope, canReuseScreen, guidedHintStep, hashScreen, loadSessionAsync, parseValidTargets, questionRecord, quizDigest, saveSessionAsync, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../../engine/ai/tutor.mjs';
+import { TUTOR_SYSTEM, calcScope, canReuseScreen, effectiveLearnerSent, guidedHintStep, hashScreen, loadSessionAsync, parseValidTargets, questionRecord, quizDigest, saveSessionAsync, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../../engine/ai/tutor.mjs';
 import { serially as createSerial } from '../../engine/shared/fs.mjs';
 import { clampTz, httpError, readJson, reply, send, startNdjson } from '../http.mjs';
 import { lessonConcepts } from '../learner.mjs';
@@ -68,6 +68,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         const learnerAnchor = snapshot.learnerAnchor !== undefined ? snapshot.learnerAnchor : learner;
         const learnerSent = snapshot.learnerSent !== undefined ? snapshot.learnerSent : learnerAnchor;
         const learnerSentTurnIdx = typeof snapshot.learnerSentTurnIdx === 'number' ? snapshot.learnerSentTurnIdx : -1;
+        const effectiveSent = effectiveLearnerSent({ turns, learnerAnchor, learnerSent, learnerSentTurnIdx });
         const hintStep = guidedHintStep(turns, where, mode);
         const quiz = quizDigest(snapshot.quizzes);
         const screenHash = screen ? hashScreen(screen) : null;
@@ -93,7 +94,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
           const session = await loadSessionAsync(dir, ctx.qid);
           if (session.learnerAnchor === undefined) session.learnerAnchor = learnerAnchor;
           const userTurnIdx = (session.turns ||= []).length;
-          if (learner !== learnerSent) {
+          if (learner !== effectiveSent) {
             session.learnerSent = learner;
             session.learnerSentTurnIdx = userTurnIdx;
           } else if (session.learnerSent === undefined) {
