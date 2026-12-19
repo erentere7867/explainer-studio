@@ -5,9 +5,24 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEvent } from '../../engine/events.mjs';
 
+const posix = process.platform !== 'win32';
+const killTree = (child, sig = 'SIGTERM') => {
+  if (!child?.pid) return;
+  if (posix) {
+    try { process.kill(-child.pid, sig); return; } catch {}
+  }
+  try { child.kill(sig); } catch {}
+};
+
 export function createRunner({ root, dataDir, engine, outDir, watchdogMs, parallel = 3, onTaskFail, onQueueShift }) {
   const children = new Set();
-  const lines = { model: { items: [], running: 0, limit: parallel }, narrate: { items: [], running: 0, limit: 2 }, snapshot: { items: [], running: 0, limit: 2 }, render: { items: [], running: 0, limit: 1 } };
+  const lines = {
+    extract: { items: [], running: 0, limit: 4 },
+    model: { items: [], running: 0, limit: parallel },
+    narrate: { items: [], running: 0, limit: 2 },
+    snapshot: { items: [], running: 0, limit: 2 },
+    render: { items: [], running: 0, limit: 1 },
+  };
 
   async function openLog(id, name) {
     const dir = join(dataDir, 'jobs', id, 'logs');
@@ -39,17 +54,24 @@ export function createRunner({ root, dataDir, engine, outDir, watchdogMs, parall
   function enqueue(task, line = 'model') { const target = lines[line] ? line : 'model'; lines[target].items.push(task); pump(target); }
 
   function runCli(args, { onEvent = () => {}, log = null, signal } = {}) {
+    if (signal?.aborted) return Promise.resolve({ code: -1, stalled: false, lastError: 'aborted' });
     return new Promise((done) => {
-      const child = spawn(process.execPath, [engine, ...args], { cwd: root, env: { ...process.env, EXPLAINER_OUT_DIR: outDir }, signal });
+      const child = spawn(process.execPath, [engine, ...args], { cwd: root, env: { ...process.env, EXPLAINER_OUT_DIR: outDir }, detached: posix });
       children.add(child);
       log?.write(`--- ${new Date().toISOString()} ${args.join(' ')}\n`);
-      let last = Date.now(), stalled = false, lastError = null;
+      let last = Date.now(), stalled = false, lastError = null, killTimer = null;
+      const stopChild = () => {
+        killTree(child, 'SIGTERM');
+        killTimer ||= setTimeout(() => { if (child.exitCode === null && child.signalCode === null) killTree(child, 'SIGKILL'); }, 5000);
+        killTimer.unref?.();
+      };
+      const onAbort = () => { lastError ||= 'aborted'; stopChild(); };
+      signal?.addEventListener('abort', onAbort, { once: true });
       const watchdog = setInterval(() => {
         if (Date.now() - last < watchdogMs) return;
         stalled = true; clearInterval(watchdog);
         log?.write(`--- nothing for ${watchdogMs / 60e3} min: stopped by the server\n`);
-        child.kill('SIGTERM');
-        setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 5000).unref();
+        stopChild();
       }, Math.min(30e3, Math.max(50, watchdogMs / 4)));
       const read = (from, isErr) => {
         let buf = '';
@@ -66,18 +88,24 @@ export function createRunner({ root, dataDir, engine, outDir, watchdogMs, parall
       };
       read(child.stdout, false); read(child.stderr, true);
       child.on('error', (e) => { lastError = e.message; });
-      child.on('close', (code) => { clearInterval(watchdog); children.delete(child); done({ code: code ?? -1, stalled, lastError }); });
+      child.on('close', (code) => {
+        clearInterval(watchdog);
+        if (killTimer) clearTimeout(killTimer);
+        signal?.removeEventListener('abort', onAbort);
+        children.delete(child);
+        done({ code: code ?? -1, stalled, lastError });
+      });
     });
   }
 
   const runCmd = (cmd, args) => new Promise((done) => {
-    const child = spawn(cmd, args, { stdio: 'ignore' });
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: posix });
     children.add(child);
     child.on('close', (code) => { children.delete(child); done(code); });
     child.on('error', () => { children.delete(child); done(-1); });
   });
 
-  const killAll = () => { for (const c of children) try { c.kill('SIGTERM'); } catch {} };
+  const killAll = () => { for (const c of children) killTree(c, 'SIGTERM'); };
 
   return { openLog, position, queueStats, enqueue, runCli, runCmd, killAll };
 }
