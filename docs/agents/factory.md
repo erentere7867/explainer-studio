@@ -49,7 +49,8 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 | "make X better" | Improve mode limited to X, **without scouts**: X names the area, so plan it yourself from the map and the code. |
 | "get X finished", "finish X" | **Finish mode.** X becomes production-ready end to end. Split it into the tracks that apply: UI/UX on phone and iPad, server and API, data and migrations, security audit and fixes, performance, error and empty states, tests, map update. |
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
-| "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
+| "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause with the `diagnosing-bugs` skill. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
+| "restructure X", "make the code cleaner" | **Architecture mode.** Run the `improve-codebase-architecture` skill on X yourself, pick the strongest candidates, and build them as tracks. |
 | "clean up X", "slim down" | **Shrink mode.** Delete dead code, merge duplicates, simplify. Success is fewer lines with every test still passing. |
 | "tidy up", "janitor", "clean up after yourself" | **Janitor mode.** Hand the matching janitor jobs (below) to DeepSeek. Spend no Neon beyond checking its diffs. |
 | "audit X" | Read-only report from a fresh Neon session, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
@@ -113,6 +114,8 @@ anything. Give it one job per task with the files to look at. Its rules:
 - A report goes back to you as text. You decide what (if anything) becomes work.
 
 **After every shipped goal:**
+- Run the `retro` skill on the goal's orchestrator thread and report what to change in the setup (docs, checks,
+  briefs) so the next goal goes smoother. You decide what to apply.
 - Update `docs/agents/map.md` to match the merged code: new or moved modules, changed seams. Only what's true now.
 - Delete merged `factory/*`, `goal/*` and `janitor/*` branches on GitHub, and remove leftover `/tmp/fix-*` and
   `/tmp/es-before-*` worktrees. Never touch T3's own worktrees.
@@ -140,6 +143,7 @@ Acceptance checks: <bullet list a reviewer can verify>
 Delete: <known bloat or dead code in your area, or "anything you find that the outcome makes unnecessary">
 
 Aim for the best version of this, not the smallest diff: if the existing code is the problem, replace it.
+New logic: use the `tdd` skill, testing at these seams: <seams, or "the module's exported functions">.
 When you are unsure, don't guess: ask the orchestrator with your question tool and wait. Make the question stand on
 its own: what you found (file:line), the options you see, and which one you'd pick and why.
 Paid measurement: <"not needed" | "required: before/after on case(s) <ids>, see map 'Measuring with the real model'">.
@@ -157,21 +161,21 @@ deleted, and anything you were unsure about.
    the gate on the branch. That costs CPU on the VPS, not Neon quota.
 2. It fully meets the outcome and every acceptance check.
 3. It's correct: edge cases, errors, data scoped to the user, security.
-4. AGENTS.md rules: no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
+4. AGENTS.md and `docs/agents/standards.md`: the smallest complete change, surgical, no dead code left, no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
    updated, tests added for behaviour changes, bloat deleted.
 5. It's the best reasonable version, not a timid patch.
 
 ## Fresh checker brief (risky tracks only)
 
 ```
-You are the checker in the Explainer Studio factory. Read AGENTS.md first. Review PR <url> (track <track> of goal
+You are the checker in the Explainer Studio factory. Read AGENTS.md and docs/agents/standards.md first. Review PR <url> (track <track> of goal
 <slug>). The worker was asked for: <paste the track's outcome, acceptance checks and delete list>.
 
 Check out the branch in your worktree and run: bash scripts/factory/gate.sh origin/goal/<slug>
 Judge it on:
 1. Does it fully meet the outcome and every acceptance check?
 2. Is it correct? Look for edge cases, errors, data scoped to the user, and security.
-3. AGENTS.md rules: no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
+3. AGENTS.md and `docs/agents/standards.md`: the smallest complete change, surgical, no dead code left, no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
    updated, tests added for behaviour changes.
 4. Is it the best reasonable version, or a timid patch?
 Fix trivial problems yourself (typos, a missing test assertion) and push. Then either:
@@ -182,13 +186,14 @@ Fix trivial problems yourself (typos, a missing test assertion) and push. Then e
 ## Final-gate brief
 
 ```
-You are the final gate before main in the Explainer Studio factory. Read AGENTS.md first. Review PR <url>
+You are the final gate before main in the Explainer Studio factory. Read AGENTS.md and docs/agents/standards.md
+first. Review PR <url>
 (goal/<slug> → main). Goal: <goal>. Tracks: <list>. Every track already passed a Neon review and the gate.
 
 Check out the branch in your worktree and run: bash scripts/factory/gate.sh origin/main
 Review the whole diff as one change, as the last line of defence before students get it:
 correctness, security (auth, data scoped per user, injection, secrets), data migrations that are safe on the live
-database, performance (request path, model calls, client render), AGENTS.md engineering rules, and whether it meets
+database, performance (request path, model calls, client render), AGENTS.md and the standards, dead code left behind, and whether it meets
 the goal. Do not merge.
 Reply "GO" with a two-line summary, or "NO-GO" with numbered findings (file:line, severity, what to do). Mark
 anything that is a matter of taste as "nit"; nits alone are not a NO-GO.

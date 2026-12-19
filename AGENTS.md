@@ -1,7 +1,8 @@
 # Explainer Studio: how to work here
 
 Every agent reads this file first. Then read only the part of [docs/agents/map.md](docs/agents/map.md) for the area
-you work in. If you were given a goal rather than one precise edit, you are the orchestrator: follow
+you work in, and [docs/agents/standards.md](docs/agents/standards.md) when you write UI, student-facing text or
+review code. If you were given a goal rather than one precise edit, you are the orchestrator: follow
 [docs/agents/factory.md](docs/agents/factory.md).
 
 ## What we are building
@@ -19,39 +20,64 @@ What matters, in order:
 
 ## How to write code here
 
-- **Make it better, not just different.** Bring your best knowledge to the task. A 10x or 100x improvement beats 10%.
-  If the part you're working on is weak, replace it rather than patching it. Anything can be rewritten.
-- **Fix causes, not symptoms.** No band-aids, special cases or retries that hide a bug. Find out why it fails and fix
-  that.
-- **Smaller is better.** Every line must earn its place. Don't write logic you don't need right now. When you see dead
-  code, duplicated logic or bloat in the area you're touching, delete it.
-- **One home per idea.** Before writing a helper, search for one that exists (`grep`). Never write the same logic
-  twice; extend or reuse the existing module.
-- **Modular.** A module does one thing behind a small interface. Keep the existing seams: route factories, views,
-  engine stages (see the map).
-- **Fast by default.** No extra round trips, no blocking work on the request path, no work repeated on every render or
-  request. Stream when you can. Cache when the result is stable.
-- **Match the code around you:** ES modules, 2-space indent, single quotes, semicolons, lines up to ~120. Plain
-  JavaScript, no frameworks, no build step, no TypeScript.
-- **Comments say why**, in short plain sentences. Text that students see is sentence case, friendly and free of jargon.
-- **No new dependencies** unless the task needs one and nothing in the repo does the job. Pin exact versions.
+The best code is the code never written. Solve the whole problem with the least code, and leave the repo smaller and
+cleaner than you found it.
+
+**Before you write.** Read the task and the code it touches. List every place the change must reach: callers, tests,
+fixtures, config, exports. State your assumptions. If something is unclear or two readings are possible, ask (a
+worker asks the orchestrator) instead of guessing. Turn the task into checks: each step of your plan ends with
+"→ verify: <how you'll know it works>".
+
+**The smallest complete change.** Take the first option that fully works:
+1. Does it need to exist? Skip features, options and flexibility nobody asked for.
+2. Already in this codebase (a helper, module, pattern)? Use it the way the surrounding code does.
+3. The standard library, Node or the browser? Use it.
+4. An installed dependency? Use it. Never add a dependency for a few lines.
+5. Can it be one line a reader gets at a glance? One line.
+6. Otherwise: the minimum code that works.
+
+Be lazy about the solution, never about the change: finish every caller, test and fixture it touches. No
+abstraction, wrapper, option, config or "for later" code nobody asked for. Deletion beats addition.
+
+**Bold where it counts.** If the part you're working on is weak, replace it rather than patch around it: a 10x or 100x
+improvement beats 10%, and anything can be rewritten. Fix causes, not symptoms: before editing a function, grep every
+caller, then fix the root cause once in the shared code. No band-aids, special cases or retries that hide a bug.
+
+**Surgical.** Every changed line traces to the task. Don't reformat, rename or "improve" code next to your change.
+
+**No dead code in the repo.** Delete whatever your change makes unused, and dead code in the files you touch. Dead
+code you notice elsewhere goes in your report with its file:line, so it gets removed by its own change.
+
+**Never cut:** validation at trust boundaries, error handling that prevents data loss, security, accessibility,
+anything the task asked for.
+
+**Finish properly.** New non-trivial logic (a branch, a loop, a parser, money or security) gets one small check in the
+matching self-test. A shortcut with a known limit gets a comment: `shortcut: <the limit>, <when to upgrade>`. End your
+reply with one or two lines: what you skipped or didn't check, and any risk.
+
+**Keep it fast and modular.** No extra round trips or blocking work on the request path; stream when you can, cache
+what's stable. One module does one thing behind a small interface; keep the existing seams (see the map). Plain
+JavaScript ES modules, no frameworks, no build step.
 
 ## Hard rules
 
 1. **Spend money only to measure, and as little as possible.** `npm test` is free and is the test you always run.
-   A paid run is allowed only to show that a change to model use or lesson quality is cheaper or better than before.
-   Run it as a before/after pair on the same 1–2 cases with `bench/run.mjs` (see the map, "Measuring with the real
-   model"). Use the app's default model (DeepSeek Flash) at each stage's default effort, and never override the model
-   or effort settings. Stay under $0.05 per goal unless the owner says otherwise. Never run `evals/` or any other paid
-   API.
-2. **Never touch** `.env*` (a paid run reads it in place, see the map; never copy, print or commit it), `app-data/`, `out/`, `cache/` or `lessons/*/solved/`, or any process you didn't start. The
-   live app runs on port 8788 from `/home/ubuntu/explainer-studio`: never stop it, restart it, or change that
-   checkout's branch. Work in your own worktree.
-3. **Prove it.** Run `bash scripts/factory/gate.sh` and make it pass before you hand work back. A behaviour change in
-   server or engine code comes with a check in its self-test (see the map). To see the UI, run the stub app (map,
-   "Trying it").
+   A paid run is allowed only to show that a change to model use or lesson quality is cheaper or better than before:
+   a before/after pair on the same 1–2 cases with `bench/run.mjs` (map, "Measuring with the real model"), on the app's
+   default model and efforts, under $0.05 per goal unless the owner says otherwise. Never run `evals/`.
+2. **Never touch** `.env*` (a paid run reads it in place; never copy, print or commit it), `app-data/`, `out/`,
+   `cache/` or `lessons/*/solved/`, or any process you didn't start. The live app runs on port 8788 from
+   `/home/ubuntu/explainer-studio`: never stop it, restart it, or change that checkout's branch. Work in your own
+   worktree.
+3. **Prove it.** Run `bash scripts/factory/gate.sh` and make it pass before you hand work back. To see the UI, run the
+   stub app (map, "Trying it").
 4. **Keep the map true.** If you add, move or delete a module, or change how an area works, update that area's section
    of `docs/agents/map.md` in the same change. Write what is true now; no history.
+
+## Saving context
+
+Long output costs tokens on every later turn. When the context-mode tools are available (`ctx_execute`, `ctx_search`,
+`ctx_batch`), run test suites, logs, diffs and big file reads through them and print only what you need.
 
 ## Git
 

@@ -29,7 +29,7 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 | `services/` | Python sandbox image, narration workers (Kokoro, Modal GPU) | small |
 | `mobile/` | Capacitor shells that load the live site. Rarely touched | small |
 | `deploy/` | `vps.sh` (full install), litestream backup | small |
-| `scripts/factory/` | `gate.sh` (the check every change passes), `deploy.sh` (put main live) | small |
+| `scripts/factory/` | `gate.sh` (the check every change passes), `deploy.sh` (put main live), `guard.mjs` (hook that blocks forbidden commands) | small |
 | `docs/` | `agents/` is for you. The other files are past reports: ignore them unless a task names one | |
 
 ## Client — `app/public/`
@@ -60,10 +60,8 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
 - Talk to the server only through `store.js` (`api`, `apiJson`, `readNdjson`). Don't call `fetch` in a view.
 - Styles: `css/app.css` holds the design tokens (`:root`) and all component styles. Lesson board styles are in
   `engine/style.css`. Use the existing tokens and components; don't add one-off colours or sizes.
-- Look: dark Studio by default (looks are chosen in Settings; Studio-only rules use `:root:not([data-look])`), Host
-  Grotesk, chalk-blue accent, filled cards without outlines or shadows, rounded pill buttons, sentence case. Navigation
-  is a floating tab bar: at the bottom below 1024 px, in the top bar from 1024 px up. Design for touch first and check
-  at 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways). Fewer, larger elements.
+- Look: Host Grotesk, chalk-blue accent; looks are chosen in Settings. Navigation is a floating tab bar: at the bottom
+  below 1024 px, in the top bar from 1024 px up. The visual rules are in `docs/agents/standards.md` (UI).
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
 

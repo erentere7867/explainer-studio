@@ -1,0 +1,10 @@
+{
+  "explainer-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "node ../scripts/factory/guard.mjs", "timeout": 10 }]
+      }
+    ]
+  }
+}
