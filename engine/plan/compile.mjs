@@ -18,6 +18,7 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
   const layout = board.layout ?? defaultBoardLayout(board);
   held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
   const options = new Map();
+  let optId = null;
   const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`);
   const target = (t) => p + t.replace('.', '-');
   const beats = board.beats.map((beat, ki) => {
@@ -34,17 +35,18 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
         case 'code': items.push(Code(b.lines, o)); break;
         case 'box': items.push(Box(b.kind, ns(b.title), ns(b.text), o)); break;
         case 'table': items.push(Table(b.rows.map((r) => r.map(ns)), o)); break;
-        case 'options': options.set(b.id, b.items.length); items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
+        case 'options': options.set(b.id, b.items.length); optId ||= o.id; items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
         case 'molecule': { const { type, id, side, at, ...spec } = b; items.push(Mol(spec, o)); break; }
         default: {
-          const parts = (b.type === 'figure' ? b.items : [b]).map(({ type, id, side, at, ...params }) => ({ component: type, id, params }));
+          let parts = (b.type === 'figure' ? b.items : [b]).map(({ type, id, side, at, ...params }) => ({ component: type, id, params }));
           const fit = (f) => Math.min(MAX_SCALE, col / f.w, (o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide) / f.h);
           let fig = composeFigure(parts, held, p), scale = fit(fig);
           if (b.type === 'diagram' && scale < 1 && b.direction !== 'cycle') {
-            const turned = composeFigure([{ ...parts[0], params: { ...parts[0].params, direction: b.direction === 'down' ? 'right' : 'down' } }], held, p);
-            if (fit(turned) > scale) { fig = turned; scale = fit(turned); }
+            const turnedParts = [{ ...parts[0], params: { ...parts[0].params, direction: b.direction === 'down' ? 'right' : 'down' } }];
+            const turned = composeFigure(turnedParts, held, p);
+            if (fit(turned) > scale) { parts = turnedParts; fig = turned; scale = fit(turned); }
           }
-          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale }));
+          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale, fig: b.type === 'figure' ? parts : parts[0] }));
         }
       }
     }
@@ -60,5 +62,8 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
     if (beat.pause) items.push(pause(beat.pause));
     return B(beat.say, ...items);
   });
-  return S(board.title, layout, ...beats);
+  const scene = S(board.title, layout, ...beats);
+  if (board.role) scene.role = board.role;
+  if (optId) scene.optId = optId;
+  return scene;
 }

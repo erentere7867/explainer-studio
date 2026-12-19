@@ -205,7 +205,8 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, sceneHtml = [], audio = [];
   let sceneStart = 0, bi = 0;
   for (const [si, scene] of scenes.entries()) {
-    const cols = { L: [], R: [] };
+    const cols = { L: [], R: [] }, id = `s${first + si}`;
+    const optId = scene.optId ?? scene.beats.flatMap((bt) => bt.items).find((x) => x.kind === 'block' && x.html.includes('class="opts"'))?.id;
     for (const beat of scene.beats) {
       const from = bi ? cut[bi - 1] : 0, to = cut[bi], shift = offset;
       audio.push({ at: from + offset, from, to });
@@ -239,11 +240,19 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
         tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length)).toFixed(3), text: p });
       }
       const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
-      if (hold) { tl.pauses.push({ t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3) }); offset += hold; }
+      if (hold) {
+        const entry = { t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3), sceneId: id };
+        if (scene.role) entry.role = scene.role;
+        if (optId) entry.optId = optId;
+        tl.pauses.push(entry);
+        offset += hold;
+      }
       bi++;
     }
-    const sceneEnd = cut[bi - 1] + offset + SCENE_OUT, id = `s${first + si}`;
-    tl.scenes.push({ id, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) });
+    const sceneEnd = cut[bi - 1] + offset + SCENE_OUT;
+    const sceneEntry = { id, t0: +sceneStart.toFixed(3), t1: +sceneEnd.toFixed(3) };
+    if (scene.role) sceneEntry.role = scene.role;
+    tl.scenes.push(sceneEntry);
     offset += SCENE_OUT + SCENE_IN; sceneStart = sceneEnd;
     sceneHtml.push(`<section class="scene layout-${scene.layout}" id="${id}"><div class="scene-title">${words(scene.title)}</div><div class="cols"><div class="col L">${cols.L.join('')}</div>${cols.R.length ? `<div class="col R">${cols.R.join('')}</div>` : ''}</div></section>`);
   }
