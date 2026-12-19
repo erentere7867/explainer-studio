@@ -3044,6 +3044,7 @@ try {
         assert.deepEqual(remEvs.map((e) => [e.uid, e.data.id]), [['uA', upA.id]]);
         assert.equal(pushed.some((e) => e.uid === '*'), false);
         assert.equal(existsSync(join(cacheRows[0].plan_path, 'index.html')), true);
+        assert.equal(existsSync(join(cacheRows[0].plan_path, 'ai', 'plan.json')), true);
         // User C with answer key present still gets $0 cache hit against lesson created without answer key
         const userC = jmDb.createUser({ id: 'uC', email: 'c@sc.test', name: 'Cara' });
         jmDb.setUserPlan('uC', 'pro');
@@ -3052,6 +3053,14 @@ try {
         const hc = await jm.startLesson(jc, 'q01', {}, { user: userC });
         assert.equal(hc.cached, true);
         assert.equal(jc.lessons.q01.fromCache, true);
+        // Different audio signature after creator deletion reuses the shared bundle's ai/plan.json via narrateAgain
+        const jd = { id: 'd00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: { speed: 1.25 }, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'] }] };
+        jm.map.set(jd.id, jd);
+        const hd = await jm.startLesson(jd, 'q01', { speed: 1.25 }, { user: userC });
+        assert.equal(hd.ok, true);
+        assert.equal(jd.lessons.q01.reused, true);
+        for (let i = 0; i < 100 && jd.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(jd.lessons.q01.status, 'done');
 
         // 6c. Singleflight coalescing: two concurrent identical requests run the engine ONCE and both finish cleanly
         const beforeRuns = readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length;

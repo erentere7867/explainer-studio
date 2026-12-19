@@ -1,4 +1,4 @@
-// Subprocess runner with heartbeat-aware watchdog and isolated work lanes (model/narrate/snapshot/render).
+// Subprocess runner with heartbeat-aware watchdog and isolated work lanes (extract/model/narrate/snapshot/render).
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';

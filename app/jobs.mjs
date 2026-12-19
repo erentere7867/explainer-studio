@@ -46,18 +46,28 @@ async function linkTree(src, dst) {
   }
 }
 
-async function saveCacheBundle(srcDir, cacheDir) {
+async function saveCacheBundle(srcDir, cacheDir, planPath = null) {
   await mkdir(dirname(cacheDir), { recursive: true });
   const tmp = `${cacheDir}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const old = `${cacheDir}.${process.pid}.${randomBytes(4).toString('hex')}.old`;
+  let movedOld = false;
   try {
     await linkTree(srcDir, tmp);
-    let movedOld = false;
+    const bundledPlan = join(tmp, 'ai', 'plan.json');
+    if (planPath && !existsSync(bundledPlan) && existsSync(planPath)) {
+      await mkdir(join(tmp, 'ai'), { recursive: true });
+      await link(planPath, bundledPlan).catch((e) => (e.code === 'EEXIST' ? undefined : copyFile(planPath, bundledPlan)));
+    }
     if (existsSync(cacheDir)) await rename(cacheDir, old).then(() => { movedOld = true; }).catch(() => {});
     try { await rename(tmp, cacheDir); }
-    catch (e) { if (!existsSync(join(cacheDir, 'index.html'))) throw e; }
-    if (movedOld) await rm(old, { recursive: true, force: true }).catch(() => {});
+    catch (e) {
+      if (!existsSync(join(cacheDir, 'index.html'))) {
+        if (movedOld) { await rename(old, cacheDir).then(() => { movedOld = false; }).catch(() => {}); }
+        throw e;
+      }
+    }
   } finally {
+    if (movedOld) await rm(old, { recursive: true, force: true }).catch(() => {});
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -423,7 +433,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
         const cacheKey = cacheKeyFor(targetFp.exact, targetStyle, targetSig);
         const candidateDir = join(CACHE_DIR, cacheKey);
         if (existsSync(join(dir, 'index.html'))) {
-          try { await saveCacheBundle(dir, candidateDir); sharedDir = candidateDir; sharedPlan = join(candidateDir, 'ai', 'plan.json'); }
+          try { await saveCacheBundle(dir, candidateDir, planPath); sharedDir = candidateDir; sharedPlan = join(candidateDir, 'ai', 'plan.json'); }
           catch (e) { console.warn(`could not store shared cache bundle ${cacheKey}: ${e.message}`); }
         }
         db?.putLessonCache?.({
