@@ -53,7 +53,7 @@ body.no-focus-dim .blk.dim-soft { opacity: 1; }
 body.player-embed { --bottom: 24px; }
 body.player-embed #sub { display: none; }
 body.player-embed .col { padding-bottom: 12px; }
-body.player-embed #pause { bottom: 32px; }
+body.player-embed #pause { display: none; }
 .svg { display: block; max-width: 100%; max-height: 660px; height: auto; overflow: visible; margin: 0 auto; }
 .svg text { font-family: Inter, sans-serif; }
 .svg text:not([fill]) { fill: var(--ink); }
