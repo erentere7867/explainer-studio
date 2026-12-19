@@ -113,8 +113,8 @@ export function matchNumber(t, values) {
   return { ok: false, nearest: best };
 }
 
-const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'surface', 'direction', 'expr']);
-function boardStrings(b) {
+export const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'surface', 'direction', 'expr']);
+export function boardStrings(b) {
   const out = [];
   const walk = (x, key) => {
     if (typeof x === 'string') { if (!SKIP_KEYS.has(key)) out.push(x); }
@@ -152,14 +152,4 @@ export function checkBoardNumbers(board, bi, values, invalidBlocks = new Set()) 
     }
   });
   return { errors, checked };
-}
-
-export function checkNumbers(plan) {
-  const { values, errors } = knownValues(plan);
-  let checked = 0;
-  plan.boards.forEach((board, bi) => {
-    const r = checkBoardNumbers(board, bi, values);
-    errors.push(...r.errors); checked += r.checked;
-  });
-  return { errors, checked, values: values.length };
 }

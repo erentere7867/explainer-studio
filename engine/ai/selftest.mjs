@@ -708,7 +708,7 @@ await test('live: a non-array show on an answer beat goes to repair', async () =
   const plan = structuredClone(good);
   const bi = plan.boards.findIndex((b) => b.role === 'answer');
   const beat = plan.boards[bi].beats.find((b) => b.show?.length);
-  beat.show = beat.show[0];
+  beat.show = 42;
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   writeFileSync(join(dir, 'planner-1.txt'), JSON.stringify(plan));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(good.boards[bi]));

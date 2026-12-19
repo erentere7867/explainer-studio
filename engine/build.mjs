@@ -1,23 +1,22 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { ffmpegPipe, readJsonSafeSync } from './shared/fs.mjs';
-import { shownText, spokenText } from './shared/speech.mjs';
+import { ELEMENT_NAMES, SUB, SUP, shownText, spokenText } from './shared/speech.mjs';
 import { escapeHtml, escapeInlineJson } from './shared/text.mjs';
 import { RATE, synthAll } from './tts.mjs';
 
 const IS_LE = endianness() === 'LE';
 const SCENE_IN = 0.7, SCENE_OUT = 0.5, SUB_MAX = 88;
-const ELEMENTS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra U Pu'.split(' '));
-const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
 function formulaSubscripts(s) {
   return s.replace(/\b[A-Z][A-Za-z0-9()]*\d[A-Za-z0-9()]*([+\-−]?)/g, (all, sign, at, str) => {
     const tok = sign ? all.slice(0, -1) : all, parts = tok.match(/[A-Z][a-z]?|\d+|[()]/g);
-    if (!parts || parts.join('') !== tok || !parts.every((p) => /\d|[()]/.test(p) || ELEMENTS.has(p))) return all;
+    if (!parts || parts.join('') !== tok || !parts.every((p) => /\d|[()]/.test(p) || Object.hasOwn(ELEMENT_NAMES, p))) return all;
     if (sign && !/[A-Za-z0-9]/.test(str[at + all.length] || '') && parts.length === 2) return parts[0] + [...parts[1]].map((c) => SUP[c]).join('') + (sign === '+' ? '⁺' : '⁻');
     return tok.replace(/([A-Za-z)])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUB[c]).join('')) + sign;
   });
@@ -194,7 +193,10 @@ async function narrate(lesson, beats, { log }) {
     const n = tokens[bi].length;
     beat.ts = timed.s.slice(k, k + n); beat.te = timed.e.slice(k, k + n);
     beat.s = beat.ts[0]; beat.e = beat.te[n - 1];
-    beat.chars = tokens[bi].reduce((acc, t) => [...acc, acc.at(-1) + t.length + 1], [0]);
+    const chars = new Array(n + 1);
+    chars[0] = 0;
+    for (let j = 0; j < n; j++) chars[j + 1] = chars[j] + tokens[bi][j].length + 1;
+    beat.chars = chars;
     k += n;
   }
   const cut = beats.map((b, i) => (i + 1 < beats.length ? quietCut(pcm, b.e, beats[i + 1].s) : total));
@@ -305,8 +307,8 @@ export async function buildSegment(lesson, scene, k, outDir, { log = console.log
   return seg;
 }
 
-export function joinSegments(lesson, part, segs, outDir) {
-  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, pcms = [];
+function mergeSegmentTimelines(segs) {
+  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, spans = [];
   let at = 0;
   for (const seg of segs) {
     const sh = (x, keys) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, +(x[k] + at).toFixed(3)])) });
@@ -315,12 +317,68 @@ export function joinSegments(lesson, part, segs, outDir) {
     tl.ops.push(...seg.tl.ops.map((x) => sh(x, ['t'])));
     tl.subs.push(...seg.tl.subs.map((x) => sh(x, ['t0', 't1'])));
     tl.pauses.push(...seg.tl.pauses.map((x) => sh(x, ['t0', 't1'])));
-    const pcm = readFileSync(join(outDir, 'seg', `${seg.k}.pcm`)), want = Math.round((at + seg.dur) * RATE) - Math.round(at * RATE);
-    pcms.push(pcm.length >= want * 2 ? pcm.subarray(0, want * 2) : Buffer.concat([pcm, Buffer.alloc(want * 2 - pcm.length)]));
+    spans.push({ k: seg.k, wantBytes: (Math.round((at + seg.dur) * RATE) - Math.round(at * RATE)) * 2 });
     at += seg.dur;
   }
   tl.dur = +at.toFixed(3);
   tl.heard = +(segs.reduce((a, s) => a + (s.tl.heard || 1), 0) / Math.max(1, segs.length)).toFixed(3);
+  return { tl, spans };
+}
+
+const ZERO_CHUNK = Buffer.alloc(65536);
+
+async function writeChunk(stream, buf) {
+  if (!stream.write(buf)) await once(stream, 'drain');
+}
+
+export async function joinSegmentsAsync(lesson, part, segs, outDir) {
+  const { tl, spans } = mergeSegmentTimelines(segs);
+  mkdirSync(outDir, { recursive: true });
+  const proc = spawn('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { stdio: ['pipe', 'ignore', 'pipe'] });
+  const err = [];
+  proc.stderr.on('data', (c) => err.push(c));
+  const done = new Promise((ok, fail) => {
+    proc.on('error', fail);
+    proc.on('close', (code) => (code === 0 ? ok() : fail(new Error(`ffmpeg exited ${code}: ${Buffer.concat(err).toString().trim().slice(0, 300)}`))));
+  });
+  proc.stdin.on('error', () => {});
+  try {
+    for (const { k, wantBytes } of spans) {
+      let sent = 0;
+      const rs = createReadStream(join(outDir, 'seg', `${k}.pcm`));
+      for await (const chunk of rs) {
+        const remain = wantBytes - sent;
+        if (remain <= 0) { rs.destroy(); break; }
+        const slice = chunk.length > remain ? chunk.subarray(0, remain) : chunk;
+        await writeChunk(proc.stdin, slice);
+        sent += slice.length;
+      }
+      while (sent < wantBytes) {
+        const pad = Math.min(ZERO_CHUNK.length, wantBytes - sent);
+        await writeChunk(proc.stdin, pad === ZERO_CHUNK.length ? ZERO_CHUNK : ZERO_CHUNK.subarray(0, pad));
+        sent += pad;
+      }
+    }
+    proc.stdin.end();
+    await done;
+  } catch (e) {
+    proc.stdin.destroy();
+    proc.kill();
+    await done.catch(() => {});
+    throw e;
+  }
+  finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
+  dropSegmentAudio(outDir);
+  return tl;
+}
+
+// shortcut: kept sync for engine/ai/live.mjs until Track 4 switches to joinSegmentsAsync.
+export function joinSegments(lesson, part, segs, outDir) {
+  const { tl, spans } = mergeSegmentTimelines(segs), pcms = [];
+  for (const { k, wantBytes } of spans) {
+    const pcm = readFileSync(join(outDir, 'seg', `${k}.pcm`));
+    pcms.push(pcm.length >= wantBytes ? pcm.subarray(0, wantBytes) : Buffer.concat([pcm, Buffer.alloc(wantBytes - pcm.length)]));
+  }
   mkdirSync(outDir, { recursive: true });
   execFileSync('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { input: Buffer.concat(pcms), maxBuffer: 1024 * 1024 });
   finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
