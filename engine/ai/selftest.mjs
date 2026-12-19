@@ -968,15 +968,17 @@ await test('quiz: a round streams; a question is shown only after an independent
   assert.deepEqual(Object.keys(publicQuestion(banked.questions[0])), ['id', 'text', 'options', 'unit']); // no answer, no mistakes
   for (const d of [dir, dir2]) rmSync(d, { recursive: true, force: true });
 });
-await test('tutor: thinking only for checking work; the learner profile rides on the turn, not the cached record', async () => {
+await test('tutor: thinking only for checking work; learner profile is prefix-anchored once', async () => {
   const { tutorEffort, tutorMessages } = await import('./tutor.mjs');
   assert.equal(tutorEffort({ intent: 'check', image: 'abc' }), 'low');
   assert.equal(tutorEffort({ intent: null, image: 'abc' }), 'low'); // a picture of the student's work
   for (const turn of [{ intent: 'lost' }, { intent: 'circle', image: 'abc' }, { intent: null }]) assert.equal(tutorEffort(turn), 'none');
   const learner = 'Secure: molar mass. Shaky: titration (lost twice).';
-  const m = tutorMessages({ record: 'RECORD', turns: [], screen: 'SCREEN', message: 'why?', learner });
+  const m = tutorMessages({ record: 'RECORD', turns: [], screen: 'SCREEN', message: 'why?', learner, learnerAnchor: learner });
   assert.equal(m[0].content, 'RECORD');
-  assert.equal(m.at(-1).content, `ABOUT THE STUDENT (from earlier sessions): ${learner}\n\nSCREEN\n\nSTUDENT: why?`);
+  assert.equal(m[2].content, `ABOUT THE STUDENT (from earlier sessions): ${learner}`);
+  assert.equal(m[3].content, 'Noted.');
+  assert.equal(m.at(-1).content, 'SCREEN\n\nSTUDENT: why?');
 });
 await test('change: new boards pass the lesson checks, are repaired, narrated and get their own ids', async () => {
   const { makeChange } = await import('./change.mjs');
@@ -2249,5 +2251,125 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   const cprompt = readFileSync(join(cdir, 'out', 'ai', 'change-1-1.prompt.txt'), 'utf8');
   assert.match(cprompt, /STUDENT \(adapt explanations, never structure or numbers\):\nSecure: molar mass\. Shaky: signs \(flips ΔU sign\)\.\n- Secure concepts:/);
   rmSync(cdir, { recursive: true, force: true });
+});
+await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hintStep 1-3, quiz digest, screen dedup, fast oneStep', async () => {
+  const {
+    SCREEN_UNCHANGED_STUB, cleanAssistantHistory, guidedHintStep, hashScreen,
+    parseValidTargets, quizDigest, tutorMessages, vetEvents,
+  } = await import('./tutor.mjs');
+
+  // Compact canonical mark/note/offer/seek/verdict summary survives in assistant history.
+  const hist = cleanAssistantHistory(
+    '<circle target="eq2"/>Check the slope. <note at="eq2">slope = m</note> <arrow from="eq1" to="eq2"/> <tick at="ink:1"/> <offer kind="example" request="another">Example</offer> <seek board="2"/><verdict status="partial" mistake="dropped minus"/> <clear/>',
+  );
+  assert.match(hist, /^Check the slope\. \[marked: /);
+  assert.match(hist, /circle eq2/);
+  assert.match(hist, /note "slope = m"/);
+  assert.match(hist, /arrow eq1->eq2/);
+  assert.match(hist, /tick ink:1/);
+  assert.match(hist, /offered example/);
+  assert.match(hist, /seek board 2/);
+  assert.doesNotMatch(hist, /<circle|<note|<offer|<clear/);
+  const histVerdict = cleanAssistantHistory('Step 1 ok. <seek board="3"/><verdict status="wrong" mistake="flipped sign"/>');
+  assert.equal(histVerdict, 'Step 1 ok. [marked: seek board 3, verdict wrong (flipped sign)]');
+
+  // validTargets parsed from board.js screen lines drops hallucinated IDs while allowing screen IDs, sub-targets, ink:N, and x,y.
+  const screen = [
+    'SCREEN: board 2 of 6 "Slope", at 0:42 of 3:10, paused',
+    'On the board (id [kind] x,y w×h: content):',
+    '- eq2 [equation] 120,240 400×80: $y = mx + b$',
+    '   - eq2.1 [phrase] 130,245 80×40: $mx$',
+    '- ink:1 line 200,500 180×10 over eq2',
+  ].join('\n');
+  const validTargets = parseValidTargets(screen);
+  assert.ok(validTargets.has('eq2') && validTargets.has('eq2.1'));
+  const targetOut = vetEvents([
+    { type: 'tag', name: 'circle', attrs: { target: 'eq2' }, body: '' },
+    { type: 'tag', name: 'underline', attrs: { target: 'eq2.1' }, body: '' },
+    { type: 'tag', name: 'box', attrs: { target: 'phantom_id' }, body: '' },
+    { type: 'tag', name: 'arrow', attrs: { from: 'eq2', to: 'ghost' }, body: '' },
+    { type: 'tag', name: 'arrow', attrs: { from: 'eq2', to: '1200,450' }, body: '' },
+    { type: 'tag', name: 'tick', attrs: { at: 'ink:1' }, body: '' },
+    { type: 'tag', name: 'cross', attrs: { at: 'bad_ref' }, body: '' },
+    { type: 'tag', name: 'note', attrs: { at: '400,300' }, body: 'slope = m' },
+    { type: 'tag', name: 'note', attrs: { at: 'missing_el' }, body: 'dropped' },
+  ], { scope: {}, values: [], validTargets });
+  assert.deepEqual(targetOut.filter((e) => e.type === 'tag').map((e) => e.name), ['circle', 'underline', 'arrow', 'tick', 'note']);
+  assert.equal(targetOut.filter((e) => e.type === 'dropped' && e.why === 'unknown target').length, 4);
+
+  // Prefix stability: m[0] stays identical across guided/direct, hintStep, quiz digest; learnerAnchor stays in prefix until learner changes.
+  const quizzes = [{ id: 1, questions: [
+    { id: 'q1', text: 'Find pressure of 2 mol gas at 300 K in 2 L.', result: { correct: false, why: 'power of ten' }, lastReply: '246', mistake: 'used kPa instead of atm' },
+    { id: 'q2', text: 'Find moles in 36 g water.', result: { correct: true }, hintsUsed: 1 },
+    { id: 'q3', text: 'Unanswered question should not appear.' },
+  ] }];
+  const digest = quizDigest(quizzes);
+  assert.match(digest, /^RECENT QUIZ:/);
+  assert.match(digest, /wrong \(replied "246", used kPa instead of atm\)/);
+  assert.match(digest, /right \(1 hint\)/);
+  assert.doesNotMatch(digest, /Unanswered/);
+  assert.ok(digest.length <= 460);
+  assert.equal(quizDigest([{ id: 1, questions: [{ id: 'u', text: 'No result yet' }] }]), '');
+
+  const anchor = 'Secure: moles. Shaky: ideal gas.';
+  const rec = 'STATIC RECORD';
+  const t1 = tutorMessages({ record: rec, turns: [], screen, message: 'help', learner: anchor, learnerAnchor: anchor, mode: 'guided', hintStep: 1 });
+  const t2Turns = [{ role: 'user', text: 'help', where: 'board 2 "Slope" at 0:42', mode: 'guided' }, { role: 'assistant', text: 'Look at eq2.' }];
+  const t2 = tutorMessages({ record: rec, turns: t2Turns, screen, message: 'still stuck', learner: anchor, learnerAnchor: anchor, mode: 'guided', hintStep: 2, quiz: digest });
+  const t3 = tutorMessages({ record: rec, turns: t2Turns, screen, message: 'just tell me', learner: 'Secure: moles. Shaky: units.', learnerAnchor: anchor, mode: 'direct' });
+  assert.equal(t1[0].content, rec);
+  assert.equal(t2[0].content, rec);
+  assert.equal(t3[0].content, rec);
+  assert.deepEqual(t1.slice(0, 4), t2.slice(0, 4));
+  assert.deepEqual(t2.slice(0, 4), t3.slice(0, 4));
+  assert.doesNotMatch(t1.at(-1).content, /Secure: moles/);
+  assert.doesNotMatch(t2.at(-1).content, /Secure: moles/);
+  assert.match(t1.at(-1).content, /GUIDED STEP 1\/3/);
+  assert.match(t2.at(-1).content, /GUIDED STEP 2\/3/);
+  assert.match(t2.at(-1).content, /RECENT QUIZ:/);
+  assert.match(t3.at(-1).content, /UPDATED STUDENT PROFILE: Secure: moles\. Shaky: units\./);
+  assert.doesNotMatch(t3.at(-1).content, /GUIDED STEP/);
+
+  // screen dedup reuses stub while the full-screen turn is inside slice, and falls back when it rolls out.
+  const hScreen = hashScreen(screen);
+  const dedupIn = tutorMessages({
+    record: rec, turns: t2Turns, screen, message: 'next?',
+    screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,
+  });
+  assert.ok(dedupIn.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
+  const manyTurns = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `msg ${i}` }));
+  const dedupOut = tutorMessages({
+    record: rec, turns: manyTurns, screen, message: 'next?',
+    screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,
+  });
+  assert.ok(!dedupOut.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
+  assert.ok(dedupOut.at(-1).content.includes('On the board'));
+
+  // hintStep progresses 1 -> 2 -> 3 on consecutive guided turns on the same board (ignoring timestamp) and resets on board or mode change.
+  const b2a = 'board 2 "Slope" at 0:10', b2b = 'board 2 "Slope" at 0:55', b3 = 'board 3 "Intercept" at 0:05';
+  assert.equal(guidedHintStep([], b2a, 'guided'), 1);
+  assert.equal(guidedHintStep([{ role: 'user', where: b2a, mode: 'guided' }, { role: 'assistant', text: 'nudge' }], b2b, 'guided'), 2);
+  assert.equal(guidedHintStep([
+    { role: 'user', where: b2a, mode: 'guided' }, { role: 'assistant', text: 'nudge' },
+    { role: 'user', where: b2b, mode: 'guided' }, { role: 'assistant', text: 'formula' },
+  ], b2b, 'guided'), 3);
+  assert.equal(guidedHintStep([
+    { role: 'user', where: b2a, mode: 'guided' }, { role: 'user', where: b2b, mode: 'guided' }, { role: 'user', where: b2b, mode: 'guided' },
+  ], b2b, 'guided'), 3); // caps at 3
+  assert.equal(guidedHintStep([{ role: 'user', where: b2a, mode: 'guided' }, { role: 'user', where: b2b, mode: 'guided' }], b3, 'guided'), 1);
+  assert.equal(guidedHintStep([{ role: 'user', where: b2a, mode: 'guided' }, { role: 'user', where: b2b, mode: 'direct' }], b2b, 'guided'), 1);
+  assert.equal(guidedHintStep([{ role: 'user', where: b2a, mode: 'guided' }], b2b, 'direct'), 0);
+
+  // oneStep keeps facts ahead of noisy screen coordinates and caches failed tokens per turn (invalidating on calc).
+  const noisyValues = [
+    { name: 'H', value: 1.008 }, { name: 'O', value: 16.0 },
+    ...Array.from({ length: 40 }, (_, i) => ({ name: 'screen', value: 100 + i * 17 })),
+  ];
+  const failCache = new Set();
+  const c1 = vetEvents([{ type: 'text', text: 'Two H weigh 2.016, water is 18.016, bogus is 53.79 and 53.79.' }], { scope: {}, values: noisyValues, failCache });
+  assert.deepEqual(c1.filter((e) => e.flag === 'unverified').map((e) => e.text), ['53.79', '53.79']);
+  assert.ok(failCache.has('53.79'));
+  vetEvents([{ type: 'tag', name: 'calc', attrs: { expr: 'H + 1' }, body: '' }], { scope: { H: 1.008 }, values: noisyValues, failCache });
+  assert.equal(failCache.size, 0);
 });
 console.log(`${n} passed`);

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { dollars } from '../../engine/ai/prices.mjs';
 import { stream } from '../../engine/ai/provider.mjs';
-import { TUTOR_SYSTEM, calcScope, loadSessionAsync, questionRecord, saveSessionAsync, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../../engine/ai/tutor.mjs';
+import { TUTOR_SYSTEM, calcScope, canReuseScreen, guidedHintStep, hashScreen, loadSessionAsync, parseValidTargets, questionRecord, quizDigest, saveSessionAsync, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../../engine/ai/tutor.mjs';
 import { serially as createSerial } from '../../engine/shared/fs.mjs';
 import { clampTz, readJson, reply, send, startNdjson } from '../http.mjs';
 import { lessonConcepts } from '../learner.mjs';
@@ -27,7 +27,14 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         return reply(res, 200, { turns: (session.turns || []).map(({ usage, text, ...t }) => (t.role === 'user' ? { ...t, text } : t)) });
       }
       if (req.method === 'DELETE') {
-        await serially(lockKey, async () => { const s = await loadSessionAsync(dir, ctx.qid); s.turns = []; await saveSessionAsync(dir, s); });
+        await serially(lockKey, async () => {
+          const s = await loadSessionAsync(dir, ctx.qid);
+          s.turns = [];
+          delete s.learnerAnchor;
+          s.lastScreenHash = null;
+          s.lastScreenTurnIdx = -1;
+          await saveSessionAsync(dir, s);
+        });
         return reply(res, 200, { ok: true });
       }
       if (req.method !== 'POST') return reply(res, 405, { error: 'GET, POST or DELETE' });
@@ -38,7 +45,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
       const body = await readJson(req, 1.5e6);
       const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null;
       const source = body.source === 'photo' ? 'photo' : (body.source === 'ink' ? 'ink' : null);
-      const mode = body.mode === 'guided' ? 'guided' : 'direct', tz = clampTz(body.tz);
+      const mode = body.mode === 'direct' ? 'direct' : 'guided', tz = clampTz(body.tz);
       const message = String(body.message || '').slice(0, 2000), screen = String(body.screen || '').slice(0, 9000);
       const where = String(body.where || '').slice(0, 160), about = String(body.about || '').slice(0, 300);
       const imageMime = ['image/jpeg', 'image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg';
@@ -53,22 +60,39 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
 
       try {
         const snapshot = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
+        const turns = snapshot.turns || [];
+        const learner = [memory?.tutorText(job.userId || 'owner', tz, job.courseId || ''), learning.profile(job, part)].filter(Boolean).join(' ');
+        const learnerAnchor = snapshot.learnerAnchor !== undefined ? snapshot.learnerAnchor : learner;
+        const hintStep = guidedHintStep(turns, where, mode);
+        const quiz = quizDigest(snapshot.quizzes);
+        const screenHash = screen ? hashScreen(screen) : null;
+        const lastScreenHash = snapshot.lastScreenHash ?? null;
+        const lastScreenTurnIdx = typeof snapshot.lastScreenTurnIdx === 'number' ? snapshot.lastScreenTurnIdx : -1;
+        const screenReused = canReuseScreen({ turns, screen, screenHash, lastScreenHash, lastScreenTurnIdx });
         const messages = tutorMessages({
-          record: questionRecord(ctx), turns: snapshot.turns || [], screen, message, intent, image, imageMime, source,
-          learner: [memory?.tutorText(job.userId || 'owner', tz, job.courseId || ''), learning.profile(job, part)].filter(Boolean).join(' '), mode,
+          record: questionRecord(ctx), turns, screen, message, intent, image, imageMime, source,
+          learner, learnerAnchor, mode, hintStep, quiz, screenHash, lastScreenHash, lastScreenTurnIdx,
         });
         startNdjson(res);
-        const shown = [], vet = { scope: calcScope(ctx.plan), values: turnValues(ctx.plan, screen, message), boardCount: ctx.plan?.boards?.length || 0 }, tags = tagStream();
+        const shown = [], validTargets = screen ? parseValidTargets(screen) : null;
+        const vet = { scope: calcScope(ctx.plan), values: turnValues(ctx.plan, screen, message), boardCount: ctx.plan?.boards?.length || 0, validTargets, failCache: new Set() };
+        const tags = tagStream();
         const out1 = (e) => { shown.push(e); res.write(`${JSON.stringify(e)}\n`); };
-        const send1 = (e) => (e.type === 'dropped' ? console.log(`tutor ${job.id}/${ctx.qid}: note not drawn (${e.why}): ${e.body}`) : out1(e));
+        const send1 = (e) => (e.type === 'dropped' ? console.log(`tutor ${job.id}/${ctx.qid}: ${e.name} not drawn (${e.why}): ${e.body}`) : out1(e));
         const r = await stream(config.TUTOR_MODEL, { stage: 'tutor', system: TUTOR_SYSTEM, messages, maxTokens: 2048, effort: tutorEffort({ intent, image }), signal: abort.signal, wait: 10 * 60e3 },
           (d) => vetEvents(tags.push(d), vet).forEach(send1));
         vetEvents(tags.end(), vet).forEach(send1);
         const at = Date.now(), said = intent === 'check' && source === 'photo' ? 'Check my work (photo)' : ({ lost: "I didn't understand here.", check: 'Check my work.' }[intent] ?? 'Explain this.');
         await serially(lockKey, async () => {
           const session = await loadSessionAsync(dir, ctx.qid);
-          (session.turns ||= []).push(
-            { role: 'user', text: message || said, intent, where, about, ...(source === 'photo' && { photo: true }), at },
+          if (session.learnerAnchor === undefined) session.learnerAnchor = learnerAnchor;
+          const userTurnIdx = (session.turns ||= []).length;
+          if (screen && !screenReused) {
+            session.lastScreenHash = screenHash;
+            session.lastScreenTurnIdx = userTurnIdx;
+          }
+          session.turns.push(
+            { role: 'user', text: message || said, intent, where, about, mode, ...(hintStep && { hintStep }), ...(source === 'photo' && { photo: true }), at },
             { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image },
           );
           await saveSessionAsync(dir, session);
@@ -137,7 +161,10 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         const q = (session.quizzes || []).find((r) => r.id === Number(body.round))?.questions.find((x) => x.id === body.id);
         if (!q) return null;
         const out = gradeQuizAnswer(q, body);
-        if (!out.isHint && !q.result?.correct) q.result = out.result;
+        if (!out.isHint && !q.result?.correct) {
+          q.result = out.result;
+          if (!body.reveal && body.reply != null) q.lastReply = String(body.reply).slice(0, 40);
+        }
         await saveSessionAsync(dir, session);
         return { q, ...out };
       });
