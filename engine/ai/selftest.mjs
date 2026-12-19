@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
-import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { normalize, objectAt, prepareBoard, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { openLedger, planStyleKey } from '../../app/ledger.mjs';
 import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
-import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
+import { atEffort, consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
 import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
 import { parseEvent, setEventSink } from '../events.mjs';
 
@@ -592,19 +592,21 @@ await test('live: a topic lesson is designed and written in one streamed call; i
   assert.deepEqual([r.plan.boards[0].title, r.plan.boards[0].beats[0].say], ['Today\'s topic', 'Today: Derivatives. It builds on the basics you already know, and at the end you try it yourself.']);
   assert.equal(r.summary.boards[0].role, 'title');
   assert.equal(r.plan.facts.v3.value, 6);
+  assert.equal(r.plan.facts.v_drone.value, 8);
+  assert.equal(r.plan.facts.drone_since_start.trap, true);
   for (const k of ['plan', 'hook', 'example', 'goal', 'knows', 'next', 'title']) assert.ok(!(k in r.plan), `the design field "${k}" stays out of the lesson plan`);
   // The boards wrote the worked-out numbers as placeholders; the engine filled them in from the program.
   const example = JSON.stringify(r.plan.boards.find((b) => b.role === 'example'));
-  assert.ok(!example.includes('{{') && example.includes('9.61') && example.includes('6.1'));
-  assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it going/);
+  assert.ok(!example.includes('{{') && example.includes('9.82') && example.includes('8.2'));
+  assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it climbing/);
   assert.ok(r.summary.timeline.designed <= r.summary.timeline['first lesson board written']);
   assert.deepEqual(r.summary.lesson.errors, []);
-  assert.ok(logs.some((m) => /worked example computed: 5 facts, result 6 m\/s/.test(m)));
+  assert.ok(logs.some((m) => /worked example computed: 13 facts, result 8 m\/s/.test(m)));
   // The topic prompt is built like every style's: the cached core first, the design rules, the example's header with its program.
   const system = plannerSystem('topic');
   assert.ok(system.startsWith(SHARED_CORE_SYSTEM));
   assert.match(system, /THE HEADER \(first line\) carries the design/);
-  assert.match(system, /"example":\{"question":"A car's distance is s = t² metres/);
+  assert.match(system, /"example":\{"question":"A drone climbs so its height is h = 2t² \+ 1 metres/);
 });
 await test('live: every board passes its content check before it is shown; a fix lands only if the board still checks out', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-check-'));
@@ -1378,7 +1380,7 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   assert.deepEqual(lessonOutline('teach', { recap: false }, solved).filter((e) => e.role === 'recap'), []);
   const facts = { dV_L: { value: 19.74, unit: 'L' } }, verified = { option: 'E' };
   const prompt = plannerPrompt(q, solved, facts, verified, 'teach', { learner: 'Knows moles; mixes up heat and work.' }, { stream: { qboard: { role: 'question' }, colors: {} } });
-  assert.match(prompt, /LESSON OUTLINE[\s\S]*step +"Step 4 of 4 · …" +answers: What volume does it push\?[\s\S]*STREAMED OUTPUT[\s\S]*\nSTUDENT [^\n]*\nKnows moles; mixes up heat and work\.$/);
+  assert.match(prompt, /LESSON OUTLINE[\s\S]*step +"Step 4 of 4 · …" +answers: What volume does it push\?[\s\S]*STREAMED OUTPUT[\s\S]*\nSTUDENT [^\n]*\nKnows moles; mixes up heat and work\.\n- Secure concepts: 1 brief clause only, move on\.\n- Shaky concepts: add a 1-line recall and aim the trap or prediction pause at their past slip\.$/);
   assert.match(prompt, /add "concepts"/); // the reader named none: the writer does
   assert.doesNotMatch(plannerPrompt({ ...q, concepts: ['enthalpy'] }, solved, facts, verified, 'teach'), /concepts|\nSTUDENT \(/);
   assert.doesNotMatch(plannerSystem('teach'), /\nSTUDENT \(/); // the cached prefix is the same for every student
@@ -2075,7 +2077,8 @@ await test('check: every teaching board is read by a model, a few to a call; a s
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
     board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
   // Setup boards with every number traced (the hook, the picture): no call. The build and the mistake teach (a wrong idea
-  // carries no wrong number) and are read together without reasoning; a worked example has its own call, with reasoning.
+  // carries no wrong number) and are read together without reasoning; a later board gets its own call (low-effort
+  // reasoning only when a worked or answer board has an untraced number).
   writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
     { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
@@ -2121,5 +2124,130 @@ await test('tutor: a closing tag split across chunks never shows; one written ar
   const values = [{ name: 'H', value: 1.008 }, { name: 'O', value: 16.0 }];
   const out = vetEvents([{ type: 'text', text: 'Two hydrogens weigh 2 × 1.008 = 2.016, so the molar mass is 16.00 + 2.016 = 18.016 g/mol, not 17.3.' }], { scope: {}, values });
   assert.deepEqual(out.filter((e) => e.flag === 'unverified').map((e) => e.text), ['17.3']); // the chain checks out; a number nothing gives does not
+});
+await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable learner, drift & pause checks, batched check effort', async () => {
+  const { factTable, plannerPrompt, plannerSystem, SHARED_CORE_SYSTEM, TEACHING } = await import('./prompts.mjs');
+  const { checkBoard, checkPrompt, flushChecks, pedagogyWarnings, untracedNumbers } = await import('./check.mjs');
+  const { makeChange } = await import('./change.mjs');
+
+  // factTable separates trap facts without altering normal entries.
+  const mixed = factTable({
+    v3: { value: 6, unit: 'm/s', means: 'speed at 3 s' },
+    since_start: { value: 3, unit: 'm/s', means: 'average since start', trap: true },
+  });
+  assert.equal(mixed, '  v3 = 6 m/s   (speed at 3 s)\nTRAP NUMBERS (use only to contrast the mistake, never as the answer):\n  since_start = 3 m/s   (average since start)');
+  assert.doesNotMatch(factTable({ v3: { value: 6, unit: 'm/s' } }), /TRAP NUMBERS/);
+
+  // plannerPrompt includes compact solved.python when present and omits it cleanly when absent.
+  const solvedWithPy = { asked: 'speed', big_idea: 'derivative', trap: 'divide total by time', steps: ['Find slope.'], python: '\n# comment\nv = 2 * 3\n\nfact("v", v, "m/s")\nanswer(v, unit="m/s")\n' };
+  const pWith = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, solvedWithPy, {}, { option: null, value: 6, unit: 'm/s' }, 'teach');
+  assert.match(pWith, /VERIFIED METHOD \(Python;[\s\S]*\nv = 2 \* 3\nfact\("v", v, "m\/s"\)\nanswer\(v, unit="m\/s"\)/);
+  assert.doesNotMatch(pWith, /# comment/);
+  const pWithout = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, { ...solvedWithPy, python: '' }, {}, { option: null, value: 6, unit: 'm/s' }, 'teach');
+  assert.doesNotMatch(pWithout, /VERIFIED METHOD/);
+
+  // TOPIC_DESIGN documents trap(), TEACHING avoids duplicating PRINCIPLES, and plannerSystem('teach') drops question board while keeping SHARED_CORE_SYSTEM.
+  assert.match(plannerSystem('topic'), /trap\(name, value, unit="", means=""\)/);
+  assert.doesNotMatch(TEACHING, /One focal area|≤ ~5 items/);
+  assert.ok(plannerSystem('teach').startsWith(SHARED_CORE_SYSTEM));
+  assert.ok(!plannerSystem('teach').split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').slice(1).map((l) => JSON.parse(l)).some((b) => b.role === 'question'));
+
+  // Deterministic pedagogy warnings: narration-visual number drift and pause without answer.
+  const driftPlan = { style: 'teach', facts: { q_bomb: { value: 74.16, unit: 'kJ' } }, source: { text: 'Bomb heat.' }, boards: [] };
+  const driftBoard = { role: 'step', title: 'Step 1', beats: [
+    { say: 'The bomb released 74.61 kilojoules.', show: [{ type: 'math', tex: 'q = 74.16\\ \\text{kJ}' }], pause: 5 },
+  ] };
+  const ws = pedagogyWarnings(driftPlan, driftBoard, { bi: 0 });
+  assert.ok(ws.some((w) => w.code === 'NARRATION_NUMBER_DRIFT' && w.value === '74.61'));
+  assert.ok(ws.some((w) => w.code === 'PAUSE_WITHOUT_ANSWER' && w.beat === 1));
+  const emptyNext = { role: 'step', title: 'Step 1', beats: [
+    { say: 'Think about it.', show: [{ type: 'text', text: 'Question?' }], pause: 5 },
+    { say: '   ', show: [], cues: [] },
+  ] };
+  assert.ok(pedagogyWarnings(driftPlan, emptyNext, { bi: 0 }).some((w) => w.code === 'PAUSE_WITHOUT_ANSWER' && w.beat === 1));
+  const emptyHookNext = { role: 'hook', title: 'Hook', beats: [
+    { say: 'Guess!', show: [{ type: 'text', text: '?' }], pause: 5 },
+    { say: '   ', show: [], cues: [] },
+  ] };
+  assert.ok(pedagogyWarnings(driftPlan, emptyHookNext, { bi: 0 }).some((w) => w.code === 'PAUSE_WITHOUT_ANSWER' && w.beat === 1));
+
+  // Exemplar lessons produce zero pedagogy warnings (options distractors, hook pause, try) and topic has zero untraced numbers.
+  const teachEx = JSON.parse(read('./examples/compact-teach.json'));
+  teachEx.facts = JSON.parse(read('./fixtures/q01-2026-facts.json')).facts;
+  teachEx.source = { text: q.text, options: q.options };
+  for (const [bi, b] of teachEx.boards.entries()) {
+    prepareBoard(teachEx, b);
+    assert.deepEqual(pedagogyWarnings(teachEx, b, { bi }), [], `compact-teach board ${bi + 1} (${b.role})`);
+  }
+  const topicEx = JSON.parse(read('./examples/compact-topic.json'));
+  for (const [bi, b] of topicEx.boards.entries()) {
+    prepareBoard(topicEx, b);
+    assert.deepEqual(pedagogyWarnings(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role})`);
+    assert.deepEqual(untracedNumbers(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role}) untraced`);
+  }
+
+  // checkPrompt includes TRAP NUMBERS, QUESTION and compact VERIFIED PYTHON; checkBoard batches verified WORKED boards at
+  // effort:'none', and splits untraced WORKED/answer boards into a separate effort:'low' batch.
+  assert.equal(atEffort('deepseek:deepseek-chat', 'none'), 'deepseek:deepseek-chat#none');
+  assert.equal(atEffort('deepseek:deepseek-chat#low', 'none'), 'deepseek:deepseek-chat#none');
+  const py = 'h = lambda t: 2*t**2 + 1\n# strip me\nfact("v_drone", 8, "m/s")\ntrap("drone_trap", 4.5, "m/s")\n';
+  const topic = { style: 'topic', key_sentence: 'Rate at one instant.', source: { text: 'Drone height h = 2t^2 + 1.' },
+    facts: { v_drone: { value: 8, unit: 'm/s' }, drone_trap: { value: 4.5, unit: 'm/s', trap: true } }, boards: [] };
+  const b1 = { role: 'build', title: 'Build', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const b2 = { role: 'example', title: 'Example', beats: [{ say: 'Not 4.5, it is 8 metres per second.', show: [{ type: 'text', text: '8 m/s vs 4.5 m/s' }] }] };
+  const cp = checkPrompt(topic, topic.facts, [{ bi: 0, board: b1, verdict: { untraced: [] } }], py);
+  assert.match(cp, /QUESTION: Drone height h = 2t\^2 \+ 1\./);
+  assert.match(cp, /TRAP NUMBERS[\s\S]*drone_trap = 4\.5 m\/s/);
+  assert.match(cp, /VERIFIED PYTHON[\s\S]*fact\("v_drone", 8, "m\/s"\)/);
+  assert.doesNotMatch(cp, /# strip me/);
+  const dir = mkdtempSync(join(tmpdir(), 'check-ped-'));
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  const p1 = checkBoard(topic, b1, { bi: 0, llm: `replay:${dir}`, python: py });
+  const p2 = checkBoard(topic, b2, { bi: 1, llm: `replay:${dir}` });
+  flushChecks(topic);
+  const [v1, v2] = await Promise.all([p1, p2]);
+  assert.equal(v1.ok, true); assert.equal(v2.ok, true);
+  assert.equal(Boolean(v1.unchecked || v2.unchecked), false);
+  assert.equal(Boolean(v1.usage) !== Boolean(v2.usage), true); // single batched call (not separate low-effort WORKED call)
+
+  // Untraced number on a WORKED board splits from effort:'none' into effort:'low' (bypasses check-confirm when no confirm file exists).
+  const splitTopic = { ...topic, boards: [] };
+  const b3 = { role: 'build', title: 'Build untraced', beats: [{ say: 'Maybe 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  const b4 = { role: 'example', title: 'Example untraced', beats: [{ say: 'Speed is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p3 = checkBoard(splitTopic, b3, { bi: 0, llm: `replay:${dir}` });
+  const p4 = checkBoard(splitTopic, b4, { bi: 1, llm: `replay:${dir}` });
+  flushChecks(splitTopic);
+  const [v3, v4] = await Promise.all([p3, p4]);
+  assert.ok(v3.usage && v4.usage); // separate batches: none (check-2) and low (check-3)
+  assert.deepEqual([v3.unchecked, v4.unchecked], [undefined, undefined]);
+  assert.deepEqual(v4.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
+
+  // Untraced number on an answer board likewise splits from effort:'none' into effort:'low'.
+  const splitAns = { ...topic, style: 'teach', boards: [] };
+  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p5 = checkBoard(splitAns, b1, { bi: 0, llm: `replay:${dir}` });
+  const p6 = checkBoard(splitAns, b5, { bi: 1, llm: `replay:${dir}` });
+  flushChecks(splitAns);
+  const [v5, v6] = await Promise.all([p5, p6]);
+  assert.ok(v5.usage && v6.usage); // separate batches: none (check-4) and low (check-5)
+  assert.deepEqual([v5.unchecked, v6.unchecked], [undefined, undefined]);
+  assert.deepEqual(v6.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
+  rmSync(dir, { recursive: true, force: true });
+
+  // changePrompt includes actionable studentSection when learner is passed.
+  const cdir = mkdtempSync(join(tmpdir(), 'change-learner-'));
+  const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
+  writeFileSync(join(cdir, 'change-1.txt'), JSON.stringify({
+    boards: [{ role: 'step', title: 'Step 1 · Simpler', beats: [{ say: 'Use a simpler step.', show: [{ type: 'text', text: 'Simple step' }] }] }],
+  }));
+  await makeChange({ plan, bi: 4, kind: 'slower', request: 'Go slower', learner: 'Secure: molar mass. Shaky: signs (flips ΔU sign).',
+    llm: `replay:${cdir}`, n: 1, outDir: join(cdir, 'out'), lesson: { voice: { model: 'fake' }, pace: false }, log: () => {} });
+  const cprompt = readFileSync(join(cdir, 'out', 'ai', 'change-1-1.prompt.txt'), 'utf8');
+  assert.match(cprompt, /STUDENT \(adapt explanations, never structure or numbers\):\nSecure: molar mass\. Shaky: signs \(flips ΔU sign\)\.\n- Secure concepts:/);
+  rmSync(cdir, { recursive: true, force: true });
 });
 console.log(`${n} passed`);

@@ -67,9 +67,13 @@
       "role": "step",
       "title": "Step 1 of 2 · Total energy and work",
       "beats": [
-        { "say": "C is energy per kelvin: 4.12 times 18 kelvin. Pause and multiply.", "show": [{ "type": "math", "tex": "q = 4.12 \\times 18 =\\ ?" }], "pause": 5 },
         {
-          "say": "74.16 kilojoules out, so [[ΔU|delta U]] is minus 74.16. Constant-pressure [[ΔH|delta H]] is minus 72.16, so work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
+          "say": "The reaction warms the bomb, so heat leaves the reaction. Is [[ΔU|delta U]] positive or negative, and is work done by the gas positive? Pause and predict.",
+          "show": [{ "type": "box", "kind": "warn", "title": "Predict the signs", "text": "{blue|ΔU}: + or − ?   {green|PΔV} (expansion): + or − ?" }],
+          "pause": 5
+        },
+        {
+          "say": "[[ΔU|delta U]] is minus 74.16 kilojoules because energy leaves. Constant-pressure [[ΔH|delta H]] is minus 72.16, so pushing work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
           "show": [{ "type": "math", "tex": "\\blue{\\Delta U=-74.16},\\ \\green{P\\Delta V}=\\orange{-72.16}-(\\blue{-74.16})=\\green{+2.00\\ \\text{kJ}}" }]
         }
       ]
@@ -90,8 +94,11 @@
       "title": "Answer and check",
       "beats": [
         {
-          "say": "Option E. Positive work matches expansion. Subtracting backwards gives minus 2.00 kilojoules.",
-          "show": [{ "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] }],
+          "say": "Option E. Positive work matches expansion. Subtracting backwards gives minus 2.00 kilojoules, which would mean a shrinking gas.",
+          "show": [
+            { "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "type": "box", "kind": "warn", "title": "Trap", "text": "Backwards: $\\Delta U - \\Delta H = {{wrong_work}}$ kJ (shrinking gas!)" }
+          ],
           "cues": [{ "do": "answer", "target": "c.E", "at": "Option E" }]
         }
       ],
@@ -111,8 +118,8 @@
       "role": "recap",
       "title": "Recap: say it back",
       "beats": [
-        { "say": "Why does the cylinder release less heat? Pause.", "show": [{ "type": "list", "items": ["Why does the cylinder give less heat?"] }], "pause": 6 },
-        { "say": "Bomb heat is everything. Cylinder heat is everything minus the pushing.", "show": [{ "type": "box", "kind": "idea", "title": "In one line", "text": "**Bomb = everything. Cylinder = everything − pushing.**" }] }
+        { "say": "Transfer check: if a reaction absorbed heat and its gas shrank instead, would the piston absorb more or less heat than the bomb? Pause.", "show": [{ "type": "list", "items": ["Endothermic + gas shrinks: more or less heat in the piston?"] }], "pause": 6 },
+        { "say": "Less, because the air helps push energy in. Bomb heat is everything. Cylinder heat is everything minus the pushing.", "show": [{ "type": "box", "kind": "idea", "title": "In one line", "text": "**Bomb = everything. Cylinder = everything − pushing.**" }] }
       ]
     }
   ]

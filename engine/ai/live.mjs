@@ -92,17 +92,18 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   publish();
 
   // Boards publish in the order they were written, each as soon as it is ready (a board resolved to null is left out).
-  let published = Promise.resolve();
+  let published = Promise.resolve(), firstBoardAt = 0, publishedDur = 0;
   const place = (bi, ready) => {
     published = published.then(async () => {
       const r = await ready;
       if (!r) return;
       const k = segs.length, seg = await buildSegment(lesson, compileBoard(r.board, bi, r.held), k, outDir, { log, keepPcm: true });
       segs.push(seg); shown.push(r.board);
+      publishedDur += seg.dur;
       publish();
       emit('board', { k, role: r.board.role, title: r.board.title, dur: +seg.dur.toFixed(2), published: segs.length, total: status.total });
       summary.boards[k] = { bi, role: r.board.role, title: r.board.title, dur: seg.dur, written: r.written, ready: since() };
-      if (!k) mark('first board playable');
+      if (!k) { firstBoardAt = Date.now(); mark('first board playable'); }
       log(`${q.id}: board ${k + 1} published (${r.board.role}, ${seg.dur.toFixed(1)} s)`);
     });
     published.catch(() => {}); // a failure is handled where the lesson waits for its boards, not as an unhandled rejection
@@ -129,6 +130,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     source.text = sol.q.text;
     source.options = sol.q.options || [];
     const facts = sol.run.facts, computed = sol.run.computed || {};
+    let checkPython = sol.solved?.python || '';
 
     // ── Settling: structure first, in board order, so every board is checked against the ones before it ──────────
     const accepted = qb ? [qb.board] : [];
@@ -214,9 +216,16 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     const vet = async (bi, a, written) => {
       if (!a) return null;
       narrate(bi, a);
-      const verdict = await check(plan, a.board, { facts, bi, llm, log });
+      const pendingCheck = check(plan, a.board, { facts, bi, llm, log, python: checkPython });
+      if (firstBoardAt && (publishedDur - (Date.now() - firstBoardAt) / 1000) < 8) flushChecks(plan, { end: false });
+      const verdict = await pendingCheck;
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.untraced?.length) note('untraced', { board: bi + 1, numbers: verdict.untraced });
+      for (const w of verdict.warnings || []) {
+        note('pedagogy', { board: bi + 1, role: a.board.role, ...w });
+        emit('warning', { board: bi + 1, role: a.board.role, code: w.code, message: w.message });
+        log(`${q.id}: board ${bi + 1} pedagogy warning: ${w.message}`);
+      }
       // Unread by the model: a question's answer resting on a number nothing computed gives way to the verified one;
       // any other board goes out, recorded as unchecked.
       if (verdict.unchecked) {
@@ -264,6 +273,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       mark('designed');
       emit('designed', designSummary(design) || {});
       emit('stage', { stage: 'writing', label: 'Writing the lesson' });
+      checkPython = design.example.python || '';
       if (!design.example.python) return;
       factsReady = runPythonAsync(wrapSolver(design.example.python)).then((run) => {
         if (!run.ok) { log(`${q.id}: the worked example's program failed; its numbers are not computed:\n${run.error}`); return; }

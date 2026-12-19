@@ -851,11 +851,12 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
-    assert.equal(boards[0].role, 'question');
+    assert.ok(!boards.some((b) => b.role === 'question'), `${style} plannerSystem must omit the question board`);
     const original = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    assert.equal(original.boards[0].role, 'question');
     for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
     assert.ok(!Object.hasOwn(header.answer, 'option'));
-    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards };
+    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards: [original.boards[0], ...boards] };
     assert.equal(validatePlan(restored).ok, true);
     assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
