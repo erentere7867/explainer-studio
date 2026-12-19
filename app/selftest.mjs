@@ -22,6 +22,7 @@ import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
 import { checkReply, instantiate, readTemplate, templateSeed, writeRound } from '../engine/ai/quiz.mjs';
 import { diagnoseReply } from '../engine/shared/answer-check.mjs';
+import { inUnit } from '../engine/shared/units.mjs';
 import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from './quiz-service.mjs';
 import { createJobManager, userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
@@ -124,6 +125,12 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
     assert.equal(judgeDetail(typed, q.answer).correct, true, `judgeDetail(${typed})`);
     assert.equal(checkReply(q, typed).correct, true, `checkReply(${typed})`);
   }
+  // Megaohms must not trigger the molarity rewrite (M -> mol/L).
+  assert.equal(inUnit({ value: 4.7, unit: 'MΩ' }, 'kΩ'), 4700);
+  assert.equal(inUnit({ value: 4700, unit: 'kΩ' }, 'MΩ'), 4.7);
+  assert.equal(inUnit({ value: 2, unit: 'megaohms' }, 'Ω'), 2e6);
+  assert.equal(diagnoseReply({ answer: { value: 4700, unit: 'kΩ' }, unit: 'kΩ' }, '4.7 MΩ').correct, true);
+  assert.equal(judge('4.7 MΩ', { value: 4700, unit: 'kΩ' }), true);
   // Recognised wrong/incompatible units (including trailing punctuation and m/M prefix mismatch) still fail with why: 'unit'.
   const wrongUnitCases = [
     ['19.74 kg', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
@@ -131,6 +138,9 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
     ['19.74 mL', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
     ['2 kg', { options: [], unit: 'mol', answer: { value: 2, unit: 'mol' } }],
     ['4.2 MJ', { options: [], unit: 'mJ', answer: { value: 4.2, unit: 'mJ' } }],
+    ['4.2 mj', { options: [], unit: 'MJ', answer: { value: 4.2, unit: 'MJ' } }],
+    ['3 mph', { options: [], unit: 'm/s', answer: { value: 3, unit: 'm/s' } }],
+    ['19.74 kgs', { options: [], unit: 'J', answer: { value: 19.74, unit: 'J' } }],
     ['19.74 j', { options: [], unit: 'L', answer: { value: 19.74, unit: 'L' } }],
   ];
   for (const [typed, q] of wrongUnitCases) {
