@@ -301,7 +301,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const lesson = job.lessons[part], dir = partDir(job.id, part);
       Object.assign(lesson, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
       changed(job, { now: true });
-      await writeLessonFile(lessonDir, job, s, { learner: [lessonText(lesson.variant), learning?.profile?.(job, part)].filter(Boolean).join(' ') || undefined });
+      await writeLessonFile(lessonDir, job, s, { learner: lessonText(lesson.variant) || undefined });
       const r = await runEngine(lesson, ['live', lessonDir, '--only', qid, ...(q0?.teach ? [] : ['--explanation', explanation])]);
       lesson.built = Math.max(lesson.built || 0, await liveCount(dir));
       if (!succeeded(r, lesson)) return fail(lesson, r);

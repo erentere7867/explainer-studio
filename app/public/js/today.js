@@ -63,11 +63,15 @@ function stepsFor(overview, focus) {
     if (course) steps.push({ kind: KIND[p.kind] ? p.kind : 'lesson', title: p.title, sub: p.targetDate < today ? `from ${dayName(p.targetDate)}` : course.name, minutes: minutesOf(p.kind), course, run: () => launchPlanStep(p, course) });
   }
   const due = overview?.due || [];
-  if (due.length && !steps.some((s) => s.kind === 'review')) {
+  if (due.length && !steps.some((s) => s.kind === 'review' && !s.course)) {
     steps.push({ kind: 'review', title: `Review ${plural(due.length, 'idea')}`, sub: due.slice(0, 3).map((d) => d.concept).join(', '), minutes: minutesOf('review', due.length), run: () => go('/review') });
   }
+  const topRadar = (overview?.mistakeRadar || [])[0];
+  if (topRadar && topRadar.count >= 2 && (topRadar.weight ?? topRadar.count) >= 1.5 && !steps.some((s) => s.title.includes(topRadar.category))) {
+    steps.push({ kind: 'drill', title: `Fix slip: ${topRadar.category}`, sub: topRadar.example || `${topRadar.count} recurring slips`, minutes: minutesOf('drill'), run: () => go(`/review?mistake=${encodeURIComponent(topRadar.category)}`) });
+  }
   const rec = overview?.recommendedNext, route = String(rec?.route || '').replace(/^#/, '');
-  if (rec && route && route !== '/review' && !/^Continue /.test(rec.title)) {
+  if (rec && route && route !== '/review' && !/^Continue /.test(rec.title) && !steps.some((s) => s.title === rec.title)) {
     const kind = /^\/(l|u)\//.test(route) ? 'lesson' : 'drill';
     steps.push({ kind, title: rec.title, sub: rec.subtitle || '', minutes: minutesOf(kind), run: () => go(route) });
   }
@@ -204,6 +208,7 @@ export function createToday() {
     last = overview;
     const lead = recentLessons().find((x) => x.lesson.status === 'done');
     const k = JSON.stringify([localDay(), store.loaded, store.account?.user?.name, store.memory?.courses, store.memory?.plans, overview?.due?.length,
+      overview?.mistakeRadar?.map((m) => [m.category, m.weight]),
       overview?.concepts?.map((c) => [c.concept, c.status, c.mastery]), overview?.recommendedNext?.route, lead && [lead.job.id, lead.part, lead.lesson.resume]]);
     if (k === key) return;
     key = k;
@@ -213,8 +218,10 @@ export function createToday() {
       h('h1', {}, headline(exam, focus, steps)), whyLine(exam, focus, steps, overview));
     fill(planSlot, planCard(steps, exam, rebuild));
     const next = recentLessons().find((x) => x.lesson.explanation === 'topic' && x.lesson.design?.next)?.lesson.design.next;
+    const topSlip = overview?.mistakeRadar?.[0];
     const chips = !store.jobs.length ? STARTERS : [
       focus && { label: `Quiz me on ${focus.concept}`, run: () => go(`/review?concept=${encodeURIComponent(focus.concept)}`) },
+      topSlip && topSlip.count >= 2 && (topSlip.weight ?? topSlip.count) >= 1.5 && { label: `Drill: ${topSlip.category}`, run: () => go(`/review?mistake=${encodeURIComponent(topSlip.category)}`) },
       next && { label: `Teach me ${next}`, prompt: `Teach me ${next}` },
       { label: 'Test me with a quick diagnostic', run: () => go('/review?mode=diagnostic') }].filter(Boolean);
     fill(tries, store.loaded ? chips.map((c) => h('button', { class: 'chip try', onclick: () => (c.run ? c.run() : prompt(c.prompt)) }, c.label)) : null);

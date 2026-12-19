@@ -6,7 +6,7 @@ import { quizCard } from './quiz.js';
 import { inlineReply, renderReply } from './reply.js';
 import { openConceptSheet, qLabel } from './sheets.js';
 import {
-  answerPractice, apiJson, friendly, loadReviewOverview, startPracticeRound, streamPracticeRound,
+  answerPractice, apiJson, friendly, loadMemory, loadReviewOverview, startPracticeRound, streamPracticeRound,
   store, submitPracticeExam,
 } from './store.js';
 import { topBar } from './top.js';
@@ -14,7 +14,7 @@ import { topBar } from './top.js';
 const STATUS = { secure: 'Secure', learning: 'Learning', shaky: 'To practise', new: 'New' };
 const TONE = { secure: 'good', learning: 'accent', shaky: 'warn', new: '' };
 const LETTERS = 'ABCDEFGH';
-const load = () => loadReviewOverview(new Date().getTimezoneOffset());
+const load = () => loadReviewOverview(new Date().getTimezoneOffset()).then((d) => { store.overview = d; return d; });
 let lastOverview = null;
 
 export function when(ms) {
@@ -216,6 +216,7 @@ export function reviewView(root, params) {
         const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
         const report = await submitPracticeExam({ round: round.round || round.id, answers, elapsedSec });
         lastOverview = await load().catch(() => lastOverview);
+        loadMemory().catch(() => {});
         if (alive) renderExamReport(report);
       } catch (e) { submitBtn.disabled = false; submitBtn.lastChild.textContent = 'Submit Exam'; toast(friendly(e)); }
     }
@@ -341,8 +342,8 @@ export function reviewView(root, params) {
   // A round of questions to answer. A streamed round (`streaming`) starts with what has passed its checks so far:
   // `add` appends each next question and `done` closes it; the end card comes once it is closed and all are answered.
   function renderInteractivePractice(r, { endpoint = 'review', title = null, streaming = false } = {}) {
-    const list = h('div', { class: 'review-cards' }), note = h('p', { class: 'muted' }), questions = [], total = streaming ? null : r.questions.length;
-    let closed = false, answered = 0, right = 0;
+    const list = h('div', { class: 'review-cards' }), note = h('p', { class: 'muted' }), questions = [];
+    let total = streaming ? null : r.questions.length, closed = false, answered = 0, right = 0, endCard = null;
     const missedConcepts = new Set();
     const describe = (problem = null) => {
       note.textContent = problem ? `${problem}${questions.length ? '' : ' Go back and try again.'}`
@@ -350,7 +351,7 @@ export function reviewView(root, params) {
           : `${plural(questions.length, 'verified question')} ready; checking the next…`;
     };
     const end = async () => {
-      const d = await load().catch(() => null);
+      const [d] = await Promise.all([load().catch(() => null), loadMemory().catch(() => null)]);
       if (!alive) return;
       if (d) lastOverview = d;
       const all = right === questions.length;
@@ -362,14 +363,16 @@ export function reviewView(root, params) {
           catch (err) { e.currentTarget.disabled = false; toast(friendly(err)); }
         },
       }, icon('play'), `Teach me ${[...missedConcepts][0]}`) : null;
-      list.append(h('div', { class: `card review-end ${all ? 'all' : ''}` },
+      endCard?.remove();
+      endCard = h('div', { class: `card review-end ${all ? 'all' : ''}` },
         h('b', { class: 'score' }, h('span', {}, `${right} of ${questions.length} right`), all ? scribble('ring') : null),
         h('p', { class: 'muted' }, all ? 'Mastery moved up across every question.' : 'Turn any missed concept into a focused 4-minute board lesson.'),
         h('div', { class: 'go' },
           h('button', { class: 'btn quiet', onclick: () => renderHub() }, 'Back to Practice'),
           teachAll,
-          h('button', { class: 'btn secondary', onclick: () => (endpoint === 'practice' ? renderDiagnosticSetup() : startSpacedRound(true)) }, icon('quiz'), 'More practice'))));
-      list.lastChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          h('button', { class: 'btn secondary', onclick: () => (endpoint === 'practice' ? renderDiagnosticSetup() : startSpacedRound(true)) }, icon('quiz'), 'More practice')));
+      list.append(endCard);
+      endCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
     const finished = async (v, card, q) => {
       (v.mastery || []).forEach((m) => card.append(moved(m)));
@@ -390,13 +393,27 @@ export function reviewView(root, params) {
     };
     const add = (q) => {
       questions.push(q);
-      list.append(quizCard({
+      const card = quizCard({
         q, label: `Question ${questions.length}${total ? ` of ${total}` : ''}${q.concepts?.length ? `, ${q.concepts.join(', ')}` : ''}`,
-        onDone: (v, card) => finished(v, card, q),
+        onHint: () => (endpoint === 'practice'
+          ? answerPractice({ round: r.round, id: q.id, hint: true })
+          : apiJson('/api/review/answer', 'POST', { round: r.round, id: q.id, hint: true })),
+        onTwin: async (origQ) => {
+          try {
+            const res = await apiJson('/api/practice/twin', 'POST', { round: r.round, id: origQ.id });
+            if (!alive || !res?.question) return;
+            endCard?.remove(); endCard = null;
+            if (total != null) total++;
+            add(res.question);
+            list.lastChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          } catch (e) { toast(friendly(e)); }
+        },
+        onDone: (v, el) => finished(v, el, q),
         answer: (reply, reveal) => (endpoint === 'practice'
           ? answerPractice({ round: r.round, id: q.id, reply, reveal })
           : apiJson('/api/review/answer', 'POST', { round: r.round, id: q.id, reply, reveal })),
-      }));
+      });
+      list.append(card);
       describe();
     };
     const done = (meta = {}, problem = null) => {
@@ -436,7 +453,7 @@ export function reviewView(root, params) {
           h('p', { class: 'error' }, friendly(e)),
           h('div', { class: 'go' },
             h('button', { class: 'btn secondary', onclick: () => go('/review') }, 'Back'),
-            h('button', { class: 'btn primary', onclick: () => go(`/review?mode=diagnostic&topic=${encodeURIComponent(conceptLabel || mistakeParam)}`) }, 'Run fresh diagnostic instead'))));
+            h('button', { class: 'btn primary', onclick: () => go(`/review?mode=diagnostic&topic=${encodeURIComponent(conceptLabel || mistakeParam)}${courseParam ? `&course=${encodeURIComponent(courseParam)}` : ''}`) }, 'Run fresh diagnostic instead'))));
       }
     }
   }

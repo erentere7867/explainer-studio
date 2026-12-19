@@ -16,7 +16,8 @@ import { DAY, applySignal, boardConcepts, conceptsFromTopic, confidence, lessonC
   statusOf, streakOf, tokens } from './learner.mjs';
 import { createLearning } from './routes/learning.mjs';
 import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
-import { SYSTEM, TOOLS, contextFor, localTime, studentBlock, studyPlan } from './agent.mjs';
+import { SYSTEM, TOOLS, contextFor, localTime, standingLine, studentBlock } from './agent.mjs';
+import { openMemory, studyPlan } from './memory.mjs';
 import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
 import { checkReply, instantiate, readTemplate, templateSeed, writeRound } from '../engine/ai/quiz.mjs';
@@ -241,7 +242,8 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   };
   const made = await call('/api/review/round', { practice: true });
   assert.equal(made.code, 200, JSON.stringify(made.body));
-  assert.deepEqual(made.body.questions.map((x) => x.concepts), [['titration', 'mole fraction']]);
+  assert.ok(made.body.questions.length >= 1);
+  assert.deepEqual(made.body.questions[0].concepts, ['titration']);
   assert.equal((await call('/api/review/answer', { round: made.body.round, id: made.body.questions[0].id, reply: '7.5 mm' })).body.mistake,
     'did not convert the lengths from cm to mm');
   const profile = learning.profile(job1, 'q01');
@@ -251,8 +253,7 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   rmSync(dir0, { recursive: true, force: true });
   console.log('ok app: lessons, tutor turns, checks, quizzes and changes are signals, each counted once, on the right concept');
 
-  // Two lessons finished two days ago: the home screen's overview writes each one's questions ahead (one call per
-  // lesson), and the round takes them both, without another call.
+  // Two lessons finished two days ago: a concept-first review round requests questions per concept and interleaves them.
   const dir2 = mkdtempSync(join(tmpdir(), 'learner-'));
   const two = new Map(['j1', 'j2'].map((id) => [id, { id, lessons: { q01: { qid: 'q01' } }, questions: [{ id: 'q01', text: `Question of ${id}` }] }]));
   const plans = { j1: { topic: 'Unit conversion', boards: [] }, j2: { topic: 'Mole fraction', boards: [] } };
@@ -260,7 +261,7 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   const twoDaysAgo = Date.now() - 2 * DAY;
   ['j1', 'j2'].forEach((id, i) => pre.record('u', { kind: 'finished', at: twoDaysAgo + i, job: id, part: 'q01', concepts: [plans[id].topic], ref: id }));
   pre.close();
-  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [sticks, { ...sticks, text: `${sticks.text} Again.` }].map((x) => JSON.stringify(x)).join('\n'));
+  for (const n of [1, 2]) writeFileSync(join(dir2, `review-${n}.txt`), [{ ...sticks, text: `${sticks.text} (Set ${n}a)` }, { ...sticks, text: `${sticks.text} (Set ${n}b)` }].map((x) => JSON.stringify(x)).join('\n'));
   for (const n of [1, 2, 3, 4]) writeFileSync(join(dir2, `verify-${n}.txt`), sticksSolved);
   const pair = createLearning({ data: dir2, user: 'u', jobs: two, context: (j) => ({ plan: plans[j.id] }), llm: `replay:${dir2}`, log: () => {} });
   const reply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
@@ -268,9 +269,162 @@ const sticksSolved = JSON.stringify({ python: 'answer(75, unit="mm")' });
   assert.deepEqual(reply.body.due.map((c) => c.concept), ['unit conversion', 'mole fraction']);
   const served = Object.create(reply);
   await pair.route(Object.assign([Buffer.from('{}')], { method: 'POST' }), served, new URL('http://x/api/review/round'));
-  assert.deepEqual(served.body.questions.map((x) => x.concepts.join()), ['unit conversion', 'unit conversion', 'mole fraction', 'mole fraction']);
+  assert.deepEqual(served.body.questions.map((x) => x.concepts.join()), ['unit conversion', 'mole fraction', 'unit conversion', 'mole fraction']);
   rmSync(dir2, { recursive: true, force: true });
-  console.log('ok app: each lesson due gets its own review questions written ahead; a round takes them all');
+  console.log('ok app: concept-first review interleaves questions across due concepts');
+
+  // Mastery loop upgrades: in-place sources migration, diagnostic/exam SRS without lessons,
+  // 3-target n=1 review with level fallback + slip scoring, time-decayed resolvable Mistake Radar,
+  // struggle-due clearing, autoCompletePlan, unified mistakes(), personalFocus, and standingLine.
+  const dir3 = mkdtempSync(join(tmpdir(), 'mastery-loop-'));
+  try {
+    const migPath = join(dir3, 'app.sqlite');
+    const legacyDb = new DatabaseSync(migPath);
+    legacyDb.exec(`CREATE TABLE sources (user TEXT NOT NULL, concept TEXT NOT NULL, job TEXT NOT NULL, part TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, concept, job, part));
+      INSERT INTO sources (user, concept, job, part, at) VALUES ('u1', 'stoichiometry', 'oldjob', 'q01', ${Date.now() - 5 * DAY});`);
+    legacyDb.close();
+    const mDb = openAppDb(migPath);
+    const mMem = openMemory(mDb.db);
+    const mLearner = openLearner(mDb.db);
+    // In-place migration added nullable course_id and preserved existing rows without data loss.
+    const srcCols = mDb.db.prepare('PRAGMA table_info(sources)').all();
+    assert.ok(srcCols.some((c) => c.name === 'course_id' && c.notnull === 0));
+    assert.deepEqual(mLearner.sources('u1', 'stoichiometry').map((s) => s.job), ['oldjob']);
+
+    // Course + diagnostic/exam SRS entry with job: null, part: null, courseId.
+    const course = mMem.addCourse('u1', { name: 'Chemistry 101' });
+    const oldAt = Date.now() - 2 * DAY;
+    mLearner.record('u1', { kind: 'review', at: oldAt, courseId: course.id, concepts: ['thermodynamics'], o: 0, ref: 'diag/1', data: { correct: false, mistake: 'wrong sign on exothermic heat' } });
+    assert.equal(mLearner.sources('u1', 'thermodynamics')[0].courseId, course.id);
+    assert.equal(mLearner.sources('u1', 'thermodynamics')[0].job, null);
+
+    // Seed level-1 bank template for level-2 student to prove +/-1 fallbackLevel reuse at $0.
+    const thermoTpl = { ...readTemplate(sticks).template, v: 2, concepts: ['thermodynamics'] };
+    mDb.putQuestionTemplate({ sourceKey: `course:${course.id}`, concepts: ['thermodynamics'], level: 1, kind: 'open', template: thermoTpl });
+    const mLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent-should-not-run', db: mDb, memory: mMem, log: () => {} });
+    const callM = async (method, path, body = null) => {
+      const req = Object.assign(body ? [Buffer.from(JSON.stringify(body))] : [], { method });
+      const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+      await mLearn.route(req, res, new URL(`http://x${path}`), 'u1');
+      return res;
+    };
+    const ov = (await callM('GET', '/api/review?tz=0')).body;
+    assert.ok(ov.due.some((c) => c.concept === 'thermodynamics' && c.lessons.length === 0 && c.courses.includes(course.id)));
+    const diagRev = await callM('POST', '/api/review/round', {});
+    assert.equal(diagRev.code, 200, JSON.stringify(diagRev.body));
+    assert.equal(diagRev.body.fromBank, true);
+    assert.equal(diagRev.body.questions[0].concepts[0], 'thermodynamics');
+
+    // 3 due targets request n = 1 each (zero discarded paid questions) and interleave distinct concepts.
+    const dir3b = mkdtempSync(join(tmpdir(), 'review-3-'));
+    try {
+      const l3Db = openAppDb(join(dir3b, 'app.sqlite'));
+      const l3 = openLearner(l3Db.db);
+      const tDue = Date.now() - 2 * DAY;
+      for (const c of ['alpha', 'beta', 'gamma']) {
+        l3.record('u1', { kind: 'review', at: tDue, concepts: [c], o: 0, ref: `seed/${c}`, data: { correct: false } });
+      }
+      for (const n of [1, 2, 3]) {
+        writeFileSync(join(dir3b, `review-${n}.txt`), JSON.stringify({ ...sticks, text: `${sticks.text} #${n}` }));
+        writeFileSync(join(dir3b, `verify-${n}.txt`), sticksSolved);
+      }
+      const l3Learn = createLearning({ data: dir3b, user: 'u1', jobs: new Map(), context: () => null, llm: `replay:${dir3b}`, db: l3Db, log: () => {} });
+      const req3 = Object.assign([Buffer.from('{}')], { method: 'POST' });
+      const res3 = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+      await l3Learn.route(req3, res3, new URL('http://x/api/review/round'), 'u1');
+      assert.equal(res3.code, 200, JSON.stringify(res3.body));
+      assert.equal(res3.body.questions.length, 3);
+      assert.deepEqual(res3.body.questions.map((q) => q.concepts[0]).sort(), ['alpha', 'beta', 'gamma']);
+      l3Db.close();
+    } finally { rmSync(dir3b, { recursive: true, force: true }); }
+
+    // Mistake Radar scoring in review rounds picks the template matching the drilled mistake category.
+    const mmDb = openAppDb(join(dir3, 'mm.sqlite'));
+    const mmLearner = openLearner(mmDb.db);
+    const otherTpl = { ...readTemplate({ ...sticks, text: 'Plain mass? {{a}} cm', python: "x = a * 2\nmistake('wrong_sign', -x, 'flipped the sign')\nanswer(x, unit='mm')", steps: ['x = {{x}} mm.'] }).template, v: 2, concepts: ['conversion'] };
+    const unitTpl = { ...readTemplate(sticks).template, v: 2, concepts: ['conversion'] };
+    const otherId = mmDb.putQuestionTemplate({ sourceKey: 't/c', concepts: ['conversion'], level: 2, kind: 'open', template: otherTpl });
+    const unitId = mmDb.putQuestionTemplate({ sourceKey: 't/c', concepts: ['conversion'], level: 2, kind: 'open', template: unitTpl });
+    assert.notEqual(otherId, unitId);
+    mmLearner.record('u1', { kind: 'review', at: Date.now() - 2000, concepts: ['conversion'], o: 0, ref: 'mm/1', data: { correct: false, mistake: 'left length in cm instead of mm' } });
+    mmLearner.record('u1', { kind: 'review', at: Date.now() - 1000, concepts: ['conversion'], o: 0, ref: 'mm/2', data: { correct: false, mistake: 'forgot unit conversion from mL to L' } });
+    const mmLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent', db: mmDb, log: () => {} });
+    const mmRes = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+    await mmLearn.route(Object.assign([Buffer.from(JSON.stringify({ mistakeCategory: 'Unit Conversion' }))], { method: 'POST' }), mmRes, new URL('http://x/api/review/round'), 'u1');
+    assert.equal(mmRes.code, 200);
+    assert.match(mmRes.body.questions[0].text, /stick/i); // matched unitTpl, not otherTpl
+    mmDb.close();
+
+    // Time-decayed & resolvable Mistake Radar + learnerProfile + personalFocus + struggle-due clearing.
+    const decDb = openAppDb(join(dir3, 'decay.sqlite'));
+    const dec = openLearner(decDb.db);
+    const nowT = Date.now();
+    // 45-day-old slips decay below active threshold.
+    dec.record('u1', { kind: 'review', at: nowT - 45 * DAY, concepts: ['optics'], o: 0, ref: 'd/old1', data: { correct: false, mistake: 'wrong sign on lens distance' } });
+    dec.record('u1', { kind: 'review', at: nowT - 44 * DAY, concepts: ['optics'], o: 0, ref: 'd/old2', data: { correct: false, mistake: 'reversed sign of focal length' } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT }).length, 0);
+    // Fresh recurring slips appear in radar, recommendedNext, learnerProfile, and personalFocus.
+    dec.record('u1', { kind: 'review', at: nowT - 3000, concepts: ['kinematics'], o: 0, ref: 'd/u1', data: { correct: false, mistake: 'did not convert km to m' } });
+    dec.record('u1', { kind: 'review', at: nowT - 2000, concepts: ['kinematics'], o: 0, ref: 'd/u2', data: { correct: false, mistake: 'wrong unit conversion mL to L' } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT })[0].category, 'Unit Conversion');
+    assert.match(dec.learnerProfile('u1', ['vectors'], nowT), /Recurring slips: Unit Conversion\./);
+    assert.match(dec.personalFocus('u1', ['kinematics'], nowT).label, /kinematics|Unit Conversion/);
+    // 2 consecutive clean graded passes resolve the category and advance recommendedNext.
+    dec.record('u1', { kind: 'review', at: nowT - 1000, concepts: ['kinematics'], o: 1, ref: 'd/p1', data: { correct: true, tries: 1 } });
+    dec.record('u1', { kind: 'review', at: nowT - 500, concepts: ['kinematics'], o: 1, ref: 'd/p2', data: { correct: true, tries: 1 } });
+    assert.equal(dec.mistakeRadar('u1', 5, { now: nowT }).length, 0);
+    assert.doesNotMatch(dec.recommendedNext('u1', [], nowT)?.title || '', /Unit Conversion/);
+    // Struggle-triggered due advances after passing a graded check right away.
+    const stLost = applySignal({}, { kind: 'lost' }, nowT);
+    assert.ok(stLost.due === nowT + DAY);
+    const stCleared = applySignal(stLost, { kind: 'quiz', o: 1 }, nowT + 60e3);
+    assert.ok(stCleared.due > nowT + DAY);
+    decDb.close();
+
+    // autoCompletePlan on lesson watch, drill pass, and mock exam submission + unified mistakes() with mock-exam slip.
+    const planCourse = mMem.addCourse('u1', { name: 'Physics Plan' });
+    const pJob = { id: 'pjob12345678', userId: 'u1', courseId: planCourse.id, lessons: { q01: { qid: 'q01', resume: { t: 100, done: true } } }, questions: [{ id: 'q01', text: 'Force', concepts: ['newtons second law'] }] };
+    const pLesson = mMem.addPlanItem('u1', planCourse.id, { title: 'Watch force lesson', kind: 'lesson', jobId: pJob.id, part: 'q01' });
+    const pDrill = mMem.addPlanItem('u1', planCourse.id, { title: 'Drill kinematics', kind: 'drill', concept: 'kinematics' });
+    const pMock = mMem.addPlanItem('u1', planCourse.id, { title: 'Mock exam', kind: 'mock' });
+    const pUnrel = mMem.addPlanItem('u1', planCourse.id, { title: 'Read unrelated chapter', kind: 'lesson', concept: 'entropy' });
+    const pLearn = createLearning({ data: dir3, user: 'u1', jobs: new Map([[pJob.id, pJob]]), context: () => ({ plan: { topic: 'Newtons second law', concepts: ['newtons second law'], boards: [] } }), llm: 'fake', db: mDb, memory: mMem, log: () => {} });
+    pLearn.watched(pJob, 'q01', pJob.lessons.q01);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pLesson.id).done, true);
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnrel.id).done, false);
+    // Quiz mistake persists on question object (no firstMistake Map) + photo check verdict merged into mistakes().
+    const qCopy = { id: 'qz1', tries: 1 };
+    pLearn.quizAnswer(pJob, 'q01', { plan: { concepts: ['newtons second law'], boards: [] } }, qCopy, { correct: false, mistake: { says: 'used mass instead of weight' } }, false);
+    pLearn.quizAnswer(pJob, 'q01', { plan: { concepts: ['newtons second law'], boards: [] } }, { ...qCopy, tries: 2 }, { correct: true }, true);
+    pLearn.tutorTurn(pJob, 'q01', { plan: { concepts: ['newtons second law'], boards: [] } }, { intent: 'check', where: 'board 1', shown: [{ type: 'tag', name: 'verdict', attrs: { status: 'wrong', mistake: 'sign error on friction' } }] });
+    // Drill pass auto-completes matching drill row.
+    mLearner.saveRound('u1', { id: 'dr1', at: Date.now(), mode: 'drill', courseId: planCourse.id, concepts: ['kinematics'], questions: [
+      { id: 'qd', text: 'Q', options: [], unit: 'm', concepts: ['kinematics'], answer: { value: 5, unit: 'm' }, explain: '5 m' },
+    ] }, 'served');
+    await pLearn.route(Object.assign([Buffer.from(JSON.stringify({ round: 'dr1', id: 'qd', reply: '5' }))], { method: 'POST' }),
+      { writeHead() {}, end() {} }, new URL('http://x/api/practice/answer'), 'u1');
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pDrill.id).done, true);
+    // Mock exam submission stores q.mistake (non-null slip in mistake()) and auto-completes mock plan row.
+    const examQ = (await instantiate(readTemplate(sticks).template)).question;
+    mLearner.saveRound('u1', { id: 'ex1', at: Date.now() + 1000, mode: 'exam', courseId: planCourse.id, concepts: ['unit conversion'], questions: [{ ...examQ, concepts: ['unit conversion'] }] }, 'served');
+    await pLearn.route(Object.assign([Buffer.from(JSON.stringify({ round: 'ex1', answers: { [examQ.id]: '7.5 mm' }, elapsedSec: 30 }))], { method: 'POST' }),
+      { writeHead() {}, end() {} }, new URL('http://x/api/practice/submit'), 'u1');
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pMock.id).done, true);
+    assert.equal(pLearn.mistake('u1', `ex1/${examQ.id}`).slip, 'did not convert the lengths from cm to mm');
+    const allM = pLearn.mistakes('u1', 10);
+    assert.ok(allM.some((m) => m.ref === `ex1/${examQ.id}` && m.slip === 'did not convert the lengths from cm to mm'));
+    assert.ok(allM.some((m) => m.source === 'quiz' && m.slip === 'used mass instead of weight'));
+    assert.ok(allM.some((m) => m.source === 'check' && m.slip === 'sign error on friction'));
+    assert.equal(mMem.plan('u1', planCourse.id).find((x) => x.id === pUnrel.id).done, false);
+
+    // standingLine includes top slip pattern (no counts) and todayPlan, prefix-cache safe.
+    const line = standingLine({ counts: { due: 2 }, concepts: [{ concept: 'vectors', status: 'shaky' }], mistakeRadar: [{ category: 'Unit Conversion', count: 5 }], todayPlan: 'Review vectors' });
+    assert.match(line, /top slip pattern: Unit Conversion/);
+    assert.match(line, /today's plan: Review vectors/);
+    assert.ok(!/5x|\(5\)/.test(line));
+    mDb.close();
+  } finally { rmSync(dir3, { recursive: true, force: true }); }
+  console.log('ok app: mastery-review-loop migration, diagnostic SRS, 3-target n=1 interleaved review, level fallback, decaying Mistake Radar, autoCompletePlan, unified mistakes, personalFocus, standingLine');
 }
 
 const data = mkdtempSync(join(tmpdir(), 'explainer-app-test-'));
@@ -284,14 +438,14 @@ writeFileSync(join(dir, 'job.json'), JSON.stringify({ id: job, lessons: { [qid]:
 writeFileSync(join(dir, 'tutor', `${qid}.json`), JSON.stringify({ qid, turns: [], quizzes: [{ id: 1, level: 1,
   questions: [{ id: 'a', text: 'How many sides does a line segment have?', options: [], unit: '', facts: {},
     explain: 'Count its two ends.', answer: { value: 2 } }] }] }));
-// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the lesson's review questions
-// are written ahead (checked by their programs here, as the server would: `sticks`, above).
-const seed = openLearner(join(data, 'app.sqlite'));
+// The learner met "arithmetic" in this lesson two days ago, so it is due for review, and the permanent question bank
+// holds a checked template for it (served at $0 with no model call).
+const seedDb = openAppDb(join(data, 'app.sqlite'));
+const seed = openLearner(seedDb.db);
 seed.record('owner', { kind: 'finished', at: Date.now() - 2 * DAY, job, part: qid, concepts: ['Arithmetic'], ref: 'seed' });
-const ahead = { id: 'set1', at: Date.now(), concepts: ['arithmetic'], usage: {},
-  questions: [{ ...(await instantiate(readTemplate(sticks).template)).question, concepts: ['arithmetic'], job, part: qid }] };
-seed.saveRound('owner', ahead, 'ready', `${job}/${qid}`);
+seedDb.putQuestionTemplate({ sourceKey: `${job}/${qid}`, concepts: ['arithmetic'], level: 2, kind: 'open', template: { ...readTemplate(sticks).template, v: 2, concepts: ['arithmetic'] } });
 seed.close();
+seedDb.close();
 
 const lesson = `/api/jobs/${job}/lessons/${qid}`;
 const tutor = `/api/tutor/${job}/${qid}`;
@@ -299,10 +453,12 @@ let app, base, stopped, cookie;
 let output = '';
 let appData;
 const login = async (email) => (cookie = await signIn(base, email, appData));
+const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
 async function start(ownerEmail, env = {}) {
   appData = env.APP_DATA || data;
   app = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-    env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: ownerEmail, APP_TUTOR: `agent:${data}`, PORT: '', ...env },
+    env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: ownerEmail, APP_TUTOR: `agent:${data}`, PORT: '',
+      ...(hasDocker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }), ...(!hasDocker && { EXPLAINER_PYTHON_SANDBOX: '0' }), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   stopped = once(app, 'exit');
@@ -356,8 +512,8 @@ try {
   assert.deepEqual(due.due[0].lessons.map((l) => `${l.job}/${l.part}`), [`${job}/${qid}`]);
   assert.equal(due.counts.due, 1);
   const round = await (await json('/api/review/round', 'POST', {})).json();
-  assert.ok(!existsSync(join(data, 'review-1.prompt.md'))); // the questions written ahead: no model call
-  assert.equal(round.questions.length, 1);
+  assert.ok(!existsSync(join(data, 'review-1.prompt.md'))); // served from question_bank: no model call
+  assert.ok(round.fromBank && round.questions.length >= 1);
   const rq = round.questions[0];
   assert.ok(rq.concepts.join() === 'arithmetic' && rq.unit === 'mm' && !('answer' in rq) && !('mistakes' in rq));
   const answer1 = (reply) => json('/api/review/answer', 'POST', { round: round.round, id: rq.id, reply }).then((r) => r.json());
@@ -370,7 +526,7 @@ try {
   const after = await (await api('/api/review?tz=0')).json();
   assert.ok(after.due.length === 0 && after.streak === 1 && after.next > Date.now() + DAY);
   assert.equal(after.concepts[0].status, 'learning');
-  console.log('ok app: review: what is due, a round written ahead, a computed mistake named, mastery moved');
+  console.log('ok app: review: what is due, bank served at $0, a computed mistake named, mastery moved');
 
   const stroke = { pts: [[1, 2, 0.5]] };
   const older = await slowSave({ board: 's0', strokes: [stroke] });
@@ -870,6 +1026,8 @@ try {
     assert.equal(tool('exam').run({ action: 'list' }, ctxFor('b')), 'No exams saved.');
     assert.match(tool('exam').run({ action: 'remove', exam_id: mem.exams('a')[1].id }, A).content, /^Removed: Final on 2099-06-01/);
     assert.match(tool('set_teaching').run({ pace: 'slower' }, A).content, /pace slower/);
+    assert.match(tool('set_teaching').run({ language: 'tr' }, A).content, /cached lessons stay in their original language/);
+    tool('set_teaching').run({ language: 'en' }, A);
     assert.throws(() => tool('set_teaching').run({ pace: 'warp' }, A), (e) => e.status === 400);
     // Notes: one call changes several, a repeat is refused, the room is checked on the result, and nobody reaches another student's.
     const note = (changes, c = A) => tool('remember').run({ changes }, c);
@@ -1209,7 +1367,6 @@ try {
 
   let v2Proc, v2Base, v2Stop;
   let v2Out = '';
-  const hasDocker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
   const startV2 = async () => {
     v2Proc = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
       env: { ...process.env, APP_DATA: v2Data, APP_OWNER_EMAIL: 'owner@v2.test', APP_TUTOR: `replay:${tplDir}`, APP_AGENT: `replay:${join(v2Data, 'agent')}`, PORT: '',
@@ -2068,6 +2225,24 @@ try {
       assert.equal(ccs.title, 'Ideal Gas Lab');
       assert.ok(Array.isArray(ccs.formulas) && Array.isArray(ccs.personalTraps));
       assert.equal((await callAs(bobCk2, `/api/courses/${aliceChem.id}/cheatsheet`)).status, 404);
+
+      // Shared lesson_cache stays free of per-student mastery profile while GET /api/jobs attaches $0 personalFocus.
+      const jobsSrc = readFileSync(fileURLToPath(new URL('./jobs.mjs', import.meta.url)), 'utf8');
+      assert.ok(!/writeLessonFile\([^)]*learning\?\.profile/.test(jobsSrc), 'writeLessonFile must not pass per-student mastery profile into shared lesson cache');
+      const focusRes = await (await callAs(aliceCk, '/api/jobs')).json();
+      assert.ok(Array.isArray(focusRes.jobs));
+      const { createJobsRoutes } = await import('./routes/jobs.mjs');
+      const pfJobs = new Map([['f1a2b3c4d5e6', { id: 'f1a2b3c4d5e6', userId: 'u1', rev: 1, lessons: { q01: { qid: 'q01', status: 'done' } }, questions: [{ id: 'q01', text: 'Ideal gas law', concepts: ['ideal gas law'] }] }]]);
+      const pfRoute = createJobsRoutes({
+        config: { DATA: v2Data, NARRATOR: 'fake', FREE_TEXT_SETTINGS: false, UPLOADS_PER_HOUR: 5, PLANNER_MODEL: 'fake' },
+        ledger: { upload: () => true }, sse: { addClient() {} },
+        jobs: { libraryPayload: () => ({ jobs: [...pfJobs.values()] }), publicJob: (j) => j, get: (id) => pfJobs.get(id), canAccess: () => true },
+        learning: { personalFocus: (uid, concepts) => (uid === 'u1' && concepts.includes('ideal gas law') ? { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' } : null) },
+      });
+      const pfReply = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+      await pfRoute({ method: 'GET' }, pfReply, new URL('http://x/api/jobs'), { id: 'u1', role: 'student', plan: 'free' });
+      assert.deepEqual(pfReply.body.jobs[0].lessons.q01.personalFocus, { label: 'Focus: ideal gas law', tip: 'Watch units', concept: 'ideal gas law' });
+      assert.equal(pfJobs.get('f1a2b3c4d5e6').lessons.q01.personalFocus, undefined); // never mutates shared job object
 
       // Direct topic launch validation
       assert.equal((await callAs(aliceCk, '/api/topics', json('POST', { topic: 'x' }))).status, 400);
