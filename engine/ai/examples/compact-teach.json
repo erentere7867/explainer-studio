@@ -14,14 +14,14 @@
         {
           "say": "Question one. A reaction in a bomb calorimeter with heat capacity 4.12 kilojoules per kelvin warms it by 18 degrees Celsius. At one atmosphere it releases 72.16 kilojoules. Calculate the volume expansion.",
           "show": [
-            { "type": "text", "text": "{blue#q1|**Bomb**} ($C=4.12$ kJ K$^{-1}$), $\\Delta T=18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**ΔV**}." },
+            { "text": "{blue#q1|**Bomb**} ($C=4.12$ kJ K$^{-1}$), $\\Delta T=18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**ΔV**}." },
             { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
-            { "type": "box", "kind": "rule", "title": "In one line", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
+            { "type": "box", "kind": "rule", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
           ],
           "cues": [
-            { "do": "highlight", "target": "q1", "at": "bomb" },
-            { "do": "highlight", "target": "q2", "at": "72.16" },
-            { "do": "highlight", "target": "q3", "at": "volume expansion" }
+            ["hl", "q1", "bomb"],
+            ["hl", "q2", "72.16"],
+            ["hl", "q3", "volume expansion"]
           ]
         }
       ]
@@ -44,10 +44,10 @@
               { "id": "heat", "kind": "arrow", "from": [3.9, 1.8], "to": [5.5, 1.8], "color": "orange", "label": "72.16 kJ" }
             ] }
           ] }],
-          "cues": [{ "do": "reveal", "target": "cyl.expansion", "at": "sliding piston" }],
+          "cues": [["rev", "cyl.expansion", "sliding piston"]],
           "pause": 5
         },
-        { "say": "The cylinder, because pushing takes energy.", "show": [{ "type": "text", "text": "Pushing costs energy" }] }
+        { "say": "The cylinder, because pushing takes energy.", "show": [{ "text": "Pushing costs energy" }] }
       ]
     },
     {
@@ -58,7 +58,7 @@
           "say": "Bomb heat is everything. Cylinder heat is everything minus the pushing. Plan: bomb gives total, difference gives work, divide by pressure.",
           "show": [
             { "type": "box", "kind": "idea", "title": "Big idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
-            { "type": "text", "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }
+            { "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }
           ]
         }
       ]
@@ -74,7 +74,7 @@
         },
         {
           "say": "[[ΔU|delta U]] is minus 74.16 kilojoules because energy leaves. Constant-pressure [[ΔH|delta H]] is minus 72.16, so pushing work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
-          "show": [{ "type": "math", "tex": "\\blue{\\Delta U=-74.16},\\ \\green{P\\Delta V}=\\orange{-72.16}-(\\blue{-74.16})=\\green{+2.00\\ \\text{kJ}}" }]
+          "show": [{ "math": "\\blue{\\Delta U=-74.16},\\ \\green{P\\Delta V}=\\orange{-72.16}-(\\blue{-74.16})=\\green{+2.00\\ \\text{kJ}}" }]
         }
       ]
     },
@@ -85,7 +85,7 @@
         { "say": "1 litre costs about 100 joules. Pause and estimate 2000 joules.", "show": [{ "type": "box", "kind": "rule", "title": "Estimate", "text": "2000 J ÷ 100 J/L ≈ ?" }], "pause": 5 },
         {
           "say": "About 20 litres. 2000 joules over 101 thousand 325 pascals is 0.01974 cubic metres, or 19.74 litres.",
-          "show": [{ "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = 19.74$ L}" }]
+          "show": [{ "type": "box", "kind": "answer", "text": "{purple|$\\Delta V = 19.74$ L}" }]
         }
       ]
     },
@@ -96,13 +96,13 @@
         {
           "say": "Option E. Positive work matches expansion. Subtracting backwards gives minus 2.00 kilojoules, which would mean a shrinking gas.",
           "show": [
-            { "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "options": true, "id": "c" },
             { "type": "box", "kind": "warn", "title": "Trap", "text": "Backwards: $\\Delta U - \\Delta H = {{wrong_work}}$ kJ (shrinking gas!)" }
           ],
-          "cues": [{ "do": "answer", "target": "c.E", "at": "Option E" }]
+          "cues": [["ans", "c.E", "Option E"]]
         }
       ],
-      "derived": [{ "name": "wrong_work", "expr": "dU - dH", "unit": "kJ" }]
+      "derived": { "wrong_work": ["dU - dH", "kJ"] }
     },
     {
       "role": "spot",
@@ -118,7 +118,7 @@
       "role": "recap",
       "title": "Recap: say it back",
       "beats": [
-        { "say": "Transfer check: if a reaction absorbed heat and its gas shrank instead, would the piston absorb more or less heat than the bomb? Pause.", "show": [{ "type": "list", "items": ["Endothermic + gas shrinks: more or less heat in the piston?"] }], "pause": 6 },
+        { "say": "Transfer check: if a reaction absorbed heat and its gas shrank instead, would the piston absorb more or less heat than the bomb? Pause.", "show": [{ "list": ["Endothermic + gas shrinks: more or less heat in the piston?"] }], "pause": 6 },
         { "say": "Less, because the air helps push energy in. Bomb heat is everything. Cylinder heat is everything minus the pushing.", "show": [{ "type": "box", "kind": "idea", "title": "In one line", "text": "**Bomb = everything. Cylinder = everything − pushing.**" }] }
       ]
     }

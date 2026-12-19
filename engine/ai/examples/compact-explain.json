@@ -14,14 +14,14 @@
         {
           "say": "Question one. A reaction in a bomb calorimeter with heat capacity 4.12 kilojoules per kelvin warms it by 18 degrees Celsius. Under constant pressure of one atmosphere it releases 72.16 kilojoules of heat. Calculate the volume expansion.",
           "show": [
-            { "type": "text", "text": "In a {blue#q1|**bomb**} ($C = 4.12$ kJ K$^{-1}$), $\\Delta T = 18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**volume expansion**}." },
+            { "text": "In a {blue#q1|**bomb**} ($C = 4.12$ kJ K$^{-1}$), $\\Delta T = 18\\ ^\\circ$C. At {grey|**1 atm**}, {orange#q2|$72.16$ kJ} out. Find {purple#q3|**volume expansion**}." },
             { "type": "options", "id": "o", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
-            { "type": "box", "kind": "rule", "title": "In one line", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
+            { "type": "box", "kind": "rule", "text": "1 reaction · 2 containers · want: {purple|**ΔV**}" }
           ],
           "cues": [
-            { "do": "highlight", "target": "q1", "at": "bomb" },
-            { "do": "highlight", "target": "q2", "at": "72.16" },
-            { "do": "highlight", "target": "q3", "at": "volume expansion" }
+            ["hl", "q1", "bomb"],
+            ["hl", "q2", "72.16"],
+            ["hl", "q3", "volume expansion"]
           ]
         }
       ]
@@ -29,12 +29,11 @@
     {
       "role": "idea",
       "title": "What is going on",
-      "layout": "split",
       "beats": [
         {
           "say": "The bomb is rigid, so all energy leaves as heat. The cylinder pushes back the air, costing work, so less leaves as heat. Bomb heat is everything. Cylinder heat is everything minus the pushing.",
           "show": [
-            { "type": "box", "kind": "idea", "title": "Key idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
+            { "type": "box", "kind": "idea", "text": "**Bomb = everything. Cylinder = everything − pushing.**" },
             { "type": "sketch", "id": "cyl", "side": "right", "x": [0, 6], "y": [0, 5], "shapes": [
               { "id": "cylinder", "kind": "rect", "from": [0.6, 0.8], "to": [3.8, 3.1], "color": "orange", "fill": true, "label": "Cylinder" },
               { "id": "pressure", "kind": "arrow", "from": [2.2, 4.7], "to": [2.2, 3.8], "color": "grey", "label": "1 atm" },
@@ -43,12 +42,12 @@
             ] }
           ],
           "cues": [
-            { "do": "reveal", "target": "cyl.pressure", "at": "pushes back the air" },
-            { "do": "reveal", "target": "cyl.heat", "at": "less leaves as heat" }
+            ["rev", "cyl.pressure", "pushes back the air"],
+            ["rev", "cyl.heat", "less leaves as heat"]
           ]
         },
         { "say": "Pause: will the cylinder release more or less heat?", "pause": 4 },
-        { "say": "Less, because pushing takes energy.", "show": [{ "type": "text", "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }] }
+        { "say": "Less, because pushing takes energy.", "show": [{ "text": "**Plan:** ① {blue|ΔU} ② {green|PΔV} ③ {purple|ΔV}" }] }
       ]
     },
     {
@@ -58,13 +57,13 @@
         {
           "say": "Heat capacity C is energy per kelvin: 4.12 times 18 kelvin gives 74.16 kilojoules out, so [[ΔU|delta U]] is minus 74.16 kilojoules. At constant pressure, [[ΔH|delta H]] is minus 72.16 kilojoules, so work P [[ΔV|delta V]] is plus 2.00 kilojoules.",
           "show": [
-            { "type": "math", "tex": "q = 4.12 \\times 18 = 74.16\\ \\text{kJ} \\Rightarrow \\blue{\\Delta U = -74.16\\ \\text{kJ}}" },
-            { "type": "math", "tex": "\\green{P\\Delta V} = \\orange{-72.16} - (\\blue{-74.16}) = \\green{+2.00\\ \\text{kJ}}" }
+            { "math": "q = 4.12 \\times 18 = 74.16\\ \\text{kJ} \\Rightarrow \\blue{\\Delta U = -74.16\\ \\text{kJ}}" },
+            { "math": "\\green{P\\Delta V} = \\orange{-72.16} - (\\blue{-74.16}) = \\green{+2.00\\ \\text{kJ}}" }
           ]
         },
         {
           "say": "Estimate: pushing one litre costs about 100 joules, so 2000 joules is about 20 litres. Exactly: 2000 divided by 101 thousand 325 pascals is 0.01974 cubic metres, or 19.74 litres.",
-          "show": [{ "type": "box", "kind": "answer", "title": "Result", "text": "{purple|$\\Delta V = \\frac{2000}{101\\,325} = 0.01974$ m³ $= 19.74$ L} ✓ ≈ 20 L" }]
+          "show": [{ "type": "box", "kind": "answer", "text": "{purple|$\\Delta V = \\frac{2000}{101\\,325} = 0.01974$ m³ $= 19.74$ L} ✓ ≈ 20 L" }]
         }
       ]
     },
@@ -75,13 +74,13 @@
         {
           "say": "19.74 litres: option E. Positive work matches expansion and 20 litres fits our estimate. Subtracting backwards gives minus 2.00 kilojoules, a contraction.",
           "show": [
-            { "type": "options", "id": "c", "items": ["48.35 L", "12.01 L", "6.18 L", "24.13 L", "19.74 L"] },
+            { "options": true, "id": "c" },
             { "type": "box", "kind": "warn", "title": "Trap", "text": "$\\Delta U - \\Delta H = -2.00$ kJ ≠ expansion" }
           ],
-          "cues": [{ "do": "answer", "target": "c.E", "at": "option E" }]
+          "cues": [["ans", "c.E", "option E"]]
         }
       ],
-      "derived": [{ "name": "wrong_work", "expr": "dU - dH", "unit": "kJ" }]
+      "derived": { "wrong_work": ["dU - dH", "kJ"] }
     },
     {
       "role": "spot",

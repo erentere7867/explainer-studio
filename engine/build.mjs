@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -331,7 +331,7 @@ async function writeChunk(stream, buf) {
   if (!stream.write(buf)) await once(stream, 'drain');
 }
 
-export async function joinSegmentsAsync(lesson, part, segs, outDir) {
+export async function joinSegments(lesson, part, segs, outDir) {
   const { tl, spans } = mergeSegmentTimelines(segs);
   mkdirSync(outDir, { recursive: true });
   const proc = spawn('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -367,20 +367,6 @@ export async function joinSegmentsAsync(lesson, part, segs, outDir) {
     await done.catch(() => {});
     throw e;
   }
-  finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
-  dropSegmentAudio(outDir);
-  return tl;
-}
-
-// shortcut: kept sync for engine/ai/live.mjs until Track 4 switches to joinSegmentsAsync.
-export function joinSegments(lesson, part, segs, outDir) {
-  const { tl, spans } = mergeSegmentTimelines(segs), pcms = [];
-  for (const { k, wantBytes } of spans) {
-    const pcm = readFileSync(join(outDir, 'seg', `${k}.pcm`));
-    pcms.push(pcm.length >= wantBytes ? pcm.subarray(0, wantBytes) : Buffer.concat([pcm, Buffer.alloc(wantBytes - pcm.length)]));
-  }
-  mkdirSync(outDir, { recursive: true });
-  execFileSync('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { input: Buffer.concat(pcms), maxBuffer: 1024 * 1024 });
   finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
   dropSegmentAudio(outDir);
   return tl;

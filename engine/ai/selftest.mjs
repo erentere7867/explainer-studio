@@ -2472,5 +2472,8 @@ await test('efficiency: live check batches into 1 end-of-lesson call with check-
   assert.ok(plannerSystem('topic').length < 16500, `topic prompt ${plannerSystem('topic').length}`);
   assert.match(plannerSystem('teach'), /\n- picture:/);
   assert.match(plannerSystem('topic'), /\n- hook:/);
+  assert.match(plannerSystem('teach'), /\{"options":true,"id":"o"\}/);
+  assert.match(plannerSystem('teach'), /\["rev","s\.step","tiny step"\]/);
+  assert.match(plannerSystem('teach'), /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
 });
 console.log(`${n} passed`);
