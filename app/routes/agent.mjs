@@ -14,6 +14,26 @@ const validZone = (z) => { try { return typeof z === 'string' && z.length < 64 &
 const SENTENCE = /^[\s\S]*?(?:[.!?](?=\s)|\n)/;
 const withoutLeaks = (text) => String(text || '').split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((s) => !leaked(s)).join('').trim();
 
+const bodyLines = (block) => String(block || '').split('\n').map((l) => l.trim()).filter((l) => l && l !== '<student>' && l !== '</student>');
+function contextDelta(prev, next) {
+  if (prev === next) return '';
+  const a = bodyLines(prev), b = bodyLines(next);
+  const aSet = new Set(a), bSet = new Set(b);
+  const added = b.filter((l) => !aSet.has(l));
+  const removed = a.filter((l) => !bSet.has(l)).map((l) => `Removed: ${l}`);
+  return [...added, ...removed].join('\n');
+}
+
+function trimDanglingTools(added) {
+  let end = added.length;
+  while (end > 0) {
+    const last = added[end - 1];
+    if (last.role === 'tool' || (last.role === 'assistant' && last.tool_calls?.length)) end--;
+    else break;
+  }
+  return added.slice(0, end);
+}
+
 export function keepFrom(live, fresh = false) {
   if (fresh) return live.length;
   if (live.length <= WINDOW) return 0;
@@ -47,15 +67,18 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
     const live = thread.messages.filter((m) => m.seq >= thread.modelFrom), start = keepFrom(live, fresh);
     let summary = thread.summary;
     if (start <= 0) return { live, summary, compacted: false };
-    try {
-      const said = live.slice(0, start).map((m) => (m.role === 'user' ? `Student: ${m.content}` : m.role === 'assistant' ? (m.content && `Assistant: ${m.content}`)
-        : `(${m.name}: ${m.said ? `student answered "${m.said}"` : String(m.content).slice(0, 200)})`)).filter(Boolean).join('\n').slice(-12000);
-      const r = await complete(config.AGENT_MODEL, { stage: 'agent-summary', maxTokens: 500, effort: 'none',
-        system: 'Summarize this study assistant conversation in ≤120 words of plain sentences (no list): what the student is working on, durable personal details, decisions/changes made, and anything open. Keep prior notes that still hold.',
-        messages: [{ role: 'user', content: `${summary ? `Notes so far: ${summary}\n\n` : ''}${said}` }] });
-      summary = r.text.trim();
-      db?.recordUsage?.({ userId: thread.userId, kind: 'agent_summary', model: config.AGENT_MODEL, usage: r.usage, fromCache: 0, ms: r.ms || 0 });
-    } catch (e) { console.log(`agent ${thread.id}: summary failed (${e.message})`); }
+    const toSummarize = live.slice(0, start);
+    const said = toSummarize.map((m) => (m.role === 'user' ? `Student: ${m.content}` : m.role === 'assistant' ? (m.content && `Assistant: ${m.content}`)
+      : `(${m.name}: ${m.said ? `student answered "${m.said}"` : String(m.content).slice(0, 200)})`)).filter(Boolean).join('\n').slice(-12000);
+    if (toSummarize.length >= 4 && said.length >= 400) {
+      try {
+        const r = await complete(config.AGENT_MODEL, { stage: 'agent-summary', maxTokens: 500, effort: 'none',
+          system: 'Summarize this study assistant conversation in ≤120 words of plain sentences (no list): what the student is working on, durable personal details, decisions/changes made, and anything open. Keep prior notes that still hold.',
+          messages: [{ role: 'user', content: `${summary ? `Notes so far: ${summary}\n\n` : ''}${said}` }] });
+        summary = r.text.trim();
+        db?.recordUsage?.({ userId: thread.userId, kind: 'agent_summary', model: config.AGENT_MODEL, usage: r.usage, fromCache: 0, ms: r.ms || 0 });
+      } catch (e) { console.log(`agent ${thread.id}: summary failed (${e.message})`); }
+    }
     threads.setWindow(thread.id, start < live.length ? live[start].seq : live.at(-1).seq + 1, summary);
     return { live: live.slice(start), summary, compacted: true };
   }
@@ -90,46 +113,68 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
     if (threadId && !threads.get(user.id, threadId)) return reply(res, 404, { error: 'no such conversation' });
     if (choice && !threadId) return reply(res, 409, { error: 'that choice is no longer open' });
     if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
+    const made = !threadId;
+    const owner = user.role === 'owner' || user.id === 'owner';
+    // Confirmation answers are $0 (no model call): resolve them before quotaCheck so capped users can confirm shown cards.
+    if (choice) {
+      const thread = { ...threads.get(user.id, threadId), userId: user.id };
+      const open = thread.messages.findLast((m) => m.pending);
+      if (open?.ui?.confirm?.id !== choice) return reply(res, 409, { error: 'that choice is no longer open' });
+      busy.add(user.id);
+      try {
+        startNdjson(res);
+        const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
+        const seen = new Set(), fresh = (cards = []) => cards.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
+        const c = contextFor({ user, tz, zone, settings, memory, jobs, learning, ledger, config, threads, reminders, message: '',
+          lessonsLeft: owner ? null : () => accountSummary(db, user).credits });
+        await decide({ thread, open, action: body.action === 'yes' ? 'yes' : 'no', c, emit, fresh });
+        res.end();
+      } catch (e) {
+        console.error(`agent: ${e.stack || e.message}`);
+        if (res.headersSent) { if (!res.writableEnded) res.end(`${JSON.stringify({ type: 'error', error: 'The assistant could not answer just now. Try again.' })}\n`); }
+        else reply(res, e.status || 500, { error: e.status ? e.message : 'the assistant failed' });
+      } finally { busy.delete(user.id); }
+      return true;
+    }
     const quota = quotaCheck(db, user, 'tutor');
     if (!quota.ok) return reply(res, quota.status, { error: quota.error });
     busy.add(user.id);
+    const abort = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     try {
-      const made = !threadId;
       const thread = { ...(made ? { ...threads.create(user.id, message), messages: [] } : threads.get(user.id, threadId)), userId: user.id };
       const open = thread.messages.findLast((m) => m.pending);
-      if (choice && open?.ui?.confirm?.id !== choice) return reply(res, 409, { error: 'that choice is no longer open' });
       startNdjson(res);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
       if (made) emit({ type: 'thread', id: thread.id, title: thread.title });
       const seen = new Set(), fresh = (cards = []) => cards.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
-      const owner = user.role === 'owner' || user.id === 'owner';
-      const asking = Boolean(open?.ui?.ask) && !choice;
+      const asking = Boolean(open?.ui?.ask);
       const c = contextFor({ user, tz, zone, settings, memory, jobs, learning, ledger, config, threads, reminders, message: asking ? '' : message,
         lessonsLeft: owner ? null : () => accountSummary(db, user).credits });
-      if (choice) { await decide({ thread, open, action: body.action === 'yes' ? 'yes' : 'no', c, emit, fresh }); res.end(); return true; }
 
       // An open question is answered by this message; an open confirmation is declined by it (the student moved on).
-      const mine = asking
+      const mineBase = asking
         ? { ...open, pending: undefined, said: message, content: open.ui.ask.options.includes(message) ? `The student chose: ${message}` : `The student typed their own answer: ${message}` }
         : { role: 'user', content: message };
       const declined = open?.ui?.confirm ? { ...open, pending: undefined, content: 'Not started: the student wrote something else instead.' } : null;
       const { live, summary, compacted } = await windowOf(thread, !open && thread.messages.length > 0 && Date.now() - thread.at > config.AGENT_IDLE_MS);
-      const history = asking ? live.map((m) => (m.seq === open.seq ? mine : m)) : [...live.map((m) => (declined && m.seq === open.seq ? declined : m)), mine];
-      const at = asking ? open.seq : (thread.messages.at(-1)?.seq ?? -1) + 1;
-      threads.save(thread.id, [...(declined ? [{ ...declined, seq: open.seq }] : []), { ...mine, seq: at }]);
       let said = false, buffered = '', dropped = 0;
-      // Prefix-cache anchor: the <student> snapshot is frozen for this window; changes and the course page ride on the latest turn.
-      const standing = standingLine(learning?.overview?.(tz, user.id), reminders?.list(user.id) || []);
+      // Prefix-cache anchor: <student> snapshot stays frozen for the window; each genuine change is sent once as a compact delta.
+      const standing = standingLine(learning?.overview?.(tz, user.id));
       const baseContext = studentBlock(memory.get(user.id, tz), c.today, summary, null, standing);
       let anchor = (!compacted && thread.contextSnapshot) ? thread.contextSnapshot : '';
       if (!anchor) { anchor = baseContext; threads.setContext(thread.id, anchor); }
-      const modelHistory = forModel(history), tailNotes = [];
-      if (baseContext !== anchor) tailNotes.push(`Updated student state:\n${baseContext}`);
+      const lastSentContext = (!compacted && live.findLast((m) => m.studentState)?.studentState) || anchor;
+      const delta = contextDelta(lastSentContext, baseContext);
+      const tailNotes = [];
+      if (delta) tailNotes.push(`Updated student state:\n${delta}`);
       if (here) tailNotes.push(`The student is writing from their course page: ${here.name} [${here.id}] (file new lessons/plans under it unless they name another).`);
-      if (tailNotes.length && modelHistory.length) {
-        const last = modelHistory[modelHistory.length - 1];
-        modelHistory[modelHistory.length - 1] = { ...last, content: `[${tailNotes.join('\n')}]\n\n${last.content}` };
-      }
+      const modelContent = tailNotes.length ? `[${tailNotes.join('\n')}]\n\n${mineBase.content}` : undefined;
+      const mine = { ...mineBase, ...(modelContent !== undefined && { modelContent }), ...(delta && { studentState: baseContext }) };
+      const history = asking ? live.map((m) => (m.seq === open.seq ? mine : m)) : [...live.map((m) => (declined && m.seq === open.seq ? declined : m)), mine];
+      const at = asking ? open.seq : (thread.messages.at(-1)?.seq ?? -1) + 1;
+      threads.save(thread.id, [...(declined ? [{ ...declined, seq: open.seq }] : []), { ...mine, seq: at }]);
+      const modelHistory = forModel(history);
       const flush = (final) => {
         for (let m; buffered && ((m = SENTENCE.exec(buffered)) || final);) {
           const s = m ? m[0] : buffered;
@@ -139,7 +184,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
         }
       };
       const r = await runTurn({
-        model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS,
+        model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal,
         messages: [{ role: 'user', content: anchor }, { role: 'assistant', content: 'Ready.' }, ...modelHistory],
         log: (m) => console.log(`agent ${thread.id}: ${m}`),
         onEvent(e) {
@@ -161,8 +206,9 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
         console.log(`agent ${thread.id}: ${dropped} sentence(s) of leaked reasoning not shown`);
         for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = withoutLeaks(m.content);
       }
-      const failed = r.stopped === 'error' && !r.added.length;
-      if (!failed) { threads.save(thread.id, r.added); if (made) threads.prune(user.id); }
+      const toSave = r.stopped === 'error' || r.stopped === 'aborted' ? trimDanglingTools(r.added) : r.added;
+      const failed = (r.stopped === 'error' || r.stopped === 'aborted') && !toSave.length;
+      if (!failed) { threads.save(thread.id, toSave); if (made) threads.prune(user.id); }
       else if (made) threads.remove(user.id, thread.id);
       else if (asking) threads.save(thread.id, [open]);
       else threads.cut(thread.id, at);
@@ -170,7 +216,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, 
       if (r.stopped === 'error') {
         console.error(`agent ${thread.id}: ${r.error?.message}`);
         emit({ type: 'error', error: 'The assistant could not answer just now. Try again.', ...(failed && { unsent: true }) });
-      } else {
+      } else if (r.stopped !== 'aborted') {
         if ((r.stopped === 'limit' || r.stopped === 'empty') && !said) emit({ type: 'text', delta: 'I could not finish that. Ask again, or put it another way.' });
         emit({ type: 'done', stopped: r.stopped });
       }

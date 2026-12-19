@@ -1,9 +1,10 @@
 // Learner hooks (watch, tutor, quiz, changes) and spaced-repetition review routes.
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { answerText, checkReply, questionValues } from '../../engine/ai/quiz.mjs';
+import { answerText, checkReply, drawFromBank, lessonRequest, questionValues, topicRequest, writeRound } from '../../engine/ai/quiz.mjs';
 import { vetEvents } from '../../engine/ai/tutor.mjs';
-import { clampTz, readJson, send, startNdjson } from '../http.mjs';
+import { quotaCheck } from '../entitlements.mjs';
+import { clampTz, httpError, readJson, send, startNdjson } from '../http.mjs';
 import { boardConcepts, classifyMistake, confidence, jobEntries, lessonConcepts, lookupJob, mastery, normalizeConcept, openLearner, statusOf, two } from '../learner.mjs';
 import { dayOf } from '../memory.mjs';
 import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from '../quiz-service.mjs';
@@ -19,7 +20,24 @@ const templateMistakeTexts = (tpl) => {
 
 export function createLearning({ data, user, jobs, context, llm, log = console.log, db = null, memory = null, resolveUser = null }) {
   const learner = openLearner(db?.db || join(data, 'app.sqlite'));
-  const known = new Map(), writing = new Map();
+  const known = new Map(), roundBusy = new Set();
+  const langOf = (uid) => memory?.get?.(uid)?.profile?.language || 'en';
+  const learnerNote = (uid, tz, courseId, concepts) => [memory?.tutorText?.(uid, tz, courseId || ''), learner.learnerProfile(uid, concepts)].filter(Boolean).join(' ');
+  const makeBeforeGenerate = (userArg, uid) => {
+    let locked = false;
+    const beforeGenerate = () => {
+      if (db?.usageSummary) {
+        const userObj = userArg && typeof userArg === 'object' ? userArg : db?.getUserById?.(uid) || { id: uid, role: uid === 'owner' ? 'owner' : 'student' };
+        const quota = quotaCheck(db, userObj, 'tutor');
+        if (!quota.ok) throw httpError(quota.status, quota.error);
+      }
+      if (roundBusy.has(uid)) throw httpError(409, 'still generating questions; wait for it to finish');
+      roundBusy.add(uid);
+      locked = true;
+    };
+    beforeGenerate.release = () => { if (locked) { roundBusy.delete(uid); locked = false; } };
+    return beforeGenerate;
+  };
 
   const getJob = (id) => lookupJob(jobs, id);
   const jobsForUser = (uid) => jobEntries(jobs).filter((j) => (!uid || uid === user ? !j.userId || j.userId === uid : j.userId === uid));
@@ -136,60 +154,19 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
         const overlap = (t.concepts || []).filter((c) => wanted.has(normalizeConcept(c))).length;
         const slipHit = mistakeNeedle && templateMistakeTexts(t.template).some((s) => classifyMistake(s).toLowerCase() === mistakeNeedle) ? 10 : 0;
         const srcHit = opts.sourceKey && t.sourceKey === opts.sourceKey ? 5 : 0;
-        const dupPenalty = claimedIds.has(t.id) ? -20 : 0;
         const lvlDist = opts.level != null ? Math.abs((t.level || 2) - opts.level) : 0;
-        return { t, score: slipHit + srcHit + overlap * 2 + dupPenalty, lvlDist };
+        return { t, score: slipHit + srcHit + overlap * 2, lvlDist };
       }).sort((a, b) => (b.score - a.score) || (a.lvlDist - b.lvlDist) || (a.t.uses - b.t.uses) || (b.t.createdAt - a.t.createdAt));
-      const picked = scored.slice(0, limit).map((x) => x.t);
-      if (picked[0] && !claimedIds.has(picked[0].id)) claimedIds.add(picked[0].id);
-      return picked;
+      return scored.filter((x) => !claimedIds.has(x.t.id)).slice(0, limit).map((x) => x.t);
     };
+    // Claim only templates that instantiate and pass dedup so failed candidates stay unclaimed.
+    proxy.bumpTemplateUse = (id) => { claimedIds.add(id); return db.bumpTemplateUse?.(id); };
     return proxy;
   }
 
-  function questionsForTarget(uid, target, { n = 1, mistakeCategory = null, claimedIds = new Set(), askedExtra = [] } = {}) {
-    const courseId = target.courseId || target.job?.courseId || '';
-    const sourceKey = target.job && target.part ? `${target.job.id}/${target.part}` : courseId ? `course:${courseId}` : `topic:${target.concept}`;
-    const wKey = `${uid}:${target.concept}:${sourceKey}:${n}:${mistakeCategory || ''}`;
-    if (writing.has(wKey)) return writing.get(wKey);
-    const made = (async () => {
-      const level = target.p < 0.4 ? 1 : target.p < 0.7 ? 2 : 3;
-      const asked = [...new Set([...learner.asked(uid).map((x) => x.text), ...askedExtra])].slice(0, 10);
-      const ctx = target.job && target.part ? context(target.job, target.part) : null;
-      const courseName = courseId && memory?.course ? memory.course(uid, courseId)?.name || '' : target.job?.subject || '';
-      const r = await generateQuizSet({
-        db: reviewBankDb(mistakeCategory, [target.concept], claimedIds),
-        userId: uid, jobId: target.job?.id || null, part: target.part || null, sourceKey, concepts: [target.concept],
-        ...(ctx ? { plan: ctx.plan, solved: ctx.solved } : { topic: target.concept, course: courseName }),
-        llm, level, n, min: 1, partialBank: true, asked, focus: [target.concept],
-        learner: learner.learnerProfile(uid, [target.concept]), stage: 'review', limit: 10, log,
-      });
-      if (!r?.questions?.length) throw new Error(`no review question for ${target.concept} passed the check`);
-      return {
-        concept: target.concept, fromBank: r.fromBank,
-        questions: r.questions.slice(0, n).map((q) => ({ ...q, concepts: [target.concept], job: target.job?.id || null, part: target.part || null, ...(courseId && { courseId }) })),
-      };
-    })().finally(() => writing.delete(wKey));
-    writing.set(wKey, made);
-    return made;
-  }
-
-  async function makeReview(uid, { practice = false, focus = null, mistakeCategory = null } = {}) {
-    const targeted = Boolean((Array.isArray(focus) ? focus.length : focus) || mistakeCategory);
-    const targets = targeted ? targetedConcepts(uid, { focus, mistakeCategory }) : pickTargets(uid, Date.now(), 0, practice);
-    if (!targets.length) return null;
-    const each = Math.max(1, Math.floor(ROUND.questions / targets.length));
-    const claimedIds = new Set();
-    const sets = await Promise.allSettled(targets.map((tgt) => questionsForTarget(uid, tgt, { n: each, mistakeCategory, claimedIds })));
-    const okSets = [], seenText = new Set();
-    let fromBank = false;
-    for (const x of sets) {
-      if (x.status === 'rejected') { log(`review: ${x.reason.message}`); continue; }
-      if (x.value.fromBank) fromBank = true;
-      okSets.push(x.value.questions);
-    }
-    // Interleave questions across distinct concepts in round-robin order.
-    const questions = [], maxLen = okSets.reduce((m, s) => Math.max(m, s.length), 0);
+  function interleaveSets(okSets) {
+    const questions = [], seenText = new Set();
+    const maxLen = okSets.reduce((m, s) => Math.max(m, s.length), 0);
     for (let i = 0; i < maxLen; i++) {
       for (const s of okSets) {
         const q = s[i];
@@ -200,6 +177,100 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
         questions.push(q);
       }
     }
+    return questions;
+  }
+
+  function matchSlot(q, missing) {
+    const qConcepts = new Set((q.concepts || []).map(normalizeConcept).filter(Boolean));
+    const exact = missing.find((m) => m.added.length < m.need && qConcepts.has(normalizeConcept(m.target.concept)));
+    if (exact) return exact;
+    const open = missing.filter((m) => m.added.length < m.need);
+    if (!open.length) return missing.find((m) => qConcepts.has(normalizeConcept(m.target.concept))) || missing[0];
+    return open.sort((a, b) => a.added.length - b.added.length)[0];
+  }
+
+  async function makeReview(uid, { practice = false, focus = null, mistakeCategory = null, tz = 0, signal, beforeGenerate = null } = {}) {
+    const targeted = Boolean((Array.isArray(focus) ? focus.length : focus) || mistakeCategory);
+    const targets = targeted ? targetedConcepts(uid, { focus, mistakeCategory }) : pickTargets(uid, Date.now(), 0, practice);
+    if (!targets.length) return null;
+    const each = Math.max(1, Math.floor(ROUND.questions / targets.length));
+    const claimedIds = new Set(), language = langOf(uid);
+    const asked = learner.asked(uid).map((x) => x.text).slice(0, 10);
+    const slots = targets.map((target) => {
+      const courseId = target.courseId || target.job?.courseId || '';
+      const sourceKey = target.job && target.part ? `${target.job.id}/${target.part}` : courseId ? `course:${courseId}` : `topic:${target.concept}`;
+      const level = target.p < 0.4 ? 1 : target.p < 0.7 ? 2 : 3;
+      const ctx = target.job && target.part ? context(target.job, target.part) : null;
+      const courseName = courseId && memory?.course ? memory.course(uid, courseId)?.name || '' : target.job?.subject || '';
+      return { target, need: each, level, courseId, sourceKey, ctx, courseName, got: [] };
+    });
+
+    // Step 1: Draw from question_bank sequentially so claimedIds never collide across targets ($0).
+    for (const slot of slots) {
+      const bankDb = reviewBankDb(mistakeCategory, [slot.target.concept], claimedIds);
+      const banked = await drawFromBank(bankDb, {
+        userId: uid, jobId: slot.target.job?.id || null, part: slot.target.part || null,
+        sourceKey: slot.sourceKey, concepts: [slot.target.concept], level: slot.level, language,
+        n: slot.need, min: 1, asked, limit: 10, kind: 'mixed', uniqueTemplates: true,
+      }).catch((e) => { log(`review: the bank failed: ${e.message}`); return null; });
+      if (banked?.questions?.length) {
+        for (const q of banked.questions.slice(0, slot.need)) {
+          slot.got.push({ ...q, concepts: [slot.target.concept], job: slot.target.job?.id || null, part: slot.target.part || null, ...(slot.courseId && { courseId: slot.courseId }) });
+        }
+      }
+    }
+
+    const missing = slots.filter((s) => s.got.length === 0).map((s) => ({ ...s, added: [] }));
+    let fromBank = slots.some((s) => s.got.length > 0);
+
+    // Step 2: Batch all unbanked review targets into ONE generator call (no per-target cold burst).
+    if (missing.length) {
+      if (beforeGenerate) await beforeGenerate();
+      const totalNeed = missing.reduce((a, m) => a + m.need, 0);
+      const avoid = [...asked, ...slots.flatMap((s) => s.got.map((q) => q.text))];
+      const focusConcepts = missing.map((m) => m.target.concept);
+      const courseId = missing.length === 1 ? missing[0].courseId : '';
+      const fullLearner = learnerNote(uid, tz, courseId, focusConcepts);
+      const request = missing.length === 1
+        ? (missing[0].ctx
+          ? lessonRequest({ plan: missing[0].ctx.plan, solved: missing[0].ctx.solved, level: missing[0].level, asked: avoid, focus: focusConcepts, learner: fullLearner })
+          : topicRequest({ topic: missing[0].target.concept, course: missing[0].courseName, concepts: focusConcepts, level: missing[0].level, asked: avoid, learner: fullLearner }))
+        : [
+          'WRITE ONE INTERLEAVED SPACED-REVIEW ROUND covering ALL of these target concepts (spread questions evenly across every target):',
+          ...missing.map((m, i) => `${i + 1}. Target concept: "${m.target.concept}" (need ${m.need}, level ${m.level}${m.courseName ? `, course: ${m.courseName}` : ''})`),
+          avoid.length ? `Already asked (do not repeat): ${avoid.slice(-8).map((t) => `"${String(t).replace(/\s+/g, ' ').trim().slice(0, 100)}"`).join('; ')}` : '',
+          fullLearner ? `THE STUDENT: ${fullLearner.slice(0, 600)}` : '',
+          'Tag each question\'s "concepts" array with its exact target concept name from the list above.',
+        ].filter(Boolean).join('\n');
+
+      const saveTpl = (slot, tpl) => {
+        if (!tpl) return null;
+        try {
+          return db?.putQuestionTemplate?.({ sourceKey: slot.sourceKey, concepts: [slot.target.concept], level: slot.level, kind: tpl.kind, language, template: tpl }) || null;
+        } catch (e) { log(`review: saving template failed: ${e.message}`); return null; }
+      };
+      const savedIds = new Map();
+      const handleQ = async (q, tpl) => {
+        const slot = matchSlot(q, missing);
+        const id = saveTpl(slot, tpl);
+        if (id && tpl) savedIds.set(tpl, id);
+        const tagged = { ...q, ...(id && { templateId: id }), concepts: [slot.target.concept], job: slot.target.job?.id || null, part: slot.target.part || null, ...(slot.courseId && { courseId: slot.courseId }) };
+        slot.added.push(tagged);
+        slot.got.push(tagged);
+      };
+      const handleSpare = (tpl, q) => {
+        if (!tpl || savedIds.has(tpl)) return;
+        const slot = matchSlot(q || { concepts: tpl.concepts }, missing);
+        const id = saveTpl(slot, tpl);
+        if (id) savedIds.set(tpl, id);
+      };
+      const r = await writeRound({ request, llm, n: totalNeed, kind: 'mixed', stage: 'review', signal, log, onQuestion: handleQ, onSpare: handleSpare });
+      for (const tpl of r.templates) if (!savedIds.has(tpl)) handleSpare(tpl);
+      db?.recordUsage?.({ userId: uid, kind: 'review', jobId: missing.length === 1 ? missing[0].target.job?.id || null : null, part: missing.length === 1 ? missing[0].target.part || null : null, model: llm, usage: r.usage, fromCache: 0, ms: r.ms });
+      if (r.questions.length) fromBank = false;
+    }
+
+    const questions = interleaveSets(slots.map((s) => s.got));
     if (!questions.length) throw new Error('no review question passed the check');
     return { id: randomBytes(5).toString('hex'), at: Date.now(), concepts: [...new Set(questions.flatMap((q) => q.concepts))], fromBank, questions };
   }
@@ -232,7 +303,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
   }
 
   // Standalone Topic Diagnostic, Course Drill, or Timed Mock Exam — $0.00 question_bank first, lean LLM fallback populates bank forever.
-  async function makePractice(uid, { mode = 'diagnostic', topic = '', courseId = '', jobId = '', concepts = [], count = null, level = 2, durationMin = null } = {}, { onQuestion = null } = {}) {
+  async function makePractice(uid, { mode = 'diagnostic', topic = '', courseId = '', jobId = '', concepts = [], count = null, level = 2, durationMin = null, tz = 0 } = {}, { onQuestion = null, signal, beforeGenerate = null } = {}) {
     const cleanMode = ['diagnostic', 'drill', 'exam'].includes(mode) ? mode : 'diagnostic';
     const want = Math.max(2, Math.min(10, Number(count) || (cleanMode === 'exam' ? 6 : 4)));
     const lvl = Math.max(1, Math.min(3, Number(level) || 2));
@@ -282,8 +353,9 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const gen = await generateQuizSet({
       db, userId: uid, jobId: targetJob?.id || null, part: null, sourceKey, concepts: bankConcepts,
       topic: cleanTopic, course: course?.name || targetJob?.subject || '', summary, formulas: [...new Set(formulas)].slice(0, 8),
-      llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, n: want, partialBank: true, asked, learner: learner.learnerProfile(uid, bankConcepts),
-      stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), log, onQuestion: take,
+      llm, level: lvl, bankLevel: cleanMode === 'exam' ? null : lvl, language: langOf(uid), n: want, partialBank: true, asked,
+      learner: learnerNote(uid, tz, resolvedCourseId, bankConcepts),
+      stage: cleanMode === 'exam' ? 'exam' : 'practice', limit: Math.max(10, want * 2), signal, beforeGenerate, log, onQuestion: take,
     });
     if (!gen?.questions?.length) throw new Error('no verified practice questions could be generated');
     round.fromBank = gen.fromBank;
@@ -381,13 +453,21 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     if (p === '/api/review' && req.method === 'GET') return send(res, 200, overview(clampTz(url.searchParams.get('tz')), uid));
     if (p === '/api/review/round' && req.method === 'POST') {
       const body = await readJson(req);
+      const tz = clampTz(url.searchParams.get('tz') ?? body.tz);
+      const beforeGenerate = makeBeforeGenerate(userArg, uid);
+      const abort = new AbortController();
+      res.on?.('close', () => { if (!res.writableFinished) abort.abort(); });
       let round;
       try {
-        round = await makeReview(uid, { practice: !!body.practice, focus: body.focus || null, mistakeCategory: body.mistakeCategory || null });
+        round = await makeReview(uid, { practice: !!body.practice, focus: body.focus || null, mistakeCategory: body.mistakeCategory || null, tz, signal: abort.signal, beforeGenerate });
         // Ideas no lesson or bank covers yet are drilled as a topic of their own.
         const focus = (Array.isArray(body.focus) ? body.focus : body.focus ? [body.focus] : []).map(String).filter(Boolean).slice(0, 6);
-        if (!round && focus.length) round = await makePractice(uid, { mode: 'drill', topic: focus.join(', '), concepts: focus });
-      } catch (e) { log(`review: ${e.message}`); return send(res, 502, { error: 'The review could not be made just now. Try again.' }); }
+        if (!round && focus.length) round = await makePractice(uid, { mode: 'drill', topic: focus.join(', '), concepts: focus, tz }, { signal: abort.signal, beforeGenerate });
+      } catch (e) {
+        if (e.status) return send(res, e.status, { error: e.message });
+        if (!abort.signal.aborted) log(`review: ${e.message}`);
+        return send(res, 502, { error: 'The review could not be made just now. Try again.' });
+      } finally { beforeGenerate.release(); }
       if (!round) return send(res, 404, { error: 'Nothing to review yet: finish a lesson or run a diagnostic first.' });
       if (learner.states(uid).some((s) => s.due && s.due <= Date.now())) round.hadDue = true;
       learner.saveRound(uid, round, 'served');
@@ -443,24 +523,35 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     }
     if (p === '/api/practice/round' && req.method === 'POST') {
       const body = await readJson(req, 32 * 1024);
+      const tz = clampTz(url.searchParams.get('tz') ?? body.tz);
+      const beforeGenerate = makeBeforeGenerate(userArg, uid);
+      const abort = new AbortController();
+      res.on?.('close', () => { if (!res.writableFinished) abort.abort(); });
       if (body.stream) {
         startNdjson(res);
         const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
         let opened = false;
         try {
-          const round = await makePractice(uid, body, { onQuestion: (q, r) => {
+          const round = await makePractice(uid, { ...body, tz }, { signal: abort.signal, beforeGenerate, onQuestion: (q, r) => {
             if (!opened) { opened = true; write({ type: 'round', round: r.id, mode: r.mode, topic: r.topic, courseId: r.courseId, courseName: r.courseName }); }
             write({ type: 'question', question: { ...clientQuestion(q), concepts: q.concepts } });
           } });
           if (!round) write({ type: 'error', error: 'Provide a topic, course, or concept to practise.' });
           else { learner.saveRound(uid, round, 'served'); write({ type: 'done', durationSec: round.durationSec, concepts: round.concepts, ...(round.fromBank && { fromBank: true }) }); }
-        } catch (e) { log(`practice: ${e.message}`); write({ type: 'error', error: 'Could not generate verified questions right now. Try again.' }); }
+        } catch (e) {
+          if (e.status) write({ type: 'error', error: e.message });
+          else { if (!abort.signal.aborted) log(`practice: ${e.message}`); write({ type: 'error', error: 'Could not generate verified questions right now. Try again.' }); }
+        } finally { beforeGenerate.release(); }
         res.end();
         return true;
       }
       let round;
-      try { round = await makePractice(uid, body); }
-      catch (e) { log(`practice: ${e.message}`); return send(res, 502, { error: 'Could not generate verified questions right now. Try again.' }); }
+      try { round = await makePractice(uid, { ...body, tz }, { signal: abort.signal, beforeGenerate }); }
+      catch (e) {
+        if (e.status) return send(res, e.status, { error: e.message });
+        if (!abort.signal.aborted) log(`practice: ${e.message}`);
+        return send(res, 502, { error: 'Could not generate verified questions right now. Try again.' });
+      } finally { beforeGenerate.release(); }
       if (!round) return send(res, 400, { error: 'Provide a topic, course, or concept to practise.' });
       learner.saveRound(uid, round, 'served');
       return send(res, 200, {

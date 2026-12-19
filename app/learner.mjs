@@ -107,7 +107,7 @@ export function lessonConcepts({ plan, question } = {}) {
   return [...new Set(list.filter(Boolean))].slice(0, 5);
 }
 
-const STOP = new Set('the and for with from that this what which into onto how why does its are was were has have our your one two of to in on at by is it'.split(' '));
+const STOP = new Set('the and for with from that this what which into onto how why does its are was has have our your one two of to in on at by is it'.split(' '));
 const wordsOf = (s) => normalizeConcept(s).split(' ').map(singular).filter((w) => w.length > 2 && !STOP.has(w));
 const WHOLE = new Set(['question', 'answer', 'recap', 'spot']);
 
@@ -429,7 +429,7 @@ export function openLearner(fileOrDb) {
           const cs = safeJsonParse(ev.concepts, []).map(normalizeConcept).filter((c) => affected.has(c));
           if (!cs.length) continue;
           const data = safeJsonParse(ev.data, {});
-          const o = ev.kind === 'quiz' || ev.kind === 'review' ? (data?.correct ? (data.tries > 1 ? 0.6 : 1) : 0)
+          const o = ev.kind === 'quiz' || ev.kind === 'review' ? (data?.correct ? (data.tries > 1 ? 0.6 : data.hintsUsed > 0 ? 0.7 : 1) : 0)
             : ev.kind === 'check' ? (data?.status === 'right' ? 1 : data?.status === 'partial' ? 0.5 : data?.status === 'wrong' ? 0
               : (data?.ticks != null || data?.crosses != null ? (data.ticks || 0) / Math.max(1, (data.ticks || 0) + (data.crosses || 0)) : undefined)) : undefined;
           for (const c of cs) rebuilt.set(c, applySignal(rebuilt.get(c) || {}, { kind: ev.kind, o, mistake: data?.mistake }, ev.at));

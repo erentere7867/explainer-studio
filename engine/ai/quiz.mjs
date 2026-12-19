@@ -226,10 +226,10 @@ export async function instantiate(template, { seed = randomBytes(4).toString('he
 /** Does an independent solve (a fresh program from the question's words alone) reach the same answer? It reasons (low
  * effort): without reasoning it repeats the writer's slips (a volume left in litres beside R in J/(mol·K) agreed 3 times in 10;
  * with low reasoning 0 in 10), and a wrong key is the worst thing a student can be shown. */
-export async function crossCheck(q, { llm, log = () => {} }) {
+export async function crossCheck(q, { llm, signal, log = () => {} }) {
   const choice = q.options.length && q.answer.value == null;
   const content = `${q.text}${choice ? `\nChoices: ${formatOptions(q.options)}` : q.unit ? `\n(Give the answer in ${q.unit}.)` : ''}`;
-  const r = await stream(atEffort(llm, 'low'), { stage: 'verify', system: VERIFY_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 4096, log });
+  const r = await stream(atEffort(llm, 'low'), { stage: 'verify', system: VERIFY_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 4096, signal, log });
   let ans;
   try {
     const out = await run({ python: String(parseJsonAnswer(r.text).python || '') }, {});
@@ -259,9 +259,10 @@ function addUsage(total, u) {
  * onQuestion sees it. Shortfalls (rejected templates) are asked for once more. Returns the questions, the templates
  * that passed (for the bank), the usage of every call, and why each rejected template failed.
  */
-export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 'quiz', log = () => {}, onQuestion = () => {} }) {
+export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 'quiz', signal, log = () => {}, onQuestion = () => {}, onSpare = () => {} }) {
   const questions = [], templates = [], rejected = [], usage = {}, t0 = Date.now();
-  let calls = 0, index = 0, order = Promise.resolve();
+  const background = [];
+  let calls = 0, index = 0, emitted = 0, order = Promise.resolve();
   // Reading and running a template (Python, milliseconds) happens in stream order; the cross-checks (model calls) run
   // side by side, started in that order.
   const prepare = async (raw) => {
@@ -276,53 +277,77 @@ export async function writeRound({ request, llm, n = 3, kind = 'mixed', stage = 
     }
     return { template: read.template, question: made.question };
   };
-  // A template refused for something fixable (a step naming a variable the program lacks, a slip in its code) goes back
-  // once with what was wrong: the same cached prefix, a few hundred tokens out, instead of a whole new question.
-  const repair = async (raw, why) => {
-    const r = await stream(llm, { stage: `${stage}-repair`, system: QUESTION_SYSTEM, log, maxTokens: 1500, messages: [{ role: 'user', content: `${request}\n\nWrite 1 question.` },
+  // A template refused for something fixable goes back once with the exact initial user message so the prefix stays cached.
+  const repair = async (raw, why, firstContent) => {
+    const r = await stream(llm, { stage: `${stage}-repair`, system: QUESTION_SYSTEM, signal, log, maxTokens: 1500, messages: [{ role: 'user', content: firstContent },
       { role: 'assistant', content: JSON.stringify(raw) }, { role: 'user', content: `That question cannot be used: ${why}. Write it again as one corrected JSON line.` }] });
     calls++; addUsage(usage, r.usage);
     const fixed = r.text.split('\n').map((l) => l.trim()).find((l) => l.startsWith('{') && l.endsWith('}'));
     return fixed ? parseJsonAnswer(fixed) : null;
   };
-  const take = (raw, repaired = false) => {
-    const ready = order.then(() => prepare(raw));
+  const take = (raw, firstContent, repaired = false) => {
+    if (signal?.aborted) return Promise.resolve();
+    const ready = order.then(() => (signal?.aborted ? { why: 'aborted' } : prepare(raw)));
     order = ready.catch(() => {});
     return ready.then(async (p) => {
+      if (signal?.aborted) return;
       if (p.why) {
         if (repaired || questions.length >= n) return void rejected.push(p.why);
-        const again = await repair(raw, p.why).catch((e) => { if (e.needResponse) throw e; return null; });
-        return again ? take(again, true) : void rejected.push(p.why);
+        const again = await repair(raw, p.why, firstContent).catch((e) => { if (e.needResponse) throw e; return null; });
+        return again ? take(again, firstContent, true) : void rejected.push(p.why);
       }
-      const check = await crossCheck(p.question, { llm, log });
+      const check = await crossCheck(p.question, { llm, signal, log });
       calls++; addUsage(usage, check.usage);
       if (!check.ok) return void rejected.push(check.why);
       const saved = { ...p.template, kind: p.question.options.length ? 'mc' : 'open', unit: p.question.unit };
       templates.push(saved);
-      if (questions.length >= n) return;
+      if (questions.length >= n) { await onSpare(saved, p.question); return; }
       questions.push(p.question);
       await onQuestion(p.question, saved);
+      emitted++;
     });
   };
-  for (let attempt = 1; attempt <= 2 && questions.length < n; attempt++) {
-    const want = n - questions.length + (attempt === 1 ? 1 : 0), split = lineSplitter(), pending = [];
+  for (let attempt = 1; attempt <= 2 && questions.length < n && !signal?.aborted; attempt++) {
+    const spare = attempt === 1 && n > 1 ? 1 : 0;
+    const want = n - questions.length + spare, split = lineSplitter(), pending = [];
     const content = `${request}\n\nWrite ${want} question${want === 1 ? '' : 's'}.${attempt > 1 && rejected.length ? ` Earlier ones were refused: ${[...new Set(rejected)].slice(-4).join('; ')}.` : ''}`;
+    let notifyFull;
+    const full = new Promise((resolve) => { notifyFull = resolve; });
+    const track = (promise) => {
+      const wrapped = promise.then(() => { if (emitted >= n) notifyFull(); });
+      wrapped.catch(() => {});
+      pending.push(wrapped);
+    };
     // A whole record with a bad escape is repaired; a record cut short is never completed with invented text.
     const line = (l) => {
       const t = l.trim().replace(/,$/, '');
       if (!t.startsWith('{')) return;
       if (!t.endsWith('}')) return void rejected.push('a line cut short');
-      try { pending.push(take(parseJsonAnswer(t))); } catch { rejected.push('a line that is not JSON'); }
+      try { track(take(parseJsonAnswer(t), content)); } catch { rejected.push('a line that is not JSON'); }
     };
     let r;
-    try { r = await stream(llm, { stage, system: QUESTION_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 1200 + 700 * want, log }, (d) => split.push(d).forEach(line)); }
-    catch (e) { if (attempt === 1 || e.needResponse) throw e; log(`${stage}: asking for the rest failed: ${e.message}`); break; }
+    try { r = await stream(llm, { stage, system: QUESTION_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 1200 + 700 * want, signal, log }, (d) => split.push(d).forEach(line)); }
+    catch (e) { if (signal?.aborted || attempt === 1 || e.needResponse) throw e; log(`${stage}: asking for the rest failed: ${e.message}`); break; }
     split.end().forEach(line);
     calls++; addUsage(usage, r.usage);
-    await Promise.all(pending);
+    // Resolve as soon as n verified questions pass and finish onQuestion; let any spare finish in background for the bank.
+    if (pending.length) {
+      const all = Promise.allSettled(pending);
+      if (emitted < n) {
+        await Promise.race([all, full]);
+      }
+      if (questions.length >= n && emitted >= n) {
+        background.push(all.catch(() => {}));
+      } else {
+        const settled = await all;
+        const need = settled.find((s) => s.status === 'rejected' && s.reason?.needResponse);
+        if (need) throw need.reason;
+      }
+    }
   }
+  const spareDone = background.length ? Promise.allSettled(background).then(() => {}) : Promise.resolve();
   if (rejected.length) log(`${stage}: ${questions.length} of ${n} kept; refused: ${rejected.join('; ')}`);
-  return { questions, templates, usage, calls, rejected, ms: Date.now() - t0 };
+  return { questions, templates, usage, calls, rejected, ms: Date.now() - t0, spareDone };
 }
 
 /** What a lesson's practice is about: its question, how it was solved, and the lesson's own program as a model. */
@@ -364,18 +389,37 @@ export const answerText = (q) => (q.answer.option ? `${q.answer.option}) ${q.opt
 export const publicQuestion = ({ id, text, options, unit }) => ({ id, text, options, unit });
 
 /** Questions from the bank's checked templates (no model call). Only v2 templates: older ones could ignore their numbers. */
-export async function drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level, n, min = n, asked = [], limit = 10, kind = 'mixed' }) {
+export async function drawFromBank(db, { userId, jobId, part, sourceKey, concepts, level, language = null, n, min = n, asked = [], limit = 10, kind = 'mixed', uniqueTemplates = false }) {
   if (!db?.findQuestionTemplates) return null;
-  const t0 = Date.now(), tpls = db.findQuestionTemplates({ sourceKey, concepts, level, limit }).filter((x) => x.template?.v === 2);
+  const t0 = Date.now(), tpls = db.findQuestionTemplates({ sourceKey, concepts, level, ...(language != null && { language }), limit }).filter((x) => x.template?.v === 2);
   if (!tpls.length) return null;
   const questions = [], seen = new Set(asked.map((t) => t.trim().toLowerCase()));
-  for (let i = 0; i < Math.max(tpls.length, n * 2) && questions.length < n; i++) {
-    const entry = tpls[i % tpls.length], made = await instantiate(entry.template, { kind, index: questions.length });
-    if (!made.question || seen.has(made.question.text.toLowerCase())) continue;
-    made.question.templateId = entry.id;
-    db.bumpTemplateUse(entry.id);
-    seen.add(made.question.text.toLowerCase());
-    questions.push(made.question);
+  if (uniqueTemplates) {
+    const usedTpl = new Set();
+    for (const entry of tpls) {
+      if (questions.length >= n) break;
+      if (usedTpl.has(entry.id)) continue;
+      const retries = Object.keys(entry.template.given || {}).length ? 4 : 1;
+      for (let attempt = 0; attempt < retries; attempt++) {
+        const made = await instantiate(entry.template, { kind, index: questions.length });
+        if (!made.question || seen.has(made.question.text.toLowerCase())) continue;
+        made.question.templateId = entry.id;
+        db.bumpTemplateUse(entry.id);
+        usedTpl.add(entry.id);
+        seen.add(made.question.text.toLowerCase());
+        questions.push(made.question);
+        break;
+      }
+    }
+  } else {
+    for (let i = 0; i < Math.max(tpls.length, n * 2) && questions.length < n; i++) {
+      const entry = tpls[i % tpls.length], made = await instantiate(entry.template, { kind, index: questions.length });
+      if (!made.question || seen.has(made.question.text.toLowerCase())) continue;
+      made.question.templateId = entry.id;
+      db.bumpTemplateUse(entry.id);
+      seen.add(made.question.text.toLowerCase());
+      questions.push(made.question);
+    }
   }
   if (questions.length < min) return null;
   const ms = Date.now() - t0;
