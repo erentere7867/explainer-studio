@@ -59,7 +59,7 @@ function createTutorQuiz({ chat, url, scroll, onDetour, onExplain }) {
       if (!res.correct && onExplain) {
         const whyBtn = h('button', {
           class: 'btn quiet sm offer',
-          onclick: () => { whyBtn.disabled = true; onExplain(q); },
+          onclick: () => { if (onExplain(q)) whyBtn.disabled = true; },
         }, icon('help'), 'Why was that wrong?');
         (el.querySelector('.quiz-feedback') || el).append(whyBtn);
         scroll();
@@ -298,10 +298,10 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     if (box.value.trim() || circled) ask({ message: box.value.trim() || 'Explain this.' });
   }
 
-  async function ask({ message = '', intent = null, photo = null }) {
-    if (busy) return;
+  function ask({ message = '', intent = null, photo = null }) {
+    if (busy) return false;
     const now = info();
-    if (!now) return toast('The tutor joins as soon as the first board plays.');
+    if (!now) { toast('The tutor joins as soon as the first board plays.'); return false; }
     busy = true; update(); onOpen(); pause(); board.clearMarks();
     const c = circled, p = photo;
     circled = null; chip.hidden = true;
@@ -314,21 +314,24 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     const where = `board ${now.index + 1} "${now.title}" at ${now.time}`, about = c ? aboutLine(c.items) : '';
     userMessage(p ? (message || 'Check my handwritten work') : ({ lost: 'I didn’t understand here', check: 'Check my work' }[intent] || message), where, about, p?.previewUrl || null);
     const reply = tutorMessage({ live: true }); scroll();
-    let error = null;
-    try {
-      const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
-        intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(), ...(p && { imageMime: p.mime }),
-      }) });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
-      await readNdjson(r, (e) => {
-        if (e.type === 'error') throw new Error(e.error);
-        if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
-      });
-      loaded = true;
-    } catch (e) { error = friendly(e); }
-    reply.end(error); busy = false; update();
+    (async () => {
+      let error = null;
+      try {
+        const image = p ? p.base64 : c ? await board.picture(bboxOf(c.poly), c.poly) : intent === 'check' ? await board.picture(board.inkBox()) : null;
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          message: p ? message : (intent === 'lost' || intent === 'check' ? '' : message),
+          intent, source, mode, screen, where, about, image, tz: new Date().getTimezoneOffset(), ...(p && { imageMime: p.mime }),
+        }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The tutor could not answer just now.');
+        await readNdjson(r, (e) => {
+          if (e.type === 'error') throw new Error(e.error);
+          if (e.type === 'text' || e.type === 'tag') { reply.add(e); scroll(); }
+        });
+        loaded = true;
+      } catch (e) { error = friendly(e); }
+      reply.end(error); busy = false; update();
+    })();
+    return true;
   }
 
   function note(...nodes) { empty.remove(); const n = h('div', { class: 'msg system' }, ...nodes); chat.append(n); scroll(); return n; }

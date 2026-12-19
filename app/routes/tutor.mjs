@@ -24,7 +24,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
 
       if (req.method === 'GET') {
         const session = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
-        return reply(res, 200, { turns: (session.turns || []).map(({ usage, text, ...t }) => (t.role === 'user' ? { ...t, text } : t)) });
+        return reply(res, 200, { turns: (session.turns || []).map(({ usage, screen, text, ...t }) => (t.role === 'user' ? { ...t, text } : t)) });
       }
       if (req.method === 'DELETE') {
         await serially(lockKey, async () => {
@@ -92,7 +92,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
             session.lastScreenTurnIdx = userTurnIdx;
           }
           session.turns.push(
-            { role: 'user', text: message || said, intent, where, about, mode, ...(hintStep && { hintStep }), ...(source === 'photo' && { photo: true }), at },
+            { role: 'user', text: message || said, intent, where, about, mode, ...(hintStep && { hintStep }), ...(source === 'photo' && { photo: true }), ...(screen && !screenReused && { screen }), at },
             { role: 'assistant', text: r.text, shown, at, usage: r.usage, ms: r.ms, firstMs: r.firstMs, image: !!image },
           );
           await saveSessionAsync(dir, session);

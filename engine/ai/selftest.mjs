@@ -2272,6 +2272,8 @@ await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hint
   assert.doesNotMatch(hist, /<circle|<note|<offer|<clear/);
   const histVerdict = cleanAssistantHistory('Step 1 ok. <seek board="3"/><verdict status="wrong" mistake="flipped sign"/>');
   assert.equal(histVerdict, 'Step 1 ok. [marked: seek board 3, verdict wrong (flipped sign)]');
+  const histVoid = cleanAssistantHistory('<circle target="eq2">Check this. <seek board="2"><clear>');
+  assert.equal(histVoid, 'Check this. [marked: circle eq2, seek board 2]');
 
   // validTargets parsed from board.js screen lines drops hallucinated IDs while allowing screen IDs, sub-targets, ink:N, and x,y.
   const screen = [
@@ -2300,13 +2302,14 @@ await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hint
   // Prefix stability: m[0] stays identical across guided/direct, hintStep, quiz digest; learnerAnchor stays in prefix until learner changes.
   const quizzes = [{ id: 1, questions: [
     { id: 'q1', text: 'Find pressure of 2 mol gas at 300 K in 2 L.', result: { correct: false, why: 'power of ten' }, lastReply: '246', mistake: 'used kPa instead of atm' },
-    { id: 'q2', text: 'Find moles in 36 g water.', result: { correct: true }, hintsUsed: 1 },
+    { id: 'q2', text: 'Find moles in 36 g water.', result: { correct: true }, mistake: 'stale wrong-unit slip', hintsUsed: 1 },
     { id: 'q3', text: 'Unanswered question should not appear.' },
   ] }];
   const digest = quizDigest(quizzes);
   assert.match(digest, /^RECENT QUIZ:/);
   assert.match(digest, /wrong \(replied "246", used kPa instead of atm\)/);
   assert.match(digest, /right \(1 hint\)/);
+  assert.doesNotMatch(digest, /stale wrong-unit slip/);
   assert.doesNotMatch(digest, /Unanswered/);
   assert.ok(digest.length <= 460);
   assert.equal(quizDigest([{ id: 1, questions: [{ id: 'u', text: 'No result yet' }] }]), '');
@@ -2314,7 +2317,7 @@ await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hint
   const anchor = 'Secure: moles. Shaky: ideal gas.';
   const rec = 'STATIC RECORD';
   const t1 = tutorMessages({ record: rec, turns: [], screen, message: 'help', learner: anchor, learnerAnchor: anchor, mode: 'guided', hintStep: 1 });
-  const t2Turns = [{ role: 'user', text: 'help', where: 'board 2 "Slope" at 0:42', mode: 'guided' }, { role: 'assistant', text: 'Look at eq2.' }];
+  const t2Turns = [{ role: 'user', text: 'help', where: 'board 2 "Slope" at 0:42', mode: 'guided', screen }, { role: 'assistant', text: 'Look at eq2.' }];
   const t2 = tutorMessages({ record: rec, turns: t2Turns, screen, message: 'still stuck', learner: anchor, learnerAnchor: anchor, mode: 'guided', hintStep: 2, quiz: digest });
   const t3 = tutorMessages({ record: rec, turns: t2Turns, screen, message: 'just tell me', learner: 'Secure: moles. Shaky: units.', learnerAnchor: anchor, mode: 'direct' });
   assert.equal(t1[0].content, rec);
@@ -2330,14 +2333,29 @@ await test('socratic tutor: mark memory, validTargets, learnerAnchor delta, hint
   assert.match(t3.at(-1).content, /UPDATED STUDENT PROFILE: Secure: moles\. Shaky: units\./);
   assert.doesNotMatch(t3.at(-1).content, /GUIDED STEP/);
 
-  // screen dedup reuses stub while the full-screen turn is inside slice, and falls back when it rolls out.
+  // screen dedup reuses stub only while a full-screen turn is inside slice, preserves KV prefix across turns, and falls back otherwise.
   const hScreen = hashScreen(screen);
   const dedupIn = tutorMessages({
     record: rec, turns: t2Turns, screen, message: 'next?',
     screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,
   });
   assert.ok(dedupIn.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
-  const manyTurns = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `msg ${i}` }));
+  assert.ok(dedupIn.slice(0, -1).some((m) => m.role === 'user' && m.content.includes(screen)));
+  const dedupTurn3 = tutorMessages({
+    record: rec,
+    turns: [...t2Turns, { role: 'user', text: 'next?', where: 'board 2 "Slope" at 0:50', mode: 'guided' }, { role: 'assistant', text: 'Now divide.' }],
+    screen, message: 'and then?',
+    screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,
+  });
+  assert.ok(dedupTurn3.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
+  assert.deepEqual(dedupTurn3.slice(0, dedupIn.length - 1), dedupIn.slice(0, -1));
+  const dedupNoScreen = tutorMessages({
+    record: rec, turns: [{ role: 'user', text: 'help', where: 'board 2 "Slope" at 0:42', mode: 'guided' }, { role: 'assistant', text: 'Look at eq2.' }], screen, message: 'next?',
+    screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,
+  });
+  assert.ok(!dedupNoScreen.at(-1).content.includes(SCREEN_UNCHANGED_STUB));
+  assert.ok(dedupNoScreen.at(-1).content.includes(screen));
+  const manyTurns = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `msg ${i}`, ...(i === 0 && { screen }) }));
   const dedupOut = tutorMessages({
     record: rec, turns: manyTurns, screen, message: 'next?',
     screenHash: hScreen, lastScreenHash: hScreen, lastScreenTurnIdx: 0, keep: 4, chunk: 2,

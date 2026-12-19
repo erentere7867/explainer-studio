@@ -20,7 +20,7 @@ const WITH_BODY = new Set(['note', 'offer']);
 const MARK_TAGS = new Set(['circle', 'underline', 'box', 'highlight', 'arrow', 'tick', 'cross', 'note']);
 const COORD_RE = /^\d{1,4}\s*,\s*\d{1,4}$/;
 const INK_RE = /^ink:\d+$/;
-const MARK_TAG_RE = /<(note|offer)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*>([\s\S]*?)<\/\1>|<(circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*\/>/g;
+const MARK_TAG_RE = /<(note|offer)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*>([\s\S]*?)<\/\1>|<(circle|underline|box|highlight|arrow|tick|cross|clear|seek|verdict)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*\/?>/g;
 const GUIDED_PROMPTS = {
   1: 'MODE: GUIDED STEP 1/3 — Give one short orienting nudge and point at a relevant board element (with a board mark if helpful). Do not name the full formula yet and do not give the final answer.',
   2: 'MODE: GUIDED STEP 2/3 — Name the rule, formula, or next intermediate step clearly, still withholding the final answer. Ask one bite-sized next-step question.',
@@ -354,7 +354,7 @@ export function quizDigest(quizzes = [], maxItems = 3, maxChars = 460) {
     const stem = shortClip(q.text, 80);
     const bits = [];
     if (!q.result.correct && q.lastReply) bits.push(`replied "${shortClip(q.lastReply, 24)}"`);
-    if (q.mistake) bits.push(shortClip(q.mistake, 48));
+    if (!q.result.correct && q.mistake) bits.push(shortClip(q.mistake, 48));
     else if (!q.result.correct && q.result.why) bits.push(shortClip(q.result.why, 24));
     else if (q.result.correct && q.hintsUsed) bits.push(`${q.hintsUsed} hint${q.hintsUsed === 1 ? '' : 's'}`);
     lines.push(`- "${stem}" -> ${q.result.correct ? 'right' : 'wrong'}${bits.length ? ` (${bits.join(', ')})` : ''}`);
@@ -374,7 +374,7 @@ function historyWindow(turns, keep, chunk) {
 export function canReuseScreen({ turns = [], screen = '', screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1, keep = 12, chunk = 6 }) {
   if (!screen || !lastScreenHash || lastScreenTurnIdx < 0 || lastScreenTurnIdx >= turns.length) return false;
   const { firstIdx } = historyWindow(turns, keep, chunk);
-  if (lastScreenTurnIdx < firstIdx) return false;
+  if (lastScreenTurnIdx < firstIdx || !turns[lastScreenTurnIdx]?.screen) return false;
   return (screenHash || hashScreen(screen)) === lastScreenHash;
 }
 
@@ -385,9 +385,12 @@ export function tutorMessages({
   screenHash = null, lastScreenHash = null, lastScreenTurnIdx = -1,
 }) {
   const { slice } = historyWindow(turns, keep, chunk);
-  const history = slice.map((t) => (t.role === 'user'
-    ? { role: 'user', content: [t.where, t.about].filter(Boolean).length ? `[${[t.where, t.about].filter(Boolean).join(' · ')}] ${t.text}` : t.text }
-    : { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' }));
+  const history = slice.map((t) => {
+    if (t.role !== 'user') return { role: 'assistant', content: cleanAssistantHistory(t.text) || 'Done.' };
+    const label = [t.where, t.about].filter(Boolean).join(' · ');
+    const body = label ? `[${label}] ${t.text}` : t.text;
+    return { role: 'user', content: t.screen ? `${t.screen}\n\n${body}` : body };
+  });
   const anchor = learnerAnchor !== undefined ? learnerAnchor : learner;
   const prefix = [
     { role: 'user', content: record },
