@@ -82,7 +82,7 @@ const GUIDES = {
   teach: {
     includesRoleList: false,
     text: () => `TYPE: TEACH (length and pauses: as the request says)
-Teach from scratch: question (full text read, options shown not read) → picture (prediction pause) → concept boards only as needed → idea+plan → steps → optional formula → answer (sense check+trap: contrast any [TRAP] value via {{trap_name}} and explain why it is wrong) → spot → recap. Say each thing once.`,
+Teach from scratch: question (full text read, options shown not read) → picture (prediction pause) → concept boards only as needed → idea+plan → steps → optional formula → answer (sense check+trap: contrast any TRAP NUMBERS value via {{trap_name}} and explain why it is wrong) → spot → recap. Say each thing once.`,
   },
   explain: {
     includesRoleList: true,
@@ -92,7 +92,7 @@ Explain concepts inline when first used (1–2 plain sentences); no concept/pict
 - idea: picture (parts revealed), key sentence, 2–4 step plan.
 - step (1..${st.max.step}): explain new terms inline, numbers → symbols, box result.
 - formula: optional, only if question centres on a textbook equation.
-- answer: answer cue, 1 sense check, 1-sentence trap (contrast any [TRAP] value via {{trap_name}} and explain why it is wrong).
+- answer: answer cue, 1 sense check, 1-sentence trap (contrast any TRAP NUMBERS value via {{trap_name}} and explain why it is wrong).
 - spot: recognition clues, 3–4 step recipe, exact key sentence.`,
   },
   quick: {

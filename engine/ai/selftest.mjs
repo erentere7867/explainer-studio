@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
 import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
-import { normalize, objectAt, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { normalize, objectAt, prepareBoard, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { openLedger, planStyleKey } from '../../app/ledger.mjs';
 import { runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
-import { consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
+import { atEffort, consumeSse, parseJsonAnswer, parseModel } from './provider.mjs';
 import { costOf, isPeak, priceOf, totals, ttsCostOf } from './prices.mjs';
 import { parseEvent, setEventSink } from '../events.mjs';
 
@@ -2077,7 +2077,8 @@ await test('check: every teaching board is read by a model, a few to a call; a s
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
     board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
   // Setup boards with every number traced (the hook, the picture): no call. The build and the mistake teach (a wrong idea
-  // carries no wrong number) and are read together without reasoning; a worked example has its own call, with reasoning.
+  // carries no wrong number) and are read together without reasoning; a later board gets its own call (low-effort
+  // reasoning only when a worked or answer board has an untraced number).
   writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
     { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
@@ -2126,7 +2127,7 @@ await test('tutor: a closing tag split across chunks never shows; one written ar
 });
 await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable learner, drift & pause checks, batched check effort', async () => {
   const { factTable, plannerPrompt, plannerSystem, SHARED_CORE_SYSTEM, TEACHING } = await import('./prompts.mjs');
-  const { checkBoard, checkPrompt, flushChecks, pedagogyWarnings } = await import('./check.mjs');
+  const { checkBoard, checkPrompt, flushChecks, pedagogyWarnings, untracedNumbers } = await import('./check.mjs');
   const { makeChange } = await import('./change.mjs');
 
   // factTable separates trap facts without altering normal entries.
@@ -2164,8 +2165,31 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
     { say: '   ', show: [], cues: [] },
   ] };
   assert.ok(pedagogyWarnings(driftPlan, emptyNext, { bi: 0 }).some((w) => w.code === 'PAUSE_WITHOUT_ANSWER' && w.beat === 1));
+  const emptyHookNext = { role: 'hook', title: 'Hook', beats: [
+    { say: 'Guess!', show: [{ type: 'text', text: '?' }], pause: 5 },
+    { say: '   ', show: [], cues: [] },
+  ] };
+  assert.ok(pedagogyWarnings(driftPlan, emptyHookNext, { bi: 0 }).some((w) => w.code === 'PAUSE_WITHOUT_ANSWER' && w.beat === 1));
 
-  // checkPrompt includes TRAP NUMBERS, QUESTION and compact VERIFIED PYTHON; checkBoard batches verified WORKED boards at effort:'none'.
+  // Exemplar lessons produce zero pedagogy warnings (options distractors, hook pause, try) and topic has zero untraced numbers.
+  const teachEx = JSON.parse(read('./examples/compact-teach.json'));
+  teachEx.facts = JSON.parse(read('./fixtures/q01-2026-facts.json')).facts;
+  teachEx.source = { text: q.text, options: q.options };
+  for (const [bi, b] of teachEx.boards.entries()) {
+    prepareBoard(teachEx, b);
+    assert.deepEqual(pedagogyWarnings(teachEx, b, { bi }), [], `compact-teach board ${bi + 1} (${b.role})`);
+  }
+  const topicEx = JSON.parse(read('./examples/compact-topic.json'));
+  for (const [bi, b] of topicEx.boards.entries()) {
+    prepareBoard(topicEx, b);
+    assert.deepEqual(pedagogyWarnings(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role})`);
+    assert.deepEqual(untracedNumbers(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role}) untraced`);
+  }
+
+  // checkPrompt includes TRAP NUMBERS, QUESTION and compact VERIFIED PYTHON; checkBoard batches verified WORKED boards at
+  // effort:'none', and splits untraced WORKED/answer boards into a separate effort:'low' batch.
+  assert.equal(atEffort('deepseek:deepseek-chat', 'none'), 'deepseek:deepseek-chat#none');
+  assert.equal(atEffort('deepseek:deepseek-chat#low', 'none'), 'deepseek:deepseek-chat#none');
   const py = 'h = lambda t: 2*t**2 + 1\n# strip me\nfact("v_drone", 8, "m/s")\ntrap("drone_trap", 4.5, "m/s")\n';
   const topic = { style: 'topic', key_sentence: 'Rate at one instant.', source: { text: 'Drone height h = 2t^2 + 1.' },
     facts: { v_drone: { value: 8, unit: 'm/s' }, drone_trap: { value: 4.5, unit: 'm/s', trap: true } }, boards: [] };
@@ -2183,8 +2207,35 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   flushChecks(topic);
   const [v1, v2] = await Promise.all([p1, p2]);
   assert.equal(v1.ok, true); assert.equal(v2.ok, true);
+  assert.equal(Boolean(v1.unchecked || v2.unchecked), false);
   assert.equal(Boolean(v1.usage) !== Boolean(v2.usage), true); // single batched call (not separate low-effort WORKED call)
-  assert.equal(v1.model || v2.model, `replay:${dir}`); // effort:'none' (no #low suffix)
+
+  // Untraced number on a WORKED board splits from effort:'none' into effort:'low' (bypasses check-confirm when no confirm file exists).
+  const splitTopic = { ...topic, boards: [] };
+  const b3 = { role: 'build', title: 'Build untraced', beats: [{ say: 'Maybe 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  const b4 = { role: 'example', title: 'Example untraced', beats: [{ say: 'Speed is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p3 = checkBoard(splitTopic, b3, { bi: 0, llm: `replay:${dir}` });
+  const p4 = checkBoard(splitTopic, b4, { bi: 1, llm: `replay:${dir}` });
+  flushChecks(splitTopic);
+  const [v3, v4] = await Promise.all([p3, p4]);
+  assert.ok(v3.usage && v4.usage); // separate batches: none (check-2) and low (check-3)
+  assert.deepEqual([v3.unchecked, v4.unchecked], [undefined, undefined]);
+  assert.deepEqual(v4.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
+
+  // Untraced number on an answer board likewise splits from effort:'none' into effort:'low'.
+  const splitAns = { ...topic, style: 'teach', boards: [] };
+  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p5 = checkBoard(splitAns, b1, { bi: 0, llm: `replay:${dir}` });
+  const p6 = checkBoard(splitAns, b5, { bi: 1, llm: `replay:${dir}` });
+  flushChecks(splitAns);
+  const [v5, v6] = await Promise.all([p5, p6]);
+  assert.ok(v5.usage && v6.usage); // separate batches: none (check-4) and low (check-5)
+  assert.deepEqual([v5.unchecked, v6.unchecked], [undefined, undefined]);
+  assert.deepEqual(v6.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
   rmSync(dir, { recursive: true, force: true });
 
   // changePrompt includes actionable studentSection when learner is passed.

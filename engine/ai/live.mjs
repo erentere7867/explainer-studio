@@ -217,7 +217,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       if (!a) return null;
       narrate(bi, a);
       const pendingCheck = check(plan, a.board, { facts, bi, llm, log, python: checkPython });
-      if (firstBoardAt && bi === segs.length && (publishedDur - (Date.now() - firstBoardAt) / 1000) < 8) flushChecks(plan, { end: false });
+      if (firstBoardAt && (publishedDur - (Date.now() - firstBoardAt) / 1000) < 8) flushChecks(plan, { end: false });
       const verdict = await pendingCheck;
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.untraced?.length) note('untraced', { board: bi + 1, numbers: verdict.untraced });

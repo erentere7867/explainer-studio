@@ -170,34 +170,32 @@ export function pedagogyWarnings(plan, board, { facts = plan.facts, bi = (plan.b
   const { values } = knownValues({ ...plan, facts, boards: [...(plan.boards || []).slice(0, at), board] });
   const traced = values.filter((v) => !v.option), warnings = [];
   const factNums = values.filter((v) => !v.option && !v.source).map((v) => v.value);
+  const said = beats.map((b) => b?.say).filter((x) => typeof x === 'string');
+  const worked = workedNumbers([...said, ...boardTexts(board)], values);
+  const stripTpl = (s) => String(s).replace(/\{\{[^}]+\}\}/g, ' ');
+  const matchedAnchors = (nums) => [...new Set([...nums.filter((t) => matchNumber(t, traced).by).map(Number), ...factNums])];
   beats.forEach((beat, ki) => {
     if (!beat || typeof beat !== 'object') return;
-    const say = typeof beat.say === 'string' ? beat.say : '', showTexts = boardTexts({ beats: [beat] });
-    const stripTpl = (s) => String(s).replace(/\{\{[^}]+\}\}/g, ' ');
-    const worked = workedNumbers([say, ...showTexts], values);
+    const say = typeof beat.say === 'string' ? beat.say : '';
+    const showTexts = boardTexts({ beats: [{ show: (Array.isArray(beat.show) ? beat.show : []).filter((b) => b?.type !== 'options') }] });
     const sayNums = numbersIn(spokenText(stripTpl(say)), { spoken: true }), showNums = showTexts.flatMap((s) => numbersIn(stripTpl(s)));
-    const hasBoardFact = showTexts.some((s) => /\{\{[A-Za-z_]/.test(s)) || showNums.some((t) => {
-      const m = matchNumber(t, traced);
-      return m.ok && m.by && !m.by.source;
-    }) || factNums.length > 0;
-    if (hasBoardFact) {
-      const showAnchors = [...new Set([...showNums.filter((t) => matchNumber(t, traced).ok).map(Number), ...factNums])];
-      const sayAnchors = [...new Set([...sayNums.filter((t) => matchNumber(t, traced).ok).map(Number), ...factNums])];
-      for (const t of new Set(sayNums)) {
-        if (worked.has(t) || matchNumber(t, traced).ok) continue;
-        const near = nearAnchor(t, showAnchors);
-        if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'say', value: t, near, message: `beat ${ki + 1} says ${t}, near computed/shown ${+near.toPrecision(7)}` });
-      }
-      for (const t of new Set(showNums)) {
-        if (worked.has(t) || matchNumber(t, traced).ok) continue;
-        const near = nearAnchor(t, sayAnchors);
-        if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'show', value: t, near, message: `beat ${ki + 1} shows ${t}, near spoken/computed ${+near.toPrecision(7)}` });
-      }
+    const saySet = new Set(sayNums), showSet = new Set(showNums);
+    const showAnchors = matchedAnchors(showNums), sayAnchors = matchedAnchors(sayNums);
+    for (const t of saySet) {
+      if (showSet.has(t) || worked.has(t) || matchNumber(t, traced).ok) continue;
+      const near = nearAnchor(t, showAnchors);
+      if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'say', value: t, near, message: `beat ${ki + 1} says ${t}, near computed/shown ${+near.toPrecision(7)}` });
+    }
+    for (const t of showSet) {
+      if (saySet.has(t) || worked.has(t) || matchNumber(t, traced).ok) continue;
+      const near = nearAnchor(t, sayAnchors);
+      if (near != null) warnings.push({ code: 'NARRATION_NUMBER_DRIFT', beat: ki + 1, where: 'show', value: t, near, message: `beat ${ki + 1} shows ${t}, near spoken/computed ${+near.toPrecision(7)}` });
     }
     if (Number(beat.pause) > 0) {
       const next = beats[ki + 1];
-      if (!next) warnings.push({ code: 'PAUSE_WITHOUT_ANSWER', beat: ki + 1, message: `beat ${ki + 1} pauses on the last beat with no answer beat after it` });
-      else {
+      if (!next) {
+        if (board?.role !== 'hook') warnings.push({ code: 'PAUSE_WITHOUT_ANSWER', beat: ki + 1, message: `beat ${ki + 1} pauses on the last beat with no answer beat after it` });
+      } else {
         const hasSay = typeof next.say === 'string' && next.say.trim().length > 0;
         const hasShow = Array.isArray(next.show) && next.show.length > 0;
         const hasCue = Array.isArray(next.cues) && next.cues.some((c) => c && ['reveal', 'answer', 'highlight'].includes(c.do));
