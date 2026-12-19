@@ -12,6 +12,12 @@ are slow") rather than one precise edit. You plan, delegate, check and merge. Yo
 | Checker | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Reviews each track PR, merges it into the goal branch or sends it back |
 | Final gate | Claude Opus 5.5 | `{providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: {effort: "high"}}` | Reviews the whole goal PR into `main`: GO or NO-GO |
 
+**Use T3 Code's `delegate_task` for every worker, checker and final gate. Never use your own built-in subagents, the
+Antigravity swarm or Workflow.** Only `delegate_task` can choose Helium or Opus, give each child its own worktree
+(built-in agents would edit the live checkout), and show the work in T3. If `delegate_task` is missing from your
+tools, load it with tool search. If it is still unavailable, stop and tell the owner; don't fall back to something
+else.
+
 Call `orchestrator_capabilities` once before your first `delegate_task`. Workers and checkers always use
 `isolation: "worktree"`. Don't poll children: follow each `delegate_task` result's `next` and wait for the
 notification. Run at most 4 workers at once (the VPS has 4 shared cores and every gate run takes about 2 minutes).
