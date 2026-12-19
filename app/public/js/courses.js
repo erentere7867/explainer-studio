@@ -1,7 +1,7 @@
 // Courses list (#/courses), home course rows, and Course Command Center (#/c/<course>).
 import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
-import { fill, h, icon, menu, plural, radarList, toast } from './dom.js';
+import { fill, h, icon, localDay, menu, plural, radarList, toast } from './dom.js';
 import { launchTopicGap, uploadCard } from './home.js';
 import { go } from './main.js';
 import { coursesEditor } from './memory.js';
@@ -9,7 +9,7 @@ import { conceptChip } from './review.js';
 import { confirmSheet, renamePrompt, sheet } from './sheets.js';
 import {
   addExam, addPlanItem, courseOf, currentSettings, dropCourse, friendly, generateCoursePlan,
-  loadReviewOverview, removeExam, removePlanItem, setCourse, store, subscribe, updatePlanItem,
+  loadOverview, removeExam, removePlanItem, setCourse, store, subscribe, updatePlanItem,
 } from './store.js';
 import { topBar } from './top.js';
 
@@ -21,7 +21,6 @@ export function daysTo(date) {
 export const shortDate = (date) => new Date(`${date}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const longDate = (date) => new Date(`${date}T12:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 export const countdown = (d) => (d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
-export const nextExam = () => (store.memory?.courses || []).map((course) => ({ course, days: daysTo(course.exam) })).filter((x) => x.days != null && x.days >= 0).sort((a, b) => a.days - b.days)[0] || null;
 
 const inCourse = (id) => (j) => (id === 'none' ? !courseOf(j) : j.courseId === id);
 
@@ -118,14 +117,15 @@ const removeCourse = (c, uploads) => {
 export function coursesView(root) {
   const body = h('main', { class: 'page courses-page' }), list = h('div'), top = topBar({ title: 'Courses' });
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
-  let overview = null;
+  let alive = true;
   fill(body, h('div', { class: 'hello split' },
     h('div', {}, h('h1', {}, 'Courses'), h('p', {}, 'Each course keeps its slides, a study plan counting down to the exam, a living cheat sheet and mock exams.')),
     h('button', { class: 'btn secondary', onclick: editCourses }, icon('plus'), 'Manage courses')), list);
-  const draw = () => { top.sync(); fill(list, courseGrid(overview)); };
+  const draw = () => { if (!alive) return; top.sync(); fill(list, courseGrid(store.overview)); };
   draw();
-  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
-  return subscribe(draw);
+  loadOverview().catch(() => {});
+  const off = subscribe(draw);
+  return () => { alive = false; off(); };
 }
 
 /** Opens what a study-plan step asks for: its lesson, a drill, a mock exam, the cheat sheet, or a new topic lesson. */
@@ -147,7 +147,7 @@ export async function launchPlanStep(it, course) {
   go(`/review?mode=diagnostic&course=${course.id}`);
 }
 
-const PLAN_BADGE = { lesson: 'Lesson', drill: 'Drill', mock: 'Mock Exam', review: 'Review', notes: 'Cheat Sheet' };
+const PLAN_BADGE = { lesson: 'Lesson', drill: 'Drill', mock: 'Mock exam', review: 'Review', notes: 'Cheat sheet' };
 
 function planSection(course, s) {
   const sec = h('section', { class: 'section plan-sec' });
@@ -178,7 +178,7 @@ function planSection(course, s) {
     },
   }, addIn, h('button', { class: 'btn secondary sm', type: 'submit' }, icon('plus'), 'Add'));
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localDay();
   const rows = s.plan.length ? h('div', { class: 'plan-list card' }, s.plan.map((it) => {
     const overdue = !it.done && it.targetDate && it.targetDate < todayIso;
     const isToday = it.targetDate === todayIso;
@@ -208,7 +208,7 @@ function planSection(course, s) {
 
 export function courseView(root, id) {
   const body = h('main', { class: 'page course-page' }), title = h('div', { class: 'stack' });
-  let overview = null, drawn = '';
+  let drawn = '', alive = true;
   const named = store.memory?.courses.find((x) => x.id === id)?.name;
   const ask = askBox({ courseId: id === 'none' ? null : id, placeholder: named ? `Ask about ${named}, name a topic, or drop lecture slides / exam PDF…` : 'Ask anything or drop study material…',
     onAsk: (t) => askAgent(t, currentSettings(), id === 'none' ? null : id) });
@@ -228,10 +228,11 @@ export function courseView(root, id) {
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
 
   const draw = () => {
+    if (!alive) return;
     top.sync();
     const c = id === 'none' ? { name: 'Unfiled' } : store.memory?.courses.find((x) => x.id === id);
     if (!c) { fill(body, store.memory ? h('div', { class: 'empty' }, h('b', {}, 'Course not found'), 'It may have been removed.') : null); return; }
-    const s = courseStats(id, overview);
+    const s = courseStats(id, store.overview);
     const exams = c.exams || [];
     const pct = s.ideas.length ? Math.round((100 * s.secure) / s.ideas.length) : null;
     fill(title, h('b', {}, c.name));
@@ -272,7 +273,7 @@ export function courseView(root, id) {
 
     radarSec.hidden = !s.radar.length;
     if (s.radar.length) {
-      fill(radarSec, h('div', { class: 'section-head' }, h('h2', {}, 'Mistake Radar'), h('span', { class: 'muted small' }, 'Recurring slips in this course')),
+      fill(radarSec, h('div', { class: 'section-head' }, h('h2', {}, 'Common mistakes'), h('span', { class: 'muted small' }, 'Recurring slips in this course')),
         radarList(s.radar.slice(0, 3), { card: true, onDrill: (m) => go(`/review?mistake=${encodeURIComponent(m.category)}`) }));
     }
 
@@ -290,6 +291,7 @@ export function courseView(root, id) {
   };
 
   draw();
-  loadReviewOverview().then((d) => { overview = d; drawn = ''; draw(); }).catch(() => {});
-  return subscribe(draw);
+  loadOverview().catch(() => {});
+  const off = subscribe(draw);
+  return () => { alive = false; off(); };
 }

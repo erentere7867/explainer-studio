@@ -9,7 +9,7 @@ import { lessonView } from './lesson.js';
 import { memoryView, welcomeView } from './memory.js';
 import { reviewView } from './review.js';
 import { sheetView } from './sheet.js';
-import { listen, loadAccount, loadMemory, loadReviewOverview, loadSettings, store } from './store.js';
+import { listen, loadAccount, loadMemory, loadOverview, loadSettings, store, subscribe } from './store.js';
 
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
@@ -20,26 +20,22 @@ const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
   h('span', { class: 'nav-glyph' }, icon(glyph), key === 'review' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
-nav.append(h('a', { class: 'nav-brand', href: '#/', 'aria-label': 'Explainer Studio', onclick: (e) => { e.preventDefault(); go('/'); } }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' })), ...Object.values(places));
+nav.append(...Object.values(places));
 
-let dueAt = 0;
-function showDue() {
-  if (Date.now() - dueAt < 60e3) return;
-  dueAt = Date.now();
-  loadReviewOverview().then((d) => {
-    const n = d?.due?.length || 0;
-    dueBadge.hidden = !n;
-    dueBadge.textContent = n > 9 ? '9+' : String(n);
-    places.review.setAttribute('aria-label', n ? `Review, ${n} due` : 'Review');
-  }).catch(() => {});
+function syncDueBadge() {
+  const n = store.overview?.due?.length || 0;
+  dueBadge.hidden = !n;
+  dueBadge.textContent = n > 9 ? '9+' : String(n);
+  places.review.setAttribute('aria-label', n ? `Practice, ${n} due` : 'Practice');
 }
+subscribe(syncDueBadge);
 
 function drawNav(view) {
   const place = PLACE_OF[view];
   nav.hidden = !place;
   document.body.classList.toggle('has-nav', !!place);
   for (const [key, el] of Object.entries(places)) key === place ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
-  if (place) showDue();
+  if (place) { syncDueBadge(); loadOverview().catch(() => {}); }
 }
 
 export function go(path, { replace = false } = {}) {
@@ -91,7 +87,15 @@ function fitHomeScreenApp() {
 fitHomeScreenApp();
 addEventListener('resize', fitHomeScreenApp);
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
-await Promise.all([loadSettings(), loadAccount(), loadMemory()]);
 route();
 listen();
+loadSettings();
+loadAccount();
+loadMemory().then(() => {
+  const path = (location.hash.slice(1) || '/').split('?')[0];
+  if (!store.memory) return;
+  if ((path === '/' && !store.memory.profile.onboarded) || ((path === '/welcome' || path === '/memory') && app.dataset.view !== 'welcome' && !document.querySelector('.mem'))) {
+    route();
+  }
+});
 window.addEventListener('reminder', ({ detail: r }) => toast(`Reminder: ${r.text}`, 0));

@@ -1,5 +1,5 @@
 // First-run onboarding (#/welcome) and student memory editor (#/memory).
-import { fill, h, icon, toast } from './dom.js';
+import { fill, h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
 import { askBox } from './ask.js';
@@ -11,7 +11,6 @@ const YEARS = {
 };
 const SUBS = { slower: 'Every step shown', faster: 'Skip the obvious', examples: 'Then the rule', theory: 'Then examples', tr: 'Terms stay in English' };
 const FIELDS = ['Mechanical engineering', 'Medicine', 'Computer science', 'Economics'];
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const profile = () => store.memory.profile;
 const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
 
@@ -60,7 +59,7 @@ function courseList({ dates = false, empty, changed }) {
     h('input', { class: 'row-name', value: c.name, maxlength: 80, autocomplete: 'off', 'aria-label': `Name of ${c.name}`,
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } },
       onchange: async (e) => { if (!e.target.value.trim() || !(await attempt(() => setCourse(c.id, { name: e.target.value })))) e.target.value = c.name; else draw(); } }),
-    dates ? h('label', { class: 'row-date' }, h('span', {}, 'Exam'), h('input', { class: 'input tabular', type: 'date', min: today(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
+    dates ? h('label', { class: 'row-date' }, h('span', {}, 'Exam'), h('input', { class: 'input tabular', type: 'date', min: localDay(), value: c.exam, 'aria-label': `Exam date for ${c.name}`,
       onchange: async (e) => {
         if (!(await attempt(() => setCourse(c.id, { exam: e.target.value })))) e.target.value = c.exam;
         else if ((store.memory.courses.find((x) => x.id === c.id)?.exam || '') !== e.target.value) draw();

@@ -26,6 +26,23 @@ export function h(tag, attrs = {}, ...kids) {
 export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const autoGrow = (ta, max) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, max)}px`; };
+export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
+
+export async function scaleImageToCanvas(file, maxSide = 1600, { fillBg = null } = {}) {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this image.')); i.src = srcUrl; });
+    const natW = img.naturalWidth || img.width, natH = img.naturalHeight || img.height;
+    if (!natW || !natH) return null;
+    const scale = Math.min(1, maxSide / Math.max(natW, natH));
+    const w = Math.max(1, Math.round(natW * scale)), hh = Math.max(1, Math.round(natH * scale));
+    const canvas = h('canvas', { width: w, height: hh }), ctx = canvas.getContext('2d');
+    if (fillBg) { ctx.fillStyle = fillBg; ctx.fillRect(0, 0, w, hh); }
+    ctx.drawImage(img, 0, 0, w, hh);
+    return { canvas, scale, w, h: hh };
+  } finally { URL.revokeObjectURL(srcUrl); }
+}
 
 const P = {
   play: '<path d="M7 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12-7.2A1 1 0 0 0 7 4.8Z" fill="currentColor" stroke="none"/>',
@@ -170,10 +187,10 @@ export function edgeFade(el) {
     el.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
   };
   el.addEventListener('scroll', update, { passive: true });
-  new ResizeObserver(update).observe(el);
-  new MutationObserver(update).observe(el, { childList: true });
+  const ro = new ResizeObserver(update); ro.observe(el);
+  const mo = new MutationObserver(update); mo.observe(el, { childList: true });
   update();
-  return el;
+  return () => { el.removeEventListener('scroll', update); ro.disconnect(); mo.disconnect(); };
 }
 
 const ELEMENTS = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Ag Cd Sn Sb Te I Xe Cs Ba Pt Au Hg Pb Bi U'.split(' '));

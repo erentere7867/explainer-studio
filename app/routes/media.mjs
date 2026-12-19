@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { watch } from 'node:fs';
+import { access, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { liveFeedAsync } from '../../engine/ai/live.mjs';
 import { reply, send, sendHtml, serveFile, warmFiles } from '../http.mjs';
@@ -9,32 +10,65 @@ const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|cs
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css|shared\/(?:answer-check|expr|units)\.mjs)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
+const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/sheets.js'];
 
 export function createMediaRoutes({ config, jobs }) {
   const { ROOT, DATA } = config;
 
-  // The app ships as plain ES modules, each under a content-versioned URL: the page names them all up front
-  // (modulepreload, one parallel fetch) and maps every relative import to its versioned URL (an import map), so the
-  // browser keeps each file for a year and a deploy reaches the next page load at once.
+  // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, while
+  // modulepreload fetches only the core shell so heavy lesson-only modules load on demand.
   const PUBLIC = join(ROOT, 'app', 'public'), versions = new Map();
+  const inflightMedia = new Map();
+  const singleflight = (key, fn) => {
+    if (inflightMedia.has(key)) return inflightMedia.get(key);
+    const p = Promise.resolve().then(fn).finally(() => inflightMedia.delete(key));
+    inflightMedia.set(key, p);
+    return p;
+  };
+  let shellHtml = null, shellFlight = null, watchOk = false;
+  const invalidate = (rel) => {
+    shellHtml = null;
+    if (!rel) return versions.clear();
+    const target = join(PUBLIC, rel);
+    if (!versions.delete(target)) versions.clear();
+  };
+  try {
+    watch(PUBLIC, { recursive: true }, (_ev, rel) => invalidate(rel || '')).unref?.();
+    watchOk = true;
+  } catch {
+    try {
+      for (const dir of [PUBLIC, join(PUBLIC, 'js'), join(PUBLIC, 'css')]) watch(dir, (_ev, name) => invalidate(name && dir !== PUBLIC ? join(dir.slice(PUBLIC.length + 1), name) : name || '')).unref?.();
+      watchOk = true;
+    } catch {}
+  }
+
   const versionOf = async (file) => {
-    const st = await stat(file), known = versions.get(file);
+    const known = versions.get(file);
+    if (watchOk && known?.v) return known.v;
+    const st = await stat(file);
     if (known?.mtimeMs === st.mtimeMs && known.size === st.size) return known.v;
     const v = createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 10);
     versions.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
     return v;
   };
   const versioned = async (path) => `${path}?v=${await versionOf(join(PUBLIC, path))}`;
-  const VENDOR = ['/node_modules/perfect-freehand/dist/esm/index.mjs'];
-  const appShell = async () => {
+  const buildShell = async () => {
     const modules = (await readdir(join(PUBLIC, 'js'))).filter((f) => f.endsWith('.js')).sort().map((f) => `/js/${f}`);
     const map = Object.fromEntries(await Promise.all(modules.map(async (m) => [m, await versioned(m)])));
+    const preload = PRELOAD_CORE.map((m) => map[m]).filter(Boolean);
     const head = [`<script type="importmap">${JSON.stringify({ imports: map })}</script>`,
-      ...[...Object.values(map), ...VENDOR].map((m) => `<link rel="modulepreload" href="${m}">`)].join('\n');
+      ...preload.map((m) => `<link rel="modulepreload" href="${m}">`)].join('\n');
     return (await readFile(join(PUBLIC, 'index.html'), 'utf8'))
       .replace('href="/css/app.css"', `href="${await versioned('/css/app.css')}"`)
       .replace('src="/js/main.js"', `src="${map['/js/main.js']}"`)
       .replace('</head>', `${head}\n</head>`);
+  };
+  const appShell = async () => {
+    if (watchOk && shellHtml) return shellHtml;
+    if (!shellFlight) {
+      shellFlight = buildShell().then((html) => { if (watchOk) shellHtml = html; return html; }).finally(() => { shellFlight = null; });
+    }
+    return shellFlight;
   };
   // Compress the shell's files and the lesson page's shared assets before the first visitor asks for them.
   readdir(join(PUBLIC, 'js')).then((names) => warmFiles([
@@ -44,8 +78,12 @@ export function createMediaRoutes({ config, jobs }) {
     join(ROOT, 'engine', 'runtime.js'), join(ROOT, 'engine', 'style.css'),
   ])).catch(() => {});
 
-  // A request for the current version may be kept for good; any other is checked again on its next use.
-  const appCache = async (url, file) => (url.searchParams.get('v') === await versionOf(file) ? 'public, max-age=31536000, immutable' : 'no-cache');
+  // Avoid a redundant stat(file) when the cached version already matches (watch invalidates on change).
+  const appCache = async (url, file) => {
+    const reqV = url.searchParams.get('v');
+    if (reqV && watchOk && versions.get(file)?.v === reqV) return 'public, max-age=31536000, immutable';
+    return reqV && reqV === await versionOf(file) ? 'public, max-age=31536000, immutable' : 'no-cache';
+  };
 
   async function publicRoute(req, res, url) {
     const pub = PUBLIC_FILE.exec(url.pathname);
@@ -79,7 +117,14 @@ export function createMediaRoutes({ config, jobs }) {
       if (!job) return true;
       if (!job.file) return reply(res, 404, { error: 'no file' });
       const dir = join(DATA, 'jobs', job.id), cover = join(dir, 'cover.jpg');
-      if (!(await exists(cover))) await jobs.makeCover(join(dir, job.file), cover);
+      if (!(await exists(cover))) {
+        await singleflight(cover, async () => {
+          if (await exists(cover)) return;
+          const tmp = `${cover}.${process.pid}.${Date.now()}.tmp.jpg`;
+          try { await jobs.makeCover(join(dir, job.file), tmp); if (await exists(tmp)) await rename(tmp, cover); }
+          finally { await unlink(tmp).catch(() => {}); }
+        });
+      }
       await serveFile(req, res, cover, { maxAge: 86400 });
       return true;
     }
@@ -89,7 +134,16 @@ export function createMediaRoutes({ config, jobs }) {
       if (!jobs.requireJob(user, th[1], res)) return true;
       const dir = jobs.partDir(th[1], th[2]), full = join(dir, 'check', `${th[3]}.jpg`), small = join(dir, 'check', `thumb-${th[3]}.jpg`);
       if (!(await exists(full))) return reply(res, 404, { error: 'not found' });
-      if (!(await exists(small))) await jobs.runCmd('ffmpeg', ['-v', 'error', '-y', '-i', full, '-vf', 'scale=480:-2', '-q:v', '5', small]);
+      if (!(await exists(small))) {
+        await singleflight(small, async () => {
+          if (await exists(small)) return;
+          const tmp = `${small}.${process.pid}.${Date.now()}.tmp.jpg`;
+          try {
+            await jobs.runCmd('ffmpeg', ['-v', 'error', '-y', '-i', full, '-vf', 'scale=480:-2', '-q:v', '5', tmp]);
+            if (await exists(tmp)) await rename(tmp, small);
+          } finally { await unlink(tmp).catch(() => {}); }
+        });
+      }
       await serveFile(req, res, (await exists(small)) ? small : full, { maxAge: 86400 });
       return true;
     }

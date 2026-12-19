@@ -2,9 +2,9 @@
 import { countdown, daysTo, shortDate } from './courses.js';
 import { autoGrow, cleanQText, fill, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
-import { renderReply } from './reply.js';
+import { renderReply, createStreamRenderer } from './reply.js';
 import { confirmSheet, sendQuestion } from './sheets.js';
-import { LONG, api, currentSettings, friendly, getSetting, job as jobOf, loadMemory, readNdjson, refresh, store, subscribe, titleOf, whyFailed } from './store.js';
+import { LONG, api, apiFetch, currentSettings, friendly, getSetting, job as jobOf, loadMemory, readNdjson, refresh, store, subscribe, titleOf, whyFailed } from './store.js';
 import { topBar } from './top.js';
 
 let first = null;
@@ -28,7 +28,7 @@ function cardFor(c) {
     if (c.topic) q.set('topic', c.topic);
     if (c.courseId) q.set('course', c.courseId);
     const label = c.mode === 'exam' ? `Timed mock exam: ${c.courseName || c.topic || 'Practice'}` : `Diagnostic: ${c.topic || c.courseName || 'Practice'}`;
-    return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'A countdown, then your score and gaps' : 'Four questions checked in Python, marked at once');
+    return row(`/review?${q.toString()}`, 'quiz', label, c.mode === 'exam' ? 'A countdown, then your score and gaps' : 'Four verified questions, marked at once');
   }
   if (c.type === 'review' && c.concepts?.length) {
     const q = new URLSearchParams(c.concepts.map((x) => ['concept', x]));
@@ -78,7 +78,7 @@ function starterPrompts() {
 }
 
 export function agentView(root) {
-  let busy = false, alive = true, abort = null, live = null, pendingAsk = null, timer = 0, here = null;
+  let busy = false, alive = true, abort = null, live = null, liveRenderer = null, pendingAsk = null, timer = 0, here = null;
   let cards = [];
   const more = h('button', { class: 'icon-btn', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear conversation', icon: 'trash', onclick: clear }], { label: 'Conversation' }) }, icon('more'));
   const top = topBar({ title: 'Study assistant', actions: [more] });
@@ -137,36 +137,46 @@ export function agentView(root) {
   const status = h('div', { class: 'agent-doing', hidden: true }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'label' }));
   const doing = (label) => { status.hidden = label == null; status.querySelector('.label').textContent = label || ''; if (label != null) { log.append(status); down(); } };
 
+  const finishLive = (pieces = null) => {
+    if (liveRenderer) { if (pieces) liveRenderer.flush(pieces); else liveRenderer.cancel(); }
+    live = null; liveRenderer = null;
+  };
   async function say(message, settings = currentSettings(), course = null, choice = null) {
     if (busy) return;
     log.querySelector('.agent-welcome')?.remove();
     here = course; busy = true; sync(); closeAsk(); form.classList.add('busy');
     const bubble = mine(message);
-    down(true); doing(''); live = null;
+    down(true); doing(''); finishLive();
     let buf = '', failed = null, reached = false, opening = null;
     abort = new AbortController();
     try {
-      const r = await fetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+      const r = await apiFetch('/api/agent/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
         body: JSON.stringify({ ...(choice || { message }), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, settings, ...(course && { course }) }) });
-      if (r.status === 401) { location.reload(); return; }
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || `request failed (${r.status})`), { unsent: true });
       reached = true;
       await readNdjson(r, (e) => {
-        if (e.type === 'text') { doing(null); buf += e.delta; if (!live) live = add(h('div', { class: 'agent-msg' })); fill(live, renderReply([{ text: buf }])); down(); }
-        else if (e.type === 'doing') { live = null; buf = ''; doing(e.label); }
-        else if (e.type === 'cards') { live = null; buf = ''; showCards(e.cards); }
-        else if (e.type === 'ask') { live = null; buf = ''; doing(null); showAsk(e); }
-        else if (e.type === 'confirm') { live = null; buf = ''; doing(null); showConfirm(e); }
+        if (e.type === 'text') {
+          doing(null);
+          const stick = near();
+          buf += e.delta;
+          if (!live) { live = add(h('div', { class: 'agent-msg' })); liveRenderer = createStreamRenderer(live, renderReply); }
+          liveRenderer.update([{ text: buf }], { live: true, onDraw: () => { if (stick) down(true); } });
+        } else if (e.type === 'doing') { finishLive(buf ? [{ text: buf }] : null); buf = ''; doing(e.label); }
+        else if (e.type === 'cards') { finishLive(buf ? [{ text: buf }] : null); buf = ''; showCards(e.cards); }
+        else if (e.type === 'ask') { finishLive(buf ? [{ text: buf }] : null); buf = ''; doing(null); showAsk(e); }
+        else if (e.type === 'confirm') { finishLive(buf ? [{ text: buf }] : null); buf = ''; doing(null); showConfirm(e); }
         else if (e.type === 'refresh') { if (e.what === 'memory') loadMemory().then(redraw); else refresh(); }
         else if (e.type === 'open') { opening = e.to; }
         else if (e.type === 'error') failed = e;
       });
+      finishLive(buf ? [{ text: buf }] : null);
       if (failed) throw Object.assign(new Error(failed.error), { unsent: failed.unsent });
     } catch (e) {
+      finishLive(buf ? [{ text: buf }] : null);
       if (!alive) return;
       if (e.unsent || !reached) { bubble.remove(); text.value = message; autoGrow(text, 160); add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e))); }
       else if (failed) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e)));
-      else { busy = false; abort = null; return void wait(); }
+      else { abort = null; return void wait(); } // keep composer locked while polling the in-flight server turn
     } finally {
       if (abort) { busy = false; abort = null; doing(null); form.classList.remove('busy'); sync(); }
       if (alive && !busy && !pendingAsk && matchMedia('(pointer: fine)').matches) text.focus();
@@ -199,7 +209,7 @@ export function agentView(root) {
     if (!t.items.length && !first) {
       add(h('div', { class: 'agent-welcome' },
         h('div', { class: 'avatar big' }, icon('sparkle')),
-        h('h1', {}, 'Your Study Coach'),
+        h('h1', {}, 'Your study coach'),
         h('p', { class: 'muted' }, 'Build real countdown study plans, launch verified board lessons, run instant diagnostics, or organize your courses and exams.'),
         h('div', { class: 'welcome-grid' }, starterPrompts().map((p) => h('button', { class: 'welcome-chip', onclick: () => say(p) }, h('span', {}, p), icon('chevron'))))));
     }
@@ -221,5 +231,5 @@ export function agentView(root) {
 
   load();
   const off = subscribe(redraw);
-  return () => { alive = false; clearTimeout(timer); abort?.abort(); off(); };
+  return () => { alive = false; finishLive(); clearTimeout(timer); abort?.abort(); off(); };
 }

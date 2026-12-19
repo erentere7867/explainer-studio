@@ -1,26 +1,33 @@
 // Printable study sheet (#/s/<upload>/<part>): lesson boards with student ink and tutor explanations.
-import { h, icon, rich, svg } from './dom.js';
+import { h, icon, rich, skel, svg } from './dom.js';
 import { strokeOpacity, strokePath } from './ink.js';
 import { renderReply } from './reply.js';
 import { qLabel } from './sheets.js';
 import { topBar } from './top.js';
-import { LONG, courseOf, job as jobOf, store, subscribe, titleOf } from './store.js';
+import { LONG, api, courseOf, job as jobOf, store, subscribe, titleOf } from './store.js';
 
 export function sheetView(root, jobId, part) {
   const body = h('main', { class: 'page study' });
-  let all = false, ink = null, turns = null, key = '';
+  let all = false, ink = null, turns = null, key = '', alive = true;
   const allBtn = h('button', { class: 'btn secondary sm', 'aria-pressed': 'false', onclick: () => { all = !all; allBtn.setAttribute('aria-pressed', String(all)); draw(); } }, 'All boards');
+  const printBtn = h('button', { class: 'btn primary sm', 'aria-label': 'Print or save as PDF', onclick: () => print() }, icon('print'), h('span', {}, 'Print or save as PDF'));
   root.replaceChildren(
     topBar({ title: 'Study sheet', back: { to: `/l/${jobId}/${part}`, label: 'Back to the lesson' },
-      actions: [allBtn, h('button', { class: 'btn primary sm', onclick: () => print() }, icon('print'), h('span', {}, 'Print or save as PDF'))] }).bar,
+      actions: [allBtn, printBtn] }).bar,
     h('div', { class: 'scroll' }, body));
-  const get = (url, empty) => fetch(url).then((r) => (r.ok ? r.json() : empty)).catch(() => empty);
-  Promise.all([get(`/api/jobs/${jobId}/lessons/${part}/ink`, {}), get(`/api/tutor/${jobId}/${part}`, { turns: [] })]).then(([i, t]) => { ink = i; turns = t.turns; draw(); });
-  if (jobOf(jobId)?.kind === 'topic' || !store.loaded) get(`/api/jobs/${jobId}/cheatsheet`, null).then((c) => { key = c?.questions?.[0]?.keySentence || ''; if (key && ink) draw(); });
+  const get = (url, empty) => api(url).catch(() => empty);
+  Promise.all([get(`/api/jobs/${jobId}/lessons/${part}/ink`, {}), get(`/api/tutor/${jobId}/${part}`, { turns: [] })]).then(([i, t]) => {
+    if (!alive) return;
+    ink = i; turns = t.turns; draw();
+  });
+  if (jobOf(jobId)?.kind === 'topic' || !store.loaded) get(`/api/jobs/${jobId}/cheatsheet`, null).then((c) => {
+    if (!alive) return;
+    key = c?.questions?.[0]?.keySentence || ''; if (key && ink) draw();
+  });
 
   function draw() {
     const j = jobOf(jobId), l = j?.lessons?.[part];
-    if (!l || !ink) return body.replaceChildren(store.loaded && !l ? h('div', { class: 'empty' }, h('b', {}, 'Lesson not found')) : h('div', { class: 'skeleton', style: { height: '200px' } }));
+    if (!l || !ink) return body.replaceChildren(store.loaded && !l ? h('div', { class: 'empty' }, h('b', {}, 'Lesson not found')) : skel(200));
     const q = j.questions?.find((x) => x.id === l.qid), talk = {};
     turns.forEach((t, i) => {
       const n = Number(/^board (\d+)/.exec(t.where || '')?.[1]), reply = turns[i + 1];
@@ -48,5 +55,6 @@ export function sheetView(root, jobId, part) {
   }
 
   draw();
-  return subscribe(draw);
+  const off = subscribe(draw);
+  return () => { alive = false; off(); };
 }
