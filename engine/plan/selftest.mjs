@@ -1545,7 +1545,7 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
           ['foc', 't1', 'list', true],
           ['pt', 'l1', 'code', 'ignored-color'],
           ['sh', 'cd1'],
-          ['hi', 't1'],
+          ['dim', 't1'],
           ['ans', 'opt1.B', 'option B'],
           ['pk', 'opt2.B'],
           ['str', 'opt2.A'],
@@ -1580,6 +1580,10 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
     { do: 'pick', target: 'opt2.B' },
     { do: 'strike', target: 'opt2.A' },
   ]);
+  // Ambiguous 'hi' is no longer aliased to 'dim'.
+  const hiCueBoard = { role: 'idea', title: 'Hi', beats: [{ say: 'Look here.', show: [{ text: 'A', id: 't1' }], cues: [['hi', 't1']] }] };
+  prepareBoard(plan, hiCueBoard);
+  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'hi', target: 't1' }]);
   // Optional box.title validates even without prepareBoard hydrating it.
   // Flat derived map placed inside a beat expands and settles onto board.derived with inline calc resolved.
   const beatDerivedPlan = { ...plan, boards: [{

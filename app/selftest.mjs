@@ -2036,7 +2036,7 @@ try {
     const capDb = openAppDb(join(v2Data, 'cap-test.sqlite'), { dailyUsdCap: 0.01 });
     capDb.recordUsage({ userId: 'u0', kind: 'lesson', usd: 0.02 });
     const student = { id: 'u1', role: 'student', plan: 'pro' };
-    for (const kind of ['lesson', 'narrate', 'video', 'tutor']) assert.equal(quotaCheck(capDb, student, kind).status, 503);
+    for (const kind of ['lesson', 'narrate', 'video', 'tutor', 'quiz']) assert.equal(quotaCheck(capDb, student, kind).status, 503);
     assert.equal(quotaCheck(capDb, student, 'lesson', { cached: true }).ok, true);
     assert.equal(quotaCheck(capDb, { id: 'owner', role: 'owner', plan: 'owner' }, 'lesson').ok, true);
     capDb.close();
@@ -2065,6 +2065,8 @@ try {
       const spent = allows(PLANS.free, { ...quiet, usdMonth: PLANS.free.monthlyUsd }, 'tutor');
       assert.equal(spent.status, 402);
       assert.equal(spent.upgrade, true);
+      assert.equal(allows(PLANS.free, { ...quiet, usdMonth: PLANS.free.monthlyUsd }, 'quiz').status, 402);
+      assert.equal(allows(PLANS.free, { ...quiet, tutorDay: PLANS.free.dailyTutorTurns }, 'quiz').ok, true);
       assert.equal(allows(PLANS.pro, { ...quiet, lessonsMonth: PLANS.pro.monthlyLessons }, 'lesson').upgrade, false);
     }
 
@@ -2560,8 +2562,63 @@ try {
           for (let tries = 0; tries < 20 && spDb.findQuestionTemplates({ concepts: ['beta'] }).length < 3; tries++) await delay(25);
           assert.equal(spDb.findQuestionTemplates({ concepts: ['beta'] }).length, 3);
           assert.equal(spDb.findQuestionTemplates({ concepts: ['alpha'] }).length, 2);
+          for (let tries = 0; tries < 20 && !spDb.listUsageEvents('u1').some((e) => e.kind === 'review_spare'); tries++) await delay(25);
+          assert.ok(spDb.listUsageEvents('u1').some((e) => e.kind === 'review_spare' && e.input_tokens > 0 && e.output_tokens > 0));
           spDb.close();
         } finally { rmSync(spRevDir, { recursive: true, force: true }); }
+        // Background spare cross-check usage delta hits usage_events and usageSummary().usdMonth without mutating r.usage or double-counting quiz_paid_count
+        const spCostDir = mkdtempSync(join(tmpdir(), 'smart-spare-cost-'));
+        const httpMod = await import('node:http');
+        let releaseSpare;
+        const spareGate = new Promise((res) => { releaseSpare = res; });
+        const g2CostTpl = { ...gTpl, text: 'Gas C P for {{n}} mol at 300 K in 2.00 L? (R = 0.08206)' };
+        const n2CostVal = (await instantiate(readTemplate(g2CostTpl).template, { seed: templateSeed(readTemplate(g2CostTpl).template) })).values.n;
+        const sse = (content, usage) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }], usage })}\n\ndata: [DONE]\n\n`;
+        const spareSrv = httpMod.createServer(async (req, res) => {
+          const chunks = [];
+          for await (const c of req) chunks.push(c);
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const userMsg = String(body.messages?.find((m) => m.role === 'user')?.content || '');
+          const isVerify = userMsg.startsWith('Gas ');
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          if (!isVerify) {
+            res.end(sse(`${JSON.stringify(gTpl)}\n${JSON.stringify(g2CostTpl)}`, { prompt_tokens: 100, completion_tokens: 50, cost: 0.003 }));
+            return;
+          }
+          if (userMsg.startsWith('Gas P')) {
+            res.end(sse(JSON.stringify({ python: `answer(${nVal} * 0.08206 * 300 / 2.0, unit='atm')` }), { prompt_tokens: 40, completion_tokens: 20, cost: 0.002 }));
+          } else {
+            await spareGate;
+            res.end(sse(JSON.stringify({ python: `answer(${n2CostVal} * 0.08206 * 300 / 2.0, unit='atm')` }), { prompt_tokens: 45, completion_tokens: 25, cost: 0.004 }));
+          }
+        });
+        await new Promise((res) => spareSrv.listen(0, '127.0.0.1', res));
+        const prevOpenAiKey = process.env.OPENAI_API_KEY;
+        process.env.OPENAI_API_KEY = 'stub-test-key';
+        try {
+          const spCostDb = openAppDb(join(spCostDir, 'app.sqlite'));
+          const port = spareSrv.address().port;
+          const gen = await generateQuizSet({
+            db: spCostDb, userId: 'u-sp', sourceKey: 'sp/cost', concepts: ['gas-cost'], topic: 'gas',
+            llm: `openai:stub@http://127.0.0.1:${port}/v1`, level: 1, n: 1, log: () => {},
+          });
+          assert.equal(gen.usage.cost, 0.005);
+          assert.ok(Math.abs(spCostDb.usageSummary('u-sp', periodBounds()).usdMonth - 0.005) < 1e-9);
+          assert.equal(spCostDb.listUsageEvents('u-sp').some((e) => e.kind === 'quiz_spare'), false);
+          releaseSpare();
+          await gen.spareDone;
+          await delay(20);
+          assert.equal(gen.usage.cost, 0.005); // foreground usage snapshot is immutable
+          const spEvents = spCostDb.listUsageEvents('u-sp');
+          const spareEv = spEvents.find((e) => e.kind === 'quiz_spare');
+          assert.ok(spareEv && Math.abs(spareEv.usd - 0.004) < 1e-9 && spareEv.input_tokens === 45 && spareEv.output_tokens === 25);
+          assert.ok(Math.abs(spCostDb.usageSummary('u-sp', periodBounds()).usdMonth - 0.009) < 1e-9);
+          assert.equal(spCostDb.db.prepare("SELECT quiz_paid_count FROM usage_rollups WHERE user_id = 'u-sp'").get().quiz_paid_count, 1);
+          spCostDb.close();
+        } finally {
+          if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOpenAiKey;
+          spareSrv.close(); rmSync(spCostDir, { recursive: true, force: true });
+        }
       } finally { rmSync(qDir, { recursive: true, force: true }); }
 
       // 3. question_bank in-place language migration + scoping + usageWindowCounts + purgeJob hintsUsed replay
@@ -2578,11 +2635,54 @@ try {
         migDb.putQuestionTemplate({ sourceKey: 'k1', concepts: ['moles'], level: 1, kind: 'open', language: 'tr', template: { text: 'Turkce S', python: 'answer(1)' } });
         assert.equal(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'en' }).length, 2); // includes legacy '' + 'en'
         assert.deepEqual(migDb.findQuestionTemplates({ concepts: ['moles'], language: 'tr' }).map((x) => x.template.text), ['Turkce S']);
-        // usageWindowCounts counts paid quiz, review, practice, exam toward tutorDay and ignores from_cache=1 hits
+        // usageWindowCounts counts only tutor/agent toward tutorDay (never quiz/review/practice/exam) and ignores from_cache=1 hits
         for (const k of ['tutor', 'agent', 'quiz', 'review', 'practice', 'exam']) migDb.recordUsage({ userId: 'u-cap', kind: k, usd: 0.001 });
+        migDb.recordUsage({ userId: 'u-cap', kind: 'tutor', fromCache: 1, usd: 0 });
+        migDb.recordUsage({ userId: 'u-cap', kind: 'agent', fromCache: 1, usd: 0 });
         migDb.recordUsage({ userId: 'u-cap', kind: 'quiz', fromCache: 1, usd: 0 });
         migDb.recordUsage({ userId: 'u-cap', kind: 'review', fromCache: 1, usd: 0 });
-        assert.equal(migDb.usageSummary('u-cap', periodBounds()).tutorDay, 6);
+        assert.equal(migDb.usageSummary('u-cap', periodBounds()).tutorDay, 2);
+        // monthlyUsd and overDailyBudget still block paid /review/round and /practice/round with 402/503 while $0 bank hits remain allowed
+        const qCapDir = mkdtempSync(join(tmpdir(), 'smart-quiz-quota-'));
+        try {
+          const capLearnDb = openAppDb(join(qCapDir, 'month.sqlite'));
+          const capL = openLearner(capLearnDb.db);
+          capL.record('u-month', { kind: 'review', at: Date.now() - 2 * DAY, concepts: ['alpha-q'], o: 0, ref: 'm/a', data: { correct: false } });
+          capLearnDb.recordUsage({ userId: 'u-month', kind: 'lesson', usd: 1 }); // exceeds free monthlyUsd ($0.75)
+          const monthLearn = createLearning({ data: qCapDir, user: 'u-month', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent', db: capLearnDb, log: () => {} });
+          const post = async (url, body, uid) => {
+            const rq = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
+            const rs = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+            await monthLearn.route(rq, rs, new URL(`http://x${url}`), { id: uid, role: 'student', plan: 'free' });
+            return rs;
+          };
+          assert.equal((await post('/api/review/round', {}, 'u-month')).code, 402);
+          assert.equal((await post('/api/practice/round', { mode: 'drill', topic: 'alpha-q', concepts: ['alpha-q'], count: 2 }, 'u-month')).code, 402);
+          // $0 bank hit stays allowed even when monthlyUsd is exhausted
+          capLearnDb.putQuestionTemplate({ sourceKey: 'topic:alpha-q', concepts: ['alpha-q'], level: 1, kind: 'open', template: readTemplate(sticks).template });
+          const bankRev = await post('/api/review/round', {}, 'u-month');
+          assert.equal(bankRev.code, 200);
+          assert.equal(bankRev.body.fromBank, true);
+          capLearnDb.close();
+
+          const dayCapDb = openAppDb(join(qCapDir, 'day.sqlite'), { dailyUsdCap: 0.01 });
+          openLearner(dayCapDb.db).record('u-day', { kind: 'review', at: Date.now() - 2 * DAY, concepts: ['beta-q'], o: 0, ref: 'd/b', data: { correct: false } });
+          dayCapDb.recordUsage({ userId: 'other', kind: 'lesson', usd: 0.02 });
+          const dayLearn = createLearning({ data: qCapDir, user: 'u-day', jobs: new Map(), context: () => null, llm: 'replay:/nonexistent', db: dayCapDb, log: () => {} });
+          const postDay = async (url, body) => {
+            const rq = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
+            const rs = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
+            await dayLearn.route(rq, rs, new URL(`http://x${url}`), { id: 'u-day', role: 'student', plan: 'pro', plan_until: Date.now() + DAY });
+            return rs;
+          };
+          assert.equal((await postDay('/api/review/round', {})).code, 503);
+          assert.equal((await postDay('/api/practice/round', { mode: 'drill', topic: 'beta-q', concepts: ['beta-q'], count: 2 })).code, 503);
+          dayCapDb.putQuestionTemplate({ sourceKey: 'topic:beta-q', concepts: ['beta-q'], level: 1, kind: 'open', template: readTemplate(sticks).template });
+          const dayBankRev = await postDay('/api/review/round', {});
+          assert.equal(dayBankRev.code, 200);
+          assert.equal(dayBankRev.body.fromBank, true);
+          dayCapDb.close();
+        } finally { rmSync(qCapDir, { recursive: true, force: true }); }
         // purgeJob replay preserves hintsUsed = 0.7 outcome weight
         const lr = openLearner(migDb.db);
         lr.record('u-p', { kind: 'quiz', job: 'j-keep', part: 'q01', concepts: ['kinematics'], o: 0.7, ref: 'k1', data: { correct: true, tries: 1, hintsUsed: 1 } });
@@ -2646,14 +2746,17 @@ try {
         // Normal message by capped user IS blocked with 402
         const blockedRes = await sendA('/api/agent/threads', { message: 'hello' });
         assert.equal(blockedRes.status, 402);
-        // Capped user: LLM-needing /api/practice/round returns 402; $0 bank hit returns 200
+        // Monthly-USD-capped user: LLM-needing /api/practice/round returns 402; $0 bank hit returns 200.
+        // Tutor-turn-capped user (30 tutor turns, under monthlyUsd) is NOT blocked on practice/quiz quotaCheck.
+        const usdUser = aDb.createUser({ email: 'usdcap@example.com', name: 'UsdCap' });
+        aDb.recordUsage({ userId: usdUser.id, kind: 'lesson', usd: 0.75 });
         const callL = async (path, body, userArg) => {
           const req = Object.assign([Buffer.from(JSON.stringify(body))], { method: 'POST' });
           const res = { writeHead(code) { this.code = code; }, end(b) { this.body = JSON.parse(b); } };
           await aLearn.route(req, res, new URL(`http://x${path}`), userArg);
           return res;
         };
-        const capPrac = await callL('/api/practice/round', { topic: 'uncached-quantum', count: 2 }, aUser);
+        const capPrac = await callL('/api/practice/round', { topic: 'uncached-quantum', count: 2 }, usdUser);
         assert.equal(capPrac.code, 402);
         const bankTpl = { ...readTemplate({ ...sticks, concepts: ['banked-cap'] }).template, v: 2, options: [] };
         aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: bankTpl });
@@ -2662,13 +2765,17 @@ try {
         let partialRaw = '';
         const partialStreamRes = { headersSent: false, writableEnded: false, destroyed: false, writableFinished: false, on() {},
           writeHead() { this.headersSent = true; }, write(c) { partialRaw += c; }, end(c) { if (c) partialRaw += c; this.writableEnded = true; this.writableFinished = true; } };
-        await aLearn.route(partialStreamReq, partialStreamRes, new URL('http://x/api/practice/round'), aUser);
+        await aLearn.route(partialStreamReq, partialStreamRes, new URL('http://x/api/practice/round'), usdUser);
         const partialEvs = partialRaw.trim().split('\n').map((l) => JSON.parse(l));
         assert.deepEqual(partialEvs.map((e) => e.type), ['error']);
         aDb.putQuestionTemplate({ sourceKey: 'topic:banked-cap', concepts: ['banked-cap'], level: 2, kind: 'open', language: 'en', template: { ...bankTpl, text: 'Second pair of sticks of 3.0 cm and 4.5 cm laid end to end. Total length in mm?' } });
-        const bankPrac = await callL('/api/practice/round', { topic: 'banked-cap', concepts: ['banked-cap'], count: 2 }, aUser);
+        const bankPrac = await callL('/api/practice/round', { topic: 'banked-cap', concepts: ['banked-cap'], count: 2 }, usdUser);
         assert.equal(bankPrac.code, 200, JSON.stringify(bankPrac.body));
         assert.equal(bankPrac.body.fromBank, true);
+        const tutorCappedBank = await callL('/api/practice/round', { topic: 'banked-cap', concepts: ['banked-cap'], count: 2 }, aUser);
+        assert.equal(tutorCappedBank.code, 200);
+        // Unbanked practice for tutor-capped user passes quotaCheck (reaches replay:/nonexistent -> 502, not 402).
+        assert.equal((await callL('/api/practice/round', { topic: 'uncached-tutor-cap', count: 2 }, aUser)).code, 502);
         // AbortSignal stops runTurn cleanly
         const ac = new AbortController();
         ac.abort();

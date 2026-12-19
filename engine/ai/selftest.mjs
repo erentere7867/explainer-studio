@@ -2253,25 +2253,30 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   assert.deepEqual([v3.unchecked, v4.unchecked], [undefined, undefined]);
   assert.deepEqual(v4.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
 
-  // On solver-verified question lessons, clean non-answer boards skip LLM check; answer boards (clean or untraced) still get checked.
+  // On solver-verified question lessons, clean concept/idea/recap boards skip LLM check; step and answer boards batch together.
   const splitAns = { ...topic, style: 'teach', boards: [] };
-  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
-  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
-  const p5 = checkBoard(splitAns, b1, { bi: 0, llm: `replay:${dir}` });
-  const p6 = checkBoard(splitAns, b5, { bi: 1, llm: `replay:${dir}` });
+  const bConcept = { role: 'concept', title: 'Concept', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bIdea = { role: 'idea', title: 'Idea', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bRecap = { role: 'recap', title: 'Recap', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bStep = { role: 'step', title: 'Step 1', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  const bCleanAns = { role: 'answer', title: 'Answer', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
+  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  const [pConcept, pIdea, pRecap, pStep, pCleanAns] = [bConcept, bIdea, bRecap, bStep, bCleanAns].map((b, bi) => checkBoard(splitAns, b, { bi, llm: `replay:${dir}` }));
   flushChecks(splitAns);
-  const [v5, v6] = await Promise.all([p5, p6]);
-  assert.equal(v5.usage, null); // clean question-lesson build board skipped LLM check
+  const [vConcept, vIdea, vRecap, vStep, vCleanAns] = await Promise.all([pConcept, pIdea, pRecap, pStep, pCleanAns]);
+  assert.deepEqual([vConcept.usage, vIdea.usage, vRecap.usage], [null, null, null]); // clean non-step, non-answer boards skip LLM check
+  assert.equal(Boolean(vStep.usage) !== Boolean(vCleanAns.usage), true); // step and answer batch into one #none call
+  assert.ok((vStep.model || vCleanAns.model).endsWith('#none'));
+  // Untraced answer board still splits into effort:'low'.
+  const lowAnsPlan = { ...topic, style: 'teach', boards: [] };
+  const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
+  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 1, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  const p6 = checkBoard(lowAnsPlan, b5, { bi: 0, llm: `replay:${dir}` });
+  flushChecks(lowAnsPlan);
+  const v6 = await p6;
   assert.ok(v6.usage && v6.model.endsWith('#low')); // untraced answer board ran effort:'low'
   assert.equal(v6.unchecked, undefined);
   assert.deepEqual(v6.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
-  const cleanAnsPlan = { ...topic, style: 'teach', boards: [] };
-  const cleanAns = { role: 'answer', title: 'Answer', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
-  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  const pCleanAns = checkBoard(cleanAnsPlan, cleanAns, { bi: 0, llm: `replay:${dir}` });
-  flushChecks(cleanAnsPlan);
-  const vCleanAns = await pCleanAns;
-  assert.ok(vCleanAns.usage && vCleanAns.model.endsWith('#none')); // clean answer board still checked at none
   // checkPrompt keeps static cacheable sections before changing EARLIER BOARDS.
   const cpOrdered = checkPrompt({ ...topic, boards: [b1, b2] }, topic.facts, [{ bi: 1, board: b2, verdict: { untraced: [] } }], py);
   assert.ok(cpOrdered.indexOf('QUESTION:') < cpOrdered.indexOf('EARLIER BOARDS'));

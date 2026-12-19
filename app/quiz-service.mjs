@@ -76,6 +76,7 @@ export async function generateQuizSet({ db, userId, jobId = null, part = null, s
   // Persist any extra cross-checked templates generated beyond n so paid verified work is never wasted.
   for (const tpl of r.templates) saveSpare(tpl);
   db?.recordUsage?.({ userId, kind: stage, jobId, part, model: llm, usage: r.usage, fromCache: 0, ms: r.ms });
+  r.spareDone?.then((extra) => { if (extra) db?.recordUsage?.({ userId, kind: `${stage}_spare`, jobId, part, model: llm, usage: extra, fromCache: 0, ms: 0 }); })?.catch(() => {});
   const all = [...questions, ...r.questions], u = r.usage;
   log(`${stage} ${sourceKey} level ${level}: ${all.length} of ${n} (${questions.length} from the bank), ${r.calls} calls, ${u.input ?? 0} in (${u.cached ?? 0} cached), ${u.output ?? 0} out, ${(r.ms / 1000).toFixed(1)} s, ${dollars(u.cost)}`);
   return all.length ? { questions: all, fromBank: false, usage: u, ms: r.ms, rejected: r.rejected, spareDone: r.spareDone } : null;

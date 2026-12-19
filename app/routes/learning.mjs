@@ -28,7 +28,7 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
     const beforeGenerate = () => {
       if (db?.usageSummary) {
         const userObj = userArg && typeof userArg === 'object' ? userArg : db?.getUserById?.(uid) || { id: uid, role: uid === 'owner' ? 'owner' : 'student' };
-        const quota = quotaCheck(db, userObj, 'tutor');
+        const quota = quotaCheck(db, userObj, 'quiz');
         if (!quota.ok) throw httpError(quota.status, quota.error);
       }
       if (roundBusy.has(uid)) throw httpError(409, 'still generating questions; wait for it to finish');
@@ -266,7 +266,10 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       };
       const r = await writeRound({ request, llm, n: totalNeed, kind: 'mixed', stage: 'review', signal, log, onQuestion: handleQ, onSpare: handleSpare });
       for (const tpl of r.templates) if (!savedIds.has(tpl)) handleSpare(tpl);
-      db?.recordUsage?.({ userId: uid, kind: 'review', jobId: missing.length === 1 ? missing[0].target.job?.id || null : null, part: missing.length === 1 ? missing[0].target.part || null : null, model: llm, usage: r.usage, fromCache: 0, ms: r.ms });
+      const jobId = missing.length === 1 ? missing[0].target.job?.id || null : null;
+      const part = missing.length === 1 ? missing[0].target.part || null : null;
+      db?.recordUsage?.({ userId: uid, kind: 'review', jobId, part, model: llm, usage: r.usage, fromCache: 0, ms: r.ms });
+      r.spareDone?.then((extra) => { if (extra) db?.recordUsage?.({ userId: uid, kind: 'review_spare', jobId, part, model: llm, usage: extra, fromCache: 0, ms: 0 }); })?.catch(() => {});
       if (r.questions.length) fromBank = false;
     }
 
