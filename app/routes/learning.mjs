@@ -424,12 +424,22 @@ export function createLearning({ data, user, jobs, context, llm, log = console.l
       const body = await readJson(req), round = learner.round(uid, body.round), q = round?.questions.find((x) => x.id === body.id);
       if (!q) return send(res, 404, { error: 'no such question' });
       if (round.mode === 'exam' && !round.submitted) return send(res, 400, { error: 'Submit the timed exam before asking for a twin.' });
+      const rootId = q.twinOf || q.id;
+      if (round.questions.filter((x) => x.twinOf === rootId).length >= 3) {
+        return send(res, 429, { error: "You've practised 3 similar versions of this one — try a fresh round." });
+      }
       const twin = await makeTwin(db, q, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
       if (!twin) return send(res, 404, { error: 'no twin available for this question' });
+      const latest = learner.round(uid, body.round);
+      if (!latest) return send(res, 404, { error: 'no such question' });
+      if (latest.questions.filter((x) => x.twinOf === rootId).length >= 3) {
+        return send(res, 429, { error: "You've practised 3 similar versions of this one — try a fresh round." });
+      }
+      twin.twinOf = rootId;
       if (q.courseId) twin.courseId = q.courseId;
-      round.questions.push(twin);
-      learner.saveRound(uid, round, 'served');
-      return send(res, 200, { round: round.id, question: { ...clientQuestion(twin), concepts: twin.concepts } });
+      latest.questions.push(twin);
+      learner.saveRound(uid, latest, 'served');
+      return send(res, 200, { round: latest.id, question: { ...clientQuestion(twin), concepts: twin.concepts } });
     }
     if (p === '/api/practice/round' && req.method === 'POST') {
       const body = await readJson(req, 32 * 1024);

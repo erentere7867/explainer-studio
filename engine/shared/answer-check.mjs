@@ -1,5 +1,5 @@
 // Pure browser + Node module for parsing student replies and diagnosing numeric/unit/option mistakes at $0.
-import { inUnit } from './units.mjs';
+import { inUnit, isKnownUnit } from './units.mjs';
 
 const LETTERS = 'ABCDEFGH';
 const OPT_RE = /^\(?([A-Ha-h])\)?[.)]?$/;
@@ -60,7 +60,12 @@ export function diagnoseReply(q, reply, { tol = 0.02, loose = false } = {}) {
   const base = { value: r.value, unit: r.unit };
 
   if (v != null && near(v, ans, tol)) return { correct: true, ...base };
-  if (near(r.value, ans, tol)) return { correct: false, why: 'unit', ...base };
+  if (near(r.value, ans, tol)) {
+    // Only blame the unit when it is a recognised wrong/incompatible one; unrecognised prose falls back to the number.
+    return targetUnit && v == null && !isKnownUnit(r.unit)
+      ? { correct: true, ...base }
+      : { correct: false, why: 'unit', ...base };
+  }
 
   if (v != null) {
     const m = q.mistakes?.find((x) => typeof x.value === 'number' && near(v, x.value, tol));
