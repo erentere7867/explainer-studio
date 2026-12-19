@@ -9,7 +9,7 @@ import { jsonrepair } from 'jsonrepair';
 import { closeLists } from '../plan/fix.mjs';
 
 /** Net bracket depth of `text` outside strings (> 0: it opens more than it closes). */
-export function depthOf(text) {
+function depthOf(text) {
   let d = 0, str = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -20,7 +20,7 @@ export function depthOf(text) {
 }
 
 /** Parses one complete record. Garbled-but-balanced text is repaired; text that was cut short is not completed. */
-export function parseRecord(text) {
+function parseRecord(text) {
   try { return JSON.parse(text); } catch {}
   const closed = closeLists(text);
   if (closed) try { return JSON.parse(closed); } catch {}
