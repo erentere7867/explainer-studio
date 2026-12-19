@@ -50,7 +50,7 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 | "get X finished", "finish X" | **Finish mode.** X becomes production-ready end to end. Split it into the tracks that apply: UI/UX on phone and iPad, server and API, data and migrations, security audit and fixes, performance, error and empty states, tests, map update. |
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
 | "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause with the `diagnosing-bugs` skill. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
-| "restructure X", "make the code cleaner" | **Architecture mode.** Run the `improve-codebase-architecture` skill on X yourself, pick the strongest candidates, and build them as tracks. |
+| "restructure X", "make the code cleaner" | **Architecture mode.** Read and follow the `improve-codebase-architecture` skill (see "Owner-only skills") on X, answer its questions yourself, pick the strongest candidates, and build them as tracks. |
 | "clean up X", "slim down" | **Shrink mode.** Delete dead code, merge duplicates, simplify. Success is fewer lines with every test still passing. |
 | "tidy up", "janitor", "clean up after yourself" | **Janitor mode.** Hand the matching janitor jobs (below) to DeepSeek. Spend no Neon beyond checking its diffs. |
 | "audit X" | Read-only report from a fresh Neon session, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
@@ -102,6 +102,14 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    runs to the spend log in `docs/OVERHAUL.md` §7 (commit it straight to `main`).
 10. **Clean up (free).** Hand the after-ship janitor jobs below to DeepSeek and don't wait for them.
 
+## Owner-only skills
+
+`retro`, `improve-codebase-architecture`, `grill-me` and `handoff` are marked owner-only, so an agent can't call them
+as tools. When this playbook says to use one, open its `SKILL.md` and follow it: `~/.gemini/antigravity/skills/<name>/`
+(Antigravity), `~/.config/opencode/skills/<name>/` (OpenCode) or `~/.claude/skills/<name>/` (Claude). `tdd`,
+`diagnosing-bugs`, `codebase-design`, `domain-modeling`, `grilling` and `writing-for-agents` load on their own when
+they fit.
+
 ## Janitor jobs (DeepSeek, free)
 
 DeepSeek is strong, but it stays out of the feature loop: it doesn't build features, review them, or decide
@@ -114,7 +122,7 @@ anything. Give it one job per task with the files to look at. Its rules:
 - A report goes back to you as text. You decide what (if anything) becomes work.
 
 **After every shipped goal:**
-- Run the `retro` skill on the goal's orchestrator thread and report what to change in the setup (docs, checks,
+- Read and follow the `retro` skill (see "Owner-only skills") on the goal's orchestrator thread and report what to change in the setup (docs, checks,
   briefs) so the next goal goes smoother. You decide what to apply.
 - Update `docs/agents/map.md` to match the merged code: new or moved modules, changed seams. Only what's true now.
 - Delete merged `factory/*`, `goal/*` and `janitor/*` branches on GitHub, and remove leftover `/tmp/fix-*` and
