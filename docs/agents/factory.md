@@ -10,6 +10,7 @@ are slow") rather than one precise edit. You plan, delegate, check and merge. Yo
 | Orchestrator | Gemini Neon (this session) | — | Plans the goal, briefs workers, answers their questions, checks each track, merges, reports |
 | Worker (default) | Gemini Helium | `{providerInstanceId: "antigravity", model: "gemini-helium", options: {thought_level: "high"}}` | Builds one track in its own worktree, asks you when unsure, opens a PR into the goal branch |
 | Worker (open-ended or escalated) | Orchestrator (Neon): Neon plans, Helium executes | `{providerInstanceId: "antigravity", model: "gemini-pro-orchestrator-neon"}` | Same job, for tracks that need exploring: root-cause hunts, changes across many files, or a track Helium failed twice |
+| Runner (free) | DeepSeek V4.1 Flash Free via OpenCode | `{providerInstanceId: "opencode", model: "opencode/deepseek-v4.1-flash-free"}` | Jobs that change no code: re-running the gate on a branch, reproducing a bug, gathering data from logs or the stub app, screenshots, counting and searching. Never writes code |
 | Fresh checker (risky tracks only) | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Independent review of tracks touching sign-in, billing, database migrations or `engine/ai/` |
 | Final gate | Claude Opus 5.5 | `{providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: {effort: "high"}}` | Reviews the whole goal PR into `main`: GO or NO-GO |
 
@@ -42,7 +43,7 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 | "make X better" | Improve mode limited to X. |
 | "get X finished", "finish X" | **Finish mode.** X becomes production-ready end to end. Split it into the tracks that apply: UI/UX on phone and iPad, server and API, data and migrations, security audit and fixes, performance, error and empty states, tests, map update. |
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
-| "fix X", "X is broken", "X is slow" | **Fix mode.** First one worker reproduces the problem and finds the root cause (report only). Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
+| "fix X", "X is broken", "X is slow" | **Fix mode.** First a runner reproduces the problem and collects the evidence; then a worker (or you) finds the root cause. Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
 | "clean up X", "slim down" | **Shrink mode.** Delete dead code, merge duplicates, simplify. Success is fewer lines with every test still passing. |
 | "audit X" | Read-only report from a fresh Neon session, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
 | A question ("why…", "how does…") | Answer it. Change nothing. |
@@ -72,7 +73,7 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    - 1st fail: a new Helium task on the same branch, with numbered findings.
    - 2nd fail: an Orchestrator (Neon) worker takes over the track.
    - 3rd fail: stop the track and tell the owner why.
-6. **Integrate.** When every track is merged, one Helium task runs `scripts/factory/gate.sh origin/main` on
+6. **Integrate.** When every track is merged, one runner runs `scripts/factory/gate.sh origin/main` on
    `goal/<slug>`. For UI work it also opens the stub app, screenshots the changed screens at 390, 820 and 1180 px, and
    reports any breakage. Look at the screenshots yourself. Problems become fix tracks (back to step 4). Past 6 tracks,
    split the goal into smaller goals so your context stays sharp.
@@ -111,8 +112,8 @@ deleted, and anything you were unsure about.
 
 ## Checking a track (you, on every track)
 
-1. The worker's report says `GATE: PASS` and the PR's diff matches what it reports. If in doubt, ask a Helium task to
-   re-run the gate on the branch. That costs CPU on the VPS, not Neon quota.
+1. The worker's report says `GATE: PASS` and the PR's diff matches what it reports. If in doubt, ask a free runner to re-run
+   the gate on the branch. That costs CPU on the VPS, not Neon quota.
 2. It fully meets the outcome and every acceptance check.
 3. It's correct: edge cases, errors, data scoped to the user, security.
 4. AGENTS.md rules: no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
