@@ -315,7 +315,8 @@ The author's Python is written over a parameter dict `P` with ranges (`params`) 
 | 2026-12-10 10:00 | benchmark: baseline (5 lessons) + after (5 lessons) | $0.027 |
 | 2026-12-10 13:07 | chain-rule re-run after the cleanup | $0.002 |
 | 2026-12-10 13:20 | proofreading on 2 real topic lessons + no-reasoning comparison | $0.007 |
-| | **Session total** | **≈ $0.04** (balance $3.49 → about $3.46) |
+| 2026-12-19 16:05 | goal/teaching-leap (`#49`/`#55`): before/after bench on `topic-chain-rule`, `mc-he-emission` (DeepSeek Flash) | $0.01242 |
+| | **Cumulative total** | **≈ $0.052** (balance $3.49 → about $3.45) |
 
 ---
 
