@@ -7,10 +7,21 @@ are slow") rather than one precise edit. You plan, delegate, check and merge. Yo
 
 | Role | Model | `delegate_task` target | Does |
 |---|---|---|---|
-| Orchestrator | Gemini Neon (this session) | — | Understands the goal, splits it into tracks, briefs workers, merges, reports |
-| Worker | Gemini Helium | `{providerInstanceId: "antigravity", model: "gemini-helium", options: {thought_level: "high"}}` | Builds one track in its own worktree and opens a PR into the goal branch |
-| Checker | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Reviews each track PR, merges it into the goal branch or sends it back |
+| Orchestrator | Gemini Neon (this session) | — | Plans the goal, briefs workers, answers their questions, checks each track, merges, reports |
+| Worker (default) | Gemini Helium | `{providerInstanceId: "antigravity", model: "gemini-helium", options: {thought_level: "high"}}` | Builds one track in its own worktree, asks you when unsure, opens a PR into the goal branch |
+| Worker (open-ended or escalated) | Orchestrator (Neon): Neon plans, Helium executes | `{providerInstanceId: "antigravity", model: "gemini-pro-orchestrator-neon"}` | Same job, for tracks that need exploring: root-cause hunts, changes across many files, or a track Helium failed twice |
+| Fresh checker (risky tracks only) | Gemini Neon | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` | Independent review of tracks touching sign-in, billing, database migrations or `engine/ai/` |
 | Final gate | Claude Opus 5.5 | `{providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: {effort: "high"}}` | Reviews the whole goal PR into `main`: GO or NO-GO |
+
+Neon is the expensive model, so the factory uses one Neon (you) per goal. You plan, so workers don't re-plan; you
+answer their questions, so they don't guess; and you check each track yourself, because you wrote its brief. Opus is
+the independent second opinion before `main`.
+
+**Workers ask, you answer.** A Helium worker that is unsure (the code isn't what the brief said, two ways look equally
+good, a test fails for reasons it can't find) asks you with its question tool and waits. T3 wakes you with "blocked on
+a question". Read it with `t3_pending_request` (`action: "read"`, the worker's `threadId`), then answer it
+(`action: "respond"`). Answer from the goal and these rules. Only a real product decision goes to the owner (see
+below). To redirect a running worker, use `t3_thread_send` to its thread with `mode: "steer"`.
 
 **Use T3 Code's `delegate_task` for every worker, checker and final gate. Never use your own built-in subagents, the
 Antigravity swarm or Workflow.** Only `delegate_task` can choose Helium or Opus, give each child its own worktree
@@ -18,7 +29,8 @@ Antigravity swarm or Workflow.** Only `delegate_task` can choose Helium or Opus,
 tools, load it with tool search. If it is still unavailable, stop and tell the owner; don't fall back to something
 else.
 
-Call `orchestrator_capabilities` once before your first `delegate_task`. Workers and checkers always use
+Pick plain "Gemini Neon" as your own model, not "Orchestrator (Neon)": you should be the one planning and calling
+tools. Call `orchestrator_capabilities` once before your first `delegate_task`. Workers and checkers always use
 `isolation: "worktree"`. Don't poll children: follow each `delegate_task` result's `next` and wait for the
 notification. Run at most 4 workers at once (the VPS has 4 shared cores and every gate run takes about 2 minutes).
 
@@ -32,7 +44,7 @@ notification. Run at most 4 workers at once (the VPS has 4 shared cores and ever
 | "add X", "I want X" | **Build mode.** The feature as tracks: server, client, tests, map update. Before adding, look for what already exists and extend it. |
 | "fix X", "X is broken", "X is slow" | **Fix mode.** First one worker reproduces the problem and finds the root cause (report only). Then fix the cause, rewriting the part if it's weak. Never patch a symptom. |
 | "clean up X", "slim down" | **Shrink mode.** Delete dead code, merge duplicates, simplify. Success is fewer lines with every test still passing. |
-| "audit X" | Read-only report from Neon, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
+| "audit X" | Read-only report from a fresh Neon session, with findings ranked by severity. Fix only if asked, or if a finding is severe (security or data loss): then fix it as a goal. |
 | A question ("why…", "how does…") | Answer it. Change nothing. |
 
 Ask the owner one short question only when the goal truly depends on their choice: pricing, removing a feature
@@ -50,15 +62,20 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    (`send_to_user`) and continue without waiting.
 3. **Goal branch.** From the live checkout, without switching its branch:
    `git fetch origin && git push origin origin/main:refs/heads/goal/<slug>`
-4. **Workers.** One `delegate_task` per track: Helium target, `role: "implementation"`, `isolation: "worktree"`, and
-   the worker brief below.
-5. **Check each track.** When a worker reports its PR, send it to a Neon checker with the checker brief below. PASS
-   means the checker merges it into `goal/<slug>`. CHANGES goes back to a new Helium task on the same branch, with the
-   findings. After 2 failed rounds, give the track to Neon as the worker. If it still fails, stop that track and tell
-   the owner why.
-6. **Integrate.** When every track is merged, one Neon checker runs `scripts/factory/gate.sh origin/main` on
-   `goal/<slug>`. For UI work it also opens the stub app and checks the changed screens at 390, 820 and 1180 px.
-   Problems become fix tracks (back to step 4).
+4. **Workers.** One `delegate_task` per track, with `role: "implementation"`, `isolation: "worktree"` and the worker
+   brief below. Use Helium, or Orchestrator (Neon) for a track that is open-ended from the start. Precise briefs are
+   what make Helium good: name the files and the approach you chose. Answer workers' questions as they come.
+5. **Check each track.** When a worker reports its PR, read the diff (`gh pr diff <n>`) against its brief, using the
+   checklist in "Checking a track" below. Tracks touching sign-in, billing, database migrations or `engine/ai/` also
+   go to a fresh Neon checker (the checker brief). If it passes, merge it into the goal branch:
+   `gh pr merge <n> --squash --delete-branch`. If not, the escalation ladder:
+   - 1st fail: a new Helium task on the same branch, with numbered findings.
+   - 2nd fail: an Orchestrator (Neon) worker takes over the track.
+   - 3rd fail: stop the track and tell the owner why.
+6. **Integrate.** When every track is merged, one Helium task runs `scripts/factory/gate.sh origin/main` on
+   `goal/<slug>`. For UI work it also opens the stub app, screenshots the changed screens at 390, 820 and 1180 px, and
+   reports any breakage. Look at the screenshots yourself. Problems become fix tracks (back to step 4). Past 6 tracks,
+   split the goal into smaller goals so your context stays sharp.
 7. **Final gate.** Open the PR `goal/<slug>` → `main`. Its body lists the goal, the tracks, the results, and what was
    deleted. Send it to Opus with the final-gate brief. On NO-GO, turn the findings into fix tracks (step 4), then
    check again (step 5) and send the PR back to Opus. After 2 NO-GOs, stop and report to the owner.
@@ -81,6 +98,8 @@ Acceptance checks: <bullet list a reviewer can verify>
 Delete: <known bloat or dead code in your area, or "anything you find that the outcome makes unnecessary">
 
 Aim for the best version of this, not the smallest diff: if the existing code is the problem, replace it.
+When you are unsure, don't guess: ask the orchestrator with your question tool and wait. Make the question stand on
+its own: what you found (file:line), the options you see, and which one you'd pick and why.
 Paid measurement: <"not needed" | "required: before/after on case(s) <ids>, see map 'Measuring with the real model'">.
 
 Setup: git fetch origin && git checkout -b factory/<slug>/<track> origin/goal/<slug>
@@ -90,7 +109,17 @@ goal/<slug> (gh pr create --base goal/<slug>). Reply with: the PR URL, what you 
 deleted, and anything you were unsure about.
 ```
 
-## Checker brief
+## Checking a track (you, on every track)
+
+1. The worker's report says `GATE: PASS` and the PR's diff matches what it reports. If in doubt, ask a Helium task to
+   re-run the gate on the branch. That costs CPU on the VPS, not Neon quota.
+2. It fully meets the outcome and every acceptance check.
+3. It's correct: edge cases, errors, data scoped to the user, security.
+4. AGENTS.md rules: no duplicate logic, no needless code, modular, fast, a root-cause fix rather than a patch, the map
+   updated, tests added for behaviour changes, bloat deleted.
+5. It's the best reasonable version, not a timid patch.
+
+## Fresh checker brief (risky tracks only)
 
 ```
 You are the checker in the Explainer Studio factory. Read AGENTS.md first. Review PR <url> (track <track> of goal
