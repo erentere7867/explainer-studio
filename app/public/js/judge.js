@@ -1,26 +1,24 @@
 // Checks a student's typed answer against the verified one, with no model call (shared by the page and the tests).
-
-const LETTER = /^\s*\(?([A-Ha-h])\)?\s*$/;
-const NUMBER = /[-−+]?\d+(?:[.,]\d+)?(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?[-−+]?\d+\)?)?/;
+import { diagnoseReply, parseReply } from '../../../engine/shared/answer-check.mjs';
 
 /** Reads a typed answer: an option letter, or a number with an optional power of ten. */
 export function readAnswer(text) {
-  const t = String(text || '').trim();
-  const letter = LETTER.exec(t);
-  if (letter) return { option: letter[1].toUpperCase() };
-  const m = NUMBER.exec(t.replace(/\s+(?=\d)/g, ''));
-  if (!m) return null;
-  const s = m[0].replace(/−/g, '-').replace(',', '.');
-  const sci = /^([-+]?\d+(?:\.\d+)?)\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?([-+]?\d+)\)?$/.exec(s);
-  const value = sci ? Number(sci[1]) * 10 ** Number(sci[2]) : Number(s);
-  return Number.isFinite(value) ? { value } : null;
+  const r = parseReply(text, { loose: true });
+  if (!r) return null;
+  return r.option ? { option: r.option } : { value: r.value };
+}
+
+/** Detailed diagnosis for a typed answer against the verified one: { correct, why, value, unit } (or null when unreadable). */
+export function judgeDetail(typed, solved) {
+  if (!solved) return null;
+  const q = { options: [], unit: solved.unit || '', answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } };
+  const d = diagnoseReply(q, typed, { tol: 0.01, loose: true });
+  if (d.why === 'unreadable') return null;
+  return { correct: d.correct, why: d.why || null, value: d.value ?? null, unit: d.unit ?? '' };
 }
 
 /** true / false when the typed answer is the same option or a value within 1 % of the verified one; null when it cannot be compared. */
 export function judge(typed, solved) {
-  const a = readAnswer(typed);
-  if (!a || !solved) return null;
-  if (a.option) return solved.option ? a.option === solved.option : null;
-  if (!Number.isFinite(solved.value)) return null;
-  return Math.abs(a.value - solved.value) <= Math.max(0.01 * Math.abs(solved.value), 1e-12);
+  const d = judgeDetail(typed, solved);
+  return d ? d.correct : null;
 }

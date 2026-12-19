@@ -19,10 +19,12 @@ import { forModel, runTurn, toolSpecs } from '../engine/ai/agent.mjs';
 import { SYSTEM, TOOLS, contextFor, localTime, studentBlock, studyPlan } from './agent.mjs';
 import { keepFrom, shownItems } from './routes/agent.mjs';
 import { MAX_THREADS, openThreads } from './threads.mjs';
-import { instantiate, readTemplate, templateSeed } from '../engine/ai/quiz.mjs';
+import { checkReply, instantiate, readTemplate, templateSeed, writeRound } from '../engine/ai/quiz.mjs';
+import { diagnoseReply } from '../engine/shared/answer-check.mjs';
+import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from './quiz-service.mjs';
 import { userSettingsFor } from './jobs.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
-import { judge, readAnswer } from './public/js/judge.js';
+import { judge, judgeDetail, readAnswer } from './public/js/judge.js';
 import { readTypedQuestion } from '../engine/ai/extract.mjs';
 
 const line = [[0, 0, 0.25], [80, 0, 0.75]];
@@ -63,6 +65,48 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   assert.equal(judge('19.5', open), false);
   assert.equal(judge('A', open), null); // a letter cannot answer an open question
   assert.equal(judge('no idea', mc), null);
+
+  // judgeDetail() returns { correct, why, value, unit } with 1% tolerance and $0 misconception diagnosis
+  assert.deepEqual(judgeDetail('19.74 L', open), { correct: true, why: null, value: 19.74, unit: 'L' });
+  assert.equal(judgeDetail('19.55 L', open).correct, true); // within 1%
+  assert.equal(judgeDetail('19.45 L', open).correct, false); // outside 1% (lesson judge uses 1%, not 2%)
+  assert.deepEqual(judgeDetail('19.74 kg', open), { correct: false, why: 'unit', value: 19.74, unit: 'kg' });
+  assert.deepEqual(judgeDetail('-19.74 L', open), { correct: false, why: 'sign', value: -19.74, unit: 'L' });
+  assert.equal(judgeDetail('0.0507', open).why, 'reciprocal');
+  assert.equal(judgeDetail('1974 L', open).why, 'percent');
+  assert.equal(judgeDetail('0.1974 L', open).why, 'percent');
+  assert.equal(judgeDetail('197.4 L', open).why, 'power of ten');
+  assert.equal(judgeDetail('no idea', mc), null);
+
+  // diagnoseReply() / checkReply() detect all $0 misconceptions including intermediate steps (skipping givens & 0/1)
+  const chemQ = {
+    options: [], unit: 'mol', answer: { value: 2.0, unit: 'mol' }, givens: ['mass', 'zero_g', 'one_g'],
+    facts: {
+      mass: { value: 36.032, unit: 'g' },
+      molar_mass: { value: 18.016, unit: 'g/mol' },
+      zero_g: { value: 0, unit: '' },
+      one_f: { value: 1, unit: '' },
+      zero_f: { value: 0, unit: '' },
+      answer: { value: 2.0, unit: 'mol' },
+    },
+    mistakes: [{ name: 'one_h', value: 2.118, says: 'used one hydrogen atom' }],
+  };
+  assert.equal(checkReply(chemQ, '2.03 mol').correct, true); // 2% quiz tolerance
+  assert.equal(checkReply(chemQ, '2.12').why, 'mistake');
+  assert.equal(checkReply(chemQ, '2.0 kg').why, 'unit');
+  assert.equal(checkReply(chemQ, '-2.0').why, 'sign');
+  assert.equal(checkReply(chemQ, '0.5').why, 'reciprocal');
+  assert.equal(checkReply(chemQ, '200').why, 'percent');
+  assert.equal(checkReply(chemQ, '0.02').why, 'percent');
+  assert.deepEqual(checkReply(chemQ, '18.016'), { correct: false, why: 'intermediate', fact: 'molar_mass' });
+  assert.equal(checkReply(chemQ, '36.032').why, undefined); // raw given is skipped
+  assert.equal(checkReply(chemQ, '1').why, undefined); // trivial 1 is skipped
+  assert.equal(checkReply(chemQ, '0').why, undefined); // trivial 0 is skipped
+  assert.equal(checkReply(chemQ, '20').why, 'power of ten');
+  assert.deepEqual(diagnoseReply(chemQ, '18.02 g/mol'), { correct: false, why: 'intermediate', fact: 'molar_mass', value: 18.02, unit: 'g/mol' });
+  assert.equal(diagnoseReply({ options: [], unit: '', answer: { value: 2, unit: 'mol' } }, '2 kg').why, 'unit');
+  assert.deepEqual(diagnoseReply(chemQ, '0 mol'), { correct: false, value: 0, unit: 'mol' });
+  console.log('ok app: answer-check diagnoses unit, sign, reciprocal, percent, intermediate, and power of ten at $0');
 
   const typed = readTypedQuestion('3. Determine the wavelength of the He+ line from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm');
   assert.deepEqual([typed.number, typed.options], [3, ['78.6 nm', '91.5 nm', '108.5 nm']]);
@@ -1406,6 +1450,24 @@ try {
     assert.equal(qzData.fromBank, true);
     assert.ok(qzData.questions.length >= 1 && qzData.questions[0].text && Array.isArray(qzData.questions[0].options));
     assert.ok(!existsSync(join(tplDir, 'quiz-1.txt')));
+    // Safe keys only (no steps/facts/mistakes/template/templateId), progressive hint forwarding, and user-scoped $0 twin
+    const firstOq = qzData.questions[0];
+    assert.deepEqual(Object.keys(firstOq), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin']);
+    assert.equal(firstOq.hasTwin, true);
+    const oqHintRes = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/answer`, json('POST', { round: qzData.round, id: firstOq.id, hint: true }));
+    assert.equal(oqHintRes.status, 200);
+    const oqHint = await oqHintRes.json();
+    assert.equal(oqHint.done, false);
+    assert.equal(typeof oqHint.hintsLeft, 'number');
+    // Bob cannot mint a twin from owner's lesson quiz
+    const bobTutorTwin = await callAs(bobCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(bobTutorTwin.status, 404);
+    const ownerTutorTwinRes = await callAs(ownerCk, `/api/tutor/${legId}/q01-quick/quiz/twin`, json('POST', { round: qzData.round, id: firstOq.id }));
+    assert.equal(ownerTutorTwinRes.status, 200);
+    const ownerTutorTwin = await ownerTutorTwinRes.json();
+    assert.equal(ownerTutorTwin.round, qzData.round);
+    assert.equal(ownerTutorTwin.question.hasTwin, true);
+    assert.notEqual(ownerTutorTwin.question.id, firstOq.id);
 
     // Bob seeds a job with an OCR-typo variant of origQuestion ("dissoIved" instead of "dissolved") and starts a lesson -> hits Owner's fuzzy lesson cache!
     const bobJobId = '222233334444';
@@ -1481,6 +1543,14 @@ try {
     const tpl2 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/2', concepts: ['enthalpy'], level: 1, kind: 'mc', template: { text_tpl: 'Find {x}', python: 'answer(1)' } });
     assert.equal(tpl1, tpl2);
     assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 1 }).length, 1);
+    assert.equal(dbCheck.getQuestionTemplate(tpl1)?.id, tpl1);
+    assert.equal(dbCheck.getQuestionTemplate('missing'), null);
+    // fallbackLevel orders by ABS(level - target) while keeping exact-level default intact
+    const tplL3 = dbCheck.putQuestionTemplate({ sourceKey: 'dup/3', concepts: ['enthalpy'], level: 3, kind: 'open', template: { text_tpl: 'Hard {x}', python: 'answer(3)' } });
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 2 }).length, 0);
+    assert.deepEqual(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 2, fallbackLevel: true }).map((x) => x.id).sort(), [tpl1, tplL3].sort());
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 1, fallbackLevel: true })[0].id, tpl1);
+    assert.equal(dbCheck.findQuestionTemplates({ concepts: ['enthalpy'], level: 3, fallbackLevel: true })[0].id, tplL3);
 
     // M3: lesson_cache stores audio_sig and prefers matching voice/speed signatures
     const m3Fp = { exact: 'ex-m3', loose: 'lo-m3', words: ['ideal', 'gas'] };
@@ -1821,10 +1891,174 @@ try {
       const streamed = await callAs(aliceCk, '/api/practice/round', json('POST', { mode: 'drill', topic: 'Ideal gas', concepts: ['ideal gas law'], count: 2, level: 1, stream: true }));
       const evs = (await streamed.text()).trim().split('\n').map((l) => JSON.parse(l));
       assert.deepEqual(evs.map((e) => e.type), ['round', 'question', 'question', 'done']);
-      assert.deepEqual(Object.keys(evs[1].question), ['id', 'text', 'options', 'unit', 'concepts']); // no answer, no mistakes
+      assert.deepEqual(Object.keys(evs[1].question), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin', 'concepts']); // no answer, no mistakes, no templateId
+      assert.equal(evs[1].question.hasTwin, true);
       const firstAnswer = await callAs(aliceCk, '/api/practice/answer', json('POST', { round: evs[0].round, id: evs[1].question.id, reveal: true }));
       assert.equal(firstAnswer.status, 200);
       assert.ok((await firstAnswer.json()).answer);
+
+      // Progressive hint ladder on a multi-step question & outcome penalty (1.0 clean, 0.7 hinted, 0.6 second try)
+      const multi = { id: 'mh', text: 'Find moles.', options: [], unit: 'mol', templateId: 'tid1',
+        steps: ['Step 1: molar mass is 18.02 g/mol.', 'Step 2: divide mass by 18.02.', 'Answer: 2 mol.'],
+        answer: { value: 2, unit: 'mol' }, explain: 'Step 1\nStep 2\nAnswer: 2 mol.' };
+      assert.deepEqual(Object.keys(clientQuestion(multi)), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin']);
+      assert.equal(clientQuestion(multi).hintsLeft, 2);
+      assert.equal(clientQuestion(multi).hasTwin, true);
+      const h1 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h1.isHint, h1.done, h1.reply.hint, h1.reply.hintsLeft, multi.tries], [true, false, 'Step 1: molar mass is 18.02 g/mol.', 1, undefined]);
+      const h2 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h2.reply.hint, h2.reply.hintsLeft], ['Step 2: divide mass by 18.02.', 0]);
+      const h3 = gradeQuizAnswer(multi, { hint: true });
+      assert.deepEqual([h3.reply.hint, h3.reply.hintsLeft], [null, 0]); // never leaks final step
+      // 1-step question masks final answer when hinted (including earlier =, MC with =, repeats, TeX scientific notation)
+      const oneStep = { id: 'os', text: 'Heat?', options: [], unit: 'kJ',
+        steps: ['q = C × ΔT = 2 kJ/K × 10 K = 20 kJ.'], answer: { value: 20, unit: 'kJ' }, explain: 'q = 20 kJ.' };
+      const oh = gradeQuizAnswer(oneStep, { hint: true });
+      assert.equal(oh.reply.hintsLeft, 0);
+      assert.ok(!oh.reply.hint.includes('20'), `single-step hint leaked answer: ${oh.reply.hint}`);
+      assert.ok(oh.reply.hint.includes('___'));
+      const oneStepCases = [
+        { q: { id: 'os2', options: [], unit: 'kJ', steps: ['Since m = 10 g, the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os3', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['Since Ka = 1.8e-5, the limiting reagent is HCl.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os4', options: [], unit: 'kJ', steps: ['q = 20 kJ, so the heat released is 20 kJ.'], answer: { value: 20, unit: 'kJ' } }, bad: ['20'] },
+        { q: { id: 'os5', options: ['NaCl', 'HCl', 'KOH'], unit: '', steps: ['HCl reacts completely; HCl is the limiting reagent.'], answer: { option: 'B' } }, bad: ['HCl'] },
+        { q: { id: 'os6', options: [], unit: 'J', steps: ['$E = mc^2 = 3.0 \\times 10^{8}$ J'], answer: { value: 3e8, unit: 'J' } }, bad: ['3.0', '10^{8}'] },
+        { q: { id: 'os7', options: [], unit: 'M', steps: ['Using Ka = 1.8e-5, we get 1.8e-5 M.'], answer: { value: 1.8e-5, unit: 'M' } }, bad: ['1.8e-5'] },
+      ];
+      for (const { q: oq, bad } of oneStepCases) {
+        const res = gradeQuizAnswer(oq, { hint: true }).reply.hint;
+        assert.ok(res.includes('___'), `expected mask in: ${res}`);
+        for (const b of bad) assert.ok(!res.includes(b), `single-step hint leaked ${b}: ${res}`);
+      }
+
+      // Twin endpoints: scoped strictly to user.id, $0 LLM calls, fresh variant from templateId
+      const bobTwinDenied = await callAs(bobCk2, '/api/practice/twin', json('POST', { round: evs[0].round, id: evs[1].question.id }));
+      assert.equal(bobTwinDenied.status, 404);
+      const pracTwinRes = await callAs(aliceCk, '/api/practice/twin', json('POST', { round: evs[0].round, id: evs[1].question.id }));
+      assert.equal(pracTwinRes.status, 200);
+      const pracTwin = await pracTwinRes.json();
+      assert.equal(pracTwin.round, evs[0].round);
+      assert.deepEqual(Object.keys(pracTwin.question), ['id', 'text', 'options', 'unit', 'hintsLeft', 'hasTwin', 'concepts']);
+      assert.equal(pracTwin.question.hasTwin, true);
+      assert.notEqual(pracTwin.question.id, evs[1].question.id);
+      assert.notEqual(pracTwin.question.text, evs[1].question.text);
+
+      // writeRound keeps extra passing templates beyond n; generateQuizSet saves them and attaches templateId
+      const extraDir = mkdtempSync(join(tmpdir(), 'quiz-extra-'));
+      try {
+        const g1 = { ...gas, text: 'Extra gas A: {{n}} mol at {{T}} K in 2.00 L. Find P (R = 0.08206).' };
+        const g2 = { ...gas, text: 'Extra gas B: {{n}} mol at {{T}} K in 2.00 L. Find P (R = 0.08206).' };
+        const f1 = await first(g1), f2 = await first(g2);
+        writeFileSync(join(extraDir, 'quiz-1.txt'), `${JSON.stringify(g1)}\n${JSON.stringify(g2)}`);
+        writeFileSync(join(extraDir, 'verify-1.txt'), JSON.stringify({ python: `answer(${f1.n} * 0.08206 * ${f1.T} / 2.0, unit="atm")` }));
+        writeFileSync(join(extraDir, 'verify-2.txt'), JSON.stringify({ python: `answer(${f2.n} * 0.08206 * ${f2.T} / 2.0, unit="atm")` }));
+        const wr = await writeRound({ request: 'TOPIC: gas', llm: `replay:${extraDir}`, n: 1, stage: 'quiz', log: () => {} });
+        assert.equal(wr.questions.length, 1);
+        assert.equal(wr.templates.length, 2); // extra passing template kept!
+        // partialBank: 1 unique banked template (given: {}) reused + 2 generated (instead of 3 fresh LLM templates)
+        const pbDb = openAppDb(join(extraDir, 'pb.sqlite'));
+        const fixedTpl = readTemplate({ ...sticks, concepts: ['pb gas'] }).template;
+        const fixedId = pbDb.putQuestionTemplate({ sourceKey: 'pb/1', concepts: ['pb gas'], level: 1, kind: 'open', template: { ...fixedTpl, v: 2, options: [] } });
+        const pbReplay = mkdtempSync(join(tmpdir(), 'quiz-pb-'));
+        try {
+          const g1b = { ...g1, concepts: ['pb gas'] }, g2b = { ...g2, concepts: ['pb gas'] };
+          const f1b = await first(g1b), f2b = await first(g2b);
+          writeFileSync(join(pbReplay, 'quiz-1.txt'), `${JSON.stringify(g1b)}\n${JSON.stringify(g2b)}`);
+          writeFileSync(join(pbReplay, 'verify-1.txt'), JSON.stringify({ python: `answer(${f1b.n} * 0.08206 * ${f1b.T} / 2.0, unit="atm")` }));
+          writeFileSync(join(pbReplay, 'verify-2.txt'), JSON.stringify({ python: `answer(${f2b.n} * 0.08206 * ${f2b.T} / 2.0, unit="atm")` }));
+          const pbLogs = [];
+          const pbSet = await generateQuizSet({ db: pbDb, userId: 'u', sourceKey: 'pb/1', concepts: ['pb gas'], topic: 'gas', llm: `replay:${pbReplay}`, level: 1, n: 3, partialBank: true, log: (m) => pbLogs.push(m) });
+          assert.equal(pbSet.questions.length, 3, pbLogs.join('\n'));
+          assert.equal(pbSet.fromBank, false);
+          assert.equal(pbSet.questions[0].templateId, fixedId); // reused the 1 banked question
+          assert.ok(pbSet.questions.every((x) => Boolean(x.templateId)));
+          assert.equal(pbDb.findQuestionTemplates({ concepts: ['pb gas'], level: 1 }).length, 3);
+          // partialBank: true with min: 1 returns fromBank: true without invoking the LLM
+          const pbMin1 = await generateQuizSet({ db: pbDb, userId: 'u2', sourceKey: 'pb/1', concepts: ['pb gas'], topic: 'gas', llm: 'replay:/nonexistent-should-not-run', level: 1, n: 3, min: 1, partialBank: true, log: () => {} });
+          assert.equal(pbMin1.fromBank, true);
+          assert.ok(pbMin1.questions.length >= 1);
+          assert.equal(pbMin1.usage.cost, 0);
+          // Adaptive scaffolding in makeTwin: MC miss -> open; 2 open misses -> MC (both q.result and q.final)
+          const tplWithMistakes = { text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
+            python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
+            steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['scaffolding'] };
+          const sId = pbDb.putQuestionTemplate({ sourceKey: 'sc/1', concepts: ['scaffolding'], level: 1, kind: 'mc', template: { ...readTemplate(tplWithMistakes).template, v: 2 } });
+          const mcMissed = { templateId: sId, text: 'old', options: ['A', 'B', 'C'], result: { correct: false }, tries: 1 };
+          const openTwin = await makeTwin(pbDb, mcMissed);
+          assert.equal(openTwin.options.length, 0);
+          const openMissed2 = { templateId: sId, text: 'old', options: [], result: { correct: false }, tries: 2 };
+          const mcTwin = await makeTwin(pbDb, openMissed2);
+          assert.ok(mcTwin.options.length >= 2);
+          const mcMissedFinal = { templateId: sId, text: 'old', options: ['A', 'B', 'C'], final: { correct: false }, tries: 1 };
+          assert.equal((await makeTwin(pbDb, mcMissedFinal)).options.length, 0);
+          const openMissedFinal = { templateId: sId, text: 'old', options: [], final: { correct: false }, tries: 2 };
+          assert.ok((await makeTwin(pbDb, openMissedFinal)).options.length >= 2);
+          // Invalid kind and malformed templates return null instead of throwing
+          assert.equal(await makeTwin(pbDb, mcMissed, { kind: 'bogus' }), null);
+          const noPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad1', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {} } });
+          assert.equal(await makeTwin(pbDb, { templateId: noPyId, text: 'bad', options: [] }), null);
+          const badPyId = pbDb.putQuestionTemplate({ sourceKey: 'sc/bad2', concepts: ['scaffolding'], level: 1, kind: 'open', template: { v: 2, text: 'bad', given: {}, python: 'raise RuntimeError("boom")' } });
+          assert.equal(await makeTwin(pbDb, { templateId: badPyId, text: 'bad', options: [] }), null);
+          rmSync(pbReplay, { recursive: true, force: true });
+        } finally { pbDb.close(); }
+      } finally { rmSync(extraDir, { recursive: true, force: true }); }
+
+      // Outcome penalty when hintsUsed > 0 recorded in learner model
+      const hintLearnDir = mkdtempSync(join(tmpdir(), 'hint-learn-'));
+      try {
+        const hlDb = openAppDb(join(hintLearnDir, 'app.sqlite'));
+        const hlLearn = createLearning({ data: hintLearnDir, user: 'u1', jobs: {}, context: () => null, llm: 'fake', db: hlDb, log: () => {} });
+        const hlRound = { id: 'hr1', at: Date.now(), mode: 'drill', concepts: ['stoich'], questions: [
+          { id: 'qclean', text: 'Q1', options: [], unit: 'mol', concepts: ['stoich-clean'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+          { id: 'qhint', text: 'Q2', options: [], unit: 'mol', concepts: ['stoich-hint'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+          { id: 'qtwo', text: 'Q3', options: [], unit: 'mol', concepts: ['stoich-two'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: 's1\ns2\nAnswer: 2 mol.' },
+        ] };
+        const hlStore = openLearner(hlDb.db);
+        hlStore.saveRound('u1', hlRound, 'served');
+        const callHl = async (path, body) => {
+          let code, payload;
+          await hlLearn.route({ method: 'POST', headers: { 'content-type': 'application/json' }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)); } },
+            { statusCode: 200, setHeader() {}, writeHead(c) { code = c; }, end(b) { payload = JSON.parse(b); } }, new URL(`http://x${path}`), 'u1');
+          return { code, payload };
+        };
+        const rClean = await callHl('/api/practice/answer', { round: 'hr1', id: 'qclean', reply: '2' });
+        await callHl('/api/practice/answer', { round: 'hr1', id: 'qhint', hint: true });
+        const rHint = await callHl('/api/practice/answer', { round: 'hr1', id: 'qhint', reply: '2' });
+        await callHl('/api/practice/answer', { round: 'hr1', id: 'qtwo', reply: '99' });
+        const rTwo = await callHl('/api/practice/answer', { round: 'hr1', id: 'qtwo', reply: '2' });
+        assert.ok(rClean.payload.mastery[0].after > rHint.payload.mastery[0].after);
+        assert.ok(rHint.payload.mastery[0].after > rTwo.payload.mastery[0].after);
+        const hintEv = hlDb.db.prepare("SELECT data FROM events WHERE user = 'u1' AND ref = 'hr1/qhint'").get();
+        assert.equal(JSON.parse(hintEv.data).hintsUsed, 1);
+        // End-to-end /api/practice/twin uses q.final.correct for adaptive MC <-> open scaffolding
+        const scTpl = readTemplate({ text: 'Moles in {{mass}} g water? (H=1.008, O=16.00)', given: { mass: [20, 80, 1] },
+          python: "m=2*1.008+16.0\nans=mass/m\nmistake('one_h',mass/17.008,'used one H')\nmistake('flip',m/mass,'flipped ratio')\nanswer(ans,unit='mol')",
+          steps: ['M = 18.016 g/mol.', 'n = {{mass}}/18.016 = {{ans}} mol.'], concepts: ['stoich'] }).template;
+        const scId = hlDb.putQuestionTemplate({ sourceKey: 'hl/1', concepts: ['stoich'], level: 1, kind: 'mc', template: { ...scTpl, v: 2 } });
+        hlStore.saveRound('u1', { id: 'hr2', at: Date.now(), mode: 'drill', concepts: ['stoich'], questions: [
+          { id: 'qmc', text: 'old mc', templateId: scId, options: ['1', '2', '3'], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { option: 'B' }, explain: 'B' },
+          { id: 'qop', text: 'old open', templateId: scId, options: [], unit: 'mol', concepts: ['stoich'], steps: ['s1', 's2'], answer: { value: 2, unit: 'mol' }, explain: '2' },
+        ] }, 'served');
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qmc', reveal: true });
+        const tOpen = await callHl('/api/practice/twin', { round: 'hr2', id: 'qmc' });
+        assert.equal(tOpen.code, 200);
+        assert.equal(tOpen.payload.question.options.length, 0);
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        await callHl('/api/practice/answer', { round: 'hr2', id: 'qop', reply: '99' });
+        const tMc = await callHl('/api/practice/twin', { round: 'hr2', id: 'qop' });
+        assert.equal(tMc.code, 200);
+        assert.ok(tMc.payload.question.options.length >= 2);
+        hlDb.close();
+      } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
+
+      // Media route serves allow-listed /engine/shared/*.mjs and blocks traversal
+      const sharedCheck = await callAs(aliceCk, '/engine/shared/answer-check.mjs');
+      assert.equal(sharedCheck.status, 200);
+      assert.match(sharedCheck.headers.get('content-type') || '', /javascript/);
+      assert.equal((await callAs(aliceCk, '/engine/shared/units.mjs')).status, 200);
+      assert.notEqual((await callAs(aliceCk, '/engine/shared/../ai/provider.mjs')).status, 200);
+      assert.notEqual((await callAs(aliceCk, '/engine/shared/bad..file.mjs')).status, 200);
+      console.log('ok quiz-hints-twins: hints ladder, outcome penalty, $0 twins (user-scoped), partialBank, extra templates, shared asset route');
 
       // Course Living Cheat Sheet (200 for owner of course, 404 for Bob)
       const ccsRes = await callAs(aliceCk, `/api/courses/${aliceChem.id}/cheatsheet`);

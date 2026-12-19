@@ -1,13 +1,12 @@
 import { join } from 'node:path';
 import { dollars } from '../../engine/ai/prices.mjs';
 import { stream } from '../../engine/ai/provider.mjs';
-import { publicQuestion } from '../../engine/ai/quiz.mjs';
 import { TUTOR_SYSTEM, calcScope, loadSessionAsync, questionRecord, saveSessionAsync, tagStream, turnValues, tutorEffort, tutorMessages, vetEvents } from '../../engine/ai/tutor.mjs';
 import { serially as createSerial } from '../../engine/shared/fs.mjs';
 import { clampTz, readJson, reply, send, startNdjson } from '../http.mjs';
 import { lessonConcepts } from '../learner.mjs';
 import { quotaCheck } from '../entitlements.mjs';
-import { generateQuizSet, gradeQuizAnswer } from '../quiz-service.mjs';
+import { clientQuestion, generateQuizSet, gradeQuizAnswer, makeTwin } from '../quiz-service.mjs';
 
 const serially = createSerial();
 
@@ -90,13 +89,13 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
       return true;
     }
 
-    const qz = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)\/quiz(\/answer)?$/.exec(p);
+    const qz = /^\/api\/tutor\/([a-f0-9]{12})\/([a-z0-9-]+)\/quiz(\/(?:answer|twin))?$/.exec(p);
     if (qz && req.method === 'POST') {
-      const [, jobId, part, answering] = qz, job = jobs.get(jobId), ctx = jobs.canAccess(user, job) ? jobs.tutorContext(job, part) : null;
+      const [, jobId, part, sub] = qz, job = jobs.get(jobId), ctx = jobs.canAccess(user, job) ? jobs.tutorContext(job, part) : null;
       if (!ctx) return reply(res, 404, { error: 'the quiz needs the lesson' });
       const dir = join(config.DATA, 'jobs', job.id), lockKey = `${dir}:${ctx.qid}`, body = await readJson(req, 1e5);
 
-      if (!answering) {
+      if (!sub) {
         const session = await serially(lockKey, () => loadSessionAsync(dir, ctx.qid));
         const quizzes = session.quizzes || [], last = quizzes.at(-1), right = last ? last.questions.filter((q) => q.result?.correct).length : 0;
         const level = body.level != null ? Math.min(3, Math.max(1, Number(body.level) || 1)) : (last ? Math.min(3, Math.max(1, last.level + (right >= 2 ? 1 : right === 0 ? -1 : 0))) : 1);
@@ -104,7 +103,7 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         const concepts = lessonConcepts({ plan: ctx.plan, question: job.questions?.find((x) => x.id === ctx.qid) });
         try {
           const gen = await generateQuizSet({ db, userId: user.id, jobId: job.id, part, sourceKey: `${job.id}/${part}`, concepts, plan: ctx.plan, solved: ctx.solved, llm: config.QUIZ_MODEL,
-            level, n: 3, min: body.fresh ? 1 : 3, asked, learner: learning.profile(job, part), stage: 'quiz', limit: 10 });
+            level, n: 3, min: body.fresh ? 1 : 3, partialBank: true, asked, learner: learning.profile(job, part), stage: 'quiz', limit: 10 });
           if (!gen) return reply(res, 502, { error: 'No question passed the check this time. Try again.' });
           const round = await serially(lockKey, async () => {
             const cur = await loadSessionAsync(dir, ctx.qid);
@@ -113,8 +112,24 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
             await saveSessionAsync(dir, cur);
             return entry;
           });
-          return reply(res, 200, { round: round.id, level, ...(gen.fromBank && { fromBank: true }), questions: round.questions.map(publicQuestion) });
+          return reply(res, 200, { round: round.id, level, ...(gen.fromBank && { fromBank: true }), questions: round.questions.map(clientQuestion) });
         } catch (e) { console.error(`quiz: ${e.message}`); return reply(res, 502, { error: 'The quiz could not be made just now.' }); }
+      }
+
+      if (sub === '/twin') {
+        const source = await serially(lockKey, async () => {
+          const session = await loadSessionAsync(dir, ctx.qid);
+          return (session.quizzes || []).find((r) => r.id === Number(body.round))?.questions.find((x) => x.id === body.id) || null;
+        });
+        if (!source) return reply(res, 404, { error: 'no such question' });
+        const twin = await makeTwin(db, source, { kind: ['mc', 'open'].includes(body.kind) ? body.kind : undefined });
+        if (!twin) return reply(res, 404, { error: 'no twin available for this question' });
+        await serially(lockKey, async () => {
+          const session = await loadSessionAsync(dir, ctx.qid);
+          const round = (session.quizzes || []).find((r) => r.id === Number(body.round));
+          if (round) { round.questions.push(twin); await saveSessionAsync(dir, session); }
+        });
+        return reply(res, 200, { round: Number(body.round), question: clientQuestion(twin) });
       }
 
       const graded = await serially(lockKey, async () => {
@@ -122,12 +137,12 @@ export function createTutorRoutes({ config, db, jobs, learning, memory = null })
         const q = (session.quizzes || []).find((r) => r.id === Number(body.round))?.questions.find((x) => x.id === body.id);
         if (!q) return null;
         const out = gradeQuizAnswer(q, body);
-        if (!q.result?.correct) q.result = out.result;
+        if (!out.isHint && !q.result?.correct) q.result = out.result;
         await saveSessionAsync(dir, session);
         return { q, ...out };
       });
       if (!graded) return reply(res, 404, { error: 'no such question' });
-      learning.quizAnswer(job, part, ctx, graded.q, graded.result, graded.done);
+      if (!graded.isHint) learning.quizAnswer(job, part, ctx, graded.q, graded.result, graded.done);
       return reply(res, 200, graded.reply);
     }
     return false;
