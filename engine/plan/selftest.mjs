@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildPart, buildSegment, joinSegments, joinSegmentsAsync } from '../build.mjs';
+import { buildPart, buildSegment, joinSegments } from '../build.mjs';
 import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
@@ -187,7 +187,9 @@ test('number check: distractors trace only inside their options block; quantitat
 const example = (style) => {
   const plan = withFacts();
   const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
-  return { ...ex, facts: plan.facts, source: plan.source };
+  const out = { ...ex, facts: plan.facts, source: plan.source };
+  for (const b of out.boards) prepareBoard(out, b);
+  return out;
 };
 test('explain and quick examples: valid, every number traced, within their word budgets', () => {
   for (const style of ['explain', 'quick']) {
@@ -473,6 +475,12 @@ test('fixes: move beat-derived entries to the board without rewriting them', () 
   assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
   assert.deepEqual(board.derived, [first, second, third]);
   assert.equal(board.beats[0].derived[0].expr, '10');
+
+  board.beats[0].derived = [{ ...second, expr: 'r_parallel' }];
+  const dup = settled(plan, 0);
+  assert.deepEqual(dup.report.errors, []);
+  assert.equal(board.beats[0].derived, undefined);
+  assert.deepEqual(board.derived, [first, second, third]);
 });
 test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
   const board = { role: 'concept', title: 'Inline calculation', beats: [{
@@ -838,26 +846,40 @@ test('v2 prompts: shared prefix across styles and changes, compact exemplars val
   assert.ok(BOARD_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'BOARD_SYSTEM must start with SHARED_CORE_SYSTEM for KV prefix cache reuse');
   assert.ok(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM) <= 250, `BOARD_SYSTEM suffix: ${Math.round(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200]]) {
+  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200], ['topic', 4500]]) {
     const sys = plannerSystem(style);
     assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
     assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
-    const ex = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    const raw = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+    const ex = style === 'topic' ? (({ title, goal, knows, plan: _, hook, example, next, ...rest }) => rest)(raw) : { ...raw, source: withFacts().source };
+    for (const b of ex.boards) prepareBoard(ex, b);
+    const ctx1 = lessonContext(ex);
+    for (const [bi] of ex.boards.entries()) {
+      const { report } = settleBoard(ex, bi, ctx1, null, { preserve: true });
+      assert.equal(report.errors.length, 0, `compact-${style}[${bi}] settle: ${JSON.stringify(report.errors)}`);
+    }
     const r1 = validatePlan(ex);
     assert.equal(r1.ok, true, `compact-${style}: ${JSON.stringify(r1.errors)}`);
-    const r2 = validatePlan({ ...ex, facts: withFacts().facts, source: withFacts().source });
-    assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
+    if (style !== 'topic') {
+      const ex2 = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
+      ex2.facts = withFacts().facts; ex2.source = withFacts().source;
+      for (const b of ex2.boards) prepareBoard(ex2, b);
+      const r2 = validatePlan(ex2);
+      assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
+    }
   }
 });
 
-test('planner format uses the validated beat and cue fields and demonstrates JSON Lines', () => {
+test('planner format uses compact wire shorthands, beat and cue fields, and demonstrates JSON Lines', () => {
   for (const style of ['quick', 'explain', 'teach']) {
     const system = plannerSystem(style);
     assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
     assert.match(system, /"side" on show entries only/);
-    assert.match(system, /\{"do":"reveal","target":"s\.step"\}/);
-    assert.match(system, /\{"do":"answer","target":"opts\.B"\}/);
-    assert.match(system, /highlight\|dim: <id> or <id>\.<part>; reveal: <component>\.<part>; answer\|pick\|strike: <options>\.<letter>/);
+    assert.match(system, /\["rev","s\.step","tiny step"\]/);
+    assert.match(system, /\["ans","o\.B"\]/);
+    assert.match(system, /"options":true,"id":"o"/);
+    assert.match(system, /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
+    assert.match(system, /hl\|dim\(<id>\|<id>\.<part>\), rev\(<component>\.<part>\), ans\|pk\|str\(<options>\.<letter>\)/);
     assert.match(system, /exact FACTS names or earlier "derived" names/);
     const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
     assert.ok(!Object.hasOwn(header, 'boards'));
@@ -866,8 +888,11 @@ test('planner format uses the validated beat and cue fields and demonstrates JSO
     assert.equal(original.boards[0].role, 'question');
     for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
     assert.ok(!Object.hasOwn(header.answer, 'option'));
-    const restored = { ...header, version: 1, style, label: original.label, answer: { ...header.answer, option: original.answer.option }, boards: [original.boards[0], ...boards] };
-    assert.equal(validatePlan(restored).ok, true);
+    const restored = { ...header, version: 1, style, label: original.label, source: withFacts().source, answer: { ...header.answer, option: original.answer.option }, boards: [structuredClone(original.boards[0]), ...boards] };
+    original.source = withFacts().source;
+    for (const b of original.boards) prepareBoard(original, b);
+    for (const b of restored.boards) prepareBoard(restored, b);
+    assert.equal(validatePlan(restored).ok, true, JSON.stringify(validatePlan(restored).errors));
     assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
     for (const board of boards.filter((b) => b.derived)) {
       assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
@@ -1205,6 +1230,7 @@ test('a lesson\'s length is judged by its own budget; the engine\'s opening card
   assert.match(words(short)[0], /this lesson's budget is about 120–260/);
   // A topic lesson may open with the engine's card; the template's own first board (the hook) comes right after it.
   const { title, goal, knows, plan: _, hook, example, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
+  for (const b of topic.boards) prepareBoard(topic, b);
   const card = questionBoardOf({ topic: 'Derivatives', knows: '' });
   const order = (plan) => { const r = validatePlan(plan); assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3))); return r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)).map((e) => e.message); };
   assert.deepEqual(order({ ...topic, boards: [card, ...topic.boards] }), []);
@@ -1299,22 +1325,16 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
       if (hasOpts) assert.ok(typeof p.optId === 'string' && p.optId.length > 0);
       else assert.equal(p.optId, undefined);
     }
-    // Verify joinSegments preserves role, sceneId, and optId across segments.
+    // Verify async streaming joinSegments preserves role, sceneId, and optId across segments.
     const b0 = scenes[0];
     b0.beats[0].items.push({ kind: 'pause', secs: 3 });
     const s0 = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
     const s1 = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
-    const joined = joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
+    const joined = await joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
     assert.equal(joined.scenes[0].role, plan.boards[0].role);
     assert.equal(joined.pauses[0].sceneId, 's0');
     assert.equal(joined.pauses[0].role, plan.boards[0].role);
     assert.ok(joined.pauses[0].optId, 'options board pause must preserve optId');
-
-    // Verify joinSegmentsAsync streams PCM into ffmpeg and produces identical timeline metadata.
-    const s0a = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
-    const s1a = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
-    const joinedAsync = await joinSegmentsAsync(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0a, s1a], dir);
-    assert.deepEqual(joinedAsync, joined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1560,6 +1580,18 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
     { do: 'pick', target: 'opt2.B' },
     { do: 'strike', target: 'opt2.A' },
   ]);
+  // Optional box.title validates even without prepareBoard hydrating it.
+  // Flat derived map placed inside a beat expands and settles onto board.derived with inline calc resolved.
+  const beatDerivedPlan = { ...plan, boards: [{
+    role: 'step', title: 'Step 1 of 1 · Beat derived',
+    beats: [{ say: 'Multiply two by three.', show: [{ math: 'x = {{my_x}}' }], derived: { my_x: ['2 * 3', 'm'] } }],
+  }] };
+  prepareBoard(beatDerivedPlan, beatDerivedPlan.boards[0]);
+  const bdRes = settleBoard(beatDerivedPlan, 0, lessonContext(beatDerivedPlan), null, { preserve: true });
+  assert.equal(bdRes.report.errors.length, 0, JSON.stringify(bdRes.report.errors));
+  assert.deepEqual(beatDerivedPlan.boards[0].derived[0], { name: 'my_x', expr: '2 * 3', unit: 'm' });
+  assert.equal(beatDerivedPlan.boards[0].beats[0].show[0].tex, 'x = 6');
+  assert.equal(beatDerivedPlan.boards[0].beats[0].derived, undefined);
   // Optional box.title validates even without prepareBoard hydrating it.
   const bareBox = { role: 'idea', title: 'Idea', beats: [{ say: 'Look.', show: [{ type: 'box', kind: 'idea', text: 'Plain.' }] }] };
   assert.deepEqual(validateBoard({ ...ref, boards: [bareBox] }, 0).errors, []);

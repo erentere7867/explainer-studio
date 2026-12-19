@@ -344,7 +344,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     summary.lesson = { errors: blocking, shape, warnings: report.warnings.length, stats: report.stats };
     if (shape.length) log(`${q.id}: kept with ${shape.length} shape problem(s): ${shape.map((e) => e.message).join('; ')}`);
     if (blocking.length) throw new Error(formatReport({ errors: blocking, warnings: [] }));
-    const tl = joinSegments(lesson, { label, topic: plan.topic }, segs, outDir);
+    const tl = await joinSegments(lesson, { label, topic: plan.topic }, segs, outDir);
     Object.assign(status, { status: 'done', total: segs.length });
     publish();
     mark('done');

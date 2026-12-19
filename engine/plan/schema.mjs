@@ -210,7 +210,7 @@ function compactParts(doc) {
 export function catalogue({ components = Object.keys(COMPONENTS), blocks = true, compact = false } = {}) {
   const lines = [];
   if (blocks) {
-    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): text/heading/note(text), math(tex), list(items), code(lines), box(kind:idea|rule|warn|answer,title?,text), table(rows), options(id,items,cols?), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
+    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): compact {"text":".."}, {"math":".."}, {"list":[..]}, {"code":[..]}, {"options":true,"id":"o"} (copies question options; or type+items). Other: heading/note(text), box(kind:idea|rule|warn|answer,title?,text; default titles Key idea/In one line/Watch out/Result may be omitted), table(rows), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
     else { lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")', ...Object.entries(BLOCKS).map(([t, b]) => `- ${t}: ${b.doc}`), ''); }
   }
   if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings; n=num,i=int,b=bool; L={label?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
@@ -220,7 +220,7 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
     else lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
   }
   if (blocks) {
-    if (compact) lines.push('CUES (do+target; same board): highlight|dim: <id> or <id>.<part>; reveal: <component>.<part>; answer|pick|strike: <options>.<letter>. Optional at (in say), hold (positive seconds or "forever"). {"do":"reveal","target":"s.step"}; verified B: {"do":"answer","target":"opts.B"}.',
+    if (compact) lines.push('CUES tuple [verb,target,at?,hold?] (or {do,target,at?,hold?}; same board): hl|dim(<id>|<id>.<part>), rev(<component>.<part>), ans|pk|str(<options>.<letter>). at=phrase in say; hold=sec|"forever". Ex: ["rev","s.step","tiny step"]; ["ans","o.B"].',
       'Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
     else lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)', ...Object.entries(CUES).map(([k, d]) => `- ${k}: ${d}`), '', MARKUP);
   }

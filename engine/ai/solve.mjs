@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
+import { SUB, SUP } from '../shared/speech.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { inUnit, unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
@@ -43,13 +44,11 @@ function optionQuantity(s) {
 export const optionValue = (s) => optionQuantity(s)?.value ?? null;
 
 // Normalize LaTeX/Unicode formatting differences (subscripts, spacing, wrappers) without masking real math/number edits.
-const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉';
-const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const normQuestion = (s) => fold(plainMath(s))
   .replace(/\\(?:left|right|quad|qquad)\b/g, '')
   .replace(/\\ce\{([^{}]*)\}/g, '$1')
-  .replace(/[₀-₉]/g, (c) => String(SUBSCRIPTS.indexOf(c)))
-  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => `^${[...m].map((c) => SUPERSCRIPTS.indexOf(c)).join('')}`)
+  .replace(/[₀-₉]/g, (c) => String(SUB.indexOf(c)))
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => `^${[...m].map((c) => SUP.indexOf(c)).join('')}`)
   .replace(/_\{([^{}]*)\}|_([A-Za-z0-9])/g, '$1$2')
   .replace(/\s+/g, '');
 

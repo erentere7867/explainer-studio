@@ -9,7 +9,7 @@ const EXAMPLES = Object.fromEntries(['teach', 'explain', 'quick', 'topic'].map((
 
 const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
 const SAY_RULE = '"say" is read verbatim: no math, markup or stage directions. Spell symbols or use [[ΔV|delta V]]. Do not read question options.';
-const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":[{"name":"x","expr":"..."}] after "beats" (optional unit, means). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: {"name":"depth","expr":"1.2","unit":"m"}.';
+const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":{"x":["expr","unit?","means?"]} after "beats" (or "x":"expr"). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: "derived":{"depth":["1.2","m"]}.';
 const LAYOUT = 'Default layout: split with right-side blocks, else wide.';
 
 const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards):
@@ -58,9 +58,9 @@ const DRAWING = `DRAWINGS
 - Picture board: 1 drawing (≥3 parts revealed via cues); example re-shows it or draws its own. Avoid text-only slides.
 - Pick kind: relationship → graph; spatial/forces/geometry → sketch; split/comparison → bars; process/causes → diagram (never geometry); vectors at points → field; scale/intervals → number_line.
 - Declare all shapes/parts up front (later beats reveal/highlight, one block/id per board).
-- Code goes in {"type":"code","lines":[...]} (space-indented), traced via table/diagram, never math.
+- Code goes in {"code":[...]} (space-indented), traced via table/diagram, never math.
 - Side diagrams run "down" (chains >4 "down" or wide). "figure" holds catalogue drawings side-by-side only, never sketch shapes. Out/into-page vectors: small labelled circle.
-- Sketch example (3–7 spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with {"do":"reveal","target":"s.step","at":"one tiny step"}. segment/arrow/rect/brace: from/to; point/circle/label: at; angle: at+start/end (deg, 0=right, 90=up); polygon/curve: points.`;
+- Sketch example (3–7 spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with ["rev","s.step","one tiny step"]. segment/arrow/rect/brace: from/to; point/circle/label: at; angle: at+start/end (deg, 0=right, 90=up); polygon/curve: points.`;
 
 const TOPIC_DESIGN = `LESSON DESIGN (decide in header, then teach exactly that)
 - Scope: ONE load-bearing idea. Broad topic: teach part 1, name the rest in "next", say so in title.
@@ -263,7 +263,7 @@ Open the next board with one short correction ("On the paper it is really ..."),
 export const BOARD_SYSTEM = `${SHARED_CORE_SYSTEM}
 
 SINGLE-BOARD MODE: Request says FIX or WRITE. Reply with one single-line JSON object:
-{"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":[...]}
+{"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":{...}}
 ${LAYOUT} ("derived" optional after "beats"; "pause": <seconds> only where allowed.)
 - Keep math short; ≤ ~6 blocks/board. FIX: change only what errors name. WRITE: match neighbours without repeating.`;
 

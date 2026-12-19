@@ -258,8 +258,9 @@ function expandCompact(plan, board) {
     }
     return c;
   };
-  if (isPlainObj(board.derived) && Object.keys(board.derived).length > 0) {
-    board.derived = Object.entries(board.derived).map(([name, spec]) => {
+  const expandDerived = (obj, path) => {
+    if (!isPlainObj(obj.derived) || !Object.keys(obj.derived).length) return;
+    obj.derived = Object.entries(obj.derived).map(([name, spec]) => {
       if (Array.isArray(spec)) {
         const [expr, unit, means] = spec;
         return {
@@ -271,8 +272,9 @@ function expandCompact(plan, board) {
       }
       return { name, expr: typeof spec === 'number' && Number.isFinite(spec) ? String(spec) : spec };
     });
-    fixes.push('board.derived: expanded flat map');
-  }
+    fixes.push(`${path}.derived: expanded flat map`);
+  };
+  expandDerived(board, 'board');
   if (isPlainObj(board.show) && Object.keys(board.show).length > 0) {
     board.show = [board.show];
     fixes.push('board.show: wrapped single object');
@@ -282,6 +284,7 @@ function expandCompact(plan, board) {
       if (!isPlainObj(beat)) return;
       const kpath = `board.beats[${ki}]`;
       applyAliases(beat, [['say', FIELD_NAMES.say], ['show', FIELD_NAMES.show]], kpath);
+      expandDerived(beat, kpath);
       if (isPlainObj(beat.show) && Object.keys(beat.show).length > 0) {
         beat.show = [beat.show];
         fixes.push(`${kpath}.show: wrapped single object`);
@@ -826,13 +829,24 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
       const beat = beatOf(path), entries = beat?.derived;
       if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
-      const names = new Set([...Object.keys(evalScope), ...(board.derived || []).map((x) => x.name)]);
-      if (entries.some(({ name }) => (names.has(name) ? true : (names.add(name), false)))) continue;
-      const ds = { ...evalScope };
-      if (addDerived(entries, ds, [], () => path).length) continue;
-      if (entries.length) (board.derived ||= []).push(...entries);
-      Object.assign(evalScope, ds); delete beat.derived; movedDerived ||= entries.length > 0;
-      fix(path, 'moved derived entries to board');
+      const ds = { ...evalScope }, fresh = [], seen = new Set();
+      let conflict = false;
+      for (const entry of entries) {
+        if (seen.has(entry.name)) { conflict = true; break; }
+        seen.add(entry.name);
+        if (Object.hasOwn(ds, entry.name)) {
+          let v;
+          try { v = evalExpr(entry.expr, ds); } catch { conflict = true; break; }
+          if (!Number.isFinite(v) || Math.abs(v - ds[entry.name]) > 1e-6 * Math.max(1, Math.abs(ds[entry.name]))) { conflict = true; break; }
+          continue;
+        }
+        if (addDerived([entry], ds, [], () => path).length) { conflict = true; break; }
+        fresh.push(entry);
+      }
+      if (conflict) continue;
+      if (fresh.length) (board.derived ||= []).push(...fresh);
+      Object.assign(evalScope, ds); delete beat.derived; movedDerived ||= fresh.length > 0;
+      fix(path, fresh.length ? 'moved derived entries to board' : 'dropped duplicate beat derived entries');
     } else if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
       const block = objectAt(plan, path);
       if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
