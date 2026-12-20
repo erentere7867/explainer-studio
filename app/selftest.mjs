@@ -172,15 +172,30 @@ console.log('ok app: typed answers are checked against the verified one; one typ
 
 // ── downscale geometry (app/jobs/media.mjs) ──────────────────────────────────────────────────────────────────────
 {
-  const { downscaleScaleFilter, downscaleTarget } = await import('./jobs/media.mjs');
-  assert.deepEqual(downscaleTarget(4000, 3000), { width: 1800, height: 1350 });
-  assert.deepEqual(downscaleTarget(3000, 4000), { width: 1350, height: 1800 });
-  assert.deepEqual(downscaleTarget(1200, 900), { width: 1200, height: 900 });
-  assert.deepEqual(downscaleTarget(1170, 3600), { width: 1170, height: 3600 });
-  assert.deepEqual(downscaleTarget(1440, 4800), { width: 1080, height: 3600 });
-  assert.deepEqual(downscaleTarget(2000, 5000), { width: 1200, height: 3000 });
-  assert.deepEqual(downscaleTarget(4800, 1600), { width: 3600, height: 1200 });
+  const { downscale, downscaleScaleFilter } = await import('./jobs/media.mjs');
   assert.match(downscaleScaleFilter(), /^scale=/);
+  const dir = mkdtempSync(join(tmpdir(), 'downscale-'));
+  try {
+    const cases = [
+      [4000, 3000, 1800, 1350],
+      [3000, 4000, 1350, 1800],
+      [1200, 900, 1200, 900],
+      [1170, 3600, 1170, 3600],
+      [1440, 4800, 1080, 3600],
+      [2000, 5000, 1200, 3000],
+      [4800, 1600, 3600, 1200],
+    ];
+    for (const [w, h, ew, eh] of cases) {
+      const file = join(dir, `${w}x${h}.png`);
+      const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=black:s=${w}x${h}`, '-frames:v', '1', file]);
+      assert.equal(gen.status, 0, gen.stderr?.toString());
+      await downscale(file);
+      const buf = readFileSync(file);
+      assert.deepEqual([buf.readUInt32BE(16), buf.readUInt32BE(20)], [ew, eh], `${w}x${h}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   console.log('ok app: downscale preserves readable resolution on tall/wide screenshots and caps normal photos at 1800px');
 }
 

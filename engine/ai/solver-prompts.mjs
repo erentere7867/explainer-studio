@@ -60,6 +60,12 @@ def _record(name, value, unit="", means="", is_trap=False):
     return value
 def fact(name, value, unit="", means=""): return _record(name, value, unit, means, False)
 def trap(name, value, unit="", means=""): return _record(name, value, unit, means, True)
+def _sym_latex(obj):
+    try:
+        import sympy as _sympy
+        return _sympy.latex(obj)
+    except Exception:
+        return str(obj)
 def answer(value=None, option=None, unit="", exact=None, **_extra):
     unit = "" if unit is None else str(unit).strip()
     if isinstance(option, str):
@@ -74,11 +80,14 @@ def answer(value=None, option=None, unit="", exact=None, **_extra):
         s = value.strip()
         if len(s) == 1 and s.upper() in _OPT_LETTERS:
             option, value = s.upper(), None
-    ex = str(exact).strip() if exact is not None and str(exact).strip() else None
+    if exact is not None and hasattr(exact, "free_symbols"):
+        ex = _sym_latex(exact).strip() or None
+    else:
+        ex = str(exact).strip() if exact is not None and str(exact).strip() else None
     v, text = None, None
     if value is not None:
         if hasattr(value, "free_symbols") and value.free_symbols:
-            if ex is None: ex = str(value).strip() or None
+            if ex is None: ex = _sym_latex(value).strip() or None
         else:
             try:
                 if isinstance(value, str) and "/" in value: value = _Fraction("/".join(p.strip() for p in value.split("/")))

@@ -58,11 +58,15 @@ export const plainMath = (s) => String(s).replace(/\$/g, '').replace(/\\(?:mathr
 
 // Normalize LaTeX/Unicode formatting differences (subscripts, spacing, wrappers) without masking real math/number edits.
 const normQuestion = (s) => fold(plainMath(s))
-  .replace(/\\(?:left|right|quad|qquad)\b/g, '')
+  .replace(/\\(?:left|right|quad|qquad)(?![A-Za-z])/g, '')
   .replace(/\\ce\{([^{}]*)\}/g, '$1')
+  .replace(/\{\s*\(/g, '(').replace(/\)\s*\}/g, ')')
+  .replace(/\\(?=(?:sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|ln|log|exp|sqrt)\b)/g, '')
   .replace(/[₀-₉]/g, (c) => String(SUB.indexOf(c)))
   .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => `^${[...m].map((c) => SUP.indexOf(c)).join('')}`)
   .replace(/_\{([^{}]*)\}|_([A-Za-z0-9])/g, '$1$2')
+  .replace(/\*\*/g, '^')
+  .replace(/(?<=[A-Za-z0-9)])\s*\*\s*(?=[A-Za-z(])|(?<=[A-Za-z)])\s*\*\s*(?=[0-9])/g, '')
   .replace(/\s+/g, '');
 
 export const sameQuestionText = (a, b) => normQuestion(a) === normQuestion(b);

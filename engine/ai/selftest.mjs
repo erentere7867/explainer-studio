@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
-import { optionValue, questionFingerprint, sameQuestion, solutionKey } from '../shared/question.mjs';
+import { optionValue, questionFingerprint, readingFields, sameQuestion, solutionKey } from '../shared/question.mjs';
 import { solve, verifyAnswer } from './solve.mjs';
 import { normalize, objectAt, prepareBoard, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
@@ -1323,7 +1323,7 @@ await test('fingerprint: OCR noise still finds a shared solution; other numbers,
 });
 
 await test('reader: the spoken question, topic and concepts are checked; dead raw.quantities is ignored', async () => {
-  const { extractQuestions, readingFields } = await import('./extract.mjs');
+  const { extractQuestions } = await import('./extract.mjs');
   const text = 'A 2.16 g sample of oxalic acid (H2C2O4) and NaCl needs 29.58 mL 0.55 M NaOH(aq). Calculate mole fraction of NaCl.';
   const spoken = 'A 2.16 gram sample of oxalic acid and sodium chloride needs 29.58 millilitres of 0.55 molar sodium hydroxide. Calculate the mole fraction of sodium chloride.';
   const f = readingFields(text, { spoken, topic: 'Acid-base titration', concepts: ['Mole Fraction', 'titration', 'mole fraction', 'a concept name far too long to be a concept', 7],
@@ -1690,7 +1690,7 @@ await test('smart answer(): positional forgiveness, SymPy symbolic, exact=, and 
   const sym = await runCase('import sympy as sp\nx = sp.Symbol("x")\nanswer(sp.diff(sp.sin(x**2), x))');
   assert.equal(sym.value, null);
   assert.equal(sym.option, null);
-  assert.equal(sym.exact, '2*x*cos(x**2)');
+  assert.equal(sym.exact, '2 x \\cos{\\left(x^{2} \\right)}');
   const ex = await runCase('answer(exact="increases because PV=nRT")');
   assert.equal(ex.value, null);
   assert.equal(ex.exact, 'increases because PV=nRT');
@@ -1813,6 +1813,35 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
   const badOpenInf = await runPythonAsync(wrapSolver('answer(value=float("inf"))'));
   const infAnswer = JSON.parse(badOpenInf.stdout.trim().split('\n').pop()).answer;
   assert.match(verifyAnswer({ options: [] }, infAnswer).problem, /not a finite number \(inf\)/);
+
+  const { answerBoard, synthesizeReading } = await import('./question-board.mjs');
+  const { sameAnswer } = await import('./solve.mjs');
+  const symDiffRun = await runPythonAsync(wrapSolver('import sympy as sp\nx = sp.Symbol("x")\nanswer(sp.diff(sp.sin(x**2), x))'));
+  assert.ok(symDiffRun.ok, symDiffRun.error);
+  const symDiffOut = JSON.parse(symDiffRun.stdout.trim().split('\n').pop());
+  const verified = verifyAnswer({ options: [] }, symDiffOut.answer);
+  assert.equal(verified.problem, undefined);
+  assert.match(verified.exact, /\\cos/);
+  assert.match(verified.exact, /x\^\{2\}/);
+  assert.doesNotMatch(verified.exact, /\*/);
+  const board = answerBoard({}, verified);
+  assert.equal(board.beats[0].show[0].text, `$${verified.exact}$`);
+  assert.equal(board.beats[0].say, 'The answer is 2 x cosine of x squared.');
+  const openExact = (exact) => ({ q: { options: [] }, verified: { option: null, value: null, unit: '', exact } });
+  assert.ok(sameAnswer(openExact(verified.exact), openExact('2x \\cos(x^2)')));
+  assert.ok(sameAnswer(openExact(verified.exact), openExact('2*x*cos(x**2)')));
+  assert.ok(!sameAnswer(openExact(verified.exact), openExact('2x \\cos(x^3)')));
+  assert.ok(!sameAnswer(openExact('2*3'), openExact('23')));
+
+  const symExactRun = await runPythonAsync(wrapSolver('import sympy as sp\nx = sp.Symbol("x")\nanswer(exact=sp.pi/4)'));
+  assert.ok(symExactRun.ok, symExactRun.error);
+  assert.equal(JSON.parse(symExactRun.stdout.trim().split('\n').pop()).answer.exact, '\\frac{\\pi}{4}');
+
+  const sqrtSpoken = synthesizeReading({ text: '$\\sqrt{\\sin^{4}{\\left(x^{2} \\right)} + 1}$' })?.spoken;
+  assert.equal(sqrtSpoken, 'the square root of sine to the fourth of x squared plus 1');
+
+  assert.equal(screenPython(wrapSolver('answer(42)')), null);
+  assert.doesNotMatch(wrapSolver('answer(42)'), /^import sympy/m);
 
   const qb = questionBoard({
     id: 'q01',
@@ -2113,9 +2142,9 @@ await test('solver: adaptive mode uses 1 call on clean numeric MC, verifies conc
   writeFileSync(join(dirExact, 'solver-b-1.txt'), JSON.stringify({ python: exactPy }));
   const rEx = await solve({ q: { id: 'q01', text: 'Find d/dx sin(x^2).', options: [], key: null }, constants: '', llm: `replay:${dirExact}`, outDir: join(dirExact, 'out'), mode: 'adaptive', log: () => {} });
   assert.equal(rEx.summary.solver.agreement, 'agree');
-  assert.equal(rEx.verified.exact, '2*x*cos(x**2)');
+  assert.equal(rEx.verified.exact, '2 x \\cos{\\left(x^{2} \\right)}');
   const { plannerPrompt } = await import('./prompts.mjs');
-  assert.match(plannerPrompt(rEx.q, rEx.solved, rEx.run.facts, rEx.verified, 'teach'), /VERIFIED ANSWER: open question \(2\*x\*cos\(x\*\*2\)\)/);
+  assert.match(plannerPrompt(rEx.q, rEx.solved, rEx.run.facts, rEx.verified, 'teach'), /VERIFIED ANSWER: open question \(2 x \\cos\{\\left\(x\^\{2\} \\right\)\}\)/);
   for (const d of [dir1, dir2, dirC, dir3, dirExact]) rmSync(d, { recursive: true, force: true });
 });
 

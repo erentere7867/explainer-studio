@@ -24,7 +24,7 @@ import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './v
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
-import { answerBoard, questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+import { answerBoard, questionBoard, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
 
 const checkNumbers = (plan) => {
   const { values, errors } = knownValues(plan);
@@ -1093,7 +1093,7 @@ test('question-board: preserves printed question number, keeps $...$ KaTeX intac
     text: '3. If $F(x) = \\int_1^{\\sin(x^2)} \\sqrt{1 + t^4}\\,dt$, then $F\'(x) = ?$',
     options: ['(a) $2\\sin^3(x^2)$', '(b) $2x\\cos(x^2)\\sqrt{1 + \\sin^4(x^2)}$'],
   };
-  assert.equal(questionNumberOf(qCalc), 3);
+  assert.equal(sharedQuestionNumberOf(qCalc), 3);
   const qb = questionBoard(qCalc, { style: 'quick' });
   assert.ok(qb && qb.board.title === 'Question 3');
   assert.match(qb.board.beats[0].say, /^Question three\./);

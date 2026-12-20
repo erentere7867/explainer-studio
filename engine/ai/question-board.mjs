@@ -8,8 +8,6 @@ import { SUB_REV, SUP_MAP, SUP_REV, inWords, mapSpoken, speakFormulas, speakSymb
 import { mathSpans, splitMath, stripOptionLabel } from '../shared/text.mjs';
 import { knowsLevel } from './topic.mjs';
 
-export { cleanQuestionText, questionNumberOf };
-
 export function boardText(s, { tex = true } = {}) {
   return (tex ? splitMath(s) : [s]).map((part, i) => {
     if (i % 2) return part;
@@ -136,14 +134,17 @@ function speakBigOps(s) {
 }
 
 const SPEECH_RULES = [
+  [/\\(?:left|right)([()[\]|.])/g, '$1'],
+  [/\{\s*(\([^()]+\))\s*\}/g, '$1'],
   [/∫\s*from\s+([^\s]+)\s+to\s+([^\s]+)\s*/gi, 'the integral from $1 to $2 of '],
   [/\\(?:frac|tfrac|dfrac)\{([^{}]+)\}\{([^{}]+)\}/g, '$1 over $2'], [/\\sqrt\{([^{}]+)\}|\bsqrt\(([^)]+)\)/gi, (_, a, b) => `the square root of ${a ?? b}`],
+  [/\\sqrt\s*(?=\{)/gi, ' the square root of '],
   [/\bsqrt\b/gi, 'square root of '],
   [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)\s*\^\s*(?:\{\s*([2-9]|n|k)\s*\}|([2-9]|n|k))(?=\s*[(A-Za-z0-9\\])/g, (_, f, e1, e2) => ` ${FN_WORDS[f]} ${ORD_POW[e1 ?? e2]} of `],
   [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)(?=\s*\()/g, (_, f) => ` ${FN_WORDS[f]} of `],
   [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)\b/g, (_, f) => ` ${FN_WORDS[f]} `],
   [/\b(sin|cos|tan)(?=\s*\()/g, (_, f) => `${FN_WORDS[f]} of `], [/\bln\b/g, 'natural log '],
-  [/\\infty\b|∞/g, ' infinity '], [/\\(pi|theta|lambda)\b/g, ' $1 '], [/\\(?:left|right)([()[\]|.])/g, '$1'], [/\\[,;:! ]/g, ' '],
+  [/\\infty\b|∞/g, ' infinity '], [/\\(pi|theta|lambda)\b/g, ' $1 '], [/\\[,;:! ]/g, ' '],
   [/\\times|×/g, ' times '], [/\\cdot|·/g, ' dot '], [/\\div|÷/g, ' divided by '], [/\\pm|±/g, ' plus or minus '], [/\\approx|≈/g, ' approximately '],
   [/\\(?:to|rightarrow|Rightarrow)|[→⇒]/g, ' yields '], [/\\Delta|[Δ∆]/g, 'delta '],
   [/([A-Za-z])'\(([^)]+)\)/g, '$1 prime of $2'], [/([A-Za-z])'(?![A-Za-z])/g, '$1 prime '], [/([A-Za-z0-9)])\s*\(\s*x\s*\)/g, '$1 of x'],
