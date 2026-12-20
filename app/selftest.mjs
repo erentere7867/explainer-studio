@@ -2338,12 +2338,19 @@ try {
         hlDb.close();
       } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
 
-      // Media route serves only allow-listed browser modules under /engine/shared/ and blocks server-only fs.mjs and traversal
+      // Media route serves every allow-listed browser module under /engine/shared/ (plus its transitive relative imports) and blocks server-only fs.mjs and traversal
       const sharedCheck = await callAs(aliceCk, '/engine/shared/answer-check.mjs');
       assert.equal(sharedCheck.status, 200);
       assert.match(sharedCheck.headers.get('content-type') || '', /javascript/);
-      assert.equal((await callAs(aliceCk, '/engine/shared/expr.mjs')).status, 200);
-      assert.equal((await callAs(aliceCk, '/engine/shared/units.mjs')).status, 200);
+      for (const mod of ['answer-check.mjs', 'expr.mjs', 'speech.mjs', 'units.mjs']) {
+        const mr = await callAs(aliceCk, `/engine/shared/${mod}`);
+        assert.equal(mr.status, 200, `/engine/shared/${mod} must be served`);
+        const src = await mr.text();
+        for (const [, rel] of src.matchAll(/from\s+['"](\.\/[^'"]+)['"]/g)) {
+          const dep = await callAs(aliceCk, `/engine/shared/${rel.slice(2)}`);
+          assert.equal(dep.status, 200, `transitive browser import ${mod} -> ${rel} must be served`);
+        }
+      }
       assert.equal((await callAs(aliceCk, '/engine/shared/fs.mjs')).status, 404);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/../ai/provider.mjs')).status, 200);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/bad..file.mjs')).status, 200);
