@@ -27,8 +27,15 @@ body.signin { overflow: auto; min-height: 100dvh; background: var(--ambient), va
 .si-btn { width: 100%; min-height: 52px; }
 .si-row { display: flex; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
 .si-fine { margin: 0; color: var(--faint); font-size: var(--fs-sm); text-align: center; }
+.si-note { margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-sm); }
+.si-note[hidden] { display: none; }
 .si-err { margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-sm); }
 .si-err[hidden] { display: none; }
+.si-pw-wrap { position: relative; display: flex; align-items: center; }
+.si-pw-wrap .si-input { width: 100%; padding-right: 68px; }
+.si-pw-toggle { position: absolute; right: 8px; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-full); background: transparent; color: var(--muted); font: 600 var(--fs-sm)/1 inherit; cursor: pointer; }
+.si-pw-toggle:hover { color: var(--ink); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .si-head img { box-shadow: none; }
 .si-provider { box-shadow: none; border-radius: var(--r-full); }
 .si-btn { border-radius: var(--r-full); }

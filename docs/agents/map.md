@@ -71,8 +71,9 @@ Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOv
 **Where:**
 - `server.mjs` wires everything: config, SQLite, auth, billing, jobs, and the ordered list of route handlers.
 - `config.mjs` reads every `APP_*` environment variable. New settings go there.
-- Routes, one file per area in `routes/`: `account` (atomic idle pre-check and upload-cache purge before account deletion), `auth` (IP rate
-  limits on email verify, native nonce, and native Google/Apple sign-in), `agent` (assistant), `jobs` (uploads with
+- Routes, one file per area in `routes/`: `account` (atomic idle pre-check and upload-cache purge before account deletion,
+  password set/change), `auth` (email routing, password sign-up/sign-in, IP rate limits on email verify, native nonce,
+  and native Google/Apple sign-in), `agent` (assistant), `jobs` (uploads with
   quota + pre-multipart `canUpload` check, topic requests with cache check before upload bucket & quota/active-slot
   check before job creation, course/job cheat sheets with `tz` + 15 s rev cache, `$0` `personalFocus` metadata),
   `lessons` (quota + abort-wired mid-lesson changes, corrupt-segment skipping, `<1 s` resume write dedup), `learning`
@@ -96,8 +97,8 @@ Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOv
   `jobs/media.mjs` (aspect-preserving screenshot/photo `downscale`), `jobs/runner.mjs` (spawns the
   engine with a watchdog, isolated lanes including `extract`, and process-group kill), `jobs/live.mjs` (streams boards
   over SSE), `state.mjs` (engine events → job state).
-- Accounts and money: `auth.mjs` (email code with send-failure rollback, throttled `hits`/`codes` sweeps, Google, Apple;
-  session cookie), `entitlements.mjs` (what a plan allows), `billing.mjs` + `billing-paddle.mjs` (web) +
+- Accounts and money: `auth.mjs` (salted scrypt passwords, email routing to password/code/signup, email code with
+  send-failure rollback, throttled `hits`/`codes` sweeps, Google, Apple; session cookie), `entitlements.mjs` (what a plan allows), `billing.mjs` + `billing-paddle.mjs` (web) +
   `billing-revenuecat.mjs` (app stores).
 - Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, idempotent `securityHeaders`, CSP), `sse.mjs`
   (2 MB per-client backpressure cap), `sqlite.mjs`, `mail.mjs`, `push.mjs`.

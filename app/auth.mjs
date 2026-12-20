@@ -1,11 +1,31 @@
-// Accounts without passwords: a 6-digit code mailed to the student, or Google / Apple sign-in. A session is a random
-// token in an HttpOnly cookie; the database keeps only its hash, so a leaked copy of the database signs nobody in.
-import { createHash, createPublicKey, randomBytes, randomInt, timingSafeEqual, verify } from 'node:crypto';
+// Accounts: email + password, a 6-digit code mailed to the student, or Google / Apple sign-in. Passwords are stored
+// with per-user salted scrypt hashes; sessions keep only a token hash in SQLite so a leaked copy signs nobody in.
+import { createHash, createPublicKey, randomBytes, randomInt, scrypt, timingSafeEqual, verify } from 'node:crypto';
+import { promisify } from 'node:util';
 
+const scryptAsync = promisify(scrypt);
 const SESSION_DAYS = 60, CODE_MS = 10 * 60e3, CODE_TRIES = 5, RESEND_S = 30;
+const PW_MIN = 8, PW_MAX = 128, SCRYPT_LEN = 64, DUMMY_SALT = '00'.repeat(16);
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), { status });
+
+function checkPassword(raw) {
+  if (typeof raw !== 'string' || raw.length < PW_MIN) throw fail(400, `Use a password of at least ${PW_MIN} characters.`);
+  if (raw.length > PW_MAX) throw fail(400, `Password must be at most ${PW_MAX} characters.`);
+  return raw;
+}
+async function hashPassword(raw) {
+  const pw = checkPassword(raw), salt = randomBytes(16).toString('hex');
+  return { passwordHash: (await scryptAsync(pw, salt, SCRYPT_LEN)).toString('hex'), salt };
+}
+async function verifyPassword(raw, passwordHash, salt) {
+  const validInput = typeof raw === 'string' && raw.length <= PW_MAX;
+  const derived = await scryptAsync(validInput ? raw : '', salt || DUMMY_SALT, SCRYPT_LEN);
+  if (!validInput || !passwordHash || !salt) return false;
+  const stored = Buffer.from(passwordHash, 'hex');
+  return stored.length === derived.length && timingSafeEqual(derived, stored);
+}
 
 /** OpenID Connect providers. The id token comes back by form POST, so no client secret and no third-party script. */
 export const PROVIDERS = {
@@ -123,6 +143,70 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return db.getUserByEmail(email) || db.createUser({ email });
   }
 
+  // ── email routing and passwords ──────────────────────────────────────────────────────────────────────────────────
+  /** Routes an email on the sign-in screen: password prompt if the account has one, a sent code if it doesn't, or signup if new. */
+  async function continueEmail(req, rawEmail) {
+    const email = cleanEmail(rawEmail);
+    if (!allow(`chk:${clientIp(req)}`, 60, 3600e3)) throw fail(429, 'Too many tries. Wait a little and try again.');
+    const user = db.getUserByEmail(email);
+    if (!user) return { next: 'signup' };
+    if (user.password_hash) return { next: 'password' };
+    return { next: 'code', ...(await startEmail(req, email)) };
+  }
+
+  /** Creates a new student account with a password; never overwrites or attaches a password to an existing email. */
+  async function registerPassword(req, rawEmail, rawPassword) {
+    const email = cleanEmail(rawEmail);
+    checkPassword(rawPassword);
+    const ipKey = `reg:${clientIp(req)}`;
+    if (!allow(ipKey, 20, 3600e3)) throw fail(429, 'Too many accounts created. Try again in an hour.');
+    const ipEntry = hits.get(ipKey);
+    const conflict = (u) => Object.assign(
+      fail(409, u.password_hash ? 'An account with this email already exists. Sign in with your password.' : 'An account with this email already exists. Sign in with a one-time code.'),
+      { code: u.password_hash ? 'exists_password' : 'exists_code' },
+    );
+    const existing = db.getUserByEmail(email);
+    if (existing) throw conflict(existing);
+    const { passwordHash, salt } = await hashPassword(rawPassword);
+    try {
+      return db.createUser({ email, passwordHash, salt });
+    } catch (e) {
+      unhit(ipKey, ipEntry);
+      const again = db.getUserByEmail(email);
+      if (again) throw conflict(again);
+      throw e;
+    }
+  }
+
+  /** Signs in with an email and password; rate-limited per IP and per email, with uniform failure timing. */
+  async function loginPassword(req, rawEmail, rawPassword) {
+    const email = cleanEmail(rawEmail), ipKey = `pwip:${clientIp(req)}`, mailKey = `pw:${email}`;
+    if (!allow(ipKey, 30, 900e3)) throw fail(429, 'Too many sign-in attempts. Wait a few minutes and try again.');
+    const ipEntry = hits.get(ipKey);
+    if (!allow(mailKey, 10, 900e3)) { unhit(ipKey, ipEntry); throw fail(429, 'Too many sign-in attempts. Wait a few minutes and try again.'); }
+    const user = db.getUserByEmail(email);
+    if (!(await verifyPassword(rawPassword, user?.password_hash, user?.salt))) throw fail(401, 'Incorrect email or password.');
+    hits.delete(mailKey);
+    return user;
+  }
+
+  /** Sets a first password on a signed-in account, or changes it after checking the current password. */
+  async function setPassword(req, userId, { currentPassword, newPassword } = {}) {
+    checkPassword(newPassword);
+    const user = db.getUserById(userId);
+    if (!user) throw fail(401, 'sign in first');
+    if (user.password_hash) {
+      if (!allow(`pwchg:${userId}`, 10, 900e3)) throw fail(429, 'Too many tries. Wait a few minutes and try again.');
+      if (!(await verifyPassword(currentPassword, user.password_hash, user.salt))) throw fail(400, 'Current password is not right.');
+      hits.delete(`pwchg:${userId}`);
+    }
+    const { passwordHash, salt } = await hashPassword(newPassword);
+    const updated = db.setUserPassword(userId, passwordHash, salt);
+    const sid = readCookie(req, 'sid');
+    if (sid) db.deleteOtherSessions?.(userId, sha(sid));
+    return updated;
+  }
+
   // ── Google and Apple ─────────────────────────────────────────────────────────────────────────────────────────────
   const keys = new Map();  // provider -> { at, list }
   async function keyFor(provider, kid) {
@@ -202,5 +286,5 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return userForIdentity(provider, who);
   }
 
-  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, startEmail, verifyEmail, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
+  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, startEmail, verifyEmail, continueEmail, registerPassword, loginPassword, setPassword, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
 }

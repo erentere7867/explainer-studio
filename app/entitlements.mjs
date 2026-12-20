@@ -77,7 +77,7 @@ export function accountSummary(db, user, extra = {}) {
   const sub = plan.id === 'owner' ? null : grantOf(db.subscriptionsOf?.(user.id) || []);
   return {
     ...extra, subscription: sub?.provider ? { provider: sub.provider, status: sub.status } : null,
-    user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role },
+    user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role, hasPassword: Boolean(user.has_password || user.password_hash) },
     plan: shown(plan), usage, planUntil: plan.id === user.plan ? user.plan_until || null : null,
     credits: plan.id === 'owner' ? null : Math.max(0, plan.monthlyLessons - usage.lessonsMonth),  // lessons left this month
     plans: ['free', ...PAID].map((id) => shown(PLANS[id])),

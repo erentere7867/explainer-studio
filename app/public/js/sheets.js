@@ -2,7 +2,7 @@
 import { cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, appStore, inApp, loadAccount, loadOverview, logout, look, manageSubscription, restorePurchases, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, appStore, inApp, loadAccount, loadOverview, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -303,6 +303,34 @@ function planCard(acc) {
     planActions(acc));
 }
 
+function passwordSheet({ hasPassword, onSaved }) {
+  const cur = hasPassword ? h('input', { class: 'input', type: 'password', autocomplete: 'current-password', maxlength: 128, placeholder: 'Current password' }) : null;
+  const next = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 8, maxlength: 128, placeholder: 'At least 8 characters' });
+  const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const saveBtn = h('button', { class: 'btn primary', onclick: save }, hasPassword ? 'Change password' : 'Set password');
+  async function save() {
+    err.hidden = true;
+    saveBtn.disabled = true;
+    try {
+      await savePassword({ ...(cur && { currentPassword: cur.value }), newPassword: next.value });
+      close();
+      toast('Password saved.');
+      onSaved?.();
+    } catch (e) { err.textContent = friendly(e); err.hidden = false; saveBtn.disabled = false; }
+  }
+  for (const el of [cur, next].filter(Boolean)) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  const close = sheet({
+    title: hasPassword ? 'Change password' : 'Set a password',
+    body: [
+      cur ? h('label', { class: 'field' }, h('span', {}, 'Current password'), cur) : null,
+      h('label', { class: 'field' }, h('span', {}, 'New password'), next),
+      err,
+    ],
+    foot: [h('button', { class: 'btn quiet', onclick: () => close() }, 'Cancel'), saveBtn],
+  });
+  setTimeout(() => (cur || next).focus(), 80);
+}
+
 export function openAccountSheet() {
   const wrapBody = h('div', { class: 'account-sheet' });
   let overview = store.overview, devMetrics = null;
@@ -341,6 +369,10 @@ export function openAccountSheet() {
           stat(String(counts.secure || 0), 'Ideas secured'),
           stat(String(totalLessons), 'Lessons built'),
           stat(String(overview?.mistakeRadar?.length || 0), 'Slip patterns'))),
+      h('div', { class: 'group' }, h('h3', {}, 'Sign-in'),
+        h('p', { class: 'muted small', style: { margin: 0 } }, acc.user?.hasPassword ? 'Password set. You can also sign in with a one-time code.' : 'No password set yet. Add one to sign in without a one-time code.'),
+        h('div', { class: 'row-actions' },
+          h('button', { class: 'btn secondary sm', onclick: () => passwordSheet({ hasPassword: !!acc.user?.hasPassword, onSaved: draw }) }, acc.user?.hasPassword ? 'Change password' : 'Set password'))),
       h('div', { class: 'group' }, h('h3', {}, 'Your data'),
         h('div', { class: 'row-actions' },
           h('a', { class: 'btn secondary sm', href: '/api/account/export', download: 'explainer-studio-data.json' }, 'Download my data'),

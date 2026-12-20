@@ -1580,11 +1580,48 @@ try {
     })).status, 400);
     assert.equal((await (await callAs(aliceCk, '/api/account')).json()).plan.id, 'free');
 
-    // Signed out, the app opens on the sign-in page; a student can download their data and delete their account
+    // Signed out, the app opens on the sign-in page; a student can sign up with a password, download their data, and delete their account
     const signedOut = await fetch(v2Base + '/');
-    assert.match(await signedOut.text(), /id="si-email"/);
+    const signInHtml = await signedOut.text();
+    assert.match(signInHtml, /id="si-email"/);
+    assert.match(signInHtml, /id="si-signup"/);
+    assert.match(signInHtml, /id="si-password"/);
     assert.equal((await fetch(v2Base + '/signin.js')).status, 200);
     assert.deepEqual(await (await fetch(v2Base + '/api/auth/options')).json(), { providers: [], native: { google: null, apple: false } });
+    const postAuth = (path, body) => fetch(v2Base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.deepEqual(await (await postAuth('/api/auth/email/continue', { email: 'dana@example.com' })).json(), { next: 'signup' });
+    assert.equal((await (await postAuth('/api/auth/email/continue', { email: 'alice@example.com' })).json()).next, 'code');
+    const regBad = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'short' });
+    assert.equal(regBad.status, 400);
+    const regExistsCode = await postAuth('/api/auth/password/register', { email: 'alice@example.com', password: 'pass1234' });
+    assert.equal(regExistsCode.status, 409);
+    assert.equal((await regExistsCode.json()).code, 'exists_code');
+    const regOk = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'pass1234' });
+    assert.equal(regOk.status, 200);
+    const danaCk = regOk.headers.getSetCookie().find((c) => c.startsWith('sid=')).split(';')[0];
+    assert.equal((await (await callAs(danaCk, '/api/account')).json()).user.hasPassword, true);
+    assert.deepEqual(await (await postAuth('/api/auth/email/continue', { email: 'dana@example.com' })).json(), { next: 'password' });
+    const regDup = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'pass1234' });
+    assert.equal(regDup.status, 409);
+    assert.equal((await regDup.json()).code, 'exists_password');
+    assert.equal((await postAuth('/api/auth/password/login', { email: 'dana@example.com', password: 'wrong123' })).status, 401);
+    const loginOk = await postAuth('/api/auth/password/login', { email: 'DANA@example.com', password: 'pass1234' });
+    assert.equal(loginOk.status, 200);
+    const danaCk2 = loginOk.headers.getSetCookie().find((c) => c.startsWith('sid=')).split(';')[0];
+    // Changing password requires current password and revokes other sessions while keeping the current one
+    assert.equal((await callAs(danaCk2, '/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: 'wrong123', newPassword: 'newpass99' }) })).status, 400);
+    assert.equal((await callAs(danaCk2, '/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: 'pass1234', newPassword: 'newpass99' }) })).status, 200);
+    assert.equal((await callAs(danaCk, '/api/account')).status, 401);
+    assert.equal((await callAs(danaCk2, '/api/account')).status, 200);
+    // A password account can still sign in with a one-time code fallback
+    const danaCodeCk = await signIn(v2Base, 'dana@example.com', v2Data);
+    assert.equal((await (await callAs(danaCodeCk, '/api/account')).json()).user.email, 'dana@example.com');
+    // An existing passwordless account can add a password while signed in
+    assert.equal((await (await callAs(aliceCk, '/api/account')).json()).user.hasPassword, false);
+    assert.equal((await callAs(aliceCk, '/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newPassword: 'alice999' }) })).status, 200);
+    assert.equal((await (await callAs(aliceCk, '/api/account')).json()).user.hasPassword, true);
+    assert.equal((await postAuth('/api/auth/password/login', { email: 'alice@example.com', password: 'alice999' })).status, 200);
+    assert.equal((await callAs(danaCodeCk, '/api/account', { method: 'DELETE' })).status, 200);
     const { nonce: liveNonce } = await (await fetch(v2Base + '/api/auth/native/nonce', { method: 'POST' })).json();
     assert.match(liveNonce, /^[\w-]{22}$/);
     assert.equal((await fetch(v2Base + '/api/auth/native/apple', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: 'x.y.z', nonce: liveNonce }) })).status, 404);  // Apple isn't set up here
@@ -1947,6 +1984,41 @@ try {
       await assert.rejects(auth.nativeSignIn('google', { idToken: token({ ...good, nonce: 'other' }), nonce: n4 }), /nonce/);
       await assert.rejects(auth.nativeSignIn('google', { idToken: token({ ...good, nonce: n4 }), nonce: n4 }), /expired/);  // a failed try spends it too
       assert.throws(() => createAuth({ db: authDb, ownerEmail: 's1@x.test', mailer: {} }), /already belongs/);
+
+      // Password accounts: continueEmail routes new -> signup, code-only -> code, password -> password;
+      // scrypt hashes never leak through sessionUser or exportUser; login is rate-limited and resets on success.
+      const mailedBefore = mailed.length;
+      const pwReq = (ip = '10.8.8.8') => ({ headers: {}, socket: { remoteAddress: ip } });
+      assert.deepEqual(await auth.continueEmail(pwReq(), 'fresh@x.test'), { next: 'signup' });
+      assert.equal(mailed.length, mailedBefore);  // new email does not send a code automatically
+      const existingCode = await auth.continueEmail(pwReq('10.8.8.7'), 's1@x.test');
+      assert.equal(existingCode.next, 'code');
+      assert.equal(mailed.length, mailedBefore + 1);
+      await assert.rejects(auth.registerPassword(pwReq(), 'fresh@x.test', '1234567'), { status: 400 });
+      await assert.rejects(auth.registerPassword(pwReq(), 's1@x.test', 'pass1234'), (e) => e.status === 409 && e.code === 'exists_code');
+      const pwUser = await auth.registerPassword(pwReq(), 'Fresh@x.test', 'pass1234');
+      assert.equal(pwUser.email, 'fresh@x.test');
+      assert.ok(pwUser.password_hash && pwUser.salt && pwUser.password_hash !== 'pass1234');
+      assert.deepEqual(await auth.continueEmail(pwReq(), 'fresh@x.test'), { next: 'password' });
+      assert.equal(mailed.length, mailedBefore + 1);  // password account does not send a code automatically
+      await assert.rejects(auth.registerPassword(pwReq(), 'fresh@x.test', 'other999'), (e) => e.status === 409 && e.code === 'exists_password');
+      await assert.rejects(auth.loginPassword(pwReq(), 'fresh@x.test', 'wrong123'), { status: 401 });
+      await assert.rejects(auth.loginPassword(pwReq(), 'nobody@x.test', 'pass1234'), { status: 401 });
+      await assert.rejects(auth.loginPassword(pwReq(), 's1@x.test', 'pass1234'), { status: 401 });
+      assert.equal((await auth.loginPassword(pwReq(), 'FRESH@x.test', 'pass1234')).id, pwUser.id);
+      const pwHeaders = {}, pwRes = { appendHeader: (k, v) => { (pwHeaders[k] ||= []).push(v); } };
+      auth.startSession({ headers: {}, socket: {} }, pwRes, pwUser);
+      const pwSid = pwHeaders['Set-Cookie'][0].match(/^sid=([^;]+)/)[1];
+      const sessUser = auth.userOf({ headers: { cookie: `sid=${pwSid}` } });
+      assert.equal(sessUser.has_password, 1);
+      assert.equal('password_hash' in sessUser, false);
+      assert.equal('salt' in sessUser, false);
+      const expPw = authDb.exportUser(pwUser.id);
+      assert.equal('password_hash' in expPw.user, false);
+      assert.equal('salt' in expPw.user, false);
+      for (let i = 0; i < 10; i++) await assert.rejects(auth.loginPassword(pwReq(`10.7.0.${i}`), 'fresh@x.test', 'wrong123'), { status: 401 });
+      await assert.rejects(auth.loginPassword(pwReq('10.7.0.99'), 'fresh@x.test', 'pass1234'), { status: 429 });
+      console.log('ok app: password accounts register, route email/code/password, hash with scrypt, and rate-limit logins');
 
       // Billing: events from any provider set the plan; an older event never undoes a newer one
       const { createBilling } = await import('./billing.mjs');

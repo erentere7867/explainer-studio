@@ -14,6 +14,10 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {}, p
       if (!name || name.length > 60) return reply(res, 400, { error: 'name must be 1 to 60 characters' });
       return reply(res, 200, summary({ ...user, ...db.setUserName(user.id, name) }));
     }
+    if (p === '/api/account/password' && req.method === 'POST') {
+      const updated = await auth.setPassword(req, user.id, await readJson(req, 4096));
+      return reply(res, 200, summary({ ...user, ...updated, has_password: 1 }));
+    }
     // Everything the app keeps about the student, as one JSON file.
     if (p === '/api/account/export' && req.method === 'GET') {
       return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="explainer-studio-data.json"' });

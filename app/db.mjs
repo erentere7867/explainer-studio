@@ -112,9 +112,11 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     insertUser: q('INSERT INTO users (id, email, name, password_hash, salt, plan, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     setUserPlan: q('UPDATE users SET plan = ?, plan_until = ?, updated_at = ? WHERE id = ?'),
     setUserName: q('UPDATE users SET name = ?, updated_at = ? WHERE id = ?'),
+    setUserPassword: q('UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?'),
     insertSession: q('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
-    getSession: q('SELECT s.expires_at, u.id, u.email, u.name, u.plan, u.plan_until, u.role, u.created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
+    getSession: q('SELECT s.expires_at, u.id, u.email, u.name, u.plan, u.plan_until, u.role, (u.password_hash IS NOT NULL) AS has_password, u.created_at, u.updated_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
     deleteSession: q('DELETE FROM sessions WHERE token_hash = ?'),
+    deleteOtherSessions: q('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?'),
     getIdentity: q('SELECT u.* FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?'),
     addIdentity: q('INSERT OR IGNORE INTO identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)'),
     // A provider's events can arrive late or twice: an older one never overwrites a newer one.
@@ -173,9 +175,9 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     },
     getUserById: (id) => st.getUserById.get(String(id || '')) || null,
     getUserByEmail: (email) => { const c = normEmail(email); return c ? st.getUserByEmail.get(c) || null : null; },
-    createUser({ id = randomBytes(8).toString('hex'), email, name }) {
+    createUser({ id = randomBytes(8).toString('hex'), email, name, passwordHash = null, salt = null }) {
       const now = Date.now(), clean = normEmail(email);
-      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], null, null, 'free', 'student', now, now);
+      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], passwordHash, salt, 'free', 'student', now, now);
       return st.getUserById.get(id);
     },
     userByIdentity: (provider, subject) => st.getIdentity.get(provider, subject) || null,
@@ -217,6 +219,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     /** The plan cache that entitlements read; only the billing layer writes it, with the paid period's end. */
     setUserPlan: (id, plan, until = null) => { st.setUserPlan.run(plan, until, Date.now(), id); return st.getUserById.get(id) || null; },
     setUserName: (id, name) => { st.setUserName.run(name, Date.now(), id); return st.getUserById.get(id) || null; },
+    setUserPassword: (id, passwordHash, salt) => { st.setUserPassword.run(passwordHash, salt, Date.now(), id); return st.getUserById.get(id) || null; },
 
     createSession: ({ tokenHash, userId, expiresAt }) => st.insertSession.run(tokenHash, userId, Date.now(), expiresAt),
     /** The signed-in user for a session, or null once it has expired. */
@@ -228,6 +231,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       return user;
     },
     deleteSession: (tokenHash) => { if (tokenHash) st.deleteSession.run(tokenHash); },
+    deleteOtherSessions: (userId, keepTokenHash) => st.deleteOtherSessions.run(userId, keepTokenHash || ''),
     pruneSessions: () => st.pruneSessions.run(Date.now()),
 
     upsertJob(userId, job) {

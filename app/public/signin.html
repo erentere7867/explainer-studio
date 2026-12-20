@@ -40,7 +40,45 @@
       <input class="input si-input" id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@school.edu" required>
       <button class="btn primary si-btn" type="submit">Continue with email</button>
     </form>
-    <p class="si-fine">We'll email you a 6-digit code. No password to remember.</p>
+    <button class="btn secondary si-btn" type="button" id="si-go-signup">Sign up with password</button>
+    <p class="si-fine">Sign in with a password or a 6-digit email code.</p>
+  </section>
+
+  <section class="si-card" data-step="signup" hidden>
+    <h2>Create your account</h2>
+    <p class="si-lead">Choose a password so you can sign in anytime.</p>
+    <form class="si-form" id="si-signup">
+      <label class="si-label" for="signup-email">Email</label>
+      <input class="input si-input" id="signup-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@school.edu" required>
+      <label class="si-label" for="signup-password">Password</label>
+      <div class="si-pw-wrap">
+        <input class="input si-input" id="signup-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="At least 8 characters" required>
+        <button class="si-pw-toggle" type="button" data-toggle="signup-password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <button class="btn primary si-btn" type="submit">Create account</button>
+    </form>
+    <button class="btn secondary si-btn" type="button" id="si-signup-code">Use a one-time code instead</button>
+    <div class="si-row">
+      <button class="btn quiet sm" type="button" id="si-signup-back">Use another email</button>
+    </div>
+  </section>
+
+  <section class="si-card" data-step="password" hidden>
+    <h2>Enter your password</h2>
+    <p class="si-lead">Sign in as <b id="si-pw-for"></b>.</p>
+    <form class="si-form" id="si-password">
+      <input class="sr-only" id="pw-email" name="email" type="email" autocomplete="username" tabindex="-1" readonly>
+      <label class="si-label" for="password">Password</label>
+      <div class="si-pw-wrap">
+        <input class="input si-input" id="password" name="password" type="password" autocomplete="current-password" maxlength="128" placeholder="Your password" required>
+        <button class="si-pw-toggle" type="button" data-toggle="password" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <button class="btn primary si-btn" type="submit">Sign in</button>
+    </form>
+    <button class="btn secondary si-btn" type="button" id="si-use-code">Sign in with a one-time code</button>
+    <div class="si-row">
+      <button class="btn quiet sm" type="button" id="si-pw-back">Use another email</button>
+    </div>
   </section>
 
   <section class="si-card" data-step="code" hidden>
@@ -52,10 +90,12 @@
     </form>
     <div class="si-row">
       <button class="btn quiet sm" type="button" id="si-back">Use another email</button>
+      <button class="btn quiet sm" type="button" id="si-code-pw" hidden>Use password instead</button>
       <button class="btn quiet sm" type="button" id="si-resend" disabled>Send a new code</button>
     </div>
   </section>
 
+  <p class="si-note" id="si-note" role="status" hidden></p>
   <p class="si-err" id="si-err" role="alert" hidden></p>
 </main>
 <script type="module" src="/signin.js"></script>

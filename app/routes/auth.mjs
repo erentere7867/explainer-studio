@@ -6,10 +6,26 @@ export function createAuthRoutes({ auth }) {
   return async function handleAuthRoute(req, res, url) {
     const p = url.pathname, post = req.method === 'POST';
     if (p === '/api/auth/options' && req.method === 'GET') return reply(res, 200, { providers: auth.enabled, native: auth.native });
+    if (p === '/api/auth/email/continue' && post) return reply(res, 200, await auth.continueEmail(req, (await readJson(req, 4096)).email));
     if (p === '/api/auth/email/start' && post) return reply(res, 200, await auth.startEmail(req, (await readJson(req, 4096)).email));
     if (p === '/api/auth/email/verify' && post) {
       if (!auth.allow(`verify:${auth.clientIp(req)}`, 60, 3600e3)) return reply(res, 429, { error: 'Too many tries. Wait a little and try again.' });
       const body = await readJson(req, 4096), user = auth.verifyEmail(body.email, body.code);
+      auth.startSession(req, res, user);
+      return reply(res, 200, { ok: true });
+    }
+    if (p === '/api/auth/password/register' && post) {
+      try {
+        const body = await readJson(req, 4096), user = await auth.registerPassword(req, body.email, body.password);
+        auth.startSession(req, res, user);
+        return reply(res, 200, { ok: true });
+      } catch (e) {
+        if (e?.code) return reply(res, e.status || 400, { error: e.message, code: e.code });
+        throw e;
+      }
+    }
+    if (p === '/api/auth/password/login' && post) {
+      const body = await readJson(req, 4096), user = await auth.loginPassword(req, body.email, body.password);
       auth.startSession(req, res, user);
       return reply(res, 200, { ok: true });
     }
