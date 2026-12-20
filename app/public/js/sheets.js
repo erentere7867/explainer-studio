@@ -1,15 +1,25 @@
 // Modal sheets (settings, help, new question, account, concept detail, confirm/rename) and the library drawer.
-import { cleanQText, fill, h, icon, rich, toast } from './dom.js';
+import { cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
-import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, appStore, inApp, loadAccount, loadReviewOverview, logout, look, manageSubscription, restorePurchases, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LABEL, LONG, api, choosePlan, currentSettings, deleteAccount, fetchConceptDetail, fetchDevMetrics, friendly, getSetting, appStore, inApp, loadAccount, loadOverview, logout, look, manageSubscription, restorePurchases, refresh, saveName, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function sheet({ title, body, foot, label, cls = '' }) {
   const prev = document.activeElement;
-  const close = () => { wrap.remove(); document.removeEventListener('keydown', esc); prev?.focus?.(); };
-  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') return close();
+    if (e.key !== 'Tab') return;
+    const dialog = wrap.querySelector('.sheet');
+    const items = [...(dialog?.querySelectorAll(FOCUSABLE) || [])].filter((el) => el.offsetParent !== null);
+    if (!items.length) { e.preventDefault(); dialog?.focus?.(); return; }
+    const first = items[0], last = items[items.length - 1], cur = document.activeElement;
+    if (e.shiftKey && (cur === first || cur === dialog || !dialog.contains(cur))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (cur === last || !dialog.contains(cur))) { e.preventDefault(); first.focus(); }
+  };
   const wrap = h('div', { class: 'sheet-wrap' },
     h('div', { class: 'scrim', onclick: close }),
     h('section', { class: `sheet ${cls}`.trim(), tabindex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': label || title },
@@ -17,7 +27,7 @@ export function sheet({ title, body, foot, label, cls = '' }) {
       h('div', { class: 'sheet-body' }, body),
       foot ? h('footer', { class: 'sheet-foot' }, foot) : null));
   layer().append(wrap);
-  document.addEventListener('keydown', esc);
+  document.addEventListener('keydown', onKey);
   setTimeout(() => wrap.querySelector('.sheet')?.focus({ preventScroll: true }), 50);
   return close;
 }
@@ -143,7 +153,7 @@ export function openHelp() {
     ['Check my work', 'Write your working on the board, then ask the tutor to check it. It marks what is right and what is not.'],
     ['Another way, Slower, Quiz me', 'Ask the tutor for a new board after this one, this board again more slowly, or practice questions. Your original lesson is always kept; Versions switches added boards on or off.'],
     ['Study sheet', 'The boards you wrote on or asked about, with the tutor’s explanations, to print or save as a PDF.'],
-    ['Numbers', 'A green underline means the number was computed by code. A dotted amber one could not be checked: check it yourself.'],
+    ['Numbers', 'A green underline means the number was verified. A dotted amber one could not be checked: check it yourself.'],
   ];
   const close = sheet({ title: 'How it works',
     body: [h('ul', { class: 'help-list' }, items.map(([t, s]) => h('li', {}, h('b', {}, t), h('span', {}, s)))), h('div', { class: 'group' }, h('h3', {}, 'Keys'), keyList())],
@@ -176,20 +186,11 @@ export async function sendQuestion({ file = null, text = '', explanation, course
 async function compressUploadImage(file, maxSide = 1600, quality = 0.85) {
   if (!file || !String(file.type || '').startsWith('image/') || file.size <= 400 * 1024) return file;
   try {
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
-      const w = img.naturalWidth || img.width, hh = img.naturalHeight || img.height;
-      if (!w || !hh) return file;
-      const scale = Math.min(1, maxSide / Math.max(w, hh));
-      if (scale === 1 && file.type === 'image/jpeg') return file;
-      const canvas = h('canvas', { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(hh * scale)) });
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
-      if (!blob || blob.size >= file.size) return file;
-      return new File([blob], String(file.name || 'upload.jpg').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified });
-    } finally { URL.revokeObjectURL(url); }
+    const scaled = await scaleImageToCanvas(file, maxSide, { fillBg: '#fff' });
+    if (!scaled || (scaled.scale === 1 && file.type === 'image/jpeg')) return file;
+    const blob = await new Promise((res) => scaled.canvas.toBlob(res, 'image/jpeg', quality));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], String(file.name || 'upload.jpg').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified });
   } catch { return file; }
 }
 
@@ -267,8 +268,6 @@ function formatDue(ms) {
   return d <= 0 ? 'Due today' : d === 1 ? 'Due tomorrow' : d < 7 ? `Due in ${d} days` : `Due ${new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 }
 
-const skel = (px) => h('div', { class: 'skeleton', style: { height: `${px}px`, borderRadius: 'var(--r-md)' } });
-
 // What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
 const SOLD_BY = { apple: 'the App Store', google: 'Google Play', paddle: 'your account on the Explainer Studio website' };
 // Who sells plans here: the phone's store inside the apps (the stores require it), Paddle on the web.
@@ -306,7 +305,7 @@ function planCard(acc) {
 
 export function openAccountSheet() {
   const wrapBody = h('div', { class: 'account-sheet' });
-  let overview = null, devMetrics = null;
+  let overview = store.overview, devMetrics = null;
   const draw = () => {
     const acc = store.account;
     if (!acc) return fill(wrapBody, skel(72), skel(120));
@@ -336,7 +335,7 @@ export function openAccountSheet() {
           h('span', { class: 'muted small' }, acc.user?.email || 'Signed in')),
         h('button', { class: 'btn secondary sm', onclick: () => { close(); go('/memory'); } }, 'Study profile')),
       isOwner ? null : planCard(acc),
-      h('div', { class: 'group' }, h('h3', {}, 'Your Study Progress'),
+      h('div', { class: 'group' }, h('h3', {}, 'Your study progress'),
         h('div', { class: 'stats-grid' },
           stat(streak ? `${streak}d` : '0d', 'Study streak'),
           stat(String(counts.secure || 0), 'Ideas secured'),
@@ -350,13 +349,13 @@ export function openAccountSheet() {
             message: 'This removes your lessons, notes, courses and progress for good. A paid plan is not cancelled by this, so cancel it first.' }) }, 'Delete account'))),
       devBox);
   };
-  const close = sheet({ title: 'Profile & Progress', body: wrapBody,
+  const close = sheet({ title: 'Profile and progress', body: wrapBody,
     foot: [h('button', { class: 'btn quiet sm grow', onclick: logout }, icon('logout'), 'Sign out'), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] });
   draw();
-  if (!store.account) loadAccount().then(draw);
-  loadReviewOverview().then((d) => { overview = d; draw(); }).catch(() => {});
+  if (!store.account) loadAccount().then(() => { if (wrapBody.isConnected) draw(); });
+  loadOverview().then((d) => { overview = d; if (wrapBody.isConnected) draw(); }).catch(() => {});
   if (store.account?.user?.role === 'owner' || store.account?.plan?.id === 'owner') {
-    fetchDevMetrics(30).then((m) => { devMetrics = m; draw(); }).catch(() => {});
+    fetchDevMetrics(30).then((m) => { devMetrics = m; if (wrapBody.isConnected) draw(); }).catch(() => {});
   }
   return close;
 }
@@ -372,6 +371,7 @@ export function openConceptSheet(name) {
     foot: [h('button', { class: 'btn quiet', onclick: () => closeSheet() }, 'Close'),
       h('button', { class: 'btn primary', onclick: () => { closeSheet(); go(`/review?concept=${encodeURIComponent(name)}`); } }, icon('quiz'), 'Drill this concept')] });
   fetchConceptDetail(name).then((d) => {
+    if (!wrapBody.isConnected) return;
     const pct = Math.round(Math.max(0, Math.min(1, Number(d?.mastery ?? 0))) * 100);
     const status = d?.status || (pct >= 80 ? 'secure' : pct >= 45 ? 'learning' : 'shaky');
     const mistakes = d?.mistakes || d?.recentMistakes || [], lessons = d?.lessons || d?.sources || [];
@@ -381,7 +381,7 @@ export function openConceptSheet(name) {
           h('span', { class: `chip ${CONCEPT_TONE[status] || ''}` }, CONCEPT_STATUS[status] || status)),
         h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })),
         h('div', { class: 'concept-due small muted' }, icon('clock'), ' ', formatDue(d?.due))),
-      mistakes.length ? h('div', { class: 'group' }, h('h3', {}, 'Recent computed mistakes'),
+      mistakes.length ? h('div', { class: 'group' }, h('h3', {}, 'Recent mistakes'),
         h('ul', { class: 'concept-mistakes' }, mistakes.slice(0, 5).map((m) => h('li', {}, icon('help'),
           h('span', {}, typeof m === 'string' ? m : (m.mistake || m.category || m.text || ''), typeof m === 'object' && m.count > 1 ? h('b', { class: 'muted' }, ` (${m.count}×)`) : null))))) : null,
       lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Source lessons'),

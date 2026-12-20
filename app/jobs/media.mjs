@@ -37,15 +37,35 @@ export function ensureCoverBackground(dataDir, job, runCmd) {
   if (!existsSync(cover)) makeCover(join(dir, job.file), cover, runCmd).catch(() => {});
 }
 
-export async function pruneOrphans({ out, dataDir, hasJob, maxAgeMs = 2 * 3600e3 }) {
+export async function pruneOrphans({
+  out, dataDir, hasJob, maxAgeMs = 2 * 3600e3,
+  db = null, activeCacheKeys = null, cacheMaxAgeMs = 30 * 86400e3, maxLessons = 500, maxExtracts = 500,
+}) {
   const cutoff = Date.now() - maxAgeMs;
   let removed = 0;
-  for (const [dir, re] of [[out, /^job-([a-f0-9]{12})(?:-|$)/], [join(dataDir, 'jobs'), /^([a-f0-9]{12})$/]]) {
+  for (const [dir, re] of [[out, /^job-([a-f0-9]{12})(?:-|$)/], [join(dataDir, 'jobs'), /^([a-f0-9]{12})$/], [join(dataDir, 'lessons'), /^job-([a-f0-9]{12})(?:-|$)/]]) {
     for (const name of await readdir(dir).catch(() => [])) {
       const m = re.exec(name);
       if (!m || hasJob(m[1])) continue;
       const full = join(dir, name), st = await stat(full).catch(() => null);
       if (st && st.mtimeMs < cutoff) { await rm(full, { recursive: true, force: true }).catch(() => {}); removed++; }
+    }
+  }
+  if (db?.pruneCaches) db.pruneCaches({ maxLessons, maxExtracts, maxAgeMs: cacheMaxAgeMs });
+  const keepKeys = db?.listLessonCacheKeys ? db.listLessonCacheKeys() : null;
+  if (keepKeys) {
+    const cacheDir = join(dataDir, 'cache', 'lessons');
+    const active = activeCacheKeys instanceof Set ? activeCacheKeys : new Set(activeCacheKeys || []);
+    for (const name of await readdir(cacheDir).catch(() => [])) {
+      const full = join(cacheDir, name);
+      if (/\.(tmp|old)$/.test(name)) {
+        const st = await stat(full).catch(() => null);
+        if (st && st.mtimeMs < cutoff) { await rm(full, { recursive: true, force: true }).catch(() => {}); removed++; }
+        continue;
+      }
+      if (keepKeys.has(name) || active.has(name)) continue;
+      await rm(full, { recursive: true, force: true }).catch(() => {});
+      removed++;
     }
   }
   return removed;

@@ -3,7 +3,7 @@
 import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
 import { courseStats, daysTo, launchPlanStep } from './courses.js';
-import { cleanQText, fill, h, icon, plural, rich, svg, toast } from './dom.js';
+import { cleanQText, fill, h, icon, localDay, plural, rich, svg, toast } from './dom.js';
 import { go } from './main.js';
 import { openConceptSheet } from './sheets.js';
 import { courseOf, currentSettings, friendly, generateCoursePlan, recentLessons, store, titleOf } from './store.js';
@@ -20,7 +20,6 @@ const STARTERS = [
   { label: 'Test me with a quick diagnostic', run: () => go('/review?mode=diagnostic') },
 ];
 
-export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00`); d.setDate(d.getDate() + n); return localDay(d); };
 const dayName = (iso, weekday = 'short') => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday, day: 'numeric', month: 'short' });
 const weekday = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday: 'short' });

@@ -18,13 +18,16 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {}, p
     if (p === '/api/account/export' && req.method === 'GET') {
       return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="explainer-studio-data.json"' });
     }
-    // Deleting an account removes its uploads, lessons and files first, then every row of the student's.
+    // Deleting an account verifies every job is idle before removing any of them, then drops every row of the student's.
     if (p === '/api/account' && req.method === 'DELETE') {
       if (plans.isOwner(user)) return reply(res, 400, { error: 'the owner account cannot be deleted' });
-      for (const job of jobs.listForUser(user)) {
-        const r = await jobs.deleteJob(job);
-        if (!r.ok) return reply(res, r.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
-      }
+      const userJobs = jobs.listForUser(user);
+      if (userJobs.some(jobs.isJobBusy)) return reply(res, 409, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      // Claim and unregister every job synchronously in one turn before awaiting disk cleanup, preventing TOCTOU.
+      const results = await Promise.all(userJobs.map((job) => jobs.deleteJob(job)));
+      const failed = results.find((r) => !r.ok);
+      if (failed) return reply(res, failed.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      await jobs.purgeAccountCaches?.(userJobs);
       db.deleteUser(user.id);
       auth.endSession(req, res);
       return reply(res, 200, { ok: true });

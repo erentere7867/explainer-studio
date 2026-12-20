@@ -65,7 +65,7 @@ const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
 } });
 reminders.start();
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory });
-const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, memory, resolveUser: (req) => auth.userOf(req)?.id || 'owner' });
+const learning = createLearning({ data: config.DATA, user: 'owner', jobs: jobs.map, context: jobs.tutorContext, llm: config.QUIZ_MODEL, db: appDb, memory, resolveUser: (req) => auth.userOf(req)?.id || null });
 jobs.setLearning(learning);
 
 const runDiskCleanup = () => {
@@ -74,8 +74,10 @@ const runDiskCleanup = () => {
   jobs.pruneOrphans().then((n) => { if (n) console.log(`orphaned outputs: ${n} removed`); }).catch(() => {});
 };
 runDiskCleanup();
-setInterval(runDiskCleanup, 6 * 3600e3).unref();
-setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); }, 3600e3).unref();
+const cleanupTimer = setInterval(runDiskCleanup, 6 * 3600e3);
+cleanupTimer.unref();
+const sessionTimer = setInterval(() => { try { appDb.pruneSessions(); } catch {} appDb.checkpoint(); }, 3600e3);
+sessionTimer.unref();
 
 const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
@@ -85,7 +87,7 @@ const authedHandlers = [
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),
   async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/practice') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
-  createJobsRoutes({ config, ledger, sse, jobs, learning, memory }),
+  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, learning, memory }),
   createLessonsRoutes({ config, db: appDb, jobs, learning }),
   createTutorRoutes({ config, db: appDb, jobs, learning, memory }),
   handleMedia.route,
@@ -119,15 +121,19 @@ const freePort = (from, host) => new Promise((ok) => {
 });
 
 let shutDown = false;
-function shutdown() {
+async function shutdown() {
   if (shutDown) return;
   shutDown = true;
+  clearInterval(cleanupTimer);
+  clearInterval(sessionTimer);
   jobs.shutdown();
   reminders.stop();
   try { server.close(); } catch {}
+  const forceExit = setTimeout(() => process.exit(0), 1500);
+  forceExit.unref?.();
+  await Promise.allSettled([closePythonPool(), jobs.closeAsync()]);
   try { appDb.close(); } catch {}
-  Promise.allSettled([closePythonPool(), jobs.closeAsync()]).finally(() => process.exit(0));
-  setTimeout(() => process.exit(0), 1500).unref();
+  process.exit(0);
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

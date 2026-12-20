@@ -153,8 +153,8 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   layer.append(inkG, marksG, optPickG, liveG);
   let boardId = null, ink = {}, tool = 'pen', color = getSetting('penColor') || INK[0], hlColor = getSetting('hlColor') || HIGHLIGHTER;
   let writing = false, armed = false, exploring = false, precise = getSetting('eraserMode') === 'precise', pencilOnly = false, targetCache = null;
-  const undo = [], listeners = new Set(), fingers = new Map();
-  let cur = null, down = null, pinching = false, offerAnchor;
+  const undo = [], listeners = new Set(), fingers = new Map(), preHydrate = new Map();
+  let cur = null, down = null, pinching = false, offerAnchor, hydrated = false;
 
   const sceneEl = () => (boardId && getFrame()?.contentDocument?.getElementById(boardId)) || null;
   const targets = ({ fresh = false } = {}) => {
@@ -174,7 +174,14 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     for (const s of list) paths.append(svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) }));
     inkG.replaceChildren(paths);
   }
-  function setStrokes(list) { undo.push([boardId, strokes()]); if (undo.length > 50) undo.shift(); ink[boardId] = list; drawInk(); onInk?.(boardId, list); }
+  function setStrokes(list) {
+    undo.push([boardId, strokes()]);
+    if (undo.length > 50) undo.shift();
+    if (!hydrated && boardId) preHydrate.set(boardId, list);
+    ink[boardId] = list;
+    drawInk();
+    onInk?.(boardId, list);
+  }
 
   function pinch(start) {
     if (fingers.size !== 2) return;
@@ -423,7 +430,20 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       if (cur?.kind === 'eraser') { finishErase(cur.erased); cur = null; }
       boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); optPickG.replaceChildren(); liveG.replaceChildren();
     },
-    setInk(all) { ink = all || {}; drawInk(); },
+    setInk(all) {
+      hydrated = true;
+      const merged = { ...(all || {}) };
+      for (const [id, local] of preHydrate) {
+        const server = Array.isArray(merged[id]) ? merged[id] : [];
+        let nextN = server.reduce((a, x) => Math.max(a, x.n || 0), 0);
+        const combined = [...server, ...local.map((s) => ({ ...s, n: ++nextN }))];
+        merged[id] = combined;
+        if (server.length) onInk?.(id, combined);
+      }
+      preHydrate.clear();
+      ink = merged;
+      drawInk();
+    },
     get state() { return { tool, color, hlColor, writing, armed, exploring, precise }; },
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
     setTool(t) { tool = t; if (armed) this.arm(false); changed(); },
@@ -443,6 +463,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       const i = undo.findLastIndex(([b]) => b === boardId);
       if (i < 0) return;
       const [[, before]] = undo.splice(i, 1);
+      if (!hydrated && boardId) preHydrate.set(boardId, before);
       ink[boardId] = before; drawInk(); onInk?.(boardId, before);
     },
     inkBox: () => (strokes().length ? bboxOf(strokes().flatMap((s) => s.pts)) : null),

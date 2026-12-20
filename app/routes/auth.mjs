@@ -16,6 +16,7 @@ export function createAuthRoutes({ auth }) {
     if (p === '/api/auth/native/nonce' && post) return reply(res, 200, { nonce: auth.nativeNonce(req) });
     const n = /^\/api\/auth\/native\/(google|apple)$/.exec(p);
     if (n && post) {
+      if (!auth.allow(`native:${auth.clientIp(req)}`, 30, 3600e3)) return reply(res, 429, { error: 'Too many tries. Wait a little and try again.' });
       auth.startSession(req, res, await auth.nativeSignIn(n[1], await readJson(req, 16 * 1024)));
       return reply(res, 200, { ok: true });
     }

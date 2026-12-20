@@ -49,13 +49,21 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     CREATE INDEX IF NOT EXISTS idx_usage_job ON usage_events(job_id);
     CREATE TABLE IF NOT EXISTS lesson_runs (job_id TEXT NOT NULL, part TEXT NOT NULL, user_id TEXT NOT NULL, style TEXT, first_board REAL, last_board REAL, stall REAL, boards INTEGER, held INTEGER, dropped INTEGER, fallbacks INTEGER, repairs INTEGER, checks INTEGER, unchecked INTEGER, usd REAL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_lesson_runs_at ON lesson_runs(at);
+    CREATE TABLE IF NOT EXISTS extract_cache (sha256 TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS usage_rollups (user_id TEXT PRIMARY KEY, total_usd REAL NOT NULL DEFAULT 0, lesson_usd_sum REAL NOT NULL DEFAULT 0, lesson_paid_count INTEGER NOT NULL DEFAULT 0, quiz_usd_sum REAL NOT NULL DEFAULT 0, quiz_paid_count INTEGER NOT NULL DEFAULT 0, cache_lessons INTEGER NOT NULL DEFAULT 0, cache_quizzes INTEGER NOT NULL DEFAULT 0, saved_usd_explicit REAL NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, thinking_tokens INTEGER NOT NULL DEFAULT 0);
   `);
   const hasColumn = (table, column) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
   if (!hasColumn('lesson_cache', 'audio_sig')) db.exec('ALTER TABLE lesson_cache ADD COLUMN audio_sig TEXT');
   if (!hasColumn('lesson_runs', 'unchecked')) db.exec('ALTER TABLE lesson_runs ADD COLUMN unchecked INTEGER');
   if (!hasColumn('question_bank', 'language')) db.exec("ALTER TABLE question_bank ADD COLUMN language TEXT NOT NULL DEFAULT ''");
-  db.exec('CREATE INDEX IF NOT EXISTS idx_question_bank_lang_level ON question_bank(language, level, uses ASC, created_at DESC)');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_question_bank_lang_level ON question_bank(language, level, uses ASC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_usage_events_daily ON usage_events(at, from_cache, usd);
+    CREATE INDEX IF NOT EXISTS idx_usage_events_user_at_id ON usage_events(user_id, at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_lesson_cache_exact_audio ON lesson_cache(exact_fp, style, cache_version, audio_sig, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_lesson_cache_loose_audio ON lesson_cache(loose_fp, style, cache_version, audio_sig, created_at DESC);
+  `);
   // Numbered schema changes, each run once in order; PRAGMA user_version records how many have run.
   const MIGRATIONS = [
     // 1. Sessions keep only a hash of their token (and every old session ends); sign-in by email code, Google or Apple;
@@ -85,7 +93,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       COALESCE(SUM(CASE WHEN from_cache = 0 THEN usd ELSE 0 END), 0),
       COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND usd > 0 THEN usd ELSE 0 END), 0),
       COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 0 AND usd > 0 THEN 1 ELSE 0 END), 0),
-      COALESCE(SUM(CASE WHEN kind IN ('quiz', 'review') AND from_cache = 0 AND usd > 0 THEN usd ELSE 0 END), 0),
+      COALESCE(SUM(CASE WHEN kind IN ('quiz', 'review', 'quiz_spare', 'review_spare') AND from_cache = 0 AND usd > 0 THEN usd ELSE 0 END), 0),
       COALESCE(SUM(CASE WHEN kind IN ('quiz', 'review') AND from_cache = 0 AND usd > 0 THEN 1 ELSE 0 END), 0),
       COALESCE(SUM(CASE WHEN kind = 'lesson' AND from_cache = 1 AND usd <= 0 THEN 1 ELSE 0 END), 0),
       COALESCE(SUM(CASE WHEN (kind = 'quiz_bank' OR (kind IN ('quiz', 'review') AND from_cache = 1)) AND usd <= 0 THEN 1 ELSE 0 END), 0),
@@ -94,6 +102,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     FROM usage_events WHERE user_id NOT IN (SELECT user_id FROM usage_rollups) GROUP BY user_id;`);
 
   const usageCache = new Map();
+  let dailyDayStart = -1, dailyUsd = 0;
+  const utcDayStart = (ms = Date.now()) => { const d = new Date(ms); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
   const st = {
     upsertOwner: q("INSERT INTO users (id, email, name, plan, role, created_at, updated_at) VALUES ('owner', ?1, 'Owner', 'owner', 'owner', ?2, ?2) ON CONFLICT(id) DO UPDATE SET email = ?1, plan = 'owner', role = 'owner', updated_at = ?2"),
     endOwnerSessions: q("DELETE FROM sessions WHERE user_id = 'owner'"),
@@ -123,13 +133,15 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     putLessonCache: q('INSERT OR REPLACE INTO lesson_cache (key, exact_fp, loose_fp, words_json, style, cache_version, source_job, source_part, plan_path, audio_sig, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     findExactCache: q('SELECT * FROM lesson_cache WHERE exact_fp = ? AND style = ? AND cache_version = ? ORDER BY created_at DESC'),
     findLooseCache: q('SELECT * FROM lesson_cache WHERE loose_fp = ? AND style = ? AND cache_version = ? ORDER BY created_at DESC'),
-    deleteCacheByJob: q('DELETE FROM lesson_cache WHERE source_job = ?'),
     deleteCacheByKey: q('DELETE FROM lesson_cache WHERE key = ?'),
+    getExtractCache: q('SELECT data_json FROM extract_cache WHERE sha256 = ?'),
+    putExtractCache: q('INSERT OR REPLACE INTO extract_cache (sha256, data_json, created_at) VALUES (?, ?, ?)'),
+    getMeta: q('SELECT value FROM meta WHERE key = ?'),
+    setMeta: q('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
     putTemplate: q('INSERT INTO question_bank (id, source_key, concepts_json, level, kind, language, template_json, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(id) DO UPDATE SET source_key=excluded.source_key, concepts_json=excluded.concepts_json, level=excluded.level, kind=excluded.kind, language=excluded.language, template_json=excluded.template_json'),
     getTemplate: q('SELECT * FROM question_bank WHERE id = ?'),
     deleteTplConcepts: q('DELETE FROM question_bank_concepts WHERE template_id = ?'),
     insertTplConcept: q('INSERT OR IGNORE INTO question_bank_concepts (template_id, concept) VALUES (?, ?)'),
-    deleteBankByJob: q('DELETE FROM question_bank WHERE source_key = ? OR source_key LIKE ?'),
     bumpTemplateUse: q('UPDATE question_bank SET uses = uses + 1 WHERE id = ?'),
     recordUsage: q('INSERT INTO usage_events (user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, credits, from_cache, ms, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     upsertRollup: q('INSERT INTO usage_rollups (user_id, total_usd, lesson_usd_sum, lesson_paid_count, quiz_usd_sum, quiz_paid_count, cache_lessons, cache_quizzes, saved_usd_explicit, input_tokens, cached_tokens, output_tokens, thinking_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET total_usd=total_usd+excluded.total_usd, lesson_usd_sum=lesson_usd_sum+excluded.lesson_usd_sum, lesson_paid_count=lesson_paid_count+excluded.lesson_paid_count, quiz_usd_sum=quiz_usd_sum+excluded.quiz_usd_sum, quiz_paid_count=quiz_paid_count+excluded.quiz_paid_count, cache_lessons=cache_lessons+excluded.cache_lessons, cache_quizzes=cache_quizzes+excluded.cache_quizzes, saved_usd_explicit=saved_usd_explicit+excluded.saved_usd_explicit, input_tokens=input_tokens+excluded.input_tokens, cached_tokens=cached_tokens+excluded.cached_tokens, output_tokens=output_tokens+excluded.output_tokens, thinking_tokens=thinking_tokens+excluded.thinking_tokens'),
@@ -173,8 +185,9 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     /** Has the whole server spent its daily AI budget (dollars, since UTC midnight)? */
     overDailyBudget() {
       if (!(dailyUsdCap < Infinity)) return false;
-      const d = new Date();
-      return st.serverUsdSince.get(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).usd >= dailyUsdCap;
+      const ds = utcDayStart();
+      if (ds !== dailyDayStart) { dailyUsd = Number(st.serverUsdSince.get(ds).usd) || 0; dailyDayStart = ds; }
+      return dailyUsd >= dailyUsdCap;
     },
 
     /** Every table that keeps a student's rows (by a user_id or user column), found from the schema so none is missed. */
@@ -224,10 +237,17 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     },
     getJob: (id) => mapJob(st.getJob.get(String(id || ''))),
     listAllJobs: () => st.listAllJobs.all().map(mapJob).filter(Boolean),
-    deleteJob: (id) => st.deleteJob.run(String(id || '')),
     purgeJobData(jobId) {
       const id = String(jobId || '');
-      if (id) tx(() => { st.deleteJob.run(id); st.deleteResumesByJob.run(id); st.deleteCacheByJob.run(id); st.deleteBankByJob.run(id, `${id}/%`); st.anonymizeUsageByJob.run(id); });
+      if (id) tx(() => { st.deleteJob.run(id); st.deleteResumesByJob.run(id); st.anonymizeUsageByJob.run(id); });
+    },
+
+    getExtractCache(sha256) {
+      const row = sha256 && st.getExtractCache.get(String(sha256));
+      return row ? safeJsonParse(row.data_json, null) : null;
+    },
+    putExtractCache(sha256, data) {
+      if (sha256 && data && typeof data === 'object') st.putExtractCache.run(String(sha256), JSON.stringify(data), Date.now());
     },
 
     upsertResume: (jobId, part, { t = 0, at = Date.now(), done = false }) => st.upsertResume.run(String(jobId), String(part), Number(t) || 0, Number(at) || Date.now(), done ? 1 : 0),
@@ -241,11 +261,42 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       st.putLessonCache.run(key, fp.exact, fp.loose, JSON.stringify(fp.words || []), style, Number(cacheVersion), sourceJob, sourcePart, planPath, audioSig, Date.now());
     },
     deleteLessonCache: (key) => st.deleteCacheByKey.run(String(key || '')),
-    findLessonCache({ fp, style, cacheVersion, audioSig = null }) {
+    listLessonCacheKeys: () => new Set(q('SELECT key FROM lesson_cache').all().map((r) => r.key)),
+    deleteLessonCacheByJobs(jobIds) {
+      const ids = [...new Set((jobIds || []).map(String).filter(Boolean))];
+      if (!ids.length) return [];
+      const marks = ids.map(() => '?').join(', ');
+      let keys = [];
+      tx(() => {
+        keys = q(`SELECT key FROM lesson_cache WHERE source_job IN (${marks})`).all(...ids).map((r) => r.key);
+        if (keys.length) q(`DELETE FROM lesson_cache WHERE source_job IN (${marks})`).run(...ids);
+      });
+      return keys;
+    },
+    pruneCaches({ maxLessons = 500, maxExtracts = 500, maxAgeMs = 30 * 86400e3 } = {}) {
+      const cutoff = Date.now() - maxAgeMs;
+      let removedKeys = [], extractsRemoved = 0;
+      tx(() => {
+        removedKeys = q(`
+          SELECT key FROM lesson_cache
+          WHERE created_at < ?1
+             OR key NOT IN (SELECT key FROM lesson_cache ORDER BY created_at DESC, rowid DESC LIMIT ?2)
+        `).all(cutoff, Math.max(0, maxLessons)).map((r) => r.key);
+        if (removedKeys.length) for (const k of removedKeys) st.deleteCacheByKey.run(k);
+        extractsRemoved = q(`
+          DELETE FROM extract_cache
+          WHERE created_at < ?1
+             OR sha256 NOT IN (SELECT sha256 FROM extract_cache ORDER BY created_at DESC, rowid DESC LIMIT ?2)
+        `).run(cutoff, Math.max(0, maxExtracts)).changes || 0;
+      });
+      return { removedKeys, lessonsRemoved: removedKeys.length, extractsRemoved };
+    },
+    findLessonCache({ fp, style, cacheVersion, audioSig = null, accept = null }) {
       if (!fp?.exact) return null;
       const version = Number(cacheVersion), exactRows = st.findExactCache.all(fp.exact, style, version);
-      if (exactRows.length) {
-        const picked = (audioSig && exactRows.find((r) => r.audio_sig === audioSig)) || exactRows[0];
+      const validExact = accept ? exactRows.filter(accept) : exactRows;
+      if (validExact.length) {
+        const picked = (audioSig && validExact.find((r) => r.audio_sig === audioSig)) || validExact[0];
         return { ...picked, words: safeJsonParse(picked.words_json, []), match: 'exact' };
       }
       if (!fp.loose) return null;
@@ -253,6 +304,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       for (const row of st.findLooseCache.all(fp.loose, style, version)) {
         const words = safeJsonParse(row.words_json, []);
         if (!sameQuestion(fp, { exact: row.exact_fp, loose: row.loose_fp, words })) continue;
+        if (accept && !accept(row)) continue;
         const hit = { ...row, words, match: 'fuzzy' };
         if (!audioSig || row.audio_sig === audioSig) return hit;
         firstMatch ||= hit;
@@ -300,19 +352,20 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     bumpTemplateUse: (id) => st.bumpTemplateUse.run(String(id || '')),
 
     recordUsage({ userId, kind, jobId = null, part = null, model = null, usage = null, inputTokens, cachedTokens, outputTokens, thinkingTokens, usd, credits = 0, fromCache = 0, ms = 0, at = Date.now() }) {
-      const uid = String(userId || 'owner'), k = String(kind || 'other'), fc = fromCache ? 1 : 0;
+      const uid = String(userId || 'owner'), k = String(kind || 'other'), fc = fromCache ? 1 : 0, ts = Number(at) || Date.now();
       const inTok = Number(inputTokens ?? usage?.input) || 0, cacheTok = Number(cachedTokens ?? usage?.cached) || 0;
       const outTok = Number(outputTokens ?? usage?.output) || 0, thinkTok = Number(thinkingTokens ?? usage?.thinking) || 0;
-      const u = Number(usd ?? usage?.usd ?? usage?.cost) || 0, isQuiz = k === 'quiz' || k === 'review';
+      const u = Number(usd ?? usage?.usd ?? usage?.cost) || 0, isQuiz = k === 'quiz' || k === 'review', isQuizSpare = k === 'quiz_spare' || k === 'review_spare';
       tx(() => {
-        st.recordUsage.run(uid, k, jobId, part, model, inTok, cacheTok, outTok, thinkTok, u, Number(credits) || 0, fc, Number(ms) || 0, Number(at) || Date.now());
+        st.recordUsage.run(uid, k, jobId, part, model, inTok, cacheTok, outTok, thinkTok, u, Number(credits) || 0, fc, Number(ms) || 0, ts);
         st.upsertRollup.run(
           uid, fc === 0 ? u : 0, k === 'lesson' && fc === 0 && u > 0 ? u : 0, k === 'lesson' && fc === 0 && u > 0 ? 1 : 0,
-          isQuiz && fc === 0 && u > 0 ? u : 0, isQuiz && fc === 0 && u > 0 ? 1 : 0,
+          (isQuiz || isQuizSpare) && fc === 0 && u > 0 ? u : 0, isQuiz && fc === 0 && u > 0 ? 1 : 0,
           k === 'lesson' && fc === 1 && u <= 0 ? 1 : 0, (k === 'quiz_bank' || (isQuiz && fc === 1)) && u <= 0 ? 1 : 0,
           fc === 1 && u > 0 ? u : 0, inTok, cacheTok, outTok, thinkTok,
         );
       });
+      if (fc === 0 && u > 0 && dailyDayStart === utcDayStart() && ts >= dailyDayStart) dailyUsd += u;
       usageCache.delete(uid);
     },
     usageSummary(userId, { monthStart = 0, dayStart = 0 } = {}) {
@@ -367,6 +420,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     },
 
     migrateLegacy({ dataDir } = {}) {
+      if (st.getMeta.get('legacy_jobs_migrated')?.value === '1') return { jobsImported: 0 };
       let jobsImported = 0;
       const jobsDir = dataDir && join(dataDir, 'jobs');
       if (jobsDir && existsSync(jobsDir)) {
@@ -377,6 +431,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
           if (job && typeof job === 'object') { this.upsertJob(job.userId || 'owner', { id, ...job }); jobsImported++; }
         }
       }
+      st.setMeta.run('legacy_jobs_migrated', '1');
       return { jobsImported };
     },
   };
