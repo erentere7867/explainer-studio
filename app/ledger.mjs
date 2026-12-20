@@ -23,12 +23,14 @@ export function openLedger(fileOrDb) {
   let lastPrune = 0;
   return {
     close,
+    canStart: (user, max = 1) => [...active.values()].filter((v) => v.user === user).length < max,
     start(user, ref, max = 1) {
       if ([...active.values()].filter((v) => v.user === user).length >= max) return false;
       active.set(ref, { user });
       return true;
     },
     finish: (ref) => active.delete(ref),
+    canUpload: (user, perHour = 5) => st.countUploads.get(user, Date.now() - 3600e3).n < perHour,
     upload: (user, perHour = 5) => tx(() => {
       const now = Date.now(), since = now - 3600e3;
       if (now - lastPrune >= 600e3) { st.pruneUploads.run(since - 86400e3); lastPrune = now; }

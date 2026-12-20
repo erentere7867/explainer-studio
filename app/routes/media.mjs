@@ -9,7 +9,7 @@ const exists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
-const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css|shared\/(?:answer-check|expr|units)\.mjs)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
+const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css|shared\/(?:answer-check|expr|speech|units)\.mjs)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
 const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/sheets.js'];
 
 export function createMediaRoutes({ config, jobs }) {

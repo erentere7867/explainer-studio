@@ -15,7 +15,7 @@ const SOLID = /\b(?:only the hard|advanced|already (?:know|comfortable|familiar)
 export const knowsLevel = (knows) => (FROM_ZERO.test(knows || '') ? 'zero' : SOLID.test(knows || '') ? 'solid' : 'basics');
 const LEVELS = { zero: 'from zero: teach every prerequisite the topic needs', basics: 'knows the usual prerequisites', solid: 'solid: skip the basics, spend the time on the hard part' };
 
-const FILLER = new Set('a an the of for to in on and with about how what is are does do work works intro introduction basics basic understanding explain teach learn me please show why help derive understand review'.split(' '));
+const FILLER = new Set('a an the of for to in on and with about how what is are does do intro introduction basics basic understanding explain teach learn me please show why help derive understand review'.split(' '));
 /** The lesson cache key of a topic: its own sorted words (filler and plurals folded), the level and the depth. */
 export function topicKey({ topic, knows, depth }) {
   const words = (String(topic || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter((w) => !FILLER.has(w)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)) || []).sort();

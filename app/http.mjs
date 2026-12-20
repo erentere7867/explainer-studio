@@ -79,6 +79,7 @@ export const clampTz = (v) => Math.max(-840, Math.min(840, Number(v) || 0));
 
 export function securityHeaders(_req, res) {
   if (typeof res?.setHeader !== 'function') return;
+  if (typeof res.hasHeader === 'function' && res.hasHeader('x-content-type-options')) return;
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'same-origin');

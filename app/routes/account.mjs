@@ -18,10 +18,14 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {}, p
     if (p === '/api/account/export' && req.method === 'GET') {
       return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="explainer-studio-data.json"' });
     }
-    // Deleting an account removes its uploads, lessons and files first, then every row of the student's.
+    // Deleting an account verifies every job is idle before removing any of them, then drops every row of the student's.
     if (p === '/api/account' && req.method === 'DELETE') {
       if (plans.isOwner(user)) return reply(res, 400, { error: 'the owner account cannot be deleted' });
-      for (const job of jobs.listForUser(user)) {
+      const userJobs = jobs.listForUser(user);
+      const isBusy = (j) => (jobs.isJobBusy ? jobs.isJobBusy(j) : Boolean(j.deleting || ['reading', 'queued'].includes(j.status)
+        || Object.values(j.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status))));
+      if (userJobs.some(isBusy)) return reply(res, 409, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      for (const job of userJobs) {
         const r = await jobs.deleteJob(job);
         if (!r.ok) return reply(res, r.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
       }

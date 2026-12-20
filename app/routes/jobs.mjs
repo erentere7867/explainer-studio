@@ -4,9 +4,9 @@ import { MIME } from '../../engine/ai/extract.mjs';
 import { QUESTION_STYLES as STYLES } from '../../engine/plan/schema.mjs';
 import { readJsonSafe } from '../../engine/shared/fs.mjs';
 import { LETTERS } from '../../engine/shared/text.mjs';
-import { parseMultipart, readJson, reply } from '../http.mjs';
+import { clampTz, parseMultipart, readJson, reply } from '../http.mjs';
 import { MAX_UPLOAD, userSettingsFor } from '../jobs.mjs';
-import { planOf } from '../entitlements.mjs';
+import { planOf, quotaCheck } from '../entitlements.mjs';
 import { clip } from '../sqlite.mjs';
 import { EXPECTED, STEPS, readable } from '../state.mjs';
 
@@ -54,11 +54,18 @@ async function compileCheatsheet({ config, jobs, learning, job, user }) {
   return { jobId: job.id, title: job.title || job.name || 'Exam Cheat Sheet', subject: job.subject || '', readiness: learning?.readinessFor?.(user.id, job) || null, constants: parseConstants(job.constants), questions: items };
 }
 
-export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory = null }) {
-  async function compileCourseCheatsheet(courseId, user) {
+export function createJobsRoutes({ config, db = null, ledger, sse, jobs, learning, memory = null }) {
+  const courseCheatCache = new Map();
+  const CHEAT_TTL_MS = 15_000;
+
+  async function compileCourseCheatsheet(courseId, user, tz = 0) {
     const course = memory?.course?.(user.id, courseId);
     if (!course) return null;
     const cJobs = jobs.listForUser(user).filter((j) => j.courseId === courseId && !j.deleting);
+    const now = Date.now();
+    const revKey = `${user.id}:${courseId}:${tz}:${JSON.stringify([course.name, course.exam || '', course.exams || []])}:${cJobs.map((j) => `${j.id}@${j.rev || 0}`).join(',')}`;
+    const cached = courseCheatCache.get(revKey);
+    if (cached && now - cached.at < CHEAT_TTL_MS) return cached.data;
     const constants = [], formulas = [], traps = [], questions = [], conceptSet = new Set();
     const seenConst = new Set(), seenForm = new Set(), seenTrap = new Set();
     const addUnique = (arr, set, v, max) => { const s = String(v || '').trim(); if (s && !set.has(s) && arr.length < max) { set.add(s); arr.push(s); } };
@@ -77,16 +84,19 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
       }
       for (const q of j.questions || []) for (const c of q.concepts || []) conceptSet.add(c);
     }
-    const overview = learning?.overview ? learning.overview(0, user.id) : null;
+    const overview = learning?.overview ? learning.overview(tz, user.id) : null;
     const jobIds = new Set(cJobs.map((j) => j.id));
     const cConcepts = (overview?.concepts || []).filter((c) => (c.courses || []).includes(course.id) || (c.jobs || []).some((id) => jobIds.has(id)) || conceptSet.has(c.concept));
     for (const c of cConcepts) conceptSet.add(c.concept);
     const personalTraps = (overview?.mistakeRadar || []).filter((m) => !conceptSet.size || (m.concepts || []).some((c) => conceptSet.has(c)));
     const readiness = cConcepts.length ? (learning?.readinessFor?.(user.id, { courseId: course.id, conceptSet }) || null) : null;
-    return {
+    const data = {
       courseId: course.id, title: course.name, subject: course.name, exam: course.exam || '', exams: course.exams || [],
       readiness, constants, formulas, traps, personalTraps, questions,
     };
+    if (courseCheatCache.size > 100) for (const [k, v] of courseCheatCache) if (now - v.at >= CHEAT_TTL_MS) courseCheatCache.delete(k);
+    courseCheatCache.set(revKey, { at: now, data });
+    return data;
   }
 
   return async function handleJobsRoute(req, res, url, user) {
@@ -105,6 +115,12 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
       return true;
     }
     if (p === '/api/jobs' && req.method === 'POST') {
+      if (db) {
+        const qCheck = quotaCheck(db, user, 'quiz');
+        if (!qCheck.ok) return reply(res, qCheck.status, { error: qCheck.error, ...(qCheck.upgrade != null && { upgrade: qCheck.upgrade }) });
+      }
+      const uploadLimit = config.UPLOADS_PER_HOUR || 5;
+      if (ledger.canUpload && !ledger.canUpload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} upload${uploadLimit === 1 ? '' : 's'} an hour at most; try again later` });
       const length = Number(req.headers['content-length']);
       if (!Number.isFinite(length)) return reply(res, 411, { error: 'the upload needs a Content-Length' });
       const maxUpload = Math.max(MAX_UPLOAD, (planOf(user).maxUploadMb || 20) * 1024 * 1024);
@@ -114,7 +130,6 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
       if (file && file.size > maxUpload) return reply(res, 400, { error: `the file is larger than ${maxUpload >> 20} MB` });
       const ext = file && file.size ? extname(file.name || '').toLowerCase() : null;
       if (ext !== null && !MIME[ext]) return reply(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
-      const uploadLimit = config.UPLOADS_PER_HOUR || 5;
       if (!ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} upload${uploadLimit === 1 ? '' : 's'} an hour at most; try again later` });
       let settings = {};
       try { settings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
@@ -143,13 +158,24 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
       const body = await readJson(req, 32 * 1024);
       const topic = clip(body.topic, 160);
       if (topic.length < 3) return reply(res, 400, { error: 'name the topic to learn' });
+      const knows = clip(body.knows || '', 300);
+      const depth = ['short', 'standard', 'deep'].includes(body.depth) ? body.depth : 'standard';
+      const settings = body.settings && typeof body.settings === 'object' ? body.settings : {};
+      const cached = Boolean(jobs.isTopicCached?.(user, { topic, knows, depth, settings }));
+      if (db) {
+        const qCheck = quotaCheck(db, user, 'lesson', { cached });
+        if (!qCheck.ok) return reply(res, qCheck.status, { error: qCheck.error, ...(qCheck.upgrade != null && { upgrade: qCheck.upgrade }) });
+      }
+      const maxActive = config.ACTIVE_LESSONS || 10;
+      if (!cached && ledger.canStart && !ledger.canStart(user.id, maxActive)) {
+        return reply(res, 429, { error: `${maxActive} lessons are already waiting or being made; wait for one to finish` });
+      }
       const uploadLimit = config.UPLOADS_PER_HOUR || 5;
-      if (!ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} new lessons an hour at most; try again later` });
+      if (!cached && !ledger.upload(user.id, uploadLimit)) return reply(res, 429, { error: `${uploadLimit} new lessons an hour at most; try again later` });
       const courseId = body.courseId ? String(body.courseId) : null;
       const courseObj = courseId ? memory?.course?.(user.id, courseId) : null;
       const r = await jobs.createTopic(user, {
-        topic, course: courseObj?.name || clip(body.course || '', 80), knows: clip(body.knows || '', 300),
-        depth: body.depth || 'standard', settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
+        topic, course: courseObj?.name || clip(body.course || '', 80), knows, depth, settings,
         courseId: courseObj ? courseObj.id : null,
       });
       return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJobFor(user, r.job) })
@@ -157,7 +183,7 @@ export function createJobsRoutes({ config, ledger, sse, jobs, learning, memory =
     }
     const ccs = /^\/api\/courses\/([a-f0-9]{12})\/cheatsheet$/.exec(p);
     if (ccs && req.method === 'GET') {
-      const data = await compileCourseCheatsheet(ccs[1], user);
+      const data = await compileCourseCheatsheet(ccs[1], user, clampTz(url.searchParams.get('tz')));
       return data ? reply(res, 200, data) : reply(res, 404, { error: 'no such course' });
     }
     const cs = /^\/api\/jobs\/([a-f0-9]{12})\/cheatsheet$/.exec(p);

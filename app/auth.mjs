@@ -30,12 +30,24 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
 
   // ── rate limits: fixed windows per key, kept in memory (one server) ──────────────────────────────────────────────
   const hits = new Map();
+  let lastSweep = 0;
+  const sweepExpired = (t) => {
+    if (t - lastSweep < 60e3) return;
+    lastSweep = t;
+    for (const [k, e] of hits) if (e.reset <= t) hits.delete(k);
+    for (const [k, e] of codes) if (e.expires <= t) codes.delete(k);
+  };
   const allow = (key, max, windowMs) => {
     const t = now();
-    if (hits.size > 5000) for (const [k, e] of hits) if (e.reset <= t) hits.delete(k);
+    if (hits.size > 5000 || codes.size > 1000) sweepExpired(t);
     const e = hits.get(key);
     if (!e || e.reset <= t) { hits.set(key, { n: 1, reset: t + windowMs }); return true; }
     return ++e.n <= max;
+  };
+  const unhit = (key) => {
+    const e = hits.get(key);
+    if (!e) return;
+    if (--e.n <= 0) hits.delete(key);
   };
   const clientIp = (req) => {
     const fwd = trustProxy && req.headers['x-forwarded-for'];
@@ -71,12 +83,20 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
 
   /** Mails a fresh code. Always answers the same way, so nobody can learn which emails have accounts. */
   async function startEmail(req, rawEmail) {
-    const email = cleanEmail(rawEmail), prev = codes.get(email);
+    const email = cleanEmail(rawEmail), prev = codes.get(email), ipKey = `ip:${clientIp(req)}`, mailKey = `mail:${email}`;
     if (prev && now() - prev.sentAt < RESEND_S * 1000) return { resendIn: Math.ceil((RESEND_S * 1000 - (now() - prev.sentAt)) / 1000) };
-    if (!allow(`ip:${clientIp(req)}`, 20, 3600e3) || !allow(`mail:${email}`, 6, 3600e3)) throw fail(429, 'Too many codes asked for. Try again in an hour.');
+    if (!allow(ipKey, 20, 3600e3)) throw fail(429, 'Too many codes asked for. Try again in an hour.');
+    if (!allow(mailKey, 6, 3600e3)) { unhit(ipKey); throw fail(429, 'Too many codes asked for. Try again in an hour.'); }
     const code = String(randomInt(0, 1e6)).padStart(6, '0');
-    codes.set(email, { hash: sha(`${email}:${code}`), expires: now() + CODE_MS, tries: 0, sentAt: now() });
-    await mailer.sendCode(email, code);
+    try {
+      await mailer.sendCode(email, code);
+    } catch (e) {
+      unhit(ipKey);
+      unhit(mailKey);
+      throw e;
+    }
+    const sentAt = now();
+    codes.set(email, { hash: sha(`${email}:${code}`), expires: sentAt + CODE_MS, tries: 0, sentAt });
     return { resendIn: RESEND_S };
   }
 

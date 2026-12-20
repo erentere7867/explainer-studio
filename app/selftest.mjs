@@ -2339,12 +2339,26 @@ try {
         hlDb.close();
       } finally { rmSync(hintLearnDir, { recursive: true, force: true }); }
 
-      // Media route serves only allow-listed browser modules under /engine/shared/ and blocks server-only fs.mjs and traversal
-      const sharedCheck = await callAs(aliceCk, '/engine/shared/answer-check.mjs');
-      assert.equal(sharedCheck.status, 200);
-      assert.match(sharedCheck.headers.get('content-type') || '', /javascript/);
-      assert.equal((await callAs(aliceCk, '/engine/shared/expr.mjs')).status, 200);
-      assert.equal((await callAs(aliceCk, '/engine/shared/units.mjs')).status, 200);
+      // Media route serves only allow-listed browser modules under /engine/shared/ plus every transitive relative import,
+      // and blocks server-only fs.mjs and traversal.
+      const mediaSrc = readFileSync(fileURLToPath(new URL('./routes/media.mjs', import.meta.url)), 'utf8');
+      const allowMatch = /shared\\\/\(\?:([a-z0-9|-]+)\)\\\.mjs/.exec(mediaSrc);
+      assert.ok(allowMatch, 'could not read /engine/shared allowlist from media.mjs');
+      const seenShared = new Set();
+      const checkSharedModule = async (modPath) => {
+        if (seenShared.has(modPath)) return;
+        seenShared.add(modPath);
+        const modRes = await callAs(aliceCk, modPath);
+        assert.equal(modRes.status, 200, `${modPath} must return 200`);
+        assert.match(modRes.headers.get('content-type') || '', /javascript/);
+        const src = await modRes.text();
+        for (const m of src.matchAll(/\bfrom\s+['"](\.\/[\w.-]+\.mjs)['"]|\bimport\s*\(\s*['"](\.\/[\w.-]+\.mjs)['"]\s*\)/g)) {
+          const rel = (m[1] || m[2]).slice(2);
+          await checkSharedModule(`/engine/shared/${rel}`);
+        }
+      };
+      for (const name of allowMatch[1].split('|')) await checkSharedModule(`/engine/shared/${name}.mjs`);
+      assert.ok(seenShared.has('/engine/shared/speech.mjs'), 'units.mjs imports speech.mjs which must be allow-listed');
       assert.equal((await callAs(aliceCk, '/engine/shared/fs.mjs')).status, 404);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/../ai/provider.mjs')).status, 200);
       assert.notEqual((await callAs(aliceCk, '/engine/shared/bad..file.mjs')).status, 200);
@@ -2835,11 +2849,13 @@ try {
       const { createRunner } = await import('./jobs/runner.mjs');
       const { openLedger } = await import('./ledger.mjs');
 
-      // 1. topicKey is word-order-insensitive and strips common request filler words
+      // 1. topicKey is word-order-insensitive and strips common request filler words without colliding physics "work"
       const baseTopic = topicKey({ topic: 'chain rule' });
-      for (const phrased of ['Explain the chain rule please', 'rule chain', 'teach me how the chain rule works', 'why does chain rule work', 'review chain rule']) {
+      for (const phrased of ['Explain the chain rule please', 'rule chain', 'teach me how to derive the chain rule', 'why chain rule', 'review chain rule']) {
         assert.equal(topicKey({ topic: phrased }).exact, baseTopic.exact, `topicKey mismatch for "${phrased}"`);
       }
+      assert.notEqual(topicKey({ topic: 'work and energy' }).exact, topicKey({ topic: 'energy' }).exact);
+      assert.notEqual(topicKey({ topic: 'how virtual work works' }).exact, topicKey({ topic: 'virtual' }).exact);
 
       // 2. Covering indexes, extract_cache, legacy missing-file skip, migrateLegacy skip, quiz_spare rollup, O(1) overDailyBudget cache + UTC rollover
       const scDir = mkdtempSync(join(tmpdir(), 'sc-db-'));
@@ -3093,6 +3109,254 @@ try {
       }
 
       console.log('ok server-cache-jobs: shared bundles, hardlinks, singleflight + failure fallback, extract_cache SHA-256 dedup, topicKey normalization, covering indexes, O(1) daily budget cache, quiz_spare rollup, owner-only removed SSE, pushLive retry return, orphan lessons GC, extract lane & process-group kill');
+    }
+
+    // ── routes-security-hardening: quotas, pre-multipart rate limit, cached topic bucket, auth hardening, atomic delete, robust lessons/cheatsheet, SSE backpressure, idempotent headers, change signal ──
+    {
+      const { Readable } = await import('node:stream');
+      const { createAccountRoutes } = await import('./routes/account.mjs');
+      const { createAuthRoutes } = await import('./routes/auth.mjs');
+      const { createJobsRoutes } = await import('./routes/jobs.mjs');
+      const { createLessonsRoutes } = await import('./routes/lessons.mjs');
+      const { securityHeaders } = await import('./http.mjs');
+      const { createSseHub } = await import('./sse.mjs');
+      const { openLedger } = await import('./ledger.mjs');
+      const { makeChange } = await import('../engine/ai/change.mjs');
+
+      const invoke = async (handler, method, rawUrl, user, { body = null, headers = {}, onBodyRead = null, closeAfter = false } = {}) => {
+        const resHeaders = new Map();
+        let status = 0, payload = '', ended = false, closeCb = null;
+        const chunks = body == null ? [] : [Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))];
+        const req = new Readable({
+          read() {
+            if (onBodyRead) onBodyRead();
+            for (const c of chunks) this.push(c);
+            this.push(null);
+          },
+        });
+        req.method = method;
+        req.headers = { 'content-type': 'application/json', ...(body != null && !headers['content-length'] && { 'content-length': String(chunks.reduce((n, c) => n + c.length, 0)) }), ...headers };
+        req.socket = { remoteAddress: headers['x-test-ip'] || '10.2.3.4' };
+        const res = {
+          req, headersSent: false, writableEnded: false, writableFinished: false, destroyed: false,
+          setHeader: (k, v) => resHeaders.set(String(k).toLowerCase(), v),
+          getHeader: (k) => resHeaders.get(String(k).toLowerCase()),
+          hasHeader: (k) => resHeaders.has(String(k).toLowerCase()),
+          appendHeader: (k, v) => { const key = String(k).toLowerCase(); const prev = resHeaders.get(key); resHeaders.set(key, prev ? [].concat(prev, v) : [v]); },
+          writeHead: (code, h = {}) => { status = code; res.headersSent = true; for (const [k, v] of Object.entries(h)) resHeaders.set(k.toLowerCase(), v); },
+          end: (data) => { if (data) payload += data.toString(); ended = true; res.writableEnded = true; res.writableFinished = true; if (closeAfter && closeCb) closeCb(); },
+          on: (ev, cb) => { if (ev === 'close') closeCb = cb; },
+          off: () => {},
+          destroy: () => { res.destroyed = true; },
+        };
+        let handled = false;
+        try {
+          handled = await handler(req, res, new URL(`http://local${rawUrl}`), user);
+        } catch (e) {
+          handled = true;
+          status = e?.status || 500;
+          payload = JSON.stringify({ error: e?.message || 'internal error' });
+          ended = true;
+        }
+        for (let i = 0; i < 40 && handled && !ended && !res.destroyed; i++) await delay(5);
+        let jsonBody = null;
+        try { jsonBody = payload ? JSON.parse(payload) : null; } catch {}
+        return { handled, status, text: payload, json: jsonBody, headers: resHeaders };
+      };
+
+      const rhDir = mkdtempSync(join(tmpdir(), 'rh-test-'));
+      try {
+        // 1. securityHeaders is idempotent once x-content-type-options is set
+        let hdrSets = 0;
+        const mockHdrs = new Map();
+        const mockRes = {
+          hasHeader: (k) => mockHdrs.has(k.toLowerCase()),
+          setHeader: (k, v) => { hdrSets++; mockHdrs.set(k.toLowerCase(), v); },
+        };
+        securityHeaders(null, mockRes);
+        const firstCount = hdrSets;
+        securityHeaders(null, mockRes);
+        assert.ok(firstCount > 0 && hdrSets === firstCount, 'securityHeaders must skip duplicate calls');
+
+        // 2. SSE hub drops slow clients above 256 KB backpressure
+        const hub = createSseHub({ heartbeatMs: 60e3 });
+        let destroyed = false;
+        const slowReq = { socket: {} };
+        const slowRes = {
+          headersSent: false, writableEnded: false, destroyed: false, writableLength: 0,
+          writeHead() { this.headersSent = true; },
+          flushHeaders() {},
+          on() {},
+          write() {},
+          end() { this.writableEnded = true; },
+          destroy() { destroyed = true; this.destroyed = true; },
+        };
+        hub.addClient('slow-u', slowReq, slowRes);
+        slowRes.writableLength = 300 * 1024;
+        hub.pushToUser('slow-u', 'job', { id: 'x' });
+        assert.equal(destroyed, true, 'SSE client above 256 KB backpressure must be evicted');
+        assert.equal(hub.clientCount('slow-u'), 0);
+        hub.closeAll();
+
+        // 3. Auth hardening: send failure rolls back code + rate limits; native google/apple IP rate-limited; expired codes swept
+        const aDb = openAppDb(join(rhDir, 'auth.sqlite'));
+        let failMail = true, fakeNow = 1_700_000_000_000;
+        const sentCodes = [];
+        const aAuth = createAuth({
+          db: aDb, ownerEmail: 'owner@rh.test', now: () => fakeNow,
+          mailer: { sendCode: async (to, code) => { if (failMail) throw new Error('smtp down'); sentCodes.push({ to, code }); } },
+        });
+        await assert.rejects(aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, 'fail@rh.test'), /smtp down/);
+        assert.throws(() => aAuth.verifyEmail('fail@rh.test', '123456'), /expired/, 'failed mail must not persist code');
+        failMail = false;
+        // Same IP & email can immediately retry without hitting resend cooldown or losing a rate-limit slot
+        for (let i = 0; i < 20; i++) await aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, `ok${i}@rh.test`);
+        await assert.rejects(aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, 'ok20@rh.test'), { status: 429 });
+        const authHandler = createAuthRoutes({ auth: aAuth });
+        for (let i = 0; i < 30; i++) {
+          const r = await invoke(authHandler, 'POST', '/api/auth/native/google', null, { body: { idToken: 'a.b.c', nonce: 'n' }, headers: { 'x-test-ip': '8.8.8.8' } });
+          assert.notEqual(r.status, 429);
+        }
+        assert.equal((await invoke(authHandler, 'POST', '/api/auth/native/google', null, { body: { idToken: 'a.b.c', nonce: 'n' }, headers: { 'x-test-ip': '8.8.8.8' } })).status, 429);
+        assert.equal((await invoke(authHandler, 'POST', '/api/auth/native/apple', null, { body: { idToken: 'a.b.c', nonce: 'n' }, headers: { 'x-test-ip': '8.8.8.8' } })).status, 429);
+        aDb.close();
+
+        // 4. DELETE /api/account pre-checks ALL jobs before deleting job #1
+        const delCalls = [];
+        const busyUser = { id: 'u-del', role: 'student', plan: 'free' };
+        const accHandler = createAccountRoutes({
+          db: { deleteUser: () => delCalls.push('deleteUser') },
+          auth: { endSession: () => delCalls.push('endSession') },
+          billing: null,
+          jobs: {
+            listForUser: () => [
+              { id: '111111111111', status: 'ready', lessons: {} },
+              { id: '222222222222', status: 'ready', lessons: { q01: { status: 'running' } } },
+            ],
+            deleteJob: async (j) => { delCalls.push(`del:${j.id}`); return { ok: true }; },
+          },
+        });
+        const delRes = await invoke(accHandler, 'DELETE', '/api/account', busyUser);
+        assert.equal(delRes.status, 409);
+        assert.deepEqual(delCalls, [], 'DELETE /api/account must not delete job #1 when job #2 is busy');
+
+        // 5. Jobs routes: quotaCheck on POST /api/jobs & uncached POST /api/topics, pre-multipart rate check, cached topics skip upload bucket, compileCourseCheatsheet honors tz + caches 15s
+        const jDb = openAppDb(join(rhDir, 'jobs.sqlite'), { dailyUsdCap: 0.01 });
+        const jLed = openLedger(jDb.db);
+        const okUser = jDb.createUser({ id: 'u-ok', email: 'ok@rh.test', name: 'Ok' });
+        jDb.recordUsage({ userId: 'other-u', kind: 'lesson', model: 'm', usd: 0.5, fromCache: 0 });
+        const freshDb = openAppDb(join(rhDir, 'jobs2.sqlite'), { dailyUsdCap: 100 });
+        const freshLed = openLedger(freshDb.db);
+        const poorUser = freshDb.createUser({ id: 'u-poor', email: 'poor@rh.test', name: 'Poor' });
+        const uLim = freshDb.createUser({ id: 'u-lim', email: 'lim@rh.test', name: 'Lim' });
+        freshDb.recordUsage({ userId: poorUser.id, kind: 'lesson', model: 'm', usd: 1.0, fromCache: 0 });
+        const jCreated = [];
+        const seenTz = [];
+        const jobsCfg = { DATA: rhDir, UPLOADS_PER_HOUR: 2, ACTIVE_LESSONS: 1, NARRATOR: 'fake', PLANNER_MODEL: 'stub' };
+        const jMock = {
+          map: new Map(), get: (id) => jMock.map.get(id) || null,
+          canAccess: () => true, listForUser: () => [], libraryPayload: () => ({ jobs: [] }),
+          publicJob: (j) => j, publicJobFor: (_u, j) => j, tutorContext: () => null,
+          isTopicCached: (_u, o) => o.topic === 'Cached Topic',
+          createTopic: async (u, o) => { jCreated.push(o.topic); return { ok: true, cached: o.topic === 'Cached Topic', part: 't01-topic', job: { id: 'aaaaaaaaaaaa', userId: u.id, lessons: {} } }; },
+          createText: async (u) => ({ id: 'bbbbbbbbbbbb', userId: u.id, lessons: {} }),
+          createUpload: async (u) => ({ id: 'cccccccccccc', userId: u.id, lessons: {} }),
+        };
+        const memMock = { course: (uid, cid) => (cid === '123456123456' ? { id: cid, name: 'Physics', exam: '', exams: [] } : null) };
+        const learnMock = {
+          overview: (tz) => { seenTz.push(tz); return { concepts: [], mistakeRadar: [] }; },
+          readinessFor: () => null,
+        };
+        const jobsHandler = createJobsRoutes({ config: jobsCfg, db: jDb, ledger: jLed, sse: { addClient() {} }, jobs: jMock, learning: learnMock, memory: memMock });
+        const limHandler = createJobsRoutes({ config: jobsCfg, db: freshDb, ledger: freshLed, sse: { addClient() {} }, jobs: jMock, learning: learnMock, memory: memMock });
+
+        // Over monthlyUsd (server under daily cap) -> 402 on POST /api/jobs (without parsing body) & uncached POST /api/topics (no orphan created)
+        let bodyReadPoor = false;
+        assert.equal((await invoke(limHandler, 'POST', '/api/jobs', poorUser, { body: 'x', headers: { 'content-type': 'multipart/form-data; boundary=x' }, onBodyRead: () => { bodyReadPoor = true; } })).status, 402);
+        assert.equal(bodyReadPoor, false);
+        assert.equal((await invoke(limHandler, 'POST', '/api/topics', poorUser, { body: { topic: 'Uncached Topic' } })).status, 402);
+        assert.deepEqual(jCreated, []);
+
+        // Over daily budget -> 503 on uncached POST /api/topics, while $0 cached topic still succeeds without burning upload bucket
+        assert.equal((await invoke(jobsHandler, 'POST', '/api/topics', okUser, { body: { topic: 'Uncached Topic' } })).status, 503);
+        assert.equal((await invoke(jobsHandler, 'POST', '/api/topics', okUser, { body: { topic: 'Cached Topic' } })).status, 200);
+        assert.equal(jLed.canUpload(okUser.id, 2), true);
+        assert.equal(jDb.db.prepare('SELECT COUNT(*) AS n FROM uploads WHERE user = ?').get(okUser.id).n, 0, 'cached topic must not consume upload bucket');
+
+        // Pre-multipart rate check rejects POST /api/jobs before reading body
+        let bodyReadLimited = false;
+        freshLed.upload(uLim.id, 2); freshLed.upload(uLim.id, 2);
+        assert.equal((await invoke(limHandler, 'POST', '/api/jobs', uLim, { body: 'big-body', headers: { 'content-type': 'multipart/form-data; boundary=x' }, onBodyRead: () => { bodyReadLimited = true; } })).status, 429);
+        assert.equal(bodyReadLimited, false, 'rate-limited POST /api/jobs must reject before parsing body');
+
+        // compileCourseCheatsheet honors tz and caches for 15s
+        const c1 = await invoke(jobsHandler, 'GET', '/api/courses/123456123456/cheatsheet?tz=-180', okUser);
+        const c2 = await invoke(jobsHandler, 'GET', '/api/courses/123456123456/cheatsheet?tz=-180', okUser);
+        assert.equal(c1.status, 200);
+        assert.equal(c2.status, 200);
+        assert.deepEqual(seenTz, [-180], 'compileCourseCheatsheet must pass clamped tz and reuse 15s cache');
+
+        // 6. Real createTopic orphan rollback when active-lesson limit rejects startLesson
+        const otDb = openAppDb(join(rhDir, 'ot.sqlite'), { dailyUsdCap: 100 });
+        const otLed = openLedger(otDb.db);
+        const otUser = otDb.createUser({ id: 'u-ot', email: 'ot@rh.test', name: 'Ot' });
+        otLed.start(otUser.id, 'busy-1', 1);
+        const otJobs = createJobManager({
+          config: { ROOT: fileURLToPath(new URL('..', import.meta.url)), DATA: join(rhDir, 'ot-data'), OUT: join(rhDir, 'ot-out'), SHARED_SOLVED: join(rhDir, 'ot-shared'), ENGINE: 'app/stub-engine.mjs', EXTRACT_MODEL: 'stub', PLANNER_MODEL: 'stub', SOLVER_MODEL: 'stub', NARRATOR: 'fake', WATCHDOG_MS: 30e3, PARALLEL: 1, SAVE_MS: 10, ACTIVE_LESSONS: 1 },
+          db: otDb, ledger: otLed, sse: { clientCount: () => 0, pushToUser() {}, pushAll() {}, closeAll() {} },
+        });
+        const otRes = await otJobs.createTopic(otUser, { topic: 'Orphan prevention test' });
+        assert.equal(otRes.ok, false);
+        assert.equal(otRes.status, 429);
+        assert.equal(otJobs.listForUser(otUser).length, 0, 'failed createTopic must not leave an orphan job');
+        assert.equal(readdirSync(join(rhDir, 'ot-data', 'jobs')).length, 0, 'failed createTopic must remove its temp job dir');
+        otJobs.shutdown(); await otJobs.closeAsync(); otDb.close();
+
+        // 7. Lessons routes: quotaCheck on POST /changes, GET /changes skips corrupt/missing seg, POST /resume skips <1s unchanged writes
+        const lsJobId = 'eeeeeeeeeeee', lsPart = 'q01-quick';
+        const lsDir = join(rhDir, 'ls-part'), lsSeg = join(lsDir, 'seg');
+        mkdirSync(lsSeg, { recursive: true });
+        writeFileSync(join(lsDir, 'changes.json'), JSON.stringify([
+          { id: 1, kind: 'detour', after: 's0', title: 'Bad seg', segs: [1011] },
+          { id: 2, kind: 'detour', after: 's0', title: 'Good seg', segs: [1021, 9999] },
+        ]));
+        writeFileSync(join(lsSeg, '1011.json'), '{not-json');
+        writeFileSync(join(lsSeg, '1021.json'), JSON.stringify({ k: 1021, title: 'Ok' }));
+        const resumeWrites = [];
+        const lsJob = { id: lsJobId, userId: poorUser.id, status: 'ready', lessons: { [lsPart]: { status: 'done', resume: { t: 10, at: 1, done: false } } } };
+        const lsJobs = {
+          get: (id) => (id === lsJobId ? lsJob : null),
+          canAccess: () => true,
+          partDir: () => lsDir,
+          tutorContext: () => ({ plan: { boards: [{ title: 'B0' }] } }),
+          updateResume: (_j, _p, r) => { resumeWrites.push(r); lsJob.lessons[lsPart].resume = r; },
+        };
+        const lsHandler = createLessonsRoutes({ config: { DATA: rhDir, TUTOR_MODEL: 'stub' }, db: freshDb, jobs: lsJobs, learning: { watched() {}, changed() {} } });
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/changes`, poorUser, { body: { board: 's0', kind: 'detour' } })).status, 402);
+        const chGet = await invoke(lsHandler, 'GET', `/api/jobs/${lsJobId}/lessons/${lsPart}/changes`, poorUser);
+        assert.equal(chGet.status, 200);
+        assert.equal(chGet.json.changes.length, 1);
+        assert.deepEqual(chGet.json.changes[0].segs.map((s) => s.k), [1021]);
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 10.6, done: false } })).status, 200);
+        assert.equal(resumeWrites.length, 0, '<1s unchanged resume must skip DB write');
+        assert.equal(lsJob.lessons[lsPart].resume.t, 10.6);
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 12, done: false } })).status, 200);
+        assert.equal(resumeWrites.length, 1, '>=1s resume change must persist');
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 12.1, done: true } })).status, 200);
+        assert.equal(resumeWrites.length, 2, 'done state change must persist even when |dt| < 1s');
+
+        // 8. makeChange honors an aborted AbortSignal before writing prompt files
+        const ac = new AbortController();
+        ac.abort(new Error('client disconnected'));
+        const mcOut = join(rhDir, 'mc-abort');
+        await assert.rejects(makeChange({ plan: { boards: [{ title: 'B', role: 'concept', beats: [] }], facts: {}, colors: {}, key_sentence: 'k' }, bi: 0, kind: 'detour', request: 'x', llm: 'stub', lesson: {}, outDir: mcOut, n: 1, signal: ac.signal, log: () => {} }), /client disconnected/);
+        assert.equal(existsSync(join(mcOut, 'ai', 'change-1-1.prompt.txt')), false);
+
+        freshDb.close(); jDb.close();
+      } finally {
+        rmSync(rhDir, { recursive: true, force: true });
+      }
+      console.log('ok routes-security-hardening: media speech allowlist + transitive imports, quotas & pre-multipart rate limit, cached topic skips upload bucket, orphan createTopic rollback, auth rollback & native IP limit, atomic account DELETE, corrupt seg skip, <1s resume dedup, cheatsheet tz + cache, SSE 256 KB cap, idempotent securityHeaders, change abort signal');
     }
   } catch (e) {
     console.error(v2Out);

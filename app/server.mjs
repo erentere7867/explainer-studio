@@ -87,7 +87,7 @@ const authedHandlers = [
   createAgentRoutes({ config, db: appDb, ledger, jobs, learning, memory, reminders, threads: openThreads(appDb.db) }),
   createReminderRoutes({ reminders, push }),
   async (req, res, url, user) => ((url.pathname.startsWith('/api/review') || url.pathname.startsWith('/api/practice') || url.pathname.startsWith('/api/learning/')) ? (await learning.route(req, res, url, user), true) : false),
-  createJobsRoutes({ config, ledger, sse, jobs, learning, memory }),
+  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, learning, memory }),
   createLessonsRoutes({ config, db: appDb, jobs, learning }),
   createTutorRoutes({ config, db: appDb, jobs, learning, memory }),
   handleMedia.route,
