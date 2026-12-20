@@ -198,6 +198,7 @@ printed in the server log. Stop it when you're done. The live app on 8788 is nev
 
 - Live: `/home/ubuntu/explainer-studio` on `main`, port 8788, data in `app-data/`, on a shared VPS (other services run
   there too).
-- `scripts/factory/deploy.sh` puts `origin/main` live: it fast-forwards, gates, restarts the process on 8788, checks
-  that the app answers, and rolls back on failure.
+- `scripts/factory/deploy.sh` puts `origin/main` live: it fast-forwards, gates, restarts the app on 8788 as the systemd
+  user service `explainer-live` (so it outlives the agent that deployed it), checks that the app answers, and rolls
+  back on failure. Logs: `app-data/server.log`.
 - `deploy/vps.sh` is a full install for a fresh server (system packages, Python, Docker sandbox image).

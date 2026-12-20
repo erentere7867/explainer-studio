@@ -21,17 +21,20 @@ echo "deploying ${PREV:0:7} -> ${NEW:0:7}"
 
 if ! git diff --quiet "$PREV" "$NEW" -- package-lock.json; then npm ci --no-audit --no-fund --loglevel=error; fi
 
+# The app runs as the systemd user service explainer-live. Agents run inside T3 scopes that are killed when their
+# session ends, taking every child with them (setsid doesn't leave the cgroup), so the app must not be our child.
 restart() {
   local pid
+  systemctl --user stop explainer-live 2>/dev/null || true
   pid=$(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)
   if [ -n "$pid" ]; then
     [ "$(readlink "/proc/$pid/cwd")" = "$LIVE" ] || { echo "port $PORT is served by a process outside $LIVE; refusing to stop it"; return 1; }
     kill "$pid"; for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
   fi
-  set -a; . ./.env; set +a
-  node deploy/move-lessons.mjs
-  setsid nohup node app/server.mjs >> app-data/server.log 2>&1 < /dev/null 9>&- &
+  (set -a; . ./.env; set +a; node deploy/move-lessons.mjs)
+  systemd-run --user --quiet --collect --unit=explainer-live -p WorkingDirectory="$LIVE" -p Restart=on-failure \
+    bash -c 'set -a; . ./.env; set +a; exec node app/server.mjs >> app-data/server.log 2>&1 < /dev/null'
   for _ in $(seq 1 40); do
     [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/")" = 200 ] && return 0; sleep 1
   done
