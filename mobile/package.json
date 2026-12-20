@@ -1,7 +1,7 @@
 {
   "name": "explainer-studio-mobile",
   "private": true,
-  "description": "Android and iOS shells for Explainer Studio. They load the live web app and add store purchases and native sign-in.",
+  "description": "Android and iOS shells for Grademaxx. They load the live web app and add store purchases and native sign-in.",
   "engines": {
     "node": ">=24"
   },

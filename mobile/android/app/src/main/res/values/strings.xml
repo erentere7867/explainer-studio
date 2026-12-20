@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Explainer Studio</string>
-    <string name="title_activity_main">Explainer Studio</string>
+    <string name="app_name">Grademaxx</string>
+    <string name="title_activity_main">Grademaxx</string>
     <string name="package_name">com.explainerstudio.app</string>
     <string name="custom_url_scheme">com.explainerstudio.app</string>
 </resources>

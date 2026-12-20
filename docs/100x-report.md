@@ -1,4 +1,4 @@
-# Explainer Studio: the 100x backend report
+# Grademaxx: the 100x backend report
 
 Living report for the backend rebuild (branch `claude/100x-overhaul`, worktree `/home/ubuntu/es-wt/100x`).
 It holds the baseline, findings, the design, decisions, progress, the current numbers and the paid-run log.

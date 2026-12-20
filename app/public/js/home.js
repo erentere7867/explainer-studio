@@ -1,6 +1,6 @@
 // Home Study Desk (#/) and Upload / Lecture Study Guide view (#/u/<id>).
 import { courseGrid, editCourses, shortDate } from './courses.js';
-import { ago, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
+import { ago, brand, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { inlineReply } from './reply.js';
 import { confirmSheet, openLibrary, qLabel, renamePrompt, sheet, typePicker } from './sheets.js';
@@ -32,7 +32,7 @@ function installHint() {
 
 export function homeView(root) {
   const body = h('main', { class: 'page home' });
-  const acct = topBar({ title: h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio') });
+  const acct = topBar({ title: brand() });
   root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
 
   let filter = '', tab = 'all', coursesKey = '', alive = true;

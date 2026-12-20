@@ -1,4 +1,4 @@
-# Explainer Studio: the AI harness report
+# Grademaxx: the AI harness report
 
 Living report of the AI-engineer session (branch `claude/ai-harness`, worktree `/home/ubuntu/es-wt/ai-harness`,
 started 2026-12-10 20:45 UTC from `8cc5157` = `vps-testing` plus its uncommitted work, the state the Dec 10 test ran).

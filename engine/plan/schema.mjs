@@ -171,7 +171,7 @@ export function fullSchema() {
   definitions.figure = withCommon('figure', obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { anyOf: Object.keys(COMPONENTS).map((t) => ({ allOf: [ref(t), { properties: { side: false, at: false } }] })) } } }, ['items']));
   const s = structuredClone(planSchema);
   s.properties.boards.items.properties.beats.items.properties.show = { type: 'array', items: { anyOf: Object.keys(definitions).map(ref) } };
-  return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Explainer Studio lesson plan', ...s, definitions };
+  return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Grademaxx lesson plan', ...s, definitions };
 }
 
 function compactType(s) {

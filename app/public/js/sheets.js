@@ -269,7 +269,7 @@ function formatDue(ms) {
 }
 
 // What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
-const SOLD_BY = { apple: 'the App Store', google: 'Google Play', paddle: 'your account on the Explainer Studio website' };
+const SOLD_BY = { apple: 'the App Store', google: 'Google Play', paddle: 'your account on the Grademaxx website' };
 // Who sells plans here: the phone's store inside the apps (the stores require it), Paddle on the web.
 function planActions({ plan, plans = [], checkout, subscription, storeKeys = {} }) {
   const seller = inApp ? (storeKeys[appStore === 'apple' ? 'ios' : 'android'] ? appStore : null) : checkout;
@@ -375,7 +375,7 @@ export function openAccountSheet() {
           h('button', { class: 'btn secondary sm', onclick: () => passwordSheet({ hasPassword: !!acc.user?.hasPassword, onSaved: draw }) }, acc.user?.hasPassword ? 'Change password' : 'Set password'))),
       h('div', { class: 'group' }, h('h3', {}, 'Your data'),
         h('div', { class: 'row-actions' },
-          h('a', { class: 'btn secondary sm', href: '/api/account/export', download: 'explainer-studio-data.json' }, 'Download my data'),
+          h('a', { class: 'btn secondary sm', href: '/api/account/export', download: 'grademaxx-data.json' }, 'Download my data'),
           isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => confirmSheet({
             title: 'Delete your account?', confirm: 'Delete account', cancel: 'Keep it', onConfirm: deleteAccount,
             message: 'This removes your lessons, notes, courses and progress for good. A paid plan is not cancelled by this, so cancel it first.' }) }, 'Delete account'))),

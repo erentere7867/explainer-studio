@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs and (re)starts Explainer Studio on Debian/Ubuntu, on the first free port from 8788.
+# Installs and (re)starts Grademaxx on Debian/Ubuntu, on the first free port from 8788.
 # Put keys in .env or pass on the command line:
 #   APP_OWNER_EMAIL=... DEEPSEEK_API_KEY=... (and for a public https address: APP_PUBLIC_URL, APP_MAIL=cloudflare,
 #   CF_ACCOUNT_ID, CF_EMAIL_TOKEN, APP_MAIL_FROM; see README), (plus narration: TTS_PROVIDER=modal + TTS_WORKER_URL + TTS_WORKER_TOKEN,
@@ -55,11 +55,11 @@ sleep 1
 node deploy/move-lessons.mjs
 LOG_LINE=$(wc -l < app-data/server.log 2>/dev/null || echo 0)
 nohup node app/server.mjs >> app-data/server.log 2>&1 &
-for _ in $(seq 1 30); do tail -n +"$((LOG_LINE + 1))" app-data/server.log 2>/dev/null | grep -q "Explainer Studio on port" && break; sleep 1; done
+for _ in $(seq 1 30); do tail -n +"$((LOG_LINE + 1))" app-data/server.log 2>/dev/null | grep -q "Grademaxx on port" && break; sleep 1; done
 PORT=$(tail -n +"$((LOG_LINE + 1))" app-data/server.log 2>/dev/null | grep -o "on port [0-9]*" | tail -1 | grep -o "[0-9]*$")
 [ -n "$PORT" ] || { echo "the app did not start; see $ROOT/app-data/server.log"; tail -20 app-data/server.log; exit 1; }
 if need ufw && $SUDO ufw status 2>/dev/null | grep -q "Status: active"; then $SUDO ufw allow "$PORT/tcp" >/dev/null && echo "opened port $PORT in ufw"; fi
 IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
 echo
-echo "Explainer Studio is running: http://$IP:$PORT"
+echo "Grademaxx is running: http://$IP:$PORT"
 echo "log: $ROOT/app-data/server.log   stop: pkill -f 'node app/server.mjs'   update: git pull && bash deploy/vps.sh"

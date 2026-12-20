@@ -1,4 +1,4 @@
-# Explainer Studio — line-by-line audit
+# Grademaxx — line-by-line audit
 
 Date: 2026-12-06
 Scope: every production source file in the repository (`app/`, `engine/`, `services/`, `deploy/`), read line by line.

@@ -5,7 +5,7 @@ const url = process.env.APP_PUBLIC_URL || 'https://explainer-studio.invalid';
 
 module.exports = {
   appId: process.env.APP_ID || 'com.explainerstudio.app',
-  appName: 'Explainer Studio',
+  appName: 'Grademaxx',
   webDir: 'www',
   server: { url, errorPath: 'offline.html' },
   plugins: {

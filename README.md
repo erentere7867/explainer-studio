@@ -1,4 +1,4 @@
-# Explainer Studio
+# Grademaxx
 
 An all-in-one STEM studying platform built around **verified, narrated board lessons**, an interactive **board-aware tutor**, a **study assistant**, **courses & exam tracking**, **persistent student memory**, **exam cheat sheets**, and **spaced-repetition daily review**.
 

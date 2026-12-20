@@ -1,4 +1,4 @@
-# Explainer Studio — the 100× overhaul
+# Grademaxx — the 100× overhaul
 
 Started 2026-12-10. This file is the single source of truth for the overhaul: what was found, what the product
 should become, the plan, and a running log. Anyone (human or agent) picking this up should read it top to bottom.

@@ -22,7 +22,7 @@ export function createMailer({ mode = 'outbox', dataDir, from = '', env = proces
       async sendCode(to, code) {
         const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/email/sending/send`, {
           method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15e3),
-          body: JSON.stringify({ from, to, subject: `${code} is your Explainer Studio code`,
+          body: JSON.stringify({ from, to, subject: `${code} is your Grademaxx code`,
             text: `Your sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't ask for it, you can ignore this email.` }),
         });
         if (!res.ok) throw Object.assign(new Error('The code could not be sent. Try again in a minute.'), { status: 502, detail: await res.text().catch(() => '') });

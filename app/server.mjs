@@ -142,7 +142,7 @@ const listenPort = process.env.PORT === undefined ? await freePort(config.PORT, 
 server.listen(listenPort, config.HOST, () => {
   const addr = server.address(), actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
   const ips = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-  console.log(`Explainer Studio on port ${actualPort}: ${ips.map((ip) => `http://${ip}:${actualPort}`).join('  ') || `http://localhost:${actualPort}`}`);
+  console.log(`Grademaxx on port ${actualPort}: ${ips.map((ip) => `http://${ip}:${actualPort}`).join('  ') || `http://localhost:${actualPort}`}`);
   console.log(`models: ${config.SOLVER_MODEL} (solve), ${config.PLANNER_MODEL} (write), ${config.EXTRACT_MODEL} (list questions), ${config.NARRATOR} (narrate)`);
 });
 jobs.backfillBoards().catch((e) => console.error(`backfillBoards: ${e.message}`));

@@ -1,5 +1,5 @@
 // First-run onboarding (#/welcome) and student memory editor (#/memory).
-import { fill, h, icon, localDay, toast } from './dom.js';
+import { brand, fill, h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
 import { askBox } from './ask.js';
@@ -135,7 +135,7 @@ export function welcomeView(root) {
   });
   const skipAll = async () => { if (await done()) go('/', { replace: true }); };
   root.replaceChildren(
-    h('header', { class: 'topbar onb-bar' }, h('div', { class: 'title' }, h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), 'Explainer Studio')), dots, h('button', { class: 'btn quiet sm', onclick: skipAll }, 'Skip')),
+    h('header', { class: 'topbar onb-bar' }, h('div', { class: 'title' }, brand()), dots, h('button', { class: 'btn quiet sm', onclick: skipAll }, 'Skip')),
     h('div', { class: 'scroll' }, h('main', { class: 'page onb' }, main)), foot);
   // The tutor answers in the phone's language when the app speaks it; the student can change it later.
   const lang = (navigator.language || '').slice(0, 2);

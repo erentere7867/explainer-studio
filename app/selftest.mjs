@@ -608,7 +608,7 @@ async function start(ownerEmail, env = {}) {
   app.stderr.on('data', (chunk) => { output += chunk; });
   const lines = createInterface({ input: app.stdout });
   for await (const line of lines) {
-    const port = /Explainer Studio on port (\d+)/.exec(line)?.[1];
+    const port = /Grademaxx on port (\d+)/.exec(line)?.[1];
     if (port) { base = `http://127.0.0.1:${port}`; app.stdout.on('data', (chunk) => { output += chunk; }).resume(); return; }
   }
   throw new Error(output || 'App exited before listening');
@@ -1529,7 +1529,7 @@ try {
     v2Proc.stderr.on('data', (d) => { v2Out += d; });
     const rl = createInterface({ input: v2Proc.stdout });
     for await (const line of rl) {
-      const port = /Explainer Studio on port (\d+)/.exec(line)?.[1];
+      const port = /Grademaxx on port (\d+)/.exec(line)?.[1];
       if (port) { v2Base = `http://127.0.0.1:${port}`; v2Proc.stdout.on('data', (d) => { v2Out += d; }).resume(); return; }
     }
     throw new Error(v2Out || 'v2 server exited before listening');

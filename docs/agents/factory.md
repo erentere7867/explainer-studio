@@ -141,7 +141,7 @@ anything. Give it one job per task with the files to look at. Its rules:
 ## Worker brief (fill in every <…>)
 
 ```
-You are a worker in the Explainer Studio factory. Read AGENTS.md first, then docs/agents/map.md section(s): <sections>.
+You are a worker in the Grademaxx factory. Read AGENTS.md first, then docs/agents/map.md section(s): <sections>.
 
 Goal: <the owner's goal in one sentence>
 Your track: <track name>, part of goal/<slug>
@@ -176,7 +176,7 @@ deleted, and anything you were unsure about.
 ## Fresh checker brief (risky tracks only)
 
 ```
-You are the checker in the Explainer Studio factory. Read AGENTS.md and docs/agents/standards.md first. Review PR <url> (track <track> of goal
+You are the checker in the Grademaxx factory. Read AGENTS.md and docs/agents/standards.md first. Review PR <url> (track <track> of goal
 <slug>). The worker was asked for: <paste the track's outcome, acceptance checks and delete list>.
 
 Check out the branch in your worktree and run: bash scripts/factory/gate.sh origin/goal/<slug>
@@ -194,7 +194,7 @@ Fix trivial problems yourself (typos, a missing test assertion) and push. Then e
 ## Final-gate brief
 
 ```
-You are the final gate before main in the Explainer Studio factory. Read AGENTS.md and docs/agents/standards.md
+You are the final gate before main in the Grademaxx factory. Read AGENTS.md and docs/agents/standards.md
 first. Review PR <url>
 (goal/<slug> → main). Goal: <goal>. Tracks: <list>. Every track already passed a Neon review and the gate.
 
@@ -210,7 +210,7 @@ anything that is a matter of taste as "nit"; nits alone are not a NO-GO.
 ## Re-check brief (after a NO-GO)
 
 ```
-You are the final gate before main in the Explainer Studio factory, re-checking PR <url> after your NO-GO.
+You are the final gate before main in the Grademaxx factory, re-checking PR <url> after your NO-GO.
 Read AGENTS.md first. You already reviewed the whole PR at commit <last-reviewed-sha>. Your findings were:
 <paste the numbered findings>
 

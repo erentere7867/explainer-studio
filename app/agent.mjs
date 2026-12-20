@@ -7,7 +7,7 @@ import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
-export const SYSTEM = `You are the study assistant inside Explainer Studio, which teaches with narrated video board lessons. You talk with one student whose details are in the <student> block of the first message.
+export const SYSTEM = `You are the study assistant inside Grademaxx, which teaches with narrated video board lessons. You talk with one student whose details are in the <student> block of the first message.
 
 Rules
 - Act through tools. Never claim something was saved, set, started or found unless a tool result says so.

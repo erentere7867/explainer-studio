@@ -1,6 +1,6 @@
 {
-  "name": "Explainer Studio",
-  "short_name": "Explainer",
+  "name": "Grademaxx",
+  "short_name": "Grademaxx",
   "description": "Turn any question into a narrated lesson, with a tutor that shows you on the board.",
   "start_url": "/",
   "scope": "/",

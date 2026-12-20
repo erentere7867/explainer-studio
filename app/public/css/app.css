@@ -1,4 +1,4 @@
-/* Explainer Studio design system (lesson board styles live in engine/style.css). */
+/* Grademaxx design system (lesson board styles live in engine/style.css). */
 @font-face { font-family: 'Host Grotesk'; font-weight: 400; font-display: swap; src: url(/fonts/host-grotesk-latin-400.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'Host Grotesk'; font-weight: 400; font-display: swap; src: url(/fonts/host-grotesk-latin-ext-400.woff2) format('woff2'); unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0; }
 @font-face { font-family: 'Host Grotesk'; font-weight: 500; font-display: swap; src: url(/fonts/host-grotesk-latin-500.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -220,6 +220,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .nav-glyph svg { width: 21px; height: 21px; }
 .nav-badge { position: absolute; top: -3px; right: -1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font: 700 10px/17px var(--sans); font-style: normal; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
 .brand img { width: 32px; height: 32px; border-radius: 9px; }
+.wm { display: block; height: 1.6em; aspect-ratio: 747 / 186.6; }
 
 .topbar { flex: none; display: flex; align-items: center; gap: var(--s2); height: calc(var(--bar) + var(--safe-t)); padding: var(--safe-t) calc(var(--s3) + var(--safe-r)) 0 calc(var(--s3) + var(--safe-l)); background: var(--bg); border-bottom: 1px solid var(--line); position: relative; z-index: 5; }
 .topbar .title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); }

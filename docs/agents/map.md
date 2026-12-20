@@ -51,7 +51,7 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 | Modal sheets (settings, account, help, library) | `sheets.js` | — |
 
 Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOverview` cache with in-flight dedup and
-60 s TTL), `dom.js` (`h()` builds elements, `icon()`, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar),
+60 s TTL), `dom.js` (`h()` builds elements, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar),
 `notify.js` (push).
 
 **How:**

@@ -1,4 +1,4 @@
-# Explainer Studio: how to work here
+# Grademaxx: how to work here
 
 Every agent reads this file first. Then read only the part of [docs/agents/map.md](docs/agents/map.md) for the area
 you work in, and [docs/agents/standards.md](docs/agents/standards.md) when you write UI, student-facing text or

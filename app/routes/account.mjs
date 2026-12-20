@@ -20,7 +20,7 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {}, p
     }
     // Everything the app keeps about the student, as one JSON file.
     if (p === '/api/account/export' && req.method === 'GET') {
-      return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="explainer-studio-data.json"' });
+      return reply(res, 200, JSON.stringify(db.exportUser(user.id), null, 1), { 'Content-Disposition': 'attachment; filename="grademaxx-data.json"' });
     }
     // Deleting an account verifies every job is idle before removing any of them, then drops every row of the student's.
     if (p === '/api/account' && req.method === 'DELETE') {
