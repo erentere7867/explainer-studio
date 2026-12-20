@@ -119,7 +119,7 @@ if (cmd === 'solve') {
   const t0 = Date.now();
   let exitCode = 0;
   try {
-    const r = await solve({ q, constants: set.constants, files, llm: settings.values.solver, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', ...solvedDirs(), outDir: outOf(q.id) });
+    const r = await solve({ q, constants: set.constants, files, llm: settings.values.solver, fallbackLlm: process.env.SOLVER_FALLBACK || null, ...solvedDirs(), outDir: outOf(q.id) });
     const t = totals(r.calls);
     console.log(`${q.id}: solved${r.summary.solver?.cached ? ' (from the cache)' : ''} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.calls.length} calls, ${t.input} in (${t.cached} cached) / ${t.output} out / ${t.thinking} thinking tokens, ${dollars(t.cost)}`);
     emit('done', { boards: 0, seconds: +((Date.now() - t0) / 1000).toFixed(1), usd: t.cost ?? null });

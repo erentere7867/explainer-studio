@@ -130,7 +130,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
   try {
     // The opening board (the question read out, or the topic's card) needs no model call: it plays while the rest is made.
     emit('stage', topic ? { stage: 'designing', label: 'Planning the lesson' } : { stage: 'solving', label: 'Solving it with code' });
-    const solving = !topic && solve({ q, constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null, tools: process.env.APP_SOLVER_TOOLS !== '0', cacheDir, sharedDir, outDir, log });
+    const solving = !topic && solve({ q, constants, files, llm: solverLlm, fallbackLlm: process.env.SOLVER_FALLBACK || null, cacheDir, sharedDir, outDir, log });
     if (solving) solving.catch(() => {});
     const qb = topic ? topicBoard(topic, { style, options }) : questionBoard(q, { style, options, label });
     if (qb) { mark('opening board written'); place(0, { board: qb.board, held: qb.held, written: since() }); }
@@ -300,9 +300,9 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         Object.assign(computed, out.computed || {});
         if (Object.keys(computed).length) plan.computed = computed;
         const v = out.answer && verifyAnswer({ options: [] }, out.answer);
-        if (v && !v.problem) Object.assign(verified, { value: v.value, unit: v.unit });
+        if (v && !v.problem) Object.assign(verified, { value: v.value, unit: v.unit, ...(v.exact && { exact: v.exact }) });
         writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts, computed, answer: out.answer }, null, 1));
-        emit('solved', { option: null, value: verified.value ?? null, unit: verified.unit || '', agreement: 'example' });
+        emit('solved', { option: null, value: verified.value ?? null, unit: verified.unit || '', ...(verified.exact && { exact: verified.exact }), agreement: 'example' });
         log(`${q.id}: worked example computed: ${Object.keys(out.facts || {}).length} facts${verified.value != null ? `, result ${+verified.value.toPrecision(6)} ${verified.unit || ''}` : ''}`);
         ctx = contextOf();
         mark('solved');

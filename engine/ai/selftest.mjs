@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
-import { optionValue, solutionKey, solve, toolResult, verifyAnswer } from './solve.mjs';
+import { optionValue, questionFingerprint, sameQuestion, solutionKey } from '../shared/question.mjs';
+import { solve, verifyAnswer } from './solve.mjs';
 import { normalize, objectAt, prepareBoard, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { openLedger, planStyleKey } from '../../app/ledger.mjs';
@@ -1073,25 +1074,56 @@ await test('renameFields: a field under another name moves to the required one, 
   assert.equal(renameFields(none, { errors: [{ path: 'a', message: 'is missing the required field "label"' }, { path: 'a', message: 'has an unknown field "colour"' }] }).length, 0);
 });
 
-await test('pipeline: the solver with run_python sees its facts and the option they match, then answers', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'replay-'));
-  const call = { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'run_python', arguments: JSON.stringify({ code: python }) } }] };
-  writeFileSync(join(dir, 'solver-1.txt'), JSON.stringify(call));
-  writeFileSync(join(dir, 'solver-2.txt'), JSON.stringify({ ...JSON.parse(solverAnswer), python: 'same as last run' })); // not written twice
-  process.env.APP_SOLVER_TOOLS = 'always';
-  try {
-    const r = await solve({ q, constants, llm: `replay:${dir}`, tools: true, cacheDir: join(dir, 'solved'), outDir: join(dir, 'a'), log: () => {} });
-    assert.deepEqual(r.calls.map((c) => [c.stage, c.toolCalls]), [['solver', 1], ['solver', 0]]);
-    assert.equal(r.verified.option, 'E');
-    assert.equal(r.solved.python, python); // "same as last run" is the program the tool ran
-    assert.ok(Object.keys(r.run.facts).length > 5);
-  } finally { delete process.env.APP_SOLVER_TOOLS; }
-  const seen = await toolResult(q, python);
-  assert.match(seen, /check: matches option E/);
-  assert.match(seen, /facts \(\d+\):/);
-  assert.doesNotMatch(seen, /key/i); // the answer key is never shown to the solver
-  assert.match(await toolResult(q, 'fact("x", 1)\nanswer(5.0, option="A")'), /check: the computed answer 5 is more than 1.5% away/);
-  assert.match(await toolResult(q, 'raise ValueError("boom")'), /the program failed:[\s\S]*boom/);
+await test('pipeline: executeSolverCode runs solver code and returns typed kind + diagnostic feedback', async () => {
+  const { executeSolverCode } = await import('./solve.mjs');
+  const ok = await executeSolverCode(q, python);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.verified.option, 'E');
+  assert.equal(ok.kind, null);
+  assert.ok(Object.keys(ok.run.facts).length > 5);
+  assert.match(ok.feedback, /check: matches option E/);
+  assert.match(ok.feedback, /facts \(\d+\):/);
+  assert.doesNotMatch(ok.feedback, /key/i); // the answer key is never shown to the solver
+  const miss = await executeSolverCode(q, 'fact("x", 1)\nanswer(5.0, option="A")');
+  assert.equal(miss.ok, false);
+  assert.equal(miss.kind, 'mismatch');
+  assert.match(miss.feedback, /check: the computed answer 5 is more than 1.5% away/);
+  const noFacts = await executeSolverCode(q, 'answer(19.74, option="E", unit="L")');
+  assert.equal(noFacts.ok, false);
+  assert.equal(noFacts.kind, 'mechanical');
+  assert.equal(noFacts.problem, 'your Python recorded no facts');
+  const okVerifier = await executeSolverCode(q, 'answer(19.74, option="E", unit="L")', { requireFacts: false });
+  assert.equal(okVerifier.ok, true);
+  const boom = await executeSolverCode(q, 'raise ValueError("boom")');
+  assert.equal(boom.ok, false);
+  assert.equal(boom.kind, 'mechanical');
+  assert.match(boom.problem, /your Python failed:[\s\S]*boom/);
+});
+
+await test('verifyAnswer: cross-unit, near-zero, ambiguity tie, open exact, mixed MC, and typed kind', async () => {
+  assert.equal(verifyAnswer({ options: [] }, { value: null, text: 'not_a_number', unit: '' }).kind, 'mechanical');
+  assert.match(verifyAnswer({ options: [] }, { value: null, text: 'not_a_number', unit: '' }).problem, /not a finite number/);
+  assert.equal(verifyAnswer({ options: [] }, { value: Infinity, unit: '' }).kind, 'mechanical');
+  assert.equal(verifyAnswer({ options: [] }, { value: null, unit: '' }).kind, 'mechanical');
+  assert.deepEqual(verifyAnswer({ options: [] }, { value: null, unit: '', exact: '2*x*cos(x**2)' }),
+    { option: null, value: null, unit: '', exact: '2*x*cos(x**2)' });
+  assert.deepEqual(verifyAnswer({ options: ['10 m/s', '15 m/s', '20 m/s'] }, { value: 36, unit: 'km/h' }),
+    { option: 'A', value: 36, unit: 'km/h' });
+  assert.equal(verifyAnswer({ options: ['101.325 kPa', '200 kPa'] }, { value: 1, unit: 'atm' }).option, 'A');
+  assert.equal(verifyAnswer({ options: ['4.184 J', '10 J'] }, { value: 1, unit: 'cal' }).option, 'A');
+  assert.equal(verifyAnswer({ options: ['5 cm^3', '10 cm^3'] }, { value: 5, unit: 'mL' }).option, 'A');
+  assert.equal(verifyAnswer({ options: ['90°', '45°'] }, { value: Math.PI / 2, unit: 'rad' }).option, 'A');
+  assert.equal(verifyAnswer({ options: ['0', '1', '-1'] }, { value: 1e-11, unit: '' }).option, 'A');
+  const tied = verifyAnswer({ options: ['1/2', '0.5', '1'] }, { value: 0.5, unit: '' });
+  assert.equal(tied.kind, 'mismatch');
+  assert.match(tied.problem, /multiple numeric options \(A, B\)/);
+  const closeAmb = verifyAnswer({ options: ['10.00 m', '10.005 m', '12.0 m'] }, { value: 10.002, unit: 'm' });
+  assert.equal(closeAmb.kind, 'mismatch');
+  assert.match(closeAmb.problem, /multiple numeric options \(A, B\)/);
+  assert.equal(verifyAnswer({ options: ['10.0 m', '12.0 m', 'None of the above'] }, { value: 99, option: 'C', unit: 'm' }).option, 'C');
+  assert.equal(verifyAnswer({ options: ['10.0 m', '12.0 m'] }, { value: 99, unit: 'm' }).kind, 'mismatch');
+  assert.equal(verifyAnswer({ options: ['10.0 m', '12.0 m'] }, { value: 10.0, unit: 'kg' }).kind, 'mismatch');
+  assert.equal(verifyAnswer({ options: ['Ca', 'Be'] }, { option: 'Z' }).kind, 'mechanical');
 });
 
 // Solver answers for the agreement tests: the reference solution, one that picks another option, one whose program fails.
@@ -1213,38 +1245,32 @@ await test('solver: with an answer key or single mode one low solve is enough (e
   assert.equal(r4.calls[0].model, `replay:${dir4}#none`);
 });
 
-await test('solver: open questions agree within 0.5% in the same unit, however it is written', async () => {
-  const { sameAnswer, unitKey } = await import('./solve.mjs');
+await test('solver: open questions agree within 0.5% across compatible units and on exact expressions', async () => {
+  const { sameAnswer } = await import('./solve.mjs');
+  const { unitKey } = await import('../shared/units.mjs');
   assert.equal(unitKey('kJ/mol'), unitKey('kJ mol^-1'));
   assert.equal(unitKey('kJ·mol⁻¹'), unitKey('kJ mol-1'));
   assert.equal(unitKey('mL'), unitKey('ml'));
   assert.notEqual(unitKey('M'), unitKey('m'));
   assert.notEqual(unitKey('J'), unitKey('kJ'));
-  const open = (value, unit, option = null) => ({ q: { options: [] }, verified: { option, value, unit } });
+  const open = (value, unit, option = null, exact = undefined) => ({ q: { options: [] }, verified: { option, value, unit, ...(exact && { exact }) } });
   assert.ok(sameAnswer(open(50.0, 'kJ/mol'), open(50.2, 'kJ mol^-1')));
+  assert.ok(sameAnswer(open(0.045, 'kJ'), open(45, 'J')));
+  assert.ok(sameAnswer(open(36, 'km/h'), open(10, 'm/s')));
+  assert.ok(sameAnswer(open(1, 'atm'), open(101.325, 'kPa')));
   assert.ok(!sameAnswer(open(50.0, 'kJ/mol'), open(50.5, 'kJ/mol')));
   assert.ok(!sameAnswer(open(50.0, 'kJ/mol'), open(50.0, 'J/mol')));
-  const mc = (option, options = ['a', 'b']) => ({ q: { options }, verified: { option } });
+  assert.ok(!sameAnswer(open(50.0, 'kJ/mol'), open(50.0, '')));
+  assert.ok(sameAnswer(open(null, '', null, 'H₂SO₄'), open(null, '', null, '\\ce{H2SO4}')));
+  assert.ok(!sameAnswer(open(null, '', null, '2x'), open(null, '', null, '3x')));
+  assert.ok(sameAnswer(open(0, ''), open(1e-11, '')));
+  const mc = (option, options = ['a', 'b'], extra = {}) => ({ q: { options }, verified: { option, ...extra } });
   assert.ok(sameAnswer(mc('B'), mc('B')) && !sameAnswer(mc('A'), mc('B')) && !sameAnswer(mc('B'), mc('B', ['a', 'c'])));
-  // Primary solver reformats options from an attached photo into LaTeX while verifier (solver-b) keeps plain copy.
-  const primaryReformatted = {
-    track: 'solver',
-    corrected: { options: true },
-    q: { options: ['$\\frac{3}{4}+\\frac{\\ln 2}{2}$', '$\\frac{3}{4}-\\frac{\\ln 2}{2}$'] },
-    verified: { option: 'A', value: 1.096574, unit: '' },
-  };
-  const verifierPlain = {
-    track: 'solver-b',
-    q: { options: ['3/4 + ln2/2', '3/4 - ln2/2'] },
-    verified: { option: 'A', value: 1.096574, unit: '' },
-  };
-  assert.ok(sameAnswer(primaryReformatted, verifierPlain));
-  assert.ok(!sameAnswer({ ...primaryReformatted, verified: { option: 'B', value: 0.4034, unit: '' } }, verifierPlain));
-  assert.ok(!sameAnswer({ ...primaryReformatted, q: { options: ['only one'] } }, verifierPlain));
+  assert.ok(sameAnswer(mc('B', ['2x', '2*x*cos(x**2)'], { exact: '2*x*cos(x**2)' }), mc('B', ['2x', '2*x*cos(x**2)'])));
+  assert.ok(!sameAnswer(mc('A', ['2x', '2*x*cos(x**2)'], { exact: '2*x*cos(x**2)' }), mc('B', ['2x', '2*x*cos(x**2)'])));
 });
 
 await test('fingerprint: OCR noise still finds a shared solution; other numbers, options, units or meaning never do', async () => {
-  const { questionFingerprint, sameQuestion } = await import('./solve.mjs');
   const base = { text: 'A mixture is composed of oxalic acid (H2C2O4) and NaCl. A 2.16 g sample of this mixture is dissolved completely in water. ' +
     'Resulting solution requires 29.58 mL 0.55 M NaOH(aq) to neutralize completely. Calculate the mole fraction of NaCl in the mixture.',
   options: ['0.52', '0.64', '0.75', '0.18', '0.37'] };
@@ -1432,9 +1458,9 @@ await test('markup in the wrong place: chemistry put in maths, board colours in 
 
 await test('v2 sandbox & solver prelude: trap(), _computed capture, closePythonPool, and warm docker pool when available', async () => {
   const { closePythonPool } = await import('./python.mjs');
-  const { runTool } = await import('./solve.mjs');
+  const { executeSolverCode } = await import('./solve.mjs');
   const { spawnSync } = await import('node:child_process');
-  const res = await runTool({ options: ['10 L', '20 L', '5 L', '15 L'] }, [
+  const res = await executeSolverCode({ options: ['10 L', '20 L', '5 L', '15 L'] }, [
     'v_right = fact("v_right", 20, "L", "correct volume")',
     'v_wrong = trap("v_wrong", 10, "L", "forgot factor of 2")',
     'half_step = 42.5',
@@ -1467,13 +1493,12 @@ await test('v2 sandbox & solver prelude: trap(), _computed capture, closePythonP
   }
 });
 
-await test('v2 solver: round-1 direct solve + cache-warm round-2 retry without tools + minimal VERIFIER_SYSTEM for solver-b', async () => {
+await test('unified solver: execute-and-reflect loop with KV-cached prompt, 1-call & 3-turn solver-high, and minimal VERIFIER_SYSTEM', async () => {
   const { solve } = await import('./solve.mjs');
-  const { VERIFIER_SYSTEM } = await import('./solver-prompts.mjs');
+  const { SOLVER_SYSTEM, VERIFIER_SYSTEM } = await import('./solver-prompts.mjs');
   const replayDir = mkdtempSync(join(tmpdir(), 'v2-solve-replay-'));
   const outDir = mkdtempSync(join(tmpdir(), 'v2-solve-out-'));
-  // solver round 1 (direct, fails check because value=30 matches no option) -> triggers cache-warm round 2 (no tools!)
-  // and because round 1 was a genuine numeric mismatch (not a mechanical slip), adaptive still runs solver-b.
+  // Round-1 numeric mismatch triggers cache-warm round-2 retry and sets hadMismatch, so adaptive runs solver-b.
   writeFileSync(join(replayDir, 'solver-1.txt'), JSON.stringify({
     big_idea: 'PV=nRT', trap: 'sign',
     python: 'v = fact("v", 30, "L", "wrong"); answer(v, option="B", unit="L")',
@@ -1482,50 +1507,52 @@ await test('v2 solver: round-1 direct solve + cache-warm round-2 retry without t
     big_idea: 'bomb minus work', trap: 'subtract backwards',
     python: 'v = fact("v", 19.74, "L", "expansion"); answer(v, option="E", unit="L")',
   }));
-  // solver-b uses VERIFIER_SYSTEM: only {"python": "..."} required
-  writeFileSync(join(replayDir, 'solver-b-1.txt'), JSON.stringify({
-    python: 'answer(19.74, option="E", unit="L")',
-  }));
+  writeFileSync(join(replayDir, 'solver-b-1.txt'), JSON.stringify({ python: 'answer(19.74, option="E", unit="L")' }));
 
-  const prevTools = process.env.APP_SOLVER_TOOLS;
-  delete process.env.APP_SOLVER_TOOLS;
-  try {
-    const res = await solve({ q: { ...q, key: null }, constants, llm: `replay:${replayDir}`, outDir, log: () => {} });
-    assert.equal(res.verified.option, 'E');
-    assert.equal(res.run.facts.v.value, 19.74);
-    assert.deepEqual(res.solved.steps, ['expansion']); // derived from non-trap fact().means
-    assert.equal(res.summary.solver.agreement, 'agree');
-    const p1 = readFileSync(join(outDir, 'ai', 'solver-1.prompt.txt'), 'utf8');
-    const p2 = readFileSync(join(outDir, 'ai', 'solver-2.prompt.txt'), 'utf8');
-    const pb = readFileSync(join(outDir, 'ai', 'solver-b-1.prompt.txt'), 'utf8');
-    assert.doesNotMatch(p1, /You have a tool, run_python/);
-    assert.doesNotMatch(p2, /You have a tool, run_python/); // same prefix for KV cache hit
-    assert.ok(pb.startsWith(VERIFIER_SYSTEM));
-  } finally {
-    if (prevTools === undefined) delete process.env.APP_SOLVER_TOOLS;
-    else process.env.APP_SOLVER_TOOLS = prevTools;
-  }
+  const res = await solve({ q: { ...q, key: null }, constants, llm: `replay:${replayDir}`, outDir, log: () => {} });
+  assert.equal(res.verified.option, 'E');
+  assert.equal(res.run.facts.v.value, 19.74);
+  assert.deepEqual(res.solved.steps, ['expansion']); // fallback derived from non-trap fact().means
+  assert.equal(res.summary.solver.agreement, 'agree');
+  const p1 = readFileSync(join(outDir, 'ai', 'solver-1.prompt.txt'), 'utf8');
+  const p2 = readFileSync(join(outDir, 'ai', 'solver-2.prompt.txt'), 'utf8');
+  const pb = readFileSync(join(outDir, 'ai', 'solver-b-1.prompt.txt'), 'utf8');
+  assert.ok(p1.startsWith(SOLVER_SYSTEM));
+  assert.ok(p2.startsWith(SOLVER_SYSTEM));
+  assert.ok(pb.startsWith(VERIFIER_SYSTEM));
 
   // Mechanical round-1 Python syntax error fixed cleanly in round 2 matches MC option -> verified-single (no solver-b).
   const mechDir = mkdtempSync(join(tmpdir(), 'v2-solve-mech-'));
   writeFileSync(join(mechDir, 'solver-1.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: 'def broken(:' }));
-  writeFileSync(join(mechDir, 'solver-2.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: python }));
+  writeFileSync(join(mechDir, 'solver-2.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python }));
   const mechRes = await solve({ q: { ...q, key: null }, constants, llm: `replay:${mechDir}`, outDir: join(mechDir, 'out'), log: () => {} });
   assert.equal(mechRes.summary.solver.agreement, 'verified-single');
-  assert.equal(mechRes.calls.length, 2); // round 1 + cache-warm round 2, no solver-b
+  assert.equal(mechRes.calls.length, 2);
   assert.ok(Array.isArray(mechRes.solved.steps) && mechRes.solved.steps.length >= 1 && mechRes.solved.steps.length <= 5);
-  assert.doesNotMatch(readFileSync(join(mechDir, 'out', 'ai', 'solver-2.prompt.txt'), 'utf8'), /You have a tool, run_python/);
 
-  // solver-high keeps run_python tool from call 1 (stable prefix from turn 1).
+  // solver-high finishes in 1 call on clean pass with the exact same KV-cached SOLVER_SYSTEM prefix.
   const escDir = mkdtempSync(join(tmpdir(), 'v2-solve-high-'));
   writeFileSync(join(escDir, 'solver-1.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def broken(:' }));
   writeFileSync(join(escDir, 'solver-2.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def still_broken(:' }));
-  writeFileSync(join(escDir, 'solver-high-1.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python: python }));
+  writeFileSync(join(escDir, 'solver-high-1.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python }));
   const escRes = await solve({ q: { ...q, key: null }, constants, llm: `replay:${escDir}`, outDir: join(escDir, 'out'), log: () => {} });
   assert.equal(escRes.summary.solver.agreement, 'escalated');
-  assert.match(readFileSync(join(escDir, 'out', 'ai', 'solver-high-1.prompt.txt'), 'utf8'), /You have a tool, run_python/);
+  assert.equal(escRes.calls.filter((c) => c.track === 'solver-high').length, 1);
+  assert.ok(readFileSync(join(escDir, 'out', 'ai', 'solver-high-1.prompt.txt'), 'utf8').startsWith(SOLVER_SYSTEM));
 
-  // same() ignores LaTeX/Unicode subscript & unit spacing differences without falsely marking corrected.
+  // solver-high gets 3 turns to recover across two errors and a clean fix.
+  const esc3Dir = mkdtempSync(join(tmpdir(), 'v2-solve-high3-'));
+  writeFileSync(join(esc3Dir, 'solver-1.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def broken(:' }));
+  writeFileSync(join(esc3Dir, 'solver-2.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def still_broken(:' }));
+  writeFileSync(join(esc3Dir, 'solver-high-1.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'def h1(:' }));
+  writeFileSync(join(esc3Dir, 'solver-high-2.txt'), JSON.stringify({ big_idea: 'x', trap: 'y', python: 'fact("x", 1)\nanswer(5, option="A", unit="L")' }));
+  writeFileSync(join(esc3Dir, 'solver-high-3.txt'), JSON.stringify({ big_idea: 'energy balance', trap: 'sign', python }));
+  const esc3Res = await solve({ q: { ...q, key: null }, constants, llm: `replay:${esc3Dir}`, outDir: join(esc3Dir, 'out'), log: () => {} });
+  assert.equal(esc3Res.summary.solver.agreement, 'escalated');
+  assert.equal(esc3Res.calls.filter((c) => c.track === 'solver-high').length, 3);
+  assert.equal(esc3Res.verified.option, 'E');
+
+  // sameQuestionText ignores LaTeX/Unicode subscript & unit spacing differences without falsely marking corrected.
   const subDir = mkdtempSync(join(tmpdir(), 'v2-solve-sub-'));
   const subQ = { id: 'q02', text: 'Find moles in 18 g of H2O.', options: ['95.8 g', '48.0 g'], key: null };
   writeFileSync(join(subDir, 'solver-1.txt'), JSON.stringify({
@@ -1537,15 +1564,22 @@ await test('v2 solver: round-1 direct solve + cache-warm round-2 retry without t
   assert.equal(subRes.summary.corrected, undefined);
   assert.equal(subRes.summary.solver.agreement, 'verified-single');
   assert.deepEqual(subRes.solved.steps, ['mass of sample']); // trap excluded
-  for (const d of [replayDir, outDir, mechDir, escDir, subDir]) rmSync(d, { recursive: true, force: true });
+  for (const d of [replayDir, outDir, mechDir, escDir, esc3Dir, subDir]) rmSync(d, { recursive: true, force: true });
 });
 
 await test('v2 gemini tools: functionDeclarations, functionCall, and functionResponse serialization', async () => {
   const { geminiBody } = await import('./provider.mjs');
-  const { RUN_PYTHON } = await import('./solver-prompts.mjs');
+  const tool = {
+    type: 'function',
+    function: {
+      name: 'run_python',
+      description: 'Run a solver program.',
+      parameters: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+    },
+  };
   const body = geminiBody({
     system: 'Solve carefully.',
-    tools: [RUN_PYTHON],
+    tools: [tool],
     json: true,
     effort: 'low',
     messages: [
@@ -1636,6 +1670,37 @@ await test('lean solver: Fraction/Decimal/SymPy numbers are traced automatically
   assert.ok(Math.abs(out.computed.half_ln2 - Math.log(2) / 2) < 1e-12);
   for (const k of ['symbolic', 'flag', 'label', 'xs']) assert.ok(!(k in out.computed), k);
   assert.equal(out.answer.option, 'D');
+});
+
+await test('smart answer(): positional forgiveness, SymPy symbolic, exact=, and numeric safety', async () => {
+  const sp = await import('./solver-prompts.mjs');
+  assert.equal('SOLVER_TOOLS' in sp, false);
+  assert.equal('RUN_PYTHON' in sp, false);
+  assert.match(sp.SOLVER_SYSTEM, /"asked":/);
+  assert.match(sp.SOLVER_SYSTEM, /"steps":/);
+  const runCase = async (stmt) => {
+    const run = await runPythonAsync(sp.wrapSolver(stmt), { timeout: 20e3 });
+    assert.ok(run.ok, `${stmt} failed: ${run.error}`);
+    return JSON.parse(run.stdout.trim().split('\n').pop()).answer;
+  };
+  assert.deepEqual(await runCase('answer("B")'), { value: null, option: 'B', unit: '' });
+  assert.deepEqual(await runCase('answer(" c ")'), { value: null, option: 'C', unit: '' });
+  assert.deepEqual(await runCase('answer(42.5, "m/s")'), { value: 42.5, option: null, unit: 'm/s' });
+  assert.deepEqual(await runCase('answer(42.5, option="d", unit="m")'), { value: 42.5, option: 'D', unit: 'm' });
+  const sym = await runCase('import sympy as sp\nx = sp.Symbol("x")\nanswer(sp.diff(sp.sin(x**2), x))');
+  assert.equal(sym.value, null);
+  assert.equal(sym.option, null);
+  assert.equal(sym.exact, '2*x*cos(x**2)');
+  const ex = await runCase('answer(exact="increases because PV=nRT")');
+  assert.equal(ex.value, null);
+  assert.equal(ex.exact, 'increases because PV=nRT');
+  const badStr = await runCase('answer(value="not_a_number")');
+  assert.deepEqual(badStr, { value: null, option: null, unit: '', text: 'not_a_number' });
+  const badInf = await runCase('answer(value=float("inf"))');
+  assert.deepEqual(badInf, { value: null, option: null, unit: '', text: 'inf' });
+  const overwrite = await runCase('answer(value="oops")\nanswer(exact="x + 1")');
+  assert.equal(overwrite.exact, 'x + 1');
+  assert.equal('text' in overwrite, false);
 });
 
 await test('live: computePlaybackStall measures initial wait and mid-lesson stalls accurately', async () => {
@@ -2005,7 +2070,7 @@ await test('live: lessonStream.pushDelta streams header and boards incrementally
   assert.equal(stream.boards.length, 2);
 });
 
-await test('solver: adaptive mode uses 1 call on clean MC solve, verifies open/corrected questions', async () => {
+await test('solver: adaptive mode uses 1 call on clean numeric MC, verifies conceptual MC, open, and photo-corrected questions', async () => {
   const dir1 = mkdtempSync(join(tmpdir(), 'adapt-mc-'));
   writeFileSync(join(dir1, 'solver-1.txt'), solverAnswer);
   const r1 = await solveIn(dir1, { solverMode: 'adaptive', mode: 'adaptive' });
@@ -2016,21 +2081,45 @@ await test('solver: adaptive mode uses 1 call on clean MC solve, verifies open/c
   const dir2 = mkdtempSync(join(tmpdir(), 'adapt-open-'));
   writeFileSync(join(dir2, 'solver-1.txt'), answerWith(openPy));
   writeFileSync(join(dir2, 'solver-b-1.txt'), answerWith(openPy));
-  const { solve } = await import('./solve.mjs');
   const r2 = await solve({ q: { id: 'q01', text: 'Find volume.', options: [], key: null }, constants, llm: `replay:${dir2}`, outDir: join(dir2, 'out'), mode: 'adaptive', log: () => {} });
   assert.equal(r2.summary.solver.agreement, 'agree');
   assert.equal(r2.calls.length, 2);
 
+  // Conceptual MC (no numeric value) must run solver-b verification instead of verified-single.
+  const conceptQ = { id: 'q01', text: 'Which is a noble gas?', options: ['Oxygen', 'Argon', 'Sodium', 'Carbon'], key: null };
+  const dirC = mkdtempSync(join(tmpdir(), 'adapt-concept-'));
+  writeFileSync(join(dirC, 'solver-1.txt'), JSON.stringify({
+    asked: 'which element is a noble gas', big_idea: 'Group 18', steps: ['Check group'], trap: 'metals',
+    python: 'fact("group", 18, "", "noble gases")\nanswer(option="B")',
+  }));
+  writeFileSync(join(dirC, 'solver-b-1.txt'), JSON.stringify({ python: 'answer("B")' }));
+  const rC = await solve({ q: conceptQ, constants: '', llm: `replay:${dirC}`, outDir: join(dirC, 'out'), mode: 'adaptive', log: () => {} });
+  assert.equal(rC.summary.solver.agreement, 'agree');
+  assert.equal(rC.calls.length, 2);
+
+  // Photo-corrected MC passes chosen.q into solver-b so both compare cleanly on the same question.
   const dir3 = mkdtempSync(join(tmpdir(), 'adapt-corr-'));
   writeFileSync(join(dir3, 'solver-1.txt'), JSON.stringify({ ...JSON.parse(solverAnswer), question: { ...q, text: `${q.text} ` } }));
-  writeFileSync(join(dir3, 'solver-b-1.txt'), otherOption);
-  writeFileSync(join(dir3, 'solver-high-1.txt'), solverAnswer);
-  const r3 = await solve({ q: { ...q, text: `${q.text}??`, key: null }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], llm: `replay:${dir3}`, outDir: join(dir3, 'out'), mode: 'adaptive', log: () => {} });
-  assert.equal(r3.summary.solver.agreement, 'escalated');
-  assert.equal(r3.calls.length, 3);
+  writeFileSync(join(dir3, 'solver-b-1.txt'), JSON.stringify({ python: 'answer(19.74, option="E", unit="L")' }));
+  const r3 = await solve({ q: { ...q, text: `${q.text}??`, options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.00 L'], key: null }, constants, files: [{ mimeType: 'image/png', data: 'AA==' }], llm: `replay:${dir3}`, outDir: join(dir3, 'out'), mode: 'adaptive', log: () => {} });
+  assert.equal(r3.summary.solver.agreement, 'agree');
+  assert.equal(r3.calls.length, 2);
+  assert.match(readFileSync(join(dir3, 'out', 'ai', 'solver-b-1.prompt.txt'), 'utf8'), /19\.74 L/);
+
+  // Open exact symbolic answer flows through solve() and plannerPrompt() cleanly.
+  const dirExact = mkdtempSync(join(tmpdir(), 'adapt-exact-'));
+  const exactPy = 'import sympy as sp\nx = sp.Symbol("x")\nd = sp.diff(sp.sin(x**2), x)\nfact("order", 1, "", "first derivative")\nanswer(d)\n';
+  writeFileSync(join(dirExact, 'solver-1.txt'), JSON.stringify({ asked: 'derivative', big_idea: 'chain rule', steps: ['Differentiate'], trap: 'missing 2x', python: exactPy }));
+  writeFileSync(join(dirExact, 'solver-b-1.txt'), JSON.stringify({ python: exactPy }));
+  const rEx = await solve({ q: { id: 'q01', text: 'Find d/dx sin(x^2).', options: [], key: null }, constants: '', llm: `replay:${dirExact}`, outDir: join(dirExact, 'out'), mode: 'adaptive', log: () => {} });
+  assert.equal(rEx.summary.solver.agreement, 'agree');
+  assert.equal(rEx.verified.exact, '2*x*cos(x**2)');
+  const { plannerPrompt } = await import('./prompts.mjs');
+  assert.match(plannerPrompt(rEx.q, rEx.solved, rEx.run.facts, rEx.verified, 'teach'), /VERIFIED ANSWER: open question \(2\*x\*cos\(x\*\*2\)\)/);
+  for (const d of [dir1, dir2, dirC, dir3, dirExact]) rmSync(d, { recursive: true, force: true });
 });
 
-await test('audit regressions: adaptive default + tool round-1, compound units, openai url guard, SSE flush, tutor compression, live metadata-only, mapTime, XSS & traversal', async () => {
+await test('audit regressions: adaptive default, compound units, openai url guard, SSE flush, tutor compression, live metadata-only, mapTime, XSS & traversal', async () => {
   const { solve } = await import('./solve.mjs');
   const { inUnit, unitKey } = await import('../shared/units.mjs');
   const { complete, consumeSse, createReplayState } = await import('./provider.mjs');
@@ -2040,17 +2129,13 @@ await test('audit regressions: adaptive default + tool round-1, compound units, 
   const { S, B, T } = await import('../dsl.mjs');
   const { liveFeed, liveFeedAsync } = await import('./live.mjs');
 
-  // C1: omitting mode defaults to 'adaptive'; multi-tool-call round-1 MC solve stays single-solve ('verified-single').
-  const dirTool = mkdtempSync(join(tmpdir(), 'adapt-default-tool-'));
-  const callTool = { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'run_python', arguments: JSON.stringify({ code: python }) } }] };
-  writeFileSync(join(dirTool, 'solver-1.txt'), JSON.stringify(callTool));
-  writeFileSync(join(dirTool, 'solver-2.txt'), JSON.stringify({ ...JSON.parse(solverAnswer), python: 'same as last run' }));
-  process.env.APP_SOLVER_TOOLS = 'always';
-  try {
-    const rDef = await solve({ q: { ...q, key: null }, constants, llm: `replay:${dirTool}`, outDir: join(dirTool, 'out'), log: () => {} });
-    assert.equal(rDef.summary.solver.agreement, 'verified-single');
-    assert.equal(rDef.calls.length, 2); // 1 tool call + 1 final JSON in round 1, zero solver-b call!
-  } finally { delete process.env.APP_SOLVER_TOOLS; }
+  // Omitting mode defaults to 'adaptive': clean numeric MC solve stays 1-call verified-single.
+  const dirDef = mkdtempSync(join(tmpdir(), 'adapt-default-'));
+  writeFileSync(join(dirDef, 'solver-1.txt'), solverAnswer);
+  const rDef = await solve({ q: { ...q, key: null }, constants, llm: `replay:${dirDef}`, outDir: join(dirDef, 'out'), log: () => {} });
+  assert.equal(rDef.summary.solver.agreement, 'verified-single');
+  assert.equal(rDef.calls.length, 1);
+  rmSync(dirDef, { recursive: true, force: true });
 
   // L4: compound units with parentheses and degree symbols
   assert.equal(unitKey('J/(g·°C)'), unitKey('J·g⁻¹·°C⁻¹'));
@@ -2556,7 +2641,9 @@ await test('efficiency: live check batches into 1 end-of-lesson call with check-
 
   // 3. Slim SOLVER_SYSTEM and plannerSystem / plannerPrompt.
   assert.match(SOLVER_SYSTEM, /never override just for LaTeX\/spacing/);
-  for (const dropped of ['"asked":', '"visual":', '"steps":']) assert.ok(!SOLVER_SYSTEM.includes(dropped), dropped);
+  assert.ok(SOLVER_SYSTEM.includes('"asked":'));
+  assert.ok(SOLVER_SYSTEM.includes('"steps":'));
+  assert.ok(!SOLVER_SYSTEM.includes('"visual":'));
   const leanPrompt = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, { big_idea: 'v = d/t', trap: 'flip' }, {}, { option: null, value: 5, unit: 'm/s' }, 'teach');
   assert.doesNotMatch(leanPrompt, /\n  asked:|\n  visual anchor:/);
   assert.ok(plannerSystem('teach').length < 9800, `teach prompt ${plannerSystem('teach').length}`);

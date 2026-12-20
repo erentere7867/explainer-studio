@@ -761,7 +761,7 @@ const { emit, parseEvent, setEventSink } = await import('../engine/events.mjs');
 
 // The engine's command line says how a command went in events: a solve from the shared cache, and failures.
 {
-  const { solutionKey } = await import('../engine/ai/solve.mjs');
+  const { solutionKey } = await import('../engine/shared/question.mjs');
   const tmp = mkdtempSync(join(tmpdir(), 'explainer-cli-'));
   const q = { id: 'q01', text: 'What is 6 times 7?', options: ['42', '24'] };
   writeFileSync(join(tmp, 'questions.json'), JSON.stringify({ questions: [q, { id: 'q02', text: 'What is 5 plus 5?', options: [] }] }));
