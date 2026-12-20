@@ -182,13 +182,15 @@ function parseExactValue(s) {
   return Number.isFinite(term.value) ? term.value : null;
 }
 
+const COUNT_NOUN = /^(?:molecules?|atoms?|ions?|electrons?|photons?|protons?|neutrons?|particles?|cycles?|waves?|beats?)$/i;
+
 export function parseOptionQuantity(s) {
   const text = fold(plainMath(s)).replace(/\\(?:left|right)(?=[()[\]|.])/g, '').trim();
   if (!text) return null;
   const term = parseTerm(text, 0);
   if (!term || !Number.isFinite(term.value)) return null;
-  const unit = text.slice(term.end).trim();
-  if (unit && !isKnownUnit(unit)) return null;
+  const rawTail = text.slice(term.end), unit = rawTail.trim();
+  if (unit && !isKnownUnit(unit) && !(/^\s/.test(rawTail) && COUNT_NOUN.test(unit))) return null;
   return { value: term.value, unit };
 }
 

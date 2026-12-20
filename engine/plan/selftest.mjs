@@ -1883,6 +1883,13 @@ test('units: linear cross-unit dimensional conversions and affine temperature gu
   // Compound density / molarity
   approx(inUnit({ value: 1, unit: 'g/cm^3' }, 'kg/m^3'), 1000, 1e-9, 'density');
   approx(inUnit({ value: 1, unit: 'M' }, 'mol/m^3'), 1000, 1e-9, 'molarity');
+  // Angle units and dimensionless rejection
+  approx(inUnit({ value: 180, unit: '°' }, 'rad'), Math.PI, 1e-9, '°->rad');
+  approx(inUnit({ value: Math.PI / 4, unit: 'rad' }, '°'), 45, 1e-9, 'rad->°');
+  approx(inUnit({ value: 90, unit: 'deg' }, '°'), 90, 1e-9, 'deg->°');
+  approx(inUnit({ value: 45, unit: 'degrees' }, 'rad'), Math.PI / 4, 1e-9, 'degrees->rad');
+  assert.equal(inUnit({ value: 45, unit: '°' }, '%'), null);
+  assert.equal(inUnit({ value: 1, unit: 'rad' }, 'ppm'), null);
   // Scale equivalence in compound units vs standalone affine temperature rejection
   approx(inUnit({ value: 4.184, unit: 'J/(g·°C)' }, 'J/(g·K)'), 4.184, 1e-9, 'J/(g·°C)->J/(g·K)');
   approx(inUnit({ value: 4.184, unit: 'kJ/(kg·°C)' }, 'J/(g·K)'), 4.184, 1e-9, 'kJ/(kg·°C)->J/(g·K)');
@@ -1955,11 +1962,19 @@ test('question primitives: parseOptionQuantity and optionValue handle LaTeX, sci
   approxVal('$-\\frac{\\sqrt{2}}{2}$', -Math.SQRT2 / 2);
   approxVal('$\\sqrt{2}/2$', Math.SQRT2 / 2);
   approxVal('$\\frac{1}{2}\\sqrt{3}$', Math.sqrt(3) / 2);
+  // Angles and space-separated STEM count nouns
+  assert.deepEqual(parseOptionQuantity('30°'), { value: 30, unit: '°' });
+  assert.deepEqual(parseOptionQuantity('$30^\\circ$'), { value: 30, unit: '°' });
+  assert.deepEqual(parseOptionQuantity('45 degrees'), { value: 45, unit: 'degrees' });
+  assert.deepEqual(parseOptionQuantity('1.2 × 10^23 molecules'), { value: 1.2e23, unit: 'molecules' });
+  assert.deepEqual(parseOptionQuantity('3.0 × 10^18 photons'), { value: 3e18, unit: 'photons' });
+  assert.deepEqual(parseOptionQuantity('4 atoms'), { value: 4, unit: 'atoms' });
 
   // Rejected expressions, malformed numbers, variables, and non-numeric text
   for (const bad of [
     '1/2 + ln 2', '$\\frac{1}{2} + \\ln 2$', '1/2e3', '1/0', '$\\frac{1}{0}$',
     '$\\sqrt{-1}$', '2x', '$\\pi + 1$', 'Silver', 'I, III', '1,2,3', '1/2/3', '',
+    '2atoms', '2 molecules of water',
   ]) assert.equal(optionValue(bad), null, `must reject: ${bad}`);
 });
 
