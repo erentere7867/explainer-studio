@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
-import { parseOptionQuantity, questionFingerprint, sameQuestion, sameQuestionText, solutionKey } from '../shared/question.mjs';
+import { parseOptionQuantity, questionFingerprint, sameQuestion, sameQuestionText } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { inUnit, unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
@@ -86,10 +86,8 @@ export function sameAnswer(a, b) {
   if ((a.verified.option || b.verified.option) && a.verified.option !== b.verified.option) return false;
   const x = a.verified.value, y = b.verified.value;
   if (x == null && y == null) {
-    if (a.verified.exact || b.verified.exact) {
-      return Boolean(a.verified.exact && b.verified.exact && sameQuestionText(a.verified.exact, b.verified.exact));
-    }
-    return Boolean(a.verified.option && unitKey(a.verified.unit) === unitKey(b.verified.unit));
+    if (a.verified.option) return unitKey(a.verified.unit) === unitKey(b.verified.unit);
+    return Boolean(a.verified.exact && b.verified.exact && sameQuestionText(a.verified.exact, b.verified.exact));
   }
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const ua = String(a.verified.unit ?? '').trim(), ub = String(b.verified.unit ?? '').trim();

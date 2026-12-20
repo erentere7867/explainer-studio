@@ -79,7 +79,7 @@ npm run validate lessons/kim101e-plan                              # validate re
 ## Key Environment Variables
 
 - **Models**: `APP_SOLVER`, `APP_PLANNER`, `APP_TUTOR`, `APP_EXTRACT` (default `deepseek:deepseek-flash`; also supports `openrouter:<model>@<host>`, `gemini:<model>`, `openai:<model>@<url>`, `replay:<dir>`, `agent:<dir>`).
-- **Solver & streaming**: `APP_SOLVER_MODE=adaptive|agree|single` (default `adaptive`), `APP_SOLVER_TOOLS=1|0`, `APP_STREAM=1|0`, `APP_WATCHDOG_MINUTES=10`.
+- **Solver & streaming**: `APP_SOLVER_MODE=adaptive|agree|single` (default `adaptive`), `APP_STREAM=1|0`, `APP_WATCHDOG_MINUTES=10`.
 - **Topic lessons**: designed and written in one streamed call; the header carries a Python program for every number the lesson works out. Topic lessons are shared across students by topic, level and depth.
 - **Lesson pipeline**: every board is settled and content-checked on its own and published as soon as it and the boards before it are ready (no lesson-wide hold); a lesson's length follows its solution's steps (`plan.budget`); a question lesson always ends on its verified answer (a deterministic board when the writer's is missing or fails its check). A model stream quiet for `APP_STALL_MS` (60 s) is stopped and continued.
 - **Data**: `APP_DATA` holds the database, uploads and the lessons (`APP_DATA/out`); `deploy/move-lessons.mjs` moves an older install's lessons there. Reminder notifications use Web Push (VAPID keys made once in the database; set `APP_PUSH_SUBJECT` to a contact URL or `mailto:`).

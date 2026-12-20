@@ -1264,8 +1264,10 @@ await test('solver: open questions agree within 0.5% across compatible units and
   assert.ok(sameAnswer(open(null, '', null, 'H₂SO₄'), open(null, '', null, '\\ce{H2SO4}')));
   assert.ok(!sameAnswer(open(null, '', null, '2x'), open(null, '', null, '3x')));
   assert.ok(sameAnswer(open(0, ''), open(1e-11, '')));
-  const mc = (option, options = ['a', 'b']) => ({ q: { options }, verified: { option } });
+  const mc = (option, options = ['a', 'b'], extra = {}) => ({ q: { options }, verified: { option, ...extra } });
   assert.ok(sameAnswer(mc('B'), mc('B')) && !sameAnswer(mc('A'), mc('B')) && !sameAnswer(mc('B'), mc('B', ['a', 'c'])));
+  assert.ok(sameAnswer(mc('B', ['2x', '2*x*cos(x**2)'], { exact: '2*x*cos(x**2)' }), mc('B', ['2x', '2*x*cos(x**2)'])));
+  assert.ok(!sameAnswer(mc('A', ['2x', '2*x*cos(x**2)'], { exact: '2*x*cos(x**2)' }), mc('B', ['2x', '2*x*cos(x**2)'])));
 });
 
 await test('fingerprint: OCR noise still finds a shared solution; other numbers, options, units or meaning never do', async () => {
