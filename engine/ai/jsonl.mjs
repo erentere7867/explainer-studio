@@ -32,10 +32,10 @@ function parseRecord(text) {
  * @param {object} o
  * @param {(value: object, info: {streamed?: boolean}) => any[]} o.onObject  called for every record; returns events
  * @param {(why: string) => void} [o.onSkip]
- * @param {string} [o.arrayKey]  the key whose array items stream one by one inside a one-line object
+ * @param {string} [o.arrayKey]  the key whose array items stream one by one inside a one-line object ("a|b": either)
  */
 export function jsonLines({ onObject, onSkip = () => {}, arrayKey = 'boards' }) {
-  const arrayOpen = new RegExp(`,?\\s*"${arrayKey}"\\s*:\\s*\\[$`);
+  const arrayOpen = new RegExp(`,?\\s*"(?:${arrayKey})"\\s*:\\s*\\[$`), isArrayKey = new RegExp(`^(?:${arrayKey})$`);
   let line = '', held = null, sc = fresh(), received = 0, safeEnd = 0;
   // A broken record given up because a new one began. It is kept, repaired, unless the next record turns out to be
   // the model writing the same thing again (same role and title).
@@ -68,8 +68,9 @@ export function jsonLines({ onObject, onSkip = () => {}, arrayKey = 'boards' }) 
     return [];
   }
   const unpack = (value) => {
-    if (!value || typeof value !== 'object' || !Array.isArray(value[arrayKey])) return emit(value);
-    const { [arrayKey]: items, ...head } = value;
+    const key = value && typeof value === 'object' && Object.keys(value).find((k) => isArrayKey.test(k) && Array.isArray(value[k]));
+    if (!key) return emit(value);
+    const { [key]: items, ...head } = value;
     return [...emit(head, { whole: true }), ...items.flatMap((x) => emit(x, { whole: true }))];
   };
   const record = (text) => {

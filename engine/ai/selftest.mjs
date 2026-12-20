@@ -1935,6 +1935,17 @@ await test('extract: repairs ," "} / ," ":} and unescaped LaTeX backslashes, pre
     (e) => e.message === 'Could not read any study questions from this upload. Try a clearer photo or paste the text.',
   );
 
+  // The prompt asks for one object on one line; its questions (or topics) still arrive one by one, with the header.
+  assert.match(EXTRACT_LEAN_SYSTEM, /"constants":"[^"]*","questions":\[one object per question/);
+  const dirOne = mkdtempSync(join(tmpdir(), 'extract-one-'));
+  writeFileSync(join(dirOne, 'extract-1.txt'), '{"is_study_question":true,"material_type":"questions","subject":"chemistry","constants":"Br = 2.8","questions":[{"text":"What is 2 + 2?","options":[]},{"text":"What is 3 + 3?","options":[]}]}');
+  writeFileSync(join(dirOne, 'extract-2.txt'), '{"is_study_question":true,"material_type":"notes","title":"Gases","subject":"chemistry","topics":[{"type":"topic","title":"Ideal gas law"},{"type":"topic","title":"Kinetic theory"}]}');
+  for (const [kind, want] of [['questions', ['What is 2 + 2?|Br = 2.8', 'What is 3 + 3?|Br = 2.8']], ['notes', ['Ideal gas law|', 'Kinetic theory|']]]) {
+    const seen = [], set = await extractQuestions({ text: 'x', llm: `replay:${dirOne}`, onQuestion: (q, h) => seen.push(`${q.title || q.text}|${h.constants}`) });
+    assert.equal(set.kind, kind);
+    assert.deepEqual(seen, want, `${kind} stream one by one`);
+  }
+
   // readTypedQuestion accepts concise STEM equations and LaTeX prompts, rejects non-STEM questions
   assert.equal(readTypedQuestion('Solve 2x + 5 = 17')?.text, 'Solve 2x + 5 = 17');
   assert.equal(readTypedQuestion('Differentiate $f(x) = x^2 \\sin(x)$')?.text, 'Differentiate $f(x) = x^2 \\sin(x)$');
