@@ -1,56 +1,21 @@
-// Question -> Python-verified solution with adaptive agreement/escalation, cross-upload fuzzy cache, and file locking.
+// Question -> Python-verified solution with unified execute-and-reflect loop, adaptive verification, shared cache, and locking.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { emit } from '../events.mjs';
 import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
-import { SUB, SUP } from '../shared/speech.mjs';
+import { parseOptionQuantity, questionFingerprint, sameQuestion, sameQuestionText, solutionKey } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { inUnit, unitKey } from '../shared/units.mjs';
 import { dollars } from './prices.mjs';
-import { atEffort, completeWithCap, filesForAsync, parseJsonAnswer, parseModel } from './provider.mjs';
+import { atEffort, completeWithCap, filesForAsync, parseJsonAnswer } from './provider.mjs';
 import { runPythonAsync } from './python.mjs';
-import { RUN_PYTHON, SOLVER_SYSTEM, SOLVER_TOOLS, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
+import { SOLVER_SYSTEM, VERIFIER_SYSTEM, solverPrompt, wrapSolver } from './solver-prompts.mjs';
 
-export { unitKey };
 export const SOLVER_EFFORT = { pair: 'low', escalate: 'high', single: 'low' };
-const CAP = 16384, VERIFIER_CAP = 4096, TOOL_RUNS = 4;
+const CAP = 16384, VERIFIER_CAP = 4096;
 const BUDGET = () => Number(process.env.APP_SOLVE_TOKEN_BUDGET || 40000);
-const SAME_PROGRAM = /^\s*same as (the )?last run\.?\s*$/i;
-const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[−–—‐]/g, '-');
-
-// Options read from a photo often come as LaTeX ($95.8\ \mathrm{g}$, $3.1 \times 10^{3}$ L): read them as plain text.
-const plainMath = (s) => String(s).replace(/\$/g, '').replace(/\\(?:mathrm|text|textrm|rm)\{([^{}]*)\}/g, '$1').replace(/\\times/g, '×')
-  .replace(/\\(?:cdot)/g, '·').replace(/\^\{([^{}]*)\}/g, '^$1').replace(/\^\\circ/g, '°').replace(/\\%/g, '%').replace(/\\mu\s*/g, 'µ')
-  .replace(/\\[,;:! ]|~/g, ' ').replace(/\s+/g, ' ').trim();
-
-function optionQuantity(s) {
-  const text = plainMath(s).replace(/−/g, '-');
-  const fraction = /^\s*([+-]?\d+)\s*\/\s*([+-]?\d+)(.*)$/s.exec(text);
-  if (fraction) {
-    const unit = fraction[3].trim();
-    if (unit && (!/^[\p{L}(°%]/u.test(unit) || /\p{L}\s+\d/u.test(unit)
-      || /^(?:e[+-]?\d|(?:x|times|plus|minus|ln|log|sin|cos|tan)\b)/i.test(unit) || unitKey(unit) === null)) return null;
-    const value = Number(fraction[1]) / Number(fraction[2]);
-    return Number.isFinite(value) ? { value, unit } : null;
-  }
-  const m = text.match(/^\s*(-?\d+(?:[.,]\d+)?)(?:\s*(?:[eE]|[×x*]\s*10\^?)\s*\(?(-?\d+)\)?)?/);
-  if (!m) return null;
-  const value = Number(m[1].replace(',', '.')) * 10 ** Number(m[2] || 0);
-  return Number.isFinite(value) ? { value, unit: text.slice(m[0].length).trim() } : null;
-}
-
-export const optionValue = (s) => optionQuantity(s)?.value ?? null;
-
-// Normalize LaTeX/Unicode formatting differences (subscripts, spacing, wrappers) without masking real math/number edits.
-const normQuestion = (s) => fold(plainMath(s))
-  .replace(/\\(?:left|right|quad|qquad)\b/g, '')
-  .replace(/\\ce\{([^{}]*)\}/g, '$1')
-  .replace(/[₀-₉]/g, (c) => String(SUB.indexOf(c)))
-  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => `^${[...m].map((c) => SUP.indexOf(c)).join('')}`)
-  .replace(/_\{([^{}]*)\}|_([A-Za-z0-9])/g, '$1$2')
-  .replace(/\s+/g, '');
 
 function deriveSteps(facts) {
   return Object.values(facts || {})
@@ -59,43 +24,79 @@ function deriveSteps(facts) {
     .slice(0, 5);
 }
 
-const isMechanicalFailure = (msg) => /^(?:your answer could not be used:|your Python failed:|your Python recorded no facts$|the program did not call answer\(\)|numeric options need answer\(value, unit=)/.test(String(msg || ''));
-
 export function verifyAnswer(q, ans) {
-  if (!ans || (!ans.option && ans.value == null)) return { problem: ans?.text ? `the answer is not a finite number (${String(ans.text).slice(0, 80)}): call answer() with its numeric value` : 'the program did not call answer()' };
-  if (!q.options?.length) return ans.value != null ? { option: null, value: ans.value, unit: ans.unit } : { problem: 'an open question needs answer(value)' };
-  const quantities = q.options.map(optionQuantity);
-  let option = ans.option;
-  if (quantities.every(Boolean) && ans.value == null) return { problem: 'numeric options need answer(value, unit=...)' };
-  if (ans.value != null && quantities.some(Boolean)) {
-    const picked = option?.length === 1 ? LETTERS.indexOf(option) : -1;
-    const rel = quantities.map((o) => {
-      if (!o) return Infinity;
-      const v = ans.unit && o.unit ? inUnit(o, ans.unit) : o.value;
-      return Number.isFinite(v) ? Math.abs(ans.value - v) / Math.max(Math.abs(v), 1e-12) : Infinity;
-    });
-    const closest = Math.min(...rel);
-    if (!option || quantities[picked]) {
-      if (closest === Infinity) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}` };
-      const k = rel[picked] === closest ? picked : rel.indexOf(closest);
-      if (closest > 0.015) return { problem: `the computed answer ${ans.value} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}` };
-      if (option && option !== LETTERS[k]) return { problem: `the program picked ${option}, but the closest option to ${ans.value} is ${LETTERS[k]}` };
+  const exact = typeof ans?.exact === 'string' && ans.exact.trim() ? ans.exact.trim() : '';
+  const val = typeof ans?.value === 'number' && Number.isFinite(ans.value) ? ans.value : null;
+  let option = typeof ans?.option === 'string' && ans.option.trim() ? ans.option.trim().toUpperCase() : ans?.option;
+  if (!ans || (!option && val == null && !exact)) {
+    const bad = ans?.text ?? (ans?.value != null ? ans.value : null);
+    return {
+      problem: bad != null
+        ? `the answer is not a finite number (${String(bad).slice(0, 80)}): call answer() with its numeric value`
+        : 'the program did not call answer()',
+      kind: 'mechanical',
+    };
+  }
+  if (!q.options?.length) {
+    return val != null || exact
+      ? { option: null, value: val, unit: ans.unit, ...(exact && { exact }) }
+      : { problem: 'an open question needs answer(value) or answer(exact=...)', kind: 'mechanical' };
+  }
+  const quantities = q.options.map(parseOptionQuantity);
+  if (quantities.every(Boolean) && val == null) {
+    return { problem: 'numeric options need answer(value, unit=...)', kind: 'mechanical' };
+  }
+  if (val != null && quantities.some(Boolean)) {
+    const picked = typeof option === 'string' && option.length === 1 ? LETTERS.indexOf(option) : -1;
+    if (!option || picked < 0 || quantities[picked]) {
+      const pairs = quantities.map((o) => {
+        if (!o) return null;
+        const v = ans.unit && o.unit ? inUnit(o, ans.unit) : o.value;
+        if (!Number.isFinite(v)) return null;
+        const d = Math.abs(val - v);
+        return { v, d, rel: d / Math.max(Math.abs(v), 1e-9), within: d <= Math.max(0.015 * Math.abs(v), 1e-9) };
+      });
+      const valid = pairs.filter(Boolean);
+      if (!valid.length) return { problem: `no numeric option is compatible with the computed unit ${ans.unit}`, kind: 'mismatch' };
+      const bestRel = Math.min(...valid.map((p) => p.rel));
+      const bestIdx = pairs.findIndex((p) => p && p.rel === bestRel);
+      const k = picked >= 0 && pairs[picked] && pairs[picked].rel <= bestRel + 1e-12 ? picked : bestIdx;
+      if (!pairs[k].within) {
+        return { problem: `the computed answer ${val} is more than 1.5% away from every option (closest ${LETTERS[k]}) ${q.options[k]}`, kind: 'mismatch' };
+      }
+      if (!option) {
+        const close = pairs.map((p, i) => (p && (p.d <= Math.max(0.001 * Math.abs(p.v), 1e-9) || Math.abs(p.rel - bestRel) <= 1e-12) ? LETTERS[i] : null)).filter(Boolean);
+        if (close.length > 1) {
+          return { problem: `multiple numeric options (${close.join(', ')}) match ${val}; pick the exact option`, kind: 'mismatch' };
+        }
+      } else if (option !== LETTERS[k]) {
+        return { problem: `the program picked ${option}, but the closest option to ${val} is ${LETTERS[k]}`, kind: 'mismatch' };
+      }
       option = LETTERS[k];
     }
   }
-  if (!option || !LETTERS.slice(0, q.options.length || 8).includes(option)) return { problem: `no valid option chosen (${option})` };
-  return { option, value: ans.value, unit: ans.unit };
+  if (!option || !LETTERS.slice(0, q.options.length).includes(option)) {
+    return { problem: `no valid option chosen (${option})`, kind: 'mechanical' };
+  }
+  return { option, value: val, unit: ans.unit, ...(exact && { exact }) };
 }
 
 export function sameAnswer(a, b) {
-  const sameOptions = JSON.stringify(a.q.options || []) === JSON.stringify(b.q.options || []);
-  const verifierOnly = (a.track === 'solver-b' && !a.corrected) || (b.track === 'solver-b' && !b.corrected);
-  if (!sameOptions && !(verifierOnly && (a.q.options || []).length === (b.q.options || []).length)) return false;
+  if (JSON.stringify(a.q.options || []) !== JSON.stringify(b.q.options || [])) return false;
   if ((a.verified.option || b.verified.option) && a.verified.option !== b.verified.option) return false;
   const x = a.verified.value, y = b.verified.value;
-  if (a.verified.option && x == null && y == null) return unitKey(a.verified.unit) === unitKey(b.verified.unit);
-  return typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) <= 0.005 * Math.max(Math.abs(x), Math.abs(y))
-    && unitKey(a.verified.unit) === unitKey(b.verified.unit);
+  if (x == null && y == null) {
+    if (a.verified.exact || b.verified.exact) {
+      return Boolean(a.verified.exact && b.verified.exact && sameQuestionText(a.verified.exact, b.verified.exact));
+    }
+    return Boolean(a.verified.option && unitKey(a.verified.unit) === unitKey(b.verified.unit));
+  }
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const ua = String(a.verified.unit ?? '').trim(), ub = String(b.verified.unit ?? '').trim();
+  if (Boolean(ua) !== Boolean(ub)) return false;
+  const yInA = ua ? inUnit({ value: y, unit: ub }, ua) : y;
+  if (yInA == null || !Number.isFinite(yInA)) return false;
+  return Math.abs(x - yInA) <= Math.max(0.005 * Math.max(Math.abs(x), Math.abs(yInA)), 1e-9);
 }
 
 function formatRunFeedback(stdout, out, check, { requireFacts = true } = {}) {
@@ -116,73 +117,25 @@ function formatRunFeedback(stdout, out, check, { requireFacts = true } = {}) {
   };
 }
 
-export async function runTool(q, code) {
+export async function executeSolverCode(q, code, { requireFacts = true } = {}) {
   const run = await runPythonAsync(wrapSolver(code));
-  if (!run.ok) return { text: `the program failed:\n${String(run.error).slice(0, 2000)}` };
+  if (!run.ok) return { ok: false, run, kind: 'mechanical', problem: `your Python failed:\n${String(run.error).slice(0, 2000)}`, feedback: '' };
   let out;
-  try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { return { text: 'the program printed no result (do not print after the last line)' }; }
+  try { out = JSON.parse(run.stdout.trim().split('\n').pop()); }
+  catch { return { ok: false, run, kind: 'mechanical', problem: 'the program printed no result (do not print after the last line)', feedback: '' }; }
   Object.assign(run, { facts: out.facts || {}, computed: out.computed || {}, answer: out.answer });
-  const check = verifyAnswer({ options: q.options }, out.answer);
-  const { missing, text } = formatRunFeedback(run.stdout, out, check);
-  return { run, ok: !check.problem && !missing.length, text };
+  const verified = verifyAnswer(q, run.answer);
+  const { missing, text } = formatRunFeedback(run.stdout, out, verified, { requireFacts });
+  const problem = missing.length ? 'your Python recorded no facts' : verified.problem ?? null;
+  const kind = missing.length ? 'mechanical' : verified.kind ?? null;
+  return { ok: !problem, run, out, verified, problem, kind, feedback: text };
 }
-export const toolResult = async (q, code, opts) => (await runTool(q, code, opts)).text;
-
-export function solutionKey(q, constants) {
-  const n = (x) => String(x || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
-  return createHash('sha256').update(JSON.stringify([n(q.text), (q.options || []).map(n), n(constants)])).digest('hex').slice(0, 24);
-}
-
-const UNITS = ('g kg mg μg L mL dL μL M mM μM nM m cm mm nm pm km μm Å mol mmol μmol K °C °F J kJ MJ cal kcal eV keV MeV ' +
-  'W kW Pa kPa MPa atm bar torr mmHg s ms min h Hz kHz MHz N kN V mV A mA amu Da ppm % T').split(' ');
-const UNIT_OF = new Map();
-for (const u of UNITS) UNIT_OF.set(u.length === 1 ? u : u.toLowerCase(), u.length === 1 ? u : UNIT_OF.has(u.toLowerCase()) ? null : u);
-const unitOf = (tok) => (tok.length === 1 ? (UNITS.includes(tok) ? tok : null) : UNIT_OF.get(tok.toLowerCase()) ?? (UNITS.includes(tok) ? tok : null));
-
-function scan(text) {
-  const quantities = [];
-  const rest = fold(text).replace(/((?:(?<=^|[\s(=^,;:\[])-)?\d+(?:[.,]\d+)*)(?:(\s*)(°?[A-Za-zÅμ%]+))?/g, (_, n, space, word) => {
-    const unit = word && unitOf(word);
-    quantities.push(unit ? `${n} ${unit}` : n);
-    return unit ? ' ' : ` ${space ?? ''}${word ?? ''}`;
-  });
-  return { quantities, rest };
-}
-
-const STOP = new Set('a an the of in on at to for and or is are was were be been being by with as that this these those it its from into than then there their what which who whom when where how do does did has have had will would can could should shall may might must if so such also each per'.split(' '));
-const MEANING = new Set('not no none never except only all false true incorrect correct least most maximum minimum max min increase increases increased decrease decreases decreased higher lower greater smaller larger largest smallest strongest weakest stronger weaker more less fewer before after initial final first last total net average molar molal'.split(' '));
-const wordsOf = (text) => (scan(text).rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !/^\d+$/.test(w) && !STOP.has(w));
-const misread = (w) => w.replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/[i1|]/g, 'l').replace(/0/g, 'o');
-
-export function questionFingerprint(q, constants) {
-  const options = (q.options || []).map((o) => { const x = scan(o); return `${x.quantities.join('|')}#${x.rest.replace(/[\s.,]+/g, '')}`; });
-  const loose = createHash('sha256').update(JSON.stringify([scan(q.text).quantities, options, fold(constants).replace(/[\s.,;:]+/g, '')])).digest('hex').slice(0, 24);
-  return { exact: solutionKey(q, constants), loose, words: wordsOf(q.text) };
-}
-
-function nearWords(a, b) {
-  const same = (x, y) => x === y || misread(x) === misread(y);
-  const W = b.length + 1, dp = new Uint16Array((a.length + 1) * W);
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
-    dp[i * W + j] = same(a[i], b[j]) ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
-  }
-  const onlyA = [], onlyB = [];
-  for (let i = 0, j = 0; i < a.length || j < b.length;) {
-    if (i < a.length && j < b.length && same(a[i], b[j])) { i++; j++; }
-    else if (j >= b.length || (i < a.length && dp[(i + 1) * W + j] >= dp[i * W + j + 1])) onlyA.push(a[i++]);
-    else onlyB.push(b[j++]);
-  }
-  return a.length && b.length && dp[0] / Math.max(a.length, b.length) >= 0.85 && onlyA.length + onlyB.length <= 3
-    && !(onlyA.length && onlyB.length) && ![...onlyA, ...onlyB].some((w) => MEANING.has(w));
-}
-
-export const sameQuestion = (x, y) => x.exact === y.exact || (x.loose === y.loose && nearWords(x.words, y.words));
 
 function findShared(dir, fp) {
   const exact = readJsonSafeSync(join(dir, `${fp.exact}.json`));
   if (exact) return { record: exact, match: 'exact' };
   for (const e of readJsonSafeSync(join(dir, 'index', `${fp.loose}.json`)) || []) {
-    if (e.v !== 2 || !nearWords(e.words, fp.words)) continue;
+    if (e.v !== 2 || !sameQuestion({ exact: '', loose: fp.loose, words: e.words }, fp)) continue;
     const record = readJsonSafeSync(join(dir, `${e.key}.json`));
     if (record) return { record, match: 'fuzzy' };
   }
@@ -220,13 +173,6 @@ const cacheKey = (q, constants, llm, files) => createHash('sha1')
   .update(JSON.stringify([q.text, q.options, q.key, constants, llm,
     files.map((f) => [f.mimeType, createHash('sha256').update(f.data || '').digest('hex')])])).digest('hex').slice(0, 12);
 
-function stripTwin(r) {
-  if (!r?.run) return r;
-  const { twin, twin_python, ...solved } = r.solved || {};
-  const drop = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !/^twin_?/i.test(k)));
-  return { ...r, solved, run: { ...r.run, facts: drop(r.run.facts), ...(r.run.computed && { computed: drop(r.run.computed) }) } };
-}
-
 export async function solve(args) {
   const { q, constants, files = [], llm, cacheDir = null, log = console.log } = args;
   if (!cacheDir) return solveUnlocked(args);
@@ -235,11 +181,10 @@ export async function solve(args) {
 }
 
 async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = process.env.SOLVER_FALLBACK || null,
-  tools = process.env.APP_SOLVER_TOOLS !== '0', mode = process.env.APP_SOLVER_MODE || 'adaptive',
-  cacheDir = null, sharedDir = null, outDir, log = console.log, replayState = null }) {
+  mode = process.env.APP_SOLVER_MODE || 'adaptive', cacheDir = null, sharedDir = null, outDir, log = console.log, replayState = null }) {
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
-  const ctx = { q, constants, files, tools, ai, calls: [], count: {}, spent: 0, log, replayState }, summary = {};
+  const ctx = { q, constants, files, ai, calls: [], count: {}, spent: 0, log, replayState }, summary = {};
   const fp = questionFingerprint(q, constants);
   const cacheFile = cacheDir && join(cacheDir, `${q.id}-${cacheKey(q, constants, llm, files)}.json`);
   const keep = async (record, fps, sharedQ = record.q) => {
@@ -251,10 +196,11 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, null, 1));
     const v = r.verified;
     const brief = (x, n) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '');
-    emit('solved', { option: v.option ?? null, value: v.value ?? null, unit: v.unit || '', agreement,
+    emit('solved', { option: v.option ?? null, value: v.value ?? null, unit: v.unit || '', ...(v.exact && { exact: v.exact }), agreement,
       asked: brief(r.solved?.asked, 200), idea: brief(r.solved?.big_idea, 240), trap: brief(r.solved?.trap, 240),
       steps: (Array.isArray(r.solved?.steps) ? r.solved.steps : []).map((x) => brief(x, 160)).filter(Boolean).slice(0, 5) });
-    log(`${r.q.id}: answer ${v.option ?? ''}${v.value != null ? ` (${+v.value.toPrecision(7)})` : ''}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(r.run.facts).length} facts; ${agreement}`);
+    const shown = v.value != null ? ` (${+v.value.toPrecision(7)})` : v.exact ? ` (${v.exact})` : '';
+    log(`${r.q.id}: answer ${v.option ?? ''}${shown}${q.key ? ', matches the key' : ', no key to compare with'}; ${Object.keys(r.run.facts).length} facts; ${agreement}`);
     return { q: r.q, solved: r.solved, run: { facts: r.run.facts, computed: r.run.computed || {}, answer: r.run.answer }, verified: v, calls: ctx.calls, summary };
   };
 
@@ -265,7 +211,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     else if (s) found = { ...s, cached: 'shared' };
   }
   if (found?.record) {
-    const c = found.record, r = stripTwin({ q: found.cached === true ? c.q : { ...c.q, id: q.id, key: q.key }, solved: c.solved, run: c.run, verified: c.verified });
+    const c = found.record, r = { q: found.cached === true ? c.q : { ...c.q, id: q.id, key: q.key }, solved: c.solved, run: c.run, verified: c.verified };
     if (c.corrected) summary.corrected = c.corrected;
     summary.solver = { cached: found.cached, ...(found.match === 'fuzzy' && { match: 'fuzzy' }), agreement: 'cached', answer: r.run.answer, facts: Object.keys(r.run.facts).length };
     log(found.cached === true ? `${q.id}: reusing cached solution` : `${q.id}: reusing shared solution${found.match === 'fuzzy' ? ' (fuzzy)' : ''}`);
@@ -280,7 +226,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
   const tried = [];
   const attempt = async (track, model, opts = {}) => {
     const slot = tried.push(null) - 1, t0 = Date.now();
-    const r = await solveOnce(ctx, track, model, opts).catch((e) => { if (e.needResponse) throw e; return { track, model, q, problem: e.message }; });
+    const r = await solveOnce(ctx, track, model, opts).catch((e) => { if (e.needResponse) throw e; return { track, model, q: opts.qOverride || q, problem: e.message }; });
     tried[slot] = Object.assign(r, { ms: Date.now() - t0 });
     if (r.problem) log(`${q.id}: ${track} failed: ${r.problem}`);
     return r;
@@ -293,7 +239,7 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     log(`${q.id}: escalating the solver to ${fallback}`);
     return attempt('solver-fallback', fallback);
   };
-  const said = (r) => (r.problem ? 'failed' : r.verified.option ?? `${+r.verified.value.toPrecision(5)} ${r.verified.unit || ''}`.trim());
+  const said = (r) => (r.problem ? 'failed' : r.verified.option ?? (r.verified.value != null ? `${+r.verified.value.toPrecision(5)} ${r.verified.unit || ''}`.trim() : r.verified.exact || 'answer'));
   let chosen, agreement;
   if (mode === 'single') {
     agreement = 'single';
@@ -304,7 +250,6 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
     agreement = 'key';
     if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate(chosen.problem ? 'the solve failed' : `solver answered ${chosen.verified.option}, key says ${q.key}`); }
   } else if (mode === 'adaptive') {
-    // An open question always needs a second, independent solve: start it with the first instead of after it.
     const second = !q.options?.length ? attempt('solver-b', firstLlm, { second: true }) : null;
     second?.catch(() => {});
     chosen = await attempt('solver', firstLlm);
@@ -313,10 +258,12 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
       const b = await second;
       agreement = 'agree';
       if (!passes(b) || !sameAnswer(chosen, b)) { agreement = 'escalated'; chosen = await escalate(!passes(b) ? 'the verification solve failed' : `the two solves disagree (${said(chosen)} and ${said(b)})`); }
-    } else if (passes(chosen) && chosen.verified.option != null && !chosen.corrected && (chosen.rounds === 1 || chosen.mechanicalRetry)) agreement = 'verified-single';
-    else if (!passes(chosen)) { agreement = 'escalated'; chosen = await escalate('the solve failed'); }
-    else {
-      const b = await attempt('solver-b', firstLlm, { second: true });
+    } else if (passes(chosen) && chosen.verified.option != null && chosen.verified.value != null && !chosen.corrected && !chosen.hadMismatch) {
+      agreement = 'verified-single';
+    } else if (!passes(chosen)) {
+      agreement = 'escalated'; chosen = await escalate('the solve failed');
+    } else {
+      const b = await attempt('solver-b', firstLlm, { second: true, qOverride: chosen.q });
       agreement = 'agree';
       if (!passes(b) || !sameAnswer(chosen, b)) { agreement = 'escalated'; chosen = await escalate(!passes(b) ? 'the verification solve failed' : `the two solves disagree (${said(chosen)} and ${said(b)})`); }
     }
@@ -332,95 +279,64 @@ async function solveUnlocked({ q, constants, files = [], llm, fallbackLlm = proc
   if (chosen.corrected) summary.corrected = chosen.corrected;
   summary.question = { id: chosen.q.id, text: chosen.q.text, options: chosen.q.options || [] };
   if (q.key && chosen.verified.option !== q.key) { summary.verdict = `solver answered ${chosen.verified.option}, key says ${q.key}`; throw fail(`${q.id}: ${summary.verdict}; no lesson written`); }
-  const clean = stripTwin(chosen);
-  await keep({ q: clean.q, solved: clean.solved, run: { facts: clean.run.facts, computed: clean.run.computed || {}, answer: clean.run.answer },
-    verified: clean.verified, corrected: clean.corrected, agreement },
-  [fp, questionFingerprint(clean.q, constants)].filter((x, i, all) => all.findIndex((y) => y.exact === x.exact) === i));
-  return finish(clean, agreement);
+  await keep({ q: chosen.q, solved: chosen.solved, run: { facts: chosen.run.facts, computed: chosen.run.computed || {}, answer: chosen.run.answer },
+    verified: chosen.verified, corrected: chosen.corrected, agreement },
+  [fp, questionFingerprint(chosen.q, constants)].filter((x, i, all) => all.findIndex((y) => y.exact === x.exact) === i));
+  return finish(chosen, agreement);
 }
 
 async function ask(ctx, track, model, system, messages, extra = {}) {
   if (ctx.spent >= BUDGET()) throw new Error(`the question used its budget of ${BUDGET()} output tokens`);
   const n = (ctx.count[track] = (ctx.count[track] || 0) + 1);
-  writeFileSync(join(ctx.ai, `${track}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content || ''}${m.tool_calls ? `\n${JSON.stringify(m.tool_calls)}` : ''}`).join('\n\n')}`);
-  ctx.log(`${ctx.q.id}: solver call ${n} (${track}, ${model}${extra.tools ? ', with run_python' : ''})...`);
+  writeFileSync(join(ctx.ai, `${track}-${n}.prompt.txt`), `${system}\n\n${messages.map((m) => `--- ${m.role}\n${m.content || ''}`).join('\n\n')}`);
+  ctx.log(`${ctx.q.id}: solver call ${n} (${track}, ${model})...`);
   const req = { stage: track, system, messages, json: true, maxTokens: CAP, log: ctx.log, ...(ctx.replayState && { replayState: ctx.replayState }), ...extra };
   const r = await completeWithCap(model, req, { label: `${ctx.q.id}: solver call ${n} (${track})`, log: ctx.log });
-  writeFileSync(join(ctx.ai, `${track}-${n}.txt`), r.toolCalls?.length ? JSON.stringify({ tool_calls: r.toolCalls }, null, 1) : r.text);
-  const c = { stage: 'solver', track, n, model, ...r.usage, ms: r.ms, finish: r.finish, ...(extra.tools && { toolCalls: r.toolCalls?.length || 0 }) };
+  writeFileSync(join(ctx.ai, `${track}-${n}.txt`), r.text);
+  const c = { stage: 'solver', track, n, model, ...r.usage, ms: r.ms, finish: r.finish };
   ctx.calls.push(c);
   ctx.spent += (c.output || 0) + (/^gemini:/.test(model) ? c.thinking || 0 : 0);
   emit('cost', { stage: 'solver', model, input: c.input ?? null, cached: c.cached ?? 0, output: c.output ?? null, thinking: c.thinking ?? 0, usd: c.cost ?? null, ms: c.ms });
-  ctx.log(`${ctx.q.id}: solver call ${n} (${track}): ${c.input ?? '?'} in (${c.cached ?? 0} cached), ${c.output ?? '?'} out, ${c.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s, ${dollars(c.cost)}${r.toolCalls?.length ? `, ran ${r.toolCalls.length} program(s)` : ''}`);
+  ctx.log(`${ctx.q.id}: solver call ${n} (${track}): ${c.input ?? '?'} in (${c.cached ?? 0} cached), ${c.output ?? '?'} out, ${c.thinking ?? 0} thinking, ${(r.ms / 1000).toFixed(0)} s, ${dollars(c.cost)}`);
   return r;
 }
 
-async function solveOnce(ctx, track, model, { second = false } = {}) {
+async function solveOnce(ctx, track, model, { second = false, qOverride = null } = {}) {
+  const targetQ = qOverride || ctx.q, isVerifier = second;
+  const sys = isVerifier ? VERIFIER_SYSTEM : SOLVER_SYSTEM;
+  const maxTurns = track === 'solver-high' || track === 'solver-fallback' ? 3 : 2;
   const sent = await filesForAsync(model, ctx.files);
-  const msgs = [{ role: 'user', content: solverPrompt(ctx.q, ctx.constants, { attached: sent.length > 0, second }), files: sent }];
-  const isVerifier = second, alwaysTools = process.env.APP_SOLVER_TOOLS === 'always';
-  const isLowPrimary = track === 'solver' && !['high', 'max'].includes(parseModel(model).effort || 'low');
-  let lastRun = null;
-  const result = { track, model, q: ctx.q, problem: null, rounds: 0 };
-  for (let round = 1; round <= 2; round++) {
+  const msgs = [{ role: 'user', content: solverPrompt(targetQ, ctx.constants, { attached: sent.length > 0, second }), files: sent }];
+  const result = { track, model, q: targetQ, problem: null, rounds: 0, hadMismatch: false };
+  for (let round = 1; round <= maxTurns; round++) {
     result.rounds = round;
-    const useTools = !isVerifier && ctx.tools && (track === 'solver-high' || track === 'solver-fallback' || alwaysTools || !isLowPrimary);
-    const sys = isVerifier ? VERIFIER_SYSTEM : (useTools ? SOLVER_SYSTEM + SOLVER_TOOLS : SOLVER_SYSTEM);
-    let text;
-    if (useTools) {
-      const convo = [...msgs];
-      for (let runs = 0; ;) {
-        const r = await ask(ctx, track, model, sys, convo, { tools: [RUN_PYTHON] });
-        if (!r.toolCalls?.length) { text = r.text; break; }
-        if (runs >= TOOL_RUNS + 2) throw new Error(`the solver kept running programs after ${TOOL_RUNS} runs and was told to answer`);
-        convo.push({ role: 'assistant', content: r.text || '', tool_calls: r.toolCalls, ...(r.reasoning && { reasoning_content: r.reasoning }) });
-        for (const tc of r.toolCalls) {
-          runs++;
-          let code = '';
-          try { code = JSON.parse(tc.function?.arguments || '{}').code || ''; } catch {}
-          let content;
-          if (runs > TOOL_RUNS) content = `not run: all ${TOOL_RUNS} runs are used. Reply now with the final JSON object.`;
-          else if (!code) content = 'run_python needs {"code": "..."}';
-          else { const t = await runTool(result.q, code); if (t.run) lastRun = { code, run: t.run }; content = t.text; }
-          convo.push({ role: 'tool', tool_call_id: tc.id, name: tc.function?.name, content });
-        }
-      }
-    } else text = (await ask(ctx, track, model, sys, msgs, isVerifier ? { maxTokens: VERIFIER_CAP } : {})).text;
+    const text = (await ask(ctx, track, model, sys, msgs, isVerifier ? { maxTokens: VERIFIER_CAP } : {})).text;
     let problem = null, feedback = '';
     try {
       const solved = parseJsonAnswer(text);
       if (isVerifier) { if (!solved?.python) throw new Error('missing "python"'); }
       else for (const k of ['big_idea', 'python']) if (!solved[k]) throw new Error(`missing "${k}"`);
-      const fixed = solved.question, q = ctx.q;
-      // A copy that differs only in how it is written (LaTeX, subscripts, spacing) is the same question, not a correction.
-      const same = (a, b) => normQuestion(a) === normQuestion(b);
-      if (sent.length && fixed?.text && (!same(fixed.text, q.text) || (fixed.options || []).length !== (q.options || []).length
-        || (fixed.options || []).some((o, i) => !same(o, q.options[i])))) {
-        result.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };
-        result.q = { ...q, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : q.options };
-        ctx.log(`${q.id}: ${track} corrected the question from the original`);
+      const fixed = solved.question;
+      if (sent.length && fixed?.text && (!sameQuestionText(fixed.text, targetQ.text) || (fixed.options || []).length !== (targetQ.options || []).length
+        || (fixed.options || []).some((o, i) => !sameQuestionText(o, targetQ.options[i])))) {
+        result.corrected = { before: { text: targetQ.text, options: targetQ.options }, after: { text: fixed.text, options: fixed.options || [] } };
+        result.q = { ...targetQ, text: fixed.text.trim(), options: Array.isArray(fixed.options) ? fixed.options.map(String) : targetQ.options };
+        ctx.log(`${targetQ.id}: ${track} corrected the question from the original`);
       }
-      const run = lastRun && (SAME_PROGRAM.test(String(solved.python)) || solved.python === lastRun.code)
-        ? (solved.python = lastRun.code, { ...lastRun.run }) : await runPythonAsync(wrapSolver(solved.python));
-      if (!run.ok) problem = `your Python failed:\n${run.error}`;
-      else {
-        const out = JSON.parse(run.stdout.trim().split('\n').pop());
-        Object.assign(run, { facts: out.facts || {}, computed: out.computed || {}, answer: out.answer });
-        if (!isVerifier && (!Array.isArray(solved.steps) || !solved.steps.length)) {
-          const steps = deriveSteps(run.facts);
-          if (steps.length) solved.steps = steps;
-        }
-        if (!isVerifier && !Object.keys(run.facts).length) problem = 'your Python recorded no facts';
-        else { result.verified = verifyAnswer(result.q, run.answer); problem = result.verified.problem ?? null; }
-        if (problem) feedback = formatRunFeedback(run.stdout, out, result.verified || verifyAnswer({ options: result.q.options }, run.answer), { requireFacts: !isVerifier }).text;
+      const exec = await executeSolverCode(result.q, solved.python, { requireFacts: !isVerifier });
+      if (!isVerifier && exec.run?.facts && (!Array.isArray(solved.steps) || !solved.steps.length)) {
+        const steps = deriveSteps(exec.run.facts);
+        if (steps.length) solved.steps = steps;
       }
-      Object.assign(result, { solved, run });
+      Object.assign(result, { solved, run: exec.run, ...(exec.verified && { verified: exec.verified }) });
+      problem = exec.problem;
+      feedback = exec.feedback;
+      if (exec.kind === 'mismatch') result.hadMismatch = true;
     } catch (e) { problem = `your answer could not be used: ${e.message}`; }
     result.problem = problem;
     if (!problem) break;
-    if (round === 1) {
-      result.mechanicalRetry = isMechanicalFailure(problem);
-      ctx.log(`${ctx.q.id}: ${track} problem: ${problem}`);
+    if (round < maxTurns) {
+      ctx.log(`${targetQ.id}: ${track} problem: ${problem}`);
       msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `${problem}${feedback ? `\n\n${feedback}` : ''}\nReturn the complete corrected JSON.` });
     }
   }

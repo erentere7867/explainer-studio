@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { jsonrepair } from 'jsonrepair';
 import { normalizeQuestion, readingFields } from '../shared/question.mjs';
-import { LETTERS, stripOptionLabel } from '../shared/text.mjs';
+import { LETTERS } from '../shared/text.mjs';
 import { jsonLines } from './jsonl.mjs';
 import { capHit, filesForAsync, mergeUsage, parseJsonAnswer, stream } from './provider.mjs';
 

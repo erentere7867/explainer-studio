@@ -238,7 +238,7 @@ QUESTION ${q.id} (label it "${label}")
 ${q.text}
 ${q.options?.length ? `Options: ${formatOptions(q.options)}` : '(open question: no options)'}
 
-VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value != null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : ''}. Computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ' Answer board picks it with an "answer" cue on its options block.' : ' Show the answer in a box; no options block or answer cue.'}
+VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value != null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : verified.exact ? ` (${verified.exact})` : ''}. Computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ' Answer board picks it with an "answer" cue on its options block.' : ' Show the answer in a box; no options block or answer cue.'}
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
 ${[solved.asked && `  asked: ${solved.asked}`, solved.big_idea && `  big idea: ${solved.big_idea}`, solved.visual && `  visual anchor: ${solved.visual}`, solved.trap && `  trap: ${solved.trap}`].filter(Boolean).join('\n')}
