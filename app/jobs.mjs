@@ -27,6 +27,8 @@ import { applyEvent, coalesce, writeAtomic } from './state.mjs';
 const RESTARTED = 'interrupted by a server restart';
 export const MAX_UPLOAD = 20 * 1024 * 1024;
 export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) => s.group !== 'Models' && !(s.key === 'tone' && isKokoroModel(narrator)));
+export const isJobBusy = (job) => Boolean(job?.deleting || ['reading', 'queued'].includes(job?.status)
+  || Object.values(job?.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status)));
 
 // A question's lessons are shared by its fingerprint (exact or near-exact text); a topic's by its words, level and depth.
 const lessonKey = (q, constants) => (q.teach ? topicKey(q.teach) : questionFingerprint(q, constants));
@@ -295,6 +297,25 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     }, null, 1));
   }
 
+  const findBundleHit = (fp, cacheStyle, curAudioSig) => {
+    const validHit = fp && db?.findLessonCache ? db.findLessonCache({
+      fp, style: cacheStyle, cacheVersion: CACHE_VERSION, audioSig: curAudioSig,
+      accept: (row) => { const c = resolveCachePaths(row); return Boolean(c.bundleDir || c.planFile); },
+    }) : null;
+    const resolvedHit = validHit ? resolveCachePaths(validHit) : null;
+    const bundleMatch = Boolean(validHit && resolvedHit?.bundleDir
+      && (validHit.audio_sig ?? audioSig(jobs.get(validHit.source_job)?.lessons?.[validHit.source_part]?.settings || {})) === curAudioSig);
+    return { validHit, resolvedHit, bundleMatch };
+  };
+
+  const isTopicCached = (user, { topic, knows = '', depth = 'standard', settings = {} }) => {
+    if (!db?.findLessonCache) return false;
+    const uid = user?.id || 'owner', s = cleanSettings(settings);
+    const variant = memory?.lessonVariant(uid) || '';
+    const fp = topicKey({ topic: clip(topic, 160), knows: clip(knows, 300), depth: ['short', 'standard', 'deep'].includes(depth) ? depth : 'standard' });
+    return findBundleHit(fp, planStyleKey('topic', s, null, variant), audioSig(s)).bundleMatch;
+  };
+
   async function startLesson(job, qid, settings, { user = null, skipFlight = false } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
     const q0 = job.questions?.find((x) => x.id === qid), s = cleanSettings(settings);
@@ -339,15 +360,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
     const curAudioSig = audioSig(s);
     const fp = q0 && db?.findLessonCache ? lessonKey(q0, job.constants) : null;
-    const validHit = fp ? db.findLessonCache({
-      fp, style: cacheStyle, cacheVersion: CACHE_VERSION, audioSig: curAudioSig,
-      accept: (row) => { const c = resolveCachePaths(row); return Boolean(c.bundleDir || c.planFile); },
-    }) : null;
-    const resolvedHit = validHit ? resolveCachePaths(validHit) : null;
-    if (validHit && resolvedHit?.bundleDir) {
-      const srcSig = validHit.audio_sig ?? audioSig(jobs.get(validHit.source_job)?.lessons?.[validHit.source_part]?.settings || {});
-      if (srcSig === curAudioSig) return finishFromCache(resolvedHit.bundleDir, { planPathFallback: resolvedHit.planFile });
-    }
+    const { resolvedHit, bundleMatch } = findBundleHit(fp, cacheStyle, curAudioSig);
+    if (bundleMatch) return finishFromCache(resolvedHit.bundleDir, { planPathFallback: resolvedHit.planFile });
 
     const flightKey = fp?.exact ? `${fp.exact}\0${cacheStyle}\0${curAudioSig}` : null;
     const existingFlight = !skipFlight && flightKey ? inFlight.get(flightKey) : null;
@@ -566,10 +580,23 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const text = [t.topic, t.course && `Course: ${t.course}`, t.knows && `Starting point: ${t.knows}`, `Depth: ${t.depth}`].filter(Boolean).join('\n');
     const questions = [{ id: 't01', text, options: [], teach: t }];
     const job = registerJob({ id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions, name: t.topic.slice(0, 60), kind: 'topic', status: 'ready', ...(t.course && { subject: t.course }) }, courseId);
-    await writeFile(join(dir, 'text.txt'), text);
-    await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
-    changed(job, { now: true });
-    return { job, ...await startLesson(job, 't01', job.settings, { user }) };
+    const rollback = async () => {
+      const ownerUid = job.userId || 'owner';
+      jobs.delete(job.id); unindexJob(job.id, ownerUid);
+      pubCache.delete(job.id); saves.cancel(job.id);
+      db?.purgeJobData?.(job.id); announce(job.id, ownerUid);
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    };
+    try {
+      await writeFile(join(dir, 'text.txt'), text);
+      await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
+      const r = await startLesson(job, 't01', job.settings, { user });
+      if (!r.ok) { await rollback(); return r; }
+      return { job, ...r };
+    } catch (e) {
+      await rollback();
+      throw e;
+    }
   }
 
   function dropCourse(uid, courseId) {
@@ -659,9 +686,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   async function deleteJob(job) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is already being removed' };
+    if (isJobBusy(job)) return { ok: false, status: 409, error: 'A lesson is still being made for this upload. Remove it once it is done.' };
     job.deleting = true;
-    const busy = ['reading', 'queued'].includes(job.status) || Object.values(job.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status));
-    if (busy) { job.deleting = false; return { ok: false, status: 409, error: 'A lesson is still being made for this upload. Remove it once it is done.' }; }
     const ownerUid = job.userId || 'owner';
     jobs.delete(job.id); unindexJob(job.id, ownerUid);
     pubCache.delete(job.id); saves.cancel(job.id);
@@ -711,7 +737,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   return {
     map: jobs, get: (id) => jobs.get(id) || null, setLearning: (l) => { learning = l; }, canAccess, requireJob,
     partDir, publicJob, publicJobFor, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
-    createText, createUpload, createTopic, startLesson, startVideo, deleteJob,
+    createText, createUpload, createTopic, isTopicCached, isJobBusy, startLesson, startVideo, deleteJob,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd), runCmd, watchLive, tutorContext, backfillBoards,
     pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ out: OUT, dataDir: DATA, hasJob: (id) => jobs.has(id), maxAgeMs }),
     shutdown, closeAsync: () => snapshots.close(),

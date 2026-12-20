@@ -50,8 +50,9 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 | Onboarding, student memory | `memory.js` | `#/welcome`, `#/memory` |
 | Modal sheets (settings, account, help, library) | `sheets.js` | — |
 
-Shared modules: `store.js` (all state and every API call, SSE sync), `dom.js` (`h()` builds elements, `icon()`,
-helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (push).
+Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOverview` cache with in-flight dedup and
+60 s TTL), `dom.js` (`h()` builds elements, `icon()`, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar),
+`notify.js` (push).
 
 **How:**
 - A view is `export function xView(root, ...args)`. It renders into `root` and returns a cleanup function that removes
@@ -70,24 +71,31 @@ helpers), `reply.js` (safe Markdown and TeX), `top.js` (top bar), `notify.js` (p
 **Where:**
 - `server.mjs` wires everything: config, SQLite, auth, billing, jobs, and the ordered list of route handlers.
 - `config.mjs` reads every `APP_*` environment variable. New settings go there.
-- Routes, one file per area in `routes/`: `account`, `auth`, `agent` (assistant), `jobs` (uploads, topic requests,
-  course/job cheat sheets, `$0` `personalFocus` metadata), `lessons`, `learning` (concept-first interleaved review,
-  practice, twins, `autoCompletePlan`, unified mistake history), `memory` (profile, courses, exams, study plan),
-  `reminders`, `tutor`, `media` (static files, lesson output, allow-listed `/engine/shared/*.mjs`).
+- Routes, one file per area in `routes/`: `account` (atomic idle pre-check before account deletion), `auth` (IP rate
+  limits on email verify, native nonce, and native Google/Apple sign-in), `agent` (assistant), `jobs` (uploads with
+  quota + pre-multipart `canUpload` check, topic requests with cache check before upload bucket & quota/active-slot
+  check before job creation, course/job cheat sheets with `tz` + 15 s rev cache, `$0` `personalFocus` metadata),
+  `lessons` (quota + abort-wired mid-lesson changes, corrupt-segment skipping, `<1 s` resume write dedup), `learning`
+  (concept-first interleaved review, practice, twins, `autoCompletePlan`, unified mistake history), `memory` (profile,
+  courses, exams, study plan), `reminders`, `tutor`, `media` (cached `appShell` with watch invalidation and core-only
+  modulepreloads, singleflight cover/thumbnail generation with atomic rename, lesson output, allow-listed
+  `/engine/shared/*.mjs` including `speech.mjs`).
 - Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache, SHA-256 `extract_cache`, `meta`, language-scoped
   question bank with `fallbackLevel` lookup, usage with O(1) daily budget cache), `memory.mjs` (profile, courses, exams,
   unified `studyPlan()` engine), `learner.mjs` (mastery, spaced repetition, time-decayed resolvable Mistake Radar,
   readiness, `personalFocus`, course-linked `sources`), `threads.mjs` (assistant threads), `reminders.mjs`, `ledger.mjs`
-  (lessons in progress, rate limits), `quiz-service.mjs` (language-scoped question-bank lookup with unique templates per
-  round, progressive hints, `$0` isomorphic twins).
+  (lessons in progress, non-consuming `canStart`/`canUpload` checks, upload rate limits), `quiz-service.mjs`
+  (language-scoped question-bank lookup with unique templates per round, progressive hints, `$0` isomorphic twins).
 - Lessons: `jobs.mjs` (job lifecycle, queue, content-addressed hardlinked shared lesson cache under `cache/lessons/`
-  decoupled from job deletion, singleflight coalescing, SHA-256 upload extraction cache, per-user SSE announcements,
-  cleanup), `jobs/runner.mjs` (spawns the engine with a watchdog, isolated lanes including `extract`, and process-group
-  kill), `jobs/live.mjs` (streams boards over SSE), `state.mjs` (engine events → job state).
-- Accounts and money: `auth.mjs` (email code, Google, Apple; session cookie), `entitlements.mjs` (what a plan allows),
-  `billing.mjs` + `billing-paddle.mjs` (web) + `billing-revenuecat.mjs` (app stores).
-- Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, CSP), `sse.mjs`, `sqlite.mjs`, `mail.mjs`,
-  `push.mjs`.
+  decoupled from job deletion, singleflight coalescing, SHA-256 upload extraction cache, `isTopicCached` / `isJobBusy`
+  helpers, orphan rollback on failed `createTopic`, per-user SSE announcements, cleanup), `jobs/runner.mjs` (spawns the
+  engine with a watchdog, isolated lanes including `extract`, and process-group kill), `jobs/live.mjs` (streams boards
+  over SSE), `state.mjs` (engine events → job state).
+- Accounts and money: `auth.mjs` (email code with send-failure rollback, throttled `hits`/`codes` sweeps, Google, Apple;
+  session cookie), `entitlements.mjs` (what a plan allows), `billing.mjs` + `billing-paddle.mjs` (web) +
+  `billing-revenuecat.mjs` (app stores).
+- Helpers: `http.mjs` (`reply`, `readJson`, streaming, static files, idempotent `securityHeaders`, CSP), `sse.mjs`
+  (256 KB per-client backpressure cap), `sqlite.mjs`, `mail.mjs`, `push.mjs`.
 
 **How:**
 - A route file exports `createXRoutes(deps)`, which returns `async (req, res, url, user) => boolean` (true when it

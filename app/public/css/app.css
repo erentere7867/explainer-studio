@@ -1510,6 +1510,12 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .tutor-head .tutor-mode button { padding: 0 var(--s2); }
   .controls .play { width: 48px; height: 48px; }
 }
+@media (max-width: 480px) {
+  .practice-top .seg { width: 100%; grid-auto-columns: auto; padding: 3px; }
+  .practice-top .seg button, :root:not([data-look]) .practice-top .seg button { min-height: var(--touch); padding: 0 var(--s2); font-size: var(--fs-xs); }
+  .tries { flex-wrap: wrap; overflow-x: visible; margin: 0; padding: 0; }
+  .chip.try { flex: 0 1 auto; max-width: 100%; min-height: var(--touch); padding-block: 8px; white-space: normal; text-align: left; }
+}
 
 /* Calendar: the month as a grid of days, each with up to three marks (exam, plan steps, reminder); the day you tap is
    listed beside it on wide screens and under it on phones and upright iPads. */
