@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -168,6 +169,35 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   }
 }
 console.log('ok app: typed answers are checked against the verified one; one typed problem is read without a model call');
+
+// ── downscale geometry (app/jobs/media.mjs) ──────────────────────────────────────────────────────────────────────
+{
+  const { downscale, downscaleScaleFilter } = await import('./jobs/media.mjs');
+  assert.match(downscaleScaleFilter(), /^scale=/);
+  const dir = mkdtempSync(join(tmpdir(), 'downscale-'));
+  try {
+    const cases = [
+      [4000, 3000, 1800, 1350],
+      [3000, 4000, 1350, 1800],
+      [1200, 900, 1200, 900],
+      [1170, 3600, 1170, 3600],
+      [1440, 4800, 1080, 3600],
+      [2000, 5000, 1200, 3000],
+      [4800, 1600, 3600, 1200],
+    ];
+    for (const [w, h, ew, eh] of cases) {
+      const file = join(dir, `${w}x${h}.png`);
+      const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=black:s=${w}x${h}`, '-frames:v', '1', file]);
+      assert.equal(gen.status, 0, gen.stderr?.toString());
+      await downscale(file);
+      const buf = readFileSync(file);
+      assert.deepEqual([buf.readUInt32BE(16), buf.readUInt32BE(20)], [ew, eh], `${w}x${h}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  console.log('ok app: downscale preserves readable resolution on tall/wide screenshots and caps normal photos at 1800px');
+}
 
 // A review question as the model writes it (a template and its program, one computed slip), and the independent solve
 // that agrees with it (used below, and by the server's review).
@@ -746,7 +776,7 @@ const { emit, parseEvent, setEventSink } = await import('../engine/events.mjs');
 
 // The engine's command line says how a command went in events: a solve from the shared cache, and failures.
 {
-  const { solutionKey } = await import('../engine/ai/solve.mjs');
+  const { solutionKey } = await import('../engine/shared/question.mjs');
   const tmp = mkdtempSync(join(tmpdir(), 'explainer-cli-'));
   const q = { id: 'q01', text: 'What is 6 times 7?', options: ['42', '24'] };
   writeFileSync(join(tmp, 'questions.json'), JSON.stringify({ questions: [q, { id: 'q02', text: 'What is 5 plus 5?', options: [] }] }));
@@ -1400,7 +1430,7 @@ try {
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
   const { CACHE_VERSION } = await import('./ledger.mjs');
-  const { questionFingerprint } = await import('../engine/ai/solve.mjs');
+  const { questionFingerprint } = await import('../engine/shared/question.mjs');
   const v2Data = mkdtempSync(join(tmpdir(), 'explainer-v2-test-'));
   const legId = '111122223333';
   const legDir = join(v2Data, 'jobs', legId);
@@ -3105,6 +3135,24 @@ try {
         assert.equal(upB.lessons?.q01?.status, 'done');
         assert.equal(upB.lessons.q01.fromCache, true);
         assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.from_cache === 1 && e.usd === 0));
+        // Versioned v2: extract_cache keys for both file uploads and non-typed text uploads
+        const fileHash = createHash('sha256').update(Buffer.from('Sheet: Find the force for 2 kg at 3 m/s^2. Extra notes.')).digest('hex');
+        assert.ok(jmDb.getExtractCache(`v2:${fileHash}`), 'file extract_cache key must use v2: prefix');
+        const multiText = '1. Find x if 2x + 3 = 7.\n2. Find y if 3y = 9.';
+        const txtHash = createHash('sha256').update(multiText).digest('hex');
+        // Pre-populate v2:<sha256> cache to prove createText hits extract_cache cleanly without calling the model
+        jmDb.putExtractCache(`v2:${txtHash}`, {
+          kind: 'questions', subject: 'maths', constants: '',
+          questions: [
+            { id: 'q01', number: 1, text: 'Find x if 2x + 3 = 7.', options: [], key: null },
+            { id: 'q02', number: 2, text: 'Find y if 3y = 9.', options: [], key: null },
+          ],
+        });
+        const txtJob = await jm.createText(userB, { text: multiText });
+        for (let i = 0; i < 100 && txtJob.status !== 'ready'; i++) await delay(30);
+        assert.equal(txtJob.status, 'ready');
+        assert.equal(txtJob.questions.length, 2);
+        assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.job_id === txtJob.id && e.from_cache === 1));
         // Verify hardlinked bundle (same inode between user B's out and shared cache dir)
         const cacheRows = jmDb.db.prepare('SELECT plan_path FROM lesson_cache').all();
         assert.ok(cacheRows.length >= 1 && cacheRows[0].plan_path.includes(join('cache', 'lessons')));

@@ -81,7 +81,8 @@ Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOv
   modulepreloads, singleflight cover/thumbnail generation with atomic rename, lesson output, allow-listed
   `/engine/shared/*.mjs` including `speech.mjs`).
 - Stores: `db.mjs` (SQLite: users, sessions, jobs, lesson cache and SHA-256 `extract_cache` bounded to 30 days / 500
-  newest entries by `pruneCaches`, `meta`, language-scoped question bank with `fallbackLevel` lookup, usage with O(1)
+  newest entries by `pruneCaches` with `v2:<sha256>` keys for file and text uploads, `meta`, language-scoped question
+  bank with `fallbackLevel` lookup, usage with O(1)
   daily budget cache), `memory.mjs` (profile, courses, exams,
   unified `studyPlan()` engine), `learner.mjs` (mastery, spaced repetition, time-decayed resolvable Mistake Radar,
   readiness, `personalFocus`, course-linked `sources`), `threads.mjs` (assistant threads), `reminders.mjs`, `ledger.mjs`
@@ -90,8 +91,9 @@ Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOv
 - Lessons: `jobs.mjs` (job lifecycle, queue, content-addressed hardlinked shared lesson cache under `cache/lessons/`
   decoupled from single-job deletion, 30-day / 500-entry newest-first cache retention and `.tmp`/`.old` cleanup via
   `pruneOrphans`, upload-derived cache removal on account deletion via `purgeAccountCaches` while keeping topic lessons,
-  singleflight coalescing, SHA-256 upload extraction cache, `isTopicCached` / `isJobBusy` helpers, orphan rollback on
-  failed `createTopic`, per-user SSE announcements, cleanup), `jobs/runner.mjs` (spawns the
+  singleflight coalescing, `v2:<sha256>` upload extraction cache, shared `engine/shared/question.mjs` keys,
+  `isTopicCached` / `isJobBusy` helpers, orphan rollback on failed `createTopic`, per-user SSE announcements, cleanup),
+  `jobs/media.mjs` (aspect-preserving screenshot/photo `downscale`), `jobs/runner.mjs` (spawns the
   engine with a watchdog, isolated lanes including `extract`, and process-group kill), `jobs/live.mjs` (streams boards
   over SSE), `state.mjs` (engine events → job state).
 - Accounts and money: `auth.mjs` (email code with send-failure rollback, throttled `hits`/`codes` sweeps, Google, Apple;
@@ -121,8 +123,10 @@ Shared modules: `store.js` (all state, every API call, SSE sync, unified `loadOv
 - `build.mjs` turns a settled board into a playable segment and joins segments with async streaming ffmpeg
   (`joinSegments`); `dsl.mjs` renders KaTeX and text; `runtime.js` is the idle-skipping player inside the lesson page;
   `style.css` holds the board styles.
-- `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, units, text helpers,
-  `answer-check.mjs` (`$0` misconception diagnosis), and `expr.mjs` (safe expression parsing/evaluation).
+- `tts.mjs` handles narration (providers plus cache); `shared/` holds file IO, speech text, `units.mjs` (dimensional
+  linear SI cross-unit and angle conversions), `question.mjs` (pure question cleanup, normalization, option quantity
+  parsing, text equality, OCR-tolerant fingerprinting), text helpers, `answer-check.mjs` (`$0` misconception diagnosis),
+  and `expr.mjs` (safe expression parsing/evaluation).
 - `render.mjs` makes video files.
 
 **How:** the engine runs as a child process and reports progress as events on stdout (`events.mjs`). Keep it free of
@@ -135,8 +139,14 @@ The most expensive and most sensitive code: every change here changes cost and q
 **Where:**
 - `provider.mjs` is the only way to call a model (DeepSeek by default, plus Gemini, OpenRouter, OpenAI, replay). It
   handles streaming, caching, usage and cost (`prices.mjs`).
-- Lesson flow: `extract.mjs` (read an upload into questions or notes) → `question-board.mjs` (first board, no model
-  call) → `solve.mjs` + slimmed cache-warm `solver-prompts.mjs` + `python.mjs` (sandboxed, verified answer) →
+- Lesson flow: `extract.mjs` (resilient JSONL upload reader with string-safe `repairJsonText`/`parseExtractLine`,
+  `effort:'low'` retry on empty/parse failure, no silent drops) → `question-board.mjs` (first board and fallback answer
+  board supporting `verified.exact`, no model call, using `question.mjs` helpers and `mapSpoken` synthesis) →
+  `solve.mjs` + `solver-prompts.mjs` + `python.mjs` (unified execute-and-reflect loop across all tracks with a shared
+  KV-cached `SOLVER_SYSTEM` returning `asked`/`big_idea`/`steps`/`trap`/`python`, lean `VERIFIER_SYSTEM`, smart
+  `answer()` supporting numeric, conceptual MC, SymPy symbolic, and `exact=`, typed `'mechanical' | 'mismatch'`
+  verification via `question.mjs`/`units.mjs`, and adaptive verification that checks conceptual MC with `solver-b` and
+  passes corrected photo questions cleanly) →
   `live.mjs` (orchestrates the stream, skipping question-board LLM checks) → `writer.mjs` (the writer's model calls) +
   `prompts.mjs` (compact wire-format prompts built from the schema, trap-separated `factTable`, compact `solved.python`,
   question-board-free non-topic examples, actionable tail `studentSection`) → `jsonl.mjs` (incremental stream reader) →
