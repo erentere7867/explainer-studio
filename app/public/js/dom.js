@@ -94,11 +94,11 @@ const P = {
   lasso: '<path d="M12 4c5 0 9 2.5 9 5.5S17 15 12 15s-9-2.5-9-5.5S7 4 12 4Z" stroke-dasharray="3 2.6"/><path d="M7.5 14.2c-.8 1.4-.6 3.3.8 4.3 1.3.9 2.2 2 1.7 3.5"/>',
 };
 
-// The Grademaxx brand: the app icon, then the wordmark (one sprite; "maxx" takes the theme's accent).
+// The Grademaxx wordmark (one sprite; "maxx" takes the theme's accent).
 export function brand() {
   const wm = svg('svg', { class: 'wm', role: 'img', 'aria-label': 'Grademaxx' });
   wm.append(svg('use', { href: '/icons/wordmark.svg#wm' }));
-  return h('div', { class: 'brand' }, h('img', { src: '/icons/apple-touch-icon.png', alt: '' }), wm);
+  return h('div', { class: 'brand' }, wm);
 }
 
 export function icon(name, cls = '') {

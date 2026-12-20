@@ -219,7 +219,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .nav-item:active .nav-glyph { transform: scale(.93); }
 .nav-glyph svg { width: 21px; height: 21px; }
 .nav-badge { position: absolute; top: -3px; right: -1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font: 700 10px/17px var(--sans); font-style: normal; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
-.brand img { width: 32px; height: 32px; border-radius: 9px; }
 .wm { display: block; height: 1.6em; aspect-ratio: 721 / 186.6; }
 
 .topbar { flex: none; display: flex; align-items: center; gap: var(--s2); height: calc(var(--bar) + var(--safe-t)); padding: var(--safe-t) calc(var(--s3) + var(--safe-r)) 0 calc(var(--s3) + var(--safe-l)); background: var(--bg); border-bottom: 1px solid var(--line); position: relative; z-index: 5; }
@@ -1362,7 +1361,6 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .cheat-hero { padding: var(--s4); }
   .readiness-card.compact { min-width: 0; width: 100%; }
   .steps i { width: 14px; }
-  .onb-bar .brand { font-size: 0; gap: 0; }
   .onb-foot .btn.primary { flex: 1; }
   .opts.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .opts.n3 .opt { padding-inline: var(--s3); font-size: var(--fs-sm); }

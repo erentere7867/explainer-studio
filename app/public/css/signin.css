@@ -3,7 +3,6 @@ body.signin { overflow: auto; min-height: 100dvh; background: var(--ambient), va
 .si { display: grid; align-content: center; gap: var(--s6); width: min(420px, 100%); min-height: 100dvh; margin: 0 auto;
   padding: calc(var(--s7) + var(--safe-t)) calc(var(--s5) + var(--safe-r)) calc(var(--s6) + var(--safe-b)) calc(var(--s5) + var(--safe-l)); box-sizing: border-box; }
 .si-head { display: grid; justify-items: center; gap: var(--s2); text-align: center; }
-.si-head img { border-radius: 14px; box-shadow: var(--shadow-2); }
 .si-head h1 { margin: var(--s2) 0 0; font-size: var(--fs-2xl); letter-spacing: -.02em; }
 .si-head p { margin: 0; max-width: 32ch; color: var(--muted); }
 .si-card { display: grid; gap: var(--s4); }
@@ -36,7 +35,6 @@ body.signin { overflow: auto; min-height: 100dvh; background: var(--ambient), va
 .si-pw-toggle { position: absolute; right: 8px; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-full); background: transparent; color: var(--muted); font: 600 var(--fs-sm)/1 inherit; cursor: pointer; }
 .si-pw-toggle:hover { color: var(--ink); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.si-head img { box-shadow: none; }
 .si-provider { box-shadow: none; border-radius: var(--r-full); }
 .si-btn { border-radius: var(--r-full); }
 .si-input { border-radius: var(--r-md); }
