@@ -285,7 +285,7 @@ export async function restorePurchases() { await storeReady(); await rc('restore
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheatsheet = (jobId) => api(`/api/jobs/${jobId}/cheatsheet`);
-export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet`);
+export const fetchCourseCheatsheet = (courseId) => api(`/api/courses/${courseId}/cheatsheet?tz=${new Date().getTimezoneOffset()}`);
 export const fetchConceptDetail = (name) => api(`/api/learning/concepts/${encodeURIComponent(name)}`);
 // In-flight deduped + TTL-cached review overview so cold loads issue one GET /api/review and nav badge stays live.
 let overviewAt = 0, overviewFlight = null, overviewSeq = 0;
