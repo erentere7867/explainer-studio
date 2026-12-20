@@ -16,7 +16,10 @@ export function createAuthRoutes({ auth }) {
     }
     if (p === '/api/auth/password/register' && post) {
       try {
-        const body = await readJson(req, 4096), user = await auth.registerPassword(req, body.email, body.password);
+        const body = await readJson(req, 4096);
+        if (body.code && !auth.allow(`verify:${auth.clientIp(req)}`, 60, 3600e3)) return reply(res, 429, { error: 'Too many tries. Wait a little and try again.' });
+        const user = await auth.registerPassword(req, body.email, body.password, body.code);
+        if (!body.code) return reply(res, 200, user);  // { next: 'code', resendIn }: the email is proven before the account exists
         auth.startSession(req, res, user);
         return reply(res, 200, { ok: true });
       } catch (e) {

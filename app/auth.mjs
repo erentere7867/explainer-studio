@@ -154,28 +154,26 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return { next: 'code', ...(await startEmail(req, email)) };
   }
 
-  /** Creates a new student account with a password; never overwrites or attaches a password to an existing email. */
-  async function registerPassword(req, rawEmail, rawPassword) {
+  /**
+   * Creates a new student account with a password, in two calls: without `code` it mails one; with it, the email is
+   * proven and the account is made. An account is never made for an email nobody proved, or one made that way could
+   * be signed into later by its real owner (by code, Google or Apple) while whoever set the password still had it.
+   * Never overwrites or attaches a password to an existing account.
+   */
+  async function registerPassword(req, rawEmail, rawPassword, rawCode) {
     const email = cleanEmail(rawEmail);
     checkPassword(rawPassword);
-    const ipKey = `reg:${clientIp(req)}`;
-    if (!allow(ipKey, 20, 3600e3)) throw fail(429, 'Too many accounts created. Try again in an hour.');
-    const ipEntry = hits.get(ipKey);
     const conflict = (u) => Object.assign(
       fail(409, u.password_hash ? 'An account with this email already exists. Sign in with your password.' : 'An account with this email already exists. Sign in with a one-time code.'),
       { code: u.password_hash ? 'exists_password' : 'exists_code' },
     );
     const existing = db.getUserByEmail(email);
     if (existing) throw conflict(existing);
+    if (!rawCode) return { next: 'code', ...(await startEmail(req, email)) };
+    const user = verifyEmail(email, rawCode);
+    if (user.password_hash) throw conflict(user);
     const { passwordHash, salt } = await hashPassword(rawPassword);
-    try {
-      return db.createUser({ email, passwordHash, salt });
-    } catch (e) {
-      unhit(ipKey, ipEntry);
-      const again = db.getUserByEmail(email);
-      if (again) throw conflict(again);
-      throw e;
-    }
+    return db.setUserPassword(user.id, passwordHash, salt);
   }
 
   /** Signs in with an email and password; rate-limited per IP and per email, with uniform failure timing. */

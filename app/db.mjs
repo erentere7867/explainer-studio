@@ -175,9 +175,9 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     },
     getUserById: (id) => st.getUserById.get(String(id || '')) || null,
     getUserByEmail: (email) => { const c = normEmail(email); return c ? st.getUserByEmail.get(c) || null : null; },
-    createUser({ id = randomBytes(8).toString('hex'), email, name, passwordHash = null, salt = null }) {
+    createUser({ id = randomBytes(8).toString('hex'), email, name }) {
       const now = Date.now(), clean = normEmail(email);
-      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], passwordHash, salt, 'free', 'student', now, now);
+      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], null, null, 'free', 'student', now, now);
       return st.getUserById.get(id);
     },
     userByIdentity: (provider, subject) => st.getIdentity.get(provider, subject) || null,

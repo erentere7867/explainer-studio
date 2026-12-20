@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const steps = Object.fromEntries([...document.querySelectorAll('[data-step]')].map((el) => [el.dataset.step, el]));
 const err = $('si-err'), note = $('si-note');
 let email = '', hasPassword = false, resendAt = 0, timer = 0;
+let signupPassword = '';  // held only between "create account" and its email code
 
 const say = (text) => { err.textContent = text || ''; err.hidden = !text; if (text) note.hidden = true; };
 const inform = (text) => { note.textContent = text || ''; note.hidden = !text; if (text) err.hidden = true; };
@@ -10,6 +11,7 @@ const busy = (root, on) => { for (const b of root.querySelectorAll('button')) b.
 const focusFor = { start: () => $('email'), signup: () => ($('signup-email').value.trim() ? $('signup-password') : $('signup-email')), password: () => $('password'), code: () => $('code') };
 const show = (name, message = '') => {
   for (const [k, el] of Object.entries(steps)) el.hidden = k !== name;
+  if (name !== 'code') signupPassword = '';
   $('si-code-pw').hidden = !hasPassword;
   say(''); inform(message);
   focusFor[name]?.()?.focus();
@@ -77,9 +79,9 @@ $('si-signup').addEventListener('submit', async (e) => {
   busy(steps.signup, true);
   try {
     email = $('signup-email').value.trim();
-    await post('/api/auth/password/register', { email, password: $('signup-password').value });
-    location.replace('/');
-    return;
+    const password = $('signup-password').value, { resendIn } = await post('/api/auth/password/register', { email, password });
+    openCodeStep(resendIn, 'We sent a 6-digit code to confirm your email.');
+    signupPassword = password;
   } catch (x) {
     if (x.code === 'exists_password') {
       openPasswordStep('That email already has an account. Enter your password, or use a one-time code.');
@@ -128,7 +130,12 @@ $('si-use-code').addEventListener('click', async () => {
 $('si-code').addEventListener('submit', async (e) => {
   e.preventDefault();
   busy(e.target, true);
-  try { await post('/api/auth/email/verify', { email, code: $('code').value.trim() }); location.replace('/'); return; }
+  try {
+    const code = $('code').value.trim();
+    await (signupPassword ? post('/api/auth/password/register', { email, password: signupPassword, code }) : post('/api/auth/email/verify', { email, code }));
+    location.replace('/');
+    return;
+  }
   catch (x) { say(x.message); $('code').select(); }
   busy(e.target, false);
 });

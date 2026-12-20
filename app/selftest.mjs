@@ -1596,7 +1596,12 @@ try {
     const regExistsCode = await postAuth('/api/auth/password/register', { email: 'alice@example.com', password: 'pass1234' });
     assert.equal(regExistsCode.status, 409);
     assert.equal((await regExistsCode.json()).code, 'exists_code');
-    const regOk = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'pass1234' });
+    const regStart = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'pass1234' });
+    assert.deepEqual(await regStart.json(), { next: 'code', resendIn: 30 });
+    assert.equal(regStart.headers.getSetCookie().length, 0);  // no session and no account until the email is proven
+    assert.deepEqual(await (await postAuth('/api/auth/email/continue', { email: 'dana@example.com' })).json(), { next: 'signup' });
+    const danaCode = readFileSync(join(v2Data, 'outbox.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).findLast((m) => m.to === 'dana@example.com').code;
+    const regOk = await postAuth('/api/auth/password/register', { email: 'dana@example.com', password: 'pass1234', code: danaCode });
     assert.equal(regOk.status, 200);
     const danaCk = regOk.headers.getSetCookie().find((c) => c.startsWith('sid=')).split(';')[0];
     assert.equal((await (await callAs(danaCk, '/api/account')).json()).user.hasPassword, true);
@@ -1996,11 +2001,18 @@ try {
       assert.equal(mailed.length, mailedBefore + 1);
       await assert.rejects(auth.registerPassword(pwReq(), 'fresh@x.test', '1234567'), { status: 400 });
       await assert.rejects(auth.registerPassword(pwReq(), 's1@x.test', 'pass1234'), (e) => e.status === 409 && e.code === 'exists_code');
-      const pwUser = await auth.registerPassword(pwReq(), 'Fresh@x.test', 'pass1234');
+      // Sign-up proves the email first: without its code there is no account, so nobody can set a password on an
+      // address they don't own and keep it once the owner signs in by code, Google or Apple.
+      assert.deepEqual(await auth.registerPassword(pwReq(), 'Fresh@x.test', 'pass1234'), { next: 'code', resendIn: 30 });
+      assert.equal(mailed.length, mailedBefore + 2);
+      assert.equal(authDb.getUserByEmail('fresh@x.test'), null);
+      const freshCode = mailed.at(-1).code, wrongCode = String((Number(freshCode) + 1) % 1e6).padStart(6, '0');
+      await assert.rejects(auth.registerPassword(pwReq(), 'fresh@x.test', 'pass1234', wrongCode), { status: 400 });
+      const pwUser = await auth.registerPassword(pwReq(), 'Fresh@x.test', 'pass1234', freshCode);
       assert.equal(pwUser.email, 'fresh@x.test');
       assert.ok(pwUser.password_hash && pwUser.salt && pwUser.password_hash !== 'pass1234');
       assert.deepEqual(await auth.continueEmail(pwReq(), 'fresh@x.test'), { next: 'password' });
-      assert.equal(mailed.length, mailedBefore + 1);  // password account does not send a code automatically
+      assert.equal(mailed.length, mailedBefore + 2);  // password account does not send a code automatically
       await assert.rejects(auth.registerPassword(pwReq(), 'fresh@x.test', 'other999'), (e) => e.status === 409 && e.code === 'exists_password');
       await assert.rejects(auth.loginPassword(pwReq(), 'fresh@x.test', 'wrong123'), { status: 401 });
       await assert.rejects(auth.loginPassword(pwReq(), 'nobody@x.test', 'pass1234'), { status: 401 });

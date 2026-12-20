@@ -36,7 +36,7 @@ import { openThreads } from './threads.mjs';
 
 const config = loadConfig();
 const mailer = createMailer({ mode: config.MAIL, dataDir: config.DATA, from: config.MAIL_FROM });
-if (config.PUBLIC_URL.startsWith('https://') && !mailer.real) console.warn('APP_MAIL is not configured for sending; one-time codes will be written to outbox.jsonl.');
+if (config.PUBLIC_URL.startsWith('https://') && !mailer.real) { console.error('A public server needs a mail sender for sign-in codes: set APP_MAIL.'); process.exit(2); }
 
 process.env.EXPLAINER_PYTHON_SANDBOX ||= '1';
 if (process.env.EXPLAINER_PYTHON_SANDBOX === 'docker') {
