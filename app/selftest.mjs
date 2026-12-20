@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -168,6 +169,20 @@ console.log('ok app: precise eraser checks the complete sweep against the painte
   }
 }
 console.log('ok app: typed answers are checked against the verified one; one typed problem is read without a model call');
+
+// ── downscale geometry (app/jobs/media.mjs) ──────────────────────────────────────────────────────────────────────
+{
+  const { downscaleScaleFilter, downscaleTarget } = await import('./jobs/media.mjs');
+  assert.deepEqual(downscaleTarget(4000, 3000), { width: 1800, height: 1350 });
+  assert.deepEqual(downscaleTarget(3000, 4000), { width: 1350, height: 1800 });
+  assert.deepEqual(downscaleTarget(1200, 900), { width: 1200, height: 900 });
+  assert.deepEqual(downscaleTarget(1170, 3600), { width: 1170, height: 3600 });
+  assert.deepEqual(downscaleTarget(1440, 4800), { width: 1080, height: 3600 });
+  assert.deepEqual(downscaleTarget(2000, 5000), { width: 1200, height: 3000 });
+  assert.deepEqual(downscaleTarget(4800, 1600), { width: 3600, height: 1200 });
+  assert.match(downscaleScaleFilter(), /^scale=/);
+  console.log('ok app: downscale preserves readable resolution on tall/wide screenshots and caps normal photos at 1800px');
+}
 
 // A review question as the model writes it (a template and its program, one computed slip), and the independent solve
 // that agrees with it (used below, and by the server's review).
@@ -1400,7 +1415,7 @@ try {
 // ── v2 platform: SQLite WAL, legacy migration, multi-user isolation, fuzzy cache, question bank, smart learning ─
 {
   const { CACHE_VERSION } = await import('./ledger.mjs');
-  const { questionFingerprint } = await import('../engine/ai/solve.mjs');
+  const { questionFingerprint } = await import('../engine/shared/question.mjs');
   const v2Data = mkdtempSync(join(tmpdir(), 'explainer-v2-test-'));
   const legId = '111122223333';
   const legDir = join(v2Data, 'jobs', legId);
@@ -3105,6 +3120,24 @@ try {
         assert.equal(upB.lessons?.q01?.status, 'done');
         assert.equal(upB.lessons.q01.fromCache, true);
         assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.from_cache === 1 && e.usd === 0));
+        // Versioned v2: extract_cache keys for both file uploads and non-typed text uploads
+        const fileHash = createHash('sha256').update(Buffer.from('Sheet: Find the force for 2 kg at 3 m/s^2. Extra notes.')).digest('hex');
+        assert.ok(jmDb.getExtractCache(`v2:${fileHash}`), 'file extract_cache key must use v2: prefix');
+        const multiText = '1. Find x if 2x + 3 = 7.\n2. Find y if 3y = 9.';
+        const txtHash = createHash('sha256').update(multiText).digest('hex');
+        // Pre-populate v2:<sha256> cache to prove createText hits extract_cache cleanly without calling the model
+        jmDb.putExtractCache(`v2:${txtHash}`, {
+          kind: 'questions', subject: 'maths', constants: '',
+          questions: [
+            { id: 'q01', number: 1, text: 'Find x if 2x + 3 = 7.', options: [], key: null },
+            { id: 'q02', number: 2, text: 'Find y if 3y = 9.', options: [], key: null },
+          ],
+        });
+        const txtJob = await jm.createText(userB, { text: multiText });
+        for (let i = 0; i < 100 && txtJob.status !== 'ready'; i++) await delay(30);
+        assert.equal(txtJob.status, 'ready');
+        assert.equal(txtJob.questions.length, 2);
+        assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.job_id === txtJob.id && e.from_cache === 1));
         // Verify hardlinked bundle (same inode between user B's out and shared cache dir)
         const cacheRows = jmDb.db.prepare('SELECT plan_path FROM lesson_cache').all();
         assert.ok(cacheRows.length >= 1 && cacheRows[0].plan_path.includes(join('cache', 'lessons')));

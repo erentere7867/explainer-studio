@@ -3,9 +3,12 @@ import { shown } from '../build.mjs';
 import { normalize } from '../plan/fix.mjs';
 import { QUANTITY_COLORS, effectiveStyle } from '../plan/schema.mjs';
 import { validateBoard } from '../plan/validate.mjs';
-import { SUB_REV, SUP_MAP, SUP_REV, inWords, speakFormulas, speakSymbols } from '../shared/speech.mjs';
-import { LEADING_Q_NUM, mathSpans, splitMath, stripOptionLabel } from '../shared/text.mjs';
+import { cleanQuestionText, questionNumberOf } from '../shared/question.mjs';
+import { SUB_REV, SUP_MAP, SUP_REV, inWords, mapSpoken, speakFormulas, speakSymbols } from '../shared/speech.mjs';
+import { mathSpans, splitMath, stripOptionLabel } from '../shared/text.mjs';
 import { knowsLevel } from './topic.mjs';
+
+export { cleanQuestionText, questionNumberOf };
 
 export function boardText(s, { tex = true } = {}) {
   return (tex ? splitMath(s) : [s]).map((part, i) => {
@@ -79,29 +82,67 @@ function speakUnit(unit, rawNum) {
   return sp;
 }
 
-export function questionNumberOf(q) {
-  if (Number.isInteger(q?.number) && q.number > 0 && q.number < 1000) return q.number;
-  const m = LEADING_Q_NUM.exec(String(q?.text || '').trim());
-  return m && Number(m[1]) > 0 && Number(m[1]) < 1000 ? Number(m[1]) : Number(String(q?.id || '').replace(/\D/g, '')) || 1;
-}
-
-export function cleanQuestionText(text) {
-  const s = String(text || '').trim(), m = LEADING_Q_NUM.exec(s);
-  return (m ? s.slice(m[0].length).trim() : '') || s;
-}
-
 const FN_WORDS = { sin: 'sine', cos: 'cosine', tan: 'tangent', cot: 'cotangent', sec: 'secant', csc: 'cosecant', arctan: 'arctangent', arcsin: 'arcsine', arccos: 'arccosine', ln: 'natural log', log: 'log' };
 const ORD_POW = { 2: 'squared', 3: 'cubed', 4: 'to the fourth', 5: 'to the fifth', n: 'to the n', k: 'to the k' };
 const STATES = { aq: ' aqueous', g: ' gas', s: ' solid', l: ' liquid' };
+
+function readTexArg(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '{') {
+    let depth = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s[j] === '{') depth++;
+      else if (s[j] === '}' && --depth === 0) return { arg: s.slice(i + 1, j), end: j + 1 };
+    }
+    return null;
+  }
+  const m = /^(?:\\[A-Za-z]+|[^\s^{}_])/.exec(s.slice(i));
+  return m ? { arg: m[0], end: i + m[0].length } : null;
+}
+
+// Balanced-brace scanner for \int, \sum, and \lim so compound limits like \int_1^{\sin(x^2)} stay intact.
+function speakBigOps(s) {
+  const opRe = /(?:\\(int|sum|lim)(?![A-Za-z])|([∫∑]))/g;
+  let out = '', pos = 0, m;
+  while ((m = opRe.exec(s))) {
+    const op = m[1] || (m[2] === '∫' ? 'int' : 'sum');
+    let i = opRe.lastIndex;
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (s[i] !== '_') continue;
+    const sub = readTexArg(s, i + 1);
+    if (!sub) continue;
+    if (op === 'lim') {
+      const arrow = /^\s*(.*?)\s*(?:\\to|->|→)\s*(.+?)\s*$/.exec(sub.arg);
+      if (!arrow) continue;
+      out += `${s.slice(pos, m.index)}the limit as ${arrow[1]} approaches ${arrow[2]} of `;
+      pos = opRe.lastIndex = sub.end;
+      continue;
+    }
+    let j = sub.end;
+    while (j < s.length && /\s/.test(s[j])) j++;
+    if (s[j] !== '^') continue;
+    const sup = readTexArg(s, j + 1);
+    if (!sup) continue;
+    if (op === 'sum') {
+      const eq = /^(.*?)=(.+)$/.exec(sub.arg.trim());
+      if (!eq) continue;
+      out += `${s.slice(pos, m.index)}the sum from ${eq[1].trim()} equals ${eq[2].trim()} to ${sup.arg.trim()} of `;
+    } else {
+      out += `${s.slice(pos, m.index)}the integral from ${sub.arg.trim()} to ${sup.arg.trim()} of `;
+    }
+    pos = opRe.lastIndex = sup.end;
+  }
+  return out + s.slice(pos);
+}
+
 const SPEECH_RULES = [
-  [/\$\$([^$]+)\$\$|\$([^$]+)\$/g, (_, a, b) => a ?? b], [/\\ce\{([^}]+)\}/g, '$1'],
-  [/(?:\\lim|lim)_\{?\s*([^}\s]+)\s*(?:\\to|->|→)\s*([^}\s]+)\s*\}?/g, 'the limit as $1 approaches $2 of '],
-  [/(?:\\sum|∑)_\{?\s*([^}=]+)=([^}\s]+)\s*\}?\^\{?\s*([^}\s]+)\s*\}?/g, 'the sum from $1 equals $2 to $3 of '],
-  [/(?:\\int|∫)_\{?\s*([^}\s]+)\s*\}?\^\{?\s*([^}\s]+)\s*\}?/g, 'the integral from $1 to $2 of '],
   [/∫\s*from\s+([^\s]+)\s+to\s+([^\s]+)\s*/gi, 'the integral from $1 to $2 of '],
   [/\\(?:frac|tfrac|dfrac)\{([^{}]+)\}\{([^{}]+)\}/g, '$1 over $2'], [/\\sqrt\{([^{}]+)\}|\bsqrt\(([^)]+)\)/gi, (_, a, b) => `the square root of ${a ?? b}`],
-  [/\bsqrt\b/gi, 'square root of '], [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)\b/g, (_, f) => ` ${FN_WORDS[f]} `],
-  [/\b(sin|cos|tan)(?=\s*\()/g, (_, f) => `${FN_WORDS[f]} `], [/\bln\b/g, 'natural log '],
+  [/\bsqrt\b/gi, 'square root of '],
+  [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)\s*\^\s*(?:\{\s*([2-9]|n|k)\s*\}|([2-9]|n|k))(?=\s*[(A-Za-z0-9\\])/g, (_, f, e1, e2) => ` ${FN_WORDS[f]} ${ORD_POW[e1 ?? e2]} of `],
+  [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)(?=\s*\()/g, (_, f) => ` ${FN_WORDS[f]} of `],
+  [/\\(sin|cos|tan|cot|sec|csc|arctan|arcsin|arccos|ln|log)\b/g, (_, f) => ` ${FN_WORDS[f]} `],
+  [/\b(sin|cos|tan)(?=\s*\()/g, (_, f) => `${FN_WORDS[f]} of `], [/\bln\b/g, 'natural log '],
   [/\\infty\b|∞/g, ' infinity '], [/\\(pi|theta|lambda)\b/g, ' $1 '], [/\\(?:left|right)([()[\]|.])/g, '$1'], [/\\[,;:! ]/g, ' '],
   [/\\times|×/g, ' times '], [/\\cdot|·/g, ' dot '], [/\\div|÷/g, ' divided by '], [/\\pm|±/g, ' plus or minus '], [/\\approx|≈/g, ' approximately '],
   [/\\(?:to|rightarrow|Rightarrow)|[→⇒]/g, ' yields '], [/\\Delta|[Δ∆]/g, 'delta '],
@@ -117,6 +158,7 @@ const SPEECH_RULES = [
   [/ν/g, 'nu'], [/π/g, 'pi'], [/θ/g, 'theta'], [/λ/g, 'lambda'], [/[µμ]/g, 'micro'], [/←/g, ' from '], [/⇌/g, ' in equilibrium with '],
   [/≤/g, ' less than or equal to '], [/≥/g, ' greater than or equal to '], [/≠/g, ' not equal to '], [/∑/g, 'sum '], [/∫/g, 'integral '],
   [/=\s*\?/g, ' equals what?'], [/\s*(?<![<>!=])=(?!=)\s*/g, ' equals '], [/(?<=[\w)])\s+[-−]\s+(?=[\w(])/g, ' minus '], [/\s*\+\s*/g, ' plus '], [/−(?=\d)/g, 'minus '], [/−/g, ' minus '],
+  [/\bof\s*\(([^()]+)\)/g, (_, inner) => `of ${inner.trim()}`],
 ];
 
 export function synthesizeReading(q) {
@@ -139,12 +181,22 @@ export function synthesizeReading(q) {
   let out = '', pos = 0;
   for (const m of matches) { out += text.slice(pos, m.start) + m.spoken; pos = m.end; }
   out += text.slice(pos);
-  for (const [re, rep] of SPEECH_RULES) out = out.replace(re, rep);
-  out = out.replace(/(?<=\s)\(([A-Z][a-z]?(?:[A-Z][a-z]?|\d+)*(?:\^?[0-9]*[+\-−])?)\)/g, '( $1 )');
-  out = speakFormulas(out).say.replace(/\( (\[\[[^\]]+\]\]) \)/g, '($1)').replace(/\( ([^)]+) \)/g, '($1)');
-  out = out.split(/(\[\[[^\]]*\]\])/).map((p) => (p.startsWith('[[') ? p
-    : p.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (c) => SUP_REV[c] || '').replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => SUB_REV[c] || '')
-      .replace(/[$\\*={}~_^Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫πθλ∞₀₁₂₃₄₅₆₇₈₉]/g, ' '))).join('').replace(/ {2,}/g, ' ').trim();
+  out = out.replace(/\$\$([^$]+)\$\$|\$([^$]+)\$/g, (_, a, b) => a ?? b).replace(/\\ce\{([^}]+)\}/g, '$1');
+  out = speakBigOps(out);
+  // Collapse chemical subscripts (SO_4 -> SO4, H_2O -> H2O) and speak ion charges (Li^{2+}, Fe^{3+}, SO_4^{2-}) before +/- become words.
+  out = out.replace(/([A-Z][a-z]?)_\{?(\d+)\}?/g, '$1$2')
+    .replace(/([A-Z][a-z]?(?:[A-Z][a-z]?|\d+)*)\s*\^\s*(?:\{\s*(\d*[+−-])\s*\}|(\d*[+−-]))/g, (_, base, c1, c2) => {
+      const charge = (c1 ?? c2).replace('−', '-');
+      const spoken = speakFormulas(`${base}${charge}`).say;
+      if (spoken.includes('[[')) return spoken;
+      const n = charge.slice(0, -1), word = charge.endsWith('+') ? 'plus' : 'minus';
+      return `${base} ${n ? `${n} ` : ''}${word}`;
+    });
+  for (const [re, rep] of SPEECH_RULES) out = mapSpoken(out, (p) => p.replace(re, rep));
+  out = mapSpoken(out, (p) => p.replace(/(?<=\s)\(([A-Z][a-z]?(?:[A-Z][a-z]?|\d+)*(?:\^?[0-9]*[+\-−])?)\)/g, '( $1 )'));
+  out = mapSpoken(out, (p) => speakFormulas(p).say).replace(/\( (\[\[[^\]]+\]\]) \)/g, '($1)').replace(/\( ([^)]+) \)/g, '($1)');
+  out = mapSpoken(out, (p) => p.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (c) => SUP_REV[c] || '').replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => SUB_REV[c] || '')
+    .replace(/[$\\*={}~_^Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫πθλ∞₀₁₂₃₄₅₆₇₈₉]/g, ' ')).replace(/ {2,}/g, ' ').trim();
   return { spoken: out, quantities };
 }
 
@@ -223,7 +275,13 @@ export function answerBoard(plan, verified) {
     return { role: 'answer', title: 'The answer', beats: [{ say: `The answer is option ${verified.option}.`,
       show: [{ type: 'options', id: 'o', items: options.map(stripOptionLabel) }], cues: [{ do: 'answer', target: `o.${verified.option}`, at: `option ${verified.option}` }] }] };
   }
-  if (!Number.isFinite(verified.value)) return null;
+  if (!Number.isFinite(verified.value)) {
+    const exact = typeof verified.exact === 'string' ? verified.exact.trim() : '';
+    if (!exact) return null;
+    const shownExact = /\$/.test(exact) ? exact : (/\\[a-zA-Z]+|[\^_{}]/.test(exact) ? `$${exact}$` : exact);
+    const said = (synthesizeReading({ text: shownExact })?.spoken || exact).replace(/\.$/, '');
+    return { role: 'answer', title: 'The answer', beats: [{ say: `The answer is ${said}.`, show: [{ type: 'box', kind: 'answer', text: shownExact }] }] };
+  }
   const v = verified.value, a = Math.abs(v), unit = verified.unit || '';
   const [man, exp] = a && (a >= 1e6 || a < 1e-3) ? v.toExponential(3).split('e').map(Number) : [+v.toPrecision(4), 0];
   const number = exp ? `${man} × 10^${exp}` : String(man), shownValue = exp ? `$${man} \\times 10^{${exp}}$` : String(man);

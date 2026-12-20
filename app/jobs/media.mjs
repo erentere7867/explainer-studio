@@ -17,11 +17,24 @@ export async function pageInfo(page) {
 
 export const liveCount = (dir) => readFile(join(dir, 'live.json'), 'utf8').then((t) => JSON.parse(t).built, () => 0);
 
+export function downscaleTarget(w, h) {
+  if (!(w > 0 && h > 0)) return { width: w, height: h };
+  const long = Math.max(w, h), short = Math.min(w, h);
+  const s = long / short <= 2 ? Math.min(1, 1800 / long) : Math.min(1, 1200 / short, 3600 / long);
+  if (s >= 1) return { width: w, height: h };
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  return { width: even(w * s), height: even(h * s) };
+}
+
+export function downscaleScaleFilter() {
+  return "scale='if(lte(max(iw,ih)/min(iw,ih),2),trunc(iw*min(1,1800/max(iw,ih))/2)*2,trunc(iw*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)':'if(lte(max(iw,ih)/min(iw,ih),2),trunc(ih*min(1,1800/max(iw,ih))/2)*2,trunc(ih*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)'";
+}
+
 export async function downscale(file) {
   if (!/\.(png|jpe?g|webp)$/i.test(file)) return;
   const out = file.replace(/(\.\w+)$/, '.small$1');
   try {
-    await new Promise((ok, fail) => execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', "scale='if(gt(iw,ih),min(1500,iw),-2)':'if(gt(iw,ih),-2,min(1500,ih))'", '-q:v', '3', out], (e) => (e ? fail(e) : ok())));
+    await new Promise((ok, fail) => execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', downscaleScaleFilter(), '-q:v', '2', out], (e) => (e ? fail(e) : ok())));
     await rename(out, file);
   } catch (e) { console.log(`downscale ${file}: ${e.message.split('\n')[0]}`); await rm(out, { force: true }); }
 }
