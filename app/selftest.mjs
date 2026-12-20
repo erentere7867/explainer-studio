@@ -2849,11 +2849,16 @@ try {
       const { createRunner } = await import('./jobs/runner.mjs');
       const { openLedger } = await import('./ledger.mjs');
 
-      // 1. topicKey is word-order-insensitive and strips common request filler words without colliding physics "work"
+      // 1. topicKey preserves word order and semantic words while stripping safe request filler words
       const baseTopic = topicKey({ topic: 'chain rule' });
-      for (const phrased of ['Explain the chain rule please', 'rule chain', 'teach me how to derive the chain rule', 'why chain rule', 'review chain rule']) {
-        assert.equal(topicKey({ topic: phrased }).exact, baseTopic.exact, `topicKey mismatch for "${phrased}"`);
-      }
+      assert.equal(topicKey({ topic: 'explain the chain rule please' }).exact, baseTopic.exact);
+      assert.equal(topicKey({ topic: 'Explain the chain rule please' }).exact, baseTopic.exact);
+      assert.notEqual(topicKey({ topic: 'binary to decimal' }).exact, topicKey({ topic: 'decimal to binary' }).exact);
+      assert.notEqual(topicKey({ topic: 'convert celsius to fahrenheit' }).exact, topicKey({ topic: 'convert fahrenheit to celsius' }).exact);
+      assert.notEqual(topicKey({ topic: 'derive the quadratic formula' }).exact, topicKey({ topic: 'quadratic formula' }).exact);
+      assert.notEqual(topicKey({ topic: 'review of limits' }).exact, topicKey({ topic: 'limits' }).exact);
+      assert.notEqual(topicKey({ topic: 'why chain rule' }).exact, baseTopic.exact);
+      assert.notEqual(topicKey({ topic: 'show chain rule' }).exact, baseTopic.exact);
       assert.notEqual(topicKey({ topic: 'work and energy' }).exact, topicKey({ topic: 'energy' }).exact);
       assert.notEqual(topicKey({ topic: 'how virtual work works' }).exact, topicKey({ topic: 'virtual' }).exact);
 
@@ -2907,6 +2912,60 @@ try {
           Date.now = () => realDateNow() + 2 * 86400e3;
           assert.equal(scDb.overDailyBudget(), false);
         } finally { Date.now = realDateNow; }
+
+        // pruneCaches: evicts by maxAgeMs and maxLessons/maxExtracts, returning removed lesson keys
+        const prDir = mkdtempSync(join(tmpdir(), 'sc-prune-'));
+        try {
+          const prDb = openAppDb(join(prDir, 'app.sqlite'));
+          const prData = join(prDir, 'data'), prOut = join(prDir, 'out'), prCache = join(prData, 'cache', 'lessons');
+          for (const d of [prOut, prCache]) mkdirSync(d, { recursive: true });
+          const nowTs = Date.now(), oldTs = nowTs - 40 * 86400e3;
+          const mkBundle = (k, at) => {
+            const d = join(prCache, k);
+            mkdirSync(d, { recursive: true });
+            prDb.putLessonCache({ key: k, fp: { exact: `ex-${k}`, loose: '', words: [] }, style: 'teach', cacheVersion: 3, sourceJob: 'j1', sourcePart: 'q01', planPath: d, audioSig: 's1' });
+            prDb.db.prepare('UPDATE lesson_cache SET created_at = ? WHERE key = ?').run(at, k);
+          };
+          mkBundle('expired1', oldTs);
+          mkBundle('excess01', nowTs - 3000);
+          mkBundle('keep0001', nowTs - 2000);
+          mkBundle('keep0002', nowTs - 1000);
+          const unrefDir = join(prCache, 'orphan00');
+          const activeDir = join(prCache, 'inflight');
+          const freshTmp = join(prCache, 'save.tmp');
+          const staleOld = join(prCache, 'save.old');
+          for (const d of [unrefDir, activeDir, freshTmp, staleOld]) mkdirSync(d, { recursive: true });
+          const { utimesSync: ut } = await import('node:fs');
+          ut(staleOld, new Date(nowTs - 5 * 3600e3), new Date(nowTs - 5 * 3600e3));
+
+          prDb.putExtractCache('sha-exp', { kind: 'questions', questions: [] });
+          prDb.putExtractCache('sha-ex1', { kind: 'questions', questions: [] });
+          prDb.putExtractCache('sha-kp1', { kind: 'questions', questions: [] });
+          prDb.putExtractCache('sha-kp2', { kind: 'questions', questions: [] });
+          prDb.db.prepare('UPDATE extract_cache SET created_at = ? WHERE sha256 = ?').run(oldTs, 'sha-exp');
+          prDb.db.prepare('UPDATE extract_cache SET created_at = ? WHERE sha256 = ?').run(nowTs - 3000, 'sha-ex1');
+          prDb.db.prepare('UPDATE extract_cache SET created_at = ? WHERE sha256 = ?').run(nowTs - 2000, 'sha-kp1');
+          prDb.db.prepare('UPDATE extract_cache SET created_at = ? WHERE sha256 = ?').run(nowTs - 1000, 'sha-kp2');
+
+          await pruneOrphans({ out: prOut, dataDir: prData, hasJob: () => false, maxAgeMs: 2 * 3600e3, db: prDb, activeCacheKeys: new Set(['inflight']), cacheMaxAgeMs: 30 * 86400e3, maxLessons: 2, maxExtracts: 2 });
+          assert.deepEqual([...prDb.listLessonCacheKeys()].sort(), ['keep0001', 'keep0002']);
+          assert.equal(existsSync(join(prCache, 'expired1')), false);
+          assert.equal(existsSync(join(prCache, 'excess01')), false);
+          assert.equal(existsSync(unrefDir), false);
+          assert.equal(existsSync(staleOld), false);
+          assert.equal(existsSync(join(prCache, 'keep0001')), true);
+          assert.equal(existsSync(join(prCache, 'keep0002')), true);
+          assert.equal(existsSync(activeDir), true);
+          assert.equal(existsSync(freshTmp), true);
+          const remExtracts = prDb.db.prepare('SELECT sha256 FROM extract_cache ORDER BY sha256').all().map((r) => r.sha256);
+          assert.deepEqual(remExtracts, ['sha-kp1', 'sha-kp2']);
+          // Direct pruneCaches returns removed keys
+          const prRes = prDb.pruneCaches({ maxLessons: 1, maxExtracts: 1, maxAgeMs: 30 * 86400e3 });
+          assert.deepEqual(prRes.removedKeys, ['keep0001']);
+          assert.equal(prRes.lessonsRemoved, 1);
+          assert.equal(prRes.extractsRemoved, 1);
+          prDb.close();
+        } finally { rmSync(prDir, { recursive: true, force: true }); }
 
         // ledger uploads_at index + throttled pruning
         const scLedger = openLedger(scDb.db);
@@ -3061,14 +3120,21 @@ try {
         assert.equal(pushed.some((e) => e.uid === '*'), false);
         assert.equal(existsSync(join(cacheRows[0].plan_path, 'index.html')), true);
         assert.equal(existsSync(join(cacheRows[0].plan_path, 'ai', 'plan.json')), true);
-        // User C with answer key present still gets $0 cache hit against lesson created without answer key
+        // User C with answer key B must NOT hit the unkeyed cached lesson, nor may key C hit key B
         const userC = jmDb.createUser({ id: 'uC', email: 'c@sc.test', name: 'Cara' });
         jmDb.setUserPlan('uC', 'pro');
-        const jc = { id: 'c00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: {}, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'], key: 'A' }] };
+        const jc = { id: 'c00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: {}, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'], key: 'B' }] };
         jm.map.set(jc.id, jc);
         const hc = await jm.startLesson(jc, 'q01', {}, { user: userC });
-        assert.equal(hc.cached, true);
-        assert.equal(jc.lessons.q01.fromCache, true);
+        assert.notEqual(hc.cached, true, 'key:B must not hit unkeyed cached lesson');
+        for (let i = 0; i < 100 && jc.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(jc.lessons.q01.status, 'done');
+        const jcDiff = { id: 'c00000000002', userId: 'uC', created: Date.now(), status: 'ready', settings: {}, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'], key: 'C' }] };
+        jm.map.set(jcDiff.id, jcDiff);
+        const hcDiff = await jm.startLesson(jcDiff, 'q01', {}, { user: userC });
+        assert.notEqual(hcDiff.cached, true, 'key:C must not hit key:B or unkeyed cached lesson');
+        for (let i = 0; i < 100 && jcDiff.lessons?.q01?.status !== 'done'; i++) await delay(30);
+        assert.equal(jcDiff.lessons.q01.status, 'done');
         // Different audio signature after creator deletion reuses the shared bundle's ai/plan.json via narrateAgain
         const jd = { id: 'd00000000001', userId: 'uC', created: Date.now(), status: 'ready', settings: { speed: 1.25 }, lessons: {}, questions: [{ id: 'q01', text: 'Find the force for 2 kg at 3 m/s^2.', options: ['6 N', '5 N'] }] };
         jm.map.set(jd.id, jd);
@@ -3077,6 +3143,21 @@ try {
         assert.equal(jd.lessons.q01.reused, true);
         for (let i = 0; i < 100 && jd.lessons?.q01?.status !== 'done'; i++) await delay(30);
         assert.equal(jd.lessons.q01.status, 'done');
+
+        // 6b2. Account deletion purges upload-derived lesson_cache rows/bundles while preserving generic topic lessons
+        const topicKeep = await jm.createTopic(userC, { topic: 'Snell law refraction' });
+        for (let i = 0; i < 100 && topicKeep.job.lessons?.[topicKeep.part]?.status !== 'done'; i++) await delay(30);
+        const uploadKeysBefore = jmDb.db.prepare('SELECT key, plan_path FROM lesson_cache WHERE source_job IN (?, ?)').all(jc.id, jcDiff.id);
+        const topicKeysBefore = jmDb.db.prepare('SELECT key, plan_path FROM lesson_cache WHERE source_job = ?').all(topicKeep.job.id);
+        assert.equal(uploadKeysBefore.length, 2);
+        assert.equal(topicKeysBefore.length, 1);
+        await jm.purgeAccountCaches([jc, jcDiff, topicKeep.job]);
+        for (const r of uploadKeysBefore) {
+          assert.equal(jmDb.db.prepare('SELECT COUNT(*) AS n FROM lesson_cache WHERE key = ?').get(r.key).n, 0);
+          assert.equal(existsSync(r.plan_path), false);
+        }
+        assert.equal(jmDb.db.prepare('SELECT COUNT(*) AS n FROM lesson_cache WHERE key = ?').get(topicKeysBefore[0].key).n, 1);
+        assert.equal(existsSync(topicKeysBefore[0].plan_path), true);
 
         // 6c. Singleflight coalescing: two concurrent identical requests run the engine ONCE and both finish cleanly
         const beforeRuns = readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length;
@@ -3108,7 +3189,7 @@ try {
         rmSync(jmDir, { recursive: true, force: true });
       }
 
-      console.log('ok server-cache-jobs: shared bundles, hardlinks, singleflight + failure fallback, extract_cache SHA-256 dedup, topicKey normalization, covering indexes, O(1) daily budget cache, quiz_spare rollup, owner-only removed SSE, pushLive retry return, orphan lessons GC, extract lane & process-group kill');
+      console.log('ok server-cache-jobs: shared bundles, hardlinks, key isolation, singleflight + failure fallback, extract_cache SHA-256 dedup, topicKey order/semantics, pruneCaches + orphan/account cache GC, covering indexes, O(1) daily budget cache, quiz_spare rollup, owner-only removed SSE, pushLive retry return, extract lane & process-group kill');
     }
 
     // ── routes-security-hardening: quotas, pre-multipart rate limit, cached topic bucket, auth hardening, atomic delete, robust lessons/cheatsheet, SSE backpressure, idempotent headers, change signal ──
@@ -3178,7 +3259,7 @@ try {
         securityHeaders(null, mockRes);
         assert.ok(firstCount > 0 && hdrSets === firstCount, 'securityHeaders must skip duplicate calls');
 
-        // 2. SSE hub drops slow clients above 256 KB backpressure
+        // 2. SSE hub keeps 300 KB clients and drops slow clients above 2 MB backpressure
         const hub = createSseHub({ heartbeatMs: 60e3 });
         let destroyed = false;
         const slowReq = { socket: {} };
@@ -3193,8 +3274,11 @@ try {
         };
         hub.addClient('slow-u', slowReq, slowRes);
         slowRes.writableLength = 300 * 1024;
+        hub.pushToUser('slow-u', 'job', { id: 'ok' });
+        assert.equal(destroyed, false, 'SSE client at 300 KB must not be evicted');
+        slowRes.writableLength = 2 * 1024 * 1024 + 1;
         hub.pushToUser('slow-u', 'job', { id: 'x' });
-        assert.equal(destroyed, true, 'SSE client above 256 KB backpressure must be evicted');
+        assert.equal(destroyed, true, 'SSE client above 2 MB backpressure must be evicted');
         assert.equal(hub.clientCount('slow-u'), 0);
         hub.closeAll();
 
@@ -3230,7 +3314,8 @@ try {
         assert.equal((await invoke(authHandler, 'POST', '/api/auth/native/apple', null, { body: { idToken: 'a.b.c', nonce: 'n' }, headers: { 'x-test-ip': '8.8.8.8' } })).status, 429);
         aDb.close();
 
-        // 4. DELETE /api/account pre-checks ALL jobs before deleting job #1
+        // 4. DELETE /api/account pre-checks ALL jobs before deleting job #1, and purges upload caches when idle
+        const { isJobBusy } = await import('./jobs.mjs');
         const delCalls = [];
         const busyUser = { id: 'u-del', role: 'student', plan: 'free' };
         const accHandler = createAccountRoutes({
@@ -3238,16 +3323,31 @@ try {
           auth: { endSession: () => delCalls.push('endSession') },
           billing: null,
           jobs: {
+            isJobBusy,
             listForUser: () => [
               { id: '111111111111', status: 'ready', lessons: {} },
               { id: '222222222222', status: 'ready', lessons: { q01: { status: 'running' } } },
             ],
             deleteJob: async (j) => { delCalls.push(`del:${j.id}`); return { ok: true }; },
+            purgeAccountCaches: async (js) => { delCalls.push(`purge:${js.map((j) => j.id).join(',')}`); },
           },
         });
         const delRes = await invoke(accHandler, 'DELETE', '/api/account', busyUser);
         assert.equal(delRes.status, 409);
         assert.deepEqual(delCalls, [], 'DELETE /api/account must not delete job #1 when job #2 is busy');
+        const idleAccHandler = createAccountRoutes({
+          db: { deleteUser: () => delCalls.push('deleteUser') },
+          auth: { endSession: () => delCalls.push('endSession') },
+          billing: null,
+          jobs: {
+            isJobBusy,
+            listForUser: () => [{ id: '111111111111', status: 'ready', lessons: {} }],
+            deleteJob: async (j) => { delCalls.push(`del:${j.id}`); return { ok: true }; },
+            purgeAccountCaches: async (js) => { delCalls.push(`purge:${js.map((j) => j.id).join(',')}`); },
+          },
+        });
+        assert.equal((await invoke(idleAccHandler, 'DELETE', '/api/account', busyUser)).status, 200);
+        assert.deepEqual(delCalls, ['del:111111111111', 'purge:111111111111', 'deleteUser', 'endSession']);
 
         // 5. Jobs routes: quotaCheck on POST /api/jobs & uncached POST /api/topics, pre-multipart rate check, cached topics skip upload bucket, compileCourseCheatsheet honors tz + caches 15s
         const jDb = openAppDb(join(rhDir, 'jobs.sqlite'), { dailyUsdCap: 0.01 });
@@ -3370,7 +3470,7 @@ try {
       } finally {
         rmSync(rhDir, { recursive: true, force: true });
       }
-      console.log('ok routes-security-hardening: media speech allowlist + transitive imports, quotas & pre-multipart rate limit, cached topic skips upload bucket, orphan createTopic rollback, auth rollback & native IP limit, atomic account DELETE, corrupt seg skip, <1s resume dedup, cheatsheet tz + cache, SSE 256 KB cap, idempotent securityHeaders, change abort signal');
+      console.log('ok routes-security-hardening: media speech allowlist + transitive imports, quotas & pre-multipart rate limit, cached topic skips upload bucket, orphan createTopic rollback, auth rollback & native IP limit, atomic account DELETE + cache purge, corrupt seg skip, <1s resume dedup, cheatsheet tz + cache, SSE 2 MB cap, idempotent securityHeaders, change abort signal');
     }
   } catch (e) {
     console.error(v2Out);

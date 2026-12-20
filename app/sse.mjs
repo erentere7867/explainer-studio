@@ -1,7 +1,7 @@
 // Per-user Server-Sent Events hub with keepalive pings and backpressure eviction.
 import { startSse } from './http.mjs';
 
-const MAX_BACKPRESSURE = 256 * 1024;
+const MAX_BACKPRESSURE = 2 * 1024 * 1024;
 const formatEvent = (event, data, id = null) => `${id == null ? '' : `id: ${id}\n`}event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 
 export function createSseHub({ heartbeatMs = 20e3, maxPerUser = 12, maxTotal = Number(process.env.APP_MAX_SSE || 2000) } = {}) {

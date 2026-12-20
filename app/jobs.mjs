@@ -81,7 +81,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
   let learning = null, revClock = 0, announceTimer = null, shuttingDown = false;
   const jobs = new Map(), jobsByUser = new Map(), pubCache = createLruCache(500);
-  const lastStatus = new Map(), toAnnounce = new Set(), removedUsers = new Map(), inFlight = new Map();
+  const lastStatus = new Map(), toAnnounce = new Set(), removedUsers = new Map(), inFlight = new Map(), savingCacheKeys = new Set();
+  const activeCacheKeys = () => new Set([...[...inFlight.values()].map((f) => f.cacheKey).filter(Boolean), ...savingCacheKeys]);
   const snapshots = createSnapshotPool({ out: OUT, idleMs: Number(process.env.APP_BROWSER_IDLE_MS) || 45000 });
 
   const lessonFolder = (jobId, part) => `job-${jobId}-${part}`;
@@ -326,8 +327,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
 
     const uid = user?.id || job.userId || 'owner', userObj = resolveUser(user, uid);
     const variant = memory?.lessonVariant(uid) || '';
-    // Omit q0?.key so the same question uploaded with vs without an answer key shares its cached lesson.
-    const cacheStyle = planStyleKey(explanation, s, null, variant);
+    const cacheStyle = planStyleKey(explanation, s, q0?.key, variant);
 
     const finishFromCache = async (srcDir, { planPathFallback = null } = {}) => {
       if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
@@ -396,7 +396,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     if (!ledger.start(uid, ref, most)) return { ok: false, status: 429, error: `${most} lessons are already waiting or being made; wait for one to finish` };
 
     let resolveFlight = null;
-    const flight = flightKey ? { promise: new Promise((r) => { resolveFlight = r; }), resolve: null, done: false } : null;
+    const flightCacheKey = fp?.exact ? cacheKeyFor(fp.exact, cacheStyle, curAudioSig) : null;
+    const flight = flightKey ? { promise: new Promise((r) => { resolveFlight = r; }), resolve: null, done: false, cacheKey: flightCacheKey } : null;
     if (flight) flight.resolve = resolveFlight;
     const finishFlight = (val) => {
       if (!flight || flight.done) return;
@@ -442,18 +443,21 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       if ((q || q0) && planPath && existsSync(planPath)) {
         const targetQ = q || q0;
         const targetFp = lessonKey(targetQ, job.constants);
-        const targetStyle = planStyleKey(lesson.explanation || 'teach', lesson.settings || {}, null, lesson.variant || '');
+        const targetStyle = planStyleKey(lesson.explanation || 'teach', lesson.settings || {}, targetQ.key, lesson.variant || '');
         const targetSig = audioSig(lesson.settings || {});
         const cacheKey = cacheKeyFor(targetFp.exact, targetStyle, targetSig);
         const candidateDir = join(CACHE_DIR, cacheKey);
-        if (existsSync(join(dir, 'index.html'))) {
-          try { await saveCacheBundle(dir, candidateDir, planPath); sharedDir = candidateDir; sharedPlan = join(candidateDir, 'ai', 'plan.json'); }
-          catch (e) { console.warn(`could not store shared cache bundle ${cacheKey}: ${e.message}`); }
-        }
-        db?.putLessonCache?.({
-          key: cacheKey, fp: targetFp, style: targetStyle, cacheVersion: CACHE_VERSION,
-          sourceJob: job.id, sourcePart: part, planPath: sharedDir || planPath, audioSig: targetSig,
-        });
+        savingCacheKeys.add(cacheKey);
+        try {
+          if (existsSync(join(dir, 'index.html'))) {
+            try { await saveCacheBundle(dir, candidateDir, planPath); sharedDir = candidateDir; sharedPlan = join(candidateDir, 'ai', 'plan.json'); }
+            catch (e) { console.warn(`could not store shared cache bundle ${cacheKey}: ${e.message}`); }
+          }
+          db?.putLessonCache?.({
+            key: cacheKey, fp: targetFp, style: targetStyle, cacheVersion: CACHE_VERSION,
+            sourceJob: job.id, sourcePart: part, planPath: sharedDir || planPath, audioSig: targetSig,
+          });
+        } finally { savingCacheKeys.delete(cacheKey); }
       }
       if (!isReused) db?.recordUsage?.({ userId: job.userId || 'owner', kind: 'lesson', jobId: job.id, part, model: config.PLANNER_MODEL, usage: lesson.usage, fromCache: 0, ms: Date.now() - (lesson.started || Date.now()) });
       else db?.recordUsage?.({ userId: uid, kind: 'lesson', jobId: job.id, part, model: 'cache', usd: lesson.usage?.usd || 0, fromCache: 1, ms: Date.now() - lesson.started });
@@ -702,6 +706,19 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     return { ok: true };
   }
 
+  async function purgeAccountCaches(userJobs) {
+    const uploadIds = (userJobs || []).filter((j) => j?.id && j.kind !== 'topic').map((j) => j.id);
+    if (!uploadIds.length || !db?.deleteLessonCacheByJobs) return 0;
+    const removedKeys = db.deleteLessonCacheByJobs(uploadIds);
+    const active = activeCacheKeys();
+    let removed = 0;
+    await Promise.all(removedKeys.filter((k) => k && !active.has(k)).map(async (k) => {
+      await rm(join(CACHE_DIR, k), { recursive: true, force: true }).catch(() => {});
+      removed++;
+    }));
+    return removed;
+  }
+
   function tutorContext(job, part) {
     const l = job.lessons?.[part];
     if (!l) return null;
@@ -737,9 +754,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
   return {
     map: jobs, get: (id) => jobs.get(id) || null, setLearning: (l) => { learning = l; }, canAccess, requireJob,
     partDir, publicJob, publicJobFor, listForUser, libraryPayload, setCourse, dropCourse, changed, updateResume,
-    createText, createUpload, createTopic, isTopicCached, isJobBusy, startLesson, startVideo, deleteJob,
+    createText, createUpload, createTopic, isTopicCached, isJobBusy, startLesson, startVideo, deleteJob, purgeAccountCaches,
     makeCover: (src, out) => makeCoverFile(src, out, runCmd), runCmd, watchLive, tutorContext, backfillBoards,
-    pruneOrphans: (maxAgeMs) => pruneOrphanDirs({ out: OUT, dataDir: DATA, hasJob: (id) => jobs.has(id), maxAgeMs }),
+    pruneOrphans: (maxAgeMs, opts = {}) => pruneOrphanDirs({ out: OUT, dataDir: DATA, hasJob: (id) => jobs.has(id), maxAgeMs, db, activeCacheKeys: activeCacheKeys(), ...opts }),
     shutdown, closeAsync: () => snapshots.close(),
   };
 }

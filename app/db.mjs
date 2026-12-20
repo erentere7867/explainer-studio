@@ -261,6 +261,36 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       st.putLessonCache.run(key, fp.exact, fp.loose, JSON.stringify(fp.words || []), style, Number(cacheVersion), sourceJob, sourcePart, planPath, audioSig, Date.now());
     },
     deleteLessonCache: (key) => st.deleteCacheByKey.run(String(key || '')),
+    listLessonCacheKeys: () => new Set(q('SELECT key FROM lesson_cache').all().map((r) => r.key)),
+    deleteLessonCacheByJobs(jobIds) {
+      const ids = [...new Set((jobIds || []).map(String).filter(Boolean))];
+      if (!ids.length) return [];
+      const marks = ids.map(() => '?').join(', ');
+      let keys = [];
+      tx(() => {
+        keys = q(`SELECT key FROM lesson_cache WHERE source_job IN (${marks})`).all(...ids).map((r) => r.key);
+        if (keys.length) q(`DELETE FROM lesson_cache WHERE source_job IN (${marks})`).run(...ids);
+      });
+      return keys;
+    },
+    pruneCaches({ maxLessons = 500, maxExtracts = 500, maxAgeMs = 30 * 86400e3 } = {}) {
+      const cutoff = Date.now() - maxAgeMs;
+      let removedKeys = [], extractsRemoved = 0;
+      tx(() => {
+        removedKeys = q(`
+          SELECT key FROM lesson_cache
+          WHERE created_at < ?1
+             OR key NOT IN (SELECT key FROM lesson_cache ORDER BY created_at DESC, rowid DESC LIMIT ?2)
+        `).all(cutoff, Math.max(0, maxLessons)).map((r) => r.key);
+        if (removedKeys.length) for (const k of removedKeys) st.deleteCacheByKey.run(k);
+        extractsRemoved = q(`
+          DELETE FROM extract_cache
+          WHERE created_at < ?1
+             OR sha256 NOT IN (SELECT sha256 FROM extract_cache ORDER BY created_at DESC, rowid DESC LIMIT ?2)
+        `).run(cutoff, Math.max(0, maxExtracts)).changes || 0;
+      });
+      return { removedKeys, lessonsRemoved: removedKeys.length, extractsRemoved };
+    },
     findLessonCache({ fp, style, cacheVersion, audioSig = null, accept = null }) {
       if (!fp?.exact) return null;
       const version = Number(cacheVersion), exactRows = st.findExactCache.all(fp.exact, style, version);

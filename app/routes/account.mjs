@@ -1,5 +1,4 @@
 import { readJson, reply } from '../http.mjs';
-import { isJobBusy } from '../jobs.mjs';
 import * as defaultPlans from '../entitlements.mjs';
 
 // A student's own account. The plan is never set here: only the billing layer changes it, from a paid subscription.
@@ -23,12 +22,12 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {}, p
     if (p === '/api/account' && req.method === 'DELETE') {
       if (plans.isOwner(user)) return reply(res, 400, { error: 'the owner account cannot be deleted' });
       const userJobs = jobs.listForUser(user);
-      const busy = jobs.isJobBusy || isJobBusy;
-      if (userJobs.some(busy)) return reply(res, 409, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      if (userJobs.some(jobs.isJobBusy)) return reply(res, 409, { error: 'A lesson is still being made. Delete your account once it is done.' });
       // Claim and unregister every job synchronously in one turn before awaiting disk cleanup, preventing TOCTOU.
       const results = await Promise.all(userJobs.map((job) => jobs.deleteJob(job)));
       const failed = results.find((r) => !r.ok);
       if (failed) return reply(res, failed.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      await jobs.purgeAccountCaches?.(userJobs);
       db.deleteUser(user.id);
       auth.endSession(req, res);
       return reply(res, 200, { ok: true });
