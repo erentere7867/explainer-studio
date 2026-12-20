@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sameQuestion } from '../engine/ai/solve.mjs';
+import { sameQuestion } from '../engine/shared/question.mjs';
 import { safeJsonParse } from '../engine/shared/text.mjs';
 import { openSqlite } from './sqlite.mjs';
 

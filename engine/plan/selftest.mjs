@@ -1,11 +1,17 @@
 // npm test: the plan harness must accept the reference plan, refuse the typical mistakes of a cheap model with a
 // useful message, and draw every component's catalogue example.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPart, buildSegment, joinSegments } from '../build.mjs';
 import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
+import { inUnit } from '../shared/units.mjs';
+import {
+  cleanQuestionText, normalizeQuestion, optionValue, parseOptionQuantity, plainMath,
+  questionFingerprint, questionNumberOf as sharedQuestionNumberOf, readingFields, sameQuestion, sameQuestionText, solutionKey,
+} from '../shared/question.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
 import { effectiveStyle, fullSchema } from './schema.mjs';
@@ -1831,6 +1837,160 @@ await test('runtime: trailing words fade past t1 and scrubbing back resets show 
   win.seek(3);
   assert.ok(target.classList.contains('hl'), 'earlier hl op stays active at t=3');
   assert.equal(laterUnit.style.opacity, 0, 'later show op unit must reset to 0 on scrub-back');
+});
+
+test('units: linear cross-unit dimensional conversions and affine temperature guards', () => {
+  const approx = (actual, expected, rel = 1e-9, label = '') => {
+    assert.ok(actual != null && Math.abs(actual - expected) <= rel * Math.max(1, Math.abs(expected)),
+      `${label}: expected ~${expected}, got ${actual}`);
+  };
+  // Acceptance checks and core cross-unit families
+  approx(inUnit({ value: 36, unit: 'km/h' }, 'm/s'), 10, 1e-9, 'km/h->m/s');
+  approx(inUnit({ value: 250, unit: 'cm^3' }, 'L'), 0.25, 1e-9, 'cm^3->L');
+  approx(inUnit({ value: 50, unit: 'mL' }, 'cm^3'), 50, 1e-9, 'mL->cm^3');
+  approx(inUnit({ value: 2, unit: 'L' }, 'm^3'), 0.002, 1e-9, 'L->m^3');
+  assert.equal(inUnit({ value: 2, unit: 'min' }, 's'), 120);
+  approx(inUnit({ value: 1.5, unit: 'h' }, 'min'), 90, 1e-9, 'h->min');
+  approx(inUnit({ value: 1, unit: 'd' }, 'h'), 24, 1e-9, 'd->h');
+  approx(inUnit({ value: 1, unit: 'atm' }, 'kPa'), 101.325, 1e-9, 'atm->kPa');
+  approx(inUnit({ value: 1, unit: 'bar' }, 'Pa'), 1e5, 1e-9, 'bar->Pa');
+  approx(inUnit({ value: 760, unit: 'mmHg' }, 'atm'), 1, 1e-9, 'mmHg->atm');
+  approx(inUnit({ value: 760, unit: 'torr' }, 'atm'), 1, 1e-9, 'torr->atm');
+  approx(inUnit({ value: 1, unit: 'psi' }, 'Pa'), 6894.757293168361, 1e-9, 'psi->Pa');
+  approx(inUnit({ value: 1, unit: 'kcal' }, 'kJ'), 4.184, 1e-9, 'kcal->kJ');
+  approx(inUnit({ value: 1, unit: 'cal' }, 'J'), 4.184, 1e-9, 'cal->J');
+  approx(inUnit({ value: 1, unit: 'eV' }, 'J'), 1.602176634e-19, 1e-9, 'eV->J');
+  approx(inUnit({ value: 5, unit: 'J' }, 'N·m'), 5, 1e-9, 'J->N·m');
+  approx(inUnit({ value: 440, unit: 'Hz' }, 's^-1'), 440, 1e-9, 'Hz->s^-1');
+  approx(inUnit({ value: 1, unit: 'Å' }, 'm'), 1e-10, 1e-9, 'Å->m');
+  approx(inUnit({ value: 1, unit: 'amu' }, 'g'), 1.66053906660e-24, 1e-9, 'amu->g');
+  approx(inUnit({ value: 1, unit: 'Da' }, 'u'), 1, 1e-9, 'Da->u');
+  // SI compound units: N, W, V, Ω, C, F, T
+  approx(inUnit({ value: 10, unit: 'N' }, 'kg·m/s^2'), 10, 1e-9, 'N');
+  approx(inUnit({ value: 2, unit: 'W' }, 'J/s'), 2, 1e-9, 'W');
+  approx(inUnit({ value: 12, unit: 'V' }, 'J/C'), 12, 1e-9, 'V');
+  approx(inUnit({ value: 4, unit: 'Ω' }, 'V/A'), 4, 1e-9, 'Ω');
+  approx(inUnit({ value: 3, unit: 'C' }, 'A·s'), 3, 1e-9, 'C');
+  approx(inUnit({ value: 2, unit: 'F' }, 'C/V'), 2, 1e-9, 'F');
+  approx(inUnit({ value: 0.5, unit: 'T' }, 'N/(A·m)'), 0.5, 1e-9, 'T');
+  // Imperial units: in, ft, yd, mi, lb, oz
+  approx(inUnit({ value: 1, unit: 'in' }, 'cm'), 2.54, 1e-9, 'in->cm');
+  approx(inUnit({ value: 1, unit: 'ft' }, 'm'), 0.3048, 1e-9, 'ft->m');
+  approx(inUnit({ value: 1, unit: 'yd' }, 'ft'), 3, 1e-9, 'yd->ft');
+  approx(inUnit({ value: 1, unit: 'mi' }, 'km'), 1.609344, 1e-9, 'mi->km');
+  approx(inUnit({ value: 1, unit: 'lb' }, 'g'), 453.59237, 1e-9, 'lb->g');
+  approx(inUnit({ value: 16, unit: 'oz' }, 'lb'), 1, 1e-9, 'oz->lb');
+  // Compound density / molarity
+  approx(inUnit({ value: 1, unit: 'g/cm^3' }, 'kg/m^3'), 1000, 1e-9, 'density');
+  approx(inUnit({ value: 1, unit: 'M' }, 'mol/m^3'), 1000, 1e-9, 'molarity');
+  // Scale equivalence in compound units vs standalone affine temperature rejection
+  approx(inUnit({ value: 4.184, unit: 'J/(g·°C)' }, 'J/(g·K)'), 4.184, 1e-9, 'J/(g·°C)->J/(g·K)');
+  approx(inUnit({ value: 4.184, unit: 'kJ/(kg·°C)' }, 'J/(g·K)'), 4.184, 1e-9, 'kJ/(kg·°C)->J/(g·K)');
+  assert.equal(inUnit({ value: 18, unit: 'C' }, '°C'), 18);
+  assert.equal(inUnit({ value: 25, unit: '°C' }, 'K'), null);
+  assert.equal(inUnit({ value: 300, unit: 'K' }, '°C'), null);
+  assert.equal(inUnit({ value: 77, unit: '°F' }, '°C'), null);
+  assert.equal(inUnit({ value: 77, unit: '°F' }, 'K'), null);
+  assert.equal(inUnit({ value: 1, unit: 'm/s' }, 'kg'), null);
+  assert.equal(inUnit({ value: 1, unit: 'lb/in^2' }, 'psi'), null);
+});
+
+test('question primitives: cleanup, reading fields, normalization, and text equality', () => {
+  assert.equal(cleanQuestionText('Question 4: Calculate the pH.'), 'Calculate the pH.');
+  assert.equal(cleanQuestionText('12. Find x.'), 'Find x.');
+  assert.equal(cleanQuestionText('No prefix'), 'No prefix');
+  assert.equal(sharedQuestionNumberOf({ number: 7, text: '12. Find x.', id: 'q02' }), 7);
+  assert.equal(sharedQuestionNumberOf({ text: 'Problem 3: Find x.', id: 'q09' }), 3);
+  assert.equal(sharedQuestionNumberOf({ text: 'Find x.', id: 'q05' }), 5);
+  assert.equal(sharedQuestionNumberOf({}), 1);
+
+  const qText = 'A 2.16 g sample needs 29.58 mL of 0.55 M NaOH.';
+  const spoken = 'A 2.16 gram sample needs 29.58 millilitres of 0.55 molar sodium hydroxide.';
+  assert.deepEqual(readingFields(qText, {
+    spoken: `Question 1: ${spoken}`,
+    topic: '  Acid-base   titration  ',
+    concepts: ['Titration', 'titration', 'mole fraction', 'this concept name is much longer than forty characters', 7],
+  }), { spoken, topic: 'Acid-base titration', concepts: ['titration', 'mole fraction'] });
+  assert.deepEqual(readingFields(qText, { spoken: spoken.replace('29.58', '29.85'), topic: 'Ok' }), { topic: 'Ok' });
+  assert.equal(normalizeQuestion({ text: '   ' }, 0), null);
+  assert.deepEqual(normalizeQuestion({ text: '3) Find x.', options: ['A) 1', '(b) 2'], key: 'B', topic: 'Algebra' }, 0), {
+    id: 'q01', number: 3, text: 'Find x.', options: ['1', '2'], key: 'B', topic: 'Algebra',
+  });
+  assert.equal(normalizeQuestion({ text: 'Find x.', key: 'Z' }, 1).key, null);
+
+  assert.equal(plainMath('$3.1 \\times 10^{3}\\,\\mathrm{L}$'), '3.1 × 10^3 L');
+  assert.equal(plainMath('$2.5 \\cdot 10^{3}$ J'), '2.5 · 10^3 J');
+  assert.ok(sameQuestionText('The formula is \\ce{H2SO4} at 25^\\circ C', 'The formula is H₂SO₄ at 25°C'));
+  assert.ok(sameQuestionText('$\\left(x_{1}\\right)^2$', '(x1)^2'));
+  assert.ok(!sameQuestionText('Calculate 2.16 g', 'Calculate 2.61 g'));
+});
+
+test('question primitives: parseOptionQuantity and optionValue handle LaTeX, sci notation, commas, and symbolic constants', () => {
+  const approxVal = (s, expected, tol = 1e-12) => {
+    const v = optionValue(s);
+    assert.ok(v != null && Math.abs(v - expected) <= tol, `${s}: expected ~${expected}, got ${v}`);
+  };
+  assert.deepEqual(parseOptionQuantity('$\\frac{3}{4}$ m/s'), { value: 0.75, unit: 'm/s' });
+  assert.equal(optionValue('$\\dfrac{5}{8}$'), 0.625);
+  assert.equal(optionValue('$\\tfrac{1}{4}$ min'), 0.25);
+  assert.deepEqual(parseOptionQuantity('$2.5 \\cdot 10^{3}$ J'), { value: 2500, unit: 'J' });
+  assert.equal(optionValue('$3.1 \\times 10^{3}\\,\\text{L}$'), 3100);
+  assert.equal(optionValue('$95.8\\ \\mathrm{g}$'), 95.8);
+  assert.equal(optionValue('1,250 J'), 1250);
+  assert.equal(optionValue('1,250.5 J'), 1250.5);
+  assert.equal(optionValue('1.250,5 J'), 1250.5);
+  assert.equal(optionValue('3,1e3 L'), 3100);
+  assert.equal(optionValue('0,500 L'), 0.5);
+  assert.equal(optionValue('198/17 minutes'), 198 / 17);
+  assert.equal(optionValue('−2 / 9'), -2 / 9);
+  assert.equal(optionValue('1/2 kg/m²'), 0.5);
+  assert.equal(optionValue('1/2 (m/s)'), 0.5);
+  assert.equal(optionValue('86.9084 amu'), 86.9084);
+  approxVal('$\\pi$', Math.PI);
+  approxVal('$\\frac{\\pi}{4}$ rad', Math.PI / 4);
+  assert.equal(parseOptionQuantity('$\\frac{\\pi}{4}$ rad').unit, 'rad');
+  approxVal('$2\\pi$', 2 * Math.PI);
+  approxVal('$\\sqrt{2}$', Math.SQRT2);
+  approxVal('$\\frac{\\sqrt{3}}{2}$', Math.sqrt(3) / 2);
+  approxVal('$-\\frac{\\sqrt{2}}{2}$', -Math.SQRT2 / 2);
+  approxVal('$\\sqrt{2}/2$', Math.SQRT2 / 2);
+  approxVal('$\\frac{1}{2}\\sqrt{3}$', Math.sqrt(3) / 2);
+
+  // Rejected expressions, malformed numbers, variables, and non-numeric text
+  for (const bad of [
+    '1/2 + ln 2', '$\\frac{1}{2} + \\ln 2$', '1/2e3', '1/0', '$\\frac{1}{0}$',
+    '$\\sqrt{-1}$', '2x', '$\\pi + 1$', 'Silver', 'I, III', '1,2,3', '1/2/3', '',
+  ]) assert.equal(optionValue(bad), null, `must reject: ${bad}`);
+});
+
+test('question primitives: solutionKey hash format, questionFingerprint, and fuzzy sameQuestion', () => {
+  const q = {
+    text: 'A mixture is composed of oxalic acid (H2C2O4) and NaCl. A 2.16 g sample is dissolved completely in water. Resulting solution requires 29.58 mL 0.55 M NaOH(aq). Calculate the mole fraction of NaCl.',
+    options: ['0.52', '0.64', '0.75', '0.18'],
+  };
+  const constants = 'R = 0.08206 L atm mol^-1 K^-1';
+  const expectedHash = createHash('sha256')
+    .update(JSON.stringify([q.text, q.options, constants]))
+    .digest('hex').slice(0, 24);
+  assert.equal(solutionKey(q, constants), expectedHash);
+  assert.equal(solutionKey({ text: `  ${q.text.replace(/ /g, '  ')} `, options: q.options.map((o) => ` ${o} `) }, ` ${constants} `), expectedHash);
+
+  const fp = (text, options = q.options, c = constants) => questionFingerprint({ text, options }, c);
+  const base = fp(q.text);
+  assert.ok(sameQuestion(base, fp(q.text.replace('29.58 mL', '29.58ml').replace('Calculate', 'calculate'))));
+  assert.ok(sameQuestion(base, fp(q.text.replace('H2C2O4', 'H₂C₂O₄').replace('Resulting solution', 'Solution'))));
+  assert.ok(sameQuestion(base, fp(q.text.replace('dissolved', 'dissoIved'))));
+  assert.ok(!sameQuestion(base, fp(q.text.replace('2.16 g', '2.61 g'))));
+  assert.ok(!sameQuestion(base, fp(q.text.replace('0.55 M', '0.55 m'))));
+  assert.ok(!sameQuestion(base, fp(q.text.replace('2.16 g', '2.16 mg'))));
+  assert.ok(!sameQuestion(base, fp(q.text.replace('2.16 g', '-2.16 g'))));
+  assert.ok(!sameQuestion(base, fp(q.text.replace('Calculate', 'Calculate not'))));
+  assert.ok(!sameQuestion(fp(`${q.text} Most likely?`), fp(`${q.text} Least likely?`)));
+  assert.ok(!sameQuestion(fp(q.text.replace('g sample', 'g')), fp(q.text.replace('Resulting', ''))));
+  assert.ok(!sameQuestion(base, fp(q.text, ['0.52', '0.64', '0.57', '0.18'])));
+  assert.ok(!sameQuestion(base, fp(q.text, q.options, '1 atm = 101.325 kPa')));
+  // Chemical formulas must not lose element letters like C to the Coulomb unit.
+  assert.ok(base.words.includes('h2c2o4'));
 });
 
 console.log(`${n} passed`);
