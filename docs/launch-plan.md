@@ -195,7 +195,7 @@ The apps are Capacitor 9 shells that open the live site (`server.url` = `APP_PUB
 inside the app would break the streaming replies and the same-site sign-in cookie, and a live site means a web
 deploy updates the apps too. With no connection the app shows `www/offline.html`.
 
-**App id (Ali):** `com.explainerstudio.app` by default, set with `APP_ID` before `npx cap sync`. It is permanent
+**App id (Ali):** `app.grademaxx` by default, set with `APP_ID` before `npx cap sync`. It is permanent
 once an app is in a store, so pick it before the first upload. It is also the iOS bundle id that Apple sign-in
 checks, so add it to `APPLE_CLIENT_IDS` on the server.
 
@@ -234,7 +234,7 @@ cd mobile && npm ci && APP_PUBLIC_URL=https://your-domain npx cap sync
     for Xcode 27's SDK, so xtool's `Xcode.xip` should be Xcode 27.
   - `App/App.entitlements` asks for Sign in with Apple; the signing profile has to include it.
   - `GOOGLE_REVERSED_CLIENT_ID` is a build setting that fills the URL scheme in `Info.plist`.
-  - The bundle id is `com.explainerstudio.app` unless `APP_ID` changes it.
+  - The bundle id is `app.grademaxx` unless `APP_ID` changes it.
 - GitHub Actions: `.github/workflows/phone-apps.yml` runs only when started by hand. It builds a debug APK (kept 7
   days as a download on the run's page) and, if ticked, an iOS simulator build with no signing, which shows the
   project compiles. GitHub starts a hand-run workflow only if the file is also on the default branch (`main`);
