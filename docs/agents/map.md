@@ -2,7 +2,7 @@
 
 Where things are and how to work in each area. Read the overview, then only the section you need. Every source file
 starts with a comment saying what it is: read that before you open the whole file. Keep this map true when you change
-the structure (AGENTS.md, rule 4).
+the structure (AGENTS.md, rule 5).
 
 ## Overview
 
@@ -192,7 +192,7 @@ Each check prints `ok <area>: <what it proves>`. Add yours next to the checks of
 
 `node --env-file=.env.dev app/server.mjs` runs an isolated app on port 8890 with the stub engine and its own data; no
 model is called. Copy `.env.dev` from `/home/ubuntu/explainer-studio/` if your worktree has none. Its sign-in code is
-printed in the server log. Stop it when you're done. The live app on 8788 is never yours to touch.
+printed in the server log. Stop it when you're done. To try a change with the real model, use the live app on 8788 (see Ops).
 
 ## Ops
 
@@ -200,5 +200,6 @@ printed in the server log. Stop it when you're done. The live app on 8788 is nev
   there too).
 - `scripts/factory/deploy.sh` puts `origin/main` live: it fast-forwards, gates, restarts the app on 8788 as the systemd
   user service `explainer-live` (so it outlives the agent that deployed it), checks that the app answers, and rolls
-  back on failure. Logs: `app-data/server.log`.
+  back on failure. `deploy.sh --restart` only restarts the app (it fails the lessons being built). Logs:
+  `app-data/server.log`; status: `systemctl --user status explainer-live`.
 - `deploy/vps.sh` is a full install for a fresh server (system packages, Python, Docker sandbox image).

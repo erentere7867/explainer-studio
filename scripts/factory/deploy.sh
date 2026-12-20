@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Puts merged main live on this VPS: fast-forward the live checkout, gate, restart the app on its port, health-check,
-# and roll back to the previous commit if anything fails. Usage: bash scripts/factory/deploy.sh
+# and roll back to the previous commit if anything fails. Usage: bash scripts/factory/deploy.sh [--restart]
+# --restart only restarts the app at the current commit.
 # Unlike deploy/vps.sh it installs no system packages; it restarts only the process that serves the live port.
 set -euo pipefail
 LIVE=/home/ubuntu/explainer-studio
@@ -8,18 +9,6 @@ PORT="${LIVE_PORT:-8788}"
 cd "$LIVE"
 exec 9>/tmp/explainer-factory-deploy.lock
 flock -n 9 || { echo "another deploy is running"; exit 1; }
-
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "the live checkout has uncommitted changes; not deploying"; git status --short; exit 1; }
-[ "$(git branch --show-current)" = main ] || { echo "the live checkout is not on main; not deploying"; exit 1; }
-
-PREV=$(git rev-parse HEAD)
-git fetch -q origin main
-git merge --ff-only -q origin/main || { echo "main cannot fast-forward to origin/main; not deploying"; exit 1; }
-NEW=$(git rev-parse HEAD)
-[ "$PREV" != "$NEW" ] || { echo "already live at ${NEW:0:7}"; exit 0; }
-echo "deploying ${PREV:0:7} -> ${NEW:0:7}"
-
-if ! git diff --quiet "$PREV" "$NEW" -- package-lock.json; then npm ci --no-audit --no-fund --loglevel=error; fi
 
 # The app runs as the systemd user service explainer-live. Agents run inside T3 scopes that are killed when their
 # session ends, taking every child with them (setsid doesn't leave the cgroup), so the app must not be our child.
@@ -48,6 +37,20 @@ rollback() {
   restart && echo "rolled back; live at ${PREV:0:7}"
   exit 1
 }
+
+if [ "${1:-}" = --restart ]; then restart && echo "RESTARTED $(git rev-parse --short HEAD)"; exit; fi
+
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "the live checkout has uncommitted changes; not deploying"; git status --short; exit 1; }
+[ "$(git branch --show-current)" = main ] || { echo "the live checkout is not on main; not deploying"; exit 1; }
+
+PREV=$(git rev-parse HEAD)
+git fetch -q origin main
+git merge --ff-only -q origin/main || { echo "main cannot fast-forward to origin/main; not deploying"; exit 1; }
+NEW=$(git rev-parse HEAD)
+[ "$PREV" != "$NEW" ] || { echo "already live at ${NEW:0:7}"; exit 0; }
+echo "deploying ${PREV:0:7} -> ${NEW:0:7}"
+
+if ! git diff --quiet "$PREV" "$NEW" -- package-lock.json; then npm ci --no-audit --no-fund --loglevel=error; fi
 
 bash scripts/factory/gate.sh "$PREV" || rollback
 restart || rollback

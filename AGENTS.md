@@ -65,13 +65,16 @@ JavaScript ES modules, no frameworks, no build step.
    A paid run is allowed only to show that a change to model use or lesson quality is cheaper or better than before:
    a before/after pair on the same 1–2 cases with `bench/run.mjs` (map, "Measuring with the real model"), on the app's
    default model and efforts, under $0.05 per goal unless the owner says otherwise. Never run `evals/`.
-2. **Never touch** `.env*` (a paid run reads it in place; never copy, print or commit it), `app-data/`, `out/`,
-   `cache/` or `lessons/*/solved/`, or any process you didn't start. The live app runs on port 8788 from
-   `/home/ubuntu/explainer-studio`: never stop it, restart it, or change that checkout's branch. Work in your own
+2. **Never touch** `.env*` (a paid run reads it in place; never copy, print or commit it), `lessons/*/solved/`, or
+   any process that isn't this app's (the VPS is shared with other services).
+3. **The app on port 8788 is a test instance, not production yet.** Use it, sign in, stop or restart it
+   (`bash scripts/factory/deploy.sh --restart`), and read or change its data in `app-data/`, `out/` and `cache/`
+   (never commit those). Lessons it builds call DeepSeek and cost money, so rule 1 applies. Its checkout,
+   `/home/ubuntu/explainer-studio`, stays on `main` and is the base other agents share: edit code in your own
    worktree.
-3. **Prove it.** Run `bash scripts/factory/gate.sh` and make it pass before you hand work back. To see the UI, run the
+4. **Prove it.** Run `bash scripts/factory/gate.sh` and make it pass before you hand work back. To see the UI, run the
    stub app (map, "Trying it").
-4. **Keep the map true.** If you add, move or delete a module, or change how an area works, update that area's section
+5. **Keep the map true.** If you add, move or delete a module, or change how an area works, update that area's section
    of `docs/agents/map.md` in the same change. Write what is true now; no history.
 
 ## Saving context
