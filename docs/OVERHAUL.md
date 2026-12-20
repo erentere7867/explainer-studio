@@ -317,7 +317,8 @@ The author's Python is written over a parameter dict `P` with ranges (`params`) 
 | 2026-12-10 13:20 | proofreading on 2 real topic lessons + no-reasoning comparison | $0.007 |
 | 2026-12-19 16:05 | goal/teaching-leap (`#49`/`#55`): before/after bench on `topic-chain-rule`, `mc-he-emission` (DeepSeek Flash) | $0.01242 |
 | 2026-12-19 21:20 | goal/ai-efficiency-leap (`#62`/`#63`): before/after bench on `photo-mc`, `topic-chain-rule` (DeepSeek Flash, 3 runs) | $0.01676 |
-| | **Cumulative total** | **≈ $0.069** (balance $3.49 → about $3.43) |
+| 2026-12-20 12:31 | goal/read-solve-overhaul (`#72`/`#73`): before/after bench on `photo-mc`, `open-incline` (DeepSeek Flash) | $0.00985 |
+| | **Cumulative total** | **≈ $0.079** (balance $3.49 → about $3.42) |
 
 ---
 
