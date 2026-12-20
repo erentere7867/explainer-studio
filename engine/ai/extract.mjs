@@ -2,12 +2,10 @@
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { jsonrepair } from 'jsonrepair';
-import { normalizeQuestion, readingFields } from '../shared/question.mjs';
+import { normalizeQuestion } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { jsonLines } from './jsonl.mjs';
 import { capHit, filesForAsync, mergeUsage, parseJsonAnswer, stream } from './provider.mjs';
-
-export { readingFields };
 
 export const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -134,7 +132,6 @@ function normalizeExams(list) {
 const rejectError = (reason) => Object.assign(new Error(`not a study question: ${String(reason || 'this upload does not contain study material to explain').slice(0, 200)}`), { rejected: true });
 const parseOrEmptyError = (detail) => Object.assign(new Error(detail), { extractParseOrEmpty: true });
 const isControlError = (e) => Boolean(e?.rejected || e?.needResponse || e?.capHit || capHit(e?.finish));
-const isReplayMiss = (e) => /replay: no recorded response/.test(String(e?.message || ''));
 
 function createCollector() {
   const header = { kind: 'questions', title: '', subject: '', summary: '', constants: '', formulas: [], traps: [], exams: [] };
@@ -300,8 +297,7 @@ export async function extractQuestions({ file, text, llm, log = () => {}, onQues
       return finish(second);
     } catch (secondErr) {
       if (isControlError(secondErr)) throw secondErr;
-      if (isReplayMiss(secondErr)) log('extract retry unavailable (no recorded response)');
-      else log(`extract retry failed: ${secondErr.message}`);
+      log(`extract retry failed: ${secondErr.message}`);
       throw new Error(EXTRACT_READ_ERROR);
     }
   }

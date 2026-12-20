@@ -81,7 +81,7 @@ const solvedDirs = () => ({ cacheDir: lesson.solved ? resolve(ROOT, lesson.solve
 const ttsCost = () => ttsUsage.clips && emit('cost', { stage: 'tts', model: settings.voice.model, input: 0, cached: 0, output: 0, thinking: 0, usd: ttsUsage.cost ?? null, ms: null });
 
 if (cmd === 'live') {
-  const [{ liveLesson }, { questionNumberOf }, { set, files }] = await Promise.all([import('./ai/live.mjs'), import('./ai/question-board.mjs'), questionSet()]);
+  const [{ liveLesson }, { questionNumberOf }, { set, files }] = await Promise.all([import('./ai/live.mjs'), import('./shared/question.mjs'), questionSet()]);
   const { values } = settings, q = set.questions.find((x) => !only || only.includes(x.id));
   if (!q) { console.error('no such question'); process.exit(2); }
   const explanation = q.teach ? 'topic' : values.explanation, id = partId(q.id, explanation), outDir = outOf(id);

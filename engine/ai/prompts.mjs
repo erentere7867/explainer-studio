@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { COMPONENTS } from '../plan/components.mjs';
 import { QUANTITY_COLORS, catalogue, defaultBoardLayout, effectiveStyle } from '../plan/schema.mjs';
 import { formatOptions } from '../shared/text.mjs';
-import { questionNumberOf } from './question-board.mjs';
+import { questionNumberOf } from '../shared/question.mjs';
 
 const EXAMPLES = Object.fromEntries(['teach', 'explain', 'quick', 'topic'].map((s) => [s, new URL(`./examples/compact-${s}.json`, import.meta.url)]));
 
