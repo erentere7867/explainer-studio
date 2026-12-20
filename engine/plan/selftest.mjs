@@ -24,7 +24,7 @@ import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './v
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
-import { questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+import { answerBoard, questionBoard, questionNumberOf, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
 
 const checkNumbers = (plan) => {
   const { values, errors } = knownValues(plan);
@@ -1106,6 +1106,35 @@ test('question-board: preserves printed question number, keeps $...$ KaTeX intac
   assert.match(riemann.spoken, /limit as n approaches infinity/);
   assert.match(riemann.spoken, /sum from k equals 1 to n/);
   assert.doesNotMatch(riemann.spoken, /[_^\\{}]/);
+});
+
+test('question-board: synthesizeReading handles compound integral limits, trig powers, ions; answerBoard handles exact', () => {
+  const ftc = synthesizeReading({ text: "3. If $F(x) = \\int_1^{\\sin(x^2)} \\sqrt{1 + t^4}\\,dt$, then $F'(x) = ?$" });
+  assert.match(ftc.spoken, /the integral from 1 to sine of x squared of/);
+  assert.doesNotMatch(ftc.spoken, /[_^\\{}]/);
+
+  const trig = synthesizeReading({ text: 'Evaluate $\\sin^4(x^2) + \\cos^2(\\theta)$.' });
+  assert.match(trig.spoken, /sine to the fourth of x squared/i);
+  assert.match(trig.spoken, /cosine squared of theta/i);
+  assert.doesNotMatch(trig.spoken, /[_^\\{}]/);
+
+  const ions = synthesizeReading({ text: 'Compare $Li^{2+}$, $Fe^{3+}$, and $SO_4^{2-}$.' });
+  assert.doesNotMatch(ions.spoken, /[_^\\{}]/);
+  assert.match(ions.spoken, /lithium two plus|Li 2 plus/i);
+  assert.match(ions.spoken, /iron three plus|Fe 3 plus/i);
+  assert.match(ions.spoken, /sulfate|SO 4 2 minus/i);
+
+  const symBoard = answerBoard({ source: { options: [] } }, { option: null, value: null, exact: '2x cos(x^2)' });
+  assert.ok(symBoard && symBoard.role === 'answer');
+  assert.equal(symBoard.beats[0].show[0].kind, 'answer');
+  assert.equal(symBoard.beats[0].show[0].text, '$2x cos(x^2)$');
+  assert.match(symBoard.beats[0].say, /^The answer is 2x cosine of x squared\.$/);
+
+  const proseBoard = answerBoard({ source: { options: [] } }, { option: null, value: null, exact: 'converges by the ratio test' });
+  assert.equal(proseBoard.beats[0].show[0].text, 'converges by the ratio test');
+  assert.equal(proseBoard.beats[0].say, 'The answer is converges by the ratio test.');
+
+  assert.equal(answerBoard({ source: { options: [] } }, { option: null, value: null }), null);
 });
 
 test('libra-tts settings expose Libra voices/tones cleanly and normalize legacy Gemini choices', () => {

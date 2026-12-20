@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pickCourse } from '../engine/ai/course.mjs';
 import { extractQuestions, readTypedQuestion } from '../engine/ai/extract.mjs';
 import { atEffort } from '../engine/ai/provider.mjs';
-import { questionFingerprint, solutionKey } from '../engine/ai/solve.mjs';
+import { questionFingerprint, solutionKey } from '../engine/shared/question.mjs';
 import { designSummary, topicKey } from '../engine/ai/topic.mjs';
 import { lessonContextFiles } from '../engine/ai/tutor.mjs';
 import { createSnapshotPool } from '../engine/render.mjs';
@@ -618,8 +618,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       const t0 = Date.now();
       try {
         const dir = join(DATA, 'jobs', job.id);
+        const rawText = !job.file ? await readFile(join(dir, 'text.txt'), 'utf8') : null;
         // One clearly-posed typed problem needs no reader: the lesson starts at once.
-        const typed = !job.file && readTypedQuestion(await readFile(join(dir, 'text.txt'), 'utf8'));
+        const typed = !job.file && readTypedQuestion(rawText);
         if (typed) {
           Object.assign(job, { status: 'ready', questions: [typed], read: 'typed' });
           await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, constants: '', questions: job.questions }, null, 1));
@@ -628,7 +629,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
           await startLesson(job, typed.id, job.settings, { user });
           return;
         }
-        const cached = sha256 && db?.getExtractCache ? db.getExtractCache(sha256) : null;
+        const contentHash = sha256 || (rawText != null ? createHash('sha256').update(rawText).digest('hex') : null);
+        const cacheKey = contentHash ? `v2:${contentHash}` : null;
+        const cached = cacheKey && db?.getExtractCache ? db.getExtractCache(cacheKey) : null;
         const applyExtracted = async (set, fromCache) => {
           if (set.kind === 'notes') {
             Object.assign(job, {
@@ -651,7 +654,7 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
           return;
         }
         const set = await extractQuestions({
-          file: job.file ? join(dir, job.file) : null, text: job.file ? null : await readFile(join(dir, 'text.txt'), 'utf8'), llm: config.EXTRACT_MODEL,
+          file: job.file ? join(dir, job.file) : null, text: job.file ? null : rawText, llm: config.EXTRACT_MODEL,
           onQuestion: (q, hdr) => {
             if (hdr?.subject && !job.subject) job.subject = hdr.subject;
             if (hdr?.constants && !job.constants) job.constants = hdr.constants;
@@ -660,11 +663,11 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
             changed(job);
           },
         });
-        if (sha256 && db?.putExtractCache) {
+        if (cacheKey && db?.putExtractCache) {
           const clean = set.kind === 'notes'
             ? { kind: 'notes', title: set.title || '', subject: set.subject || '', summary: set.summary || '', constants: set.constants || '', formulas: set.formulas || [], traps: set.traps || [], exams: set.exams || [], topics: set.topics }
             : { kind: 'questions', subject: set.subject || '', constants: set.constants || '', questions: set.questions };
-          db.putExtractCache(sha256, clean);
+          db.putExtractCache(cacheKey, clean);
         }
         await applyExtracted(set, false);
       } catch (e) { Object.assign(job, { status: 'failed', error: e.message }); changed(job, { now: true }); }
