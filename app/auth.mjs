@@ -36,17 +36,21 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     lastSweep = t;
     for (const [k, e] of hits) if (e.reset <= t) hits.delete(k);
     for (const [k, e] of codes) if (e.expires <= t) codes.delete(k);
+    while (hits.size > 50000) hits.delete(hits.keys().next().value);
+    while (codes.size > 10000) codes.delete(codes.keys().next().value);
   };
   const allow = (key, max, windowMs) => {
     const t = now();
     if (hits.size > 5000 || codes.size > 1000) sweepExpired(t);
     const e = hits.get(key);
     if (!e || e.reset <= t) { hits.set(key, { n: 1, reset: t + windowMs }); return true; }
-    return ++e.n <= max;
+    if (e.n >= max) return false;
+    e.n++;
+    return true;
   };
-  const unhit = (key) => {
+  const unhit = (key, entry = null) => {
     const e = hits.get(key);
-    if (!e) return;
+    if (!e || (entry && e !== entry)) return;
     if (--e.n <= 0) hits.delete(key);
   };
   const clientIp = (req) => {
@@ -86,17 +90,23 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     const email = cleanEmail(rawEmail), prev = codes.get(email), ipKey = `ip:${clientIp(req)}`, mailKey = `mail:${email}`;
     if (prev && now() - prev.sentAt < RESEND_S * 1000) return { resendIn: Math.ceil((RESEND_S * 1000 - (now() - prev.sentAt)) / 1000) };
     if (!allow(ipKey, 20, 3600e3)) throw fail(429, 'Too many codes asked for. Try again in an hour.');
-    if (!allow(mailKey, 6, 3600e3)) { unhit(ipKey); throw fail(429, 'Too many codes asked for. Try again in an hour.'); }
-    const code = String(randomInt(0, 1e6)).padStart(6, '0');
+    const ipEntry = hits.get(ipKey);
+    if (!allow(mailKey, 6, 3600e3)) { unhit(ipKey, ipEntry); throw fail(429, 'Too many codes asked for. Try again in an hour.'); }
+    const mailEntry = hits.get(mailKey);
+    const code = String(randomInt(0, 1e6)).padStart(6, '0'), sentAt = now();
+    const entry = { hash: sha(`${email}:${code}`), expires: sentAt + CODE_MS, tries: 0, sentAt };
+    codes.set(email, entry);
     try {
       await mailer.sendCode(email, code);
     } catch (e) {
-      unhit(ipKey);
-      unhit(mailKey);
+      if (codes.get(email) === entry) {
+        if (prev && prev.expires > now()) codes.set(email, prev);
+        else codes.delete(email);
+      }
+      unhit(ipKey, ipEntry);
+      unhit(mailKey, mailEntry);
       throw e;
     }
-    const sentAt = now();
-    codes.set(email, { hash: sha(`${email}:${code}`), expires: sentAt + CODE_MS, tries: 0, sentAt });
     return { resendIn: RESEND_S };
   }
 

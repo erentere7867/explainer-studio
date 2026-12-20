@@ -27,6 +27,8 @@ import { applyEvent, coalesce, writeAtomic } from './state.mjs';
 const RESTARTED = 'interrupted by a server restart';
 export const MAX_UPLOAD = 20 * 1024 * 1024;
 export const userSettingsFor = (narrator) => settingsFor(narrator).filter((s) => s.group !== 'Models' && !(s.key === 'tone' && isKokoroModel(narrator)));
+export const isJobBusy = (job) => Boolean(job?.deleting || ['reading', 'queued'].includes(job?.status)
+  || Object.values(job?.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status)));
 
 // A question's lessons are shared by its fingerprint (exact or near-exact text); a topic's by its words, level and depth.
 const lessonKey = (q, constants) => (q.teach ? topicKey(q.teach) : questionFingerprint(q, constants));
@@ -314,9 +316,6 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     return findBundleHit(fp, planStyleKey('topic', s, null, variant), audioSig(s)).bundleMatch;
   };
 
-  const isJobBusy = (job) => Boolean(job?.deleting || ['reading', 'queued'].includes(job?.status)
-    || Object.values(job?.lessons || {}).some((l) => ['queued', 'running'].includes(l.status) || ['queued', 'running'].includes(l.mp4?.status)));
-
   async function startLesson(job, qid, settings, { user = null, skipFlight = false } = {}) {
     if (job.deleting) return { ok: false, status: 409, error: 'this upload is being removed' };
     const q0 = job.questions?.find((x) => x.id === qid), s = cleanSettings(settings);
@@ -581,16 +580,23 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
     const text = [t.topic, t.course && `Course: ${t.course}`, t.knows && `Starting point: ${t.knows}`, `Depth: ${t.depth}`].filter(Boolean).join('\n');
     const questions = [{ id: 't01', text, options: [], teach: t }];
     const job = registerJob({ id, userId: user.id, created: Date.now(), settings: cleanSettings(settings), lessons: {}, questions, name: t.topic.slice(0, 60), kind: 'topic', status: 'ready', ...(t.course && { subject: t.course }) }, courseId);
-    await writeFile(join(dir, 'text.txt'), text);
-    await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
-    const r = await startLesson(job, 't01', job.settings, { user });
-    if (!r.ok) {
-      jobs.delete(job.id); unindexJob(job.id, job.userId || 'owner');
+    const rollback = async () => {
+      const ownerUid = job.userId || 'owner';
+      jobs.delete(job.id); unindexJob(job.id, ownerUid);
       pubCache.delete(job.id); saves.cancel(job.id);
+      db?.purgeJobData?.(job.id); announce(job.id, ownerUid);
       await rm(dir, { recursive: true, force: true }).catch(() => {});
-      return r;
+    };
+    try {
+      await writeFile(join(dir, 'text.txt'), text);
+      await writeAtomic(join(dir, 'questions.json'), JSON.stringify({ name: job.name, questions }, null, 1));
+      const r = await startLesson(job, 't01', job.settings, { user });
+      if (!r.ok) { await rollback(); return r; }
+      return { job, ...r };
+    } catch (e) {
+      await rollback();
+      throw e;
     }
-    return { job, ...r };
   }
 
   function dropCourse(uid, courseId) {

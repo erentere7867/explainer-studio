@@ -3198,17 +3198,26 @@ try {
         assert.equal(hub.clientCount('slow-u'), 0);
         hub.closeAll();
 
-        // 3. Auth hardening: send failure rolls back code + rate limits; native google/apple IP rate-limited; expired codes swept
+        // 3. Auth hardening: send failure rolls back code + rate limits; concurrent startEmail honors cooldown; native google/apple IP rate-limited
         const aDb = openAppDb(join(rhDir, 'auth.sqlite'));
-        let failMail = true, fakeNow = 1_700_000_000_000;
+        let failMail = true, fakeNow = 1_700_000_000_000, holdMail = null;
         const sentCodes = [];
         const aAuth = createAuth({
           db: aDb, ownerEmail: 'owner@rh.test', now: () => fakeNow,
-          mailer: { sendCode: async (to, code) => { if (failMail) throw new Error('smtp down'); sentCodes.push({ to, code }); } },
+          mailer: { sendCode: async (to, code) => { if (holdMail) await holdMail; if (failMail) throw new Error('smtp down'); sentCodes.push({ to, code }); } },
         });
         await assert.rejects(aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, 'fail@rh.test'), /smtp down/);
         assert.throws(() => aAuth.verifyEmail('fail@rh.test', '123456'), /expired/, 'failed mail must not persist code');
         failMail = false;
+        // Concurrent startEmail for the same email hits resend cooldown instead of double-sending
+        let releaseMail;
+        holdMail = new Promise((r) => { releaseMail = r; });
+        const pFirst = aAuth.startEmail({ headers: {}, socket: { remoteAddress: '7.7.7.7' } }, 'race@rh.test');
+        const pSecond = await aAuth.startEmail({ headers: {}, socket: { remoteAddress: '7.7.7.7' } }, 'race@rh.test');
+        assert.equal(pSecond.resendIn, 30);
+        releaseMail(); holdMail = null;
+        await pFirst;
+        assert.equal(sentCodes.filter((x) => x.to === 'race@rh.test').length, 1, 'concurrent startEmail must send only once');
         // Same IP & email can immediately retry without hitting resend cooldown or losing a rate-limit slot
         for (let i = 0; i < 20; i++) await aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, `ok${i}@rh.test`);
         await assert.rejects(aAuth.startEmail({ headers: {}, socket: { remoteAddress: '9.9.9.9' } }, 'ok20@rh.test'), { status: 429 });
@@ -3296,19 +3305,21 @@ try {
         assert.equal(c2.status, 200);
         assert.deepEqual(seenTz, [-180], 'compileCourseCheatsheet must pass clamped tz and reuse 15s cache');
 
-        // 6. Real createTopic orphan rollback when active-lesson limit rejects startLesson
+        // 6. Real createTopic orphan rollback when active-lesson limit rejects startLesson (including courseId DB persistence)
         const otDb = openAppDb(join(rhDir, 'ot.sqlite'), { dailyUsdCap: 100 });
         const otLed = openLedger(otDb.db);
         const otUser = otDb.createUser({ id: 'u-ot', email: 'ot@rh.test', name: 'Ot' });
         otLed.start(otUser.id, 'busy-1', 1);
+        const otMem = { get: () => ({ courses: [{ id: 'c1', name: 'Physics' }] }), lessonVariant: () => '' };
         const otJobs = createJobManager({
           config: { ROOT: fileURLToPath(new URL('..', import.meta.url)), DATA: join(rhDir, 'ot-data'), OUT: join(rhDir, 'ot-out'), SHARED_SOLVED: join(rhDir, 'ot-shared'), ENGINE: 'app/stub-engine.mjs', EXTRACT_MODEL: 'stub', PLANNER_MODEL: 'stub', SOLVER_MODEL: 'stub', NARRATOR: 'fake', WATCHDOG_MS: 30e3, PARALLEL: 1, SAVE_MS: 10, ACTIVE_LESSONS: 1 },
-          db: otDb, ledger: otLed, sse: { clientCount: () => 0, pushToUser() {}, pushAll() {}, closeAll() {} },
+          db: otDb, ledger: otLed, memory: otMem, sse: { clientCount: () => 0, pushToUser() {}, pushAll() {}, closeAll() {} },
         });
-        const otRes = await otJobs.createTopic(otUser, { topic: 'Orphan prevention test' });
+        const otRes = await otJobs.createTopic(otUser, { topic: 'Orphan prevention test', courseId: 'c1' });
         assert.equal(otRes.ok, false);
         assert.equal(otRes.status, 429);
         assert.equal(otJobs.listForUser(otUser).length, 0, 'failed createTopic must not leave an orphan job');
+        assert.equal(otDb.listAllJobs().length, 0, 'failed createTopic with courseId must purge SQLite job row');
         assert.equal(readdirSync(join(rhDir, 'ot-data', 'jobs')).length, 0, 'failed createTopic must remove its temp job dir');
         otJobs.shutdown(); await otJobs.closeAsync(); otDb.close();
 
@@ -3340,10 +3351,13 @@ try {
         assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 10.6, done: false } })).status, 200);
         assert.equal(resumeWrites.length, 0, '<1s unchanged resume must skip DB write');
         assert.equal(lsJob.lessons[lsPart].resume.t, 10.6);
-        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 12, done: false } })).status, 200);
-        assert.equal(resumeWrites.length, 1, '>=1s resume change must persist');
-        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 12.1, done: true } })).status, 200);
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 11.2, done: false } })).status, 200);
+        assert.equal(resumeWrites.length, 1, 'cumulative >=1s drift from last saved resume must persist');
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 11.5, done: true } })).status, 200);
         assert.equal(resumeWrites.length, 2, 'done state change must persist even when |dt| < 1s');
+        lsJob.lessons[lsPart] = { status: 'done' };
+        assert.equal((await invoke(lsHandler, 'POST', `/api/jobs/${lsJobId}/lessons/${lsPart}/resume`, poorUser, { body: { t: 0.2, done: false } })).status, 200);
+        assert.equal(resumeWrites.length, 3, 'first-ever resume save must persist');
 
         // 8. makeChange honors an aborted AbortSignal before writing prompt files
         const ac = new AbortController();

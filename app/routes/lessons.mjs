@@ -19,6 +19,7 @@ function cleanStroke(s) {
 
 export function createLessonsRoutes({ config, db, jobs, learning }) {
   const changing = new Set();
+  const savedResume = new WeakMap();
 
   return async function handleLessonsRoute(req, res, url, user) {
     const p = url.pathname;
@@ -48,12 +49,15 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const body = await readJson(req, 1e4), t = Number(body.t);
       if (!Number.isFinite(t) || t < 0) return reply(res, 400, { error: 'bad time' });
       const nextT = Math.round(t * 10) / 10, nextDone = !!body.done && lesson.status === 'done', prev = lesson.resume;
+      const saved = savedResume.get(lesson) || prev;
       const resume = { t: nextT, at: Date.now(), done: nextDone };
-      if (prev && Boolean(prev.done) === nextDone && Math.abs(nextT - (Number(prev.t) || 0)) < 1) {
+      if (saved && Boolean(saved.done) === nextDone && Math.abs(nextT - (Number(saved.t) || 0)) < 1) {
+        if (!savedResume.has(lesson)) savedResume.set(lesson, prev);
         lesson.resume = resume;
         job.opened = Math.max(job.opened || 0, resume.at);
       } else {
         jobs.updateResume(job, resMatch[2], resume);
+        savedResume.set(lesson, resume);
       }
       learning.watched(job, resMatch[2], lesson);
       return reply(res, 200, { ok: true });
@@ -64,7 +68,8 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const [, jobId, part] = chMatch, job = jobs.get(jobId), l = jobs.canAccess(user, job) ? job?.lessons?.[part] : null;
       const ctx = l && jobs.tutorContext(job, part);
       if (!ctx) return reply(res, 404, { error: 'no such lesson' });
-      const dir = jobs.partDir(job.id, part), file = join(dir, 'changes.json'), changes = (await readJsonSafe(file, [])) || [];
+      const dir = jobs.partDir(job.id, part), file = join(dir, 'changes.json');
+      const rawChanges = await readJsonSafe(file, []), changes = Array.isArray(rawChanges) ? rawChanges : [];
       if (req.method === 'GET') {
         const seg = (k) => readJsonSafe(join(dir, 'seg', `${k}.json`), null);
         const out = [];
@@ -90,6 +95,7 @@ export function createLessonsRoutes({ config, db, jobs, learning }) {
       const abort = new AbortController();
       const onClose = () => { if (!res.writableFinished) abort.abort(); };
       res.on?.('close', onClose);
+      if (res.destroyed) abort.abort();
       try {
         const r = await makeChange({ plan: ctx.plan, bi, kind, request: String(body.request || '').slice(0, 500), learner: learning?.profile?.(job, part) || null, llm: config.TUTOR_MODEL, n, outDir: dir, signal: abort.signal,
           lesson: { voice: st.voice, pace: st.pace, pauseScale: st.pauseScale }, log: (m) => console.log(`${job.id}/${part}: ${m}`) });

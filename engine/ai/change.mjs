@@ -98,6 +98,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
     if (sErrs.length) {
       const drawings = degradeCost(work.boards[at], { errors: sErrs }).drawings;
       if (drawings.length) {
+        signal?.throwIfAborted?.();
         await Promise.all(drawings.map(async (block) => {
           const ki = work.boards[at].beats.findIndex((beat) => Array.isArray(beat?.show) && beat.show.includes(block));
           const si = work.boards[at].beats[ki].show.indexOf(block);
@@ -128,6 +129,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
     accepted.push({ board: work.boards[at], held: r.held });
   }
   if (!accepted.length) throw new Error('the new board did not pass the checks');
+  signal?.throwIfAborted?.();
   // Build modified segments in parallel for fast on-the-go updates.
   const segs = await Promise.all(accepted.map(({ board, held }, i) =>
     buildSegment(lesson, compileBoard(board, insertion + i, held, `x${n}_${i}_`), 1000 + 10 * n + i, outDir, { log })));

@@ -63,7 +63,7 @@ export function createJobsRoutes({ config, db = null, ledger, sse, jobs, learnin
     if (!course) return null;
     const cJobs = jobs.listForUser(user).filter((j) => j.courseId === courseId && !j.deleting);
     const now = Date.now();
-    const revKey = `${user.id}:${courseId}:${tz}:${JSON.stringify([course.name, course.exam || '', course.exams || []])}:${cJobs.map((j) => `${j.id}@${j.rev || 0}`).join(',')}`;
+    const revKey = JSON.stringify([user.id, courseId, tz, course.name, course.exam || '', course.exams || [], cJobs.map((j) => `${j.id}@${j.rev || 0}`)]);
     const cached = courseCheatCache.get(revKey);
     if (cached && now - cached.at < CHEAT_TTL_MS) return cached.data;
     const constants = [], formulas = [], traps = [], questions = [], conceptSet = new Set();
@@ -95,6 +95,7 @@ export function createJobsRoutes({ config, db = null, ledger, sse, jobs, learnin
       readiness, constants, formulas, traps, personalTraps, questions,
     };
     if (courseCheatCache.size > 100) for (const [k, v] of courseCheatCache) if (now - v.at >= CHEAT_TTL_MS) courseCheatCache.delete(k);
+    while (courseCheatCache.size >= 200) courseCheatCache.delete(courseCheatCache.keys().next().value);
     courseCheatCache.set(revKey, { at: now, data });
     return data;
   }
@@ -179,7 +180,7 @@ export function createJobsRoutes({ config, db = null, ledger, sse, jobs, learnin
         courseId: courseObj ? courseObj.id : null,
       });
       return r.ok ? reply(res, 200, { ok: true, id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJobFor(user, r.job) })
-        : reply(res, r.status || 400, { error: r.error || 'the lesson could not be started' });
+        : reply(res, r.status || 400, { error: r.error || 'the lesson could not be started', ...(r.upgrade != null && { upgrade: r.upgrade }) });
     }
     const ccs = /^\/api\/courses\/([a-f0-9]{12})\/cheatsheet$/.exec(p);
     if (ccs && req.method === 'GET') {
