@@ -318,7 +318,8 @@ The author's Python is written over a parameter dict `P` with ranges (`params`) 
 | 2026-12-19 16:05 | goal/teaching-leap (`#49`/`#55`): before/after bench on `topic-chain-rule`, `mc-he-emission` (DeepSeek Flash) | $0.01242 |
 | 2026-12-19 21:20 | goal/ai-efficiency-leap (`#62`/`#63`): before/after bench on `photo-mc`, `topic-chain-rule` (DeepSeek Flash, 3 runs) | $0.01676 |
 | 2026-12-20 12:31 | goal/read-solve-overhaul (`#72`/`#73`): before/after bench on `photo-mc`, `open-incline` (DeepSeek Flash) | $0.00985 |
-| | **Cumulative total** | **≈ $0.079** (balance $3.49 → about $3.42) |
+| 2026-12-21 21:45 | feat/writer-sees-its-numbers: before/after bench on `topic-chain-rule`, `topic-gauss-sphere` (DeepSeek Flash, 2 runs each), and sorting 32 topic names by one call | $0.0246 |
+| | **Cumulative total** | **≈ $0.104** (balance $3.49 → about $3.39) |
 
 ---
 

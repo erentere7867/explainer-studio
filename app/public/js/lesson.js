@@ -284,8 +284,9 @@ export function lessonView(root, jobId, part) {
   function drawPauseBar() {
     const show = Boolean(st.waiting && !explore.isActive());
     if (!show) { pauseBar.hidden = true; lastPauseKey = ''; return; }
-    const solved = lesson()?.solved;
-    const hasCheck = canCheckAnswer(solved);
+    const l = lesson(), solved = l?.solved;
+    // A topic lesson's checked answer belongs to its "Your turn" board; its other pauses are only for thinking.
+    const hasCheck = canCheckAnswer(solved) && (l.explanation !== 'topic' || (solved.agreement === 'try' && st.waiting === 'try'));
     const ans = hasCheck ? getAnswerState(solved) : null;
     const writing = main.classList.contains('writing');
     const key = `${show}:${hasCheck}:${ans?.tries || 0}:${ans?.open || false}:${ans?.verdict ?? ''}:${ans?.diag?.why || ''}:${writing}:${pickedNote}`;

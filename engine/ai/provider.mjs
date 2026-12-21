@@ -187,7 +187,7 @@ function withParsingCost(usage, parsed) {
 }
 
 async function buildRequest(m, req, isStream) {
-  const { system, messages, json, maxTokens = 32768, log, tools, toolChoice } = req;
+  const { system, messages, json, maxTokens = 32768, log, tools, toolChoice, stop } = req;
   if (m.provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;
     if (!key) throw new Error('Set GEMINI_API_KEY.');
@@ -207,7 +207,7 @@ async function buildRequest(m, req, isStream) {
     url: continuing ? url.replace('api.deepseek.com/', 'api.deepseek.com/beta/') : url, headers: { Authorization: `Bearer ${key}` }, parsed,
     body: {
       model: m.model, max_tokens: maxTokens, ...(isStream && { stream: true, stream_options: { include_usage: true } }),
-      ...(json && !tools && { response_format: { type: 'json_object' } }), ...extra,
+      ...(json && !tools && { response_format: { type: 'json_object' } }), ...(stop && { stop }), ...extra,
       ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }), messages: built,
     },
   };

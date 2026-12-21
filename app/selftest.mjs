@@ -938,6 +938,7 @@ try {
   assert.deepEqual(made.data.lessons['t01-topic'].design, design); // the end screen offers what to learn next
   const reworded = await topic({ topic: 'chain rule derivative', knows: 'knows the power rule', course: 'MATH 101' });
   assert.deepEqual([reworded.cached, reworded.job.lessons['t01-topic'].status, reworded.job.lessons['t01-topic'].fromCache], [true, 'done', true]);
+  assert.deepEqual(reworded.job.lessons['t01-topic'].solved, { option: null, value: 12.01, unit: 'L', agreement: 'try' }); // "Your turn" is still checked in a shared copy
   assert.deepEqual(reworded.job.lessons['t01-topic'].design, design); // a shared copy keeps its goal and next topic
   assert.equal((await topic({ topic: 'chain rule derivative', knows: 'from zero' })).cached, false); // another level, another lesson
   console.log('ok app: a topic lesson is made once per topic, level and depth, shared however it is asked, and keeps its goal and next topic');
@@ -3218,6 +3219,7 @@ try {
         for (let i = 0; i < 100 && upB.lessons?.q01?.status !== 'done'; i++) await delay(30);
         assert.equal(upB.lessons?.q01?.status, 'done');
         assert.equal(upB.lessons.q01.fromCache, true);
+        assert.equal(upB.lessons.q01.solved?.option, 'B'); // the shared copy keeps its answer card
         assert.ok(jmDb.listUsageEvents('uB').some((e) => e.kind === 'extract' && e.from_cache === 1 && e.usd === 0));
         // Versioned v2: extract_cache keys for both file uploads and non-typed text uploads
         const fileHash = createHash('sha256').update(Buffer.from('Sheet: Find the force for 2 kg at 3 m/s^2. Extra notes.')).digest('hex');

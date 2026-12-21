@@ -1,9 +1,9 @@
-// Topic lessons: one streamed call designs the lesson in its header line and then writes the boards. The header
-// carries a program computing every number the lesson works out; the engine runs it the moment the header arrives.
+// Topic lessons, written in two turns of one conversation: the header line designs the lesson and carries a program
+// computing every number it works out; the engine runs it and the boards are written from its results (boardsRequest).
 // The design rules and the example live with the topic style in prompts.mjs (GUIDES.topic, examples/compact-topic.json).
 import { createHash } from 'node:crypto';
 import { effectiveStyle } from '../plan/schema.mjs';
-import { studentSection } from './prompts.mjs';
+import { factTable, studentSection } from './prompts.mjs';
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const FORMULA = /[=∂∫∑√^]|\\frac|\$|\b[a-zA-Z]\s*\(\s*[a-z]\s*(,\s*[a-z]\s*)*\)/;
@@ -33,7 +33,15 @@ LEVEL: ${LEVELS[knowsLevel(topic.knows)]}${topic.knows ? `\nIN THE STUDENT'S WOR
 DEPTH: ${depth}
 
 Length: ${st.words[0]}–${st.words[1]} spoken words (~60–110 per board, ≤160 on the example). Boards in order: hook (titled with the puzzle as a question), picture, 1–3 builds, example, mistake, try, recap.
-Header first: title, topic, goal, knows, plan, hook, key_sentence, colors, concepts, example, answer ({"text": the example's one-line result}), next.${studentSection(learner)}`;
+Write the header line only: title, topic, goal, knows, plan, hook, key_sentence, colors, concepts, example, answer ({"text": the example's one-line result}), next. Its program runs, then you write the boards from its numbers.${studentSection(learner)}`;
+}
+
+/** The second turn: what the header's program computed (or why it computed nothing), and the request for the boards. */
+export function boardsRequest({ facts = {}, error = '' }) {
+  const numbers = Object.keys(facts).length ? `YOUR PROGRAM RAN. ITS NUMBERS:\n${factTable(facts)}\nAnything a board says about them (half, three times, bigger, negative, close to) must be true of these values.`
+    : error ? `YOUR PROGRAM FAILED (${clip(error, 200)}), so nothing is computed: work out each number a board needs in that board's "derived".`
+      : 'This lesson has no computed numbers.';
+  return `${numbers}\n\nNow write the boards in order, one per line.`;
 }
 
 const DESIGN_KEYS = ['title', 'goal', 'knows', 'plan', 'hook', 'example', 'next'];

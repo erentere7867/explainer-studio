@@ -153,8 +153,9 @@ The most expensive and most sensitive code: every change here changes cost and q
   question-board-free non-topic examples, actionable tail `studentSection`) → `jsonl.mjs` (incremental stream reader) →
   `check.mjs` (deterministic leak, untraced-number, narration–visual drift, and pause-without-answer checks; batched
   `effort:'none'` LLM pass flushed at lesson end or when playback buffer runs low, with `effort:'low'` reserved for
-  untraced numbers on worked/answer boards and separately logged `check-confirm`). `topic.mjs` handles lessons on a
-  topic; `change.mjs` handles mid-lesson edits (slower, detour, example) with optional learner adaptation and
+  untraced numbers on worked/answer boards and separately logged `check-confirm`). `topic.mjs` holds the requests
+  of a lesson on a topic: the writer's first turn is the header with its program, the program runs, and the second turn
+  writes the boards from its numbers (`boardsRequest`); its `try_answer` is what the "Your turn" pause checks; `change.mjs` handles mid-lesson edits (slower, detour, example) with optional learner adaptation and
   drawing-repair / degrade fallback before full rewrite.
 - Around the lesson: `tutor.mjs` (board-aware tutor with exact multi-turn KV-cache replay, window-wide screen dedup,
   board marks and server-side `<calc>`), `quiz.mjs` (batched cold review, non-blocking spares, practice questions as

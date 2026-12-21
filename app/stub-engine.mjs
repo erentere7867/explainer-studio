@@ -76,7 +76,7 @@ if (process.env.STUB_HANG === qid) {
   const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), solution = join(solved, `${qid}-stub.json`);
   const cached = existsSync(solution);
   if (!cached) { await sleep(solveMs); cost('solver', 0.001); write(solution, JSON.stringify({ stub: true })); }
-  emit('solved', asked?.teach ? { option: null, value: 12.01, unit: 'L', agreement: 'example' } // a topic's worked example, as the real engine reports it
+  emit('solved', asked?.teach ? { option: null, value: 12.01, unit: 'L', agreement: 'try' } // what a topic's "Your turn" asks for, as the real engine reports it
     : { option: 'B', value: 12.01, unit: 'L', agreement: cached ? 'cached' : 'single', ...ANALYSIS });
   emit('stage', { stage: 'writing', label: 'Writing the lesson' });
   if (process.env.STUB_FAIL === qid) {

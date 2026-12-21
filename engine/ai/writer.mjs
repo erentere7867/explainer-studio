@@ -87,16 +87,27 @@ export function lessonStream({ label, style, options, budget = null, qb = null, 
 
 /**
  * Streams the lesson: `onHeader(plan)` once the header line is read, `onBoard(bi)` for each board line (an index into
- * `plan.boards`). A stream cut by the token cap or a broken last record is continued word for word from its last
- * complete line, so nothing written is paid for twice. Resolves with the plan.
+ * `plan.boards`). With `boardsTurn` (a lesson whose header carries its own program) the header is asked for alone, and
+ * what boardsTurn() resolves to, the program's numbers, is the request for the boards: the writer never describes a
+ * number it has not seen. A stream cut by the token cap or a broken last record is continued word for word from its
+ * last complete line, so nothing written is paid for twice. Resolves with the plan.
  */
-export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard, ...read }) {
-  writeFileSync(join(cx.ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
+export async function writeLesson(cx, { system, prompt, style, boardsTurn = null, onHeader, onBoard, ...read }) {
   const writer = lessonStream({ style, ...read, log: cx.log, id: cx.id });
   const handle = (ev) => (ev.header ? onHeader(writer.plan) : onBoard(ev.board));
+  const turns = [{ role: 'user', content: prompt }];
+  if (boardsTurn) {
+    const r = await callStage(cx, 'design', system, turns, { json: false, maxTokens: MAX_TOKENS.board, effort: 'none', stop: ['{"role"'] });
+    const header = r.text.trim().split(/\n(?=\s*\{\s*"role")/)[0]; // `stop` ends it there; a provider without stop may write on
+    writer.pushDelta(`${header}\n`).forEach(handle);
+    if (!writer.plan) throw new Error('the lesson writer returned no lesson');
+    turns.push({ role: 'assistant', content: header }, { role: 'user', content: await boardsTurn() });
+  }
+  writeFileSync(join(cx.ai, 'planner-1.prompt.txt'), `${system}\n\n${turns.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
+  const from = writer.safeEnd;
   let written = '';
   for (let n = 1; ; n++) {
-    const messages = [{ role: 'user', content: prompt }, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
+    const messages = [...turns, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
     const stage = n > 1 ? 'continue' : 'planner';
     // A stream that stalls part way is continued like a cut one: what it sent is kept, not asked for again.
     const r = await stream(cx.llm, { stage, system, messages, maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach),
@@ -109,7 +120,7 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
     writeFileSync(join(cx.ai, `planner-${n}.txt`), r.text);
     cx.record(stage, n, cx.llm, r);
     for (const ev of writer.end()) handle(ev);
-    written = (written + r.text).slice(0, writer.safeEnd);
+    written = (written + r.text).slice(0, writer.safeEnd - from);
     if (!writer.plan) throw new Error('the lesson writer returned no lesson');
     if (!writer.cut && !capHit(r.finish)) return writer.plan;
     if (n >= 2) throw new Error('the lesson writer was cut off twice; not publishing a cut lesson');

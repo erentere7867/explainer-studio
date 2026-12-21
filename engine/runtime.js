@@ -381,7 +381,7 @@ if (!navigator.webdriver) {
   const badge = pauseEl.querySelector('span'), listeners = new Set();
   const state = () => {
     const t = Math.min(now(), TL.dur);
-    return { t, dur: TL.dur, playing, rate, waiting: !!waiting, building: !done, stalled, failed, rev, activeBlock,
+    return { t, dur: TL.dur, playing, rate, waiting: waiting ? waiting.role || true : false, building: !done, stalled, failed, rev, activeBlock,
       ended: done && !playing && t >= TL.dur - 0.1, said: TL.subs.find((x) => t >= x.t0 && t < x.t1)?.text || '' };
   };
   const emit = () => { const s = state(); listeners.forEach((f) => f(s)); };

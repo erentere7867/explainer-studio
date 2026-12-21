@@ -28,7 +28,7 @@ const round = (x, n = 2) => (x == null ? null : +x.toFixed(n));
 const DATA = mkdtempSync(join(tmpdir(), 'es-bench-'));
 const server = spawn(process.execPath, ['app/server.mjs'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_TTS_MODEL: 'fake',
+  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_PUBLIC_URL: '', APP_MAIL: 'outbox', APP_TTS_MODEL: 'fake',
     APP_LIVE_CHECK: '0', APP_UPLOADS_PER_HOUR: '1000', ...(stub && { APP_ENGINE: 'app/stub-engine.mjs' }) },
 });
 const serverLog = [];

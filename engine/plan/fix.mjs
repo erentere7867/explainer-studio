@@ -155,8 +155,8 @@ export function resolveInlineCalc(board, scope = {}) {
   const replaceCalc = (s, { timing = false, ...format }) => {
     if (typeof s !== 'string' || !s.includes('{{')) return s;
     return s.replace(/\{\{([^}:]+?)(?::(\d+))?\}\}/g, (full, rawExpr, sfStr) => {
-      const expr = rawExpr.trim(), sf = sfStr !== undefined ? Number(sfStr) : 4;
-      if (!expr || !Number.isInteger(sf) || sf < 1 || sf > 10) return full;
+      const expr = rawExpr.trim(), sf = sfStr >= 1 && sfStr <= 10 ? Number(sfStr) : 4; // ":0" (no decimals) is not a precision: the default
+      if (!expr) return full;
       let val;
       try { val = evalExpr(expr, scope); if (!Number.isFinite(val)) return full; } catch { return full; }
       if (!timing) ensureDerived(expr, val);
@@ -1047,6 +1047,7 @@ export function degradeBoard(plan, bi, report) {
     if (derived && Array.isArray(board.derived)) { board.derived[derived[1]] = null; done.push(`${e.path}: derived value removed (${e.message})`); continue; }
     const beat = /^boards\[\d+\]\.beats\[(\d+)\]$/.exec(e.path || '');
     if (beat && typeof board.beats[beat[1]]?.say === 'string') {
+      if (board.beats[beat[1]].say.includes('{{')) continue; // a value nothing computed: a repair's work, never read out by its name
       const b = board.beats[beat[1]], before = b.say;
       b.say = sayAloud(sayMarkup(before).replace(/\*\*|==|\$|\\|[{}]/g, '').replace(/\[\[([^\]|]*)\]\]/g, '$1')).replace(/\s+/g, ' ').trim();
       if (b.say !== before) done.push(`${e.path}: narration cleaned (${e.message})`);

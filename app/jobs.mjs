@@ -348,8 +348,9 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       }
       const live = existsSync(join(dir, 'live.json')), info = await pageInfo(join(dir, 'index.html'));
       const design = designSummary(await readJsonSafe(join(dir, 'ai', 'design.json'))); // a topic lesson's goal and what comes next
+      const solved = await readJsonSafe(join(dir, 'ai', 'answer.json')); // what the student's own answer is checked against
       job.lessons[part] = {
-        qid, explanation, settings: s, status: 'done', stage: 'Ready', progress: 100, cached: true, fromCache: true, ...(design && { design }),
+        qid, explanation, settings: s, status: 'done', stage: 'Ready', progress: 100, cached: true, fromCache: true, ...(design && { design }), ...(solved && { solved }),
         page: live ? `/lesson/${job.id}/${part}/live` : `/lesson/${job.id}/${part}/`,
         live: live || undefined, built: live ? await liveCount(dir) : undefined, seconds: info.seconds, boards: info.boards,
       };
@@ -432,6 +433,8 @@ export function createJobManager({ config, db, ledger, sse, memory = null }) {
       if (lesson.ref) ledger.finish(lesson.ref);
       const plan = join(lessonDir, `${part}.json`), copy = join(dir, 'ai', 'plan.json');
       if (existsSync(plan)) { await mkdir(join(copy, '..'), { recursive: true }); await cp(plan, copy); }
+      if (isReused) lesson.solved ||= await readJsonSafe(join(dirname(reusePlan), 'answer.json')) || undefined;
+      if (lesson.solved && existsSync(dirname(copy))) await writeAtomic(join(dirname(copy), 'answer.json'), JSON.stringify(lesson.solved)); // shared with the lesson's cached copies
       const info = await pageInfo(join(dir, 'index.html'));
       Object.assign(lesson, { status: 'done', stage: 'Ready', progress: 100, seconds: info.seconds, boards: info.boards, took: Math.round((Date.now() - lesson.started) / 1000), ...extra });
       const summary = await readJsonSafe(join(dir, 'ai', summaryName)), corrected = summary?.corrected?.after || (summary?.corrected && summary.question);

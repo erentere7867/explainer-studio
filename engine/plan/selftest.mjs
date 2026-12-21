@@ -19,7 +19,7 @@ import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { partId, resolveSettings, settingsFor } from '../settings.mjs';
 import { boardStrings, checkBoardNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
-import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
+import { boardTex, closeLists, degradeBoard, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
@@ -970,11 +970,15 @@ test('v2 fixes: inline {{expr}} and {{expr:sf}} evaluate strictly and format sci
   const p2 = { ...withFacts(), boards: [plan.boards[0], b2] };
   normalize(p2);
   assert.match(p2.boards[1].beats[0].say, /\{\{unknown_x\}\}/);
-  assert.ok(validateBoard(p2, 1).errors.length > 0);
+  const unknown = validateBoard(p2, 1);
+  assert.ok(unknown.errors.some((e) => /narration uses \{\{unknown_x\}\}, which nothing computed/.test(e.message)));
+  // Taking faults out of a board never turns a missing value into its spoken name ("Value is unknown_x"): it stays for a repair.
+  degradeBoard(p2, 1, unknown);
+  assert.match(p2.boards[1].beats[0].say, /\{\{unknown_x\}\}/);
   // Direct resolveInlineCalc call test with positive exponent.
-  const b3 = { beats: [{ say: 'Big {{1.5e7:2}}.', show: [] }] };
-  resolveInlineCalc(b3, {});
-  assert.equal(b3.beats[0].say, 'Big 1.5 times 10 to the 7.');
+  const b3 = { beats: [{ say: 'Big {{1.5e7:2}}, plain {{out:0}}.', show: [] }] }; // ":0" is read as the default precision
+  resolveInlineCalc(b3, { out: 20.0855 });
+  assert.equal(b3.beats[0].say, 'Big 1.5 times 10 to the 7, plain 20.09.');
 });
 
 test('v2 fixes: strict LHS equation verification accepts traced arithmetic and rejects wrong math', () => {

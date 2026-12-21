@@ -4,7 +4,7 @@ import { openSqlite } from './sqlite.mjs';
 
 const STAGE = Object.fromEntries(SETTINGS.map((x) => [x.key, x.stage]));
 export const CACHE_VERSION = 3;
-export const TOPIC_VERSION = 3;
+export const TOPIC_VERSION = 4;
 
 /** How many lessons a student has in the making at once, and how often they upload. Plans and the server's dollar
  * cap (app/entitlements.mjs) decide what a student may spend. */

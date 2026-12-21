@@ -68,10 +68,10 @@ const TOPIC_DESIGN = `LESSON DESIGN (decide in header, then teach exactly that)
 - Hook situation & numbers recur in picture and builds; avoid special cases where the idea collapses (constant speed, straight line, zero). Example is one step harder with small friendly numbers.
 - Hook and picture: words and measured quantities only (no formula/symbol); first formula enters in a build (why we want it + what each term means).
 - Key sentence: ≤16 plain words, no symbols, one idea. Every statement true; name the convention when conventions differ.
-THE HEADER (first line) carries the design:
+THE HEADER (first turn) carries the design:
 - "plan": ≤40 words (situation, why no formula yet, special case avoided, where formula enters).
 - "hook": situation + numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what follows.
-- "example": {"question": full worked example (or ""), "python": computes hook resolution + every example number via fact(name, value, unit="", means=""), trap(name, value, unit="", means=""), answer(value, unit=""); allowed libs only; never print}.
+- "example": {"question": full worked example (or ""), "python": computes every number of the hook's resolution, the example and "Your turn" via fact(name, value, unit="", means=""), trap(name, value, unit="", means=""), answer(value, unit=""); what the student is asked for in "Your turn" is fact("try_answer", …); allowed libs only; never print}.
 - Boards write computed numbers as {{fact_name}} or {{fact_name:3}}; mistake contrasts {{trap_name}}. Only hook givens and small counts are typed as digits.`;
 
 const GUIDES = {
@@ -112,7 +112,7 @@ Revise directly: justify steps, define each new concept in 1 clause. No pauses/c
   },
   topic: {
     includesRoleList: true,
-    format: 'the lesson header (the design and its program), then one board per line',
+    format: 'the lesson header (the design and its program) in the first turn, one board per line in the second',
     text: (st) => `TYPE: TOPIC LESSON (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
 Design one idea in the header, then teach it:
 - hook: puzzle in words/numbers (no formula), prediction pause.
@@ -120,7 +120,7 @@ Design one idea in the header, then teach it:
 - build (1..${st.max?.build ?? 3}): one new idea each (plain words → name → symbol → unit).
 - example: harder worked case via {{fact_name}}; Python computes every number.
 - mistake: slip in a student's words, broken with {{trap_name}}.
-- try: new 1–2 step mental case, pause, then answer + reason.
+- try: new 1–2 step mental case, pause, then {{try_answer}} + reason.
 - recap: key sentence, mistake to avoid, next topic.
 ${TEACHING}
 ${DRAWING}

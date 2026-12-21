@@ -21,7 +21,7 @@ import { runPythonAsync, warmPython } from './python.mjs';
 import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
 import { solve, verifyAnswer } from './solve.mjs';
 import { wrapSolver } from './solver-prompts.mjs';
-import { designSummary, readTopicHeader, topicSource } from './topic.mjs';
+import { boardsRequest, designSummary, readTopicHeader, topicSource } from './topic.mjs';
 import { callLine, lessonRequest, repairBoard, repairDrawing, writeLesson } from './writer.mjs';
 
 const LOOSE_CUES = new Set(['UNKNOWN_ID', 'UNKNOWN_PART', 'NO_PARTS', 'REVEAL_NEEDS_PART']);
@@ -148,7 +148,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
 
     // ── Settling: structure first, in board order, so every board is checked against the ones before it ──────────
     const accepted = qb ? [qb.board] : [];
-    let ctx = null, factsReady = Promise.resolve(), accepting = Promise.resolve();
+    let ctx = null, programRun = Promise.resolve(''), accepting = Promise.resolve();
     const contextOf = () => lessonContext({ ...plan, boards: accepted });
     const prepare = (board) => {
       const fixes = prepareBoard(plan, board);
@@ -185,7 +185,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     };
     // A repair call is spent only where taking the fault out would cost the board its drawing or its verified answer.
     const accept = async (bi) => {
-      await factsReady;
       prepare(plan.boards[bi]);
       let r = settle(bi);
       if (r.errors.length && r.errors.every(isLooseCue)) r = settle(bi, false);
@@ -278,7 +277,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       return { board, held: a.held, written };
     };
 
-    // ── The topic's design: its header names the worked example and the program that computes its numbers ───────
+    // ── The topic's design: its header names the worked example and carries the program that computes every number.
+    // programRun resolves to why the program computed nothing, or ''.
     const readDesign = () => {
       const raw = Object.fromEntries(Object.entries(plan).filter(([k]) => !['source', 'facts', 'computed', 'boards'].includes(k)));
       const { header, design, faults } = readTopicHeader(raw);
@@ -293,8 +293,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
       emit('stage', { stage: 'writing', label: 'Writing the lesson' });
       checkPython = design.example.python || '';
       if (!design.example.python) return;
-      factsReady = runPythonAsync(wrapSolver(design.example.python)).then((run) => {
-        if (!run.ok) { log(`${q.id}: the worked example's program failed; its numbers are not computed:\n${run.error}`); return; }
+      programRun = runPythonAsync(wrapSolver(design.example.python)).then((run) => {
+        if (!run.ok) { log(`${q.id}: the lesson's program failed; its numbers are not computed:\n${run.error}`); return String(run.error).trim().split('\n').pop(); }
         const out = JSON.parse(run.stdout.trim().split('\n').pop());
         Object.assign(facts, out.facts || {});
         Object.assign(computed, out.computed || {});
@@ -302,11 +302,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
         const v = out.answer && verifyAnswer({ options: [] }, out.answer);
         if (v && !v.problem) Object.assign(verified, { value: v.value, unit: v.unit, ...(v.exact && { exact: v.exact }) });
         writeFileSync(join(ai, 'facts.json'), JSON.stringify({ facts, computed, answer: out.answer }, null, 1));
-        emit('solved', { option: null, value: verified.value ?? null, unit: verified.unit || '', ...(verified.exact && { exact: verified.exact }), agreement: 'example' });
+        emit('solved', { option: null, value: facts.try_answer?.value ?? null, unit: facts.try_answer?.unit || '', agreement: 'try' }); // what "Your turn" asks for
         log(`${q.id}: worked example computed: ${Object.keys(out.facts || {}).length} facts${verified.value != null ? `, result ${+verified.value.toPrecision(6)} ${verified.unit || ''}` : ''}`);
         ctx = contextOf();
         mark('solved');
-      }).catch((e) => log(`${q.id}: the worked example's program could not be read: ${e.message}`));
+        return '';
+      }).catch((e) => { log(`${q.id}: the lesson's program could not be read: ${e.message}`); return e.message; });
     };
 
     if (!topic) emit('stage', { stage: 'writing', label: 'Writing the lesson' });
@@ -314,6 +315,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', op
     plan = await writeLesson(cx, {
       ...lessonRequest({ q: sol.q, solved: sol.solved, facts, verified, style, options, learner, topic, qb, corrected: qb && sol.summary.corrected }),
       style, options, label, qb, verified, source, facts, computed, concepts: q.concepts,
+      ...(topic && { boardsTurn: async () => { const error = await programRun; return boardsRequest({ facts, error }); } }),
       onHeader(p) { plan = p; if (topic) readDesign(); ctx = contextOf(); publish(); mark('lesson header written'); },
       onBoard(bi) {
         if (bi === (qb ? 1 : 0)) mark('first lesson board written');

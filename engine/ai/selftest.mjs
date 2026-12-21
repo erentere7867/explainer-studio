@@ -577,16 +577,23 @@ await test('live: a writer whose stream stalls part way is continued from its la
   assert.deepEqual(r.plan.boards.map((b) => b.title), boards.map((b) => b.title));
   assert.ok(logs.some((m) => /after 4 board\(s\) \(the stream stalled\); continuing from the last complete line/.test(m)));
 });
-await test('live: a topic lesson is designed and written in one streamed call; its program computes the numbers its boards show', async () => {
+await test('live: a topic lesson is designed first; its program runs, and the boards are written from the numbers it computed', async () => {
   const { plannerSystem, SHARED_CORE_SYSTEM } = await import('./prompts.mjs');
   const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
   const dir = mkdtempSync(join(tmpdir(), 'topic-author-'));
-  writeFileSync(join(dir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(dir, 'design-1.txt'), JSON.stringify(header));
+  writeFileSync(join(dir, 'planner-1.txt'), boards.map((x) => JSON.stringify(x)).join('\n'));
   const logs = [];
   const topic = { topic: 'Derivatives', course: 'Calculus I', knows: 'speed is distance over time', depth: 'standard' };
+  events.length = 0;
   const r = await liveLesson({ q: { id: 't01', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
     label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: (m) => logs.push(m) });
-  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['planner']); // no design, review, solve or verify call
+  assert.deepEqual(r.summary.calls.map((c) => c.stage), ['design', 'planner']); // no review, solve or verify call
+  // The boards are asked for with the program's results in hand, in the same conversation.
+  const asked = readFileSync(join(dir, 'out', 'ai', 'planner-1.prompt.txt'), 'utf8');
+  assert.ok(asked.indexOf('--- assistant\n{"title":"Speed at one instant"') > 0 && /--- user\nYOUR PROGRAM RAN\. ITS NUMBERS:\n[^]*v_drone = 8 m\/s[^]*TRAP NUMBERS[^]*drone_since_start = 4\.5 m\/s[^]*Now write the boards/.test(asked));
+  // "Your turn" is checked against its own answer, not the worked example's.
+  assert.deepEqual(events.filter((e) => e.type === 'solved').map((e) => [+e.value.toFixed(6), e.unit, e.agreement]), [[12.3, 'm/s', 'try']]);
   assert.equal(r.plan.label, 'Speed at one instant');
   // The topic's card opens the lesson at once (no model call); the writer's boards follow it.
   assert.deepEqual(r.plan.boards.map((b) => b.role), ['title', ...boards.map((b) => b.role)]);
@@ -602,12 +609,26 @@ await test('live: a topic lesson is designed and written in one streamed call; i
   assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it climbing/);
   assert.ok(r.summary.timeline.designed <= r.summary.timeline['first lesson board written']);
   assert.deepEqual(r.summary.lesson.errors, []);
-  assert.ok(logs.some((m) => /worked example computed: 8 facts, result 8 m\/s/.test(m)));
+  assert.ok(logs.some((m) => /worked example computed: 12 facts, result 8 m\/s/.test(m)));
   // The topic prompt is built like every style's: the cached core first, the design rules, the example's header with its program.
   const system = plannerSystem('topic');
   assert.ok(system.startsWith(SHARED_CORE_SYSTEM));
-  assert.match(system, /THE HEADER \(first line\) carries the design/);
+  assert.match(system, /THE HEADER \(first turn\) carries the design/);
   assert.match(system, /"example":\{"question":"A drone climbs so its height is h = 2t² \+ 1 metres/);
+});
+await test('live: when a topic lesson\'s program fails, the writer is told and computes each number on its board', async () => {
+  const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
+  const dir = mkdtempSync(join(tmpdir(), 'topic-broken-')), topic = { topic: 'Derivatives', knows: '', depth: 'standard' };
+  // A writer that runs on into the boards anyway: only its header is taken, the blind boards are not.
+  writeFileSync(join(dir, 'design-1.txt'), [{ ...header, example: { ...header.example, python: 'fact("v", 1 / 0)' } }, boards[0]].map((x) => JSON.stringify(x)).join('\n'));
+  const plain = (b) => JSON.parse(JSON.stringify(b).replace(/\{\{[^}]+\}\}/g, '8'));
+  writeFileSync(join(dir, 'planner-1.txt'), boards.map((b) => JSON.stringify(plain(b))).join('\n'));
+  events.length = 0;
+  const r = await liveLesson({ q: { id: 't01', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
+    label: 'Derivatives', llm: `replay:${dir}`, outDir: join(dir, 'out'), check: async () => ({ ok: true, fixes: [] }), log: () => {} });
+  assert.match(readFileSync(join(dir, 'out', 'ai', 'planner-1.prompt.txt'), 'utf8'), /YOUR PROGRAM FAILED \(ZeroDivisionError[^)]*\), so nothing is computed/);
+  assert.equal(r.plan.boards.filter((b) => b.role === 'hook').length, 1);
+  assert.ok(!events.some((e) => e.type === 'solved'));
 });
 await test('live: every board passes its content check before it is shown; a fix lands only if the board still checks out', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-check-'));
@@ -2654,14 +2675,15 @@ await test('efficiency: live check batches into 1 end-of-lesson call with check-
   // 1. Live multi-board topic lesson batches check into 1 end-of-lesson call, logging #none and check-confirm (#low) separately.
   const { boards, version, style: _s, label: _l, facts: _f, source: _src, ...header } = JSON.parse(read('./examples/compact-topic.json'));
   const bDir = mkdtempSync(join(tmpdir(), 'live-batch-'));
-  writeFileSync(join(bDir, 'planner-1.txt'), [header, ...boards].map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(bDir, 'design-1.txt'), JSON.stringify(header));
+  writeFileSync(join(bDir, 'planner-1.txt'), boards.map((x) => JSON.stringify(x)).join('\n'));
   writeFileSync(join(bDir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 4, find: '0.1', replace: '0.2', why: 'test flag' }], drop: [] }));
   writeFileSync(join(bDir, 'check-confirm-1.txt'), JSON.stringify({ keep: [], false_board: [] }));
   const topic = { topic: 'Derivatives', course: 'Calculus I', knows: 'speed is distance over time', depth: 'standard' };
   const br = await liveLesson({ q: { id: 't02', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
     label: 'Derivatives', llm: `replay:${bDir}`, outDir: join(bDir, 'out'), log: () => {} });
-  assert.deepEqual(br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']), [['planner', ''], ['check', 'none'], ['check-confirm', 'low']]);
-  assert.equal(Object.keys(br.plan.facts).length, 8);
+  assert.deepEqual(br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']), [['design', ''], ['planner', ''], ['check', 'none'], ['check-confirm', 'low']]);
+  assert.equal(Object.keys(br.plan.facts).length, 12);
   rmSync(bDir, { recursive: true, force: true });
 
   // 2. change.mjs tries drawing-repair and $0 degradeBoard before full change-repair.
