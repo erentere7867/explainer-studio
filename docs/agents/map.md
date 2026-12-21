@@ -30,7 +30,7 @@ out/<job>/<part>/    built lesson pages, played in an iframe by app/public/js/le
 | `mobile/` | Capacitor shells that load the live site. Rarely touched | small |
 | `deploy/` | `vps.sh` (full install), litestream backup | small |
 | `scripts/factory/` | `gate.sh` (the check every change passes), `deploy.sh` (put main live), `guard.mjs` (hook that blocks forbidden commands) | small |
-| `docs/` | `agents/` is for you. The other files are past reports: ignore them unless a task names one | |
+| `docs/` | `agents/` is for you; `design/` holds designs the owner is deciding on. The other files are past reports: ignore them unless a task names one | |
 
 ## Client — `app/public/`
 
