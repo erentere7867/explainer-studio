@@ -8,7 +8,7 @@ import { COMPONENTS, evalExpr, exprNames, parseExpr } from './components.mjs';
 import { fitBoard } from './fit.mjs';
 import { SKIP_KEYS, addDerived, buildScope, matchNumber, numbersIn } from './numbers.mjs';
 import { BLOCKS, CUES, QUANTITY_COLORS, effectiveStyle } from './schema.mjs';
-import { COLUMN_LOAD, blockLoad, cueTargetIndex, isDerivedList, shownText, validateBoard } from './validate.mjs';
+import { COLUMN_LOAD, blockLoad, cueTargetIndex, shownText, validateBoard } from './validate.mjs';
 
 export { speakSymbols, spokenFormula };
 

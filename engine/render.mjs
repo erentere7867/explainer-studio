@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { liveFeed } from './ai/live.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json' };
 
 /**
  * The static server a headless browser opens lesson pages from: the lessons under `out` at /out, and the engine and
@@ -23,7 +24,7 @@ export function serve(out, port = 0) {
     res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream' });
     createReadStream(path).pipe(res);
   });
-  server.pageOf = (dir) => `http://127.0.0.1:${server.address().port}/out/${relative(out, dir)}/index.html`;
+  server.pageOf = (dir) => `http://127.0.0.1:${server.address().port}/out/${relative(out, dir)}/live.html`;
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
 }
 
@@ -42,6 +43,7 @@ async function openPart(b, server, dir) {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(server.pageOf(dir));
   await page.evaluate(() => window.ready);
+  for (const seg of liveFeed(dir).segments) await page.evaluate((s) => window.addSegment(s), seg);
   if (errors.length) throw new Error(`${dir}: page errors:\n${errors.join('\n')}`);
   return page;
 }

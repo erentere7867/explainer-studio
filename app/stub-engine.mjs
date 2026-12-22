@@ -7,7 +7,6 @@ import { liveFeed } from '../engine/ai/live.mjs';
 import { emit } from '../engine/events.mjs';
 import { partId } from '../engine/settings.mjs';
 import { writeAtomicSync } from '../engine/shared/fs.mjs';
-import { escapeInlineJson } from '../engine/shared/text.mjs';
 
 const [cmd, folderArg, id] = process.argv.slice(2), folder = resolve(folderArg), lesson = JSON.parse(readFileSync(join(folder, 'lesson.json'), 'utf8'));
 const { STUB_LESSON: real, STUB_FAIL, STUB_HANG } = process.env, step = Number(process.env.STUB_STEP_MS ?? 150);
@@ -23,37 +22,32 @@ const boards = real ? liveFeed(real).segments : Array.from({ length: Number(proc
     tl: { scenes: [{ id: `s${k}`, t0: 0, t1: 2 }], blocks: [], ops: [], subs: [{ t0: 0, t1: 2, text: `Board ${k + 1}.` }], pauses: [] } };
 });
 const seconds = +boards.reduce((a, s) => a + s.dur, 0).toFixed(1);
-function writePage() {
-  if (real) for (const f of ['index.html', 'audio.m4a', 'check']) if (existsSync(join(real, f))) cpSync(join(real, f), join(dir, f), { recursive: true });
-  if (real) return;
-  let t = 0;
-  const scenes = boards.map((s) => ({ id: s.id, t0: t, t1: (t += s.dur) }));
-  write(join(dir, 'index.html'), `<!doctype html><html><body><main>${boards.map((s) => s.html).join('')}</main><script>window.TL = ${escapeInlineJson({ scenes, blocks: [], ops: [], subs: [], pauses: [], dur: t })};</script></body></html>`);
-}
+const segs = [], status = { status: 'building', total: null, error: null };
+const publish = () => write(join(dir, 'live.json'), { ...status, built: segs.length });
+const board = (k) => {
+  if (real) { mkdirSync(join(dir, 'seg'), { recursive: true }); copyFileSync(join(real, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`)); }
+  write(join(dir, 'seg', `${k}.json`), segs[segs.push({ ...boards[k], readyAt: Date.now() }) - 1]);
+  publish();
+  emit('board', { k, role: k ? 'step' : 'question', title: boards[k].title, dur: boards[k].dur, published: segs.length, total: status.total });
+};
+const finish = () => { Object.assign(status, { status: 'done', total: segs.length }); publish(); if (real && existsSync(join(real, 'check'))) cpSync(join(real, 'check'), join(dir, 'check'), { recursive: true }); };
+write(join(dir, 'live.html'), from('live.html') || '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
+publish();
 
 if (cmd === 'voice') {
   emit('stage', { stage: 'recording', label: 'Recording the narration' });
-  await sleep(step);
-  writePage();
+  for (const k of boards.keys()) { await sleep(step); board(k); }
+  finish();
   emit('done', { boards: boards.length, seconds, usd: 0 });
 } else if (STUB_HANG && STUB_HANG === q.text) setInterval(() => {}, 1e9);
 else {
-  const topic = q.teach?.topic || 'Moles of a gas', segs = [], status = { status: 'building', total: null, error: null };
-  const publish = () => write(join(dir, 'live.json'), { ...status, built: segs.length });
-  write(join(dir, 'live.html'), from('live.html') || '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
-  publish();
+  const topic = q.teach?.topic || 'Moles of a gas';
   emit('stage', { stage: 'solving', label: 'Solving it with code' });
   if (q.teach) {
     const design = { title: topic, goal: `Use ${topic} on a worked example.`, next: 'Partial pressures' };
     write(join(dir, 'ai', 'design.json'), design);
     emit('designed', design);
   }
-  const board = (k) => {
-    if (real) { mkdirSync(join(dir, 'seg'), { recursive: true }); copyFileSync(join(real, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`)); }
-    write(join(dir, 'seg', `${k}.json`), segs[segs.push({ ...boards[k], readyAt: Date.now() }) - 1]);
-    publish();
-    emit('board', { k, role: k ? 'step' : 'question', title: boards[k].title, dur: boards[k].dur, published: segs.length, total: status.total });
-  };
   await sleep(step);
   board(0);
   cost('solver', 0.001);
@@ -69,9 +63,7 @@ else {
     boards: boards.map((b, k) => ({ id: b.id, role: k ? 'step' : 'question', title: b.title, beats: [{ say: `Board ${k + 1}.`, show: k ? [{ type: 'math', tex: 'V = \\blue{\\frac{nRT}{P}}' }] : [] }] })) }));
   for (let k = 1; k < boards.length; k++) { await sleep(step); if (k === boards.length - 1) status.total = boards.length; write(join(dir, 'ai', 'plan.json'), plan); board(k); }
   cost('planner', 0.002);
-  Object.assign(status, { status: 'done', total: segs.length });
-  publish();
-  writePage();
+  finish();
   const python = 'V = n * 0.08206 * T / P\nmistake("celsius", n * 0.08206 * (T - 273.15) / P, "use °C instead of kelvin")\nanswer(V, unit="L")';
   write(join(folder, `${part}.json`), plan);
   write(join(dir, 'ai', 'solution.json'), { solved: { asked: 'the volume', big_idea: 'Moles fix the volume.', steps: ['Use PV = nRT.'], trap: 'Celsius.', python }, verified: { value: 12.01, unit: 'L', option: q.options?.length ? 'B' : null }, facts: {}, computed: {} });

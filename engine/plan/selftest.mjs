@@ -1,12 +1,12 @@
 // npm test: the plan harness must accept the reference plan, refuse the typical mistakes of a cheap model with a
 // useful message, and draw every component's catalogue example.
-import { runner } from '../shared/testing.mjs';
+import { compilePlan, runner } from '../shared/testing.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildPart, buildSegment, joinSegments } from '../build.mjs';
+import { buildSegment } from '../build.mjs';
 import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
 import { inUnit } from '../shared/units.mjs';
 import {
@@ -14,7 +14,6 @@ import {
   questionFingerprint, questionNumberOf as sharedQuestionNumberOf, readingFields, sameQuestion, sameQuestionText, solutionKey,
 } from '../shared/question.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
-import { compilePlan } from './compile.mjs';
 import { effectiveStyle } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
@@ -1278,8 +1277,10 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
     // Ensure one board with options has a pause and one without options has a pause.
     const scenes = compilePlan(plan).part.scenes;
     const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-    const tl = await buildPart(lesson, { label: 'Q1', topic: 'Test', scenes }, dir, { log: () => {} });
-    assert.deepEqual(tl.scenes.map((s) => s.role), plan.boards.map((b) => b.role));
+    scenes[0].beats[0].items.push({ kind: 'pause', secs: 3 });
+    const segs = await Promise.all(scenes.map((scene, k) => buildSegment(lesson, scene, k, dir, { log: () => {} }))), tl = { scenes: segs.flatMap((x) => x.tl.scenes), pauses: segs.flatMap((x) => x.tl.pauses) };
+    assert.deepEqual(tl.scenes.map((s) => [s.id, s.role]), plan.boards.map((b, k) => [`s${k}`, b.role]));
+    assert.equal(tl.pauses[0].sceneId, 's0');
     assert.ok(tl.pauses.length >= 1);
     for (const p of tl.pauses) {
       const sc = tl.scenes.find((s) => s.id === p.sceneId);
@@ -1290,16 +1291,6 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
       if (hasOpts) assert.ok(typeof p.optId === 'string' && p.optId.length > 0);
       else assert.equal(p.optId, undefined);
     }
-    // Verify async streaming joinSegments preserves role, sceneId, and optId across segments.
-    const b0 = scenes[0];
-    b0.beats[0].items.push({ kind: 'pause', secs: 3 });
-    const s0 = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
-    const s1 = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
-    const joined = await joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
-    assert.equal(joined.scenes[0].role, plan.boards[0].role);
-    assert.equal(joined.pauses[0].sceneId, 's0');
-    assert.equal(joined.pauses[0].role, plan.boards[0].role);
-    assert.ok(joined.pauses[0].optId, 'options board pause must preserve optId');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

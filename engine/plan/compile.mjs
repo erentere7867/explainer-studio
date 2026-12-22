@@ -2,17 +2,10 @@ import { B, Box, Code, H, List, M, Mol, Note, Opts, S, Svg, T, Table, dim, hl, p
 import { LETTERS } from '../shared/text.mjs';
 import { composeFigure } from './components.mjs';
 import { defaultBoardLayout } from './schema.mjs';
-import { formatReport, validatePlan } from './validate.mjs';
 
 const COLUMN = { wide: { L: 1776 }, split: { L: 916, R: 796 }, half: { L: 856, R: 856 }, model: { L: 770, R: 942 } };
 const MAX_SCALE = 1.5, MAX_HEIGHT = { wide: 560, R: 660 };
 const CUE_OPS = { highlight: hl, reveal: show, dim, pick, strike };
-
-export function compilePlan(plan, options) {
-  const report = validatePlan(plan, options);
-  if (!report.ok) throw new Error(`invalid lesson plan:\n${formatReport(report)}`);
-  return { part: { label: plan.label, topic: plan.topic, scenes: plan.boards.map((b, i) => compileBoard(b, i, report.held)) }, report };
-}
 
 export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
   const layout = board.layout ?? defaultBoardLayout(board);

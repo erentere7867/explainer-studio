@@ -173,13 +173,6 @@ export function createMediaRoutes({ config, jobs }) {
       return true;
     }
 
-    const l = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9-]+)\/(index\.html|audio\.m4a)?$/.exec(p);
-    if (l) {
-      if (!jobs.requireJob(user, l[1], res)) return true;
-      await serveFile(req, res, join(jobs.partDir(l[1], l[2]), l[3] || 'index.html'), !l[3] || l[3] === 'index.html' ? { cacheControl: 'no-store' } : {});
-      return true;
-    }
-
     return false;
   }
 

@@ -2,9 +2,10 @@
 import { runner } from '../shared/testing.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
 import { optionValue, questionFingerprint, readingFields, sameQuestion } from '../shared/question.mjs';
@@ -293,7 +294,7 @@ await test('live pipeline: solve, verify, stream, and settle boards individually
   assert.ok(logs.some((m) => /board 2 warning: .*cue retimed: "air presses down hard" -> "air presses down"/.test(m)));
   assert.ok(logs.some((m) => /board 2 warning: .*cue removed: "nowhere"/.test(m)));
   assert.match(readFileSync(join(dir, 'out', 'ai', 'board-5.report.txt'), 'utf8'), /74\.61 is not a computed value/);
-  const { compilePlan } = await import('../plan/compile.mjs');
+  const { compilePlan } = await import('../shared/testing.mjs');
   const rebuilt = structuredClone(r.plan);
   rebuilt.facts.trap_example = { value: 7, trap: true };
   rebuilt.boards[4].beats[4].show.push({ type: 'math', tex: '987654.321' });
@@ -393,11 +394,12 @@ await test('player: streams use the same gesture-authorized audio element across
     getElementById: () => node, createElement: () => ({ firstElementChild: node }), addEventListener() {},
     body: { addEventListener() {}, classList: { remove() {} } } };
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
-  const window = { TL: { ...structuredClone(tl), dur: 2, audio: 'first.wav' } };
+  const window = {}, segment = (k, audio) => window.addSegment({ k, dur: 2, audio, html: '<section></section>', tl: structuredClone(tl) });
   const AsyncFunction = (async () => {}).constructor;
   await new AsyncFunction('window', 'document', 'navigator', 'Audio', 'requestAnimationFrame',
     read('../runtime.js').replace(/^import [^\n]+\n/m, ''))(window, document, { webdriver: false }, Audio, () => {});
-  await window.addSegment({ k: 1, dur: 2, audio: 'second.wav', html: '<section></section>', tl });
+  await segment(0, 'first.wav');
+  await segment(1, 'second.wav');
   gesture = true;
   window.player.play();
   gesture = false;
@@ -453,18 +455,11 @@ for (const [badBlock, error] of [
     const brief = repair.slice(repair.indexOf('FIX the drawing'));
     assert.ok(brief.length < 2500, `${brief.length} characters`); // the block, its errors and its catalogue entry, not the board or the lesson
   }
-  // The joined page has every board, one after another.
-  const tl = JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(readFileSync(join(out, 'index.html'), 'utf8'))[1]);
-  assert.equal(tl.scenes.length, boards.length);
-  for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
-  assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);
-  // Every board opens on its own first words, after joining, with nothing of the one before still being said.
-  for (const x of tl.scenes) assert.ok(tl.subs.find((w) => w.t0 >= x.t0 - 1e-6).t0 - x.t0 < 2 && !tl.subs.some((w) => w.t0 < x.t0 - 1e-6 && w.t1 > x.t0 + 0.3), x.id);
+  // Every board opens on its own first words. Each keeps its timeline and its compressed audio, nothing else.
+  for (const { tl, id, dur } of feed.segments) assert.ok(tl.subs[0].t0 < 2 && tl.subs.every((w) => w.t1 <= dur + 0.3), id);
   assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
-  // Only compressed audio is kept: the joined lesson's and each board's AAC, no WAV or raw PCM.
-  const { readdirSync, existsSync } = await import('node:fs');
-  assert.ok(existsSync(join(out, 'audio.m4a')) && !existsSync(join(out, 'audio.wav')));
-  assert.deepEqual(readdirSync(join(out, 'seg')).filter((f) => !/\.(m4a|json)$/.test(f)), []);
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(readdirSync(join(out, 'seg')).sort(), boards.flatMap((_, k) => [`${k}.json`, `${k}.m4a`]).sort());
   assert.equal(r.summary.cost.tts, 0); // silent narration is free; the cost is in every summary
   // The lesson so far, for the tutor: the boards that were shown, with the facts.
   const sofar = JSON.parse(readFileSync(join(out, 'ai', 'plan.json'), 'utf8'));
@@ -1156,6 +1151,16 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
 });
 
+await test('voice: a finished lesson is recorded again board by board, whatever else its plan holds', async () => {
+  const { liveFeed } = await import('./live.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'voice-')), plan = { ...structuredClone(good), options: { kept: 'by an older version' } };
+  writeFileSync(join(dir, 'lesson.json'), '{"voice":{"model":"fake"}}');
+  writeFileSync(join(dir, 'q01-teach.json'), JSON.stringify(plan));
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'voice', dir, 'q01-teach'], { env: { ...process.env, EXPLAINER_OUT_DIR: join(dir, 'out') }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const feed = liveFeed(join(dir, 'out', basename(dir), 'q01-teach'));
+  assert.deepEqual([feed.status, feed.segments.length, (r.stdout.match(/"type":"board"/g) || []).length], ['done', plan.boards.length, plan.boards.length]);
+});
 await test('build: a cue phrase with an ion is found as the validator finds it; subtitles show the ion as Mn²⁺', async () => {
   const { buildSegment } = await import('../build.mjs');
   const { compileBoard } = await import('../plan/compile.mjs');
@@ -1655,9 +1660,8 @@ await test('live: lessonStream.pushDelta streams header and boards incrementally
 await test('compound units, a model without its address, a character split between chunks, many cuts, a title that is not markup, no path out of the folder', async () => {
   const { inUnit, unitKey } = await import('../shared/units.mjs');
   const { complete, consumeSse } = await import('./provider.mjs');
-  const { mapTime, buildPart } = await import('../build.mjs');
+  const { livePage, mapTime } = await import('../build.mjs');
   const { serve } = await import('../render.mjs');
-  const { S, B, T } = await import('../dsl.mjs');
   const { liveFeed, liveFeedAsync } = await import('./live.mjs');
 
   // L4: compound units with parentheses and degree symbols
@@ -1681,18 +1685,8 @@ await test('compound units, a model without its address, a character split betwe
   const manyCuts = Array.from({ length: 40 }, (_, i) => [i * 24000 + 2400, i * 24000 + 4800]); // 0.1s cut every 1s
   assert.ok(Math.abs(mapTime(manyCuts, 10.5) - 9.4) < 1e-6);
 
-  // H1: buildPart escapes </script> in timeline and HTML in <title>
-  const xssOut = mkdtempSync(join(tmpdir(), 'xss-page-'));
-  await buildPart(
-    { short: 'Test', voice: { model: 'fake' }, pace: false },
-    { label: '<script>alert(1)</script>', topic: 'Safety', scenes: [S('Title', 'wide', B('Say </script><script>alert(1)</script> now.', T('Hello')))] },
-    xssOut,
-    { log: () => {} },
-  );
-  const builtHtml = readFileSync(join(xssOut, 'index.html'), 'utf8');
-  assert.match(builtHtml, /<title>&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/title>/);
-  assert.doesNotMatch(builtHtml, /<\/script><script>alert\(1\)<\/script>/i);
-  assert.ok(JSON.parse(/window\.TL = (\{.*?\});<\/script>/s.exec(builtHtml)[1]).subs.length > 0);
+  // A lesson's name is text on its page, never markup.
+  assert.doesNotMatch(livePage('<script>alert(1)</script>'), /<script>alert/);
 
   // P1: metadata-only live.json reads seg/<k>.json via liveFeed and liveFeedAsync
   const liveDir = mkdtempSync(join(tmpdir(), 'live-meta-'));

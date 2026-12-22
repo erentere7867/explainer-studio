@@ -15,7 +15,7 @@ import { questionFingerprint } from '../engine/shared/question.mjs';
 import { accountSummary, quotaCheck } from './entitlements.mjs';
 import { send } from './http.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
-import { downscale, liveCount, makeCover, pageInfo, pruneOrphans } from './jobs/media.mjs';
+import { downscale, lessonInfo, makeCover, pruneOrphans } from './jobs/media.mjs';
 import { createRunner } from './jobs/runner.mjs';
 import { clip } from './sqlite.mjs';
 import { applyEvent, coalesce } from './state.mjs';
@@ -102,7 +102,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     const fp = q.teach ? { exact: `idea:${q.teach.idea}`, loose: '', words: [] } : questionFingerprint(q, job.constants), voice = voiceOf(settings, config.NARRATOR);
     return { explanation, level, school, style, fp, voice, key: sha(JSON.stringify([fp.exact, style, voice])).slice(0, 24) };
   }
-  const sharedFor = (id) => db.sharedFor({ fp: id.fp, style: id.style, voice: JSON.stringify(id.voice) }).find((row) => existsSync(join(SHARED, row.key, 'index.html'))) || null;
+  const sharedFor = (id) => db.sharedFor({ fp: id.fp, style: id.style, voice: JSON.stringify(id.voice) }).find((row) => existsSync(join(SHARED, row.key, 'live.json'))) || null;
   const isShared = (user, idea, settings = {}) => { const id = identity({}, { teach: { idea } }, cleanSettings(settings, config.NARRATOR), user.id); return sharedFor(id)?.key === id.key; };
 
   function fail(job, part, error) {
@@ -118,10 +118,9 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     const dir = partDir(job.id, part);
     await rm(dir, { recursive: true, force: true });
     await linkTree(join(SHARED, key), dir);
-    const [info, design, solved] = await Promise.all([pageInfo(join(dir, 'index.html')), readJsonSafe(join(dir, 'ai', 'design.json')), readJsonSafe(join(dir, 'ai', 'answer.json'))]);
-    const live = existsSync(join(dir, 'live.json'));
+    const [info, design, solved] = await Promise.all([lessonInfo(dir), readJsonSafe(join(dir, 'ai', 'design.json')), readJsonSafe(join(dir, 'ai', 'answer.json'))]);
     job.lessons[part] = { ...base, status: 'done', stage: 'Ready', progress: 100, shared: key, fromCache: true, ...(design && { design: designSummary(design) }), ...(solved && { solved }),
-      page: `/lesson/${job.id}/${part}/${live ? 'live' : ''}`, ...(live && { live, built: await liveCount(dir) }), seconds: info.seconds, boards: info.boards };
+      page: `/lesson/${job.id}/${part}/live`, live: true, ...info };
     db.sharedUsed(key);
     db.recordUsage({ userId: job.userId, kind: 'lesson', jobId: job.id, part, model: 'shared', fromCache: 1 });
     changed(job, { now: true });
@@ -159,23 +158,24 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
 
   async function run(job, part, q, id, revoice) {
     const l = job.lessons[part], dir = partDir(job.id, part), own = lessonDir(job.id, part), questions = join(DATA, 'jobs', job.id, 'questions.json');
-    Object.assign(l, { status: 'running', stage: 'Starting', started: Date.now(), ...(!revoice && { live: true, built: 0, page: `/lesson/${job.id}/${part}/live` }) });
+    Object.assign(l, { status: 'running', stage: 'Starting', started: Date.now(), live: true, built: 0, page: `/lesson/${job.id}/${part}/live` });
     changed(job, { now: true });
     await mkdir(own, { recursive: true });
     await writeAtomic(join(own, 'lesson.json'), JSON.stringify({ questions, explanation: id.explanation, voice: id.voice, planner: config.PLANNER_MODEL, solver: config.SOLVER_MODEL, learner: id.school ? 'High-school student.' : '' }, null, 1));
     if (revoice) {
       await rm(dir, { recursive: true, force: true });
-      await cp(join(SHARED, revoice.key, 'ai', 'plan.json'), join(own, `${part}.json`));
+      await cp(join(SHARED, revoice.key, 'ai'), join(dir, 'ai'), { recursive: true });
+      await cp(join(dir, 'ai', 'plan.json'), join(own, `${part}.json`));
     } else if (q.teach) await writeAtomic(questions, JSON.stringify({ questions: [{ ...q, teach: { ...q.teach, level: id.level } }] }, null, 1));
     const log = await openLog(job.id, part);
     const r = await runCli([revoice ? 'voice' : 'live', own, revoice ? part : q.id], { log, onEvent: (e) => { applyEvent(l, e); if (e.type === 'board') pushLive(dir, l, e.published); changed(job); } });
     log.end();
     if (r.code !== 0 || r.stalled || l.end?.ok !== true) { fail(job, part, r.stalled ? `stopped: nothing happened for ${config.WATCHDOG_MS / 60e3} minutes` : l.end?.error || r.lastError || `stopped (exit ${r.code})`); return false; }
     ledger.finish(l.ref);
-    if (revoice) { for (const f of await readdir(join(SHARED, revoice.key, 'ai'))) await cp(join(SHARED, revoice.key, 'ai', f), join(dir, 'ai', f), { recursive: true }); l.solved = await readJsonSafe(join(dir, 'ai', 'answer.json')) || undefined; }
+    if (revoice) l.solved = await readJsonSafe(join(dir, 'ai', 'answer.json')) || undefined;
     else { await cp(join(own, `${part}.json`), join(dir, 'ai', 'plan.json')); if (l.solved) await writeAtomic(join(dir, 'ai', 'answer.json'), JSON.stringify(l.solved)); }
-    const info = await pageInfo(join(dir, 'index.html')), summary = revoice ? null : await readJsonSafe(join(dir, 'ai', 'live-summary.json')), fixed = summary?.corrected?.after;
-    Object.assign(l, { status: 'done', stage: 'Ready', progress: 100, seconds: info.seconds, boards: info.boards, shared: id.key, took: Math.round((Date.now() - l.started) / 1000), page: `/lesson/${job.id}/${part}/${revoice ? '' : 'live'}` });
+    const info = await lessonInfo(dir), summary = revoice ? null : await readJsonSafe(join(dir, 'ai', 'live-summary.json')), fixed = summary?.corrected?.after;
+    Object.assign(l, { status: 'done', stage: 'Ready', progress: 100, ...info, shared: id.key, took: Math.round((Date.now() - l.started) / 1000) });
     if (fixed) Object.assign(q, { text: fixed.text, options: fixed.options, corrected: true });
     // Shared under the question as the solver read it. An upload's lesson leaves with the upload's owner; one on an idea stays.
     const fp = fixed ? questionFingerprint(q, job.constants) : id.fp, tmp = join(SHARED, `${id.key}.${process.pid}.tmp`);

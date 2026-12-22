@@ -92,7 +92,7 @@ function molecule(el, t0) {
 }
 
 const TL = (window.TL ||= { scenes: [], blocks: [], ops: [], subs: [], pauses: [], dur: 0 });
-const segs = TL.audio ? [{ t0: 0, dur: TL.dur, audio: TL.audio, aoff: 0 }] : [];
+const segs = [];
 const FOCUS_ROLES = new Set(['step', 'build', 'example']);
 const FOCUS_DIM_EXEMPT = 'svg, .mol, .box.answer, .picked, .struck';
 const blocks = [], scenes = [], later = new Map(), opTargets = new Map(), opScenes = new Map();
@@ -460,12 +460,7 @@ if (!navigator.webdriver) {
     let work = Promise.resolve(), polling = false;
     const take = (feed) => (work = work.then(async () => {
       const had = segs.length;
-      let incoming = feed.segments;
-      if (!incoming && typeof feed.built === 'number' && feed.built > segs.length) {
-        const base = window.LIVE.src.replace(/[^/]*$/, ''); incoming = [];
-        for (let k = segs.length; k < feed.built; k++) { const r = await fetch(`${base}seg/${k}.json`, { cache: 'no-store' }); if (r.ok) incoming.push(await r.json()); else break; }
-      }
-      for (const seg of incoming || []) if (seg.k === segs.length) await window.addSegment(seg);
+      for (const seg of feed.segments || []) if (seg.k === segs.length) await window.addSegment(seg);
       loadAudio();
       if (feed.status === 'failed') { done = true; failed = true; }
       if (feed.status === 'done' && segs.length >= feed.total) done = true;

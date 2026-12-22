@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // What the server runs in a process of its own: `live` makes a lesson, `voice` records a finished plan with another voice.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dollars } from './ai/prices.mjs';
 import { closePythonPool } from './ai/python.mjs';
-import { buildPart } from './build.mjs';
+import { buildSegment, livePage, warmNarration } from './build.mjs';
 import { emit } from './events.mjs';
-import { compilePlan } from './plan/compile.mjs';
+import { compileBoard } from './plan/compile.mjs';
+import { lessonContext, validateBoard } from './plan/validate.mjs';
 import { PACE, partId } from './settings.mjs';
+import { writeAtomicSync } from './shared/fs.mjs';
 import { ttsUsage } from './tts.mjs';
 
 const [cmd, dir, id] = process.argv.slice(2);
@@ -30,9 +32,23 @@ try {
     console.log(`${id}: lesson done: ${plan.boards.length} boards, ${s.calls.length} calls, first board at ${s.timeline['first board playable']} s, waits ${s.stall.midLesson} s, done at ${s.timeline.done} s, ${dollars(s.cost.total)}`);
   } else {
     emit('stage', { stage: 'recording', label: 'Recording the narration' });
-    const tl = await buildPart(lesson, compilePlan(JSON.parse(readFileSync(join(folder, `${id}.json`), 'utf8')), { live: true }).part, join(out, id));
-    emit('cost', { stage: 'tts', model: lesson.voice.model, input: 0, cached: 0, output: 0, thinking: 0, usd: ttsUsage.clips ? ttsUsage.cost : 0, ms: null });
-    emit('done', { boards: tl.scenes.length, seconds: +tl.dur.toFixed(1), usd: ttsUsage.clips ? ttsUsage.cost : 0 });
+    const plan = JSON.parse(readFileSync(join(folder, `${id}.json`), 'utf8')), ctx = lessonContext(plan), dir = join(out, id), total = plan.boards.length;
+    const scenes = plan.boards.map((b, k) => compileBoard(b, k, validateBoard(plan, k, ctx).held));
+    const publish = (built) => writeAtomicSync(join(dir, 'live.json'), JSON.stringify({ status: built < total ? 'building' : 'done', total, error: null, built }));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'live.html'), livePage(plan.label));
+    publish(0);
+    const clips = scenes.map((s) => warmNarration(lesson, s).catch(() => {})); // all at once; a clip that failed is asked for again with its board
+    let seconds = 0;
+    for (const [k, scene] of scenes.entries()) {
+      await clips[k];
+      const seg = await buildSegment(lesson, scene, k, dir);
+      seconds += seg.dur; publish(k + 1);
+      emit('board', { k, role: scene.role, title: seg.title, dur: seg.dur, published: k + 1, total });
+    }
+    const usd = ttsUsage.clips ? ttsUsage.cost : 0;
+    emit('cost', { stage: 'tts', model: lesson.voice.model, input: 0, cached: 0, output: 0, thinking: 0, usd, ms: null });
+    emit('done', { boards: total, seconds: +seconds.toFixed(1), usd });
   }
 } catch (e) {
   if (cmd === 'voice') emit('failed', { error: e.message, published: 0 }); // the lesson pipeline has already said how far it got

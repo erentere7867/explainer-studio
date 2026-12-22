@@ -1,20 +1,15 @@
-// Job media helpers: image downscaling, cover thumbnails, built page parsing, and orphan cleanup.
+// Job media helpers: image downscaling, cover thumbnails, what a built lesson holds, and orphan cleanup.
 import { execFile } from 'node:child_process';
-import { readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { liveFeedAsync } from '../../engine/ai/live.mjs';
 
-export async function pageInfo(page) {
-  const html = await readFile(page, 'utf8').catch(() => '');
-  const tl = /window\.TL = (\{.*?\});<\/script>/s.exec(html);
-  if (!tl) return { seconds: null, boards: [] };
-  const TL = JSON.parse(tl[1]);
-  const titles = Object.fromEntries([...html.matchAll(/<section class="scene[^"]*" id="(s\d+)"><div class="scene-title">(.*?)<\/div>/g)].map(([, id, t]) => [
-    id, t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'"),
-  ]));
-  return { seconds: TL.dur, boards: TL.scenes.map((s) => ({ id: s.id, t: s.t0, title: titles[s.id] || '' })) };
+/** A built lesson's length and boards, or null while it has none. */
+export async function lessonInfo(dir) {
+  const feed = await liveFeedAsync(dir);
+  let t = 0;
+  return feed?.status === 'done' ? { built: feed.built, boards: feed.segments.map((s) => { const at = t; t += s.dur; return { id: s.id, t: +at.toFixed(3), title: s.title }; }), seconds: +t.toFixed(3) } : null;
 }
-
-export const liveCount = (dir) => readFile(join(dir, 'live.json'), 'utf8').then((t) => JSON.parse(t).built, () => 0);
 
 function downscaleScaleFilter() {
   return "scale='if(lte(max(iw,ih)/min(iw,ih),2),trunc(iw*min(1,1800/max(iw,ih))/2)*2,trunc(iw*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)':'if(lte(max(iw,ih)/min(iw,ih),2),trunc(ih*min(1,1800/max(iw,ih))/2)*2,trunc(ih*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)'";

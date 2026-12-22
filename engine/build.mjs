@@ -1,13 +1,11 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { endianness } from 'node:os';
 import { join } from 'node:path';
 import { words } from './dsl.mjs';
 import { ffmpegPipe, readJsonSafeSync } from './shared/fs.mjs';
 import { ELEMENT_NAMES, SUB, SUP, shownText, spokenText } from './shared/speech.mjs';
-import { escapeHtml, escapeInlineJson } from './shared/text.mjs';
+import { escapeHtml, unmarked } from './shared/text.mjs';
 import { RATE, synthAll } from './tts.mjs';
 
 const IS_LE = endianness() === 'LE';
@@ -268,117 +266,27 @@ function assemble(pcm, audio, dur) {
 }
 
 const aacArgs = (outFile) => ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0', '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', outFile];
-const stamp = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',');
-const srt = (subs, offset = 0) => subs.map((s, i) => `${i + 1}\n${stamp(s.t0 + offset)} --> ${stamp(s.t1 + offset)}\n${s.text}\n`).join('\n');
-
-function finishLessonFiles(lesson, part, outDir, tl, sceneHtml) {
-  rmSync(join(outDir, 'audio.wav'), { force: true });
-  tl.audio = 'audio.m4a';
-  writeFileSync(join(outDir, 'subs.srt'), srt(tl.subs));
-  writeFileSync(join(outDir, 'index.html'), page(lesson, part, sceneHtml.join('\n'), tl));
-}
 
 /** Starts a board's narration ahead of its segment: the TTS cache keeps the clip for buildSegment. */
 export async function warmNarration(lesson, scene, { log = console.log } = {}) {
   if (lesson.voice?.model !== 'fake') await synthAll([scene.beats.map((b) => spoken(b.say)).join('\n\n')], lesson.voice, { log });
 }
 
-export async function buildPart(lesson, part, outDir, { log = console.log } = {}) {
-  const { pcm, cut, matched } = await narrate(lesson, part.scenes.flatMap((s) => s.beats), { log });
-  const { tl, sceneHtml, audio } = layout(lesson, part.scenes, cut);
-  tl.heard = +matched.toFixed(3);
-  mkdirSync(outDir, { recursive: true });
-  await ffmpegPipe(aacArgs(join(outDir, 'audio.m4a')), assemble(pcm, audio, tl.dur));
-  finishLessonFiles(lesson, part, outDir, tl, sceneHtml);
-  return tl;
-}
-
-export async function buildSegment(lesson, scene, k, outDir, { log = console.log, keepPcm = false } = {}) {
+/** One board as the player takes it: its markup, its timeline and its narration (seg/<k>.json and .m4a). */
+export async function buildSegment(lesson, scene, k, outDir, { log = console.log } = {}) {
   const { pcm, cut, matched } = await narrate(lesson, scene.beats, { log });
   const { tl, sceneHtml, audio } = layout(lesson, [scene], cut, { first: k, offset: k ? SCENE_IN : 0.2 });
   tl.heard = +matched.toFixed(3);
-  const out = assemble(pcm, audio, tl.dur), dir = join(outDir, 'seg');
+  const dir = join(outDir, 'seg');
   mkdirSync(dir, { recursive: true });
-  const enc = ffmpegPipe(aacArgs(join(dir, `${k}.m4a`)), out);
-  await (keepPcm ? Promise.all([writeFile(join(dir, `${k}.pcm`), out), enc]) : enc);
-  const seg = { k, id: `s${k}`, title: shown(scene.title).replace(/\*\*|==|\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
+  await ffmpegPipe(aacArgs(join(dir, `${k}.m4a`)), assemble(pcm, audio, tl.dur));
+  const seg = { k, id: `s${k}`, title: unmarked(shown(scene.title)).replace(/\$/g, ''), html: sceneHtml[0], tl, dur: tl.dur, audio: `seg/${k}.m4a` };
   await writeFile(join(dir, `${k}.json`), JSON.stringify(seg));
   return seg;
 }
 
-function mergeSegmentTimelines(segs) {
-  const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] }, spans = [];
-  let at = 0;
-  for (const seg of segs) {
-    const sh = (x, keys) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, +(x[k] + at).toFixed(3)])) });
-    tl.scenes.push(...seg.tl.scenes.map((x) => sh(x, ['t0', 't1'])));
-    tl.blocks.push(...seg.tl.blocks.map((x) => sh(x, ['t0', 't1'])));
-    tl.ops.push(...seg.tl.ops.map((x) => sh(x, ['t'])));
-    tl.subs.push(...seg.tl.subs.map((x) => sh(x, ['t0', 't1'])));
-    tl.pauses.push(...seg.tl.pauses.map((x) => sh(x, ['t0', 't1'])));
-    spans.push({ k: seg.k, wantBytes: (Math.round((at + seg.dur) * RATE) - Math.round(at * RATE)) * 2 });
-    at += seg.dur;
-  }
-  tl.dur = +at.toFixed(3);
-  tl.heard = +(segs.reduce((a, s) => a + (s.tl.heard || 1), 0) / Math.max(1, segs.length)).toFixed(3);
-  return { tl, spans };
-}
-
-const ZERO_CHUNK = Buffer.alloc(65536);
-
-async function writeChunk(stream, buf) {
-  if (!stream.write(buf)) await once(stream, 'drain');
-}
-
-export async function joinSegments(lesson, part, segs, outDir) {
-  const { tl, spans } = mergeSegmentTimelines(segs);
-  mkdirSync(outDir, { recursive: true });
-  const proc = spawn('ffmpeg', aacArgs(join(outDir, 'audio.m4a')), { stdio: ['pipe', 'ignore', 'pipe'] });
-  const err = [];
-  proc.stderr.on('data', (c) => err.push(c));
-  const done = new Promise((ok, fail) => {
-    proc.on('error', fail);
-    proc.on('close', (code) => (code === 0 ? ok() : fail(new Error(`ffmpeg exited ${code}: ${Buffer.concat(err).toString().trim().slice(0, 300)}`))));
-  });
-  proc.stdin.on('error', () => {});
-  try {
-    for (const { k, wantBytes } of spans) {
-      let sent = 0;
-      const rs = createReadStream(join(outDir, 'seg', `${k}.pcm`));
-      for await (const chunk of rs) {
-        const remain = wantBytes - sent;
-        if (remain <= 0) { rs.destroy(); break; }
-        const slice = chunk.length > remain ? chunk.subarray(0, remain) : chunk;
-        await writeChunk(proc.stdin, slice);
-        sent += slice.length;
-      }
-      while (sent < wantBytes) {
-        const pad = Math.min(ZERO_CHUNK.length, wantBytes - sent);
-        await writeChunk(proc.stdin, pad === ZERO_CHUNK.length ? ZERO_CHUNK : ZERO_CHUNK.subarray(0, pad));
-        sent += pad;
-      }
-    }
-    proc.stdin.end();
-    await done;
-  } catch (e) {
-    proc.stdin.destroy();
-    proc.kill();
-    await done.catch(() => {});
-    throw e;
-  }
-  finishLessonFiles(lesson, part, outDir, tl, segs.map((s) => s.html));
-  dropSegmentAudio(outDir);
-  return tl;
-}
-
-export function dropSegmentAudio(outDir) {
-  const dir = join(outDir, 'seg');
-  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith('.pcm')) rmSync(join(dir, f), { force: true });
-}
-
-export const livePage = (lesson, part, src) => page(lesson, part, '', null, src);
-function page(lesson, part, scenes, tl, live = null) {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(part.label)}</title>
+/** The page a lesson plays in: empty, its boards come from live.json beside it. */
+export const livePage = (label) => `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(label)}</title>
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/400.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/inter/600.css">
@@ -387,12 +295,11 @@ function page(lesson, part, scenes, tl, live = null) {
 <link rel="stylesheet" href="/engine/style.css">
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.min.js"}}</script>
 </head><body>
-<header><div class="hd-l">Grademaxx</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
+<header><div class="hd-l">Grademaxx</div><div class="hd-r"><b>${words(label)}</b></div>
 <div class="progress"><i id="bar"></i></div></header>
-<main>${scenes}</main>
+<main></main>
 <div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
 <div id="sub"><span></span></div>
-${tl ? `<script>window.TL = ${escapeInlineJson(tl)};</script>` : `<script>window.LIVE = ${escapeInlineJson({ src: live })};</script>`}
+<script>window.LIVE = {"src":"live.json"};</script>
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;
-}

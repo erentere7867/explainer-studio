@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buildSegment, dropSegmentAudio, joinSegments, livePage, warmNarration } from '../build.mjs';
+import { buildSegment, livePage, warmNarration } from '../build.mjs';
 import { emit } from '../events.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fix.mjs';
@@ -96,7 +96,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
     writeAtomicSync(join(outDir, 'live.json'), JSON.stringify({ ...status, built: segs.length }));
     if (plan) writeAtomicSync(join(ai, 'plan.json'), JSON.stringify({ ...plan, boards: shown }, null, 1));
   };
-  writeFileSync(join(outDir, 'live.html'), livePage(lesson, { label, topic: '' }, 'live.json'));
+  writeFileSync(join(outDir, 'live.html'), livePage(label));
   publish();
 
   // Boards publish in the order they were written, each as soon as it is ready (a board resolved to null is left out).
@@ -109,7 +109,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       const est = estBoardDur(r.board);
       buildingDur += est;
       let seg;
-      try { seg = await buildSegment(lesson, compileBoard(r.board, bi, r.held), segs.length, outDir, { log, keepPcm: true }); }
+      try { seg = await buildSegment(lesson, compileBoard(r.board, bi, r.held), segs.length, outDir, { log }); }
       finally { buildingDur -= est; }
       const k = segs.length;
       segs.push(seg); shown.push(r.board);
@@ -364,7 +364,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
     summary.lesson = { errors: blocking, shape, warnings: report.warnings.length, stats: report.stats };
     if (shape.length) log(`${q.id}: kept with ${shape.length} shape problem(s): ${shape.map((e) => e.message).join('; ')}`);
     if (blocking.length) throw new Error(formatReport({ errors: blocking, warnings: [] }));
-    const tl = await joinSegments(lesson, { label, topic: plan.topic }, segs, outDir);
     Object.assign(status, { status: 'done', total: segs.length });
     publish();
     mark('done');
@@ -380,7 +379,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
     summary.stall = computePlaybackStall(summary.boards);
     writeFileSync(join(ai, 'live-summary.json'), JSON.stringify(summary, null, 1));
     emit('cost', { stage: 'tts', model: lesson.voice?.model ?? null, input: summary.ttsChars, cached: null, output: null, thinking: null, usd: summary.tts.cost, ms: null, seconds: summary.tts.seconds });
-    emit('done', { boards: segs.length, seconds: +tl.dur.toFixed(1), usd: summary.cost.total, took: since(), firstBoard: summary.stall.initial, stall: summary.stall.midLesson });
+    emit('done', { boards: segs.length, seconds: +segs.reduce((a, s) => a + s.dur, 0).toFixed(1), usd: summary.cost.total, took: since(), firstBoard: summary.stall.initial, stall: summary.stall.midLesson });
     return { plan: final, summary, report };
   } catch (e) {
     if (e.solve) { summary.calls.push(...e.solve.calls); Object.assign(summary, e.solve.summary); }
@@ -391,8 +390,6 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
     writeFileSync(join(ai, 'live-summary.json'), JSON.stringify(summary, null, 1));
     emit('failed', { error: e.message, published: segs.length });
     throw e;
-  } finally {
-    dropSegmentAudio(outDir);
   }
 }
 
