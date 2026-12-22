@@ -39,9 +39,11 @@ export function openLearner(dbArg) {
   const { db, q, tx } = openSqlite(dbArg);
   db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, job TEXT, part TEXT, idea TEXT, data TEXT, ref TEXT);
     CREATE INDEX IF NOT EXISTS events_user ON events (user, at);
+    CREATE INDEX IF NOT EXISTS events_stuck ON events (json_extract(data, '$.lesson')) WHERE kind = 'stuck';
     CREATE UNIQUE INDEX IF NOT EXISTS events_once ON events (user, kind, ref) WHERE ref IS NOT NULL;`);
   const st = {
     add: q('INSERT INTO events (user, kind, at, job, part, idea, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING'),
+    lost: q("SELECT user, MAX(json_extract(data, '$.heard')) AS heard FROM events WHERE kind = 'stuck' AND json_extract(data, '$.lesson') = ? AND json_extract(data, '$.board') = ? GROUP BY user"),
     all: q('SELECT kind, at, job, part, idea, data, ref FROM events WHERE user = ? ORDER BY at, id'),
   };
   const cache = new Map(); // user → { events, states }
@@ -66,6 +68,8 @@ export function openLearner(dbArg) {
       return list[0] ? { idea: list[0], before: mastery(before, at), after: mastery(after, at), status: statusOf(after, at) } : null;
     },
     states: (user) => read(user).states,
+    /** The students who got lost at this board of a shared lesson, each with the words they heard there (when known). */
+    lostAt: (lesson, board) => st.lost.all(lesson, board),
     events: (user) => read(user).events,
     /** Days in a row with something learned, today or yesterday included. */
     streak(user, tz = 0, now = Date.now()) {
@@ -96,8 +100,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
  * The one answer to "what should I do": worked out from what the student knows, what their exams need and the time
- * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in teaching order] }]. Returns the days
- * ahead, each a short list of steps, what does not fit before an exam (`left`), and how ready each course is.
+ * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in teaching order] }]. A day has `perDay`
+ * minutes; close to an exam it has more when there is more to do. Returns the days ahead, each a short list of steps, what does not fit before an exam (`left`), and how ready each course is.
  */
 export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = () => [], lessonOf = () => null, slips = [], today, now = Date.now(), perDay = 45, horizon = 14 }) {
   const days = Array.from({ length: horizon }, (_, i) => ({ date: addDays(today, i), minutes: 0, steps: [] })), left = [], ready = {};
@@ -141,17 +145,18 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       return { id, pos, steps, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
     });
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
-    let room = (last + 1) * perDay - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
+    const most = !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150;
+    let room = (last + 1) * most - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
     const kept = new Set();
     for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room && (!examDay || seen(w.id))) { kept.add(w); room -= w.minutes; }
     // Time to spare is spread over the days instead of spent on the first one.
-    const pace = Math.min(perDay, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / (last + 1))));
+    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / (last + 1))));
     let from = 0;
     for (const w of work) {
       if (!kept.has(w)) { left.push({ idea: w.id, course: c.id }); continue; }
       for (const x of w.steps) {
         const step = { kind: x.kind, course: c.id, ideas: [w.id], minutes: MINUTES[x.kind], title: `${x.kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(w.id)}`, why: about(w.id), ...(x.kind === 'lesson' && lessonOf(w.id) && { lesson: lessonOf(w.id) }) };
-        const paced = put(from, last, step, pace), at = paced < 0 ? put(from, last, step) : paced;
+        const paced = put(from, last, step, pace), at = paced < 0 ? put(from, last, step, most) : paced;
         if (at < 0) { left.push({ idea: w.id, course: c.id }); break; }
         if (x.kind === 'lesson') from = Math.max(from, at);
       }

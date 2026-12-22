@@ -66,7 +66,7 @@ const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
     .catch((e) => console.error(`reminder ${r.id}: notification not sent: ${e.message}`));
 } });
 reminders.start();
-const jobs = createJobManager({ config, db: appDb, ledger, sse, memory, ideas, levelFor: (uid, idea) => study.levelFor(uid, idea) });
+const jobs = createJobManager({ config, db: appDb, ledger, sse, memory, ideas, levelFor: (uid, idea) => study.levelFor(uid, idea), lostAt: learner.lostAt });
 const study = createStudy({ learner, memory, ideas, jobs });
 const practice = openPractice({ db: appDb.db, llm: config.AGENT_MODEL, ideas, learner, memory, usage: (u) => appDb.recordUsage(u), allow: (user) => quotaCheck(appDb, user, 'practice') });
 // A finished lesson is filed under its idea, and the questions it leaves behind join that idea's practice.

@@ -4,14 +4,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { copyFile, cp, link, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { makeChange } from '../engine/ai/change.mjs';
 import { pickCourse } from '../engine/ai/course.mjs';
 import { extractQuestions, readTypedQuestion } from '../engine/ai/extract.mjs';
+import { totals } from '../engine/ai/prices.mjs';
 import { atEffort } from '../engine/ai/provider.mjs';
 import { designSummary } from '../engine/ai/topic.mjs';
 import { createSnapshotPool } from '../engine/render.mjs';
-import { cleanSettings, partId, voiceOf } from '../engine/settings.mjs';
+import { PACE, cleanSettings, partId, voiceOf } from '../engine/settings.mjs';
 import { createLruCache, readJsonSafe, readJsonSafeSync, writeAtomic } from '../engine/shared/fs.mjs';
-import { questionFingerprint } from '../engine/shared/question.mjs';
+import { normalizeQuestion, questionFingerprint } from '../engine/shared/question.mjs';
 import { accountSummary, quotaCheck } from './entitlements.mjs';
 import { send } from './http.mjs';
 import { createLiveWatcher } from './jobs/live.mjs';
@@ -23,6 +25,7 @@ import { applyEvent, coalesce } from './state.mjs';
 /** Part of every shared lesson's key: raise it when lessons are written differently enough that old ones should not be reused.
  * A student keeps an older one; asking for its idea again makes a new one. */
 const LESSON_VERSION = 6;
+const LOST = 3, LOST_SHARE = 0.25; // a board is written again when this many students, and this share of them, got lost at it
 const RESTARTED = 'interrupted by a server restart';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const isBusy = (l) => ['queued', 'running'].includes(l?.status);
@@ -37,9 +40,9 @@ async function linkTree(src, dst) {
   }
 }
 
-export function createJobManager({ config, db, ledger, sse, memory, ideas, levelFor = () => 'basics' }) {
+export function createJobManager({ config, db, ledger, sse, memory, ideas, levelFor = () => 'basics', lostAt = () => [] }) {
   const { ROOT, DATA, OUT } = config, SHARED = join(DATA, 'cache', 'lessons');
-  const jobs = new Map(), byUser = new Map(), pubs = createLruCache(500), making = new Map(); // shared key → the run making it
+  const jobs = new Map(), byUser = new Map(), pubs = createLruCache(500), making = new Map(), improving = new Set(); // making: shared key → the run making it
   const tellStatus = new Map(), changedJobs = new Set(), removed = new Map();
   let clock = 0, announcing = null, closing = false, onDone = () => {};
   for (const d of ['jobs', 'lessons']) mkdirSync(join(DATA, d), { recursive: true });
@@ -193,22 +196,41 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     return true;
   }
 
+  /** A board of a shared lesson where many students got lost is written again, once, for those who come after. It joins the
+   *  lesson as an edited board, so the first version stays under Versions. */
+  function improve(key, board) {
+    const row = key && db.shared(key), lost = row ? lostAt(key, board) : [], at = `${key}/${board}`, dir = join(SHARED, key), file = join(dir, 'changes.json'), id = 1000 + board;
+    if (lost.length < LOST || lost.length < LOST_SHARE * row.uses || improving.has(at)) return;
+    improving.add(at);
+    enqueue(Object.assign(async () => {
+      const plan = await readJsonSafe(join(dir, 'ai', 'plan.json')), changes = await readJsonSafe(file, []), t0 = Date.now();
+      if (!plan?.boards[board] || changes.some((c) => c.id === id)) return;
+      const heard = lost.map((x) => x.heard).filter(Boolean).slice(0, 4), request = `Many students got lost on this board${heard.length ? `, at the words ${heard.map((x) => `"${x}"`).join('; ')}` : ''}. Write it so that it is understood the first time: the same point and numbers, in smaller steps, with the reason before each step, plain words and a clear drawing.`;
+      const r = await makeChange({ plan, bi: board, kind: 'edit', request, llm: config.AGENT_MODEL, n: id, outDir: dir, lesson: { voice: JSON.parse(row.voice), pace: PACE }, log: (m) => console.log(`${at}: ${m}`) });
+      db.recordUsage({ userId: 'app', kind: 'improve', model: config.AGENT_MODEL, usage: totals(r.calls), ms: Date.now() - t0 });
+      await writeAtomic(file, JSON.stringify([...changes, { id, kind: 'edit', by: 'app', after: `s${board}`, title: r.boards[0].title, request: '', at: Date.now(), segs: r.segs.map((x) => x.k) }]));
+      console.log(`${at}: written again after ${lost.length} students got lost there`);
+    }, { job: key, part: '' }), 'model');
+  }
+
   // ── Uploads ─────────────────────────────────────────────────────────────────────────────────
   const blank = (user, fields) => { const id = randomBytes(6).toString('hex'); return { id, userId: user.id, created: Date.now(), status: 'reading', lessons: {}, questions: [], ...fields }; };
   const create = async (job, courseId) => { if (courseId && memory.course(job.userId, courseId)) job.courseId = courseId; await mkdir(join(DATA, 'jobs', job.id), { recursive: true }); index(job); changed(job, { now: true }); return job; };
 
+  /** A typed problem, to be made into a lesson. */
   async function createText(user, { text, settings = {}, courseId = null }) {
     const job = await create(blank(user, { settings: cleanSettings(settings, config.NARRATOR), name: clip(text, 60) }), courseId);
     await writeFile(join(DATA, 'jobs', job.id, 'text.txt'), text.slice(0, 20000));
-    enqueue(Object.assign(() => read(job, user, { text }), { job: job.id }), 'extract');
+    enqueue(Object.assign(() => read(job, user, { text, lesson: true }), { job: job.id }), 'extract');
     return job;
   }
-  async function createUpload(user, { file, ext, settings = {}, courseId = null }) {
+  /** A file to read. `note`: what the student said it is; `lesson`: a single question in it gets its lesson at once. */
+  async function createUpload(user, { file, ext, note = '', lesson = false, settings = {}, courseId = null }) {
     const buf = Buffer.from(await file.arrayBuffer()), job = await create(blank(user, { settings: cleanSettings(settings, config.NARRATOR), file: `upload${ext}`, name: clip(file.name, 80) }), courseId), path = join(DATA, 'jobs', job.id, job.file);
     await writeFile(path, buf);
     await downscale(path);
     makeCover(path, join(DATA, 'jobs', job.id, 'cover.jpg'), runCmd).catch(() => {});
-    enqueue(Object.assign(() => read(job, user, { path, hash: sha(buf) }), { job: job.id }), 'extract');
+    enqueue(Object.assign(() => read(job, user, { path, note, lesson, hash: sha(Buffer.concat([buf, Buffer.from(note)])) }), { job: job.id }), 'extract');
     return job;
   }
   /** A lesson on an idea: at once when one is shared for this level, otherwise made. */
@@ -223,22 +245,22 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     return { job, ...r };
   }
 
-  async function read(job, user, { text = null, path = null, hash = sha(text || '') }) {
+  async function read(job, user, { text = null, path = null, note = '', lesson = false, hash = sha(text || '') }) {
     const t0 = Date.now(), file = join(DATA, 'jobs', job.id, 'questions.json');
     try {
       // One clearly posed typed problem needs no reader: its lesson starts at once.
-      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v3:${hash}`);
-      const set = typed ? { questions: [typed] } : before || await extractQuestions({ file: path, text, llm: config.EXTRACT_MODEL, onQuestion: (x, h) => {
+      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v4:${hash}`);
+      const set = typed ? { questions: [typed] } : before || await extractQuestions({ file: path, text, note, llm: config.EXTRACT_MODEL, onQuestion: (x, h) => {
         if (h?.subject) job.subject ||= h.subject;
         if (h?.constants) job.constants ||= h.constants;
         if (h?.kind !== 'notes' && !job.questions.some((y) => y.id === x.id)) job.questions.push(x); // topics show once they are filed under their ideas
         changed(job);
-      } });
+      } }).catch((e) => { if (text == null || !e.rejected) throw e; return { questions: [normalizeQuestion({ text }, 0)] }; }); // what they typed is what they want taught
       const items = set.kind === 'notes' ? set.topics : set.questions;
-      Object.assign(job, { subject: set.subject || '', constants: set.constants || '', ...(set.title && !job.title && { title: set.title }),
+      Object.assign(job, { subject: set.subject || '', constants: set.constants || '', ...(set.title && !job.title && { title: set.title }), ...(set.paper && { paper: set.paper }),
         ...(set.kind === 'notes' && { kind: 'notes', notes: { summary: set.summary || '', formulas: set.formulas || [], traps: set.traps || [], exams: set.exams || [] } }) });
       if (!typed) {
-        if (!before) { const { usage, ...keep } = set; db.keepRead(`v3:${hash}`, keep); }
+        if (!before) { const { usage, ...keep } = set; db.keepRead(`v4:${hash}`, keep); }
         db.recordUsage({ userId: job.userId, kind: 'extract', jobId: job.id, model: config.EXTRACT_MODEL, usage: before ? null : set.usage, fromCache: before ? 1 : 0, ms: Date.now() - t0 });
         // Every name in the upload is filed under its idea in one go.
         const names = items.map((x) => x.title || x.topic || x.concepts?.[0] || '').map(String), found = await ideas.resolve(names, { userId: job.userId, subject: job.subject });
@@ -249,7 +271,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
       await writeAtomic(file, JSON.stringify({ file: job.file ? join(DATA, 'jobs', job.id, job.file) : undefined, constants: job.constants, questions: job.questions }, null, 1));
       await fileUnderCourse(job);
       changed(job, { now: true });
-      if (set.kind !== 'notes' && job.questions.length === 1) { const r = await startLesson(job, job.questions[0].id, job.settings, { user }); if (!r.ok) { job.error = r.error; changed(job, { now: true }); } }
+      if (lesson && set.kind !== 'notes' && job.questions.length === 1) { const r = await startLesson(job, job.questions[0].id, job.settings, { user }); if (!r.ok) { job.error = r.error; changed(job, { now: true }); } }
     } catch (e) { Object.assign(job, { status: 'failed', error: e.message }); changed(job, { now: true }); }
   }
 
@@ -293,7 +315,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
   }
 
   return {
-    map: jobs, get: (id) => jobs.get(id) || null, canAccess, partDir, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, createLesson, isShared, startLesson, deleteJob, watchLive, lessonContext, runCmd,
+    map: jobs, get: (id) => jobs.get(id) || null, canAccess, partDir, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, createLesson, isShared, improve, startLesson, deleteJob, watchLive, lessonContext, runCmd,
     makeCover: (src, out) => makeCover(src, out, runCmd), whenDone: (fn) => { onDone = fn; },
     requireJob(user, id, res, msg = 'not found') { const job = jobs.get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; },
     updateResume(job, part, resume) { job.lessons[part].resume = resume; job.opened = Math.max(job.opened || 0, resume.at); pubs.delete(job.id); db.putResume(job.id, part, resume); },

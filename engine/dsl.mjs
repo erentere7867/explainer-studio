@@ -1,6 +1,7 @@
 import katex from 'katex';
 import 'katex/contrib/mhchem';
 import { createLruCache } from './shared/fs.mjs';
+import { raised } from './shared/speech.mjs';
 import { LETTERS, escapeHtml, splitMath } from './shared/text.mjs';
 
 const texCache = createLruCache(2048);
@@ -14,8 +15,11 @@ export const tex = (src, display = false) => texCache.getOrSet(`${display ? 1 : 
 
 const STYLE_KEYS = { '**': 'b', '==': 'y', __: 'c', '~~': 'p', '^^': 'g' };
 
+// Maths typed as plain text ("E_peak = 1.9 × 10^-9") is set as it would be written.
+const typeset = (text) => splitMath(text).map((p, i) => (i % 2 ? p : raised(p).replace(/(?<![\w\\])([A-Za-z])_([A-Za-z0-9]{1,8})(?![\w])/g, (_, a, b) => `$${a}_{${/^[A-Za-z]{2,}$/.test(b) ? `\\text{${b}}` : b}}$`))).join('');
+
 export function words(src) {
-  const key = String(src ?? '');
+  const key = typeset(String(src ?? ''));
   return wordsCache.getOrSet(key, () => {
     const out = [], style = { b: false, y: false, c: false, p: false, g: false };
     const re = /\{([a-z]*)(?:#([\w-]+))?\||\}|\*\*|==|__|~~|\^\^|\n|[^\s*=_~^{}|]+|[*=_~^{}|]|\s+/g;

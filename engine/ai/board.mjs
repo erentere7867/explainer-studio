@@ -75,7 +75,7 @@ export function formatValue(v, digits = 4) {
   return String(+v.toPrecision(digits));
 }
 
-const ATTRS = String.raw`(?:\s+[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>/]+))*`, OPEN = new RegExp(`^<([a-z]+)(${ATTRS})\\s*(/?)>`, 'i');
+const ATTRS = String.raw`(?:\s+[a-z_]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>/]+))*`, OPEN = new RegExp(`^<([a-z]+)(${ATTRS})\\s*(/?)>`, 'i');
 const OTHER_NAMES = { target: ['at', 'id'], at: ['target', 'id'], board: ['to', 'id', 'target'], expr: ['expression'], unit: ['units'], status: ['result'], kind: ['type'] };
 /** A tag's attributes, also under a name close to the one it takes. */
 function parseAttrs(s, name) {
@@ -84,7 +84,7 @@ function parseAttrs(s, name) {
   return attrs;
 }
 /** A tag still being written. */
-const UNFINISHED = new RegExp(`^</?[a-z]*(?:${ATTRS}(?:\\s+[a-z]*(?:\\s*=\\s*(?:"[^"]*|'[^']*|[^\\s"'<>]*))?|\\s*/?))?$`, 'i');
+const UNFINISHED = new RegExp(`^</?[a-z]*(?:${ATTRS}(?:\\s+[a-z_]*(?:\\s*=\\s*(?:"[^"]*|'[^']*|[^\\s"'<>]*))?|\\s*/?))?$`, 'i');
 
 export function tagStream() {
   let buf = '';
@@ -244,7 +244,7 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
       continue;
     }
     if (name === 'draw') { if (validTargets) validTargets.drew = true; if (body) out.push({ type: 'tag', name, attrs: attrs.on ? { on: attrs.on.trim().replace(/^#/, '') } : {}, body: body.slice(0, 4000) }); continue; }
-    if (!values || !TAGS[name] || TAGS[name].some((k) => !attrs[k])) continue;
+    if ((!values && name !== 'verdict') || !TAGS[name] || TAGS[name].some((k) => !attrs[k])) continue;
     if (MARK_TAGS.has(name)) for (const k of TAGS[name]) attrs[k] = attrs[k].trim().replace(/^#/, '');
     if (MARK_TAGS.has(name) && validTargets && TAGS[name].some((k) => !isValidTarget(attrs[k], validTargets))) {
       out.push({ type: 'dropped', name, body: body || TAGS[name].map((k) => attrs[k]).join('->'), why: 'unknown target' });
@@ -258,7 +258,7 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
     }
     if (name === 'verdict') {
       const status = /wrong|incorrect|not/i.test(attrs.status) ? 'wrong' : /partial|partly|almost/i.test(attrs.status) ? 'partial' : /right|correct/i.test(attrs.status) ? 'right' : null;
-      if (status) out.push({ type: 'tag', name, attrs: { status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }) }, body: '' });
+      if (status) out.push({ type: 'tag', name, attrs: { status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }), ...(attrs.idea && { idea: String(attrs.idea).slice(0, 80) }) }, body: '' });
       continue;
     }
     if (name === 'note' && (!body || body.length > 60 || numbersIn(body).some((t) => !matchNumber(t, values).ok && !oneStep(t, values, failCache)))) {

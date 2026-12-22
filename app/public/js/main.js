@@ -70,7 +70,7 @@ function route() {
 addEventListener('popstate', route);
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"]')) return;
-  const box = document.querySelector('.ask textarea, .agent-form textarea');
+  const box = document.querySelector('.ask textarea');
   if (box) { e.preventDefault(); box.focus(); }
 });
 

@@ -9,3 +9,4 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-22 | The rebuilt app: two lessons, three practice rounds, ten turns with the agent | ≈ $0.022 |
 | 2026-12-22 | The pen and lessons without a template: two lessons (Gauss $0.0068, line integrals $0.0061), one check, and two runs lost to a writer that reasoned without end (≈ $0.036) | ≈ $0.051 |
 | 2026-12-22 | The tutor drawing: twelve turns beside a lesson and in the chat | ≈ $0.006 |
+| 2026-12-22 | The tutor teaching in the chat, photos, a past exam and practice like it, sorting ideas by name, two lessons, and the check that follows (≈ $0.010 of it on checks that reasoned past their limit) | ≈ $0.077 |

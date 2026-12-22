@@ -28,8 +28,9 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
   student knows and what is fading. Nothing else stores mastery.
 - **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: it follows from the courses' ideas,
   the exam dates and the events. Home, the calendar, a course page and the agent all show the same one.
-- **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, ten
-  tools (`app/agent.mjs`). The lesson writer is the other AI; it runs in the engine and never talks.
+- **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
+  fixed set of tools (`app/agent.mjs`). It teaches in writing; a lesson is made only when the student asks for one or turns
+  the lesson switch on. The lesson writer is the other AI; it runs in the engine and never talks.
 
 | Folder | What |
 |---|---|
@@ -51,7 +52,7 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 
 | Screen | File | Route |
 |---|---|---|
-| Home (greeting, ask box, today's plan, continue, library) | `home.js`, `today.js`, `ask.js` | `#/` |
+| Home (greeting, today's plan, continue, library) | `home.js`, `today.js` | `#/` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
 | Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js`, `explore.js` | `#/l/<job>/<part>` |
 | The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js`; its drawings `drawing.js` | `#/a`, inside the lesson |
@@ -61,7 +62,8 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 | Onboarding, student memory | `memory.js` | `#/welcome`, `#/memory` |
 | Modal sheets (settings, account, help, library) | `sheets.js` | — |
 
-Shared modules: `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps and starts them),
+Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch with how the
+lesson explains; words and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps and starts them),
 `dom.js` (`h()` builds elements, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
 bar), `notify.js` (push).
 
@@ -87,8 +89,11 @@ bar), `notify.js` (push).
   together: a course's standing, the level a lesson should be at, the plan in words), `cheat.mjs` (cheat sheets).
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
-- Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`.
-- Lessons: `jobs.mjs` (uploads and lessons from asking to done, and lessons shared between students),
+- Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or
+  notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
+  key. A question nearly every student misses moves up a level, and leaves the bank at the top.
+- Lessons: `jobs.mjs` (uploads and lessons from asking to done, lessons shared between students;
+  a board where many got lost is written again for those who come after: `improve`),
   `jobs/runner.mjs` (spawns the engine, with a watchdog), `jobs/live.mjs` (streams boards over SSE), `jobs/media.mjs`
   (covers, thumbnails), `state.mjs` (engine events → job state), `ledger.mjs` (lessons in the making, upload limits).
 - Accounts and money: `auth.mjs`, `entitlements.mjs` (what a plan allows), `billing.mjs` + `billing-paddle.mjs` (web) +
@@ -151,11 +156,11 @@ The most expensive and most sensitive code: every change here changes cost and q
   (a program solves the question, a second one checks it) or `topic.mjs` (a lesson on an idea: the writer's first turn
   is its thinking, its plan and a program, the second the boards written from its numbers; it takes the boards the idea needs,
   in any order) → `writer.mjs` + `prompts.mjs` + `jsonl.mjs` (the stream of boards) → `pen.mjs` (its drawings) → `check.mjs`
-  (leaks, numbers without a source, words or drawings that do not match; a lesson on an idea, made once for everyone, is read
-  by a check that reasons). `live.mjs` runs all of it. The writer itself does not reason out of sight: on a whole lesson that
+  (leaks, numbers without a source, written sums that are false, words or drawings that do not match: one quick read of all
+  boards that writes what it worked out, then a reasoning one for what was flagged). `live.mjs` runs all of it. The writer itself does not reason out of sight: on a whole lesson that
   runs past 12,000 tokens before its first word, so it thinks in the header's `think`.
   `change.mjs` writes extra boards into a finished lesson (slower, another way, an example).
-- `questions.mjs` writes practice questions as programs, each with a separate program that solves it from the question's
+- `questions.mjs` writes practice questions as programs (one with parts is answered by its last), each with a separate program that solves it from the question's
   words alone. A question whose two answers differ is dropped. A new version of a kept question costs nothing.
 - `board.mjs` is what the agent sees of a lesson, and what it may do on the board: point at an id, a word or a symbol, and
   draw (`<draw>` or its `draw` tool, with the pen), also into a drawing that is there, whose lines stand in SCREEN. `agent.mjs` is the loop of model and
