@@ -58,7 +58,7 @@ const canonAtom = (r) => {
   return c.endsWith('s') && c.length > 2 && !isKnownAtom(c) && isKnownAtom(c.slice(0, -1)) ? c.slice(0, -1) : c;
 };
 
-export function unitFactors(u) {
+function unitFactors(u) {
   const s = normUnit(u);
   if (!s) return {};
   const toks = [];

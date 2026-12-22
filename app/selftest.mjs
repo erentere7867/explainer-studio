@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,7 +22,6 @@ import { openIdeas, wording } from './ideas.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openMemory } from './memory.mjs';
-import { openPractice } from './practice.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { judge, slipText } from './public/js/judge.js';
 import { shownItems } from './routes/agent.mjs';

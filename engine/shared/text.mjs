@@ -1,6 +1,6 @@
 export const LETTERS = 'ABCDEFGH';
 export const LEADING_Q_NUM = /^\s*(?:(?:Q(?:uestion)?|Problem)\s*#?\s*)?(\d{1,3})\s*(?:[.)\]:]|-(?=\s))\s*/i;
-export const LEADING_OPT_LABEL = /^\s*(?:\(?[A-Ha-h]\)|[A-Ha-h][.):])\s*/;
+const LEADING_OPT_LABEL = /^\s*(?:\(?[A-Ha-h]\)|[A-Ha-h][.):])\s*/;
 export const formatOptions = (opts) => (opts || []).map((o, i) => `${LETTERS[i]}) ${o}`).join('   ');
 export const stripOptionLabel = (o) => { const s = String(o ?? '').trim(); return s.replace(LEADING_OPT_LABEL, '').trim() || s; };
 

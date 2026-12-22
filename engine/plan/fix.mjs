@@ -660,7 +660,7 @@ function recoverTarget(ids, target, action, { looseOption = false } = {}) {
   return candidates.size === 1 ? [...candidates][0] : null;
 }
 
-export function recoverBoardCues(board, bi, { invalidTargetsOnly = false, uniqueTiming = true, preserve = false } = {}) {
+function recoverBoardCues(board, bi, { invalidTargetsOnly = false, uniqueTiming = true, preserve = false } = {}) {
   const changes = [];
   if (!Array.isArray(board?.beats) || !board.beats.some((beat) => Array.isArray(beat?.cues) && beat.cues.length)) return changes;
   const ids = invalidTargetsOnly ? null : cueTargetIndex(board);
@@ -764,7 +764,7 @@ function answerCue(board, letter, options) {
 const SHAPE_KINDS = new Set(['point', 'segment', 'arrow', 'circle', 'arc', 'angle', 'rect', 'polygon', 'curve', 'brace', 'label']);
 const pairsOf = (s) => [s.at, s.from, s.to, ...(Array.isArray(s.points) ? s.points : [])].filter(isPair);
 
-export function salvageFigure(fig) {
+function salvageFigure(fig) {
   if (fig?.type !== 'figure' || !Array.isArray(fig.items)) return null;
   const drawings = [], beside = [], shapes = [];
   for (const raw of fig.items) {
@@ -1017,7 +1017,7 @@ export function closeLists(s) {
 // ── Degrade instead of drop ────────────────────────────────────────────────────────────────────
 
 const LIGHT_FIRST = ['note', 'heading', 'text', 'list', 'table', 'math', 'box', 'code'];
-export const isDrawing = (blk) => Boolean(COMPONENTS[blk?.type]) || blk?.type === 'figure' || blk?.type === 'molecule';
+const isDrawing = (blk) => Boolean(COMPONENTS[blk?.type]) || blk?.type === 'figure' || blk?.type === 'molecule';
 const errorAt = (e) => /^boards\[\d+\]\.beats\[(\d+)\]\.(show|cues)\[(\d+)\]/.exec(e?.path || '');
 
 /** What degradeBoard would take out, without changing the board: the drawings among it decide whether a repair is worth a call. */

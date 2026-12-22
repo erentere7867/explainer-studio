@@ -15,7 +15,7 @@ import {
 } from '../shared/question.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
 import { compilePlan } from './compile.mjs';
-import { effectiveStyle, fullSchema } from './schema.mjs';
+import { effectiveStyle } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { cleanSettings, voiceOf } from '../settings.mjs';

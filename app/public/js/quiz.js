@@ -18,7 +18,7 @@ function moved(m, name) {
 }
 
 /** `ask(body)` sends to the server; `after(result, { el, hinted })` gives the buttons shown once a question is over. */
-export function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll = () => {} }) {
+function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll = () => {} }) {
   const feedback = h('div', { class: 'quiz-feedback', 'aria-live': 'polite' }), hints = h('div', { class: 'quiz-hints' });
   let left = q.hints, shown = 0, busy = false;
   const send = async (body) => {

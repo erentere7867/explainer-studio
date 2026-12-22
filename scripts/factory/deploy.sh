@@ -21,7 +21,6 @@ restart() {
     kill "$pid"; for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
   fi
-  (set -a; . ./.env; set +a; node deploy/move-lessons.mjs)
   systemd-run --user --quiet --collect --unit=explainer-live -p WorkingDirectory="$LIVE" -p Restart=on-failure \
     bash -c 'set -a; . ./.env; set +a; exec node app/server.mjs >> app-data/server.log 2>&1 < /dev/null'
   for _ in $(seq 1 40); do

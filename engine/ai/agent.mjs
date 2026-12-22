@@ -12,7 +12,7 @@ const parseArgs = (raw) => {
 };
 
 export async function runTurn({ model, system, messages, tools, ctx = {}, maxSteps = 6, maxTokens = 1500, stage = 'agent', effort,
-  signal, replayState, onEvent = () => {}, log }) {
+  signal, onEvent = () => {}, log }) {
   const byName = new Map(tools.map((t) => [t.name, t])), specs = toolSpecs(tools);
   const added = [], usage = { input: 0, output: 0, thinking: 0, cached: 0 }, t0 = Date.now();
   const done = (stopped, text = '') => ({ added, text, steps, usage, ms: Date.now() - t0, stopped });
@@ -23,7 +23,7 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
     let r;
     try {
       r = await stream(model, { stage, system, messages: [...messages, ...added], tools: specs, ...(last && { toolChoice: 'none' }),
-        maxTokens, effort, signal, replayState, log }, (delta) => onEvent({ type: 'text', delta }));
+        maxTokens, effort, signal, log }, (delta) => onEvent({ type: 'text', delta }));
     } catch (e) {
       if (signal?.aborted) return done('aborted');
       return { ...done('error'), error: e };

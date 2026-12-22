@@ -4,7 +4,7 @@ import { h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { friendly, startIdea, store } from './store.js';
 
-export const KIND = { lesson: 'Lesson', practice: 'Practice', review: 'Review', mock: 'Mock exam' };
+const KIND = { lesson: 'Lesson', practice: 'Practice', review: 'Review', mock: 'Mock exam' };
 export const examLabel = (e) => e?.title || { midterm: 'Midterm', final: 'Final', quiz: 'Quiz' }[e?.kind] || 'Exam';
 export function daysTo(date) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || '');

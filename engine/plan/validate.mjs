@@ -331,7 +331,7 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
 
 export const isBlockingLessonError = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
 export const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
-export const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
+const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
 export const liveBoardReport = (report) => ({ ...report, errors: report.errors.filter((e) => !isBoardWarning(e)), warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] });
 
 export function validatePlan(plan, { live = false } = {}) {

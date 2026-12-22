@@ -1,6 +1,5 @@
 // Job media helpers: image downscaling, cover thumbnails, built page parsing, and orphan cleanup.
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 

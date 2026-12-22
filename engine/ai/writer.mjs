@@ -12,7 +12,7 @@ import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs
 import { readTopicHeader, topicRequest } from './topic.mjs';
 
 export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
-export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
+const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
 
 /**
  * The calls of one lesson share a context: `{ id, llm, ai, record(stage, n, model, result), log }`. Every call's

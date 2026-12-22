@@ -10,11 +10,11 @@ export const PLANS = {
   owner: { id: 'owner', name: 'Owner', rank: 9, monthlyLessons: Infinity, dailyTurns: Infinity, monthlyUsd: Infinity, maxUploadMb: 100, features: ['Unlimited'] },
 };
 export const PAID = ['plus', 'pro'];
-export const STATUSES = ['active', 'trialing', 'past_due', 'canceled', 'expired', 'refunded'];
+const STATUSES = ['active', 'trialing', 'past_due', 'canceled', 'expired', 'refunded'];
 /** Statuses that keep access; a failed renewal (past_due) keeps it while the provider retries the card. */
 const GRANTS = new Set(['active', 'trialing', 'past_due']);
 
-export function periodBounds(now = Date.now()) {
+function periodBounds(now = Date.now()) {
   const d = new Date(now);
   return { monthStart: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1), dayStart: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) };
 }

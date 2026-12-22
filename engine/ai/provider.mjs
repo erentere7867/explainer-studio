@@ -133,10 +133,9 @@ async function buildRequest(m, req, isStream) {
 
 // Recorded answers for the tests: a file per call, <stage>-<n>.txt.
 const replayCount = new Map();
-export const createReplayState = () => new Map();
 function recorded(m, req) {
-  const counts = req.replayState || replayCount, key = `${m.model}|${req.stage}`, n = (counts.get(key) || 0) + 1;
-  counts.set(key, n);
+  const key = `${m.model}|${req.stage}`, n = (replayCount.get(key) || 0) + 1;
+  replayCount.set(key, n);
   let text, finish;
   try { text = readFileSync(join(m.model, `${req.stage}-${n}.txt`), 'utf8'); } catch { throw new Error(`replay: no recorded response ${join(m.model, `${req.stage}-${n}.txt`)}`); }
   const cut = /^%finish (\S+)\n/.exec(text), usage = { input: Math.round((req.system.length + req.messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null };

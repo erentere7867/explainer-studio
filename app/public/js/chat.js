@@ -11,7 +11,7 @@ const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'F
 const dots = () => [h('i'), h('i'), h('i')];
 
 /** Something of the student's as a card that opens it (null when it is gone). */
-export function cardFor(c) {
+function cardFor(c) {
   const row = (path, glyph, title, sub, cls = '') => h('button', { class: `agent-card ${cls}`, onclick: () => go(path) },
     h('span', { class: 'glyph' }, icon(glyph)), h('span', { class: 'what' }, h('b', {}, rich(title)), sub ? h('small', {}, sub) : null), icon('chevron'));
   if (c.type === 'course') {

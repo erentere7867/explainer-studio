@@ -377,19 +377,6 @@ export function dropSegmentAudio(outDir) {
 }
 
 export const livePage = (lesson, part, src) => page(lesson, part, '', null, src);
-
-export function boardStarts(tl, { late = 2.0, spill = 0.3 } = {}) {
-  const bad = [];
-  for (const s of tl.scenes) {
-    const subs = tl.subs.filter((x) => x.t0 >= s.t0 - 1e-6 && x.t0 < s.t1);
-    if (!subs.length) { bad.push(`${s.id}: no narration on this board`); continue; }
-    if (subs[0].t0 - s.t0 > late) bad.push(`${s.id}: the first word comes ${(subs[0].t0 - s.t0).toFixed(2)} s after the board opens`);
-    const over = tl.subs.find((x) => x.t0 < s.t0 - 1e-6 && x.t1 > s.t0 + spill);
-    if (over) bad.push(`${s.id}: "${over.text.slice(0, 40)}" is still being said when this board opens`);
-  }
-  return bad;
-}
-
 function page(lesson, part, scenes, tl, live = null) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(part.label)}</title>
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">

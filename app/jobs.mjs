@@ -2,8 +2,8 @@
 // and telling open pages what changed.
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
-import { copyFile, cp, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { copyFile, cp, link, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { pickCourse } from '../engine/ai/course.mjs';
 import { extractQuestions, readTypedQuestion } from '../engine/ai/extract.mjs';
 import { atEffort } from '../engine/ai/provider.mjs';
@@ -21,7 +21,7 @@ import { clip } from './sqlite.mjs';
 import { applyEvent, coalesce } from './state.mjs';
 
 /** Part of every shared lesson's key: raise it when lessons are written differently enough that old ones should not be reused. */
-export const LESSON_VERSION = 5;
+const LESSON_VERSION = 5;
 const RESTARTED = 'interrupted by a server restart';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const isBusy = (l) => ['queued', 'running'].includes(l?.status);

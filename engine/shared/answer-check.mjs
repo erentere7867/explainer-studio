@@ -10,7 +10,7 @@ const NUM_LOOSE = new RegExp(`${NUM_PART}\\s*(.*)$`);
 export const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
 
 /** Reads a reply as either an option letter or { value, unit }. Set loose=true to allow leading prose and digit spaces. */
-export function parseReply(s, { loose = false } = {}) {
+function parseReply(s, { loose = false } = {}) {
   const t = String(s || '').trim();
   const opt = OPT_RE.exec(t);
   if (opt) return { option: opt[1].toUpperCase() };

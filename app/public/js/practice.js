@@ -2,7 +2,7 @@
 // ideas, a course, a lesson's upload or a topic goes straight to its questions.
 import { fill, fmt, h, icon, plural, scribble, skel, toast } from './dom.js';
 import { go } from './main.js';
-import { countdown, dayText, daysTo, ideaChip, learnButton, nextExam, practicePath } from './plan.js';
+import { countdown, ideaChip, learnButton, nextExam, practicePath } from './plan.js';
 import { choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';

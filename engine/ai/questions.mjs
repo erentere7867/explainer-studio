@@ -20,7 +20,7 @@ export const QUESTION_FORMAT = `{"text":"How many moles of water are in {{mass}}
 - A question answered by a choice: add "options" (2–4); the program has them as the list "options" and decides in code: answer(choice=options[k]); a mistake's value is then the option it leads to. Numeric questions have no "options": the app builds them from the mistakes.
 - idea: the one idea it tests, by the name the request uses.`;
 
-export const QUESTION_SYSTEM = `You write practice questions for a STEM student as small programs: every number the student sees comes from running the program. Write JSON Lines, one question per line, nothing else:
+const QUESTION_SYSTEM = `You write practice questions for a STEM student as small programs: every number the student sees comes from running the program. Write JSON Lines, one question per line, nothing else:
 ${QUESTION_FORMAT}
 ${PROGRAM_RULES}`;
 
@@ -85,7 +85,7 @@ function rng(seed) {
 }
 
 /** Values for the givens: a random draw on each given's grid (seeded, so a version can be made again). */
-export function drawGiven(given, seed) {
+function drawGiven(given, seed) {
   const r = rng(seed), out = {};
   for (const [k, [lo, hi, step]] of Object.entries(given)) {
     const n = Math.floor((hi - lo) / step + 1e-9), places = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
@@ -183,7 +183,7 @@ export async function addCheck(template, { llm, signal, log = () => {} }) {
   return { ok: Boolean(made.question), why: made.why, usage: r.usage };
 }
 
-export function addUsage(total, u) {
+function addUsage(total, u) {
   for (const k of ['input', 'cached', 'output', 'thinking']) total[k] = (total[k] || 0) + (u?.[k] || 0);
   total.cost = total.cost === null || u?.cost == null ? null : (total.cost || 0) + u.cost;
   return total;

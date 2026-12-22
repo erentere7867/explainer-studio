@@ -3,7 +3,7 @@ import { COMPONENTS } from './components.mjs';
 export const QUANTITY_COLORS = ['blue', 'orange', 'green', 'purple', 'grey'];
 export const EMPHASIS_COLORS = ['yellow', 'pink', 'ink', 'muted'];
 
-export const ROLES = {
+const ROLES = {
   question: 'The full question and its options on the board; the narration reads the question itself in full, but not the options (they are on the board). Key data highlighted in its future colour, and a one-line summary "[situation] · [given] · want: [quantity]". No solving.',
   picture: 'The question as a drawing built part by part; the unknown is something you can point at. Ends with a prediction pause on the central puzzle.',
   concept: 'One fundamental the lesson needs, introduced just in time: picture → plain words → symbol → unit → value.',
@@ -75,7 +75,6 @@ export const effectiveStyle = (name) => effective[name] || null;
 const str = { type: 'string', minLength: 1 };
 const id = { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*$' };
 const obj = (properties, required) => ({ type: 'object', properties, ...(required?.length ? { required } : {}), additionalProperties: false });
-const common = { id, side: { enum: ['left', 'right'] }, at: str };
 const MARKUP = 'Board text markup: $TeX$ inline (\\ce{} for chemistry), **bold**, {colour|phrase} for a coloured phrase, ' +
   '{colour#id|phrase} to make it highlightable by a cue, ==yellow== emphasis. In TeX: \\blue{...} \\orange{...} etc.';
 
@@ -145,20 +144,6 @@ export const planSchema = obj({
     }, ['say']) },
   }, ['role', 'title', 'beats']) },
 }, ['version', 'style', 'label', 'topic', 'colors', 'key_sentence', 'answer', 'boards']);
-
-export function fullSchema() {
-  const withCommon = (type, s, required = []) => ({ ...s, properties: { type: { const: type }, ...common, ...s.properties },
-    required: ['type', ...required, ...(s.required || [])] });
-  const definitions = {};
-  for (const [t, c] of Object.entries(COMPONENTS)) definitions[t] = withCommon(t, c.params, ['id']);
-  for (const [t, b] of Object.entries(BLOCKS)) if (t !== 'figure') definitions[t] = withCommon(t, b.schema, t === 'options' ? ['id'] : []);
-  const ref = (t) => ({ $ref: `#/definitions/${t}` });
-  definitions.figure = withCommon('figure', obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { anyOf: Object.keys(COMPONENTS).map((t) => ({ allOf: [ref(t), { properties: { side: false, at: false } }] })) } } }, ['items']));
-  const s = structuredClone(planSchema);
-  s.properties.boards.items.properties.beats.items.properties.show = { type: 'array', items: { anyOf: Object.keys(definitions).map(ref) } };
-  return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Grademaxx lesson plan', ...s, definitions };
-}
-
 function compactType(s) {
   if (!s) return '';
   if (s.enum) return s.enum[0] === 'blue' && s.enum.includes('muted') ? '' : `:${s.enum.join('|')}`;

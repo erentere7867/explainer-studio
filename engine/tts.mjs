@@ -30,7 +30,7 @@ export const isLibraModel = (model) => /^libra/i.test(model || '');
 export const KOKORO_VOICES = { af_heart: 'warm American female (default)', af_bella: 'bright American female', af_nicole: 'soft American female',
   am_michael: 'steady American male', am_fenrir: 'deep American male', am_puck: 'upbeat American male',
   bf_emma: 'clear British female', bm_george: 'calm British male', bm_fable: 'storytelling British male' };
-export const isKokoroModel = (model) => /^kokoro/i.test(model || '');
+const isKokoroModel = (model) => /^kokoro/i.test(model || '');
 const resolveLibra = (voice) => (isKokoroModel(voice.model)
   ? { voice: voice.name in KOKORO_VOICES ? voice.name : 'af_heart', style: 'plain', lang: voice.lang || 'en' }
   : { voice: libraVoice(process.env.LIBRA_VOICE || voice.name), style: libraStyle(voice.tone || voice.style), lang: voice.lang || 'en' });

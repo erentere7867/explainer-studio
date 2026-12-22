@@ -176,6 +176,8 @@ await test('python: runs allowed code, refuses dangerous code', async () => {
   assert.equal((await runPythonAsync('import math\nprint(math.sqrt(16))')).stdout.trim(), '4.0');
   assert.match(screenPython('import os\nos.system("ls")'), /import of os/);
   assert.match(screenPython('open("x")'), /open/);
+  assert.equal(screenPython('import re, random\nmistake("m", 1, "left the switch open (no current)")\nre.compile("a")'), null);
+  assert.match(screenPython('x = "a"; eval(x)'), /eval/);
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 const fakeLesson = { short: 'Test', voice: { model: 'fake' }, pace: false };
@@ -456,10 +458,8 @@ for (const [badBlock, error] of [
   assert.equal(tl.scenes.length, boards.length);
   for (let i = 1; i < tl.scenes.length; i++) assert.ok(Math.abs(tl.scenes[i].t0 - tl.scenes[i - 1].t1) < 1e-6);
   assert.ok(Math.abs(tl.dur - feed.segments.reduce((a, x) => a + x.dur, 0)) < 0.01);
-  const { boardStarts } = await import('../build.mjs');
-  assert.deepEqual(boardStarts(tl), []); // every board opens on its own first words, after joining
-  const shifted = structuredClone(tl); shifted.subs.forEach((x) => { x.t0 += 1.5; x.t1 += 1.5; }); // a drift
-  assert.ok(boardStarts(shifted).some((x) => /still being said/.test(x)));
+  // Every board opens on its own first words, after joining, with nothing of the one before still being said.
+  for (const x of tl.scenes) assert.ok(tl.subs.find((w) => w.t0 >= x.t0 - 1e-6).t0 - x.t0 < 2 && !tl.subs.some((w) => w.t0 < x.t0 - 1e-6 && w.t1 > x.t0 + 0.3), x.id);
   assert.match(readFileSync(join(out, 'live.html'), 'utf8'), /window\.LIVE = \{"src":"live.json"\}/);
   // Only compressed audio is kept: the joined lesson's and each board's AAC, no WAV or raw PCM.
   const { readdirSync, existsSync } = await import('node:fs');
@@ -1414,7 +1414,7 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
 });
 
 await test('extract: repairs ," "} / ," ":} and unescaped LaTeX backslashes, preserves \\n, retries once at low', async () => {
-  const { EXTRACT_LEAN_SYSTEM, extractQuestions, parseExtractLine, readTypedQuestion, repairJsonText } = await import('./extract.mjs');
+  const { EXTRACT_LEAN_SYSTEM, extractQuestions, readTypedQuestion, repairJsonText } = await import('./extract.mjs'), parseExtractLine = (l) => JSON.parse(repairJsonText(l));
 
   // Prompt rules: no "spoken" requested; covers Roman-numeral MCQs, cropped fragments, per-question data, security line
   assert.doesNotMatch(EXTRACT_LEAN_SYSTEM, /"spoken"/);
@@ -1666,7 +1666,7 @@ await test('live: lessonStream.pushDelta streams header and boards incrementally
 
 await test('compound units, a model without its address, a character split between chunks, many cuts, a title that is not markup, no path out of the folder', async () => {
   const { inUnit, unitKey } = await import('../shared/units.mjs');
-  const { complete, consumeSse, createReplayState } = await import('./provider.mjs');
+  const { complete, consumeSse } = await import('./provider.mjs');
   const { mapTime, buildPart } = await import('../build.mjs');
   const { serve } = await import('../render.mjs');
   const { S, B, T } = await import('../dsl.mjs');
@@ -1681,17 +1681,6 @@ await test('compound units, a model without its address, a character split betwe
 
   // M12: openai:<model> without @base-url fails cleanly
   await assert.rejects(() => complete('openai:gpt-4o', { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }] }), /requires @<base-url>/);
-
-  // M11: scoped replayState isolates concurrent runs on the same replay directory
-  const rDir = mkdtempSync(join(tmpdir(), 'replay-iso-'));
-  writeFileSync(join(rDir, 'stage-1.txt'), 'first');
-  const sA = createReplayState(), sB = createReplayState();
-  const [resA, resB] = await Promise.all([
-    complete(`replay:${rDir}`, { stage: 'stage', system: '', messages: [{ role: 'user', content: 'a' }], replayState: sA }),
-    complete(`replay:${rDir}`, { stage: 'stage', system: '', messages: [{ role: 'user', content: 'b' }], replayState: sB }),
-  ]);
-  assert.equal(resA.text, 'first');
-  assert.equal(resB.text, 'first');
 
   // L2: consumeSse flushes multi-byte UTF-8 trailing chunk
   const utf8Event = Buffer.from('data: ΔH = −72 kJ');

@@ -289,7 +289,7 @@ export function setTheme(t) {
 
 // The look (Settings › Style) is kept per device like the theme; index.html applies it before the first paint.
 // Board and Lab are dark only, so the browser chrome takes their ground colour.
-export const LOOKS = ['studio', 'board', 'lab'];
+const LOOKS = ['studio', 'board', 'lab'];
 const LOOK_CHROME = { board: '#000000', lab: '#0d0d0c' };
 export const look = () => { try { const v = localStorage.getItem('es-look'); return LOOKS.includes(v) ? v : 'studio'; } catch { return 'studio'; } };
 export function setLook(l) {

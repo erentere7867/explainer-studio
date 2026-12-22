@@ -1,7 +1,6 @@
 // Extracts study questions OR structured lecture notes/slides/syllabi from one streamed JSON object (items arrive one by one).
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
-import { jsonrepair } from 'jsonrepair';
 import { normalizeQuestion } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -86,19 +85,6 @@ export function repairJsonText(text) {
   }
   return out;
 }
-
-export function parseExtractLine(line) {
-  const s = String(line ?? '').trim().replace(/,$/, '');
-  if (!s || s.startsWith('```')) return null;
-  const fixed = repairJsonText(s);
-  let obj;
-  try { obj = JSON.parse(fixed); }
-  catch {
-    try { obj = JSON.parse(jsonrepair(fixed)); } catch { return null; }
-  }
-  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
-}
-
 function normalizeTopic(raw, index, subject = '') {
   const title = String(raw?.title || raw?.topic || '').replace(/\s+/g, ' ').trim().slice(0, 90);
   if (!title) return null;

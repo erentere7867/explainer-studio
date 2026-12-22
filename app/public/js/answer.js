@@ -13,7 +13,7 @@ const show = (v) => {
 
 export const canCheckAnswer = (solved) => Boolean(solved && (solved.option || Number.isFinite(solved.value)));
 
-export const answerKey = (solved) => (solved ? JSON.stringify([solved.option ?? null, solved.value ?? null, solved.unit || '', solved.idea || '', solved.trap || '']) : '');
+const answerKey = (solved) => (solved ? JSON.stringify([solved.option ?? null, solved.value ?? null, solved.unit || '', solved.idea || '', solved.trap || '']) : '');
 
 /** What a first wrong try is told: the slip or its shape, never the answer. */
 export const diagHint = (diag, solved) => slipText({ ...diag, unit: solved?.unit }) || 'Not quite yet: check your setup and try once more.';
@@ -54,7 +54,7 @@ export function submitAnswer(solved, typed) {
   return writeState(key, { tries, open, verdict: d.correct, diag: d, lastTyped: text });
 }
 
-export function revealAnswer(solved) {
+function revealAnswer(solved) {
   if (!canCheckAnswer(solved)) return null;
   const key = answerKey(solved), prev = readState(key);
   return writeState(key, { ...prev, open: true });
