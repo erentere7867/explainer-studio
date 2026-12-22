@@ -3,7 +3,7 @@
 
 const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, exp: Math.exp, ln: Math.log, log: Math.log10, log10: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
 // A number as a program writes it, 9e9 included: read whole, so its "e9" is never taken for a name.
-const NUMBER = '\\d+\\.?\\d*(?:e[+-]?\\d+)?';
+const NUMBER = '(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?';
 const TOKEN = new RegExp(`${NUMBER}|[a-z_][a-z0-9_]*|\\*\\*|[-+*/^()]`, 'gi');
 const MAX_CACHE = 512;
 const compiled = new Map();
@@ -25,8 +25,8 @@ const whole = (src) => (src.match(TOKEN) || []).join('') === src.replace(/\s+/g,
 /** An expression as people and TeX write it ("v = \frac{1,200 × 3²}{2}", "Math.sin(x)", "6 ÷ 2 =") in the form read here. */
 export const plainExpr = (src) => (whole(src) ? src : src.replace(/^\s*[A-Za-z]\w*(?:\(\s*[a-z]\s*\))?\s*=(?!=)|=\s*$/g, '').replace(/\b(?:Math|numpy|np|math)\./g, '')
   .replace(/\\left|\\right|\$|\\[,;:! ]/g, '').replace(/\\(?:text|mathrm)\{[^{}]*\}/g, '').replace(/(\d)(?:,|\{,\})(?=\d{3}(?!\d))/g, '$1')
-  .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))').replace(/\\(?:cdot|times)(?![A-Za-z])|[×·]/g, '*').replace(/\\div(?![A-Za-z])|÷/g, '/').replace(/√/g, 'sqrt')
-  .replace(/\\([A-Za-z]+)/g, '$1').replace(/\{/g, '(').replace(/\}/g, ')').replace(/−/g, '-').replace(/²/g, '^2').replace(/³/g, '^3').replace(/π/g, 'pi').replace(/°/g, '*pi/180'));
+  .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))').replace(/\\(?:cdot|times)(?![A-Za-z])|[×·]/g, '*').replace(/\\div(?![A-Za-z])|÷/g, '/').replace(/√\s*(\d+(?:\.\d+)?|π)/g, 'sqrt($1)').replace(/√/g, 'sqrt').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (m) => `^(${[...m].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).map((d) => (d < 0 ? '-' : d)).join('')})`)
+  .replace(/\\([A-Za-z]+)/g, '$1').replace(/\{/g, '(').replace(/\}/g, ')').replace(/−/g, '-').replace(/π/g, 'pi').replace(/°/g, '*pi/180'));
 export const exprNames = (src) => [...new Set((plainExpr(src).match(TOKEN) || []).filter((t) => /^[a-z_]/i.test(t) && !Object.hasOwn(FN, t) && t !== 'pi' && t !== 'e'))];
 
 export function parseExpr(src) {
@@ -40,7 +40,7 @@ export function parseExpr(src) {
     if (t === undefined) throw new Error(`expression "${src}" ends early`);
     if (t === '(') { const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return e; }
     if (t === '-') { const e = power(); return (s) => -e(s); }
-    if (/^\d/.test(t)) { const v = Number(t); return () => v; }
+    if (/^[\d.]/.test(t)) { const v = Number(t); return () => v; }
     if (t === 'pi') return () => Math.PI;
     if (t === 'e') return () => Math.E;
     if (Object.hasOwn(FN, t)) { if (next() !== '(') throw new Error(`${t} needs ( in "${src}"`); const e = sum(); if (next() !== ')') throw new Error(`missing ) in "${src}"`); return (s) => FN[t](e(s)); }

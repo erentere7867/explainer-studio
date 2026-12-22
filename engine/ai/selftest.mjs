@@ -1158,6 +1158,19 @@ await test('practice: questions, their ranges and their programs are read in any
     assert.equal(got.length, 2, written.slice(0, 40));
   }
 });
+await test('answers: a right answer counts however the student writes it, and a wrong one never does', async () => {
+  const { diagnoseReply } = await import('../shared/answer-check.mjs');
+  const q = (value, unit, options = [], option = null) => ({ unit, options, facts: {}, mistakes: [], answer: { option, value, unit } });
+  for (const [asked, right, wrong] of [
+    [q(405000, 'N/C'), ['4.05e5', '4,05×10^5', '4.05 x 10^5 N/C', '4.05·10⁵ N/C', '405 kN/C', '405,000', '405.000', '405 000 N/C', 'E = 4.05*10**5 V/m', '≈4.05 10^5', 'the answer is 405000'], ['405', '4.05e6', '-405000', '4.05', 'N/C', 'no idea', '4.05e5 J']],
+    [q(0.5, 'm'), ['.5', '0,5', '1/2 m', '50 cm', '½'], ['5', '1/3', '0.5 s', '1/2 cm']], [q(-2.5, ''), ['−2.5', '-5/2', '- 2,5', 'minus 2.5'], ['2.5', '-25']], [q(2591, 'J'), ['2,591', '2.591 kJ'], ['2.591', '2.591 J']],
+    [q(Math.SQRT1_2, ''), ['√2/2', '1/√2', 'sin(45°)', '0,707'], ['√3/2']], [q(60, '°'), ['60', '60 deg', 'π/3', '1.047 rad'], ['π/6', '1.047']], [q(12, 'm/s²'), ['12 m/s^2', '12 ms⁻²', '12 N/kg'], ['12 m/s']],
+    [q(20, 'N', ['9 N', '20 N', '5 N'], 'B'), ['b)', 'option B', '20', '20.0 N'], ['A', '9', '21.5', 'both']],
+  ]) {
+    for (const r of right) assert.equal(diagnoseReply(asked, r).correct, true, `${asked.answer.value} ${asked.unit}: ${r}`);
+    for (const r of wrong) assert.equal(diagnoseReply(asked, r).correct, false, `${asked.answer.value} ${asked.unit}: ${r}`);
+  }
+});
 await test('extract: a reading written another way is read as it is meant, without asking again', async () => {
   const { extractQuestions } = await import('./extract.mjs');
   const read = async (answer) => {

@@ -21,6 +21,6 @@ export function slipText({ why, mistake, unit = '' }) {
 /** A typed answer against a lesson's checked one: { correct, why, mistake }, or null when it cannot be read. */
 export function judge(typed, solved) {
   if (!solved) return null;
-  const d = diagnoseReply({ options: [], unit: solved.unit || '', mistakes: solved.mistakes || [], answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } }, typed, { tol: 0.01, loose: true });
+  const d = diagnoseReply({ options: [], unit: solved.unit || '', mistakes: solved.mistakes || [], answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } }, typed, { tol: 0.01 });
   return d.why === 'unreadable' ? null : { correct: d.correct, why: d.why || null, mistake: d.mistake?.says || null };
 }
