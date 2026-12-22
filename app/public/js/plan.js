@@ -1,10 +1,10 @@
-// The plan as every screen shows it: exams and how far they are, and a step (learn, practise, review, mock exam) with what
+// The plan as every screen shows it: exams and how far they are, and a step (learn, practise, review, mock exam, cheat sheet) with what
 // starting it does. The steps themselves are worked out by the server (GET /api/study).
 import { h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { friendly, startIdea, store } from './store.js';
 
-const KIND = { lesson: 'Lesson', practice: 'Practice', review: 'Review', mock: 'Mock exam' };
+const KIND = { lesson: 'Lesson', practice: 'Practice', review: 'Review', mock: 'Mock exam', sheet: 'Cheat sheet' };
 export const examLabel = (e) => e?.title || { midterm: 'Midterm', final: 'Final', quiz: 'Quiz' }[e?.kind] || 'Exam';
 export function daysTo(date) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || '');
@@ -33,6 +33,7 @@ export async function learn({ idea, topic, courseId = null }) {
 }
 export function runStep(s) {
   if (s.kind === 'lesson') return s.lesson ? go(`/l/${s.lesson.job}/${s.lesson.part}`) : learn({ idea: s.ideas[0], courseId: s.course });
+  if (s.kind === 'sheet') return go(`/cheat/course/${s.course}`);
   return go(practicePath({ ideas: s.kind === 'mock' ? [] : s.ideas, course: s.course, mode: { mock: 'exam', review: 'review' }[s.kind], title: s.kind === 'review' ? 'Review' : '' }));
 }
 /** A step as a row to tap. */

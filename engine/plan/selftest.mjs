@@ -323,6 +323,22 @@ await test('fit: harmless slips are put right without a model call or a lost blo
   prepareBoard(plan, flat);
   assert.deepEqual(flat.beats, [{ say: 'All in one.', show: [{ type: 'text', text: 'x' }] }]);
 });
+await test('fit: the other ways a model writes a drawing, a table or a list are drawn as they are', () => {
+  const sketch = (shape, more = {}) => ({ type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [{ id: 'a', kind: 'arrow', from: [1, 1], to: [5, 4] }, shape], ...more }), nodes = [{ id: 'q', label: 'Charge q' }, { id: 'e', label: 'Field E' }];
+  for (const block of [
+    { type: 'list', items: 'abcdefghi'.split('') }, { type: 'table', headers: ['a', 'b'], rows: [['1', '2']] }, { type: 'table', rows: [{ name: 'a', v: 1 }, { name: 'b', v: 2 }] }, { type: 'math', tex: '\\frac{a}{b' }, { type: 'text', text: 'the \\vec{E} field and the {red|force}' },
+    sketch({ id: 'a', kind: 'arrow', x1: 1, y1: 1, x2: 2, y2: 2 }), sketch({ kind: 'arrow', start: [1, 1], end: [2, 2] }, { x: undefined, y: undefined }), sketch({ id: 'c', kind: 'circle', center: [3, 3], radius: 1 }, { x: [10, 0] }), sketch({ id: 'r', kind: 'rect', at: [1, 1], width: 2, height: 1 }),
+    sketch({ id: 'k', kind: 'curve', expr: 'y = \\frac{x^2}{10}' }), { type: 'sketch', id: 's', x: [0, 4], y: [0, 4], elements: [{ id: 'p', kind: 'point', x: 2, y: 9 }] }, { type: 'graph', id: 'g', x: [4, 0], y: [0, 16], curves: [{ expr: 'f(x) = x²' }] },
+    { type: 'diagram', id: 'd', nodes, edges: [['q', 'Field E', 'makes'], ['q', 'q'], ['q', 'nowhere']] }, { type: 'diagram', id: 'd', nodes: ['Charge', 'Field'], arrows: [{ from: 'Charge', to: 'field' }] },
+    { type: 'number_line', id: 'n', min: 0, max: 10, points: [{ value: 12 }] }, { type: 'number_line', id: 'n', min: 10, max: 0, step: 0.01, points: [{ id: 'a', value: 3 }] }, { type: 'bars', id: 'b', rows: { heat: 3, work: 5 } }, { type: 'bars', id: 'b', rows: [{ label: 'heat', value: '3' }] },
+  ]) {
+    const board = { role: 'idea', title: 'The idea', beats: [{ say: 'Look at the board.', show: [block] }] }, plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    const { errors } = validateBoard(plan, 0);
+    assert.deepEqual(errors.filter((e) => e.code !== 'UNTRACED_NUMBER'), [], JSON.stringify(board.beats[0].show[0]));
+    assert.equal(board.beats[0].show.length, 1);
+  }
+});
 await test('fit: what says too little to be a board stays an error', () => {
   for (const fields of [{ beats: null }, { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] }, { beats: [{ say: 'Start here.', show: [{ type: 'text', text: null }] }] }, { beats: [{ show: [] }] }]) {
     const board = { role: 'idea', title: 'The idea', ...fields }, plan = { ...structuredClone(ref), boards: [board] };

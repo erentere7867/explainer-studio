@@ -141,6 +141,9 @@ await test('what to do next: foundations first, a lesson before its practice, sp
   assert.equal(steps.find((s) => s.kind === 'mock').date, '2026-12-15');
   assert.ok(steps.every((s) => s.date < '2026-12-17') && p.days.length > 1 && p.days[0].minutes <= 25);
   assert.equal(typeof p.ready.k, 'number');
+  const lastDays = (date) => plan({ courses: [{ id: 'k', name: 'K', exam: exam(date), ideas: ['a', 'b'] }], states: new Map([['a', weakA]]) });
+  assert.deepEqual(lastDays(today).days[0].steps.map((s) => [s.kind, s.ideas[0]]), [['sheet', undefined], ['practice', 'a']]); // nothing new on the day itself
+  assert.deepEqual([lastDays(today).left.map((x) => x.idea), lastDays('2026-12-11').days[0].steps.at(-1).kind], [['b'], 'sheet']);
   const cram = plan({ courses: [{ id: 'k', name: 'K', exam: exam('2026-12-11'), ideas: Array.from({ length: 12 }, (_, i) => `i${i}`) }] });
   assert.ok(cram.days[0].minutes <= 45 && cram.left.length >= 8); // what does not fit is said, not crammed
   let known = step(null, { kind: 'watched', at: now - 30 * DAY });

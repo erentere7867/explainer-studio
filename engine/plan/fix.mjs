@@ -1,7 +1,8 @@
 // Boards put right after they are fitted to the schema (fit.mjs): text and TeX, cues, numbers, layout, and what cannot stand taken out.
 import { COLORS } from '../dsl.mjs';
 import { SPOKEN_SYMBOL, STAGE_DIRECTION, VOICE_DIRECTION, mapSpoken, sayAloud, sayMarkup, speakFormulas, speakSymbols, spokenFormula, spokenSymbol } from '../shared/speech.mjs';
-import { mathSpans, splitMath } from '../shared/text.mjs';
+import { plainExpr } from '../shared/expr.mjs';
+import { mathSpans, splitMath, unmarked } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr } from './components.mjs';
 import { fitBoard } from './fit.mjs';
@@ -413,23 +414,8 @@ function recoverBoardCues(board, bi, { invalidTargetsOnly = false, uniqueTiming 
 
 // ── Structural board fixes & verified answer checks ────────────────────────────────────────────
 
-function cleanArithmeticLHS(raw) {
-  let s = (raw.split(/\\Rightarrow|\\rightarrow|\\to|=>|->|;|,|\\quad|\\qquad|:/).pop() || '')
-    .replace(/\$/g, ' ').replace(/(\d)(?:\\[,;:! ]|\{,\})\s*(?=\d{3}(?!\d))/g, '$1')
-    .replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1');
-  for (let i = 0; i < 3; i++) s = s.replace(/\\(?:blue|orange|green|purple|grey|yellow|pink|mathrm|mathbf)\{([^{}]*)\}/g, '$1').replace(/\\(?:text|cancel)\{([^}\d]*)\}/g, ' ');
-  s = s.replace(/\\(?:left|right)([()[\]|.])/g, '$1');
-  for (let m; (m = /\\(?:frac|tfrac|dfrac)\{/.exec(s));) {
-    const end1 = closing(s, m.index + m[0].length - 1);
-    if (end1 < 0) break;
-    const rest = s.slice(end1).match(/^\s*\{/);
-    if (!rest) break;
-    const open2 = end1 + rest[0].length - 1, end2 = closing(s, open2);
-    if (end2 < 0) break;
-    s = `${s.slice(0, m.index)}((${s.slice(m.index + m[0].length, end1 - 1)})/(${s.slice(open2 + 1, end2 - 1)}))${s.slice(end2)}`;
-  }
-  return s.replace(/\\(?:times|cdot)(?![A-Za-z])|[×·]/g, '*').replace(/\\div(?![A-Za-z])|÷/g, '/').replace(/−/g, '-').replace(/\\ /g, ' ').trim();
-}
+/** The sum just before an "=", readable as an expression. */
+const sumBefore = (raw) => plainExpr(unmarked(raw.split(/\\Rightarrow|\\rightarrow|\\to|=>|->|;|,|\\quad|\\qquad|:/).pop() || '').replace(/\\(?:text|cancel)\{[^}\d]*\}/g, ' ')).trim();
 
 function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
   const strings = [];
@@ -440,7 +426,7 @@ function verifyEquationLHS(board, eNumber, nonOptionValues, scope) {
     const parts = str.split(/(?<![!<>=])=(?!=)/);
     for (let j = 1; j < parts.length; j++) {
       if (!numbersIn(parts[j]).includes(eNumber)) continue;
-      const expr = cleanArithmeticLHS(parts[j - 1]);
+      const expr = sumBefore(parts[j - 1]);
       if (!expr || !/[+\-*/^]/.test(expr)) continue;
       let val;
       try {

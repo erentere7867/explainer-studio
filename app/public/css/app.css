@@ -1088,7 +1088,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .step b { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .step small { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step .kind { color: var(--k); font-weight: 600; }
-.k-lesson { --k: var(--k-lesson); } .k-review { --k: var(--k-review); } .k-practice { --k: var(--k-drill); } .k-mock { --k: var(--k-mock); }
+.k-lesson { --k: var(--k-lesson); } .k-sheet { --k: var(--k-lesson); } .k-review { --k: var(--k-review); } .k-practice { --k: var(--k-drill); } .k-mock { --k: var(--k-mock); }
 .step .min { color: var(--ink-2); font-size: var(--fs-sm); white-space: nowrap; }
 .plan-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s4) var(--s5); border-top: 1px solid var(--line); }
 .plan-start { padding: var(--s5); display: grid; gap: var(--s3); justify-items: start; }

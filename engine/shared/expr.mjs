@@ -23,14 +23,14 @@ export function evalExpr(src, scope) {
 
 const whole = (src) => (src.match(TOKEN) || []).join('') === src.replace(/\s+/g, '');
 /** An expression as people and TeX write it ("v = \frac{1,200 × 3²}{2}", "Math.sin(x)", "6 ÷ 2 =") in the form read here. */
-const plain = (src) => (whole(src) ? src : src.replace(/^\s*[A-Za-z]\w*(?:\(\s*[a-z]\s*\))?\s*=(?!=)|=\s*$/g, '').replace(/\b(?:Math|numpy|np|math)\./g, '')
+export const plainExpr = (src) => (whole(src) ? src : src.replace(/^\s*[A-Za-z]\w*(?:\(\s*[a-z]\s*\))?\s*=(?!=)|=\s*$/g, '').replace(/\b(?:Math|numpy|np|math)\./g, '')
   .replace(/\\left|\\right|\$|\\[,;:! ]/g, '').replace(/\\(?:text|mathrm)\{[^{}]*\}/g, '').replace(/(\d)(?:,|\{,\})(?=\d{3}(?!\d))/g, '$1')
   .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))').replace(/\\(?:cdot|times)(?![A-Za-z])|[×·]/g, '*').replace(/\\div(?![A-Za-z])|÷/g, '/').replace(/√/g, 'sqrt')
   .replace(/\\([A-Za-z]+)/g, '$1').replace(/\{/g, '(').replace(/\}/g, ')').replace(/−/g, '-').replace(/²/g, '^2').replace(/³/g, '^3').replace(/π/g, 'pi').replace(/°/g, '*pi/180'));
-export const exprNames = (src) => [...new Set((plain(src).match(TOKEN) || []).filter((t) => /^[a-z_]/i.test(t) && !Object.hasOwn(FN, t) && t !== 'pi' && t !== 'e'))];
+export const exprNames = (src) => [...new Set((plainExpr(src).match(TOKEN) || []).filter((t) => /^[a-z_]/i.test(t) && !Object.hasOwn(FN, t) && t !== 'pi' && t !== 'e'))];
 
 export function parseExpr(src) {
-  const read = plain(src), toks = read.match(TOKEN);
+  const read = plainExpr(src), toks = read.match(TOKEN);
   if (!toks || !whole(read)) throw new Error(`cannot read expression "${src}"`);
   toks.forEach((t, k) => { if (t === '**') toks[k] = '^'; }); // Python's power
   let i = 0;

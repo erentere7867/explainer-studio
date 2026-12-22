@@ -91,7 +91,7 @@ export function openLearner(dbArg) {
 }
 
 // ── What to do next ─────────────────────────────────────────────────────────────────────────────
-const MINUTES = { lesson: 7, practice: 5, mock: 20 };
+const MINUTES = { lesson: 7, practice: 5, mock: 20, sheet: 5 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
@@ -129,8 +129,12 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
     ready[c.id] = order.length ? Math.round((100 * order.reduce((sum, id) => sum + (states.has(id) ? mastery(states.get(id), now) : 0), 0)) / order.length) : null;
     const mock = c.exam && until >= 3 && order.length >= 3 ? { kind: 'mock', course: c.id, ideas: order, minutes: MINUTES.mock, title: 'Timed mock exam', why: `like the real ${c.exam.label.toLowerCase()}` } : null;
     if (mock && until - 2 < horizon) put(until - 2, last, mock);
+    // The day of the exam is for what was already learned, starting from its sheet; the evening before ends with it.
+    const seen = (id) => Boolean(states.get(id)?.watched || states.get(id)?.tries), final = c.exam && until <= 1 && order.some(seen), examDay = final && until <= 0;
+    const sheet = () => final && put(0, 0, { kind: 'sheet', course: c.id, ideas: [], minutes: MINUTES.sheet, title: 'Read the cheat sheet', why: 'what the course comes down to' }, Infinity);
+    if (examDay) sheet();
     const work = order.filter((id) => !placed.has(id) && !['secure'].includes(statusOf(states.get(id), now))).map((id, pos) => {
-      const s = states.get(id), taught = Boolean(s?.watched || s?.tries), k = mastery(s, now), steps = [];
+      const s = states.get(id), taught = seen(id), k = mastery(s, now), steps = [];
       if (!taught || (s.tries >= 2 && k < 0.25 && s.watched < 2)) steps.push({ kind: 'lesson', gain: 0.45 * (1 - k) });
       steps.push({ kind: 'practice', gain: 0.35 * (1 - k) });
       const minutes = steps.reduce((n, x) => n + MINUTES[x.kind], 0);
@@ -139,7 +143,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
     let room = (last + 1) * perDay - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
     const kept = new Set();
-    for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room) { kept.add(w); room -= w.minutes; }
+    for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room && (!examDay || seen(w.id))) { kept.add(w); room -= w.minutes; }
     // Time to spare is spread over the days instead of spent on the first one.
     const pace = Math.min(perDay, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / (last + 1))));
     let from = 0;
@@ -153,6 +157,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       }
       placed.add(w.id);
     }
+    if (!examDay) sheet();
   }
   // Nothing planned for a course: what is weakest anywhere still deserves a few minutes.
   if (!days[0].steps.length) for (const [id] of [...states].filter(([id, s]) => !placed.has(id) && ['weak', 'learning', 'fading'].includes(statusOf(s, now))).sort((a, b) => mastery(a[1], now) - mastery(b[1], now)).slice(0, 3)) {
