@@ -41,7 +41,7 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
           }
           const over = type === 'drawing' ? drawn[o.to] : undefined;
           if (type === 'drawing') drawn[o.to] = o.id;
-          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale, ...(over && { over, dur: 0.4 }), frames: fig.frames }));
+          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale, ...(over && { over, dur: 0.4 }), frames: fig.frames, code: params.code?.join('\n') }));
         }
       }
     }

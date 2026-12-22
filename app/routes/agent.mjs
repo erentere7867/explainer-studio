@@ -2,7 +2,8 @@
 // checked sentence by sentence as it streams. When the student goes quiet, or the window grows long, the conversation is
 // wrapped up: what should last goes to their notes, and the next window opens with a short summary.
 import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
-import { calcScope, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { calcScope, linesOf, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
 import { cleanSettings } from '../../engine/settings.mjs';
@@ -162,7 +163,18 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
 
       const vet = place.lesson ? { scope: calcScope(place.lesson.plan), values: turnValues(place.lesson.plan, place.at.screen, message), boardCount: place.lesson.plan.boards.length, validTargets: place.at.screen ? parseValidTargets(place.at.screen) : null } : {};
       let raw = '', tags = tagStream(), part = [], dropped = 0;
-      const all = [], parts = [], cards = new Set(), said = (events) => { for (const e of vetEvents(events, vet)) if (e.type === 'dropped') console.log(`agent ${uid}: ${e.name} not shown (${e.why}): ${clip(e.body, 80)}`); else { part.push(e); all.push(e); emit(e); } };
+      // What the page gets goes out in order; a drawing is worked out first, and what follows it waits those 0.1 seconds.
+      let line = Promise.resolve();
+      const send = (e) => { line = line.then(() => emit(e)); };
+      const draw = async (e) => {
+        const base = e.attrs.on ? linesOf(place.at?.screen, e.attrs.on) : null, own = e.body.split('\n'), about = { program: place.lesson?.plan.program, facts: vet.scope };
+        if (!base) delete e.attrs.on;
+        const [now, before] = await runPen([{ ...about, code: [...(base || []), ...own] }, { ...about, code: base || [] }]);
+        for (const x of now.errors) console.log(`agent ${uid}: drawing: ${x}`);
+        const had = new Set(before.panels.flatMap((p) => p.shapes.map((s) => s.id))), fresh = now.panels.flatMap((p) => p.shapes.map((s) => s.id)).filter((id) => !had.has(id));
+        if (fresh.length) { Object.assign(e, { panels: now.panels, ...(base && { fresh }) }); emit(e); }
+      };
+      const all = [], parts = [], cards = new Set(), said = (events) => { for (const e of vetEvents(events, vet)) if (e.type === 'dropped') console.log(`agent ${uid}: ${e.name} not shown (${e.why}): ${clip(e.body, 80)}`); else { part.push(e); all.push(e); if (e.name === 'draw') line = line.then(() => draw(e)); else send(e); } };
       const flush = (final) => {
         for (let m; raw && ((m = SENTENCE.exec(raw)) || final);) { const s = m ? m[0] : raw; raw = raw.slice(s.length); if (leaked(s)) dropped++; else said(tags.push(s)); }
         if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
@@ -173,14 +185,17 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);
-          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) emit({ type: 'doing', label }); return; }
+          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) send({ type: 'doing', label }); return; }
           const { ui } = e, fresh = (ui.cards || []).filter((x) => { const k = JSON.stringify(x); return !cards.has(k) && cards.add(k); });
-          if (fresh.length) emit({ type: 'cards', cards: fresh });
-          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) emit({ ...ui[k], type: k });
-          if (ui.refresh) emit({ type: 'refresh', what: ui.refresh });
-          if (ui.open) emit({ type: 'open', to: ui.open });
+          if (fresh.length) send({ type: 'cards', cards: fresh });
+          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) send({ ...ui[k], type: k });
+          if (ui.refresh) send({ type: 'refresh', what: ui.refresh });
+          if (ui.open) send({ type: 'open', to: ui.open });
         } });
       flush(true);
+      await line;
+      const there = (e) => e.name !== 'draw' || e.panels;
+      parts.forEach((p, i) => { parts[i] = p.filter(there); });
       if (dropped) { console.log(`agent ${uid}: ${dropped} sentence(s) of leaked reasoning not shown`); for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = m.content.split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((x) => !leaked(x)).join('').trim(); }
       const stopped = r.stopped === 'error' || r.stopped === 'aborted', added = stopped ? whole(r.added) : r.added;
       // What the student saw is kept beside what was written, when the two differ (marks, worked-out numbers).
@@ -189,7 +204,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.job && { jobId: place.job.id, part: place.part }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
       if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: FAILED, ...(!added.length && { unsent: true }) }); return; }
       if (r.stopped === 'aborted') return;
-      if (!all.length && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
+      if (!all.some(there) && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
       if (place.lesson) learned(user, place, intent, all);
       emit({ type: 'done' });
       if (w.card.length + size(w.messages) + size(added) > WINDOW_CHARS) wrap(user, { keep: TAIL });

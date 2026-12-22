@@ -48,7 +48,7 @@ export const Box = (kind, title, s, o = {}) => block('words', `<div class="box $
 export const Table = (rows, o = {}) => block('rows', `<table class="tbl">${rows.map((r, i) => `<tr class="row">${r.map((c) => (i ? `<td>${words(c)}</td>` : `<th>${words(c)}</th>`)).join('')}</tr>`).join('')}</table>`, o);
 export const Code = (lines, o = {}) => block('rows', `<pre class="code">${lines.map((l) => `<div class="row">${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ' '}</div>`).join('')}</pre>`, o);
 export const Svg = (w, h, inner, o = {}) => {
-  const frames = o.frames ? ` data-frames='${escapeHtml(JSON.stringify(o.frames))}'` : '';
+  const frames = o.frames ? ` data-frames='${escapeHtml(JSON.stringify(o.frames))}' data-code='${escapeHtml(o.code || '')}'` : '';
   return block('draw', `<svg class="svg"${frames} viewBox="0 0 ${w} ${h}" style="width:${w * (o.scale || 1.6)}px">${inner}</svg>`, o);
 };
 export const Mol = (spec, o = {}) => block('mol', `<div class="mol" data-spec='${escapeHtml(JSON.stringify(spec))}' style="height:${spec.height || 420}px"></div>`, o);

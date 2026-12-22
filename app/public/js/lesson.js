@@ -516,6 +516,7 @@ export function lessonView(root, jobId, part) {
 
   function onState(s) {
     const was = st.playing; st = s;
+    if (s.playing && !was) board.clearMarks(); // the lesson goes on: what the tutor drew was about this moment
     if (poster && (s.playing || s.t > 0.3)) dropPoster();
     if (s.rev !== rev) { rev = s.rev; boards = P.boards(); drawThumbs(boards, s.building ? lesson()?.explanation : null); lastBoard = -1; tutor.load(); }
     if (s.playing !== lastPlaying) {

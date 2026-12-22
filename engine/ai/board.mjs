@@ -9,12 +9,12 @@ import { formatOptions, unmarked } from '../shared/text.mjs';
 
 const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
-  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'], seek: ['board'], verdict: ['status'],
+  tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'], seek: ['board'], verdict: ['status'], draw: [],
 };
 const OFFERS = ['edit', 'detour', 'slower', 'example', 'quiz'];
 const OFFER_WORDS = { practice: 'quiz', practise: 'quiz', question: 'quiz', again: 'slower', step: 'slower', alternative: 'detour', another: 'detour', explain: 'detour', rewrite: 'edit', change: 'edit' };
 const offerOf = (kind) => { const k = String(kind).trim().toLowerCase(); return OFFERS.find((o) => k && (o.startsWith(k) || k.startsWith(o))) || OFFER_WORDS[k]; };
-const WITH_BODY = new Set(['note', 'offer']);
+const WITH_BODY = new Set(['note', 'offer', 'draw']);
 const MARK_TAGS = new Set(['circle', 'underline', 'box', 'highlight', 'arrow', 'tick', 'cross', 'note']);
 const COORD_RE = /^\d{1,4}\s*,\s*\d{1,4}$/;
 const INK_RE = /^ink:\d+$/;
@@ -111,11 +111,12 @@ export function tagStream() {
       if (selfClose || !bodied) { out.push({ type: 'tag', name, attrs, body: name === 'note' ? attrs.text || '' : '' }); buf = buf.slice(all.length); continue; }
       const end = buf.indexOf(`</${name}>`, all.length);
       if (end < 0) {
-        if (!final && buf.length < 600) return out;
+        if (!final && buf.length < (name === 'draw' ? 4000 : 600)) return out;
         out.push({ type: 'tag', name, attrs, body: buf.slice(all.length).replace(/<[^>]*>?/g, '').trim() });
         buf = ''; continue;
       }
-      out.push({ type: 'tag', name, attrs, body: buf.slice(all.length, end).replace(/<[^>]*>/g, '').trim() });
+      const body = buf.slice(all.length, end);
+      out.push({ type: 'tag', name, attrs, body: name === 'draw' ? body.replace(/^\s*\n|\s+$/g, '') : body.replace(/<[^>]*>/g, '').trim() });
       buf = buf.slice(end + name.length + 3);
     }
   };
@@ -180,8 +181,12 @@ function oneStep(t, values, failCache) {
   return false;
 }
 
+const bare = (s) => String(s).replace(/\\(?:blue|orange|green|purple|grey|yellow|pink|text|mathrm|mathbf|vec|left|right|[,;:! ])/g, '').replace(/[\s{}$_^*]/g, '');
+/** What a mark can point at: the ids on the screen, the words and symbols written there (`text`), and, once the reply has a
+ *  drawing of its own (`drew`), what is in that: the page looks for it. */
 export function parseValidTargets(screen) {
   const ids = new Set();
+  ids.text = bare(screen || '');
   for (const line of String(screen || '').split('\n')) {
     const m = /^\s*- (\S+) \[/.exec(line);
     if (m) ids.add(m[1]);
@@ -191,7 +196,8 @@ export function parseValidTargets(screen) {
 
 const isValidTarget = (ref, validTargets) => {
   const r = String(ref || '').trim();
-  return Boolean(r) && (validTargets.has(r) || INK_RE.test(r) || COORD_RE.test(r));
+  const [, id, words] = /^([\w.]+):(.+)$/.exec(r) || [];
+  return Boolean(r) && (validTargets.has(r) || INK_RE.test(r) || COORD_RE.test(r) || validTargets.drew || validTargets.text.includes(bare(validTargets.has(id) ? words : r)));
 };
 
 // Angles: "cos(60°)" is in degrees, and so is trig of a whole number of degrees ("cos(60)"), which no tutor means in
@@ -237,6 +243,7 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
       out.push({ type: 'text', text, flag, expr });
       continue;
     }
+    if (name === 'draw') { if (validTargets) validTargets.drew = true; if (body) out.push({ type: 'tag', name, attrs: attrs.on ? { on: attrs.on.trim().replace(/^#/, '') } : {}, body: body.slice(0, 4000) }); continue; }
     if (!values || !TAGS[name] || TAGS[name].some((k) => !attrs[k])) continue;
     if (MARK_TAGS.has(name)) for (const k of TAGS[name]) attrs[k] = attrs[k].trim().replace(/^#/, '');
     if (MARK_TAGS.has(name) && validTargets && TAGS[name].some((k) => !isValidTarget(attrs[k], validTargets))) {
@@ -261,6 +268,13 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
     out.push({ type: 'tag', name, attrs: Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, v.slice(0, k === 'request' ? 300 : 80)])), body: body.slice(0, 200) });
   }
   return out;
+}
+
+/** The lines of a drawing that is on the screen (they stand under it there), or null. */
+export function linesOf(screen, id) {
+  const all = String(screen || '').split('\n'), at = all.findIndex((l) => l.startsWith(`- ${id} [drawing]`)), lines = [];
+  for (let i = at + 1; at >= 0 && all[i]?.startsWith('   | '); i++) lines.push(all[i].slice(5));
+  return lines.length ? lines : null;
 }
 
 export function turnValues(plan, screen = '', message = '') {

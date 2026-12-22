@@ -826,9 +826,9 @@ await test('live: a question with the reader\'s fields gets its board at once, f
   assert.doesNotMatch(plannerUserText, /"beats":/); // qboard is not dumped into the prompt
 });
 await test('tutor: a tag written loosely means the same: other quotes, names, words and signs', async () => {
-  const { calcScope, tagStream, turnValues, vetEvents } = await import('./board.mjs');
+  const { calcScope, parseValidTargets, tagStream, turnValues, vetEvents } = await import('./board.mjs');
   const plan = { facts: { V: { value: 24.02, unit: 'L' }, n: { value: 2, unit: 'mol' } }, boards: [{ beats: [] }, { beats: [] }] };
-  const read = (text) => { const t = tagStream(); return vetEvents([...[...text].flatMap((c) => t.push(c)), ...t.end()], { scope: calcScope(plan), values: turnValues(plan), boardCount: 2, validTargets: new Set(['b1', 'b2']) }); };
+  const read = (text) => { const t = tagStream(); return vetEvents([...[...text].flatMap((c) => t.push(c)), ...t.end()], { scope: calcScope(plan), values: turnValues(plan), boardCount: 2, validTargets: parseValidTargets('- b1 [text] 1,1 9×9: one\n- b2 [text] 1,1 9×9: two') }); };
   const tag = (text) => read(text).filter((e) => e.type === 'tag').map((e) => `${e.name} ${e.attrs.target || e.attrs.at || e.attrs.board || e.attrs.status || e.attrs.kind}`).join('; ');
   for (const t of ["<circle target='b1'/>", '<Circle id="#b1">', '<circle target=b1 />']) assert.equal(tag(`Look ${t} here`), 'circle b1', t);
   assert.equal(tag('<underline target="b1, b2"/>'), 'underline b1; underline b2');
@@ -1975,6 +1975,9 @@ await test('marks land only on what is on the screen; a number one step from the
     tag('tick', { at: 'ink:1' }), tag('cross', { at: 'bad_ref' }), tag('note', { at: '400,300' }, 'slope = m'), tag('note', { at: 'missing_el' }, 'dropped')], { scope: {}, values: [], validTargets });
   assert.deepEqual(out.filter((e) => e.type === 'tag').map((e) => e.name), ['circle', 'underline', 'arrow', 'tick', 'note']);
   assert.equal(out.filter((e) => e.why === 'unknown target').length, 4);
+  // A place is also what stands there: a symbol, words, or either within one block; and anything of a drawing just made.
+  const marks = (...targets) => vetEvents(targets.map((target) => tag('circle', { target })), { scope: {}, values: [], validTargets }).filter((e) => e.type === 'tag').map((e) => e.attrs.target);
+  assert.deepEqual(marks('mx', 'y = mx', 'eq2:b', '\\blue{mx}', 'slope'), ['mx', 'y = mx', 'eq2:b', '\\blue{mx}']);
   const values = [{ name: 'H', value: 1.008 }, { name: 'O', value: 16.0 }, ...Array.from({ length: 40 }, (_, i) => ({ name: 'screen', value: 100 + i * 17 }))], failCache = new Set();
   const said = vetEvents([{ type: 'text', text: 'Two H weigh 2.016, water is 18.016, bogus is 53.79 and 53.79.' }], { scope: {}, values, failCache });
   assert.deepEqual(said.filter((e) => e.flag === 'unverified').map((e) => e.text), ['53.79', '53.79']);
@@ -2073,6 +2076,18 @@ await test('pen: true to scale, dashed stays dashed, and no label lies on anothe
   assert.match(drawPen(flat).parts.find(([id]) => id === 'surface')[1], /<circle class="f"[^>]*stroke-dasharray/); // the player draws a "d" line as one stroke: a dashed one fades in
   assert.deepEqual(labelRuns('v (m/s)').filter((r) => r.math).map((r) => r.t), ['v']); // units stand upright, symbols lean
   assert.deepEqual(labelRuns('E_in = 12 V').map((r) => [r.t, r.shift || 0, Boolean(r.math)]), [['E', 0, true], ['in', 1, false], [' = 12 ', 0, false], ['V', 0, false]]);
+});
+await test('the tutor draws: a program with < and > and blank lines in it, whole, however it is cut up on the way', async () => {
+  const { linesOf, tagStream, vetEvents } = await import('./board.mjs');
+  const text = 'See:\n<draw on="#s">\nfor i in range(3):\n    if 1 < i > 0: point((i, 0), "<b>")\n\narrow((0, 0), (1, 1))\n</draw>\nThere. <circle target="s.b"/>';
+  for (const size of [1, 7, 500]) {
+    const t = tagStream(), events = vetEvents([...text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')).flatMap((c) => t.push(c)), ...t.end()], { values: null });
+    const [draw] = events.filter((e) => e.type === 'tag');
+    assert.deepEqual([draw.name, draw.attrs, draw.body], ['draw', { on: 's' }, 'for i in range(3):\n    if 1 < i > 0: point((i, 0), "<b>")\n\narrow((0, 0), (1, 1))']);
+    assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join('').replace(/\s+/g, ' ').trim(), 'See: There.');
+  }
+  const screen = 'SCREEN: board 1 "T"\n- b0 [text] 1,1 9×9: x\n- s [drawing] 1,1 9×9\n   | ball()\n   |   point((0, 0))\n   - s.ball [part] 1,1 9×9: ball\n- d [drawing] 1,1 9×9';
+  assert.deepEqual([linesOf(screen, 's'), linesOf(screen, 'd'), linesOf(screen, 'b0'), linesOf(null, 's')], [['ball()', '  point((0, 0))'], null, null, null]);
 });
 await test('pen: on a board, parts come with the words, and a picture drawn again takes the place of the one before', async () => {
   const { drawBoard } = await import('./pen.mjs'), { prepareBoard, settleBoard } = await import('../plan/fix.mjs'), { lessonContext } = await import('../plan/validate.mjs'), { compileBoard } = await import('../plan/compile.mjs'), { buildSegment } = await import('../build.mjs');

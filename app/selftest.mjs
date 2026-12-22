@@ -422,6 +422,13 @@ try {
     assert.equal(check.find((e) => e.name === 'verdict').attrs.status, 'wrong');
     assert.deepEqual((await get('/api/study', 'student')).slips.map((x) => x.says), ['forgot the factor 1/2']);
     assert.equal((await get(`/api/agent?lesson=${first.id}/${first.part}`, 'student')).items.length, 4);
+    // It draws on the drawing that is there, from that drawing's own lines and the lesson's numbers; what draws nothing is not shown.
+    const drew = await say('draw it', { place: { lesson: { ...place.lesson, screen: `${place.lesson.screen}\n- s [drawing] 1,1 9×9\n   | circle((0, 0), 2, "ball")` } } }), [pic, ...more] = drew.filter((e) => e.name === 'draw');
+    assert.deepEqual([more.length, pic.attrs, pic.fresh, pic.panels[0].shapes.map((x) => x.label)], [0, { on: 's' }, ['new'], ['ball', 'new']]);
+    assert.deepEqual(drew.filter((e) => e.type !== 'text' && e.type !== 'done').map((e) => e.name), ['draw', 'circle']); // in the order they were written
+    const chat = await say('draw a ball');
+    assert.deepEqual(chat.filter((e) => e.name === 'draw').map((e) => [e.attrs, e.panels[0].shapes[0].label]), [[{}, 'ball']]);
+    assert.ok((await get('/api/agent', 'student')).items.at(-1).events.some((e) => e.panels)); // it is there when they come back
     assert.equal((await say('hi', { place }, 'other')).status, 404); // another student's lesson
   });
 

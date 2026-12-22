@@ -22,7 +22,7 @@ function graph({ el }, layer, readout) {
   // The lesson's own page is 1920×1080, as this layer is: a point there is a point here.
   const out = (node, x, y) => new DOMPoint(x, y).matrixTransform(node.getScreenCTM());
   const curves = [...el.querySelectorAll('[data-curve]')].map((path) => ({ color: getComputedStyle(path).stroke, pts: [...path.getAttribute('d').matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => out(path, +m[1], +m[2])) }));
-  const name = (label) => (label || '').replace(/\s*\(.*\)$/, ''), unit = (label) => /\(([^)]*)\)/.exec(label || '')?.[1] || '';
+  const name = (label) => (label || '').replace(/\s*\(.*\)$/, ''), unit = (label) => (/\(([^)]*)\)/.exec(label || '')?.[1] || '').replace(/\^\{?(-?\d)\}?/g, (_, d) => ({ 2: '²', 3: '³', '-1': '⁻¹', '-2': '⁻²' })[d] || `^${d}`);
   readout.textContent = 'Slide along the graph to read it';
   return (e) => {
     const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(layer.getScreenCTM().inverse()), here = at.matrixTransform(part.getScreenCTM().inverse());
