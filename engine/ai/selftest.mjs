@@ -1151,6 +1151,23 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
 });
 
+await test('extract: a reading written another way is read as it is meant, without asking again', async () => {
+  const { extractQuestions } = await import('./extract.mjs');
+  const read = async (answer) => {
+    const dir = mkdtempSync(join(tmpdir(), 'reading-'));
+    writeFileSync(join(dir, 'extract-1.txt'), typeof answer === 'string' ? answer : JSON.stringify(answer)); // a second call would find no answer and fail
+    return extractQuestions({ text: 'x', llm: `replay:${dir}` });
+  };
+  const head = { is_study_question: 'true', material_type: 'questions', subject: 'physics' }, q = { number: 1, text: 'What is the force on a 2 kg mass at 3 m/s²?', options: ['5 N', '6 N'] }, { text, ...rest } = q;
+  for (const questions of [q, [{ ...rest, question: text }], [{ ...q, options: { A: '5 N', B: '6 N' } }], [{ ...q, options: [{ label: 'A', text: '5 N' }, { label: 'B', text: '6 N' }] }], [{ ...q, options: 'A) 5 N\nB) 6 N' }]]) {
+    const [got] = (await read({ ...head, questions })).questions;
+    assert.deepEqual([got.text, got.options], [q.text, q.options], JSON.stringify(questions));
+  }
+  const [parts] = (await read({ ...head, constants: { g: '9.8 m/s²' }, questions: [{ text: 'A mass is pushed.', parts: ['(a) Find F.', { label: 'b', text: 'Find W.' }], key: 'b' }] })).questions;
+  assert.deepEqual([parts.text, parts.key], ['A mass is pushed.\n(a) Find F.\nFind W.', 'B']);
+  const notes = await read({ ...head, material_type: 'notes', topics: ["Gauss's law", 'Electric flux'], exams: [{ kind: 'Midterm 1', date: '22 December 2026' }, { date: '05.01.2027' }, { date: 'soon' }] });
+  assert.deepEqual([notes.topics.map((t) => t.title), notes.exams.map((e) => [e.kind, e.date])], [["Gauss's law", 'Electric flux'], [['midterm', '2026-12-22'], ['exam', '2027-01-05']]]);
+});
 await test('voice: a finished lesson is recorded again board by board, whatever else its plan holds', async () => {
   const { liveFeed } = await import('./live.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'voice-')), plan = { ...structuredClone(good), options: { kept: 'by an older version' } };

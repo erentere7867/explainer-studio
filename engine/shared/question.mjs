@@ -34,8 +34,14 @@ export function readingFields(text, raw = {}) {
   return out;
 }
 
+const asText = (v) => (v == null ? '' : Array.isArray(v) ? v.map(asText).join('\n') : typeof v === 'object' ? asText(v.text ?? v.value ?? v.question ?? Object.values(v).at(-1)) : String(v));
+/** The words of a question under any of the names a reader gives them, with its parts below them. */
+export const questionText = (raw) => [raw?.text ?? raw?.question ?? raw?.prompt ?? raw?.statement ?? raw?.stem, raw?.parts ?? raw?.subquestions ?? raw?.sub_questions].map(asText).filter(Boolean).join('\n').trim();
+/** Choices given as a list, as {"A": "…"}, as objects or in one string. */
+const choices = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : String(v ?? '').split(/\n|(?<=\s)(?=\(?[A-H][).]\s)/)).map((x) => stripOptionLabel(asText(x))).filter(Boolean);
+
 export function normalizeQuestion(raw, index) {
-  let qtext = String(raw?.text || '').trim();
+  let qtext = questionText(raw);
   if (!qtext) return null;
   let number = Number.isInteger(raw?.number) && raw.number > 0 && raw.number < 1000 ? raw.number : null;
   const lead = LEADING_Q_NUM.exec(qtext);
@@ -45,8 +51,8 @@ export function normalizeQuestion(raw, index) {
   }
   return {
     id: `q${String(index + 1).padStart(2, '0')}`, ...(number && { number }), text: qtext,
-    options: Array.isArray(raw.options) ? raw.options.map(stripOptionLabel) : [],
-    key: /^[A-H]$/.test(raw.key || '') ? raw.key : null,
+    options: choices(raw.options ?? raw.choices),
+    key: /^\W*([A-H])(?:\W|$)/i.exec(raw.key ?? '')?.[1].toUpperCase() ?? null,
     ...readingFields(qtext, raw),
   };
 }
