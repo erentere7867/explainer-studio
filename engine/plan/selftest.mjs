@@ -1186,6 +1186,7 @@ await test('a lesson\'s length is judged by its own budget; the engine\'s openin
   assert.match(order({ ...topic, boards: [topic.boards[1], card, ...topic.boards] })[0] || '', /title/);
 });
 await test('shared expr evaluator: zero-dependency parsing, caching, prototype safety, and components re-export', () => {
+  for (const [written, value] of [['f(x) = 1,200 × 3', 3600], ['\\frac{x^2}{2} + \\sqrt{4}', 4], ['Math.sin(pi/2) − 1', 0], ['6 ÷ 2 =', 3], ['3²·2', 18]]) assert.equal(evalExpr(written, { x: 2 }), value, written); // as people and TeX write it
   assert.equal(sharedEvalExpr, evalExpr);
   assert.equal(sharedEvalExpr('x^2 + 2(x - 1)', 3), 13);
   assert.equal(typeof sharedParseExpr('sin(x) + cos(x)'), 'function');

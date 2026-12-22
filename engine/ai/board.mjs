@@ -12,7 +12,8 @@ const TAGS = {
   tick: ['at'], cross: ['at'], note: ['at'], clear: [], calc: ['expr'], offer: ['kind'], seek: ['board'], verdict: ['status'],
 };
 const OFFERS = ['edit', 'detour', 'slower', 'example', 'quiz'];
-const VERDICTS = ['right', 'partial', 'wrong'];
+const OFFER_WORDS = { practice: 'quiz', practise: 'quiz', question: 'quiz', again: 'slower', step: 'slower', alternative: 'detour', another: 'detour', explain: 'detour', rewrite: 'edit', change: 'edit' };
+const offerOf = (kind) => { const k = String(kind).trim().toLowerCase(); return OFFERS.find((o) => k && (o.startsWith(k) || k.startsWith(o))) || OFFER_WORDS[k]; };
 const WITH_BODY = new Set(['note', 'offer']);
 const MARK_TAGS = new Set(['circle', 'underline', 'box', 'highlight', 'arrow', 'tick', 'cross', 'note']);
 const COORD_RE = /^\d{1,4}\s*,\s*\d{1,4}$/;
@@ -74,7 +75,16 @@ export function formatValue(v, digits = 4) {
   return String(+v.toPrecision(digits));
 }
 
-const parseAttrs = (s) => Object.fromEntries([...s.matchAll(/([a-z]+)\s*=\s*"([^"]*)"/g)].map((m) => [m[1], m[2]]));
+const ATTRS = String.raw`(?:\s+[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>/]+))*`, OPEN = new RegExp(`^<([a-z]+)(${ATTRS})\\s*(/?)>`, 'i');
+const OTHER_NAMES = { target: ['at', 'id'], at: ['target', 'id'], board: ['to', 'id', 'target'], expr: ['expression'], unit: ['units'], status: ['result'], kind: ['type'] };
+/** A tag's attributes, also under a name close to the one it takes. */
+function parseAttrs(s, name) {
+  const attrs = Object.fromEntries([...s.matchAll(/([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>/]+))/gi)].map((m) => [m[1].toLowerCase(), m[2] ?? m[3] ?? m[4]]));
+  for (const k of [...TAGS[name], 'unit']) if (attrs[k] === undefined) { const other = OTHER_NAMES[k]?.find((x) => attrs[x] !== undefined); if (other) attrs[k] = attrs[other]; }
+  return attrs;
+}
+/** A tag still being written. */
+const UNFINISHED = new RegExp(`^</?[a-z]*(?:${ATTRS}(?:\\s+[a-z]*(?:\\s*=\\s*(?:"[^"]*|'[^']*|[^\\s"'<>]*))?|\\s*/?))?$`, 'i');
 
 export function tagStream() {
   let buf = '';
@@ -88,23 +98,24 @@ export function tagStream() {
         return out;
       }
       if (lt > 0) { out.push({ type: 'text', text: buf.slice(0, lt) }); buf = buf.slice(lt); continue; }
-      const open = /^<([a-z]+)((?:\s+[a-z]+\s*=\s*"[^"]*")*)\s*(\/?)>/.exec(buf);
+      const open = OPEN.exec(buf);
       if (!open) {
-        if (!final && (/^<[a-z]*(?:\s+[a-z]*\s*=?\s*"?[^"<>]*"?)*\s*\/?$/.test(buf) || /^<\/[a-z]*$/.test(buf)) && buf.length < 300) return out;
-        const closing = /^<\/[a-z]+>/.exec(buf);
+        if (!final && buf.length < 300 && UNFINISHED.test(buf)) return out;
+        const closing = /^<\/[a-z]+>/i.exec(buf);
         if (closing) { buf = buf.slice(closing[0].length); continue; }
         out.push({ type: 'text', text: '<' }); buf = buf.slice(1); continue;
       }
-      const [all, name, attrStr, selfClose] = open;
+      const [all, said, attrStr, selfClose] = open, name = said.toLowerCase();
       if (!TAGS[name]) { buf = buf.slice(all.length); continue; }
-      if (selfClose || !WITH_BODY.has(name)) { out.push({ type: 'tag', name, attrs: parseAttrs(attrStr), body: '' }); buf = buf.slice(all.length); continue; }
+      const attrs = parseAttrs(attrStr, name), bodied = WITH_BODY.has(name) || (name === 'calc' && !attrs.expr);
+      if (selfClose || !bodied) { out.push({ type: 'tag', name, attrs, body: name === 'note' ? attrs.text || '' : '' }); buf = buf.slice(all.length); continue; }
       const end = buf.indexOf(`</${name}>`, all.length);
       if (end < 0) {
         if (!final && buf.length < 600) return out;
-        out.push({ type: 'tag', name, attrs: parseAttrs(attrStr), body: buf.slice(all.length).replace(/<[^>]*>?/g, '').trim() });
+        out.push({ type: 'tag', name, attrs, body: buf.slice(all.length).replace(/<[^>]*>?/g, '').trim() });
         buf = ''; continue;
       }
-      out.push({ type: 'tag', name, attrs: parseAttrs(attrStr), body: buf.slice(all.length, end).replace(/<[^>]*>/g, '').trim() });
+      out.push({ type: 'tag', name, attrs, body: buf.slice(all.length, end).replace(/<[^>]*>/g, '').trim() });
       buf = buf.slice(end + name.length + 3);
     }
   };
@@ -191,8 +202,8 @@ const degrees = (expr) => expr.replace(/(\d+(?:\.\d+)?)\s*°/g, '($1*pi/180)')
 /** Checks a piece of reply before it is shown. In a lesson (`values`: its known numbers) a number that nothing here gives is
  *  flagged, and marks must land on something on screen; outside one, only <calc> is worked out and the rest is text. */
 export function vetEvents(events, { scope = {}, values = null, boardCount = 0, validTargets = null, failCache = new Set() } = {}) {
-  const out = [];
-  for (const e of events) {
+  const out = [], many = (e) => (e.type === 'tag' && MARK_TAGS.has(e.name) && /^#?[\w:]+(?:\s*,\s*#?[A-Za-z][\w:]*)+$/.test(e.attrs.target || '') ? e.attrs.target.split(',').map((t) => ({ ...e, attrs: { ...e.attrs, target: t.trim() } })) : [e]);
+  for (const e of events.flatMap(many)) {
     if (e.type === 'text' && !values) { out.push(e); continue; }
     if (e.type === 'text') {
       let at = 0;
@@ -207,7 +218,7 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
     }
     const { name, attrs, body } = e;
     if (name === 'calc') {
-      const expr = degrees(attrs.expr || '');
+      const expr = degrees(attrs.expr || body || '');
       let text, flag = 'computed';
       try {
         const localScope = attrs.vars !== undefined ? { ...scope, ...parseCalcVars(attrs.vars) } : scope;
@@ -227,18 +238,20 @@ export function vetEvents(events, { scope = {}, values = null, boardCount = 0, v
       continue;
     }
     if (!values || !TAGS[name] || TAGS[name].some((k) => !attrs[k])) continue;
+    if (MARK_TAGS.has(name)) for (const k of TAGS[name]) attrs[k] = attrs[k].trim().replace(/^#/, '');
     if (MARK_TAGS.has(name) && validTargets && TAGS[name].some((k) => !isValidTarget(attrs[k], validTargets))) {
       out.push({ type: 'dropped', name, body: body || TAGS[name].map((k) => attrs[k]).join('->'), why: 'unknown target' });
       continue;
     }
-    if (name === 'offer' && !OFFERS.includes(attrs.kind)) continue;
+    if (name === 'offer') { attrs.kind = offerOf(attrs.kind); if (!attrs.kind) continue; }
     if (name === 'seek') {
-      const n = Number(attrs.board);
+      const n = Number(/\d+/.exec(attrs.board)?.[0]);
       if (Number.isInteger(n) && n >= 1 && (!boardCount || n <= boardCount)) out.push({ type: 'tag', name, attrs: { board: String(n) }, body: '' });
       continue;
     }
     if (name === 'verdict') {
-      if (VERDICTS.includes(attrs.status)) out.push({ type: 'tag', name, attrs: { status: attrs.status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }) }, body: '' });
+      const status = /wrong|incorrect|not/i.test(attrs.status) ? 'wrong' : /partial|partly|almost/i.test(attrs.status) ? 'partial' : /right|correct/i.test(attrs.status) ? 'right' : null;
+      if (status) out.push({ type: 'tag', name, attrs: { status, ...(attrs.mistake && { mistake: String(attrs.mistake).slice(0, 120) }) }, body: '' });
       continue;
     }
     if (name === 'note' && (!body || body.length > 60 || numbersIn(body).some((t) => !matchNumber(t, values).ok && !oneStep(t, values, failCache)))) {

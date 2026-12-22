@@ -836,6 +836,17 @@ await test('live: a question with the reader\'s fields gets its board at once, f
   assert.match(plannerUserText, /starting AFTER the question board \(already playing; do not write it again\)/);
   assert.doesNotMatch(plannerUserText, /"beats":/); // qboard is not dumped into the prompt
 });
+await test('tutor: a tag written loosely means the same: other quotes, names, words and signs', async () => {
+  const { calcScope, tagStream, turnValues, vetEvents } = await import('./board.mjs');
+  const plan = { facts: { V: { value: 24.02, unit: 'L' }, n: { value: 2, unit: 'mol' } }, boards: [{ beats: [] }, { beats: [] }] };
+  const read = (text) => { const t = tagStream(); return vetEvents([...[...text].flatMap((c) => t.push(c)), ...t.end()], { scope: calcScope(plan), values: turnValues(plan), boardCount: 2, validTargets: new Set(['b1', 'b2']) }); };
+  const tag = (text) => read(text).filter((e) => e.type === 'tag').map((e) => `${e.name} ${e.attrs.target || e.attrs.at || e.attrs.board || e.attrs.status || e.attrs.kind}`).join('; ');
+  for (const t of ["<circle target='b1'/>", '<Circle id="#b1">', '<circle target=b1 />']) assert.equal(tag(`Look ${t} here`), 'circle b1', t);
+  assert.equal(tag('<underline target="b1, b2"/>'), 'underline b1; underline b2');
+  assert.deepEqual(['<seek to="Board 2"/>', '<verdict status="incorrect"/>', '<verdict status="partially right"/>', '<offer kind="practice">Quiz me</offer>'].map(tag), ['seek 2', 'verdict wrong', 'verdict partial', 'offer quiz']);
+  for (const c of ["<calc expr='V/n' unit='L/mol'/>", '<calc expression="V ÷ n =" units="L/mol"/>', '<calc unit="L/mol">\\frac{V}{n}</calc>']) assert.ok(read(c).some((e) => e.text === '12.01 L/mol' && e.flag === 'computed'), c);
+  assert.equal(read('if a < b then a').map((e) => e.text).join(''), 'if a < b then a');
+});
 await test('tutor: tags are passed on whole as they stream in; unknown and broken tags never show as text', async () => {
   const { tagStream } = await import('./board.mjs');
   const reply = 'Look at <circle target="p_heat"/>the heat: it is 74.16 kJ. <bogus x="1"/>Then <note at="1200,300">ΔV = 0.0197 m³</note> and x < 3.<arrow from="a"';

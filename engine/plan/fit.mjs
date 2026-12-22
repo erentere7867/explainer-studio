@@ -4,7 +4,7 @@
 import katex from 'katex';
 import { SUB, SUP_MAP } from '../shared/speech.mjs';
 import { splitMath } from '../shared/text.mjs';
-import { COMPONENTS, evalExpr, parseExpr } from './components.mjs';
+import { COMPONENTS, evalExpr } from './components.mjs';
 import { BLOCKS, blockFieldSchema, planSchema } from './schema.mjs';
 
 const BOARD = planSchema.properties.boards.items, BEAT = BOARD.properties.beats.items, CUE = BEAT.properties.cues.items, DERIVED = BOARD.properties.derived.items;
@@ -115,13 +115,6 @@ const nums = (...xs) => xs.every(Number.isFinite);
 const swap = (o, a, b) => { if (o?.[a] > o?.[b]) [o[a], o[b]] = [o[b], o[a]]; };
 /** A step for an axis this long that leaves it readable. */
 const niceStep = (span) => { const p = 10 ** Math.floor(Math.log10(span / 10)); return [1, 2, 5, 10].map((k) => +(k * p).toPrecision(1)).find((x) => span / x <= 12); };
-/** "y = \frac{x^2}{10}" or "Math.sin(x)" as the drawings read a formula. */
-function plainExpr(expr) {
-  try { parseExpr(expr); return expr; } catch {}
-  return expr.replace(/^\s*(?:y|[a-z]\(\s*x\s*\))\s*=\s*/i, '').replace(/\b(?:Math|numpy|np|math)\./g, '').replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))')
-    .replace(/\\left|\\right|\$/g, '').replace(/\\(?:cdot|times)|[×·]/g, '*').replace(/\\([a-z]+)/g, '$1').replace(/\{/g, '(').replace(/\}/g, ')').replace(/−/g, '-').replace(/²/g, '^2').replace(/³/g, '^3');
-}
-
 /** Other ways to write a drawing's parts, before they are fitted to its schema. */
 const WRITTEN = {
   sketch(b) {
@@ -150,7 +143,7 @@ const WRITTEN = {
   },
 };
 
-/** Ranges the right way round and wide enough, formulas as the drawings read them, arrows between parts that exist. */
+/** Ranges the right way round and wide enough, arrows between parts that exist. */
 const DRAWN = {
   sketch(b) {
     for (const s of b.shapes) {
@@ -163,7 +156,6 @@ const DRAWN = {
         if (c < a) c += 360;
         s.start = Math.round(a * 10) / 10; s.end = Math.round(c * 10) / 10; delete s.from; delete s.to;
       }
-      if (s.expr) s.expr = plainExpr(s.expr);
     }
     const pts = b.shapes.flatMap((s) => [s.at, s.from, s.to, ...(s.points || [])]).filter(isPair);
     for (const [i, k] of ['x', 'y'].entries()) {
@@ -172,8 +164,8 @@ const DRAWN = {
       else if (at.length) b[k] = [Math.floor(Math.min(...at)) - 1, Math.ceil(Math.max(...at)) + 1];
     }
   },
-  graph(b) { for (const k of ['x', 'y', 'shade']) swap(b[k], ...(k === 'shade' ? ['from', 'to'] : [0, 1])); for (const c of b.curves || []) if (c.expr) c.expr = plainExpr(c.expr); },
-  field(b) { swap(b.x, 0, 1); swap(b.y, 0, 1); for (const k of ['fx', 'fy']) if (b[k]) b[k] = plainExpr(b[k]); },
+  graph(b) { for (const k of ['x', 'y', 'shade']) swap(b[k], ...(k === 'shade' ? ['from', 'to'] : [0, 1])); },
+  field(b) { swap(b.x, 0, 1); swap(b.y, 0, 1); },
   number_line(b) {
     swap(b, 'min', 'max');
     const on = [...(b.points || []).map((x) => x.value), ...[...(b.intervals || []), ...(b.hops || [])].flatMap((x) => [x.from, x.to])].filter(Number.isFinite);
