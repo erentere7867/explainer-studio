@@ -9,6 +9,12 @@ const L = 'ABCDEFGH', TONE = { secure: 'good', fading: 'accent', learning: 'acce
 const typing = () => h('span', { class: 'typing' }, h('i'), h('i'), h('i'));
 export const choices = (q, onPick) => q.options.map((o, k) => h('button', { class: 'opt', onclick: () => onPick(L[k], k) }, h('b', {}, L[k]), h('span', {}, ...inlineReply(o))));
 
+/** What to type: of several parts, the last one's number is the one that is checked. */
+export function answerIn(q) {
+  const part = [...q.text.matchAll(/(?:^|[\s.])\(([b-h])\)/g)].at(-1)?.[1];
+  return `Your answer${part ? ` to (${part})` : ''}${q.unit ? ` in ${q.unit}` : ''}`;
+}
+
 /** How knowing an idea moved with this answer. */
 function moved(m, name) {
   const bar = h('i', { style: { width: `${Math.round(m.before * 100)}%` } });
@@ -31,7 +37,7 @@ function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll =
   const drawHelp = () => { help.textContent = left ? `Hint${shown ? ` ${shown + 1}` : ''}` : 'Show the answer'; };
   drawHelp();
   const reply = () => input.value.trim() && send({ reply: input.value.trim() });
-  const input = h('input', { class: 'input', autocomplete: 'off', placeholder: q.unit ? `Your answer in ${q.unit}` : 'Your answer', 'aria-label': 'Your answer', onkeydown: (e) => { if (e.key === 'Enter') reply(); } });
+  const input = h('input', { class: 'input', autocomplete: 'off', placeholder: answerIn(q), 'aria-label': 'Your answer', onkeydown: (e) => { if (e.key === 'Enter') reply(); } });
   const options = choices(q, (letter) => send({ reply: letter }));
   const el = h('article', { class: 'quiz-card' }, h('div', { class: 'quiz-n' }, label), h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
     options.length ? h('div', { class: 'quiz-opts' }, options) : h('div', { class: 'quiz-input' }, input, h('button', { class: 'btn primary sm', onclick: reply }, 'Check')), hints, feedback, help);

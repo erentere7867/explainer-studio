@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,10 +19,13 @@ import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
 import { isRule } from './cheat.mjs';
+import { openAppDb } from './db.mjs';
 import { openIdeas, wording } from './ideas.mjs';
+import { createJobManager } from './jobs.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openMemory } from './memory.mjs';
+import { openPractice } from './practice.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { judge, slipText } from './public/js/judge.js';
 import { shownItems } from './routes/agent.mjs';
@@ -93,7 +96,7 @@ await test('photos keep readable resolution and never grow', async () => {
 
 await test('ideas: a wording is found free, a new one is filed once for everyone, and nothing breaks without a model', async () => {
   assert.equal(wording('The Chain Rules'), wording('chain rule'));
-  const model = await startStubModel({ reply: ({ messages }) => { const names = [...messages.at(-1).content.matchAll(/^(\d+)\. (.+)$/gm)], list = messages[0].content; return { text: JSON.stringify(Object.fromEntries(names.map(([, n, name]) => [n, /flux through/.test(name) ? Number(/^(\d+)\. Electric flux$/m.exec(list)?.[1]) || { idea: 'Electric flux', needs: [] } : /recipe/.test(name) ? 0 : { idea: 'Skin depth', subject: 'Electromagnetism', needs: [1] }]))) }; } });
+  const model = await startStubModel({ reply: ({ messages }) => { const names = [...messages.at(-1).content.matchAll(/^(\d+)\. (.+)$/gm)], list = messages[0].content; return { text: JSON.stringify(Object.fromEntries(names.map(([, n, name]) => [n, /flux through/.test(name) ? /^(Electric flux)$/m.exec(list)?.[1] : /recipe/.test(name) ? 0 : { idea: 'Skin depth', subject: 'Electromagnetism', needs: [1] }]))) }; } });
   process.env.OPENAI_API_KEY = 'x';
   try {
     const spent = [], ideas = openIdeas(memoryDb(), { llm: model.model, onUsage: (u) => spent.push(u.kind) }), gauss = ideas.find("Gauss's law");
@@ -144,8 +147,8 @@ await test('what to do next: foundations first, a lesson before its practice, sp
   const lastDays = (date) => plan({ courses: [{ id: 'k', name: 'K', exam: exam(date), ideas: ['a', 'b'] }], states: new Map([['a', weakA]]) });
   assert.deepEqual(lastDays(today).days[0].steps.map((s) => [s.kind, s.ideas[0]]), [['sheet', undefined], ['practice', 'a']]); // nothing new on the day itself
   assert.deepEqual([lastDays(today).left.map((x) => x.idea), lastDays('2026-12-11').days[0].steps.at(-1).kind], [['b'], 'sheet']);
-  const cram = plan({ courses: [{ id: 'k', name: 'K', exam: exam('2026-12-11'), ideas: Array.from({ length: 12 }, (_, i) => `i${i}`) }] });
-  assert.ok(cram.days[0].minutes <= 45 && cram.left.length >= 8); // what does not fit is said, not crammed
+  const cram = plan({ courses: [{ id: 'k', name: 'K', exam: exam('2026-12-11'), ideas: Array.from({ length: 20 }, (_, i) => `i${i}`) }] });
+  assert.ok(cram.days[0].minutes > 100 && cram.days[0].minutes <= 150 && cram.left.length >= 7); // what does not fit is said, not crammed
   let known = step(null, { kind: 'watched', at: now - 30 * DAY });
   for (let i = 0; i < 3; i++) known = step(known, { kind: 'answer', o: 1, at: now - (20 - i) * DAY });
   assert.equal(plan({ states: new Map([['z', known]]) }).days.flatMap((d) => d.steps).filter((s) => s.kind === 'review').length, 1);
@@ -243,6 +246,49 @@ await test('the conversation: one per student, drawn as it was, searched by word
   assert.deepEqual([chat.idle(Date.now() + 1), chat.idle(0)], [['u'], []]);
   chat.setWindow('u', { start: 6, summary: 'flux', card: '' });
   assert.deepEqual([chat.window('u').messages.length, chat.window('u').summary, chat.idle(Date.now() + 1)], [0, 'flux', []]);
+});
+
+await test('a question nearly everyone misses moves up a level, and at the top it goes; one student counts once', async () => {
+  const db = memoryDb(), p = openPractice({ db, llm: '', ideas: { nameOf: (x) => x }, learner: { states: () => new Map(), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: 'en' } }) } });
+  const id = p.keep({ text: 'What is {{a}} + 1?', given: { a: [2, 900, 1] }, python: 'answer(a + 1)', steps: [], options: [], idea: 'sums' }, { idea: 'sums', level: 2 }), row = () => db.prepare('SELECT level, uses, wrong FROM questions WHERE id = ?').get(id);
+  const miss = async (user) => { const { id: round, questions: [q] } = await p.start({ id: user }, { ideas: ['sums'], count: 1 }); for (let i = 0; i < 2; i++) p.answer(user, { round, id: q.id, reply: '1' }); };
+  for (let i = 0; i < 3; i++) await miss('one');
+  assert.deepEqual({ ...row() }, { level: 2, uses: 1, wrong: 1 });
+  for (const u of 'bcdef') await miss(u);
+  assert.deepEqual({ ...row() }, { level: 3, uses: 0, wrong: 0 });
+  db.prepare('UPDATE questions SET level = 1').run(); // level 3 is not offered to beginners
+  for (const u of 'ghijk') await miss(u);
+  db.prepare('UPDATE questions SET level = 3, uses = 5, wrong = 5').run();
+  db.prepare('UPDATE questions SET level = 2').run();
+  await miss('l');
+  assert.equal(row().level, 3);
+});
+
+await test('a board where many students get lost is written again, once, for those who come after', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'improve-')), key = 'abc', dir = join(root, 'cache', 'lessons', key), replay = join(root, 'replay'), at = (f) => fileURLToPath(new URL(f, import.meta.url));
+  const facts = JSON.parse(readFileSync(at('../engine/ai/fixtures/q01-2026-facts.json'), 'utf8')).facts;
+  for (const d of [join(dir, 'ai'), replay]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(dir, 'ai', 'plan.json'), JSON.stringify({ ...JSON.parse(readFileSync(at('../engine/plan/fixtures/lesson.json'), 'utf8')), facts, source: { text: 'How much heat?', options: [] } }));
+  writeFileSync(join(replay, 'change-1.txt'), JSON.stringify({ derived: [{ name: 'q_two', expr: 'C * 2', unit: 'kJ' }], boards: [{ role: 'step', title: 'In smaller steps', beats: [{ say: 'Each degree takes 4.12 kilojoules, so two degrees take {{q_two}} kilojoules.', show: [{ type: 'math', tex: 'q = {{q_two}}\\text{ kJ}' }] }] }] }));
+  const db = openAppDb(join(root, 'app.sqlite')), learner = openLearner(db.db);
+  const jobs = createJobManager({ config: { ROOT: root, DATA: root, OUT: join(root, 'out'), ENGINE: 'x', PARALLEL: 1, SAVE_MS: 1, WATCHDOG_MS: 1e4, AGENT_MODEL: `replay:${replay}` }, db, ledger: null, sse: { clientCount: () => 0, closeAll: quiet }, memory: null, ideas: null, lostAt: learner.lostAt });
+  db.share({ key, fp: { exact: 'x', loose: '', words: [] }, style: '', voice: '{"model":"fake"}', title: '', job: '', isPrivate: false });
+  const lost = (user) => { learner.record(user, { kind: 'stuck', ideas: ['heat'], lesson: key, board: 4, heard: `words of ${user}`, ref: user }); jobs.improve(key, 4); };
+  const made = () => { try { return JSON.parse(readFileSync(join(dir, 'changes.json'), 'utf8')); } catch { return []; } };
+  lost('a'); lost('a'); lost('b');
+  await delay(100);
+  assert.equal(made().length, 0);
+  lost('c');
+  for (let i = 0; i < 100 && !made().length; i++) await delay(50);
+  assert.deepEqual(made().map((c) => [c.kind, c.after, c.title, c.segs.length]), [['edit', 's4', 'In smaller steps', 1]]);
+  assert.ok(readdirSync(join(dir, 'seg')).some((f) => f === `${made()[0].segs[0]}.json`));
+  assert.match(readFileSync(join(dir, 'ai', 'change-1004-1.prompt.txt'), 'utf8'), /words of a/);
+  lost('d');
+  await delay(100);
+  assert.equal(made().length, 1);
+  await jobs.close();
+  db.close();
+  rmSync(root, { recursive: true, force: true });
 });
 
 await test('a cheat sheet keeps rules, not one problem\'s arithmetic, and undoes the board\'s colours', () => {
@@ -385,6 +431,34 @@ try {
     assert.equal(JSON.stringify(last.messages.slice(0, 3)), JSON.stringify(model.asked.at(-2).messages.slice(0, 3))); // the start stays the same, so it is cached
   });
 
+  await test('the lesson switch makes the lesson; a photo is looked at, stays in view, and can be filed as the course\'s past exam', async () => {
+    as.third = await signIn(base, 'third@test.test', data);
+    const course = (await post('/api/memory/courses', { name: 'Physics' }, 'third')).course, say3 = (message, extra = {}) => say(message, extra, 'third');
+    const on = await say3('skin effect', { lesson: 'quick' });
+    assert.ok(on.some((e) => e.type === 'open') && !on.some((e) => e.type === 'confirm'));
+    const pictures = () => model.asked.at(-1).messages.filter((m) => Array.isArray(m.content)).length, image = 'A'.repeat(400);
+    const work = await say3('', { image, source: 'photo' });
+    assert.deepEqual([work.find((e) => e.name === 'verdict').attrs.status, pictures()], ['wrong', 1]);
+    assert.ok((await get('/api/study', 'third')).slips.some((s) => /outer radius/.test(s.says)));
+    await say3('and the next line?');
+    assert.equal(pictures(), 1);
+    const filed = await say3('!material {"what":"midterm 2023"}', { place: { course: course.id } }), { job } = filed.find((e) => e.type === 'cards').cards[0];
+    const read = await until(async () => { const j = (await get('/api/jobs', 'third')).jobs.find((x) => x.id === job); return j.status === 'ready' && j; });
+    assert.deepEqual([read.title, read.courseId, read.paper.minutes, read.questions.length, Object.keys(read.lessons)], ['Midterm 2023', course.id, 90, 2, []]);
+    await say3('hello again');
+    assert.match(model.asked.at(-1).messages.at(-1).content, /past exam "Midterm 2023"/); // the tutor learns of it by itself
+    const round = async () => { const from = model.asked.length, r = (await post('/api/practice', { course: course.id, count: 1 }, 'third')).at(-1); return { r, wrote: model.asked.slice(from).filter((x) => x.messages[0].content.startsWith('You write practice questions')) }; };
+    const one = await round();
+    assert.match(one.wrote[0].messages[1].content, /LIKE THIS TEACHER'S EXAMS: Open-ended[\s\S]*\n- A sphere of radius/);
+    assert.equal(one.r.questions[0].options.length, 0); // open-ended there, so open-ended here
+    assert.equal((await round()).wrote.length, 0); // kept, with new numbers
+    const told = async (line) => { await say3(line); return model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content; };
+    await say3('!course {"name":"Kurul 2"}');
+    assert.match(await told('!what_next {}'), /Kurul 2 \[\w+\] does not say what it covers.*Fill it in/);
+    assert.equal(await told('!compute {"python":"print(\\"E =\\", sqrt(16) * 2)"}'), 'E = 8.0');
+    assert.match(await told('!compute {"python":"print(nope)"}'), /^Error: the program stopped: .*nope/);
+  });
+
   await test('every tool works, also when its call is written loosely', async () => {
     const use = async (name, args) => { const from = model.asked.length, events = await say(`!${name} ${typeof args === 'string' ? args : JSON.stringify(args)}`); return { events, said: model.asked.slice(from).at(-1).messages.findLast((m) => m.role === 'tool')?.content || '' }; };
     assert.match((await use('course', { name: 'Waves', covers: ["Coulomb's law", 'Gradient, divergence and curl', "Gauss's law"] })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gradient, Divergence, Curl, Gauss's law/);
@@ -514,8 +588,8 @@ try {
         await page.locator('.quiz-card .linkish').click();
         await page.waitForSelector('.quiz-hints .quiz-why', { timeout: 10000 }).catch(() => problems.push('no hint'));
         await page.goto(`${base}/#/a`);
-        await page.locator('.agent-form textarea').fill('hello there');
-        await page.locator('.agent-send').click();
+        await page.locator('.ask textarea').fill('hello there');
+        await page.locator('.ask-send').click();
         await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].at(-1)?.textContent.includes('You said: hello there'), null, { timeout: 10000 }).catch(() => problems.push('no answer in the chat'));
         assert.deepEqual(problems, []);
         await ctx.close();

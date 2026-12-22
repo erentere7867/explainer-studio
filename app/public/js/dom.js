@@ -44,6 +44,17 @@ export async function scaleImageToCanvas(file, maxSide = 1600, { fillBg = null }
   } finally { URL.revokeObjectURL(srcUrl); }
 }
 
+/** A photo small enough to send with a message, still easy to read: { base64, url }. */
+export async function workPhoto(file) {
+  const scaled = await scaleImageToCanvas(file, 1400);
+  if (!scaled) throw new Error('Could not read this image.');
+  for (const q of [0.84, 0.72, 0.58]) {
+    const url = scaled.canvas.toDataURL('image/jpeg', q), base64 = url.slice(url.indexOf(',') + 1);
+    if (base64.length < 1_050_000) return { base64, url };
+  }
+  throw new Error('That photo is too large; crop closer to your working.');
+}
+
 const P = {
   play: '<path d="M7 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12-7.2A1 1 0 0 0 7 4.8Z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/>',

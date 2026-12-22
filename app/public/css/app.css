@@ -391,7 +391,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .pen .comes { animation: pen-comes .45s var(--ease) both; }
 @keyframes pen-comes { from { opacity: 0; } }
 .tutor-drawing > rect { fill: #000; stroke: #e08cff; stroke-width: 3; stroke-opacity: .55; }
-.msg-drawing { margin: var(--s2) 0 0; padding: var(--s4); border-radius: var(--r-lg); background: #000; }
+.msg-talk { display: grid; gap: var(--s3); }
+.msg-drawing { margin: 0; padding: var(--s4); border-radius: var(--r-lg); background: #000; }
 .msg-drawing svg { display: block; width: 100%; max-height: 420px; }
 @keyframes mark-draw { to { stroke-dashoffset: 0; } }
 @keyframes note-in { from { opacity: 0; transform: translateY(6px); } }
@@ -811,24 +812,32 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .ask:hover { border-color: var(--line-hi); }
 .ask:focus-within { border-color: var(--accent); box-shadow: none; }
 .ask.over { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
-.ask.busy { opacity: .6; pointer-events: none; }
 .ask textarea { width: 100%; min-height: 64px; max-height: 220px; resize: none; border: 0; outline: 0; background: none; padding: var(--s2) 0 0; font-size: 19px; line-height: 1.45; color: var(--ink); }
-.ask textarea::placeholder, .agent-form textarea::placeholder { color: var(--faint); }
+.ask textarea::placeholder { color: var(--faint); }
 .ask-tools { display: flex; align-items: center; gap: var(--s2); margin-left: calc(-1 * var(--s2)); }
-.ask-tool, .ask-kind { display: inline-flex; align-items: center; gap: var(--s2); height: var(--touch); padding: 0 var(--s3); border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; white-space: nowrap; transition: background var(--fast), color var(--fast); }
-.ask-tool:hover, .ask-kind:hover { background: var(--surface-2); color: var(--ink); }
+.ask-tool, .ask-make button { display: inline-flex; align-items: center; gap: var(--s2); height: var(--touch); padding: 0 var(--s3); border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: pointer; white-space: nowrap; transition: background var(--fast), color var(--fast); }
+.ask-tool:hover, .ask-make button:hover { background: var(--surface-2); color: var(--ink); }
 .ask-tool svg { width: 20px; height: 20px; flex: none; }
 .ask-tool.cam { display: none; padding: 0; width: var(--touch); justify-content: center; }
-.ask-kind { margin-left: auto; color: var(--muted); }
-.ask-kind svg { width: 16px; height: 16px; transform: rotate(90deg); }
+/* the lesson switch: one pill, the switch itself and how the lesson explains */
+.ask-make { display: inline-flex; min-width: 0; border-radius: var(--pill); box-shadow: inset 0 0 0 1px var(--line-2); transition: background var(--fast), box-shadow var(--fast); }
+.ask-make .ask-lesson { border-radius: var(--pill) 0 0 var(--pill); padding: 0 var(--s2) 0 var(--s4); }
+.ask-make .ask-how { min-width: 36px; border-radius: 0 var(--pill) var(--pill) 0; padding: 0 var(--s3) 0 var(--s1); gap: var(--s1); color: var(--muted); }
+.ask-how span { overflow: hidden; text-overflow: ellipsis; }
+.ask-make svg { width: 16px; height: 16px; flex: none; }
+.ask-how svg { transform: rotate(90deg); }
+.ask-make:has([aria-pressed="true"]) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.ask-make:has([aria-pressed="true"]) button { color: var(--accent); background: none; }
 .ask-send { flex: none; min-height: 48px; margin-left: auto; border-radius: var(--pill); padding: 0 var(--s4) 0 var(--s5); }
-.ask-kind:not([hidden]) + .ask-send { margin-left: 0; }
-.ask-send svg, .agent-send svg { width: 18px; height: 18px; transform: rotate(90deg); }
-.ask-send:disabled, .agent-send:disabled { background: var(--surface-3); color: var(--faint); opacity: 1; }
+.ask-send svg { width: 18px; height: 18px; transform: rotate(90deg); }
+.ask-send:disabled { background: var(--surface-3); color: var(--faint); opacity: 1; }
+.ask.slim { gap: var(--s1); max-width: calc(var(--w-read) - 2 * var(--s6)); margin: 0 auto; padding: var(--s2) var(--s2) var(--s2) var(--s4); }
+.ask.slim textarea { min-height: 0; font-size: 16px; line-height: 1.5; }
+.ask.slim .ask-send { min-height: var(--touch); }
 .ask-file { display: flex; align-items: center; gap: var(--s2); min-width: 0; padding: 2px 2px 2px var(--s3); border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); justify-self: start; max-width: 100%; }
+.ask-file img { width: 40px; height: 40px; object-fit: cover; border-radius: var(--r-sm); }
 .ask-file > svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .ask-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ask-file small { color: var(--muted); white-space: nowrap; }
 .ask-file .icon-btn { width: 36px; height: 36px; flex: none; }
 .ask .error { margin: 0; }
 
@@ -893,12 +902,6 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .agent-error { margin: 0; color: var(--bad); font-size: var(--fs-sm); }
 .agent-gap { justify-self: center; color: var(--faint); font-size: var(--fs-sm); padding: var(--s2) 0; }
 .agent-foot { flex: none; padding: var(--s2) calc(var(--s4) + var(--safe-r)) calc(var(--s3) + var(--safe-b)) calc(var(--s4) + var(--safe-l)); background: var(--bg); }
-.agent-form { display: flex; align-items: flex-end; gap: var(--s2); max-width: calc(var(--w-read) - 2 * var(--s6)); margin: 0 auto; padding: var(--s2) var(--s2) var(--s2) var(--s3); background: var(--surface); border: var(--bw) solid var(--line-2); border-radius: var(--r-xl); box-shadow: var(--shadow-1); transition: border-color var(--fast), box-shadow var(--med) var(--spring), opacity var(--fast); }
-.agent-form:hover { border-color: var(--line-hi); }
-.agent-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft), var(--shadow-2); }
-.agent-form.busy { opacity: .7; }
-.agent-form textarea { flex: 1; min-width: 0; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 10px 0; font: inherit; font-size: 16px; line-height: 1.5; color: var(--ink); }
-.agent-send { flex: none; width: var(--touch); height: var(--touch); min-height: 0; padding: 0; border-radius: 50%; }
 
 /* profile & telemetry */
 .avatar-initial { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: var(--fs-xs); font-weight: 700; }
@@ -1216,7 +1219,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .page .section { margin-top: var(--s7); }
   .page .hello { margin: var(--s3) 0 var(--s4); }
   .ask { padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-lg); }
-  .ask-tool span, .ask-send span { display: none; }
+  .ask-tool span, .ask-send span, .ask-how span { display: none; }
   .ask-tool, .ask-send { width: var(--touch); padding: 0; justify-content: center; }
   .resume { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3) var(--s4); padding: var(--s3) var(--s3) var(--s4); }
   .resume .pic { grid-column: 1 / -1; }
@@ -1360,8 +1363,6 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 :root:not([data-look]) .upload .chip.bad { color: var(--bad); }
 :root:not([data-look]) .agent-card { border-color: transparent; border-radius: var(--r-lg); }
 :root:not([data-look]) .agent-card:hover { border-color: transparent; background: var(--surface-2); }
-:root:not([data-look]) .agent-form { border-radius: var(--r-xl); }
-:root:not([data-look]) .agent-form:focus-within { border-color: var(--accent); box-shadow: none; }
 :root:not([data-look]) .chips button { border-color: transparent; background: var(--surface-2); }
 :root:not([data-look]) .chips button:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
 :root:not([data-look]) .chips button.lost { background: var(--tutor-soft); color: var(--tutor); }

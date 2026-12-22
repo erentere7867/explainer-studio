@@ -1,5 +1,8 @@
 // A student's study state in one place, for every screen and for the agent: where they stand, what to do next, what
 // happened lately. All of it is worked out from the event log, their courses and their notes, with no model call.
+import { createHash } from 'node:crypto';
+import { questionText } from '../engine/shared/question.mjs';
+import { formatOptions } from '../engine/shared/text.mjs';
 import { DAY, dayOf, dueAt, mastery, nextSteps, standing, statusOf } from './learner.mjs';
 import { KINDS, upcoming } from './memory.mjs';
 import { clip } from './sqlite.mjs';
@@ -40,6 +43,19 @@ export function createStudy({ learner, memory, ideas, jobs }) {
   return {
     levelFor, lessonOf,
     course: (user, id) => memory.course(uidOf(user), id),
+    /** The past exams read for a course. */
+    papers: (user, courseId) => jobs.listForUser(user).filter((j) => j.courseId === courseId && j.paper && j.status === 'ready'),
+    /** How a course is examined, for questions like its own: from its past exams, its notes, and what the student told the
+     *  tutor about it. null when nothing is known. `about`: the ideas asked about, whose real questions come first. */
+    examined(user, courseId, about) {
+      const papers = this.papers(user, courseId), told = memory.get(uidOf(user)).preferences.filter((p) => p.course === courseId).map((p) => p.text);
+      if (!papers.length && !told.length) return null;
+      const near = (x) => (x.ideas?.some((id) => about.includes(id)) ? 0 : 1), real = papers.flatMap((j) => j.questions).sort((a, b) => near(a) - near(b)).slice(0, 3);
+      const how = [...new Set([...papers.map((j) => j.paper.how), ...told])].join(' ');
+      return { key: `like:${createHash('sha256').update(JSON.stringify([papers.map((j) => j.id), told])).digest('hex').slice(0, 16)}`, how, real: real.map((x) => questionText(x) + (x.options?.length ? ` (${formatOptions(x.options)})` : '')),
+        choices: papers.length ? papers.some((j) => j.questions.filter((x) => x.options?.length).length > j.questions.length / 2) : /multiple.choice|\btests?\b/i.test(how),
+        formulas: jobs.listForUser(user).filter((j) => j.courseId === courseId && j.notes).flatMap((j) => j.notes.formulas).slice(0, 6) };
+    },
     weakestFirst: (user, ids) => { const st = learner.states(uidOf(user)), t = Date.now(); return [...ids].filter((id) => ideas.get(id)).sort((a, b) => mastery(st.get(a), t) - mastery(st.get(b), t)); },
     /** What every screen draws from (GET /api/study). */
     overview(user, tz = 0) {
@@ -50,8 +66,9 @@ export function createStudy({ learner, memory, ideas, jobs }) {
     nextInWords(user, tz = 0) {
       const { plan, courses, today } = look(user, tz), day = (d) => (d.date === today ? 'Today' : d.date);
       return [...courses.filter((c) => plan.ready[c.id] != null).map((c) => { const e = upcoming(c.exams, today)[0]; return `${c.name}: ${plan.ready[c.id]}% ready${e ? `, ${examLabel(e).toLowerCase()} on ${e.date} (${Math.round((Date.parse(e.date) - Date.parse(today)) / DAY)} days)` : ''}.`; }),
+        ...courses.filter((c) => !c.ideas.length).map((c) => { const e = upcoming(c.exams, today)[0]; return `${c.name} [${c.id}]${e ? ` (${examLabel(e).toLowerCase()} on ${e.date})` : ''} does not say what it covers, so nothing is planned for it. Fill it in now with course (covers: what it usually covers, in teaching order), and tell them what you assumed.`; }),
         ...plan.days.filter((d) => d.steps.length).slice(0, 7).map((d) => `${day(d)} (${d.minutes} min): ${d.steps.map((s) => `${s.title} [${s.kind}${s.ideas.length === 1 ? ` ${s.ideas[0]}` : ''}] (${s.why})`).join('; ')}.`),
-        plan.left.length ? `Does not fit before the exam, left out on purpose: ${plan.left.slice(0, 8).map((x) => nameOf(x.idea)).join(', ')}.` : ''].filter(Boolean).join('\n') || 'Nothing planned: no course says what it covers yet, and nothing was practised.';
+        plan.left.length ? `Does not fit before the exam, left out on purpose: ${plan.left.slice(0, 8).map((x) => nameOf(x.idea)).join(', ')}.` : ''].filter(Boolean).join('\n') || 'Nothing is planned: there is no course yet and nothing was practised. Ask what they are studying and when its exam is, and set it up.';
     },
     /** How ready each course is, in percent (nothing for one that does not say what it covers). */
     ready: (user, tz = 0) => look(user, tz).plan.ready,

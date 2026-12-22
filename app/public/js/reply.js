@@ -1,4 +1,5 @@
 // Safe Markdown + $TeX$ renderer for tutor, quiz, agent, and cheat sheet text (DOM elements only, never HTML).
+import { raised } from '../../../engine/shared/speech.mjs';
 import katex from './katex.js';
 import { h } from './dom.js';
 
@@ -11,7 +12,9 @@ function tex(src, display = false) {
 export function renderReply(pieces) {
   const marked = [];
   const clean = (s) => String(s ?? '').replace(/\u0000/g, '');
-  const text = pieces.map((p) => (p.flag ? `\u0000${marked.push({ ...p, text: clean(p.text) }) - 1}\u0000` : clean(p.text))).join('');
+  // Formulas also come as \[…\] and \(…\), or spread over lines.
+  const text = pieces.map((p) => (p.flag ? `\u0000${marked.push({ ...p, text: clean(p.text) }) - 1}\u0000` : clean(p.text))).join('')
+    .replace(/\\\[([\s\S]+?)\\\]/g, '$$$$$1$$$$').replace(/\\\((.+?)\\\)/g, '$$$1$$').replace(/\$\$[^$]+\$\$/g, (m) => m.replace(/\s*\n\s*/g, ' '));
   const numberEl = (p, child = p.text) => (p.flag === 'unverified' ? h('span', { class: 'num unverified', title: 'Double-check this number' }, child) : child);
   const formula = (src, display) => {
     let flag = null;
@@ -27,12 +30,12 @@ export function renderReply(pieces) {
     const out = [];
     let at = 0;
     for (const m of s.matchAll(/\$\$([^$]+)\$\$|\$([^$\n]+)\$|\*\*([^*]+)\*\*|\*([^*\n]+)\*|`([^`]+)`/g)) {
-      if (m.index > at) out.push(s.slice(at, m.index));
+      if (m.index > at) out.push(raised(s.slice(at, m.index)));
       out.push(m[1] !== undefined ? formula(m[1], true) : m[2] !== undefined ? formula(m[2], false)
         : m[3] !== undefined ? h('b', {}, ...inline(m[3])) : m[4] !== undefined ? h('i', {}, ...inline(m[4])) : h('code', {}, m[5]));
       at = m.index + m[0].length;
     }
-    if (at < s.length) out.push(s.slice(at));
+    if (at < s.length) out.push(raised(s.slice(at)));
     return out.flatMap((n) => (typeof n !== 'string' ? [n] : n.split(/\u0000(\d+)\u0000/).map((x, i) => (i % 2 ? (marked[+x] ? numberEl(marked[+x]) : '') : x)).filter((x) => x !== '')));
   };
   const blocks = [];
@@ -40,10 +43,12 @@ export function renderReply(pieces) {
   for (const line of text.split('\n')) {
     const li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
     if (li) {
-      if (!list) blocks.push(list = h(/^\s*\d/.test(line) ? 'ol' : 'ul'));
+      const n = Number(/^\s*(\d+)/.exec(line)?.[1]);
+      if (!list) blocks.push(list = n ? h('ol', { start: n }) : h('ul'));
       list.append(h('li', {}, ...inline(li[1])));
       continue;
     }
+    if (list && /^\s{2,}\S|^\$\$/.test(line)) { list.lastChild.append(' ', ...inline(line.trim())); continue; } // it belongs to the point above it
     list = null;
     const last = blocks.at(-1);
     if (!line.trim()) blocks.push(null);

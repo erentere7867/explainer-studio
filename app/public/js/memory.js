@@ -2,6 +2,7 @@
 import { brand, fill, h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
+import { ask } from './agent.js';
 import { askBox } from './ask.js';
 import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveName, saveProfile, setCourse, store } from './store.js';
 
@@ -91,8 +92,8 @@ const STEPS = [
   { key: 'courses', title: 'Any courses with exams coming up?', lead: 'Add them now or later. An exam date lets your tutor plan the weeks before it.', body: () => {
     const c = courseList({ dates: true, empty: 'None yet.' }); return { el: [courseAdder(c.draw), c.list] };
   } },
-  { key: 'ask', title: 'Ask your first question', lead: 'Paste a problem, name a topic, or take a photo of your homework.', last: true, body: () => ({
-    el: [askBox({ placeholder: 'For example: why does ice float on water?' }), h('button', { class: 'btn quiet onb-later', onclick: () => go('/', { replace: true }) }, 'Look around first')],
+  { key: 'ask', title: 'Ask your first question', lead: 'Paste a problem, name a topic, or add a photo of your homework.', last: true, body: () => ({
+    el: [askBox({ placeholder: 'For example: why does ice float on water?', send: ({ message, ...extra }) => ask(message, null, extra) }).el, h('button', { class: 'btn quiet onb-later', onclick: () => go('/', { replace: true }) }, 'Look around first')],
   }) },
 ];
 

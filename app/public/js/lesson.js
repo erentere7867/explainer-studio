@@ -182,7 +182,7 @@ export function lessonView(root, jobId, part) {
 
   const tutor = createTutorPanel({
     jobId, part, board,
-    info: () => (P && boards.length ? { index: current(), title: boards[current()]?.title || '', time: fmt(st.t), said: st.said } : null),
+    info: () => (P && boards.length ? { index: current(), origin: Number(lessonBoard(boards[current()]?.id || 's0').slice(1)), title: boards[current()]?.title || '', time: fmt(st.t), said: st.said } : null),
     pause: () => P?.pause(), onOpen: () => setTutor(true), onClose: () => setTutor(false), onChange: (kind, request) => change(kind, request),
     onSeek: (idx) => { const b = boards[idx]; if (!b || !P) return false; P.seek(b.t + 0.01); P.play(); return true; },
     boardTitle: (idx) => boards[idx]?.title || '',
@@ -257,7 +257,7 @@ export function lessonView(root, jobId, part) {
     const off = new Set(pref(offKey, []));
     const tagOf = { edit: 'Edited: ', slower: 'Slower: ', example: 'Example: ', detour: 'Added: ' };
     const rows = changes.map((c) => h('label', { class: 'version' },
-      h('span', {}, h('b', {}, tagOf[c.kind] || 'Added: '), c.title, h('span', { class: 'muted small' }, `, board ${Number(c.after.slice(1)) + 1}`)),
+      h('span', {}, h('b', {}, c.by ? 'Made clearer: ' : tagOf[c.kind] || 'Added: '), c.title, h('span', { class: 'muted small' }, `, board ${Number(c.after.slice(1)) + 1}`)),
       h('input', { type: 'checkbox', checked: !off.has(c.id), onchange: (e) => (e.target.checked ? off.delete(c.id) : off.add(c.id)) })));
     const close = sheet({ title: 'Versions of this lesson',
       body: h('div', { class: 'versions' }, h('p', { class: 'muted' }, 'The original lesson is always kept. Choose which of your added boards play.'), ...rows),

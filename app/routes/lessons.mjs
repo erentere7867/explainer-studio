@@ -38,7 +38,7 @@ export function createLessonsRoutes({ config, db, jobs, learner }) {
     const keep = async (made) => {
       changes.push(made);
       await writeAtomic(file, JSON.stringify(changes, null, 1));
-      if (kind !== 'edit' && ctx.ideas[0]) learner.record(user.id, { kind: 'stuck', ideas: ctx.ideas.slice(0, 1), job: job.id, part, lesson: lesson.shared || '', board: bi, ref: `${job.id}/${part}/change/${n}` });
+      if (['slower', 'detour'].includes(kind) && ctx.ideas[0]) { learner.record(user.id, { kind: 'stuck', ideas: ctx.ideas.slice(0, 1), job: job.id, part, lesson: lesson.shared || '', board: bi, ref: `${job.id}/${part}/change/${n}` }); jobs.improve(lesson.shared, bi); }
       return reply(res, 200, { change: { ...made, segs: await Promise.all(made.segs.map((k) => readJsonSafe(join(dir, 'seg', `${k}.json`)))) } });
     };
     changing.add(dir);

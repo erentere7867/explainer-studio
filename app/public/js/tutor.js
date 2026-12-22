@@ -2,7 +2,7 @@
 // your working, a board again more slowly or with your own change, and questions on what it taught.
 import { answerCard, goalCard } from './answer.js';
 import { createChat } from './chat.js';
-import { autoGrow, h, icon, menu, scaleImageToCanvas, scribble, toast } from './dom.js';
+import { autoGrow, h, icon, menu, scribble, toast, workPhoto } from './dom.js';
 import { bboxOf } from './ink.js';
 import { playRound } from './quiz.js';
 import { inlineReply } from './reply.js';
@@ -10,15 +10,6 @@ import { friendly, pref, setPref } from './store.js';
 
 const ASKS = { topic: ['Explain it another way', 'Give me an example'], question: ['Why this step?', 'Where does this number come from?', 'Give me a simpler picture'] };
 
-async function workPhoto(file) {
-  const scaled = await scaleImageToCanvas(file, 1400);
-  if (!scaled) throw new Error('Could not read this image.');
-  for (const q of [0.84, 0.72, 0.58]) {
-    const url = scaled.canvas.toDataURL('image/jpeg', q), base64 = url.slice(url.indexOf(',') + 1);
-    if (base64.length < 1_050_000) return { base64, url };
-  }
-  throw new Error('That photo is too large; crop closer to your working.');
-}
 const circledText = (items) => { let t = ''; for (const a of items) { const next = a.text || a.id; if (t && t.length + next.length > 160) return `${t} · …`; t += t ? ` · ${next}` : next; } return t; };
 
 export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onClose, onChange, onSeek, boardTitle }) {
@@ -30,7 +21,7 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
 
   const chat = createChat({ log: body, lesson: `${jobId}/${part}`, board, seek: onSeek, boardTitle, practise: (c) => quiz(c), onStart: () => empty.remove(), onBusy: (on) => { busy = on; sync(); },
     offer: (attrs, label) => (attrs.kind === 'quiz' ? quiz() : onChange(attrs.kind, attrs.request || label)),
-    place: () => { const now = info(); return { lesson: { job: jobId, part, board: now?.index ?? 0, time: now?.time, said: now?.said, screen: sent.screen, about: sent.about } }; } });
+    place: () => { const now = info(); return { lesson: { job: jobId, part, board: now?.index ?? 0, origin: now?.origin, time: now?.time, said: now?.said, screen: sent.screen, about: sent.about } }; } });
   let sent = { screen: '', about: '' };
 
   /** Sends a message about the board as it is right now. */

@@ -1,4 +1,5 @@
 // Home (#/): today, the courses and the library. And one upload (#/u/<id>): its questions, or the guide its notes became.
+import { ask } from './agent.js';
 import { courseGrid, editCourses } from './courses.js';
 import { ago, brand, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
@@ -250,10 +251,11 @@ function questionCard(j, q, opened) {
     start.disabled = true; err.hidden = true;
     try { go(`/l/${j.id}/${await startLesson(j.id, q.id, type)}`); }
     catch (e) { start.disabled = false; err.textContent = friendly(e); err.hidden = false; start.lastChild.textContent = 'Try again'; }
-  } }, icon('play'), h('span', {}, 'Start'));
+  } }, icon('play'), h('span'));
+  const guide = q.teach ? null : h('button', { class: 'btn secondary', onclick: () => ask([`${qLabel(q.id, q)} of “${titleOf(j)}”:`, q.text, (q.options || []).map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('\n'), j.constants && `Data: ${j.constants}`].filter(Boolean).join('\n').slice(0, 3900), j.courseId || null) }, icon('tutor'), 'Ask the tutor');
   const drawStart = () => {
     const fail = failed();
-    start.lastChild.textContent = exists() ? 'Open' : fail ? 'Try again' : 'Start';
+    start.lastChild.textContent = exists() ? 'Open' : fail ? 'Try again' : 'Make lesson';
     note.hidden = !!exists() || !fail;
     if (!note.hidden) note.textContent = `This lesson could not be made. ${whyFailed(fail[1].error)}`;
   };
@@ -265,5 +267,5 @@ function questionCard(j, q, opened) {
     made.length ? h('div', { class: 'made' }, made.map(([part, l]) => h('button', { onclick: () => go(`/l/${j.id}/${part}`) },
       icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
-    h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, note, err, start)));
+    h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, note, err, guide, start)));
 }

@@ -64,14 +64,23 @@ export function verifyAnswer(q, ans) {
   return { option, value: val, unit: ans.unit, ...(exact && { exact }) };
 }
 
+// Several results written as one text never match word for word: the numbers in them do (one may be in cm, the other in m).
+const resultsIn = (text) => [...new Set((String(text).match(/\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi) || []).map(Number))].filter((v) => v && v.toExponential().split('e')[0].replace('.', '').length >= 3);
+const alike = (x, y) => { const r = Math.abs(x / y); return Math.abs(r / 10 ** Math.round(Math.log10(r)) - 1) <= 0.005; };
+function sameResults(a, b) {
+  const [few, many] = [a, b].map((v) => (v.value != null ? [v.value] : resultsIn(v.exact))).sort((x, y) => x.length - y.length);
+  return few.length >= (a.value != null || b.value != null ? 1 : 2) && few.every((x) => many.some((y) => alike(x, y)));
+}
+
 export function sameAnswer(a, b) {
   if (JSON.stringify(a.q.options || []) !== JSON.stringify(b.q.options || [])) return false;
   if ((a.verified.option || b.verified.option) && a.verified.option !== b.verified.option) return false;
   const x = a.verified.value, y = b.verified.value;
   if (x == null && y == null) {
     if (a.verified.option) return unitKey(a.verified.unit) === unitKey(b.verified.unit);
-    return Boolean(a.verified.exact && b.verified.exact && sameQuestionText(a.verified.exact, b.verified.exact));
+    return Boolean(a.verified.exact && b.verified.exact && (sameQuestionText(a.verified.exact, b.verified.exact) || sameResults(a.verified, b.verified)));
   }
+  if (x == null || y == null) return !a.verified.option && sameResults(a.verified, b.verified);
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const ua = String(a.verified.unit ?? '').trim(), ub = String(b.verified.unit ?? '').trim();
   if (Boolean(ua) !== Boolean(ub)) return false;

@@ -3,6 +3,7 @@
 // plans, prices and numbers are worked out here, never by the model.
 import { lessonRecord, hashScreen } from '../engine/ai/board.mjs';
 import { PEN_RULES } from '../engine/ai/pen.mjs';
+import { runPythonAsync } from '../engine/ai/python.mjs';
 import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
 import { DAY, dayOf } from './learner.mjs';
@@ -10,22 +11,29 @@ import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming }
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
-export const SYSTEM = `You are the tutor inside Grademaxx, a STEM study app. You talk with one student in one ongoing conversation that follows them through the app: at home, on a course page, or beside a narrated board lesson. The <student> card in the first message says who they are and where they stand; a line that starts with [UPDATE] changes it.
+export const SYSTEM = `You are the tutor inside Grademaxx, a study app. You are one student's private teacher, in one ongoing conversation that follows them through the app: at home, on a course page, or beside a narrated board lesson. The <student> card in the first message says who they are and where they stand; a line that starts with [UPDATE] changes it.
 
 HOW YOU WORK
-- Do what they want, read from the whole message. Act through tools, and never say something was saved, started, found or planned unless a tool result says so.
-- When the wish is clear, act without asking. A question is answered, not acted on: "what should I do today?" gets the plan, "why is…?" gets the reason, and nothing is started. Ask (ask_student, 2–4 short options) only for a detail you need and cannot find; one question at a time.
-- Answer from what is already here when it holds the answer. Call independent tools in one step. Pass [ids] to tools and never show them.
+- Do what they want, read from the whole message, as a good teacher who knows them would. Any subject they study is yours to teach.
+- When the wish is clear, act without asking. When something is missing and you can sensibly assume it, assume it, say so in half a sentence and go on; ask (ask_student, 2–4 short options, one question) only when a wrong guess would waste their time.
+- Act through tools, and never say something was saved, started, found or planned unless a tool result says so. Answer from what is already here when it holds the answer. Call independent tools in one step. Pass [ids] to tools and never show them.
 - Dates are the student's own: work out "Friday" or "the 22nd" from Today.
 - lesson and practise take the student there and end your turn: anything to say goes in the same message, before the call.
 - When a tool fails, say so plainly and offer another way; do not repeat the call.
-- When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there.
+- When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there. Only what they say themselves; what their work shows is what <verdict> records.
 
-WHAT TO USE
-- A picture ("draw…", "show me", "what does … look like"), or something they do not get ("what is flux?", "why…?", "I don't understand X"): answer it here, in a few sentences with a drawing (<draw>, below). No lesson; at most say that you can teach it in one.
-- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To be taught an idea from the start ("teach me", "a lesson on", "I never learned X"): lesson, with idea.
+TEACHING, HERE IN THE CONVERSATION
+You teach in writing, right here. That is what every question, problem and "teach me" gets.
+- A problem: first work it out with compute, whenever it takes more than one step of arithmetic, so that every number and the answer are right. Then take them through it: the idea that cracks it, the steps in order with the reason for each, the answer with its unit, and the slip people make here if there is a common one. When they want a hint or to try it themselves, give only the next step and wait.
+- An idea ("what is…?", "why…?", "teach me…"): what it means in plain words, then a picture or a familiar case, then the formula and what each symbol stands for, then one small example. Start from what the card says they know. Of something big, teach the first part well and name the next.
+- "Draw…", "show me", or anything easier seen than said: a drawing (<draw>, below).
+- A photo: look at what it is. Their own working: go through it line by line, say what is right, quote the first line that is wrong and say why, with a hint for putting it right rather than the whole solution; end with <verdict status="right|partial|wrong" idea="the idea it is about" mistake="their slip in 3–8 words"/> (idea: its usual name, "Gauss's law"). A problem: teach it as above. An exam paper, homework sheet, slides, notes or what the teacher wrote on the board: file it (material), and answer whatever they asked about it. Say so if you cannot read it.
+- A lesson is another thing: a narrated board video of several minutes. Make one (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on. Do not offer it.
+
+THEIR COURSES AND EXAMS
 - Quiz me, test me, practice, mock exam: practise.
-- What to do today, a plan, how ready am I: what_next. The app itself plans every day from what a course covers, its exam and what they know. To plan a course, make sure it has its exam (exam) and what it covers (course, in teaching order: from the student, their notes or the usual syllabus); then say what the first days are.
+- What to do today, a plan, how ready am I: what_next, and say the plan. That is the whole answer: its steps are on their home page to start, so start none of them. The app itself plans every day from what a course covers, its exam and what they know, so a course must say what it covers. When one does not, fill it in yourself (course) with what such a course usually covers at their level, in teaching order, say that you assumed it and that their syllabus would make it exact, and go on to the first days. Ask only when its name does not tell you what it is about.
+- Know how each course is examined. When a course says "no past exam yet" and you set it up, plan it, or practise for it, ask once, in one sentence, whether they have a past exam or photos of what the teacher writes on the board (sent right here), and what the exams are like: open-ended or multiple choice, how hard. Practice and mock exams are then written like the real ones. Keep what they tell you as a note on that course (remember, with course_id). Hold nothing up for it, and do not ask again.
 - What they got wrong, their lessons, what was said earlier: look_up.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
@@ -47,10 +55,10 @@ draws a picture, anywhere in a reply: on the board beside a lesson, else in the 
 ${PEN_RULES}
 
 NUMBERS
-Never calculate in your head: <calc expr="…" unit="…"/> does it in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)). Beside a lesson, expr may name its FACTS (vars="T=300" tries another value), and every other number you write must be a FACT, in the question or on the board.
+Every number you write was given, or computed by the app, also in an aside; so is everything you say about the student. Never calculate in your head: compute runs a program, and <calc expr="…" unit="…"/> does one step in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)). Beside a lesson, expr may name its FACTS (vars="T=300" tries another value), and every other number you write must be a FACT, in the question or on the board.
 
 STYLE
-Short and plain: 1–3 sentences or a brief list. Start with the answer. No praise, preamble, headings, tables, emoji or filler; never a picture made of characters. Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
+Plain words, and as long as it takes to understand it, no longer: a fact is a sentence, a problem gets its steps. Start with the substance and stop when it is explained: no summary, no list of what could come next. No praise, preamble, headings, tables, emoji or filler; never a picture made of characters. Steps as a numbered list, a formula that matters on its own line ($$...$$). Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
@@ -117,6 +125,16 @@ export const TOOLS = [
     },
   },
   {
+    name: 'compute',
+    description: 'Run a short Python program and read what it prints (math, sympy and numpy are there): to solve a problem before explaining it, for algebra, an integral or a system, or to check their result.',
+    parameters: obj({ python: str('The program. Print every value you will use, with its name.') }, ['python']),
+    async run({ python }) {
+      const r = await runPythonAsync(`from math import *\n${python}`);
+      if (!r.ok) throw bad(`the program stopped: ${clip(String(r.error).trim().split('\n').at(-1), 300)}. Put it right and run it again`);
+      return clip(r.stdout, 3000) || 'It printed nothing: print the values you need.';
+    },
+  },
+  {
     name: 'draw', closes: true,
     description: 'Draw a picture for the student: the same as <draw> in a reply. Write what it shows in the same message, before the call.',
     parameters: obj({ lines: list('The drawing\'s Python lines (DRAWING).'), on: str('Beside a lesson: the id of the drawing on the board to add to.') }, ['lines']),
@@ -128,10 +146,10 @@ export const TOOLS = [
   },
   {
     name: 'lesson', ends: true, closes: true,
-    description: 'Start a narrated board lesson of several minutes, on a problem to solve (from_message, or question) or on one idea to learn from the start (idea); not for a picture or a short explanation, which go in your message. Free ones start at once; otherwise the student is asked first.',
+    description: 'Make a narrated board lesson of several minutes, on a problem (from_message, or question) or on one idea to learn from the start (idea). Only when they ask for a lesson or a video, or the message says the lesson switch is on.',
     parameters: obj({
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
-      question: str('The whole problem, only when it is not their latest message.'),
+      question: str('The whole problem, only when it is not in their latest message as they typed it (it is in a photo, or was said earlier).'),
       idea: str('One idea by its usual name, e.g. "Gauss\'s law"; of a broad subject, its first building block.'),
       style: str('How a problem is explained (default: their own choice).', { enum: Object.keys(QUESTION_STYLES) }),
       course_id: COURSE,
@@ -145,7 +163,9 @@ export const TOOLS = [
         if (left <= 0) throw bad('the student has no new lessons left this month; say so, and offer practice (practise) or a lesson that is already made');
         return `Uses 1 of your new lessons this month (${left} left)`;
       };
-      const card = (title, detail) => { const uses = cost(); return uses && { title, detail, cost: uses, yes: 'Start the lesson', no: 'Not now' }; };
+      // With the lesson switch on they have said yes already, and how it should be explained.
+      if (c.lesson) args.style = c.lesson;
+      const card = (title, detail) => { const uses = cost(); return uses && !c.lesson && { title, detail, cost: uses, yes: 'Start the lesson', no: 'Not now' }; };
       if (args.idea) {
         const [id] = await ideasFrom(c, names(args.idea, 1), course?.name);
         if (!id) throw bad('name one thing to learn');
@@ -168,6 +188,19 @@ export const TOOLS = [
       if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} new questions an hour; try again a little later`);
       const job = await c.jobs.createText(c.user, { text: question, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course_id });
       return { content: `Started [${job.id}]: the problem is being solved and its lesson written. The student is taken to it.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs', open: `/u/${job.id}?new=1` } };
+    },
+  },
+  {
+    name: 'material',
+    description: 'File the photo they sent as material of a course (a past exam, homework, slides, notes, the teacher\'s board). It is read in the background: its topics join the course, and practice and mock exams follow how it asks. All of that is taken from it without you: no note about it.',
+    parameters: obj({ what: str('What it is, as they said or as it shows: "midterm 2023", "homework 4", "the teacher\'s board".'), course_id: COURSE }, ['what']),
+    async run({ what, course_id }, c) {
+      const photo = c.photo(), course = course_id ? courseFor(c, course_id) : c.course;
+      if (!photo) throw bad('there is no photo in this conversation; ask them to send one (or a PDF, with the same button)');
+      if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} uploads an hour; try again a little later`);
+      const file = new File([Buffer.from(photo.data, 'base64')], clip(what, 60) || 'Photo');
+      const job = await c.jobs.createUpload(c.user, { file, ext: `.${photo.mimeType.split('/')[1]}`, note: what, settings: c.settings, courseId: course?.id || null });
+      return { content: `Filed [${job.id}]${course ? ` under ${course.name}` : ''}: "${job.name}" is being read now, and how it asks (its form, length and time) with it: that needs no note.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs' } };
     },
   },
   {
@@ -297,7 +330,7 @@ export function studentCard(c, summary = '') {
   const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major].filter(Boolean).join(', ');
   return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.`,
     courses.length ? 'Courses:' : 'No courses yet.',
-    ...courses.map((x) => `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set'].join('; ')}`),
+    ...courses.map((x) => `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set', c.study.papers(c.user, x.id).map((j) => `past exam "${j.title || j.name}"`).join(', ') || 'no past exam yet'].join('; ')}`),
     `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters):${preferences.length ? '' : ' none yet.'}`,
     ...preferences.map((x) => `- ${x.text}${courses.find((k) => k.id === x.course) ? ` (${courses.find((k) => k.id === x.course).name})` : ''} [${x.id}]`),
     c.study.standing(c.user), ...(diary ? ['Lately:', diary] : []), summary && `Earlier in this conversation: ${summary}`, '</student>'].filter(Boolean).join('\n');
@@ -324,7 +357,7 @@ export function lessonMessage({ lesson, id, place, message, intent, photo, guide
 }
 
 const DOING = {
-  draw: 'Drawing',
+  draw: 'Drawing', compute: 'Working it out', material: 'Filing it',
   lesson: 'Preparing the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
   remember: 'Remembering that', 'reminder.set': 'Setting the reminder', 'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', 'look_up.lessons': 'Looking through your lessons', 'look_up.mistakes': 'Looking at what went wrong', 'look_up.conversation': 'Looking back',
 };

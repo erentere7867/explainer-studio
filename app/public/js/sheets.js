@@ -129,7 +129,7 @@ function openHelp() {
     foot: h('button', { class: 'btn primary', onclick: () => close() }, 'Done') });
 }
 
-// New question & upload helpers
+// Sending something in
 export function typePicker(value, onChange) {
   const box = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Explanation' });
   const draw = () => fill(box, Object.entries(store.styles).map(([k, s]) => h('button', {
@@ -140,14 +140,15 @@ export function typePicker(value, onChange) {
   return box;
 }
 
-export async function sendQuestion({ file = null, text = '', explanation, courseId = null, onSent = null }) {
-  setSetting('explanation', explanation);
+/** Sends a file to be read, and opens it. `note`: what they say it is; `lesson`: a single problem in it becomes a lesson at once. */
+export async function sendFile(file, { note = '', lesson = false, explanation, courseId = null }) {
   const form = new FormData();
-  if (file) form.append('file', await compressUploadImage(file)); else form.append('text', text);
+  form.append('file', await compressUploadImage(file));
   form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
-  if (courseId != null) form.append('course', courseId);
+  if (note) form.append('text', note);
+  if (lesson) form.append('lesson', '1');
+  if (courseId) form.append('course', courseId);
   const { id } = await api('/api/jobs', { method: 'POST', body: form });
-  onSent?.();
   await refresh();
   go(`/u/${id}?new=1`);
 }
