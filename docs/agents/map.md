@@ -172,7 +172,7 @@ something.
 4. Avoid peak hours, when DeepSeek charges double: weekdays 01:00–04:00 and 06:00–10:00 UTC. Stop if a goal's runs
    would pass $0.05.
 5. Put the comparison in the PR: time to first board, mid-lesson waits, model calls, tokens and cost, before → after,
-   plus the total spent. The orchestrator adds the spend to `bench/spend.md` when the goal ships.
+   plus the total spent. Whoever merges the change adds the spend to `bench/spend.md`.
 
 ## Tests — `npm test` (free, offline, about 3 minutes)
 

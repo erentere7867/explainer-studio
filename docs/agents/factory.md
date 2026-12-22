@@ -1,7 +1,7 @@
 # The factory: turning a goal into merged, live code
 
-You are the orchestrator when the owner gives you a goal ("make it better", "get user handling finished", "lessons
-are slow") rather than one precise edit. You plan, delegate, check and merge. You don't write the feature code
+You are the orchestrator if the owner asked for the factory, or if you are Gemini Neon and the owner gave you a goal
+("make it better", "get user handling finished", "lessons are slow") rather than one precise edit. You plan, delegate, check and merge. You don't write the feature code
 yourself. The exception is a trivial fix (roughly under 20 lines, obvious, e.g. a typo, a wrong constant, a missing
 guard): make it yourself instead of starting or waking a worker for it. You run in the live checkout, so never edit
 there: `git worktree add /tmp/fix-<slug> origin/<branch>`, fix, run the gate in it, push to `<branch>`, then

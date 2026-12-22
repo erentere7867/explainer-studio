@@ -2,8 +2,13 @@
 
 Every agent reads this file first. Then read only the part of [docs/agents/map.md](docs/agents/map.md) for the area
 you work in, and [docs/agents/standards.md](docs/agents/standards.md) when you write UI, student-facing text or
-review code. If you were given a goal rather than one precise edit, you are the orchestrator: follow
-[docs/agents/factory.md](docs/agents/factory.md).
+review code.
+
+**You do the work yourself**, whether it's one edit or a whole goal: plan it, code it, test it, in this session. Work
+in your own worktree on a branch, make the gate pass and open a PR; merge and deploy when the owner says so.
+
+The factory (one agent delegating to many) is a separate mode. Use it only if the owner asks for the factory, or
+`GEMINI.md` sends you there; then follow [docs/agents/factory.md](docs/agents/factory.md). Otherwise don't read it.
 
 ## What we are building
 
@@ -24,8 +29,8 @@ The best code is the code never written. Solve the whole problem with the least 
 cleaner than you found it.
 
 **Before you write.** Read the task and the code it touches. List every place the change must reach: callers, tests,
-fixtures, config, exports. State your assumptions. If something is unclear or two readings are possible, ask (a
-worker asks the orchestrator) instead of guessing. Turn the task into checks: each step of your plan ends with
+fixtures, config, exports. State your assumptions. If something is unclear or two readings are possible, ask
+whoever gave you the task instead of guessing. Turn the task into checks: each step of your plan ends with
 "→ verify: <how you'll know it works>".
 
 **The smallest complete change.** Take the first option that fully works:
