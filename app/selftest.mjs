@@ -387,7 +387,7 @@ try {
 
   await test('every tool works, also when its call is written loosely', async () => {
     const use = async (name, args) => { const from = model.asked.length, events = await say(`!${name} ${typeof args === 'string' ? args : JSON.stringify(args)}`); return { events, said: model.asked.slice(from).at(-1).messages.findLast((m) => m.role === 'tool')?.content || '' }; };
-    assert.match((await use('course', { name: 'Waves', covers: "Coulomb's law, Gauss's law" })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gauss's law/);
+    assert.match((await use('course', { name: 'Waves', covers: ["Coulomb's law", 'Gradient, divergence and curl', "Gauss's law"] })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gradient, Divergence, Curl, Gauss's law/);
     const waves = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves');
     assert.match((await use('exam', { action: 'create', course: `[${waves.id}]`, date: '2999-01-10T09:00', kind: 'Final' })).said, /^Saved for Waves: final.* 2999-01-10/);
     const exam = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves').exams[0];

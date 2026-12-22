@@ -33,7 +33,7 @@ export function createStudyRoutes({ memory, study, ideas, jobs }) {
       // What a course covers, typed as a list: one name a line, or separated by commas.
       const course = courseNow(courseId), names = String((await body()).names || '').split(/[\n,;]+/).map((x) => clip(x, 100)).filter((x) => x.length > 1).slice(0, 40);
       if (!course) return gone();
-      const found = await ideas.resolve(names, { userId: uid, subject: course.name });
+      const found = await ideas.resolve(names.flatMap(ideas.apart), { userId: uid, subject: course.name });
       return reply(res, 200, { course: named(memory.setIdeas(uid, courseId, [...new Set(found.filter(Boolean))])) });
     }
     if (part === 'ideas' && idea && req.method === 'DELETE') return memory.removeIdea(uid, courseId, idea) ? reply(res, 200, { course: named(courseNow(courseId)) }) : gone();

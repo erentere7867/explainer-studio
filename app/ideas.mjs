@@ -53,6 +53,9 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   // Ideas named together ("Line integrals and circulation") are the first of them.
   const find = (name) => st.find.get(wording(name))?.idea || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]))?.idea || null;
 
+  /** "Gradient, divergence and curl" as its three ideas; a name that is one idea, or not known in parts, stays whole. */
+  const apart = (name) => { const parts = String(name).split(/\s+(?:and|&)\s+|[,;/]\s*/i).filter(find); return st.find.get(wording(name)) || parts.length < 2 ? [name] : parts; };
+
   /** The ideas behind these names, in order (null: nothing to study). Never fails: without a model, a new name is an idea of its own. */
   async function resolve(names, { userId = 'owner', subject = '' } = {}) {
     const list = names.map((n) => clip(n, 160)), fresh = [...new Set(list.filter((n) => wording(n) && !find(n)))];
@@ -76,7 +79,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   }
 
   return {
-    resolve, find, needsOf, get: (id) => st.get.get(String(id ?? '')) || null,
+    resolve, find, apart, needsOf, get: (id) => st.get.get(String(id ?? '')) || null,
     nameOf: (id) => st.get.get(String(id ?? ''))?.name || '', all: () => st.all.all(),
   };
 }

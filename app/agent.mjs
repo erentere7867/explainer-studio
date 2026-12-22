@@ -77,7 +77,7 @@ function courseFor(c, ref) {
   return found;
 }
 const examLine = (e, today) => `${examName(e).toLowerCase()} ${e.date} (${inDays(daysBetween(today, e.date))}) [${e.id}]`;
-const ideasFrom = async (c, said, subject = '') => (said.length ? (await c.ideas.resolve(said, { userId: c.uid, subject })) : []);
+const ideasFrom = async (c, said, subject = '') => (said.length ? (await c.ideas.resolve(said.flatMap(c.ideas.apart), { userId: c.uid, subject })) : []);
 
 /** The student's lessons and uploads, newest first. */
 function library(c) {
