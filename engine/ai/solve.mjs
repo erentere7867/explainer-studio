@@ -7,7 +7,7 @@ import { parseOptionQuantity, sameQuestionText } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { inUnit, unitKey } from '../shared/units.mjs';
 import { atEffort, completeWithCap, filesFor, parseJsonAnswer } from './provider.mjs';
-import { runProgram } from './program.mjs';
+import { programOf, runProgram } from './program.mjs';
 import { SOLVER_SYSTEM, VERIFIER_SYSTEM, solverPrompt } from './solver-prompts.mjs';
 
 export function verifyAnswer(q, ans) {
@@ -104,7 +104,9 @@ async function solveOnce(cx, track, model, { q = cx.q, check = false } = {}) {
     let feedback = '';
     try {
       const solved = parseJsonAnswer(r.text), fixed = solved.question;
+      solved.python = programOf(solved);
       if (!solved.python) throw new Error('missing "python"');
+      if (typeof solved.steps === 'string') solved.steps = solved.steps.split('\n').map((x) => x.trim()).filter(Boolean);
       if (files.length && fixed?.text && (!sameQuestionText(fixed.text, q.text) || (fixed.options || []).length !== (q.options || []).length
         || (fixed.options || []).some((o, i) => !sameQuestionText(o, q.options[i])))) {
         result.corrected = { before: { text: q.text, options: q.options }, after: { text: fixed.text, options: fixed.options || [] } };

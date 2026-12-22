@@ -98,6 +98,9 @@ export async function runProgram(python, { givens = {}, options = null, timeout 
   try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: 'the program ended without its result' }; }
 }
 
+/** The program in a model's answer, under any of its names, as lines or in a code fence. */
+export const programOf = (raw) => [raw?.python ?? raw?.code ?? raw?.program ?? ''].flat().join('\n').replace(/^\s*```\w*\n?|\n?```\s*$/g, '').trim();
+
 /** The constants a program is written with: its literals and what sums and products of them come to (40.08 + 16.00). */
 export function programConstants(python) {
   const src = String(python ?? ''), out = new Set((src.match(new RegExp(LITERAL, 'gi')) || []).map(Number));

@@ -258,14 +258,6 @@ export async function consumeSse(body, onEvent) {
   if (buf.trim()) onEvent(data(buf));
 }
 
-export function lineSplitter() {
-  let buf = '';
-  return {
-    push(d) { buf += d; const lines = buf.split('\n'); buf = lines.pop(); return lines.filter((l) => l.trim()); },
-    end() { const l = buf; buf = ''; return l.trim() ? [l] : []; },
-  };
-}
-
 function repairBrackets(s, mode = 'stray') {
   const out = [...s], stack = [];
   let inStr = false, esc = false;

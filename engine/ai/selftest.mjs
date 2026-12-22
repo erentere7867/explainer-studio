@@ -418,7 +418,6 @@ for (const [badBlock, error] of [
   [{ type: 'bars', id: 'bb', rows: 'not an array' }, /FIX the drawing on board 5 [\s\S]*rows: must be array[\s\S]*THE BLOCK:\n\{"type":"bars","id":"bb"/],
 ]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is ${error ? 'repaired on its own (a drawing is worth a call)' : 'taken out of its board'}`, async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
-  const { lineSplitter } = await import('./provider.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
   const { boards, ...header } = good;
@@ -465,11 +464,6 @@ for (const [badBlock, error] of [
   const sofar = JSON.parse(readFileSync(join(out, 'ai', 'plan.json'), 'utf8'));
   assert.equal(sofar.boards.length, boards.length);
   assert.equal(Object.keys(sofar.facts).length, 12);
-  // Lines arrive in pieces: only complete lines come out.
-  const sp = lineSplitter();
-  assert.deepEqual(sp.push('{"a":1}\n{"b"'), ['{"a":1}']);
-  assert.deepEqual(sp.push(':2}\n'), ['{"b":2}']);
-  assert.deepEqual(sp.end(), []);
 });
 await test('live: a board that cannot be settled gets bounded repairs and is dropped; later untraced values only warn', async () => {
   const { liveLesson } = await import('./live.mjs');
@@ -1151,6 +1145,19 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
 });
 
+await test('practice: questions, their ranges and their programs are read in any plain form', async () => {
+  const { readTemplate } = await import('./questions.mjs'), { jsonLines } = await import('./jsonl.mjs'), { readTopicHeader } = await import('./topic.mjs');
+  const python = 'F = m * a\nanswer(F, unit="N")', q = { text: 'A crate of {{m}} kg gets {{a}} m/s². Net force?', given: { m: [2, 40, 1], a: [1, 9, 1] }, steps: ['$F = {{F}}$ N.'], python }, { text, python: _p, ...rest } = q, want = readTemplate(q).template;
+  for (const x of [{ ...rest, question: text, code: python }, { ...q, python: python.split('\n') }, { ...q, python: `\`\`\`python\n${python}\n\`\`\`` }, { ...q, given: { m: { min: 2, max: 40, step: 1 }, a: [9, 1, 1] } }, { ...q, steps: q.steps[0] }]) assert.deepEqual(readTemplate(x).template, want, JSON.stringify(x));
+  assert.deepEqual(readTemplate({ ...q, given: { m: 5, a: [1, 9, 0] } }).template.given, { m: [5, 5, 1], a: [1, 9, 1] });
+  assert.equal(readTopicHeader({ example: { question: 'Find F for 2 kg.', python: python.split('\n') } }).design.example.python, python);
+  for (const written of [JSON.stringify([q, q]), JSON.stringify({ questions: [q, q] }), `\`\`\`json\n${JSON.stringify([q, q], null, 2)}\n\`\`\``]) {
+    const got = [], reader = jsonLines({ arrayKey: 'questions', onObject: (x) => { if (x.text) got.push(x); return []; } });
+    for (const c of written) reader.pushDelta(c);
+    reader.end();
+    assert.equal(got.length, 2, written.slice(0, 40));
+  }
+});
 await test('extract: a reading written another way is read as it is meant, without asking again', async () => {
   const { extractQuestions } = await import('./extract.mjs');
   const read = async (answer) => {

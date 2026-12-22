@@ -68,6 +68,7 @@ export function jsonLines({ onObject, onSkip = () => {}, arrayKey = 'boards' }) 
     return [];
   }
   const unpack = (value) => {
+    if (Array.isArray(value)) return value.flatMap((x) => emit(x, { whole: true }));
     const key = value && typeof value === 'object' && Object.keys(value).find((k) => isArrayKey.test(k) && Array.isArray(value[k]));
     if (!key) return emit(value);
     const { [key]: items, ...head } = value;

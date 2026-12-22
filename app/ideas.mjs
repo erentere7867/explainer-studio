@@ -68,7 +68,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
         onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
         const out = parseJsonAnswer(r.text), at = (n) => ideas[Number(n) - 1]?.id;
         tx(() => fresh.forEach((name, i) => {
-          const a = out[i + 1], id = at(a) || (a?.idea ? add(a.idea, { subject: a.subject || subject, needs: (a.needs || []).map(at).filter(Boolean), by: 'model' }) : null);
+          const a = out[i + 1], id = at(a) || at(a?.idea) || (a?.idea ? add(a.idea, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map((n) => at(n) || find(n)).filter(Boolean), by: 'model' }) : null);
           if (id) st.name.run(wording(name), id, name, 'model', Date.now());
         }));
         graph = null;

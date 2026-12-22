@@ -2,7 +2,9 @@
 // computing every number it works out; the engine runs it and the boards are written from its results (boardsRequest).
 // The design rules and the example live with the topic style in prompts.mjs (GUIDES.topic, examples/compact-topic.json).
 import { effectiveStyle } from '../plan/schema.mjs';
+import { questionText } from '../shared/question.mjs';
 import { factTable, studentSection } from './prompts.mjs';
+import { programOf } from './program.mjs';
 import { answerText } from './questions.mjs';
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -41,9 +43,9 @@ export function readTopicHeader(raw) {
   for (const k of DESIGN_KEYS) if (k in header) { design[k] = header[k]; delete header[k]; }
   design.title = clip(design.title, 60);
   design.knows = (Array.isArray(design.knows) ? design.knows : [design.knows]).map((x) => clip(x, 120)).filter(Boolean).slice(0, 4);
-  const ex = design.example && typeof design.example === 'object' ? design.example : {};
-  design.example = { question: typeof ex.question === 'string' ? ex.question.trim() : '', python: typeof ex.python === 'string' ? ex.python.trim() : '' };
-  design.practice = (Array.isArray(design.practice) ? design.practice : []).slice(0, 3);
+  const ex = [design.example].flat()[0];
+  design.example = { question: ex && typeof ex === 'object' ? questionText(ex) : '', python: programOf(ex) };
+  design.practice = [design.practice ?? []].flat().slice(0, 3);
   const faults = [];
   if (typeof design.hook === 'string' && FORMULA.test(design.hook)) faults.push(`the hook has a formula or symbol: "${clip(design.hook, 90)}"`);
   if (design.example.question && !/\d/.test(design.example.question)) faults.push('the worked example has no numbers');

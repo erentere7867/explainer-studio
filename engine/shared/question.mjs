@@ -38,7 +38,7 @@ const asText = (v) => (v == null ? '' : Array.isArray(v) ? v.map(asText).join('\
 /** The words of a question under any of the names a reader gives them, with its parts below them. */
 export const questionText = (raw) => [raw?.text ?? raw?.question ?? raw?.prompt ?? raw?.statement ?? raw?.stem, raw?.parts ?? raw?.subquestions ?? raw?.sub_questions].map(asText).filter(Boolean).join('\n').trim();
 /** Choices given as a list, as {"A": "…"}, as objects or in one string. */
-const choices = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : String(v ?? '').split(/\n|(?<=\s)(?=\(?[A-H][).]\s)/)).map((x) => stripOptionLabel(asText(x))).filter(Boolean);
+export const choices = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : String(v ?? '').split(/\n|(?<=\s)(?=\(?[A-H][).]\s)/)).map((x) => stripOptionLabel(asText(x))).filter(Boolean);
 
 export function normalizeQuestion(raw, index) {
   let qtext = questionText(raw);

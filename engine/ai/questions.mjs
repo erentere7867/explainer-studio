@@ -6,10 +6,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { evalExpr, exprNames } from '../shared/expr.mjs';
 import { knownValues, matchNumber, numbersIn, workedNumbers } from '../plan/numbers.mjs';
 import { diagnoseReply, near } from '../shared/answer-check.mjs';
+import { choices, questionText } from '../shared/question.mjs';
 import { LETTERS, leaked } from '../shared/text.mjs';
 import { inUnit } from '../shared/units.mjs';
-import { PROGRAM_RULES, programConstants, runProgram } from './program.mjs';
-import { atEffort, lineSplitter, parseJsonAnswer, stream } from './provider.mjs';
+import { jsonLines } from './jsonl.mjs';
+import { PROGRAM_RULES, programConstants, programOf, runProgram } from './program.mjs';
+import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
 /** One question as the model writes it; lessons use the same form for "Your turn". */
 export const QUESTION_FORMAT = `{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"python":"molar_mass = 2*1.008 + 16.00\\nmoles = mass / molar_mass\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', molar_mass / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', molar_mass, 'gave the molar mass instead of the moles')\\nanswer(moles, unit='mol')","idea":"molar mass"}
@@ -60,21 +62,22 @@ export function plain(v, n = 4) {
 /** A template line as the model wrote it, cleaned, or the reason it cannot be used. */
 export function readTemplate(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
-  const text = tex(raw.text, 1200), python = String(raw.python ?? '').trim();
+  const text = tex(questionText(raw), 1200), python = programOf(raw);
   if (!text || !python) return { why: 'no text or no program' };
   const given = {};
   for (const [k, g] of Object.entries(raw.given && typeof raw.given === 'object' ? raw.given : {})) {
-    const [lo, hi, step = 1] = Array.isArray(g) ? g.map(Number) : [];
+    // [lowest, highest, step], or {min, max, step}, or one fixed number.
+    const list = Array.isArray(g) ? g : g && typeof g === 'object' ? [g.min ?? g.low, g.max ?? g.high, g.step ?? 1] : [g, g], [a, b, by = 1] = list.map(Number), [lo, hi] = a > b ? [b, a] : [a, b], step = by || 1;
     if (!NAMED.test(k) || RESERVED.has(k.toLowerCase())) return { why: `the given "${k}" is not a usable name` };
     if (![lo, hi, step].every(Number.isFinite) || hi < lo || step <= 0 || (hi - lo) / step > 1e6) return { why: `the given "${k}" is not [lowest, highest, step]` };
     given[k] = [lo, hi, step];
   }
-  const options = Array.isArray(raw.options) ? [...new Set(raw.options.map((o) => tex(o, 200)).filter(Boolean))] : [];
+  const options = [...new Set(choices(raw.options ?? raw.choices).map((o) => tex(o, 200)).filter(Boolean))];
   if (options.length === 1) return { why: 'a choice question needs 2–4 choices' };
   const shown = new Set([text, ...options].flatMap((s) => [...s.matchAll(PLACE)]).flatMap((m) => exprNames(m[1])));
   const hidden = Object.keys(given).filter((k) => !shown.has(k));
   if (hidden.length) return { why: `the question does not show ${hidden.join(', ')}` };
-  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map((s) => tex(s, 300)).filter((s) => s && !leaked(s)).slice(0, 4);
+  const steps = (Array.isArray(raw.steps) ? raw.steps : String(raw.steps ?? '').split('\n')).map((s) => tex(s, 300)).filter((s) => s && !leaked(s)).slice(0, 4);
   if (leaked([text, ...options].join(' '))) return { why: 'leaked reasoning' };
   return { template: { text, given, python, steps, options: options.slice(0, 5), idea: clean(raw.idea ?? raw.concepts?.[0], 60) } };
 }
@@ -176,7 +179,7 @@ export async function addCheck(template, { llm, signal, log = () => {} }) {
   const content = `${template.text}${template.options?.length ? `\nChoices: ${template.options.map((o) => JSON.stringify(o)).join(', ')}` : ''}${ranges ? `\nVariables: ${ranges}` : ''}`;
   const r = await stream(atEffort(llm, 'low'), { stage: 'check-question', system: CHECK_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 4096, signal, log });
   let python = '';
-  try { python = String(parseJsonAnswer(r.text).python || '').trim(); } catch {}
+  try { python = programOf(parseJsonAnswer(r.text)); } catch {}
   if (!python) return { ok: false, why: 'the check could not be read', usage: r.usage };
   template.check = python;
   const made = await instantiate(template);
@@ -197,10 +200,8 @@ export async function writeTemplates({ request, llm, n, signal, log = () => {}, 
   const usage = {}, refused = [], t0 = Date.now();
   let kept = 0, full, running = [];
   const enough = new Promise((ok) => { full = ok; });
-  const take = async (line) => {
-    let read;
-    try { read = readTemplate(parseJsonAnswer(line)); } catch { read = { why: 'a line that is not JSON' }; }
-    const check = read.template ? await addCheck(read.template, { llm, signal, log }) : read;
+  const take = async (raw) => {
+    const read = readTemplate(raw), check = read.template ? await addCheck(read.template, { llm, signal, log }) : read;
     if (check.usage) addUsage(usage, check.usage);
     if (!check.ok) return void refused.push(check.why);
     kept++;
@@ -208,13 +209,12 @@ export async function writeTemplates({ request, llm, n, signal, log = () => {}, 
     if (kept >= n) full();
   };
   for (let attempt = 0; attempt < 2 && kept < n && !signal?.aborted; attempt++) {
-    const want = n - kept + (attempt || n < 2 ? 0 : 1), split = lineSplitter();
+    const want = n - kept + (attempt || n < 2 ? 0 : 1), reader = jsonLines({ arrayKey: 'questions', onSkip: (why) => refused.push(why), onObject: (x) => { if (questionText(x)) running.push(take(x)); return []; } });
     running = [];
-    const line = (l) => { const t = l.trim().replace(/,$/, ''); if (/^\{.*\}$/.test(t)) running.push(take(t)); };
     const r = await stream(llm, { stage: 'questions', system: QUESTION_SYSTEM, maxTokens: 1200 + 700 * want, signal, log,
       messages: [{ role: 'user', content: `${request}\n\nWrite ${want} question${want === 1 ? '' : 's'}.${refused.length ? ` Earlier ones were refused: ${[...new Set(refused)].slice(-4).join('; ')}.` : ''}` }] },
-    (d) => split.push(d).forEach(line)).catch((e) => { if (!attempt) throw e; return null; });
-    split.end().forEach(line);
+    (d) => { reader.pushDelta(d); }).catch((e) => { if (!attempt) throw e; return null; });
+    reader.end();
     if (r) addUsage(usage, r.usage);
     await Promise.race([Promise.all(running), enough]);
   }
