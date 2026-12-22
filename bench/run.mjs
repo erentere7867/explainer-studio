@@ -234,7 +234,7 @@ try {
   }
 } finally {
   stop();
-  if (argv.includes('--keep')) console.log(`kept: ${DATA}`); else rmSync(DATA, { recursive: true, force: true });
+  if (argv.includes('--keep')) { writeFileSync(join(DATA, 'server.log'), serverLog.join('')); console.log(`kept: ${DATA}`); } else rmSync(DATA, { recursive: true, force: true });
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);
