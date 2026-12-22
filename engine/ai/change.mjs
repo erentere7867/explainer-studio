@@ -8,7 +8,7 @@ import { formatReport, isUntraced, lessonContext } from '../plan/validate.mjs';
 import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatOptions } from '../shared/text.mjs';
 import { MAX_TOKENS, repairDrawing } from './writer.mjs';
-import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable, studentSection } from './prompts.mjs';
+import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
 import { completeWithCap, parseJsonAnswer } from './provider.mjs';
 
 export const CHANGE_KINDS = new Set(['edit', 'detour', 'slower', 'example']);
@@ -30,7 +30,7 @@ const REQUEST_LABEL = {
   example: 'example: write 1 concrete worked-example board (verified via "derived") to insert after this board.',
 };
 
-function changePrompt({ plan, bi, kind, request, learner = null }) {
+function changePrompt({ plan, bi, kind, request }) {
   const b = plan.boards[bi], derived = derivedEntries(plan);
   return `QUESTION: ${plan.source?.text || ''}
 ${plan.source?.options?.length ? `Options: ${formatOptions(plan.source.options)}` : ''}
@@ -42,10 +42,10 @@ ${factTable(plan.facts)}
 ${derived.length ? `DERIVED (defined): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}${bi > 0 ? `THE BOARD BEFORE: ${JSON.stringify(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${JSON.stringify(b)}
 
 REQUEST: ${REQUEST_LABEL[kind] || REQUEST_LABEL.detour}
-${request ? `Student instruction: "${request}"` : ''}${studentSection(learner)}`;
+${request ? `Student instruction: "${request}"` : ''}`;
 }
 
-export async function makeChange({ plan, bi, kind = 'detour', request, learner = null, llm, lesson, outDir, n, log = console.log, maxRepairs = 1, signal = null }) {
+export async function makeChange({ plan, bi, kind = 'detour', request = '', llm, lesson, outDir, n, log = console.log, maxRepairs = 1, signal = null }) {
   const mode = CHANGE_KINDS.has(kind) ? kind : 'detour';
   const ai = join(outDir, 'ai');
   mkdirSync(ai, { recursive: true });
@@ -67,7 +67,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
   const role = (b) => b.role || (mode === 'slower' || mode === 'edit' ? plan.boards[bi].role : mode === 'example' ? 'step' : 'concept');
   const maxBoards = mode === 'example' ? 1 : mode === 'detour' ? 3 : 2;
   const noPauses = (b) => { delete b.pause; for (const k of b.beats || []) if (k) delete k.pause; return b; };
-  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind: mode, request, learner }) }];
+  const messages = [{ role: 'user', content: changePrompt({ plan, bi, kind: mode, request }) }];
   let boards = [];
   for (let attempt = 1; attempt <= 2 && !boards.length; attempt++) {
     const text = await ask(`change-${n}-${attempt}`, 'change', CHANGE_SYSTEM, messages, { maxTokens: 6144, effort: 'none' });
@@ -105,6 +105,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
           const fixed = await repairDrawing(cx, { plan: work, bi: at, ki, block, errors: sErrs.filter((e) => e.path.startsWith(`boards[${at}].beats[${ki}].show[${si}]`)) });
           if (fixed && work.boards[at].beats[ki].show[si] === block) work.boards[at].beats[ki].show[si] = fixed;
         }));
+        prep(work.boards[at]);
         r = settleBoard(work, at, ctx, null).report;
         sErrs = structural(r);
       }
@@ -117,7 +118,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request, learner =
       }
     }
     for (let attempt = 1; attempt <= maxRepairs && r.errors.length; attempt++) {
-      const prompt = boardRepairPrompt(work, at, formatReport({ errors: r.errors, warnings: [] }), { style: plan.style, options: plan.options, after });
+      const prompt = boardRepairPrompt(work, at, formatReport({ errors: r.errors, warnings: [] }), { style: plan.style, after });
       const text = await ask(`change-${n}-repair-${++repairs}`, 'change-repair', BOARD_SYSTEM, [{ role: 'user', content: prompt }], { maxTokens: MAX_TOKENS.board, effort: 'none' });
       try {
         const fixed = parseJsonAnswer(text);

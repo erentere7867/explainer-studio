@@ -1,36 +1,51 @@
 // Pure browser + Node module for parsing student replies and diagnosing numeric/unit/option mistakes at $0.
+import { evalExpr } from './expr.mjs';
 import { inUnit, isKnownUnit } from './units.mjs';
 
 const LETTERS = 'ABCDEFGH';
-const OPT_RE = /^\(?([A-Ha-h])\)?[.)]?$/;
-const NUM_PART = '([-−+]?\\d+(?:[.,]\\d+)?)(?:\\s*(?:[eE]|[×x*]\\s*10\\^?)\\s*\\(?([-−+]?\\d+)\\)?)?';
-const NUM_STRICT = new RegExp(`^${NUM_PART}\\s*(.*)$`);
-const NUM_LOOSE = new RegExp(`${NUM_PART}\\s*(.*)$`);
+const OPTION = /^(?:(?:option|answer|choice)(?:\s+is)?\s*:?\s*)?\(?([A-H])\)?[.)]?$/i;
+const FRACTIONS = { '½': '(1/2)', '¼': '(1/4)', '¾': '(3/4)', '⅓': '(1/3)', '⅔': '(2/3)' };
 
 export const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1e-12);
 
-/** Reads a reply as either an option letter or { value, unit }. Set loose=true to allow leading prose and digit spaces. */
-export function parseReply(s, { loose = false } = {}) {
-  const t = String(s || '').trim();
-  const opt = OPT_RE.exec(t);
-  if (opt) return { option: opt[1].toUpperCase() };
-  const src = loose ? t.replace(/\s+(?=\d)/g, '') : t;
-  const m = (loose ? NUM_LOOSE : NUM_STRICT).exec(src);
-  if (!m) return null;
-  const value = Number(m[1].replace(',', '.').replace('−', '-')) * 10 ** Number((m[2] || '0').replace('−', '-'));
-  return Number.isFinite(value) ? { value, unit: m[3].trim() } : null;
+/** A number, also one still to be worked out ("√2/2", "4.05·10⁵", "1/2"), with the unit after it. */
+function quantity(t) {
+  for (let i = t.length; i > 0; i--) {
+    const head = t.slice(0, i), unit = t.slice(i);
+    if (/[°\s]$/.test(head) || (unit && !/^[\s\p{L}µ°%]/u.test(unit))) continue;
+    try { const value = evalExpr(head, {}); if (Number.isFinite(value)) return { value, unit: unit.trim(), radians: !unit && /π|pi/.test(head) }; } catch {}
+  }
+  return null;
 }
 
-const optionValue = (o) => parseReply(o)?.value ?? null;
+/** What a reply can mean, likeliest first: an option's letter, or a number with its unit. "2,591" is 2.591 or 2591. */
+function readings(reply) {
+  let t = String(reply ?? '').trim();
+  const letter = OPTION.exec(t);
+  if (letter) return [{ option: letter[1].toUpperCase() }];
+  t = (t.split(/[=≈~]/).filter((x) => /[\dπ√½¼¾⅓⅔]|\bpi\b/.test(x)).pop() ?? '').trim();
+  t = t.replace(/[−–]/g, '-').replace(/\bminus\s+/i, '-').replace(/[½¼¾⅓⅔]/g, (c) => FRACTIONS[c]).replace(/^(?:[A-Za-z']{2,}[\s:]+)+(?=[-+.\d√π(])/, '').replace(/^([-+])\s+/, '$1')
+    .replace(/(\d)\s*[x×]\s*(?=10)/gi, '$1*').replace(/(\d)\s+e(?=[-+]?\d)/gi, '$1e').replace(/(\d)[ \u00a0\u202f'](?=\d{3}(?!\d))/g, '$1');
+  const ways = [t.replace(/(\d),(?=\d)/g, '$1.')];
+  if (/^[-+]?\d{1,3}(?:,\d{3})+(?!\d)/.test(t)) ways.push(t.replace(/(\d),(?=\d{3}(?!\d))/g, '$1'));
+  if (/^[-+]?\d{1,3}(?:(?:\.\d{3}){2,}|\.000)(?!\d)/.test(t)) ways.push(t.replace(/(\d)\.(?=\d{3}(?!\d))/g, '$1'));
+  return ways.map(quantity).filter(Boolean);
+}
+
+const optionValue = (o) => readings(o)[0]?.value ?? null;
 
 /**
  * Checks a student's reply against a question or solved answer and diagnoses common slips deterministically at $0:
  * exact/option match, pre-computed mistakes[], unit mismatch, sign flip, reciprocal, percent (x100 / /100),
  * intermediate (non-trivial non-answer entry in facts, skipping raw givens and 0/1 constants), and power of ten.
  */
-export function diagnoseReply(q, reply, { tol = 0.02, loose = false } = {}) {
-  const r = parseReply(reply, { loose });
-  if (!r) return { correct: false, why: 'unreadable', value: null, unit: '' };
+export function diagnoseReply(q, reply, { tol = 0.02 } = {}) {
+  const read = readings(reply).map((r) => diagnose(q, r, tol));
+  return read.find((d) => d.correct) || read[0] || { correct: false, why: 'unreadable', value: null, unit: '' };
+}
+
+function diagnose(q, r, tol) {
+  if (r.radians && /^(?:°|deg)/.test(q?.unit || q?.answer?.unit || '')) r = { ...r, unit: 'rad' }; // π/3 for 60°
   const named = (m) => (m ? { why: 'mistake', mistake: { name: m.name, says: m.says } } : {});
   const options = q?.options || [];
   const answer = q?.answer || {};
@@ -56,7 +71,7 @@ export function diagnoseReply(q, reply, { tol = 0.02, loose = false } = {}) {
 
   if (r.value == null || !Number.isFinite(answer.value)) return { correct: false, why: 'unreadable', value: null, unit: '' };
   const ans = answer.value, targetUnit = q.unit || answer.unit || '';
-  const v = inUnit(r, targetUnit);
+  const v = inUnit(r, targetUnit) ?? inUnit({ ...r, unit: r.unit.replace(/^(k|c)?ms(?=\^?[-⁻])/, '$1m s') }, targetUnit); // "ms⁻²" is metres per second squared here
   const base = { value: r.value, unit: r.unit };
 
   if (v != null && near(v, ans, tol)) return { correct: true, ...base };

@@ -1,0 +1,61 @@
+// Stands in for the model in the app's tests and the free test server: an OpenAI-style endpoint that answers from a few
+// rules, so the agent, ideas and practice can be used without a paid call. `node app/stub-model.mjs [port]` runs it alone;
+// point the app at it with APP_MODEL=openai:stub@http://127.0.0.1:<port>/v1 and any OPENAI_API_KEY.
+import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+const call = (name, args, i = 0) => ({ index: i, id: `call-${Date.now()}-${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+const QUESTION = (idea, k) => ({ text: `A crate of mass {{m}} kg is pushed with acceleration {{a}} m/s². What net force acts on it? (version ${k})`, given: { m: [2, 40, 1], a: [1, 9, 0.5] }, steps: ['Newton: $F = ma$.', '$F = {{m}} \\times {{a}} = {{F}}$ N.'],
+  python: "F = m * a\nmistake('divided', m / a, 'divided the mass by the acceleration')\nmistake('added', m + a, 'added the two')\nmistake('weight', m * 9.8, 'used g instead of the acceleration')\nanswer(F, unit='N')", idea });
+
+/** The answer to a request: { text } or { tools }. */
+export function answer({ messages, tools }) {
+  const system = messages[0].content, last = messages.at(-1), said = String(Array.isArray(last.content) ? last.content.find((x) => x.type === 'text')?.text : last.content);
+  if (system.startsWith('You keep the list of ideas')) return { text: JSON.stringify(Object.fromEntries([...said.matchAll(/^(\d+)\. (.+)$/gm)].map(([, n, name]) => [n, { idea: name, subject: 'Test', needs: [] }]))) };
+  if (system.startsWith('You write practice questions')) {
+    const n = Number(/Write (\d+) question/.exec(said)?.[1]) || 1, ideas = (/IDEAS[^:]*: (.+)/.exec(said)?.[1] || 'Forces').split('; ');
+    return { text: Array.from({ length: n }, (_, k) => JSON.stringify(QUESTION(ideas[k % ideas.length], `${Date.now() % 1e6}${k}`))).join('\n') };
+  }
+  if (system.startsWith('Solve the question independently')) return { text: JSON.stringify({ python: 'answer(m * a, unit="N")' }) };
+  if (!tools) return { text: '{}' };
+  if (said.startsWith('[The app, not the student]')) return { text: JSON.stringify({ summary: 'They tried the app.', changes: [{ action: 'add', text: 'Uses the Griffiths textbook.' }], knows: [], lacks: [] }) };
+  if (last.role === 'tool') return { text: last.content.startsWith('Error') ? `That did not work: ${last.content.slice(7)}` : 'Done. Anything else?' };
+  const message = said.replace(/^\[UPDATE\][\s\S]*?\n\n/, '').replace(/^\[On the page[^\n]*\n/, '').split('STUDENT: ').at(-1).trim(), m = (re) => re.exec(message)?.[1]?.trim();
+  if (said.includes('SCREEN')) {
+    const id = /^- (\S+) \[/m.exec(said)?.[1];
+    if (/Check my/.test(message)) return { text: 'The first line is right. The second drops a factor. <verdict status="wrong" mistake="forgot the factor 1/2"/>' };
+    if (/slower/i.test(message)) return { text: 'Here it is in smaller steps. <offer kind="slower" request="smaller steps" go="yes">Slower</offer>' };
+    return { text: `Look at ${id ? `<circle target="${id}"/>` : ''}this part first. With 12.01 L the numbers agree: <calc expr="V/n" unit="L/mol"/>. <seek board="1"/>` };
+  }
+  const told = /^!(\w+) (\{.*\})$/s.exec(message); // "!exam {…}": that call, as written
+  if (told) return { tools: [{ ...call(told[1], {}), function: { name: told[1], arguments: told[2] } }] };
+  if (m(/teach me (.+?)[.?!]*$/i)) return { tools: [call('lesson', { idea: m(/teach me (.+?)[.?!]*$/i) })] };
+  if (/quiz me|practi[sc]e/i.test(message)) return { tools: [call('practise', { ideas: m(/on (.+?)[.?!]*$/i) ? [m(/on (.+?)[.?!]*$/i)] : [] })] };
+  if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };
+  if (/remember (.+)/i.test(message)) return { tools: [call('remember', { changes: [{ action: 'add', text: m(/remember (.+)/i) }] })] };
+  if (/never (?:learned|had) (.+)/i.test(message)) return { tools: [call('remember', { lacks: [m(/never (?:learned|had) (.+?)[.?!]*$/i)] })] };
+  if (/ask me/i.test(message)) return { tools: [call('ask_student', { question: 'Which exam is it?', options: ['Midterm', 'Final'] })] };
+  if (/solve/i.test(message)) return { tools: [call('lesson', { from_message: true })] };
+  return { text: `You said: ${message.slice(0, 200)}. And <calc expr="6*7"/> is worked out.` };
+}
+
+/** Starts the endpoint; `reply` may answer a request itself (null: the rules above). `asked` holds every request seen. */
+export function startStubModel({ port = 0, reply = () => null } = {}) {
+  const asked = [], server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw);
+    asked.push(body);
+    const a = reply(body) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
+    if (a.status) { res.writeHead(a.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'stub' })); }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    for (const piece of a.text?.match(/[\s\S]{1,24}/g) || []) { send({ delta: { content: piece } }); if (a.delay) await new Promise((ok) => setTimeout(ok, a.delay)); }
+    if (a.tools) send({ delta: { tool_calls: a.tools } });
+    send({ delta: {}, finish_reason: a.tools ? 'tool_calls' : 'stop' });
+    send(null, { usage: { prompt_tokens: Math.round(raw.length / 4), prompt_cache_hit_tokens: 0, completion_tokens: Math.round((a.text || '').length / 4) } });
+    res.end('data: [DONE]\n\n');
+  });
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => { const { port: p } = server.address(); ok({ asked, model: `openai:stub@http://127.0.0.1:${p}/v1`, close: () => server.close() }); }));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) startStubModel({ port: Number(process.argv[2]) || 8898 }).then((s) => console.log(`stub model: APP_MODEL=${s.model}`));

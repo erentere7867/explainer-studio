@@ -1,15 +1,13 @@
-import { execFile } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+// Pictures of a finished lesson's boards, for thumbnails and the study sheet, taken in a headless browser.
+import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { liveFeed } from './ai/live.mjs';
 
-const execFileAsync = promisify(execFile);
-export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const FPS = 30;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json' };
 
 /**
  * The static server a headless browser opens lesson pages from: the lessons under `out` at /out, and the engine and
@@ -26,13 +24,13 @@ export function serve(out, port = 0) {
     res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream' });
     createReadStream(path).pipe(res);
   });
-  server.pageOf = (dir) => `http://127.0.0.1:${server.address().port}/out/${relative(out, dir)}/index.html`;
+  server.pageOf = (dir) => `http://127.0.0.1:${server.address().port}/out/${relative(out, dir)}/live.html`;
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
 }
 
 const shortName = (dir) => dir.split(/[\\/]/).slice(-2).join('/');
 
-export async function browser() {
+async function browser() {
   const { chromium } = createRequire(import.meta.url)('playwright');
   return chromium.launch({ ...(process.env.CHROMIUM_PATH && { executablePath: process.env.CHROMIUM_PATH }),
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -45,38 +43,12 @@ async function openPart(b, server, dir) {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(server.pageOf(dir));
   await page.evaluate(() => window.ready);
+  for (const seg of liveFeed(dir).segments) await page.evaluate((s) => window.addSegment(s), seg);
   if (errors.length) throw new Error(`${dir}: page errors:\n${errors.join('\n')}`);
   return page;
 }
 
-export async function renderPart(b, server, dir, { log = console.log, boards } = {}) {
-  const page = await openPart(b, server, dir), tl = await page.evaluate(() => window.TL);
-  const [t0, t1] = boards ? [tl.scenes[boards[0] - 1].t0, tl.scenes[Math.min(boards[1], tl.scenes.length) - 1].t1] : [0, tl.dur];
-  const [f0, f1] = [Math.ceil(t0 * FPS), Math.floor(t1 * FPS)];
-  const frames = [...new Set([f0, ...(await page.evaluate((fps) => window.keyFrames(fps), FPS)).filter((f) => f >= f0 && f <= f1)])].sort((x, y) => x - y);
-  const dur = t1 - t0, out = boards ? `video-boards-${boards[0]}-${boards[1]}.mp4` : 'video.mp4', fdir = join(dir, 'frames');
-  rmSync(fdir, { recursive: true, force: true }); mkdirSync(fdir);
-  const started = Date.now();
-  let list = '';
-  for (const [i, f] of frames.entries()) {
-    await page.evaluate((t) => window.seek(t), f / FPS);
-    const name = `${String(f).padStart(6, '0')}.jpg`;
-    await page.screenshot({ path: join(fdir, name), type: 'jpeg', quality: 93 });
-    list += `file 'frames/${name}'\nduration ${(((frames[i + 1] ?? f1 + 1) - f) / FPS).toFixed(4)}\n`;
-    if (i % 500 === 0) log(`${shortName(dir)}: frame ${i}/${frames.length}`);
-  }
-  writeFileSync(join(dir, 'frames.txt'), `${list}file 'frames/${String(frames.at(-1)).padStart(6, '0')}.jpg'\n`);
-  await page.close();
-  log(`${shortName(dir)}: ${frames.length} distinct frames for ${dur.toFixed(1)} s in ${((Date.now() - started) / 1000).toFixed(0)} s; encoding`);
-  await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'),
-    '-ss', String(t0), '-i', join(dir, existsSync(join(dir, 'audio.wav')) ? 'audio.wav' : 'audio.m4a'), '-map', '0:v', '-map', '1:a',
-    '-vf', `fps=${FPS},format=yuv420p`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000',
-    '-t', String(dur), '-movflags', '+faststart', join(dir, out)]);
-  rmSync(fdir, { recursive: true, force: true });
-  return join(dir, out);
-}
-
-export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
+async function snapshotPart(b, server, dir) {
   const page = await openPart(b, server, dir), scenes = await page.evaluate(() => window.TL.scenes), problems = [];
   mkdirSync(join(dir, 'check'), { recursive: true });
   for (const s of scenes) {
@@ -105,12 +77,6 @@ export async function snapshotPart(b, server, dir, { sheet = true } = {}) {
     await page.screenshot({ path: join(dir, 'check', `${s.id}.jpg`), type: 'jpeg', quality: 80 });
   }
   await page.close();
-  if (sheet) {
-    const inputs = scenes.flatMap((s) => ['-i', join(dir, 'check', `${s.id}.jpg`)]);
-    const layout = scenes.map((_, i) => `${(i % 3) * 1920}_${Math.floor(i / 3) * 1080}`).join('|');
-    await execFileAsync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex',
-      scenes.length > 1 ? `xstack=inputs=${scenes.length}:layout=${layout}:fill=black,scale=2400:-1` : 'scale=2400:-1', join(dir, 'check', 'sheet.jpg')]);
-  }
   return problems;
 }
 
@@ -137,12 +103,12 @@ export function createSnapshotPool({ out, idleMs = 45000 }) {
     })().finally(() => { launching = null; }));
   };
   return {
-    snapshot(dir, opts = {}) {
+    snapshot(dir) {
       const task = chain.then(async () => {
         if (closing) return [];
         clearIdle();
         const { b, server } = await ensure();
-        try { return await snapshotPart(b, server, dir, opts); } finally { scheduleIdle(); }
+        try { return await snapshotPart(b, server, dir); } finally { scheduleIdle(); }
       });
       chain = task.catch(() => {});
       return task;

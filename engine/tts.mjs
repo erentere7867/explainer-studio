@@ -7,48 +7,8 @@ import { withHeartbeat } from './events.mjs';
 import { ffmpegPipe, writeAtomicSync } from './shared/fs.mjs';
 
 export const RATE = 24000;
-export const VOICES = { Zephyr: 'bright', Puck: 'upbeat', Charon: 'informative', Kore: 'firm', Fenrir: 'excitable',
-  Leda: 'youthful', Orus: 'firm', Aoede: 'breezy', Callirrhoe: 'easy-going', Autonoe: 'bright', Enceladus: 'breathy',
-  Iapetus: 'clear', Umbriel: 'easy-going', Algieba: 'smooth', Despina: 'smooth', Erinome: 'clear', Algenib: 'gravelly',
-  Rasalgethi: 'informative', Laomedeia: 'upbeat', Achernar: 'soft', Alnilam: 'firm', Schedar: 'even', Gacrux: 'mature',
-  Pulcherrima: 'forward', Achird: 'friendly', Zubenelgenubi: 'casual', Vindemiatrix: 'gentle', Sadachbia: 'lively',
-  Sadaltager: 'knowledgeable', Sulafat: 'warm' };
 const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function pcmOf(wav) {
-  for (let i = 12; i < wav.length - 8;) {
-    const size = wav.readUInt32LE(i + 4);
-    if (wav.toString('ascii', i, i + 4) === 'data') return wav.subarray(i + 8, i + 8 + size);
-    i += 8 + size + (size % 2);
-  }
-  throw new Error('TTS response has no WAV data chunk');
-}
-
-async function request(text, voice) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('Set GEMINI_API_KEY to generate narration.');
-  const body = {
-    contents: [{ parts: [{ text, ...(voice.style && { speech_metadata: { style: voice.style } }) }] }],
-    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.name } } } },
-  };
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${voice.model}:generateContent`;
-  for (let attempt = 1; ; attempt++) {
-    let res, net;
-    try { res = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key } }); }
-    catch (e) { net = e.message; }
-    if (res?.ok) {
-      const data = (await res.json()).candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (data) { const buf = Buffer.from(data, 'base64'); return buf.toString('ascii', 0, 4) === 'RIFF' ? pcmOf(buf) : buf; }
-    }
-    const err = net || (res.ok ? 'no audio in response' : await res.text());
-    if (attempt >= 12 || (res && !res.ok && ![429, 500, 502, 503, 504].includes(res.status))) {
-      throw new Error(`TTS failed for "${text.slice(0, 60)}...": ${res ? `HTTP ${res.status} ` : ''}${err.slice(0, 400)}`);
-    }
-    const hinted = Number(/"retryDelay":\s*"(\d+)/.exec(err)?.[1]);
-    await sleep(1000 * (hinted ? hinted + 1 : res?.status === 429 ? 20 : 3 * attempt));
-  }
-}
 
 export const LIBRA_VOICES = { nina: 'warm female (default)', sofia: 'clear female', aliya: 'expressive female', maya: 'bright female',
   omar: 'steady male', jon: 'natural male', bob: 'deep male', sam: 'friendly male' };
@@ -56,14 +16,7 @@ export const LIBRA_STYLES = { warm: 'warm, natural teacher (default)', documenta
   cheerful: 'bright, upbeat delivery', serious: 'focused, direct tone', excited: 'energetic, enthusiastic', tender: 'gentle, patient', wry: 'dry, conversational wit' };
 export const LIBRA_ALL_STYLES = { ...LIBRA_STYLES, dramatic: 'dramatic emphasis', whispering: 'soft, quiet delivery', sad: 'somber tone', frightened: 'tense tone' };
 
-const LIBRA_VOICE_LIST = Object.keys(LIBRA_VOICES);
-const LIBRA_VOICE_MAP = Object.fromEntries(Object.keys(VOICES).map((name, i) => [name, LIBRA_VOICE_LIST[i % LIBRA_VOICE_LIST.length]]));
-export const libraVoice = (name) => {
-  const low = String(name || '').trim().toLowerCase();
-  if (low in LIBRA_VOICES) return low;
-  const ci = Object.keys(VOICES).find((k) => k.toLowerCase() === low);
-  return LIBRA_VOICE_MAP[name] || (ci && LIBRA_VOICE_MAP[ci]) || 'nina';
-};
+const libraVoice = (name) => { const v = String(name || '').trim().toLowerCase(); return v in LIBRA_VOICES ? v : 'nina'; };
 
 const STYLE_RULES = [[/calm|steady|unhurried/, 'calm'], [/energetic|enthusiastic|excited/, 'excited'], [/lively|cheerful|upbeat/, 'cheerful'],
   [/documentary|informative/, 'documentary'], [/serious|focused/, 'serious'], [/tender|gentle/, 'tender'], [/\bwry\b/, 'wry']];
@@ -77,8 +30,7 @@ export const isLibraModel = (model) => /^libra/i.test(model || '');
 export const KOKORO_VOICES = { af_heart: 'warm American female (default)', af_bella: 'bright American female', af_nicole: 'soft American female',
   am_michael: 'steady American male', am_fenrir: 'deep American male', am_puck: 'upbeat American male',
   bf_emma: 'clear British female', bm_george: 'calm British male', bm_fable: 'storytelling British male' };
-export const isKokoroModel = (model) => /^kokoro/i.test(model || '');
-const isWorkerModel = (model) => isLibraModel(model) || isKokoroModel(model);
+const isKokoroModel = (model) => /^kokoro/i.test(model || '');
 const resolveLibra = (voice) => (isKokoroModel(voice.model)
   ? { voice: voice.name in KOKORO_VOICES ? voice.name : 'af_heart', style: 'plain', lang: voice.lang || 'en' }
   : { voice: libraVoice(process.env.LIBRA_VOICE || voice.name), style: libraStyle(voice.tone || voice.style), lang: voice.lang || 'en' });
@@ -174,17 +126,17 @@ function count(voice, text, pcm, gpuMs = 0) {
 
 export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
-  const libra = isWorkerModel(voice.model) ? resolveLibra(voice) : null;
-  const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model, libra ? libra.voice : voice.name, libra ? libra.style : voice.style, libra ? libra.lang : (voice.lang || 'en'), t])).digest('hex') + '.pcm');
+  const libra = resolveLibra(voice);
+  const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model, libra.voice, libra.style, libra.lang, t])).digest('hex') + '.pcm');
   const unique = [...new Set(texts)], todo = unique.filter((t) => !existsSync(file(t))), now = new Date();
   for (const t of unique) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) if (existsSync(f)) utimesSync(f, now, now);
-  if (todo.length) log(`TTS: generating ${todo.length} of ${unique.length} clips with ${libra ? `${voice.model}/${libra.voice} (${libra.style})` : `${voice.model}/${voice.name}`}`);
+  if (todo.length) log(`TTS: generating ${todo.length} of ${unique.length} clips with ${voice.model}/${libra.voice} (${libra.style})`);
   const saveClip = (t, { pcm, words, gpuMs = 0 }) => {
     if (words) writeAtomicSync(`${file(t)}.words.json`, JSON.stringify(words));
     writeAtomicSync(file(t), pcm);
     count(voice, t, pcm, gpuMs);
   };
-  if (libra && todo.length > 1 && !isKokoroModel(voice.model)) {
+  if (todo.length > 1 && !isKokoroModel(voice.model)) {
     (await requestWorkerBatch(todo, voice, { log })).forEach((r, i) => saveClip(todo[i], r));
     return texts.map(file);
   }
@@ -192,7 +144,7 @@ export async function synthAll(texts, voice, { parallel = 3, log = console.log }
   await Promise.all(Array.from({ length: parallel }, async () => {
     while (next < todo.length) {
       const t = todo[next++];
-      saveClip(t, libra ? await requestWorker(t, voice, { log }) : { pcm: await request(t, voice) });
+      saveClip(t, await requestWorker(t, voice, { log }));
       if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);
     }
   }));

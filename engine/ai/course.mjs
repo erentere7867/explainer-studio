@@ -18,7 +18,7 @@ const ABBREV = [
 const expandAbbrev = (s) => ABBREV.reduce((acc, [re, full]) => acc.replace(re, full), normWords(s));
 const stripLevel = (s) => s.replace(/\s+(?:i{1,3}|iv|v|\d{1,3}[a-z]?)$/i, '').trim();
 
-export function directMatch({ name = '', subject = '', questions = [], topics = [], courses = [] }) {
+function directMatch({ name = '', subject = '', questions = [], topics = [], courses = [] }) {
   const hay = [name, subject, ...questions.slice(0, 4).map((q) => q.text || ''), ...topics.slice(0, 6).map((t) => t.title || '')].join(' ');
   const hayNorm = ` ${expandAbbrev(hay)} `, hayCompact = normCode(hay);
   const exactHits = [], baseHits = [];

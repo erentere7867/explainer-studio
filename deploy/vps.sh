@@ -10,7 +10,7 @@ ROOT=$(pwd)
 [ -f .env ] && set -a && . ./.env && set +a
 : "${APP_OWNER_EMAIL:?set APP_OWNER_EMAIL (the owner signs in with a code sent to it)}"
 if [[ "${APP_PUBLIC_URL:-}" == https://* ]] && [ "${APP_MAIL:-outbox}" = "outbox" ]; then echo "set APP_MAIL=cloudflare with CF_ACCOUNT_ID, CF_EMAIL_TOKEN and APP_MAIL_FROM: sign-in codes must be mailed on a public address"; exit 1; fi
-if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_LLM:-}${APP_SOLVER:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_LLM / APP_SOLVER)"; exit 1; fi
+if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_MODEL:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_MODEL)"; exit 1; fi
 if [ "${APP_TTS_MODEL:-}" = "kokoro" ]; then
   : "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN}"
 elif [ "${TTS_PROVIDER:-}" = "modal" ] || [ "${APP_TTS_MODEL:-}" = "libra-tts" ]; then
@@ -52,7 +52,6 @@ echo "== starting the app"
 mkdir -p app-data
 pkill -f "node app/server.mjs" 2>/dev/null || true
 sleep 1
-node deploy/move-lessons.mjs
 LOG_LINE=$(wc -l < app-data/server.log 2>/dev/null || echo 0)
 nohup node app/server.mjs >> app-data/server.log 2>&1 &
 for _ in $(seq 1 30); do tail -n +"$((LOG_LINE + 1))" app-data/server.log 2>/dev/null | grep -q "Grademaxx on port" && break; sleep 1; done

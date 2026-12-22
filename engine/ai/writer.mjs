@@ -1,4 +1,4 @@
-// The lesson writer's model calls (owned by the AI side; see docs/100x-report.md §2): the request, the streamed
+// The lesson writer's model calls: the request, the streamed
 // lesson and its continuation when cut, and the one-board and one-drawing repairs. live.mjs orchestrates; nothing
 // here decides when a board is shown.
 import { writeFileSync } from 'node:fs';
@@ -9,10 +9,10 @@ import { jsonLines } from './jsonl.mjs';
 import { dollars } from './prices.mjs';
 import { BOARD_SYSTEM, boardRepairPrompt, drawingRepairPrompt, lessonBudget, plannerPrompt, plannerSystem } from './prompts.mjs';
 import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs';
-import { topicRequest } from './topic.mjs';
+import { readTopicHeader, topicRequest } from './topic.mjs';
 
 export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
-export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
+const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
 
 /**
  * The calls of one lesson share a context: `{ id, llm, ai, record(stage, n, model, result), log }`. Every call's
@@ -33,19 +33,19 @@ export async function callStage(cx, stage, system, messages, opts = {}) {
  * What the writer is asked: a question lesson from its verified solution, sized by it (`budget`, kept in the plan
  * header), or a topic lesson designed from zero.
  */
-export function lessonRequest({ q, solved, facts, verified, style, options = {}, learner = null, topic = null, qb = null, corrected = null }) {
-  if (topic) return { system: plannerSystem(style), prompt: topicRequest(topic, { learner, options }), budget: null };
-  const budget = lessonBudget(style, solved, options);
+export function lessonRequest({ q, solved, facts, verified, style, learner = null, topic = null, qb = null, corrected = null }) {
+  if (topic) return { system: plannerSystem(style), prompt: topicRequest(topic, { learner }), budget: null };
+  const budget = lessonBudget(style, solved);
   return {
     system: plannerSystem(style), budget,
-    prompt: plannerPrompt(q, solved, facts, verified, style, learner ? { ...options, learner } : options,
+    prompt: plannerPrompt(q, solved, facts, verified, style, learner,
       { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {}, corrected }, budget }),
   };
 }
 
 // Reads the writer's stream into the lesson header and boards. Boards come out as written: the caller prepares them
 // (fixes, numbers) once the facts they need exist.
-export function lessonStream({ label, style, options, budget = null, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
+export function lessonStream({ label, style, budget = null, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
   const reader = jsonLines({
     onObject: (obj, { streamed, whole }) => {
@@ -58,13 +58,13 @@ export function lessonStream({ label, style, options, budget = null, qb = null, 
   function take(obj) {
     const events = [];
     if (!out.plan) {
-      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, options, ...(budget && { budget }) };
+      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, ...(budget && { budget }) };
       delete header.boards;
       header.colors = { ...(header.colors || {}), ...(qb?.colors || {}) };
       if (verified.option) header.answer = { ...header.answer, option: verified.option };
       if (concepts?.length) header.concepts = concepts;
       else if (Array.isArray(header.concepts)) header.concepts = header.concepts.map((c) => String(c).toLowerCase().trim()).filter(Boolean).slice(0, 5);
-      const h = validateHeader(header);
+      const h = validateHeader(style === 'topic' ? readTopicHeader(header).header : header); // a design's own fields are not the plan's
       if (!h.ok) log(`${id}: header problems: ${formatReport(h)}`);
       if (Array.isArray(header.derived)) header.derived = header.derived.filter((d) => d && typeof d === 'object' && !Array.isArray(d));
       out.plan = { ...header, source, facts, ...(computed && Object.keys(computed).length ? { computed } : {}), boards };
@@ -87,16 +87,27 @@ export function lessonStream({ label, style, options, budget = null, qb = null, 
 
 /**
  * Streams the lesson: `onHeader(plan)` once the header line is read, `onBoard(bi)` for each board line (an index into
- * `plan.boards`). A stream cut by the token cap or a broken last record is continued word for word from its last
- * complete line, so nothing written is paid for twice. Resolves with the plan.
+ * `plan.boards`). With `boardsTurn` (a lesson whose header carries its own program) the header is asked for alone, and
+ * what boardsTurn() resolves to, the program's numbers, is the request for the boards: the writer never describes a
+ * number it has not seen. A stream cut by the token cap or a broken last record is continued word for word from its
+ * last complete line, so nothing written is paid for twice. Resolves with the plan.
  */
-export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard, ...read }) {
-  writeFileSync(join(cx.ai, 'planner-1.prompt.txt'), `${system}\n\n--- user\n${prompt}`);
+export async function writeLesson(cx, { system, prompt, style, boardsTurn = null, onHeader, onBoard, ...read }) {
   const writer = lessonStream({ style, ...read, log: cx.log, id: cx.id });
   const handle = (ev) => (ev.header ? onHeader(writer.plan) : onBoard(ev.board));
+  const turns = [{ role: 'user', content: prompt }];
+  if (boardsTurn) {
+    const r = await callStage(cx, 'design', system, turns, { json: false, maxTokens: MAX_TOKENS.board, effort: 'none', stop: ['{"role"'] });
+    const header = r.text.trim().split(/\n(?=\s*\{\s*"role")/)[0]; // `stop` ends it there; a provider without stop may write on
+    writer.pushDelta(`${header}\n`).forEach(handle);
+    if (!writer.plan) throw new Error('the lesson writer returned no lesson');
+    turns.push({ role: 'assistant', content: header }, { role: 'user', content: await boardsTurn() });
+  }
+  writeFileSync(join(cx.ai, 'planner-1.prompt.txt'), `${system}\n\n${turns.map((m) => `--- ${m.role}\n${m.content}`).join('\n\n')}`);
+  const from = writer.safeEnd;
   let written = '';
   for (let n = 1; ; n++) {
-    const messages = [{ role: 'user', content: prompt }, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
+    const messages = [...turns, ...(n > 1 ? [{ role: 'assistant', content: written, prefix: true }] : [])];
     const stage = n > 1 ? 'continue' : 'planner';
     // A stream that stalls part way is continued like a cut one: what it sent is kept, not asked for again.
     const r = await stream(cx.llm, { stage, system, messages, maxTokens: 2 * (MAX_TOKENS.planner[style] ?? MAX_TOKENS.planner.teach),
@@ -109,7 +120,7 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
     writeFileSync(join(cx.ai, `planner-${n}.txt`), r.text);
     cx.record(stage, n, cx.llm, r);
     for (const ev of writer.end()) handle(ev);
-    written = (written + r.text).slice(0, writer.safeEnd);
+    written = (written + r.text).slice(0, writer.safeEnd - from);
     if (!writer.plan) throw new Error('the lesson writer returned no lesson');
     if (!writer.cut && !capHit(r.finish)) return writer.plan;
     if (n >= 2) throw new Error('the lesson writer was cut off twice; not publishing a cut lesson');
@@ -119,15 +130,15 @@ export async function writeLesson(cx, { system, prompt, style, onHeader, onBoard
 }
 
 /** One board written again from its errors. Returns the new board (role and step title kept), or null. */
-export async function repairBoard(cx, { plan, bi, report, style, options }) {
+export async function repairBoard(cx, { plan, bi, report, style }) {
   const board = plan.boards[bi];
   let text;
   try {
-    text = (await callStage(cx, 'board-repair', BOARD_SYSTEM, [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style, options }) }],
+    text = (await callStage(cx, 'board-repair', BOARD_SYSTEM, [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style }) }],
       { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' })).text;
-  } catch (e) { if (e.needResponse) throw e; cx.log(`${cx.id}: board ${bi + 1} repair failed: ${e.message}`); return null; }
+  } catch (e) { cx.log(`${cx.id}: board ${bi + 1} repair failed: ${e.message}`); return null; }
   try {
-    const fixed = parseJsonAnswer(text);
+    const answer = parseJsonAnswer(text), fixed = answer.board ?? answer.boards?.[0] ?? answer;
     fixed.role = board.role;
     if (!fixed.title || board.role === 'step') fixed.title = board.title;
     return { board: fixed, fixes: prepareBoard(plan, fixed) };
@@ -137,10 +148,11 @@ export async function repairBoard(cx, { plan, bi, report, style, options }) {
 /** One broken drawing sent back on its own (its block, errors, narration and catalogue entry). Returns the block or null. */
 export async function repairDrawing(cx, { plan, bi, ki, block, errors }) {
   try {
-    const fixed = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
+    const answer = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
       { json: true, maxTokens: 2048, effort: 'none' })).text);
-    return fixed?.type ? { ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
-  } catch (e) { if (e.needResponse) throw e; cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
+    const fixed = answer.block ?? answer.show?.[0] ?? answer;
+    return Object.keys(fixed).length > 1 ? { type: block.type, ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
+  } catch (e) { cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
 }
 
 /** The log line of a finished call (the orchestrator's `record` uses it). */

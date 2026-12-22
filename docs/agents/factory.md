@@ -99,7 +99,7 @@ students use, deleting student data, or a new paid service. Otherwise decide and
    `/home/ubuntu/explainer-studio`. If the deploy rolls back, open a revert PR at once and report it.
 9. **Report** to the owner in a few lines: what changed for students, the PR link, lines added and deleted, the
    measured before → after (if any) and its cost, the deploy result, and anything left for them to decide. Add paid
-   runs to the spend log in `docs/OVERHAUL.md` §7 (commit it straight to `main`).
+   runs to `bench/spend.md` (commit it straight to `main`).
 10. **Clean up (free).** Hand the after-ship janitor jobs below to DeepSeek and don't wait for them.
 
 ## Owner-only skills

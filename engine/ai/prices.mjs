@@ -1,14 +1,8 @@
-// Per-million-token USD pricing for LLM and TTS calls (OpenRouter's usage.cost wins when present).
+// Per-million-token USD pricing for LLM and TTS calls (a cost the provider reports wins).
 const PRICES = [
-  { match: /^(?:deepseek:deepseek-(?:v4\.1-)?|opencode:deepseek-v4\.1-)flash/, input: 0.15, cached: 0.003, output: 0.60, peak: 2 },
-  { match: /^gemini:gemini-4-hydrogen/, input: 1.50, cached: 0.075, output: 7.50 },
-  { match: /^gemini:gemini-3\.8-flash(?!-lite)/, input: 0.75, cached: 0.075, output: 3.75, until: '2027-01-01', then: { input: 1.50, cached: 0.15, output: 7.50 } },
+  { match: /^deepseek:deepseek-(?:v4\.1-)?flash/, input: 0.15, cached: 0.003, output: 0.60, peak: 2 },
 ];
 
-const TTS_PRICES = {
-  'gemini-3.8-flash-lite-tts': { audioPerM: 6, textPerM: 0.5, until: '2027-01-01', then: { audioPerM: 12, textPerM: 1 } },
-  'gemini-3.8-flash-tts': { audioPerM: 9, textPerM: 1, until: '2027-01-01', then: { audioPerM: 18, textPerM: 2 } },
-};
 const gpuPerHour = () => Number(process.env.MODAL_L4_PER_HOUR || 0.80);
 const dated = (row, at) => (row.until && at >= new Date(`${row.until}T00:00:00Z`) ? { ...row, ...row.then } : row);
 
@@ -35,13 +29,10 @@ export function costOf(spec, usage, at = new Date()) {
   return (fresh * p.input + cached * p.cached + out * p.output) / 1e6;
 }
 
-export function ttsCostOf(model, { seconds = 0, chars = 0, gpuMs = 0 } = {}, at = new Date()) {
+export function ttsCostOf(model, { gpuMs = 0 } = {}) {
   if (/^kokoro/i.test(model || '')) return 0;
   if (/^libra/i.test(model || '')) return (gpuMs / 3.6e6) * gpuPerHour();
-  const row = TTS_PRICES[model];
-  if (!row) return null;
-  const r = dated(row, at);
-  return (seconds * 25 * r.audioPerM + (chars / 4) * r.textPerM) / 1e6;
+  return null;
 }
 
 export function totals(calls) {

@@ -1,4 +1,4 @@
-// Subprocess runner with heartbeat-aware watchdog and isolated work lanes (extract/model/narrate/snapshot/render).
+// Subprocess runner with heartbeat-aware watchdog and isolated work lanes (extract/model/voice/snapshot).
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -19,9 +19,8 @@ export function createRunner({ root, dataDir, engine, outDir, watchdogMs, parall
   const lines = {
     extract: { items: [], running: 0, limit: 4 },
     model: { items: [], running: 0, limit: parallel },
-    narrate: { items: [], running: 0, limit: 2 },
+    voice: { items: [], running: 0, limit: 2 },
     snapshot: { items: [], running: 0, limit: 2 },
-    render: { items: [], running: 0, limit: 1 },
   };
 
   async function openLog(id, name) {

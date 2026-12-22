@@ -1,18 +1,24 @@
 // Tool-calling agent loop: stable system/tools prefix for prompt caching, streaming text, UI cards, wait tools, and
 // tools that need the student's go-ahead.
-import { stream } from './provider.mjs';
+import { fitTo } from '../plan/fit.mjs';
+import { parseJsonAnswer, stream } from './provider.mjs';
 
 export const toolSpecs = (tools) => tools.map(({ name, description, parameters }) => ({
   type: 'function', function: { name, description, parameters: parameters || { type: 'object', properties: {} } },
 }));
 
-const parseArgs = (raw) => {
-  if (raw && typeof raw === 'object') return raw;
-  try { const v = JSON.parse(raw || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+/** The arguments of a call as its tool takes them; an id copied with its brackets is the id. */
+const argsOf = (raw, tool) => {
+  try {
+    const v = typeof raw === 'object' && raw ? raw : parseJsonAnswer(raw || '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    for (const k of Object.keys(v)) if (typeof v[k] === 'string') v[k] = v[k].trim().replace(/^\[([\w/-]+)\]$/, '$1');
+    return tool.parameters ? fitTo(v, tool.parameters) : v;
+  } catch { return null; }
 };
 
 export async function runTurn({ model, system, messages, tools, ctx = {}, maxSteps = 6, maxTokens = 1500, stage = 'agent', effort,
-  signal, replayState, onEvent = () => {}, log }) {
+  signal, onEvent = () => {}, log }) {
   const byName = new Map(tools.map((t) => [t.name, t])), specs = toolSpecs(tools);
   const added = [], usage = { input: 0, output: 0, thinking: 0, cached: 0 }, t0 = Date.now();
   const done = (stopped, text = '') => ({ added, text, steps, usage, ms: Date.now() - t0, stopped });
@@ -23,7 +29,7 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
     let r;
     try {
       r = await stream(model, { stage, system, messages: [...messages, ...added], tools: specs, ...(last && { toolChoice: 'none' }),
-        maxTokens, effort, signal, replayState, log }, (delta) => onEvent({ type: 'text', delta }));
+        maxTokens, effort, signal, log }, (delta) => onEvent({ type: 'text', delta }));
     } catch (e) {
       if (signal?.aborted) return done('aborted');
       return { ...done('error'), error: e };
@@ -39,9 +45,9 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       return done(text ? 'done' : last ? 'limit' : 'empty', text);
     }
     added.push({ role: 'assistant', content: r.text || '', tool_calls: calls, ...(r.reasoning && { reasoning_content: r.reasoning }) });
-    let wait = false;
+    let wait = false, failed = false;
     for (const tc of calls) {
-      const name = tc.function?.name, tool = byName.get(name), args = parseArgs(tc.function?.arguments);
+      const name = tc.function?.name, tool = byName.get(name), args = tool && argsOf(tc.function?.arguments, tool);
       const msg = { role: 'tool', tool_call_id: tc.id, name, content: '' };
       added.push(msg);
       if (!tool) { msg.content = `Error: there is no tool "${name}".`; continue; }
@@ -49,10 +55,10 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       if (wait) { msg.content = 'Not done: the turn ended with the question before it. Call it again after the answer if it is still needed.'; continue; }
       onEvent({ type: 'tool', name, args });
       try {
-        // A tool that spends the student's allowance is not run on the model's word: the student is shown what it
-        // will do and the turn waits for their answer (the route runs it then, without another model call).
-        if (tool.confirm) {
-          const card = await tool.confirm(args, ctx);
+        // What uses up the student's allowance is not run on the model's word: they are shown what it will do and the
+        // turn waits for their answer (the route runs it then, without another model call).
+        const card = tool.confirm && await tool.confirm(args, ctx);
+        if (card) {
           Object.assign(msg, { pending: true, args, ui: { confirm: { id: tc.id, ...card } } });
           onEvent({ type: 'ui', ui: msg.ui });
           wait = true;
@@ -64,18 +70,19 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
         if (o.ui) { msg.ui = o.ui; onEvent({ type: 'ui', ui: o.ui }); }
         if (o.wait) { msg.pending = true; wait = true; }
       } catch (e) {
+        failed = true;
         if (!e.status) log?.(`agent tool ${name}: ${e.stack || e.message}`);
         msg.content = `Error: ${e.status ? e.message : 'the tool failed; tell the student it did not work and do not retry'}`;
       }
     }
     if (wait) return done('wait');
-    if ((r.text || '').trim() && calls.every((tc) => byName.get(tc.function?.name)?.closes)) return done('done', r.text.trim());
+    // What a call put on the page is the reply (`ends`), or goes with one already written (`closes`): no need to ask again.
+    const text = (r.text || '').trim(), is = (k) => calls.every((tc) => byName.get(tc.function?.name)?.[k]);
+    if (!failed && (is('ends') || (text && is('closes')))) return done('done', text);
   }
 }
 
-// Strip reasoning_content from completed prior turns (per DeepSeek spec: keep CoT only inside the active turn's tool loop).
-export const forModel = (messages) => messages.map(({ role, content, modelContent, tool_calls, tool_call_id, name }) => ({
-  role, content: typeof modelContent === 'string' ? modelContent : (content ?? ''),
-  ...(tool_calls && { tool_calls }), ...(tool_call_id && { tool_call_id }),
-  ...(role === 'tool' && name && { name }),
+// What earlier turns look like to the model: only the active turn keeps its reasoning (DeepSeek's rule).
+export const forModel = (messages) => messages.map(({ role, content, tool_calls, tool_call_id, name }) => ({
+  role, content: content ?? '', ...(tool_calls && { tool_calls }), ...(tool_call_id && { tool_call_id }), ...(role === 'tool' && name && { name }),
 }));

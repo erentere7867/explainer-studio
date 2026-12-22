@@ -97,7 +97,7 @@ export function speakSymbols(plan) {
   return fixes;
 }
 
-export const SYMBOL_WORDS = {
+const SYMBOL_WORDS = {
   'π': 'pi', '∞': 'infinity', 'θ': 'theta', 'λ': 'lambda', 'μ': 'micro', 'µ': 'micro',
   'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'σ': 'sigma', 'ω': 'omega',
   '÷': 'divided by', '±': 'plus or minus', '≈': 'approximately', '≤': 'less than or equal to',

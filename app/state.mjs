@@ -1,7 +1,5 @@
 // Engine event reducer for job lesson state and coalesced async persistence.
-import { leaked } from '../engine/ai/check.mjs';
-import { writeAtomic } from '../engine/shared/fs.mjs';
-export { writeAtomic };
+import { leaked } from '../engine/shared/text.mjs';
 
 export const STEPS = {
   designing: ['Planning the lesson', 2], reading: ['Reading the question', 2], solving: ['Solving it with code', 10],
@@ -25,7 +23,7 @@ export function applyEvent(l, e, now = Date.now()) {
     bump(30 + (60 * l.built) / (l.total || Math.max(EXPECTED[l.explanation] || EXPECTED.teach, l.built + 1)));
   } else if (e.type === 'solved') {
     const [asked, idea, trap, steps] = [readable(e.asked), readable(e.idea), readable(e.trap), (e.steps || []).filter(readable)];
-    l.solved = { option: e.option ?? null, value: e.value ?? null, unit: e.unit ?? null, agreement: e.agreement ?? null,
+    l.solved = { option: e.option ?? null, value: e.value ?? null, unit: e.unit ?? null, agreement: e.agreement ?? null, ...(e.exact && { exact: e.exact }), ...(e.key && { key: e.key }), ...(e.mistakes?.length && { mistakes: e.mistakes }),
       ...(asked && { asked }), ...(idea && { idea }), ...(trap && { trap }), ...(steps.length && { steps }) };
     timeline.solved ??= at; bump(25);
   } else if (e.type === 'designed') {

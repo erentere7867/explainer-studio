@@ -6,7 +6,6 @@ import { validateBoard } from '../plan/validate.mjs';
 import { cleanQuestionText, questionNumberOf } from '../shared/question.mjs';
 import { SUB_REV, SUP_MAP, SUP_REV, inWords, mapSpoken, speakFormulas, speakSymbols } from '../shared/speech.mjs';
 import { mathSpans, splitMath, stripOptionLabel } from '../shared/text.mjs';
-import { knowsLevel } from './topic.mjs';
 
 export function boardText(s, { tex = true } = {}) {
   return (tex ? splitMath(s) : [s]).map((part, i) => {
@@ -201,7 +200,7 @@ export function synthesizeReading(q) {
   return { spoken: out, quantities };
 }
 
-export function questionBoard(q, { style = 'teach', options = {}, label = '' } = {}) {
+export function questionBoard(q, { style = 'teach', label = '' } = {}) {
   if (typeof q?.text !== 'string' || !q.text.trim()) return null;
   const qNum = questionNumberOf(q), boardLabel = label || `Question ${qNum}`, displayText = cleanQuestionText(q.text);
   if (typeof q.spoken !== 'string' || !q.spoken.trim() || !Array.isArray(q.quantities)) {
@@ -211,7 +210,7 @@ export function questionBoard(q, { style = 'teach', options = {}, label = '' } =
       quantities: Array.isArray(q.quantities) ? q.quantities : syn.quantities };
   }
   if (typeof q.spoken !== 'string' || !q.spoken.trim() || !Array.isArray(q.quantities)) return null;
-  const st = effectiveStyle(style, options), mathRanges = [...mathSpans(displayText)];
+  const st = effectiveStyle(style), mathRanges = [...mathSpans(displayText)];
   const inTex = (a, b) => mathRanges.some(({ start: s, end: e }) => a < e && b > s && !(a <= s && b >= e));
   const found = [];
   let from = 0;
@@ -257,7 +256,7 @@ export function questionBoard(q, { style = 'teach', options = {}, label = '' } =
   };
   for (const tex of [true, false]) {
     const board = make(tex);
-    const draft = { version: 1, style, options, label: boardLabel, topic: '-', colors: { ...colors }, key_sentence: '-', answer: { text: '-' },
+    const draft = { version: 1, style, label: boardLabel, topic: '-', colors: { ...colors }, key_sentence: '-', answer: { text: '-' },
       source: { text: displayText, options: (q.options || []).map(stripOptionLabel) }, facts: {}, boards: [board] };
     speakSymbols(draft); normalize(draft);
     const r = validateBoard(draft, 0);
@@ -299,13 +298,13 @@ const BUILDS_ON = { zero: ['We start from the very beginning', 'From the very be
  * the topic and what it builds on, in two short sentences, with no formula, number or answer (the hook keeps its
  * puzzle). A topic named with digits or symbols gets no card: naming it is the lesson's job.
  */
-export function topicBoard(topic, { style = 'topic', options = {} } = {}) {
+export function topicBoard(topic, { style = 'topic' } = {}) {
   const words = String(topic?.topic || '').replace(/\s+/g, ' ').trim(), name = words.charAt(0).toUpperCase() + words.slice(1);
   if (!name || name.length > 80 || /[\d=^$\\{}<>_*|]/.test(name)) return null;
-  const [said, shown] = BUILDS_ON[knowsLevel(topic.knows)];
+  const [said, shown] = BUILDS_ON[topic.level] || BUILDS_ON.basics;
   const board = { role: 'title', title: 'Today\'s topic', beats: [{ say: `Today: ${name}. ${said}, and at the end you try it yourself.`,
     show: [{ type: 'text', text: `**${name}**` }, { type: 'list', items: [shown, 'At the end: you try it yourself'] }] }] };
-  const draft = { version: 1, style, options, label: name, topic: name, colors: {}, key_sentence: '-', answer: { text: '-' }, source: { text: name, options: [] }, facts: {}, boards: [board] };
+  const draft = { version: 1, style, label: name, topic: name, colors: {}, key_sentence: '-', answer: { text: '-' }, source: { text: name, options: [] }, facts: {}, boards: [board] };
   speakSymbols(draft); normalize(draft);
   const r = validateBoard(draft, 0);
   return r.errors.length ? null : { board, colors: {}, held: r.held };

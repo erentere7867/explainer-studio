@@ -1,12 +1,11 @@
-// Student-view benchmark. Starts an isolated app server (its own port, data folder and output prefix, fake narration)
-// and drives it through the HTTP API the client uses. Lesson numbers come from what the browser receives: the time
-// from "submit" to the first board whose segment and audio have arrived over the live stream, the waits a student
-// would sit through while the lesson plays, and the time the lesson is complete. Costs come from the server's own
-// usage ledger, per feature.
+// Student-view benchmark. Starts an isolated app server (its own port and data folder, fake narration) and drives it
+// through the HTTP API the page uses. A lesson's times are what the browser sees: the first board whose segment and audio
+// have arrived, the waits while it plays, and the end. Costs come from the server's own ledger.
 //
-//   node --env-file=<.env with model keys> bench/run.mjs [--only id,id] [--features] [--engine stub] [--json out.json] [--label name]
+//   node --env-file=<.env with model keys> bench/run.mjs [--only id,id] [--engine stub] [--json out.json] [--label name] [--keep]
 //
-// Every run starts with an empty data folder, so no lesson, solution or question bank is reused.
+// `--only` picks from all of bench/cases.json: lessons, practice rounds and conversations. Every run starts with an empty
+// data folder, so nothing is reused from an earlier one.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +27,7 @@ const round = (x, n = 2) => (x == null ? null : +x.toFixed(n));
 const DATA = mkdtempSync(join(tmpdir(), 'es-bench-'));
 const server = spawn(process.execPath, ['app/server.mjs'], {
   cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_TTS_MODEL: 'fake',
+  env: { ...process.env, PORT: '', HOST: '127.0.0.1', APP_DATA: DATA, APP_PUBLIC_URL: '', APP_MAIL: 'outbox', APP_TTS_MODEL: 'fake',
     APP_LIVE_CHECK: '0', APP_UPLOADS_PER_HOUR: '1000', ...(stub && { APP_ENGINE: 'app/stub-engine.mjs' }) },
 });
 const serverLog = [];
@@ -119,8 +118,8 @@ async function lessonCase(c) {
   const form = new FormData(), seen = {};
   let jobId, part;
   if (c.topic) {
-    const r = await json('/api/topics', { method: 'POST', body: { ...c.topic, settings: c.settings || {} } });
-    if (r.status !== 200) throw new Error(`POST /api/topics: ${r.status} ${r.error}`);
+    const r = await json('/api/lessons', { method: 'POST', body: { topic: c.topic, settings: c.settings || {} } });
+    if (r.status !== 200) throw new Error(`POST /api/lessons: ${r.status} ${r.error}`);
     ({ id: jobId, part } = r);
   } else {
     if (c.file) form.set('file', new Blob([readFileSync(join(ROOT, c.file))], { type: 'image/jpeg' }), c.file.split('/').pop());
@@ -183,117 +182,64 @@ async function lessonCase(c) {
   };
 }
 
-// ---- the other features, through the same API ---------------------------------------------------------------------
-async function agentTurn(message) {
-  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000);
-  const usage0 = lastUsageId(), seen = [];
-  let text = '', firstText = null;
-  const res = await api('/api/agent/thread', { method: 'POST', body: { message, tz: 'Europe/Istanbul' } });
-  const code = await readStream(res, (e) => {
-    seen.push(e.type);
-    if (e.type === 'text') { firstText ??= at(); text += e.delta || ''; }
-    if (e.type === 'ask' || e.type === 'confirm') { firstText ??= at(); text += `[${e.type}: ${e.question || e.title || ''}${e.options ? ` (${e.options.join(' / ')})` : ''}]`; }
-    if (e.type === 'open') seen.push(`open:${e.to}`);
-    return true;
-  }, true);
-  return { status: code, firstText, ms: at(), events: [...new Set(seen)], text: text.slice(0, 400), ...usageSince(usage0) };
+// ---- practice and the agent, through the same API -------------------------------------------------------------------
+async function streamed(path, body, onItem) {
+  const t0 = performance.now(), usage0 = lastUsageId(), at = () => round((performance.now() - t0) / 1000);
+  const status = await readStream(await api(path, { method: 'POST', body }), (e) => { onItem(e, at()); return true; }, true);
+  return { status, seconds: at(), ...usageSince(usage0) };
 }
 
-async function tutorTurn(jobId, part, message) {
-  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000), usage0 = lastUsageId();
-  let text = '', firstText = null;
-  const res = await api(`/api/tutor/${jobId}/${part}`, { method: 'POST', body: { message, where: 'board 2', mode: 'direct', tz: 'Europe/Istanbul' } });
-  const code = await readStream(res, (e) => { if (e.type === 'text') { firstText ??= at(); text += e.text || ''; } return true; }, true);
-  return { status: code, firstText, ms: at(), text: text.slice(0, 400), ...usageSince(usage0) };
+/** A round of practice, its first question answered. */
+async function practiceCase({ id, topic, count }) {
+  const questions = [];
+  let round = null, first = null, error = null;
+  const r = await streamed('/api/practice', { topic, count }, (e, at) => {
+    if (e.type === 'question') { first ??= at; round = e.round; questions.push(e.question); }
+    if (e.type === 'error') error = e.error;
+  });
+  const graded = questions[0] && await json('/api/practice/answer', { method: 'POST', body: { round, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } });
+  if (!error && questions.length < count) error = `${questions.length} of ${count} questions`;
+  return { id, ok: !error && graded?.status === 200, error, first, questions: questions.map((q) => q.text), ...r };
 }
 
-async function quizRound(path, body, answerPath) {
-  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000), usage0 = lastUsageId();
-  const r = await json(path, { method: 'POST', body });
-  const questions = r.questions || [];
-  const answered = questions[0] ? await json(answerPath, { method: 'POST', body: { round: r.round, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } }) : null;
-  return { status: r.status, error: r.error || null, ms: at(), questions: questions.length, fromBank: Boolean(r.fromBank),
-    sample: questions[0]?.text?.slice(0, 160) || null, graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
-}
-
-// Practice as the page reads it: streamed, each question as it passes its checks.
-async function practiceRound(body) {
-  const t0 = performance.now(), at = () => round((performance.now() - t0) / 1000), usage0 = lastUsageId(), questions = [];
-  let roundId = null, firstQuestion = null, error = null;
-  const status = await readStream(await api('/api/practice/round', { method: 'POST', body: { ...body, stream: true } }), (e) => {
-    if (e.type === 'round') roundId = e.round;
-    else if (e.type === 'question') { firstQuestion ??= at(); questions.push(e.question); }
-    else if (e.type === 'error') error = e.error;
-    return true;
-  }, true);
-  const answered = questions[0] ? await json('/api/practice/answer', { method: 'POST', body: { round: roundId, id: questions[0].id, reply: questions[0].options?.length ? 'A' : '1' } }) : null;
-  return { status, error, firstQuestion, ms: at(), questions: questions.length, sample: questions[0]?.text?.slice(0, 160) || null,
-    graded: answered && { correct: answered.correct, done: answered.done }, ...usageSince(usage0) };
-}
-
-// Every main flow, end to end, with a verdict: what a student does, and what must hold for it to count as working.
-async function flows(host) {
-  const { judge } = await import('../app/public/js/judge.js');
-  const { leaked } = await import('../engine/ai/check.mjs');
-  const jobCount = async () => ((await json('/api/jobs')).jobs || []).length;
-  const out = {};
-  const run = async (name, fn) => {
-    process.stdout.write(`flow ${name} ... `);
-    const r = await fn().catch((e) => ({ ok: false, why: e.message }));
-    out[name] = r;
-    console.log(r.ok ? `ok (${r.ms ?? 0} s, $${r.usd ?? 0})` : `FAILED: ${r.why}`);
-  };
-  const verdict = (r, why) => ({ ...r, ok: !why, why: why || null });
-  await run('answer-check', async () => {
-    const solved = ((await json('/api/jobs')).jobs || []).find((j) => j.id === host?.jobId)?.lessons?.[host?.part]?.solved;
-    if (!solved) return verdict({}, 'the lesson has no verified answer for the answer card');
-    const right = solved.option || String(solved.value), wrong = solved.option ? (solved.option === 'A' ? 'B' : 'A') : String(solved.value * 1.5);
-    return verdict({ solved }, judge(right, solved) !== true ? `the right answer "${right}" was not accepted` : judge(wrong, solved) !== false ? `the wrong answer "${wrong}" was accepted` : null);
-  });
-  await run('tutor', async () => {
-    const r = await tutorTurn(host.jobId, host.part, suite.features.tutor);
-    return verdict(r, r.status !== 200 ? `HTTP ${r.status}` : !r.text.trim() ? 'no answer' : leaked(r.text) ? `leaked reasoning: ${leaked(r.text)}` : null);
-  });
-  const quizVerdict = (r) => verdict(r, r.status !== 200 ? `HTTP ${r.status} ${r.error || ''}` : r.questions < 3 ? `${r.questions} of 3 questions` : !r.graded ? 'the answer was not graded' : null);
-  await run('quiz-me', async () => quizVerdict(await quizRound(`/api/tutor/${host.jobId}/${host.part}/quiz`, {}, `/api/tutor/${host.jobId}/${host.part}/quiz/answer`)));
-  await run('practice', async () => quizVerdict(await practiceRound(suite.features.practice)));
-  await run('assistant-plan', async () => {
-    const before = await jobCount(), r = await agentTurn(suite.features.assistant.plan), after = await jobCount();
-    return verdict(r, after !== before || r.events.some((e) => e.startsWith('open:')) ? 'a planning message started a lesson' : !r.text.trim() ? 'no answer' : null);
-  });
-  await run('reminder-api', async () => {
-    const made = await json('/api/reminders', { method: 'POST', body: { text: 'Review molarity', at: Date.now() + 3600e3, tz: 'Europe/Istanbul' } });
-    const listed = (await json('/api/reminders')).items || [], gone = await json(`/api/reminders/${made.id}`, { method: 'DELETE' });
-    return verdict({}, made.status !== 201 ? `HTTP ${made.status} ${made.error || ''}` : !listed.some((x) => x.id === made.id) ? 'not listed' : !gone.ok ? 'not cancelled' : null);
-  });
-  await run('assistant-remind', async () => {
-    const r = await agentTurn(suite.features.assistant.remind), items = (await json('/api/reminders')).items || [];
-    return verdict({ ...r, reminders: items }, !items.some((x) => x.repeat === 'weekdays') ? 'no weekday reminder was set' : null);
-  });
-  return out;
+/** One conversation, turn by turn. A turn may say which events must come (`expect`) and which must not (`never`). */
+async function chatCase({ id, turns }) {
+  const out = [];
+  for (const { say, expect = [], never = [] } of turns) {
+    const seen = new Set();
+    let text = '', first = null, error = null;
+    const r = await streamed('/api/agent', { message: say, zone: 'Europe/Istanbul', tz: -180 }, (e, at) => {
+      seen.add(e.type);
+      if (e.type === 'text') { first ??= at; text += e.text; }
+      if (e.type === 'ask' || e.type === 'confirm') { first ??= at; text += `[${e.type}: ${e.question || e.title}]`; }
+      if (e.type === 'cards') text += `[${e.cards.map((x) => x.type).join(', ')}]`;
+      if (e.type === 'error') error = e.error;
+    });
+    error ||= !text.trim() ? 'no answer' : expect.some((x) => !seen.has(x)) ? `expected ${expect}, got ${[...seen]}` : never.some((x) => seen.has(x)) ? `got ${never}` : null;
+    out.push({ say, ok: !error, error, first, text, ...r });
+  }
+  return { id, ok: out.every((t) => t.ok), usd: round(out.reduce((n, t) => n + t.usd, 0), 5), turns: out };
 }
 
 // ---- run ------------------------------------------------------------------------------------------------------------
-const results = { label: flag('label', ''), at: new Date().toISOString(), engine: stub ? 'stub' : 'real', lessons: [], flows: {} };
+const results = { label: flag('label', ''), at: new Date().toISOString(), engine: stub ? 'stub' : 'real', lessons: [], practice: [], chats: [] };
+const KINDS = [['lessons', lessonCase, (r) => `first board ${r.firstPlayable} s, done ${r.done} s, ${r.boards} boards`], ['practice', practiceCase, (r) => `first question ${r.first} s, all ${r.seconds} s`], ['chats', chatCase, (r) => `${r.turns.length} turns`]];
 try {
   cookie = await signIn(base, `bench-${Date.now()}@example.test`, DATA);
-  for (const c of suite.lessons.filter((x) => !only || only.includes(x.id))) {
-    process.stdout.write(`lesson ${c.id} ... `);
-    const r = await lessonCase(c).catch((e) => ({ id: c.id, ok: false, error: e.message }));
-    results.lessons.push(r);
-    console.log(r.ok ? `first board ${r.firstPlayable} s, done ${r.done} s, ${r.boards} boards, $${r.usd}` : `FAILED: ${r.error}`);
+  for (const [kind, run, say] of KINDS) for (const c of suite[kind].filter((x) => !only || only.includes(x.id))) {
+    process.stdout.write(`${c.id} ... `);
+    const r = await run(c).catch((e) => ({ id: c.id, ok: false, error: e.message }));
+    results[kind].push(r);
+    console.log(r.ok ? `${say(r)}, $${r.usd}` : `FAILED: ${r.error || r.turns.find((t) => !t.ok).error}`);
   }
-  const host = results.lessons.find((l) => l.ok && l.id === suite.features.lesson) || results.lessons.find((l) => l.ok);
-  if (argv.includes('--features') && !stub && host) results.flows = await flows(host);
 } finally {
   stop();
-  if (argv.includes('--keep')) console.log(`kept: ${DATA}`); else rmSync(DATA, { recursive: true, force: true });
+  if (argv.includes('--keep')) { writeFileSync(join(DATA, 'server.log'), serverLog.join('')); console.log(`kept: ${DATA}`); } else rmSync(DATA, { recursive: true, force: true });
 }
 
 const col = (v, w = 9) => String(v ?? '–').padStart(w);
-console.log(`\n${'lesson'.padEnd(20)}${col('read')}${col('started')}${col('1st play')}${col('stall')}${col('last bd')}${col('done')}${col('boards')}${col('secs')}${col('words')}${col('calls')}${col('out')}${col('think')}${col('usd', 10)}`);
-for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${col(x.read)}${col(x.lessonStarted)}${col(x.firstPlayable)}${col(x.stall)}${col(x.lastBoard)}${col(x.done)}${col(x.boards)}${col(x.seconds)}${col(x.words)}${col(x.calls)}${col(x.output)}${col(x.thinking)}${col(x.usd, 10)}${x.ok ? '' : `  FAILED: ${x.error}`}`);
-for (const [name, f] of Object.entries(results.flows)) console.log(`${name.padEnd(20)}${f.ok ? 'ok' : `FAILED: ${f.why}`}${f.usd ? `  $${f.usd}` : ''}`);
-const out = flag('json');
-if (out) writeFileSync(out, `${JSON.stringify(results, null, 1)}\n`);
-process.exit(results.lessons.every((l) => l.ok) && Object.values(results.flows).every((f) => f.ok) ? 0 : 1);
+if (results.lessons.length) console.log(`\n${'lesson'.padEnd(20)}${['read', 'started', '1st play', 'stall', 'last bd', 'done', 'boards', 'secs', 'words', 'calls', 'out', 'think'].map((x) => col(x)).join('')}${col('usd', 10)}`);
+for (const x of results.lessons) console.log(`${x.id.padEnd(20)}${[x.read, x.lessonStarted, x.firstPlayable, x.stall, x.lastBoard, x.done, x.boards, x.seconds, x.words, x.calls, x.output, x.thinking].map((v) => col(v)).join('')}${col(x.usd, 10)}`);
+for (const c of results.chats) for (const t of c.turns || []) console.log(`\n> ${t.say}\n  ${t.text.replace(/\s+/g, ' ').slice(0, 300)}\n  first words ${t.first} s, done ${t.seconds} s, $${t.usd}${t.ok ? '' : `, FAILED: ${t.error}`}`);
+if (flag('json')) writeFileSync(flag('json'), `${JSON.stringify(results, null, 1)}\n`);
+process.exit(KINDS.every(([kind]) => results[kind].every((r) => r.ok)) ? 0 : 1);

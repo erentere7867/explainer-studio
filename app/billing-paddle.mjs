@@ -9,7 +9,7 @@ const STATUS = { active: 'active', trialing: 'trialing', past_due: 'past_due', p
 const TOLERANCE_S = 300;
 
 /** prices: "pri_a:plus,pri_b:pro". The first price listed for a plan is the one new checkouts use. */
-export function parsePrices(spec = '') {
+function parsePrices(spec = '') {
   const plan = {}, price = {};
   for (const pair of String(spec).split(',').map((s) => s.trim()).filter(Boolean)) {
     const [id, p] = pair.split(':').map((s) => s.trim());

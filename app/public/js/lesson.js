@@ -4,8 +4,9 @@ import { createBoard, createInkBar } from './board.js';
 import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, toast } from './dom.js';
 import { createExploreOverlay, findExplorables } from './explore.js';
 import { go } from './main.js';
+import { learn } from './plan.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
-import { LONG, api, apiFetch, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, startTopicLesson, store, subscribe, whyFailed } from './store.js';
+import { LONG, api, apiFetch, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, store, subscribe, whyFailed } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -22,7 +23,7 @@ export function lessonView(root, jobId, part) {
   let lastTitleKey = '', lastDrawRev = -1, dragging = false, lastBoard = -1, rev = -1, calmTimer = 0, ending = null, alive = true;
   let lastPlaying = null, lastRate = null, lastDur = -1, lastSec = -1, lastSaid = null, lastCtxKey = '';
   let lastExploreKey = '', explorables = [], wasPlayingBeforeExplore = false, lastActiveBlock = null;
-  let followAnim = 0, focusDismissed = false, lastPauseKey = '', pickedNote = '';
+  let followAnim = 0, lastPauseKey = '', pickedNote = '';
   const narrowMq = matchMedia('(max-width: 640px)');
   let followOn = narrowMq.matches;
   const dropPoster = () => { poster?.remove(); poster = null; };
@@ -41,7 +42,6 @@ export function lessonView(root, jobId, part) {
 
   const screen = h('div', { class: 'screen' }), boardContent = h('div', { class: 'board-content' });
   const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
-  const focusPill = h('div', { class: 'focus-pill', hidden: true, role: 'note' });
   const stage = h('div', { class: 'stage' }, screen);
 
   const captionBar = h('div', { class: 'caption-bar', hidden: true, 'aria-live': 'polite' }, h('span'));
@@ -65,7 +65,7 @@ export function lessonView(root, jobId, part) {
   const stageBelow = h('div', { class: 'stage-below' }, captionBar, pauseBar);
   const thumbs = h('div', { class: 'thumbs', role: 'group', 'aria-label': 'Boards' });
   cleanups.push(edgeFade(thumbs));
-  const main = h('section', { class: 'lesson-main' }, focusPill, stage, stageBelow, controls, thumbs);
+  const main = h('section', { class: 'lesson-main' }, stage, stageBelow, controls, thumbs);
 
   const current = () => Math.max(0, boards.findLastIndex((b) => st.t >= b.t - 0.05));
   const inkUrl = `/api/jobs/${jobId}/lessons/${part}/ink`, saving = new Map();
@@ -186,14 +186,14 @@ export function lessonView(root, jobId, part) {
 
   const tutor = createTutorPanel({
     jobId, part, board,
-    info: () => (P && boards.length ? { index: current(), count: boards.length, title: boards[current()]?.title || '', time: fmt(st.t), total: fmt(st.dur), playing: st.playing, building: st.building, said: st.said } : null),
+    info: () => (P && boards.length ? { index: current(), title: boards[current()]?.title || '', time: fmt(st.t), said: st.said } : null),
     pause: () => P?.pause(), onOpen: () => setTutor(true), onClose: () => setTutor(false), onChange: (kind, request) => change(kind, request),
     onSeek: (idx) => { const b = boards[idx]; if (!b || !P) return false; P.seek(b.t + 0.01); P.play(); return true; },
     boardTitle: (idx) => boards[idx]?.title || '',
   });
   main.append(inkBar);
   const view = h('div', { class: 'lesson-view' }, main, tutor.el);
-  view.addEventListener('es:practice', () => { setTutor(true); tutor.quiz(); });
+  cleanups.push(() => tutor.stop());
   root.replaceChildren(top, view);
 
   const phone = narrowMq.matches;
@@ -238,7 +238,7 @@ export function lessonView(root, jobId, part) {
       detour: ` Writing a clarifying board after board ${n}…`,
     }[kind] || ` Updating board ${n}…`;
     const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')), pendingLabel,
-      h('div', { class: 'small' }, 'Every number is verified against the lesson facts before narration.'));
+      h('div', { class: 'small' }, 'Every number is checked against the lesson before it is read out.'));
     try {
       const j = await apiJson(changesUrl, 'POST', { kind, board: id, request });
       changes.push(j.change); versionsBtn.hidden = false; await apply(j.change);
@@ -270,22 +270,12 @@ export function lessonView(root, jobId, part) {
         h('button', { class: 'btn primary', onclick: () => { setPref(offKey, [...off]); close(); picturesShown = false; loadPage(lesson()); } }, 'Play this version')] });
   }
 
-  function drawFocusPill() {
-    const pf = lesson()?.personalFocus;
-    if (!pf || focusDismissed || (!pf.label && !pf.tip)) { focusPill.hidden = true; return; }
-    focusPill.hidden = false;
-    focusPill.replaceChildren(
-      icon('sparkle'),
-      h('span', { class: 'focus-copy' }, pf.label ? h('b', {}, pf.label) : null, pf.label && pf.tip ? ' · ' : null, pf.tip || null),
-      h('button', { class: 'icon-btn', 'aria-label': 'Dismiss focus tip', onclick: () => { focusDismissed = true; focusPill.hidden = true; } }, icon('close')),
-    );
-  }
-
   function drawPauseBar() {
     const show = Boolean(st.waiting && !explore.isActive());
     if (!show) { pauseBar.hidden = true; lastPauseKey = ''; return; }
-    const solved = lesson()?.solved;
-    const hasCheck = canCheckAnswer(solved);
+    const l = lesson(), solved = l?.solved;
+    // A lesson on an idea has its checked answer on the "Your turn" board; its other pauses are only for thinking.
+    const hasCheck = canCheckAnswer(solved) && (l.explanation !== 'topic' || (solved.agreement === 'try' && st.waiting === 'try'));
     const ans = hasCheck ? getAnswerState(solved) : null;
     const writing = main.classList.contains('writing');
     const key = `${show}:${hasCheck}:${ans?.tries || 0}:${ans?.open || false}:${ans?.verdict ?? ''}:${ans?.diag?.why || ''}:${writing}:${pickedNote}`;
@@ -312,7 +302,7 @@ export function lessonView(root, jobId, part) {
       kids.push(h('div', { class: 'pause-try' }, input, h('button', { class: 'btn soft', onclick: check }, tryWrong ? 'Try again' : 'Check')));
       if (tryWrong) {
         kids.push(h('p', { class: 'pause-diag', role: 'status' },
-          diagHint(ans.diag?.why, solved),
+          diagHint(ans.diag, solved),
           solved.trap ? h('span', { class: 'muted' }, ' · Watch out: ', rich(solved.trap)) : null));
       } else if (pickedNote) {
         kids.push(h('p', { class: 'pause-note muted small', role: 'status' }, pickedNote));
@@ -459,19 +449,17 @@ export function lessonView(root, jobId, part) {
       return;
     }
     tutor.setLesson({ topic: l.explanation === 'topic', solved: l.solved, design: l.design });
-    drawFocusPill();
     drawPauseBar();
     const revKey = `${j.rev || 0}:${l.status}:${l.built || 0}:${l.step || ''}:${l.progress || 0}`;
     if (revKey === lastDrawRev && shown === 'page') return;
     lastDrawRev = revKey;
-    const q = j.questions?.find((x) => x.id === l.qid), cached = Boolean(l.fromCache || l.cached);
+    const q = j.questions?.find((x) => x.id === l.qid);
     const jobLabel = (!j.name || /\.(?:png|jpe?g|webp|gif|pdf)$/i.test(j.name) || /^(?:screenshot|ekran)/i.test(j.name)) && q?.topic ? q.topic : j.name;
-    const titleKey = `${qLabel(l.qid, q)}|${q?.text?.split('\n')[0] || j.name}|${l.explanation}|${l.seconds || 0}|${jobLabel || ''}|${cached}`;
+    const titleKey = `${qLabel(l.qid, q)}|${q?.text?.split('\n')[0] || j.name}|${l.explanation}|${l.seconds || 0}|${jobLabel || ''}`;
     if (titleKey !== lastTitleKey) {
       lastTitleKey = titleKey;
-      titleBox.replaceChildren(h('b', {}, `${qLabel(l.qid, q)}: `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
-        h('span', { class: 'sub' }, [LONG[l.explanation] || l.explanation, l.seconds ? fmt(l.seconds) : null, jobLabel].filter(Boolean).join(', '),
-          cached ? h('span', { class: 'chip cache-pill' }, 'Ready') : null));
+      titleBox.replaceChildren(h('b', {}, q?.teach ? '' : `${qLabel(l.qid, q)}: `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
+        h('span', { class: 'sub' }, [q?.teach ? null : LONG[l.explanation], l.seconds ? fmt(l.seconds) : null, q?.teach ? j.subject : jobLabel].filter(Boolean).join(', ')));
     }
     const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));
     controls.classList.toggle('off', !playable);
@@ -484,7 +472,7 @@ export function lessonView(root, jobId, part) {
   function progressCard(l) {
     if (l.status === 'failed') {
       return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'), h('p', {}, whyFailed(l.error)),
-        h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back to the lesson page' : 'Back to the questions'))));
+        h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back' : 'Back to the questions'))));
     }
     const steps = lessonSteps(l.explanation === 'topic'), now = Math.max(0, steps.findIndex(([step]) => step === l.step));
     const ticked = stepsTicked ?? now; stepsTicked = Math.max(ticked, now);
@@ -515,12 +503,12 @@ export function lessonView(root, jobId, part) {
       P.setEmbed?.(true);
       P.setSubtitles(false);
       const r = l.resume;
-      if (r && r.t > 3 && !r.done) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
+      if (r?.t > 3 && r.t < (l.seconds || Infinity) - 10) { P.seek(r.t); toast(`Resuming at ${fmt(r.t)}`); }
       else if (l.status !== 'done' && Date.now() - (l.started || 0) < 5 * 60e3) P.play();
       cleanups.push(P.on(onState));
-      const tipTimer = setTimeout(() => (matchMedia('(max-width: 500px) and (orientation: portrait)').matches
-        ? hintOnce('es-hint-rotate', 'Turn the phone sideways for a bigger board, or pinch the board to zoom.')
-        : hintOnce('es-hint-write', 'Write on the board with the Pencil, or tap the pen to write with a finger.')), 4000);
+      // One tip on the first lesson, and never over the bar that asks for an answer.
+      const tip = () => { if (st.waiting) return void (tipTimer = setTimeout(tip, 4000)); if (matchMedia('(max-width: 500px) and (orientation: portrait)').matches) hintOnce('es-hint-rotate', 'Turn the phone sideways for a bigger board, or pinch the board to zoom.'); else hintOnce('es-hint-write', 'Write on the board with the Pencil, or tap the pen to write with a finger.'); };
+      let tipTimer = setTimeout(tip, 4000);
       cleanups.push(() => clearTimeout(tipTimer));
       tutor.load();
       await loadChanges();
@@ -580,7 +568,7 @@ export function lessonView(root, jobId, part) {
     const seen = thumbs.children[i]?.querySelector('.seen');
     if (seen) seen.style.width = `${Math.min(100, (100 * (s.t - boards[i].t)) / Math.max(1, (boards[i + 1]?.t ?? s.dur) - boards[i].t))}%`;
     const now = Date.now();
-    if ((s.playing && now - lastSave > 5000) || (was && !s.playing)) { lastSave = now; saveResume(jobId, part, s.t, s.t >= s.dur - 1); }
+    if ((s.playing && now - lastSave > 5000) || (was && !s.playing)) { lastSave = now; saveResume(jobId, part, s.t); }
   }
 
   const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
@@ -616,8 +604,7 @@ export function lessonView(root, jobId, part) {
   document.addEventListener('keydown', keys); cleanups.push(() => document.removeEventListener('keydown', keys));
 
   function drawThumbs(list, more = null) {
-    const expected = store.expectedBoards || { teach: 9, explain: 6, quick: 4 };
-    const pending = list.length ? (more ? 2 : 0) : expected[more] || 0, pictures = lesson()?.status === 'done';
+    const pending = list.length ? (more ? 2 : 0) : store.expectedBoards?.[more] || 0, pictures = lesson()?.status === 'done';
     thumbs.replaceChildren(
       ...list.map((b, i) => h('button', { class: `thumb ${i === lastBoard ? 'now' : ''}`, 'aria-current': i === lastBoard ? 'true' : null, 'aria-label': `Board ${i + 1}: ${b.title}`, title: b.title, onclick: () => { P?.seek(b.t + 0.01); P?.play(); } },
         h('div', { class: 'pic' }, pictures && Number(b.id.slice(1)) < 1000 ? h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null, h('span', { class: 'n' }, i + 1), h('i', { class: 'seen' })),
@@ -634,37 +621,27 @@ export function lessonView(root, jobId, part) {
     const l = lesson();
     if (!(l?.status === 'done' && s.ended)) { ending?.remove(); ending = null; return; }
     if (ending) return;
-    const j = jobOf(jobId), cached = Boolean(l?.fromCache || l?.plan?.fromCache);
+    const j = jobOf(jobId);
     const next = j?.questions?.find((q, i, all) => all[i - 1]?.id === l.qid);
     const watched = boards.filter((b) => Number(b.id.slice(1)) < 1000);
     const trail = watched.length > 1 ? h('div', { class: 'trail', 'aria-hidden': 'true', style: { '--n': watched.length } },
       watched.map((b, i) => h('span', { style: { '--i': i } }, h('img', { src: `/lesson/${jobId}/${part}/thumb/${b.id}.jpg`, alt: '', onerror: (e) => e.target.remove() }))), scribble('tick', { cls: 'done' })) : null;
-    // A topic lesson knows what to learn after it: one tap starts that lesson, carrying what the student now knows
-    // (a lesson someone else made at the same level and depth plays at once).
-    const teach = j?.questions?.find((x) => x.id === l.qid)?.teach || {}, upNext = l.explanation === 'topic' && l.design?.next;
-    const learnNext = async (btn) => {
-      btn.disabled = true;
-      const knows = [teach.knows?.replace(/[\s.]+$/, ''), `Has just learned ${teach.topic || l.design.title}`].filter(Boolean).join('. ');
-      try {
-        const r = await startTopicLesson({ topic: upNext, knows: `${knows}.`, depth: teach.depth, course: teach.course, courseId: j.courseId || null });
-        go(`/l/${r.id}/${r.part}`);
-      } catch (e) { toast(friendly(e)); btn.disabled = false; }
-    };
+    const upNext = l.explanation === 'topic' && l.design?.next;
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' },
       trail, h('h3', {}, 'That is the lesson'),
-      h('p', { class: 'covered' }, `${plural(boards.length, 'board')} · ${fmt(s.dur)}`, cached ? h('span', { class: 'chip cache-pill' }, 'Ready') : null),
-      h('p', {}, l.explanation === 'topic' ? 'Try it yourself while it is fresh: the quiz asks a few questions on this topic.' : 'Try it yourself while it is fresh: the quiz asks a few questions like this one.'),
+      h('p', { class: 'covered' }, `${plural(boards.length, 'board')} · ${fmt(s.dur)}`),
+      h('p', {}, 'Try it yourself while it is fresh: a few questions like this one, with other numbers.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: () => { ending?.remove(); ending = null; setTutor(true); tutor.quiz(); } }, icon('quiz'), 'Quiz me'),
         next && l.explanation !== 'topic' ? h('button', { class: 'btn secondary', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null,
-        upNext ? h('button', { class: 'btn secondary next', onclick: (e) => learnNext(e.currentTarget) }, h('span', {}, `Next: ${upNext}`), icon('chevron')) : null),
+        upNext ? h('button', { class: 'btn secondary next', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ topic: upNext, courseId: j.courseId || null }).catch(() => { b.disabled = false; }); } }, h('span', {}, `Next: ${upNext}`), icon('chevron')) : null),
       h('div', { class: 'row' },
         h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${jobId}/${part}`) }, icon('notes'), 'Study sheet'),
         h('button', { class: 'btn quiet sm', onclick: () => { ending?.remove(); ending = null; P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));
     screen.append(ending);
   }
 
-  const leave = () => { flushInk(); if (P && st.t > 0) saveResume(jobId, part, st.t, st.t >= st.dur - 1); };
+  const leave = () => { flushInk(); if (P && st.t > 0) saveResume(jobId, part, st.t); };
   const onHide = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', leave);
   cleanups.push(() => { leave(); P?.pause(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', leave); });

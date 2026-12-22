@@ -9,7 +9,7 @@ review code. If you were given a goal rather than one precise edit, you are the 
 
 A STEM study app students pay a subscription for, used mostly on an iPad or a phone. A student asks a question or
 names a topic and gets a lesson that builds itself live on a board, with narration, verified numbers and a tutor that
-sees the board. Around it are courses, exams, practice, review and a study assistant.
+sees the board. Around it are courses, exams, practice, a study plan and a tutor that remembers.
 
 What matters, in order:
 1. **Fast.** The first board shows in seconds and the app reacts instantly.
@@ -64,7 +64,7 @@ JavaScript ES modules, no frameworks, no build step.
 1. **Spend money only to measure, and as little as possible.** `npm test` is free and is the test you always run.
    A paid run is allowed only to show that a change to model use or lesson quality is cheaper or better than before:
    a before/after pair on the same 1–2 cases with `bench/run.mjs` (map, "Measuring with the real model"), on the app's
-   default model and efforts, under $0.05 per goal unless the owner says otherwise. Never run `evals/`.
+   default model and efforts, under $0.05 per goal unless the owner says otherwise.
 2. **Never touch** `.env*` (a paid run reads it in place; never copy, print or commit it), `lessons/*/solved/`, or
    any process that isn't this app's (the VPS is shared with other services).
 3. **The app on port 8788 is a test instance, not production yet.** Use it, sign in, stop or restart it

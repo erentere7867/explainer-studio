@@ -1,66 +1,9 @@
 // Checks on model output before a student sees it.
-import { evalExpr } from '../plan/components.mjs';
-import { checkBoardNumbers, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
+import { checkBoardNumbers, knownValues, matchNumber, numbersIn, workedNumbers } from '../plan/numbers.mjs';
 import { spokenText } from '../shared/speech.mjs';
+import { leaked } from '../shared/text.mjs';
 import { boardTexts, compactPython, factTable } from './prompts.mjs';
 import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
-
-// A model correcting itself: never teaching, wherever it appears (narration included).
-const SELF_CORRECTION = /<\/?think>|\bactually,?\s+no\b|\bno,?\s+wait\b|\blet me (?:re-?check|recalculate|recompute|redo)\b|\blet'?s (?:re-?check|recalc\w*|recompute|double-check|redo)\b|\bi (?:made a mistake|was wrong|miscalculated)\b|\b(?:re-?check\w*|recalculat\w*|double-check\w*)\s*:|\bscratch that\b|\bon second thought\b/i;
-// Second thoughts: a spoken "Wait, let's think" can be teaching, a written "Wait, check:" in an explanation is not.
-const SECOND_THOUGHT = /\b(?:wait|hmm+|oops)[,.!—–-]*\s+(?:that'?s|that is|this is|it'?s|i|let|check|actually|so|we need|no)\b|\bactually,?\s+(?:wait|that'?s|it'?s|the (?:answer|correct)|i|if they)\b|(?:^|[.!?:;]\s+|\(\s*|\n\s*)(?:wait|hmm+|oops|actually)\b/i;
-
-/** The first sign of leaked reasoning in a text (a few words of it), or null. Spoken narration is held only to
- * self-corrections; written text (explanations, chat) also to second thoughts. */
-export function leaked(text, { spoken = false } = {}) {
-  const s = String(text ?? ''), m = SELF_CORRECTION.exec(s) || (!spoken && SECOND_THOUGHT.exec(s));
-  return m ? m[0].replace(/^[\s.!?:;(]+/, '').slice(0, 40) : null;
-}
-
-// ── Arithmetic a text works out itself ─────────────────────────────────────────────────────────────
-// "u = 3 · 2 + 7 = 13" or "Moles = 54 g ÷ 18.02 g/mol = 2.997 mol": a number after "=" is right when the expression
-// before it, made of known numbers, evaluates to it. Units are dropped only from products and quotients (a sum with
-// units could add grams to kilograms); anything unreadable is simply not verified.
-const FN = /\b(?:sqrt|sin|cos|tan|ln|log|exp|pi)\b/;
-function asExpr(s) {
-  let x = String(s).replace(/\\left|\\right|\\[,;!:]|~|\\quad|\$/g, '').replace(/−/g, '-')
-    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (m) => `^(${[...m].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c) < 0 ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join('')})`);
-  for (let k = 0; k < 4; k++) x = x.replace(/\\sqrt\{([^{}]*)\}/g, 'sqrt($1)').replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))'); // innermost first
-  x = x.replace(/\\(?:times|cdot)|×|·/g, '*').replace(/÷|\\div/g, '/')
-    .replace(/(\d)\s*(?:°|\^\{?\\circ\}?)/g, '$1*pi/180').replace(/\\pi\b/g, 'pi').replace(/\\(sin|cos|tan|ln|log|exp)\b/g, '$1')
-    .replace(/\\text\{[^{}]*\}|\\mathrm\{[^{}]*\}/g, ' u ').replace(/[{}]/g, (c) => (c === '{' ? '(' : ')'));
-  const words = x.match(/[A-Za-zµμΩ%]+/g)?.filter((w) => !FN.test(w)) || [];
-  x = x.replace(/[A-Za-zµμΩ%]+(?:\s*\/\s*[A-Za-zµμ]+)*(?:\^\(?-?\d+\)?)?/g, (w) => (FN.test(w) ? w : ' '));
-  x = x.replace(/\s+/g, '').replace(/(\d|\))(?=[a-z(])/g, '$1*').replace(/\)\(/g, ')*(').replace(/^[*/]+|[*/]+$/g, '');
-  if (!x || !/\d/.test(x) || /[^0-9.+\-*/^()a-z]/.test(x) || (words.length && /\d\s*[+-]|[+-]\s*\(?\d/.test(x.replace(/^-/, '')))) return null;
-  return x;
-}
-const exactly = (t, v) => {
-  const [m, e = '0'] = t.split('e'), decimals = (m.split('.')[1] || '').length;
-  return Math.abs(v - Number(t)) <= 0.5 * 10 ** (Number(e) - decimals) * 1.0001 + 1e-12 * Math.abs(v);
-};
-
-/** The numbers in these texts that their own written arithmetic, from known values, gives. */
-export function workedNumbers(texts, values) {
-  const known = [...values], ok = new Set();
-  const learn = (t) => { ok.add(t); known.push({ name: 'worked', value: Number(t) }); };
-  for (const text of texts) {
-    for (const seg of String(text || '').split(/(?<!\\)\$+/)) {
-      const parts = seg.split(/=|≈|\\approx/);
-      for (let i = 1; i < parts.length; i++) {
-        const lhs = asExpr(parts[i - 1]), rhs = numbersIn(parts[i]);
-        if (!lhs || !rhs.length || !numbersIn(parts[i - 1]).every((t) => matchNumber(t, known).ok)) continue;
-        let v;
-        try { v = evalExpr(lhs, {}); } catch { continue; }
-        if (!Number.isFinite(v)) continue;
-        if (rhs.length === 1 && exactly(rhs[0], v)) { learn(rhs[0]); continue; }
-        const other = asExpr(parts[i]);
-        try { if (other && Math.abs(evalExpr(other, {}) - v) <= 1e-9 * Math.max(1, Math.abs(v))) rhs.forEach(learn); } catch {}
-      }
-    }
-  }
-  return ok;
-}
 
 const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a number said in words that disagrees with FACTS ("ten times faster" when the facts give four). Ignore style, wording and length.
 Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}],"drop":[{"board":N,"why":"≤12 words"}]}. Usually {"fixes":[],"drop":[]}.
@@ -108,7 +51,7 @@ async function flush(plan, batch) {
   const ask = () => stream(model, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items, python) }], json: true, maxTokens: CHECK_MAX_TOKENS[effort],
     log, signal: AbortSignal.timeout(DEADLINE[effort]) });
   try {
-    const r = await ask().catch((e) => { if (e.needResponse) throw e; log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
+    const r = await ask().catch((e) => { log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
     const checkMs = Date.now() - t0;
     let found = changesOf(parseJsonAnswer(r.text), batch.items), confirm = null;
     const flagged = batch.items.filter((it) => found.get(it).drop || found.get(it).fixes.length);
@@ -123,7 +66,6 @@ async function flush(plan, batch) {
         found = new Map(batch.items.map((it) => [it, kept.get(it) || { fixes: [], drop: null }]));
         confirm = { usage: c.usage, model: confirmModel, ms: Date.now() - tConfirm };
       } catch (e) {
-        if (e.needResponse) throw e;
         log(`check: the flagged boards could not be confirmed (${clip(e.message, 120)}); their changes are not taken`);
         found = new Map(batch.items.map((it) => [it, { fixes: [], drop: null, unchecked: flagged.includes(it) }]));
       }
@@ -134,7 +76,6 @@ async function flush(plan, batch) {
         ...(k === 0 && { usage: r.usage, model, ms: checkMs, ...(confirm && { confirm }) }) }); // one call: its usage goes on one verdict
     });
   } catch (e) {
-    if (e.needResponse) return batch.items.forEach((it) => it.reject(e)); // a hand-written answer is needed: say so
     log(`check: the model check could not run (${clip(e.message, 160)})`);
     for (const it of batch.items) it.resolve({ ...it.verdict, unchecked: true }); // the caller decides what may go out unread
   } finally {

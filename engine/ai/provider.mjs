@@ -1,34 +1,25 @@
-// Unified LLM client across gemini:, deepseek:, opencode:, openrouter:, openai:, replay:, and agent:.
-import { execFile } from 'node:child_process';
+// The one way to a model: deepseek:<model>, openai:<model>@<base url> (anything that speaks its chat API), or, for the tests,
+// replay:<folder> of recorded answers. A model may carry its reasoning effort: deepseek:deepseek-flash#low.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { jsonrepair } from 'jsonrepair';
 import { EnvHttpProxyAgent, FormData, fetch } from 'undici';
 import { withHeartbeat } from '../events.mjs';
-import { createLruCache, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
+import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { costOf } from './prices.mjs';
 
-const execFileAsync = promisify(execFile);
 const emitWarning = process.emitWarning;
 process.emitWarning = (w, ...a) => (String(w).includes('EnvHttpProxyAgent') ? undefined : emitWarning.call(process, w, ...a));
 const dispatcher = new EnvHttpProxyAgent({ headersTimeout: 20 * 60e3, bodyTimeout: 20 * 60e3 });
 process.emitWarning = emitWarning;
 
-const PROVIDERS = new Set(['gemini', 'deepseek', 'opencode', 'openrouter', 'openai', 'replay', 'agent']);
-const ENDPOINTS = {
-  opencode: ['https://opencode.ai/zen/v1/chat/completions', 'OPENCODE_API_KEY'],
-  deepseek: ['https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY'],
-  openrouter: ['https://openrouter.ai/api/v1/chat/completions', 'OPENROUTER_API_KEY'],
-};
+const PROVIDERS = new Set(['deepseek', 'openai', 'replay']), DEEPSEEK = 'https://api.deepseek.com';
 
 export function parseModel(spec) {
   const i = spec.indexOf(':');
-  if (i < 0) throw new Error(`model "${spec}": write provider:model, e.g. gemini:gemini-4-hydrogen`);
+  if (i < 0) throw new Error(`model "${spec}": write provider:model, e.g. deepseek:deepseek-flash`);
   const provider = spec.slice(0, i), rest = spec.slice(i + 1);
   if (!PROVIDERS.has(provider)) throw new Error(`unknown provider "${provider}"`);
   const [main, effort] = rest.split('#');
@@ -70,17 +61,11 @@ function noText(m, finish, detail = `finish ${finish}`) {
 }
 
 function openaiTarget(m) {
-  const known = ENDPOINTS[m.provider];
-  if (!known && !m.url) throw new Error(`model "${m.spec}" requires @<base-url>, e.g. openai:gpt-4o@https://api.openai.com/v1`);
-  const url = known ? known[0] : `${m.url.replace(/\/$/, '')}/chat/completions`;
-  const keyName = known ? known[1] : 'OPENAI_API_KEY', key = process.env[keyName];
+  const ds = m.provider === 'deepseek', keyName = ds ? 'DEEPSEEK_API_KEY' : 'OPENAI_API_KEY', key = process.env[keyName];
+  if (!ds && !m.url) throw new Error(`model "${m.spec}" requires @<base-url>, e.g. openai:gpt-4o@https://api.openai.com/v1`);
   if (!key) throw new Error(`Set ${keyName}.`);
-  const extra = m.provider === 'openrouter'
-    ? { usage: { include: true }, ...(m.effort && { reasoning: m.effort === 'none' ? { enabled: false } : { effort: m.effort === 'max' ? 'high' : m.effort } }),
-      ...(m.url && { provider: { order: [m.url], allow_fallbacks: false } }) }
-    : m.effort === 'none' ? { thinking: { type: 'disabled' } }
-      : m.effort ? { reasoning_effort: m.effort, ...(m.provider === 'deepseek' && { thinking: { type: 'enabled' } }) } : {};
-  return { url, key, extra };
+  const extra = m.effort === 'none' ? { thinking: { type: 'disabled' } } : m.effort ? { reasoning_effort: m.effort, ...(ds && { thinking: { type: 'enabled' } }) } : {};
+  return { url: `${ds ? DEEPSEEK : m.url.replace(/\/$/, '')}/chat/completions`, key, extra };
 }
 
 function openaiUsage(spec, u = {}) {
@@ -90,11 +75,6 @@ function openaiUsage(spec, u = {}) {
     ...(u.prompt_cache_miss_tokens !== undefined && { missed: u.prompt_cache_miss_tokens }), ...(typeof u.cost === 'number' && { cost: u.cost }),
   };
   return { ...usage, cost: costOf(spec, usage) };
-}
-
-function geminiUsage(spec, u = {}) {
-  const usage = { input: u.promptTokenCount, output: u.candidatesTokenCount, thinking: u.thoughtsTokenCount || 0, cached: u.cachedContentTokenCount || 0 };
-  return { ...usage, cost: costOf(spec, { ...usage, thinkingApart: true }) };
 }
 
 // Resolves once response headers arrive. Callers time the whole call themselves: DeepSeek's non-streaming endpoint
@@ -109,58 +89,6 @@ async function fetchWithRetry(url, headers, body, { retries = 3, delayMs = 10e3,
     log?.(`HTTP ${res.status}, retrying in ${(delayMs * attempt) / 1000} s`);
     await new Promise((r) => setTimeout(r, delayMs * attempt));
   }
-}
-
-function geminiContents(messages) {
-  const contents = [], idToName = new Map();
-  let lastWasTool = false;
-  for (const m of messages) {
-    if (m.role === 'assistant') {
-      lastWasTool = false;
-      const parts = m.content ? [{ text: m.content }] : [];
-      for (const tc of m.tool_calls || []) {
-        const name = tc.function?.name || tc.name;
-        if (tc.id && name) idToName.set(tc.id, name);
-        let args = {};
-        try { args = typeof tc.function?.arguments === 'string' ? JSON.parse(tc.function.arguments || '{}') : (tc.function?.arguments || tc.args || {}); } catch {}
-        parts.push({ functionCall: { name, args }, ...(tc.thoughtSignature && { thoughtSignature: tc.thoughtSignature }) });
-      }
-      contents.push({ role: 'model', parts: parts.length ? parts : [{ text: '' }] });
-    } else if (m.role === 'tool') {
-      const part = { functionResponse: { name: m.name || idToName.get(m.tool_call_id) || 'tool', response: { result: m.content } } };
-      if (lastWasTool && contents.length) contents.at(-1).parts.push(part);
-      else contents.push({ role: 'user', parts: [part] });
-      lastWasTool = true;
-    } else {
-      lastWasTool = false;
-      contents.push({ role: 'user', parts: [...(m.files || []).map((f) => ({ inlineData: { mimeType: f.mimeType, data: f.data } })), { text: m.content }] });
-    }
-  }
-  return contents;
-}
-
-export const geminiBody = ({ system, messages, json, maxTokens, effort, tools }) => ({
-  ...(system && { systemInstruction: { parts: [{ text: system }] } }),
-  contents: geminiContents(messages),
-  ...(tools?.length && {
-    tools: [{ functionDeclarations: tools.map((t) => { const fn = t.function || t; return { name: fn.name, ...(fn.description && { description: fn.description }), ...(fn.parameters && { parameters: fn.parameters }) }; }) }],
-  }),
-  generationConfig: {
-    ...(json && !tools?.length && { responseMimeType: 'application/json' }),
-    ...(maxTokens && { maxOutputTokens: maxTokens }),
-    ...(effort && effort !== 'none' && { thinkingConfig: { thinkingLevel: effort } }),
-    ...(effort === 'none' && { thinkingConfig: { thinkingBudget: 0 } }),
-  },
-});
-
-const replayCount = new Map();
-export function createReplayState() { return new Map(); }
-function writePrompt(dir, stage, n, system, messages, json) {
-  mkdirSync(dir, { recursive: true });
-  const prompt = join(dir, `${stage}-${n}.prompt.md`);
-  writeFileSync(prompt, [`=== SYSTEM ===\n${system}`, ...messages.map((x) => `=== ${x.role.toUpperCase()} ===\n${(x.files || []).map((f) => `[attached file: ${f.path || f.mimeType}]\n`).join('')}${x.content}`),
-    `=== YOUR TURN ===\nReply as the assistant to the last USER message above${json ? ', with one JSON object and nothing else' : ''}.`].join('\n\n'));
-  return prompt;
 }
 
 async function buildOpenaiMessages(m, system, messages, key, log) {
@@ -187,17 +115,7 @@ function withParsingCost(usage, parsed) {
 }
 
 async function buildRequest(m, req, isStream) {
-  const { system, messages, json, maxTokens = 32768, log, tools, toolChoice } = req;
-  if (m.provider === 'gemini') {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new Error('Set GEMINI_API_KEY.');
-    return {
-      url: `https://generativelanguage.googleapis.com/v1beta/models/${m.model}:${isStream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`,
-      headers: { 'x-goog-api-key': key },
-      body: geminiBody({ system, messages, json, maxTokens, effort: m.effort, tools }),
-      parsed: { charged: false, pages: 0, cost: 0, unknown: false },
-    };
-  }
+  const { system, messages, json, maxTokens = 32768, log, tools, toolChoice, stop } = req;
   const { url, key, extra } = openaiTarget(m);
   const { messages: built, parsed } = await buildOpenaiMessages(m, system, messages, key, log);
   // A trailing assistant message marked `prefix` is continued word for word (DeepSeek serves this on /beta).
@@ -207,37 +125,24 @@ async function buildRequest(m, req, isStream) {
     url: continuing ? url.replace('api.deepseek.com/', 'api.deepseek.com/beta/') : url, headers: { Authorization: `Bearer ${key}` }, parsed,
     body: {
       model: m.model, max_tokens: maxTokens, ...(isStream && { stream: true, stream_options: { include_usage: true } }),
-      ...(json && !tools && { response_format: { type: 'json_object' } }), ...extra,
+      ...(json && !tools && { response_format: { type: 'json_object' } }), ...(stop && { stop }), ...extra,
       ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }), messages: built,
     },
   };
 }
 
-// Replayed and agent-written answers: a file per call, for offline tests and hand-written runs.
-async function recorded(m, req) {
-  const { system, messages, json } = req;
-  const counts = req.replayState || replayCount, key = `${m.model}|${req.stage}`, n = (counts.get(key) || 0) + 1;
-  counts.set(key, n);
-  const file = join(m.model, `${req.stage}-${n}.txt`);
-  if (!existsSync(file) && m.provider === 'agent' && req.wait) {
-    writePrompt(m.model, req.stage, n, system, messages, json);
-    for (const end = Date.now() + req.wait; !existsSync(file) && Date.now() < end;) await new Promise((r) => setTimeout(r, 500));
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  if (!existsSync(file)) {
-    if (m.provider === 'replay') throw new Error(`replay: no recorded response ${file}`);
-    const e = new Error(`answer needed: read ${writePrompt(m.model, req.stage, n, system, messages, json)}, write the reply to ${file}`);
-    e.needResponse = file;
-    throw e;
-  }
-  let text = readFileSync(file, 'utf8'), finish;
-  const cut = /^%finish (\S+)\n/.exec(text);
+// Recorded answers for the tests: a file per call, <stage>-<n>.txt.
+const replayCount = new Map();
+function recorded(m, req) {
+  const key = `${m.model}|${req.stage}`, n = (replayCount.get(key) || 0) + 1;
+  replayCount.set(key, n);
+  let text, finish;
+  try { text = readFileSync(join(m.model, `${req.stage}-${n}.txt`), 'utf8'); } catch { throw new Error(`replay: no recorded response ${join(m.model, `${req.stage}-${n}.txt`)}`); }
+  const cut = /^%finish (\S+)\n/.exec(text), usage = { input: Math.round((req.system.length + req.messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null };
   if (cut) { finish = cut[1]; text = text.slice(cut[0].length); }
-  if (req.tools && /^\s*\{\s*"tool_calls"/.test(text)) {
-    const rec = JSON.parse(text);
-    return { text: String(rec.content || ''), toolCalls: rec.tool_calls, reasoning: null, usage: { input: 0, output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null } };
-  }
-  return { text, finish, usage: { input: Math.round((system.length + messages.reduce((a, x) => a + x.content.length, 0)) / 4), output: Math.round(text.length / 4), thinking: 0, estimated: true, cost: null } };
+  if (!req.tools || !/^\s*\{\s*"tool_calls"/.test(text)) return { text, finish, usage };
+  const rec = JSON.parse(text);
+  return { text: String(rec.content || ''), toolCalls: rec.tool_calls, reasoning: null, usage };
 }
 
 // A stream that sends nothing for this long has stalled (DeepSeek streams its reasoning too, so a thinking model is
@@ -267,7 +172,7 @@ async function streamOnce(m, spec, req, emit) {
   } catch (e) {
     if (!quiet.signal.aborted || req.signal?.aborted) throw e;
     // The usage report never came: the call is billed by an estimate from what was sent and received.
-    const guess = { input: Math.round(JSON.stringify(body.messages ?? body.contents ?? '').length / 4), cached: 0, output: Math.round((text.length + reasoning.length) / 4), thinking: Math.round(reasoning.length / 4), estimated: true };
+    const guess = { input: Math.round(JSON.stringify(body.messages).length / 4), cached: 0, output: Math.round((text.length + reasoning.length) / 4), thinking: Math.round(reasoning.length / 4), estimated: true };
     throw Object.assign(new Error(`${m.model} sent nothing for ${stallMs() / 1000} s: the call was stopped`),
       { stalled: true, text, ms: Date.now() - t0, usage: { ...guess, cost: costOf(spec, guess) } });
   } finally { clearTimeout(timer); }
@@ -277,30 +182,17 @@ async function streamOnce(m, spec, req, emit) {
   function read(data) {
     if (!data || data === '[DONE]') return;
     const j = JSON.parse(data);
-    if (m.provider === 'gemini') {
-      const cand = j.candidates?.[0], parts = cand?.content?.parts || [];
-      say(parts.filter((p) => !p.thought && p.text).map((p) => p.text).join(''));
-      for (const p of parts) if (p.functionCall) toolCalls.push({
-        id: `call_${t0}_${toolCalls.length}`, type: 'function',
-        function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) },
-        ...(p.thoughtSignature && { thoughtSignature: p.thoughtSignature }),
-      });
-      if (cand?.finishReason) finish = cand.finishReason;
-      if (j.promptFeedback?.blockReason) blocked = j.promptFeedback.blockReason;
-      if (j.usageMetadata) usage = geminiUsage(spec, j.usageMetadata);
-    } else {
-      const c = j.choices?.[0];
-      say(c?.delta?.content || '');
-      reasoning += c?.delta?.reasoning_content || '';
-      for (const tc of c?.delta?.tool_calls || []) {
-        const call = toolCalls[tc.index ?? 0] ||= { id: '', type: 'function', function: { name: '', arguments: '' } };
-        if (tc.id) call.id = tc.id;
-        call.function.name += tc.function?.name || '';
-        call.function.arguments += tc.function?.arguments || '';
-      }
-      if (c?.finish_reason) finish = c.finish_reason;
-      if (j.usage) usage = openaiUsage(spec, j.usage);
+    const c = j.choices?.[0];
+    say(c?.delta?.content || '');
+    reasoning += c?.delta?.reasoning_content || '';
+    for (const tc of c?.delta?.tool_calls || []) {
+      const call = toolCalls[tc.index ?? 0] ||= { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if (tc.id) call.id = tc.id;
+      call.function.name += tc.function?.name || '';
+      call.function.arguments += tc.function?.arguments || '';
     }
+    if (c?.finish_reason) finish = c.finish_reason;
+    if (j.usage) usage = openaiUsage(spec, j.usage);
   }
 }
 
@@ -315,22 +207,14 @@ export async function stream(spec, req, onText = () => {}) {
   m.effort ??= req.effort;
   // DeepSeek reasons at "high" unless told otherwise: here reasoning is opt-in, so a call that names no effort is cheap.
   if (m.provider === 'deepseek') m.effort ??= 'none';
-  const replay = async (r, t0) => {
-    if (req.signal?.aborted) throw req.signal.reason;
-    const delay = Number(process.env.REPLAY_DELAY || 0);
-    for (let i = 0; i < r.text.length; i += 24) {
-      onText(r.text.slice(i, i + 24));
-      if (delay) await new Promise((ok) => setTimeout(ok, delay));
-    }
-    return { ...r, firstMs: r.firstMs ?? 0, ms: r.ms ?? Date.now() - t0 };
-  };
-  if (m.provider === 'replay' || m.provider === 'agent') {
-    const t0 = Date.now(), r = await replay(await recorded(m, req), t0);
-    if (r.finish === 'stalled') throw Object.assign(new Error(`${m.model} stalled (recorded)`), { stalled: true, text: r.text, ms: r.ms, usage: r.usage });
-    return r;
+  const t0 = Date.now();
+  if (m.provider === 'replay') {
+    const r = recorded(m, req);
+    for (let i = 0; i < r.text.length; i += 24) { req.signal?.throwIfAborted(); onText(r.text.slice(i, i + 24)); if (process.env.REPLAY_DELAY) await new Promise((ok) => setTimeout(ok, Number(process.env.REPLAY_DELAY))); }
+    const done = { ...r, firstMs: 0, ms: Date.now() - t0 };
+    if (r.finish === 'stalled') throw Object.assign(new Error(`${m.model} stalled (recorded)`), { stalled: true, ...done });
+    return done;
   }
-  const tape = cassette(m, req), t0 = Date.now();
-  if (tape?.hit) return logCall(m, req, await replay({ ...tape.hit, replayed: true }, t0));
   try {
     for (let attempt = 1; ; attempt++) {
       let sent = false, once;
@@ -341,27 +225,11 @@ export async function stream(spec, req, onText = () => {}) {
         continue;
       }
       const { blocked, ...r } = once;
-      if (r.toolCalls || r.text.trim()) { tape?.save(r); return logCall(m, req, r); }
+      if (r.toolCalls || r.text.trim()) return logCall(m, req, r);
       if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
       throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);
     }
   } catch (e) { logCall(m, req, { ms: Date.now() - t0, error: e.message.slice(0, 200) }); throw e; }
-}
-
-// Recorded answers (APP_CASSETTE=<folder>): a call whose request was seen before is answered from the recording, so an
-// eval re-runs harness changes on the model's earlier answers at $0. APP_CASSETTE_MODE=replay refuses to call the
-// model for an unseen request; record always calls it; the default does either.
-function cassette(m, req) {
-  const dir = process.env.APP_CASSETTE;
-  if (!dir) return null;
-  const mode = process.env.APP_CASSETTE_MODE || 'auto';
-  const msg = ({ role, content, tool_calls, tool_call_id, prefix, files }) => [role, content, tool_calls, tool_call_id, prefix,
-    (files || []).map((f) => createHash('sha256').update(f.data || '').digest('hex'))];
-  const key = createHash('sha256').update(JSON.stringify([m.provider, m.model, m.effort, req.system, req.messages.map(msg), req.tools, req.toolChoice,
-    req.json, req.maxTokens])).digest('hex').slice(0, 32);
-  const file = join(dir, `${key}.json`), hit = mode !== 'record' && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
-  if (!hit && mode === 'replay') throw Object.assign(new Error(`cassette: no recorded answer for this ${req.stage || 'model'} request`), { cassetteMiss: true });
-  return { hit, save: (r) => { mkdirSync(dir, { recursive: true }); writeFileSync(file, JSON.stringify({ stage: req.stage, ...r })); } };
 }
 
 // One JSON line per model call (APP_AI_LOG=<file>): what each feature costs and how long it takes, in calls.
@@ -371,7 +239,7 @@ function logCall(m, req, r) {
     const u = r.usage || {};
     appendFileSync(file, `${JSON.stringify({ at: Date.now(), stage: req.stage || 'llm', model: `${m.provider}:${m.model}#${m.effort ?? ''}`,
       input: u.input ?? null, cached: u.cached ?? null, output: u.output ?? null, thinking: u.thinking ?? null, cost: u.cost ?? null,
-      ms: r.ms ?? null, firstMs: r.firstMs ?? null, finish: r.finish ?? null, ...(r.replayed && { replayed: true }), ...(r.error && { error: r.error }) })}\n`);
+      ms: r.ms ?? null, firstMs: r.firstMs ?? null, finish: r.finish ?? null, ...(r.error && { error: r.error }) })}\n`);
   }
   return r;
 }
@@ -388,14 +256,6 @@ export async function consumeSse(body, onEvent) {
   const tail = decoder.decode();
   if (tail) { buf = (buf + tail).replace(/\r\n/g, '\n'); drain(); }
   if (buf.trim()) onEvent(data(buf));
-}
-
-export function lineSplitter() {
-  let buf = '';
-  return {
-    push(d) { buf += d; const lines = buf.split('\n'); buf = lines.pop(); return lines.filter((l) => l.trim()); },
-    end() { const l = buf; buf = ''; return l.trim() ? [l] : []; },
-  };
 }
 
 function repairBrackets(s, mode = 'stray') {
@@ -456,7 +316,7 @@ export function parseJsonAnswer(text) {
 }
 
 const DS_FILES = fileURLToPath(new URL('../../cache/deepseek-files.json', import.meta.url));
-const dsInflight = new Map(), pdfPagesCache = createLruCache(8), pdfInflight = new Map();
+const dsInflight = new Map();
 
 async function deepseekFile(f, key, log) {
   const hash = createHash('sha1').update(f.data).digest('hex');
@@ -470,7 +330,7 @@ async function deepseekFile(f, key, log) {
     form.append('expires_after[seconds]', String(30 * 24 * 3600));
     form.append('file', new Blob([Buffer.from(f.data, 'base64')], { type: f.mimeType }), (f.path || 'upload.pdf').split(/[\\/]/).pop());
     log?.('uploading the document to DeepSeek (parsed once, with its figures)');
-    const res = await fetch('https://api.deepseek.com/files', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, dispatcher });
+    const res = await fetch(`${DEEPSEEK}/files`, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, dispatcher });
     const text = await res.text();
     if (!res.ok) throw new Error(`DeepSeek file upload failed: HTTP ${res.status} ${text.slice(0, 300)}`);
     const file = JSON.parse(text);
@@ -486,38 +346,5 @@ async function deepseekFile(f, key, log) {
   try { return await upload; } finally { dsInflight.delete(hash); }
 }
 
-async function renderPdfPages(f, maxPages, log) {
-  const tag = (pages) => pages.map(({ mimeType, data, name }) => ({ mimeType, data, path: `${f.path || 'upload'}#${name}` }));
-  const cacheKey = `${createHash('sha1').update(f.data).digest('hex')}:${maxPages}`;
-  const cached = pdfPagesCache.get(cacheKey);
-  if (cached) return tag(cached);
-  if (pdfInflight.has(cacheKey)) return tag(await pdfInflight.get(cacheKey));
-  const job = (async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'pages-'));
-    try {
-      const pdfPath = join(dir, 'in.pdf');
-      await writeFile(pdfPath, Buffer.from(f.data, 'base64'));
-      let totalPages = null;
-      try { const m = /^Pages:\s+(\d+)/m.exec((await execFileAsync('pdfinfo', [pdfPath])).stdout); if (m) totalPages = Number(m[1]); } catch {}
-      await execFileAsync('pdftoppm', ['-r', '110', ...(maxPages ? ['-l', String(maxPages)] : []), '-png', pdfPath, join(dir, 'page')]);
-      const names = (await readdir(dir)).filter((n) => n.endsWith('.png')).sort();
-      if (totalPages && maxPages && totalPages > maxPages) log?.(`warning: PDF has ${totalPages} pages; converted the first ${maxPages} pages (set APP_MAX_PDF_PAGES to adjust)`);
-      const pages = await Promise.all(names.map(async (name) => ({ mimeType: 'image/png', data: (await readFile(join(dir, name))).toString('base64'), name })));
-      return pdfPagesCache.set(cacheKey, pages);
-    } catch (err) {
-      log?.(`warning: PDF page conversion failed (${err.message}); continuing without page images`);
-      return [];
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  })();
-  pdfInflight.set(cacheKey, job);
-  try { return tag(await job); } finally { pdfInflight.delete(cacheKey); }
-}
-
-export async function filesForAsync(spec, files = [], { maxPages = Number(process.env.APP_MAX_PDF_PAGES) || 40, log } = {}) {
-  const m = parseModel(spec);
-  if (m.provider === 'gemini' || m.provider === 'replay' || m.provider === 'agent') return files;
-  if (m.provider === 'deepseek') return files.filter((f) => f.mimeType.startsWith('image/') || f.mimeType === 'application/pdf');
-  return (await Promise.all(files.map((f) => (f.mimeType.startsWith('image/') ? [f] : f.mimeType === 'application/pdf' ? renderPdfPages(f, maxPages, log) : [])))).flat();
-}
+/** The files a model can be shown: DeepSeek reads pictures and PDFs, anything else pictures only. */
+export const filesFor = (spec, files = []) => { const { provider } = parseModel(spec); return provider === 'replay' ? files : files.filter((f) => f.mimeType.startsWith('image/') || (provider === 'deepseek' && f.mimeType === 'application/pdf')); };

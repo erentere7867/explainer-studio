@@ -51,9 +51,7 @@ function boardTargets(scene) {
 const overlap = (a, b) => (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
 
 function describe(targets, strokes, info) {
-  const lines = [`SCREEN: board ${info.index + 1} of ${info.count}${info.building ? '+ (more being written)' : ''} "${info.title}", at ${info.time} of ${info.total}, ${info.playing ? 'playing' : 'paused'}`];
-  if (info.said) lines.push(`Being said: "${info.said}"`);
-  lines.push('On the board (id [kind] x,y w×h: content):');
+  const lines = [`SCREEN: board ${info.index + 1} "${info.title}" (id [kind] x,y w×h: content)`];
   for (const [id, t] of targets) {
     if (t.kind === 'part' && !t.text) continue;
     lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${fmtBox(t.box)}${t.text ? `: ${t.text}` : ''}`);

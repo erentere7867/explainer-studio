@@ -1,10 +1,9 @@
-import { writeFileSync } from 'node:fs';
 import { COMPONENTS } from './components.mjs';
 
 export const QUANTITY_COLORS = ['blue', 'orange', 'green', 'purple', 'grey'];
 export const EMPHASIS_COLORS = ['yellow', 'pink', 'ink', 'muted'];
 
-export const ROLES = {
+const ROLES = {
   question: 'The full question and its options on the board; the narration reads the question itself in full, but not the options (they are on the board). Key data highlighted in its future colour, and a one-line summary "[situation] · [given] · want: [quantity]". No solving.',
   picture: 'The question as a drawing built part by part; the unknown is something you can point at. Ends with a prediction pause on the central puzzle.',
   concept: 'One fundamental the lesson needs, introduced just in time: picture → plain words → symbol → unit → value.',
@@ -18,7 +17,7 @@ export const ROLES = {
   build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
   example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
   mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
-  title: 'The opening card of a topic lesson, made by the engine from the request (never written by the model): the topic and what it builds on.',
+  title: 'The opening card of a lesson on an idea, made by the engine from the request (never written by the model): the topic and what it builds on.',
   try: 'The student\'s turn: one short question that uses the idea in a slightly new way, a pause, then the answer and the one-line reason.',
 };
 
@@ -57,7 +56,7 @@ export const STYLES = {
     },
   },
   topic: {
-    name: 'Topic lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', opener: 'title', asks: 'topic',
+    name: 'Lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', opener: 'title', asks: 'topic',
     brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
     required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
     ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
@@ -70,26 +69,12 @@ export const STYLES = {
 
 export const QUESTION_STYLES = Object.fromEntries(Object.entries(STYLES).filter(([, s]) => !s.asks));
 
-const styleCache = new Map();
-export function effectiveStyle(name, options = {}) {
-  if (!STYLES[name]) return null;
-  const recap = options?.recap === false ? 0 : 1, pauses = options?.pauses === false ? 0 : 1;
-  const key = `${name}:${recap}:${pauses}`;
-  let st = styleCache.get(key);
-  if (st) return st;
-  st = structuredClone(STYLES[name]);
-  if (!recap) { delete st.required.recap; delete st.ranks.recap; }
-  if (!pauses) st.pauses = [0, 0];
-  st.roleText = (r) => st.roles[r] || ROLES[r];
-  Object.freeze(st.required); Object.freeze(st.ranks); Object.freeze(st.pauses); Object.freeze(st);
-  styleCache.set(key, st);
-  return st;
-}
+const effective = Object.fromEntries(Object.entries(STYLES).map(([name, st]) => [name, Object.freeze({ ...st, roleText: (r) => st.roles[r] || ROLES[r] })]));
+export const effectiveStyle = (name) => effective[name] || null;
 
 const str = { type: 'string', minLength: 1 };
 const id = { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*$' };
 const obj = (properties, required) => ({ type: 'object', properties, ...(required?.length ? { required } : {}), additionalProperties: false });
-const common = { id, side: { enum: ['left', 'right'] }, at: str };
 const MARKUP = 'Board text markup: $TeX$ inline (\\ce{} for chemistry), **bold**, {colour|phrase} for a coloured phrase, ' +
   '{colour#id|phrase} to make it highlightable by a cue, ==yellow== emphasis. In TeX: \\blue{...} \\orange{...} etc.';
 
@@ -100,12 +85,12 @@ export const BLOCKS = {
   heading: { doc: 'A heading on the board.', schema: obj({ text: str }, ['text']) },
   note: { doc: 'A short handwritten-style note in yellow.', schema: obj({ text: str }, ['text']) },
   math: { doc: 'One display equation (KaTeX). Long equations: split across several math blocks.', schema: obj({ tex: str }, ['tex']) },
-  list: { doc: 'Bulleted list of short items.', schema: obj({ items: { type: 'array', minItems: 1, maxItems: 6, items: str } }, ['items']) },
+  list: { doc: 'Bulleted list of short items.', schema: obj({ items: { type: 'array', minItems: 1, maxItems: 12, items: str } }, ['items']) },
   box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
     schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'text']) },
-  table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 2, maxItems: 8, items: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } } } }, ['rows']) },
+  table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' } } } }, ['rows']) },
   code: { doc: 'Program code or pseudocode, one string per line, written line by line in a monospace face (indent with spaces). Plain text: no markup, no TeX. Never put code in a math block.',
-    schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', maxLength: 64 } } }, ['lines']) },
+    schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', maxLength: 160 } } }, ['lines']) },
   options: { doc: 'Answer options A, B, C... Cue targets are "<id>.A" etc. Needs an id.',
     schema: obj({ items: { type: 'array', minItems: 2, maxItems: 8, items: str }, cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']) },
   molecule: { doc: 'Rotating 3D molecule: atoms with element and position (Å), bonds [i, j, order], optional lone pairs.',
@@ -143,7 +128,6 @@ export const planSchema = obj({
   key_sentence: str,
   concepts: { type: 'array', maxItems: 8, items: str },
   answer: obj({ option: { type: 'string', pattern: '^[A-H]$' }, text: str }, ['text']),
-  options: obj({ recap: { type: 'boolean' }, pauses: { type: 'boolean' } }),
   budget: obj({ roles: { type: 'array', items: { enum: Object.keys(ROLES) } }, boards: span, words: span, pauses: span }), // sized to the problem (prompts.mjs lessonBudget)
   source: obj({ text: str, options: { type: 'array', items: { type: 'string' } }, constants: { type: 'string' } }, ['text']),
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' }, trap: { type: 'boolean' } }, ['value']) },
@@ -160,20 +144,6 @@ export const planSchema = obj({
     }, ['say']) },
   }, ['role', 'title', 'beats']) },
 }, ['version', 'style', 'label', 'topic', 'colors', 'key_sentence', 'answer', 'boards']);
-
-export function fullSchema() {
-  const withCommon = (type, s, required = []) => ({ ...s, properties: { type: { const: type }, ...common, ...s.properties },
-    required: ['type', ...required, ...(s.required || [])] });
-  const definitions = {};
-  for (const [t, c] of Object.entries(COMPONENTS)) definitions[t] = withCommon(t, c.params, ['id']);
-  for (const [t, b] of Object.entries(BLOCKS)) if (t !== 'figure') definitions[t] = withCommon(t, b.schema, t === 'options' ? ['id'] : []);
-  const ref = (t) => ({ $ref: `#/definitions/${t}` });
-  definitions.figure = withCommon('figure', obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { anyOf: Object.keys(COMPONENTS).map((t) => ({ allOf: [ref(t), { properties: { side: false, at: false } }] })) } } }, ['items']));
-  const s = structuredClone(planSchema);
-  s.properties.boards.items.properties.beats.items.properties.show = { type: 'array', items: { anyOf: Object.keys(definitions).map(ref) } };
-  return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Grademaxx lesson plan', ...s, definitions };
-}
-
 function compactType(s) {
   if (!s) return '';
   if (s.enum) return s.enum[0] === 'blue' && s.enum.includes('muted') ? '' : `:${s.enum.join('|')}`;
@@ -227,7 +197,3 @@ export function catalogue({ components = Object.keys(COMPONENTS), blocks = true,
   return lines.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  writeFileSync(new URL('./plan.schema.json', import.meta.url), JSON.stringify(fullSchema()) + '\n');
-  console.log(catalogue());
-}

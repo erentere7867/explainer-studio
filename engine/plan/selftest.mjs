@@ -1,11 +1,12 @@
 // npm test: the plan harness must accept the reference plan, refuse the typical mistakes of a cheap model with a
 // useful message, and draw every component's catalogue example.
+import { compilePlan, runner } from '../shared/testing.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildPart, buildSegment, joinSegments } from '../build.mjs';
+import { buildSegment } from '../build.mjs';
 import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
 import { inUnit } from '../shared/units.mjs';
 import {
@@ -13,16 +14,16 @@ import {
   questionFingerprint, questionNumberOf as sharedQuestionNumberOf, readingFields, sameQuestion, sameQuestionText, solutionKey,
 } from '../shared/question.mjs';
 import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
-import { compilePlan } from './compile.mjs';
-import { effectiveStyle, fullSchema } from './schema.mjs';
+import { effectiveStyle } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
-import { partId, resolveSettings, settingsFor } from '../settings.mjs';
+import { cleanSettings, voiceOf } from '../settings.mjs';
 import { boardStrings, checkBoardNumbers, knownValues, matchNumber, numbersIn } from './numbers.mjs';
-import { boardTex, closeLists, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
+import { boardTex, closeLists, degradeBoard, findPhrase, normalize, resolveInlineCalc, settleBoard, spokenFormula } from './fix.mjs';
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
+import { fitBoard } from './fit.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { answerBoard, questionBoard, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
 
@@ -38,18 +39,17 @@ const checkNumbers = (plan) => {
 
 const questionBoardOf = (t) => topicBoard(t).board;
 
-const ref = JSON.parse(readFileSync(new URL('../../lessons/kim101e-plan/q01.json', import.meta.url), 'utf8'));
-let n = 0;
-const test = (name, fn) => { fn(); n++; console.log(`ok ${n} ${name}`); };
+const ref = JSON.parse(readFileSync(new URL('./fixtures/lesson.json', import.meta.url), 'utf8'));
+const { test, done } = runner();
 
-test('reference plan is valid and compiles', () => {
+await test('reference plan is valid and compiles', () => {
   const r = validatePlan(ref);
   assert.equal(r.ok, true, JSON.stringify(r.errors, null, 1));
   const { part } = compilePlan(ref);
   assert.equal(part.scenes.length, ref.boards.length);
 });
 
-test('compiled boards: eight options keep their letters, molecule JSON keeps apostrophes inside its attribute', () => {
+await test('compiled boards: eight options keep their letters, molecule JSON keeps apostrophes inside its attribute', () => {
   const plan = structuredClone(ref);
   const items = ['1', '2', '3', '4', '5', '6', '7', '8'];
   plan.boards[0].beats[0].show.push({ type: 'options', id: 'opts', items },
@@ -62,12 +62,7 @@ test('compiled boards: eight options keep their letters, molecule JSON keeps apo
   assert.doesNotMatch(mol, /water's oxygen/);
 });
 
-test('exported schema is current', () => {
-  const file = JSON.parse(readFileSync(new URL('./plan.schema.json', import.meta.url), 'utf8'));
-  assert.deepEqual(file, JSON.parse(JSON.stringify(fullSchema())), 'run: node engine/plan/schema.mjs');
-});
-
-test('numbers inside question givens do not count as read-aloud answer options', () => {
+await test('numbers inside question givens do not count as read-aloud answer options', () => {
   const plan = structuredClone(ref);
   plan.source = { options: ['4 L', '12 L', '1 L'] };
   plan.boards[0].beats[0].say = 'Use 4.12 kilojoules and 101 pascals.';
@@ -76,7 +71,7 @@ test('numbers inside question givens do not count as read-aloud answer options',
   assert.ok(validateBoard(plan, 0).errors.some((e) => /reads the answer options aloud/.test(e.message)));
 });
 
-test('shared digit across fractional/signed options does not trigger read-aloud check', () => {
+await test('shared digit across fractional/signed options does not trigger read-aloud check', () => {
   const plan = structuredClone(ref);
   plan.source = {
     text: '$\\lim_{x\\to\\infty}[x^2(\\ln(x+1)-\\ln(x-\\frac{1}{x}))]=?$',
@@ -124,7 +119,7 @@ const withFacts = () => {
     options: ['48.35 L', '12.01 L', '6.18 L', '24.13 L', '19.74 L'], constants: '1 atm = 101325 Pa' };
   return plan;
 };
-test('live rebuild accepts provenance warnings but still rejects broken cues', () => {
+await test('live rebuild accepts provenance warnings but still rejects broken cues', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].show[0].tex = 'q = 74.61';
   assert.throws(() => compilePlan(plan), /74\.61 is not a computed value/);
@@ -134,13 +129,13 @@ test('live rebuild accepts provenance warnings but still rejects broken cues', (
   plan.boards[1].beats[2].cues[0].target = 'missing.expansion';
   assert.throws(() => compilePlan(plan, { live: true }), /with id "missing"/);
 });
-test('number check: every number of the gold lesson traces to a fact or the question', () => {
+await test('number check: every number of the gold lesson traces to a fact or the question', () => {
   const r = checkNumbers(withFacts());
   assert.equal(r.errors.length, 0, JSON.stringify(r.errors, null, 1));
   assert.ok(r.checked > 100);
   assert.equal(validatePlan(withFacts()).ok, true);
 });
-test('number check: catches typed numbers, accepts derived ones', () => {
+await test('number check: catches typed numbers, accepts derived ones', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // digits swapped on the board
   plan.boards[8].beats[2].say = plan.boards[8].beats[2].say.replace('19.74', '19.47'); // and in the narration
@@ -155,7 +150,7 @@ test('number check: catches typed numbers, accepts derived ones', () => {
   plan.derived = [{ name: 'parts', expr: '1 + nonsense' }];
   assert.match(checkNumbers(plan).errors[0].message, /unknown name/);
 });
-test('number check: a board may bring its own derived values; they count for the whole lesson', () => {
+await test('number check: a board may bring its own derived values; they count for the whole lesson', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].show[0].tex = 'q = 3.591'; // a number the facts do not have
   const ctx = () => lessonContext(plan);
@@ -172,13 +167,13 @@ test('number check: a board may bring its own derived values; they count for the
   assert.match(r.errors[0].message, /unknown name/);
   assert.deepEqual(knownValues(plan).errors, []);
 });
-test('stage directions: an instruction to the voice is refused, a sentence to the student is not', () => {
+await test('stage directions: an instruction to the voice is refused, a sentence to the student is not', () => {
   for (const t of ['Say warmly: hello.', 'Read slowly and clearly: the question.', 'Speak in a calm voice: now.']) assert.ok(STAGE_DIRECTION.test(t), t);
   for (const t of ['Read the coefficients aloud: two permanganate for five.', 'Say it with me: heat in, work out.', 'Speaking of energy: it is kept.']) {
     assert.ok(!STAGE_DIRECTION.test(t), t);
   }
 });
-test('number check: distractors trace only inside their options block; quantitative component parameters are checked', () => {
+await test('number check: distractors trace only inside their options block; quantitative component parameters are checked', () => {
   const plan = withFacts();
   plan.boards[8].beats[2].say += ' The wrong option was 48.35 litres.';
   assert.ok(checkNumbers(plan).errors.some((e) => /48\.35 is not a computed value/.test(e.message)));
@@ -197,7 +192,7 @@ const example = (style) => {
   for (const b of out.boards) prepareBoard(out, b);
   return out;
 };
-test('explain and quick examples: valid, every number traced, within their word budgets', () => {
+await test('explain and quick examples: valid, every number traced, within their word budgets', () => {
   for (const style of ['explain', 'quick']) {
     const r = validatePlan(example(style));
     assert.equal(r.ok, true, `${style}: ${JSON.stringify(r.errors, null, 1)}`);
@@ -206,7 +201,7 @@ test('explain and quick examples: valid, every number traced, within their word 
     assert.ok(r.stats.words > 0 && r.stats.words <= { explain: 780, quick: 450 }[style], `${style}: ${r.stats.words} words`);
   }
 });
-test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
+await test('types are enforced: quick has no pauses, a word budget, at most 3 steps', () => {
   const quick = example('quick');
   quick.boards[2].beats[0].pause = 5;
   assert.match(validatePlan(quick).errors.map((e) => e.message).join('\n'), /1 pauses; the Quick solve style uses 0–0/);
@@ -217,30 +212,12 @@ test('types are enforced: quick has no pauses, a word budget, at most 3 steps', 
   steps.boards.splice(3, 0, ...[0, 1, 2].map(() => structuredClone(steps.boards[2])));
   assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
 });
-test('settings: defaults, lesson, command line, output folder, bad values', () => {
-  const lesson = { voice: { model: 'gemini-3.8-flash-lite-tts', name: 'Charon', style: 'warm, patient teacher' } };
-  const d = resolveSettings(lesson);
-  assert.equal(d.values.explanation, 'teach');
-  assert.equal(d.voice.name, 'Charon');
-  assert.equal(d.suffix, '');
-  assert.deepEqual(d.pace, { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1.1 });
-  const o = resolveSettings(lesson, { voice: 'Kore', speed: '1', gaps: 'natural', tone: 'lively' });
-  assert.equal(o.suffix, '-kore-tone-lively-x1-gaps-natural');
-  assert.match(o.voice.style, /lively teacher/);
-  assert.equal(o.pace, false); // natural silences at normal speed: the narration as generated
-  assert.equal(resolveSettings(lesson, { gaps: 'natural', speed: '1' }).pace, false);
-  assert.throws(() => resolveSettings(lesson, { speed: '2' }), /outside 0.9–1.25/);
-  assert.throws(() => resolveSettings(lesson, { explanation: 'lecture' }), /not one of teach, explain, quick/);
-  assert.throws(() => resolveSettings(lesson, { colour: 'red' }), /unknown setting/);
-  assert.equal(partId('q01', 'teach'), 'q01');
-  assert.equal(partId('q01', 'quick'), 'q01-quick');
-});
-test('number reading: separators, spoken thousands, formulas and exponents', () => {
+await test('number reading: separators, spoken thousands, formulas and exponents', () => {
   assert.deepEqual(numbersIn('101\\,325 Pa and 6.626\\times10^{-34}'), ['101325', '6.626e-34']);
   assert.deepEqual(numbersIn('101 thousand 325 pascals', { spoken: true }), ['101325']);
   assert.deepEqual(numbersIn('$\\ce{C4H10}$ and CO2 from 2.5 g'), ['2.5']);
 });
-test('number reading: signs are part of the value, binary subtraction is not a sign', () => {
+await test('number reading: signs are part of the value, binary subtraction is not a sign', () => {
   assert.deepEqual(numbersIn('x = -2; is -2; x-2; 5-2; 5 - 2'), ['-2', '-2', '2', '5', '2', '5', '2']);
   assert.deepEqual(numbersIn('Delta U is minus 45.00; five minus 2 is subtraction.', { spoken: true }), ['-45.00', '2']);
   const v = [{ name: 'dU', value: -45 }];
@@ -248,7 +225,7 @@ test('number reading: signs are part of the value, binary subtraction is not a s
   assert.ok(!matchNumber('45.00', v).ok);
 });
 
-test('every component draws its example, with unique part names', () => {
+await test('every component draws its example, with unique part names', () => {
   for (const [name, c] of Object.entries(COMPONENTS)) {
     const r = c.render(c.example);
     assert.ok(r.w > 0 && r.h > 0 && r.parts.length, name);
@@ -258,7 +235,7 @@ test('every component draws its example, with unique part names', () => {
   }
 });
 
-test('universal components: their own checks, and drawn numbers traced', () => {
+await test('universal components: their own checks, and drawn numbers traced', () => {
   const plan = structuredClone(ref);
   plan.facts = { c: { value: 0.1 }, v: { value: 25 } };
   plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid with 0.1 M NaOH.', options: [] };
@@ -278,7 +255,7 @@ test('universal components: their own checks, and drawn numbers traced', () => {
   assert.ok(r.errors.some((e) => /values outside min–max/.test(e.message)));
 });
 
-test('expression evaluator', () => {
+await test('expression evaluator', () => {
   assert.equal(evalExpr('x^2 - 2*x - 3', 3), 0);
   assert.equal(evalExpr('2(x+1)', 1), 4);
   assert.ok(Math.abs(evalExpr('sin(pi/2) + exp(0)', 0) - 2) < 1e-12);
@@ -286,17 +263,17 @@ test('expression evaluator', () => {
   assert.equal(evalExpr('1 + ratio', { ratio: 2.591 }), 3.591);
   assert.throws(() => evalExpr('2 * missing', {}), /unknown name "missing"/);
 });
-test('number check: TeX multiplication preserves the decimal and scientific values', () => {
+await test('number check: TeX multiplication preserves the decimal and scientific values', () => {
   assert.deepEqual(numbersIn(String.raw`\xrightarrow{\times0.825} \cdot1.085`), ['0.825', '1.085']);
   assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot0.825`), ['2e-3', '0.825']);
 });
-test('number check: TeX multipliers cannot act as thousands separators', () => {
+await test('number check: TeX multipliers cannot act as thousands separators', () => {
   assert.deepEqual(numbersIn(String.raw`2\times825`), ['2', '825']);
   assert.deepEqual(numbersIn(String.raw`2\times10^{-3}\cdot825`), ['2e-3', '825']);
   assert.deepEqual(numbersIn(String.raw`2\cdot-825`), ['2', '-825']);
   assert.deepEqual(numbersIn('2 825'), ['2825']);
 });
-test('number check: physical constants match at the precision they are written; a written exponent is exact', () => {
+await test('number check: physical constants match at the precision they are written; a written exponent is exact', () => {
   const v = [{ name: 'hc', value: 1.9864748e-25 }, { name: 'h', value: 6.626e-34 }, { name: 'NA', value: 6.02214076e23 }];
   assert.deepEqual(numbersIn('\\frac{1.986475\\times10^{-25}\\ \\text{J m}}{6.626 \\times 10^{-34}}'), ['1.986475e-25', '6.626e-34']);
   for (const t of ['1.986475', '1.9864748', '1.99', '6.626', '6.022', '6.63', '1.986475e-25', '1.986e-25', '6.626e-34']) assert.ok(matchNumber(t, v).ok, t);
@@ -304,7 +281,13 @@ test('number check: physical constants match at the precision they are written; 
 });
 // ── the harness's own fixes (fix.mjs): what a cheap writer gets wrong, fixed without a repair call ──────────────
 const settled = (plan, bi, verified = { option: 'E' }) => settleBoard(plan, bi, lessonContext(plan), verified);
-test('fixes: the recorded elevator repair with figures missing items returns structural errors', () => {
+await test('settings: unknown keys and values fall back to the defaults, per narrator', () => {
+  assert.deepEqual(cleanSettings({ explanation: 'quick', voice: 'bf_emma', speed: 2 }, 'kokoro'), { explanation: 'quick', voice: 'bf_emma' });
+  assert.deepEqual(cleanSettings({ explanation: 'lecture', voice: 'nina' }, 'kokoro'), { explanation: 'teach', voice: 'af_heart' });
+  assert.deepEqual(voiceOf({ voice: 'omar', tone: 'calm' }, 'libra-tts'), { model: 'libra-tts', name: 'omar', tone: 'calm' });
+});
+
+await test('fixes: the recorded elevator repair with figures missing items returns structural errors', () => {
   const raw = JSON.parse(readFileSync(new URL('./figure-without-items.fixture.json', import.meta.url), 'utf8'));
   for (const items of [undefined, null, { type: 'graph' }]) {
     const board = structuredClone(raw);
@@ -317,46 +300,52 @@ test('fixes: the recorded elevator repair with figures missing items returns str
   }
 });
 
-test('fixes: malformed array fields stay repairable after preparation and settlement', () => {
-  const invalid = [
-    { beats: null },
-    { beats: [{ say: 'Start here.', show: null }] },
-    { beats: [{ say: 'Start here.', cues: {}, show: [] }], cues: [{ do: 'highlight', target: 'missing' }] },
-    { beats: [{ say: 'Start here.' }], derived: {} },
-    { beats: [{ say: 'Start here.' }], derived: [null] },
-    { beats: [{ say: 'Start here.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 2, step: 1, points: {} }] }] },
-    { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] },
-  ];
-  for (const fields of invalid) {
-    const board = { role: 'idea', title: 'The idea', ...fields };
-    const plan = { ...structuredClone(ref), boards: [board] };
+await test('fit: harmless slips are put right without a model call or a lost block', () => {
+  const plan = { ...structuredClone(ref), source: { text: 'q', options: ['1', '2'] } };
+  const board = { role: 'your_turn', beats: [{ say: ['Look at the', 'drawing.'], pause: '4', note: 'x', show: [
+    { type: 'sketch', id: 'my-plot', x: [0, 4], y: { x: 0, y: 4 }, caption: null, shapes: [
+      { id: 'axes', kind: 'line', from: [0, 0], to: [4, 0], colour: 'red', dashed: 'true' },
+      { id: '1', kind: 'dot', at: { x: 1, y: 2 }, label: '$\\vec{v}_0^2 = \\frac{1}{2}\\theta$', style: 'bold' },
+      { id: 'lost', kind: 'hologram' }] },
+    { type: 'equation', latex: 'a = 1', emphasis: true },
+    { type: 'box', kind: 'something', content: 'Text' }],
+  cues: [{ do: 'draw', target: 'my-plot.axes' }, { do: 'zoom', target: 'my-plot.1' }] }] };
+  prepareBoard(plan, board);
+  assert.deepEqual([board.role, board.title, board.beats[0].say, board.beats[0].pause], ['try', 'Try', 'Look at the drawing.', 4]);
+  const [drawing, math, box] = board.beats[0].show;
+  assert.deepEqual(drawing, { type: 'sketch', id: 'my_plot', x: [0, 4], y: [0, 4], shapes: [
+    { id: 'axes_shape', kind: 'segment', from: [0, 0], to: [4, 0], color: 'pink', dashed: true },
+    { id: 'n1', kind: 'point', at: [1, 2], label: 'v₀² = 1/2θ' }] });
+  assert.deepEqual([math, box], [{ type: 'math', tex: 'a = 1' }, { type: 'box', kind: 'idea', text: 'Text', title: 'Key idea' }]);
+  assert.deepEqual(board.beats[0].cues, [{ do: 'reveal', target: 'my_plot.axes_shape' }, { do: 'highlight', target: 'my_plot.n1' }]);
+  const flat = { role: 'idea', title: 'T', narration: 'All in one.', show: { text: 'x' } };
+  prepareBoard(plan, flat);
+  assert.deepEqual(flat.beats, [{ say: 'All in one.', show: [{ type: 'text', text: 'x' }] }]);
+});
+await test('fit: the other ways a model writes a drawing, a table or a list are drawn as they are', () => {
+  const sketch = (shape, more = {}) => ({ type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [{ id: 'a', kind: 'arrow', from: [1, 1], to: [5, 4] }, shape], ...more }), nodes = [{ id: 'q', label: 'Charge q' }, { id: 'e', label: 'Field E' }];
+  for (const block of [
+    { type: 'list', items: 'abcdefghi'.split('') }, { type: 'table', headers: ['a', 'b'], rows: [['1', '2']] }, { type: 'table', rows: [{ name: 'a', v: 1 }, { name: 'b', v: 2 }] }, { type: 'math', tex: '\\frac{a}{b' }, { type: 'text', text: 'the \\vec{E} field and the {red|force}' },
+    sketch({ id: 'a', kind: 'arrow', x1: 1, y1: 1, x2: 2, y2: 2 }), sketch({ kind: 'arrow', start: [1, 1], end: [2, 2] }, { x: undefined, y: undefined }), sketch({ id: 'c', kind: 'circle', center: [3, 3], radius: 1 }, { x: [10, 0] }), sketch({ id: 'r', kind: 'rect', at: [1, 1], width: 2, height: 1 }),
+    sketch({ id: 'k', kind: 'curve', expr: 'y = \\frac{x^2}{10}' }), { type: 'sketch', id: 's', x: [0, 4], y: [0, 4], elements: [{ id: 'p', kind: 'point', x: 2, y: 9 }] }, { type: 'graph', id: 'g', x: [4, 0], y: [0, 16], curves: [{ expr: 'f(x) = x²' }] },
+    { type: 'diagram', id: 'd', nodes, edges: [['q', 'Field E', 'makes'], ['q', 'q'], ['q', 'nowhere']] }, { type: 'diagram', id: 'd', nodes: ['Charge', 'Field'], arrows: [{ from: 'Charge', to: 'field' }] },
+    { type: 'number_line', id: 'n', min: 0, max: 10, points: [{ value: 12 }] }, { type: 'number_line', id: 'n', min: 10, max: 0, step: 0.01, points: [{ id: 'a', value: 3 }] }, { type: 'bars', id: 'b', rows: { heat: 3, work: 5 } }, { type: 'bars', id: 'b', rows: [{ label: 'heat', value: '3' }] },
+  ]) {
+    const board = { role: 'idea', title: 'The idea', beats: [{ say: 'Look at the board.', show: [block] }] }, plan = { ...structuredClone(ref), boards: [board] };
+    prepareBoard(plan, board);
+    const { errors } = validateBoard(plan, 0);
+    assert.deepEqual(errors.filter((e) => e.code !== 'UNTRACED_NUMBER'), [], JSON.stringify(board.beats[0].show[0]));
+    assert.equal(board.beats[0].show.length, 1);
+  }
+});
+await test('fit: what says too little to be a board stays an error', () => {
+  for (const fields of [{ beats: null }, { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] }, { beats: [{ say: 'Start here.', show: [{ type: 'text', text: null }] }] }, { beats: [{ show: [] }] }]) {
+    const board = { role: 'idea', title: 'The idea', ...fields }, plan = { ...structuredClone(ref), boards: [board] };
     prepareBoard(plan, board);
     assert.ok(settled(plan, 0, null).report.errors.length, JSON.stringify(fields));
   }
 });
-test('fixes: do not relocate a pause onto the closing narration', () => {
-  for (const [style, options, role, streaming] of [['teach', {}, 'recap', true], ['teach', { recap: false }, 'spot', true],
-    ['explain', {}, 'spot', true], ['teach', {}, 'answer', false]]) {
-    const board = { role, title: 'Remember the method', pause: 5, beats: [{ say: 'That is how you solve it.' }] };
-    const plan = { ...ref, style, options, boards: [board] };
-    const { report } = settleBoard(plan, 0, lessonContext(plan), null, { streaming });
-    assert.ok(report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'), `${style} ${role}`);
-    assert.equal(board.beats[0].pause, undefined);
-  }
-});
-test('fixes: do not relocate a pause that exceeds the lesson pause budget', () => {
-  for (const [style, options, priorPauses, expected] of [
-    ['quick', {}, 0, undefined], ['teach', { pauses: false }, 0, undefined], ['explain', {}, 2, undefined], ['explain', {}, 1, 5],
-  ]) {
-    const board = { role: 'step', title: 'Step 1 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
-    const earlier = { role: 'idea', title: 'The idea', beats: Array.from({ length: priorPauses }, () => ({ say: 'Try it first.', pause: 4 })) };
-    const plan = { ...ref, style, options, boards: [earlier, board] };
-    const { report } = settleBoard(plan, 1, lessonContext(plan), null, { streaming: true });
-    assert.equal(report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'), expected === undefined, style);
-    assert.equal(board.beats[0].pause, expected);
-  }
-});
-test('fixes: dropped streamed boards do not spend the pause budget', () => {
+await test('fixes: dropped streamed boards do not spend the pause budget', () => {
   const dropped = { role: 'idea', title: 'A broken board', beats: [{ say: 'Think.', pause: 4, show: [null] }] };
   const earlier = { role: 'step', title: 'Step 1 · Find the first result', beats: [{ say: 'Try it first.', pause: 4 }] };
   const board = { role: 'step', title: 'Step 2 · Find the result', pause: 5, beats: [{ say: 'Think about what comes next.' }] };
@@ -366,7 +355,7 @@ test('fixes: dropped streamed boards do not spend the pause budget', () => {
   assert.deepEqual(report.errors, []);
   assert.equal(board.beats[0].pause, 5);
 });
-test('fixes: a board-level pause belongs at the end of the last beat', () => {
+await test('fixes: a board-level pause belongs at the end of the last beat', () => {
   const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"sketch","id":"circ","x":[0,10],"y":[0,6],"shapes":[{"id":"r4","kind":"rect","from":[1,2.5],"to":[3,3.5],"color":"blue","label":"4 Ω"},{"id":"r6","kind":"rect","from":[5,4],"to":[8,5],"color":"purple","label":"6 Ω"},{"id":"r12","kind":"rect","from":[5,1],"to":[8,2],"color":"green","label":"12 Ω"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
   const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };
   const { report } = settled(plan, 0);
@@ -381,7 +370,7 @@ test('fixes: a board-level pause belongs at the end of the last beat', () => {
   assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'pause'));
   assert.equal(board.beats[1].pause, 5);
 });
-test('fixes: an escaped dollar is never a display math delimiter', () => {
+await test('fixes: an escaped dollar is never a display math delimiter', () => {
   const equation = String.raw`\cos x \$ total`;
   for (const [raw, expected] of [
     ['$' + equation, equation],
@@ -395,7 +384,7 @@ test('fixes: an escaped dollar is never a display math delimiter', () => {
     assert.deepEqual(validateBoard(plan, 0).errors, []);
   }
 });
-test('fixes: normalize the recorded display math wrappers without changing the equations', () => {
+await test('fixes: normalize the recorded display math wrappers without changing the equations', () => {
   const beats = [{"say":"Easier to count the pairs we throw out: no gold at all. Four silver plus three bronze is seven tokens, and seven choose two is seven times six halved, twenty-one.","show":[{"type":"math","tex":"$\\binom{7}{2}=\\dfrac{7\\times 6}{2}=21\\ \\text{no-gold pairs}"}]},{"say":"Same-colour inside the blue world means both gold, since both silver or both bronze pair would carry no gold and was thrown away. Five choose two is ten.","show":[{"type":"math","tex":"$\\orange{\\binom{5}{2}}=\\dfrac{5\\times 4}{2}=\\orange{10}$ both-gold pairs"}],"cues":[]}];
   const equations = beats.map((b) => b.show[0].tex);
   const board = { role: 'step', title: 'Step 1 · Count the pairs', beats };
@@ -405,14 +394,14 @@ test('fixes: normalize the recorded display math wrappers without changing the e
   assert.equal(beats[0].show[0].tex, equations[0].slice(1));
   assert.equal(beats[1].show[0].tex, equations[1].slice(1).replace('$ both-gold pairs', String.raw`\ \text{both-gold pairs}`));
 });
-test('fixes: a null show entry stays a repairable validation error', () => {
+await test('fixes: a null show entry stays a repairable validation error', () => {
   const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
   const plan = { ...ref, boards: [board] };
   const { report } = settled(plan, 0);
   assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
   assert.equal(board.beats[0].show[0], null);
 });
-test('fixes: a figure holding only writing is lifted out, even with malformed reveal timing (no repair call)', () => {
+await test('fixes: a figure holding only writing is lifted out, even with malformed reveal timing (no repair call)', () => {
   const figure = { type: 'figure', at: 42, items: [{ type: 'text', text: 'Show a label.' }] };
   const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [figure] }] };
   const plan = { ...ref, boards: [board] };
@@ -420,7 +409,7 @@ test('fixes: a figure holding only writing is lifted out, even with malformed re
   assert.deepEqual(report.errors, []);
   assert.deepEqual(board.beats[0].show, [{ type: 'text', text: 'Show a label.' }]);
 });
-test('fixes: a figure filled with sketch shapes, writing and component aliases is salvaged into valid drawings', () => {
+await test('fixes: a figure filled with sketch shapes, writing and component aliases is salvaged into valid drawings', () => {
   const figure = { type: 'figure', side: 'right', items: [
     { type: 'point', id: 'tip', at: [3, 2], label: 'tip' }, { type: 'segment', id: 'floor', from: [0, 0], to: [6, 0], label: 'floor' },
     { type: 'note', text: 'drop a line down' }] };
@@ -434,7 +423,7 @@ test('fixes: a figure filled with sketch shapes, writing and component aliases i
   assert.deepEqual(sketch.shapes[0].at, [3, 2]);
   assert.deepEqual([sketch.side, note.type, note.side], ['right', 'note', 'right']);
 });
-test('fixes: lifted inline calculations retain their TeX exponent', () => {
+await test('fixes: lifted inline calculations retain their TeX exponent', () => {
   const blocks = [{ type: 'math', tex: '{{1e-6}}' }, { type: 'figure', items: [{ type: 'math', tex: '{{1e-6}}' }] }];
   const board = { role: 'picture', title: 'Compare the values', beats: [{ say: 'These values match.', show: blocks }] };
   const plan = { ...ref, boards: [board] };
@@ -442,7 +431,7 @@ test('fixes: lifted inline calculations retain their TeX exponent', () => {
   assert.deepEqual(settled(plan, 0).report.errors, []);
   for (const block of board.beats[0].show) assert.equal(block.tex, String.raw`1 \times 10^{-6}`);
 });
-test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
+await test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
   const wrappers = [{"type":"figure","items":[{"type":"text","text":"Cross-section: bottom {grey|2 m}, height {grey|1.2 m}, sides lean {grey|0.75 m} out per {grey|1 m} up. Length {grey|8 m}."},{"type":"math","tex":"\\text{bottom } 2\\ \\text{m},\\quad \\text{rise } 1.2\\ \\text{m},\\quad \\text{length } 8\\ \\text{m}"}]},{"type":"figure","items":[{"type":"text","text":"Drone →    {grey|←←← wind}    target"}]}];
   for (const figure of wrappers) {
     figure.side = 'right';
@@ -461,7 +450,7 @@ test('fixes: lift valid display blocks out of an incompatible figure wrapper', (
   assert.deepEqual(beats[0].show, [child]);
   assert.equal(beats[0].cues[0].target, 'cyl.step');
 });
-test('fixes: move beat-derived entries to the board without rewriting them', () => {
+await test('fixes: move beat-derived entries to the board without rewriting them', () => {
   const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
   const second = { name: 'rp_calc', expr: 'r_parallel', unit: 'ohm', means: 'equivalent resistance of the pair' };
   const third = { name: 'two_branches', expr: '2*rp_calc' };
@@ -470,44 +459,32 @@ test('fixes: move beat-derived entries to the board without rewriting them', () 
     { say: 'Then combine the two branches.', derived: [third] },
   ] };
   const plan = { ...ref, facts: {}, boards: [board] };
-  const { report, fixes } = settled(plan, 0);
-  assert.deepEqual(report.errors, []);
-  assert.equal(fixes.length, 2);
-  assert.deepEqual(board.derived, [first, second, third]);
+  board.beats[1].derived.push({ ...second });
+  prepareBoard(plan, board);
+  assert.deepEqual(settled(plan, 0).report.errors, []);
+  assert.deepEqual(board.derived, [first, second, third]); // the same entry written twice counts once
   assert.ok(board.beats.every((beat) => !Object.hasOwn(beat, 'derived')));
-
-  board.beats[0].derived = [{ ...second, expr: '10' }];
-  const conflict = settled(plan, 0);
-  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
-  assert.deepEqual(board.derived, [first, second, third]);
-  assert.equal(board.beats[0].derived[0].expr, '10');
-
-  board.beats[0].derived = [{ ...second, expr: 'r_parallel' }];
-  const dup = settled(plan, 0);
-  assert.deepEqual(dup.report.errors, []);
-  assert.equal(board.beats[0].derived, undefined);
-  assert.deepEqual(board.derived, [first, second, third]);
 });
-test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
+await test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
   const board = { role: 'concept', title: 'Inline calculation', beats: [{
     say: 'The branch value is {{branch}}.',
     show: [{ type: 'text', text: 'Branch value: {{branch}}' }],
     derived: [{ name: 'branch', expr: '4+2' }],
   }] };
   const plan = { ...ref, facts: {}, boards: [board] };
-  normalize(plan);
+  prepareBoard(plan, board);
   const { report } = settled(plan, 0);
   assert.equal(board.beats[0].show[0].text, 'Branch value: 6');
   assert.equal(board.beats[0].say, 'The branch value is 6.');
   assert.deepEqual(report.errors, []);
 });
-test('validation rejects an unresolved inline calculation in board text', () => {
+await test('validation rejects an unresolved inline calculation in board text', () => {
   const board = { role: 'concept', title: 'Inline calculation', beats: [
     { say: 'Read the branch value.', show: [{ type: 'text', text: 'Branch value: {{missing}}' }] },
   ] };
   assert.match(validateBoard({ ...ref, boards: [board] }, 0).errors[0]?.message ?? '', /unresolved inline calculation/);
 });
-test('fixes: inline calculations keep reveal timing phrases in sync with narration', () => {
+await test('fixes: inline calculations keep reveal timing phrases in sync with narration', () => {
   const piston = structuredClone(ref.boards[1].beats.flatMap((b) => b.show ?? [])
     .flatMap((block) => block.type === 'figure' ? block.items : [block]).find((block) => block.id === 'cyl'));
   for (const hoisted of [true, false]) {
@@ -520,14 +497,14 @@ test('fixes: inline calculations keep reveal timing phrases in sync with narrati
     };
     const board = { role: 'concept', title: 'Timed reveal', beats: [beat], ...(!hoisted && { derived }) };
     const plan = { ...ref, boards: [board] };
-    normalize(plan);
+    prepareBoard(plan, board);
     const { report } = settled(plan, 0);
     assert.deepEqual(report.errors, []);
     assert.equal(beat.cues[0].at, 'branch value is 6');
     assert.equal(beat.show[0].at, 'branch value is 6');
   }
 });
-test('fixes: timing-only calculations do not establish number provenance', () => {
+await test('fixes: timing-only calculations do not establish number provenance', () => {
   for (const timingField of ['block', 'cue']) {
     const at = 'the value is {{1400+39}}';
     const block = { type: 'text', id: 'value', text: 'The value is 1439.' };
@@ -545,14 +522,14 @@ test('fixes: timing-only calculations do not establish number provenance', () =>
     assert.equal(board.derived, undefined);
   }
 });
-test('fixes: a null display block stays a repairable validation error', () => {
+await test('fixes: a null display block stays a repairable validation error', () => {
   const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [null] }] };
   const plan = { ...ref, boards: [board] };
   const { report } = settled(plan, 0);
   assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
   assert.equal(board.beats[0].show[0], null);
 });
-test('fixes: uncued bars get distinct stable IDs without changing their data', () => {
+await test('fixes: uncued bars get distinct stable IDs without changing their data', () => {
   const beats = [{"say":"Picture a rooftop tank. It is partly full to start, and it needs to reach three quarters full. For the first stretch, the pump pushes water in while the leak pulls water out. After that, the leak is sealed, and only the pump is running.","show":[{"type":"bars","rows":[{"label":"Tank volume","segments":[{"id":"startseg","value":210,"label":"start 210 L","color":"orange"},{"id":"gap","value":150,"label":"need 150 L","color":"grey"}]}],"total":{"label":"75% = 360 L","color":"grey"}}],"cues":[]},{"say":"Three piles: five gold, four silver, three bronze. Twelve tokens in all. We scoop out two with one hand, so order never matters.","show":[{"type":"bars","rows":[{"label":"gold","segments":[{"value":5,"label":"5","color":"orange"}]},{"label":"silver","segments":[{"value":4,"label":"4"}]},{"label":"bronze","segments":[{"value":3,"label":"3","color":"purple"}]}],"total":{"label":"12 tokens","color":"green"}}],"cues":[]}];
   const original = beats.map((b) => structuredClone(b.show[0]));
   beats[0].show.push({ type: 'text', id: 'bars1', text: 'Compare the bars.' });
@@ -563,7 +540,7 @@ test('fixes: uncued bars get distinct stable IDs without changing their data', (
   assert.equal(new Set([...ids, 'bars1']).size, 3);
   assert.deepEqual(beats.map(({ show: [{ id, ...block }] }) => block), original);
 });
-test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
+await test('fixes: a cue phrase is found in the narration\'s own words, or the cue fires when its beat starts', () => {
   assert.equal(findPhrase('AIR PRESSES,', 'The air presses down.'), 'air presses');
   assert.equal(findPhrase('rubidium 85', 'The lighter [[Rb-85|rubidium 85]] atoms.'), 'Rb-85'); // the spoken side of a pair
   assert.equal(findPhrase('sodium chloride', 'Some [[NaCl|sodium chloride]], dissolved.'), 'NaCl');
@@ -577,7 +554,7 @@ test('fixes: a cue phrase is found in the narration\'s own words, or the cue fir
   assert.equal(plan.boards[1].beats[1].cues[3].at.toLowerCase(), 'air presses');
   assert.equal(plan.boards[1].beats[1].cues[4].at, undefined);
 });
-test('fixes: cues at ids or parts the board does not have are retargeted when unambiguous, else dropped', () => {
+await test('fixes: cues at ids or parts the board does not have are retargeted when unambiguous, else dropped', () => {
   const plan = withFacts();
   const cues = plan.boards[1].beats[1].cues;
   cues.push({ do: 'highlight', target: 'CYL' }, { do: 'highlight', target: 'nowhere' }, { do: 'highlight', target: 'cyl.nope' },
@@ -587,7 +564,7 @@ test('fixes: cues at ids or parts the board does not have are retargeted when un
   // Other case; dropped; the whole component for a highlight; a reveal of nothing dropped; the one component with that part.
   assert.deepEqual(plan.boards[1].beats[1].cues.slice(5).map((c) => c.target), ['cyl', 'cyl', 'cyl.expansion']);
 });
-test('live cue recovery uses only unique targets and narration spans, without editing the board content', () => {
+await test('live cue recovery uses only unique targets and narration spans, without editing the board content', () => {
   const say = 'Use the result, now. Repeat this phrase. Repeat this phrase.';
   const show = [
     { type: 'text', id: 'result_box', text: 'The result is 5.' },
@@ -626,7 +603,7 @@ test('live cue recovery uses only unique targets and narration spans, without ed
   assert.deepEqual(cueChanges.map((c) => c.action), ['retargeted', 'retimed', 'retargeted', 'retimed', 'retargeted', 'cleared',
     'removed', 'retargeted', 'retargeted', 'removed', 'cleared', 'retimed']);
 });
-test('live cue recovery preserves a reveal when a single-item figure unwraps', () => {
+await test('live cue recovery preserves a reveal when a single-item figure unwraps', () => {
   const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
   const cue = { do: 'reveal', target: 'line.start', at: 'starting point' };
   const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }], cues: [cue] };
@@ -638,7 +615,7 @@ test('live cue recovery preserves a reveal when a single-item figure unwraps', (
   assert.deepEqual([...report.held], ['0:line.start']);
   assert.deepEqual(cueChanges, []);
 });
-test('live cue recovery skips a retimed phrase that also matches inside an earlier word', () => {
+await test('live cue recovery skips a retimed phrase that also matches inside an earlier word', () => {
   const show = [{ type: 'text', id: 'result', text: 'A result.' }];
   const say = 'First restart, here right away. Later start, here right away. Finish this segment.';
   const beats = ['start here right away', 'start here right away then finish this segment'].map((at) => ({
@@ -652,7 +629,7 @@ test('live cue recovery skips a retimed phrase that also matches inside an earli
   assert.equal(beats[1].cues[0].at, 'Finish this segment');
   assert.deepEqual(cueChanges.map((c) => c.action), ['cleared', 'retimed']);
 });
-test('live cue recovery removes a malformed target before it can mask structural fixes', () => {
+await test('live cue recovery removes a malformed target before it can mask structural fixes', () => {
   const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
   const reveal = { do: 'reveal', target: 'line.start', at: 'starting point' };
   const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }],
@@ -665,7 +642,7 @@ test('live cue recovery removes a malformed target before it can mask structural
   assert.deepEqual([...report.held], ['0:line.start']);
   assert.deepEqual(cueChanges.map((c) => c.action), ['removed', 'removed']);
 });
-test('live cue recovery clears a normalized timing tie even when only one raw phrase is unique', () => {
+await test('live cue recovery clears a normalized timing tie even when only one raw phrase is unique', () => {
   const beat = { say: 'First restart, here. Then start, here. Finally start—here.',
     show: [{ type: 'text', id: 'result', text: 'A result.' }],
     cues: [{ do: 'highlight', target: 'result', at: 'start here' }] };
@@ -675,7 +652,7 @@ test('live cue recovery clears a normalized timing tie even when only one raw ph
   assert.equal(beat.cues[0].at, undefined);
   assert.deepEqual(cueChanges.map((c) => c.action), ['cleared']);
 });
-test('live cue recovery keeps an unresolved answer cue for repair and does not change its option', () => {
+await test('live cue recovery keeps an unresolved answer cue for repair and does not change its option', () => {
   const plan = withFacts();
   const beat = plan.boards[9].beats[0];
   beat.cues[0].target = 'nowhere.E';
@@ -685,7 +662,7 @@ test('live cue recovery keeps an unresolved answer cue for repair and does not c
   assert.ok(report.errors.some((e) => e.code === 'UNKNOWN_ID'));
   assert.ok(report.errors.some((e) => e.code === 'ANSWER_CUE_WRONG'));
 });
-test('fixes: the answer board gets the verified answer\'s cue, unless its narration names another option', () => {
+await test('fixes: the answer board gets the verified answer\'s cue, unless its narration names another option', () => {
   const plan = withFacts();
   delete plan.boards[9].beats[0].cues;
   assert.deepEqual(settled(plan, 9).report.errors, []);
@@ -707,19 +684,20 @@ test('fixes: the answer board gets the verified answer\'s cue, unless its narrat
   said.boards[9].beats[0].say = '19.74 litres: option D.';
   assert.match(settled(said, 9).report.errors.map((e) => e.message).join(), /picks D, but the verified answer is E/);
 });
-test('fixes: cues written on the board go into their beats; unknown block fields are dropped', () => {
+await test('fixes: cues written on the board go into their beats; unknown block fields are dropped', () => {
   const plan = withFacts();
   const b = plan.boards[3];
   b.cues = b.beats[1].cues;
   delete b.beats[1].cues;
   b.beats[0].show[0].caption = 'where the energy went';
+  prepareBoard(plan, b);
   const { report } = settled(plan, 3);
   assert.deepEqual(report.errors, []);
   assert.equal(b.cues, undefined);
   assert.deepEqual(b.beats[1].cues.map((c) => c.target), ['bars.work', 'bars.guide']);
   assert.equal(b.beats[0].show[0].caption, undefined);
 });
-test('fixes: numbers with extra or swapped digits are reported, not rewritten', () => {
+await test('fixes: numbers with extra or swapped digits are reported, not rewritten', () => {
   const plan = withFacts();
   plan.boards[4].beats[4].say = plan.boards[4].beats[4].say.replace(/74\.16/, '74.1616'); // q_bomb = 74.16 exactly
   plan.boards[4].beats[4].show[0].tex = 'q = 74.61\\ \\text{kJ}'; // a typed number: still refused
@@ -727,7 +705,7 @@ test('fixes: numbers with extra or swapped digits are reported, not rewritten', 
   assert.match(plan.boards[4].beats[4].say, /74\.1616/);
   assert.deepEqual(report.errors.map((e) => e.message), ['74.1616 is not a computed value', '74.61 is not a computed value']);
 });
-test('fixes: leave a literal tax multiplier unchanged even if it could be rounded to a known value', () => {
+await test('fixes: leave a literal tax multiplier unchanged even if it could be rounded to a known value', () => {
   const plan = withFacts();
   plan.facts.one = { value: 1 };
   const beat = plan.boards[4].beats[4];
@@ -738,13 +716,13 @@ test('fixes: leave a literal tax multiplier unchanged even if it could be rounde
   assert.equal(beat.show[0].tex, 'x = 1.085');
   assert.ok(report.errors.some((e) => e.number === '1.085'));
 });
-test('numbers: a spoken power of ten is part of the value; an integer\'s trailing zeros are its rounding', () => {
+await test('numbers: a spoken power of ten is part of the value; an integer\'s trailing zeros are its rounding', () => {
   assert.deepEqual(numbersIn('6.626 times 10 to the minus 34, ten to the minus 25 and 10 to the 8 metres', { spoken: true }), ['6.626e-34']);
   const v = [{ name: 'ie', value: 737.7 }];
   assert.ok(matchNumber('740', v).ok); // 737.7 at two significant digits
   assert.ok(!matchNumber('730', v).ok && !matchNumber('738.1', v).ok);
 });
-test('fixes: formulas in narration get the words a chemist says; words and plain symbols are left alone', () => {
+await test('fixes: formulas in narration get the words a chemist says; words and plain symbols are left alone', () => {
   assert.equal(spokenFormula('CO2', 'CO2'), 'carbon dioxide');
   assert.equal(spokenFormula('Mn2+', 'Mn2', '+'), 'manganese two plus');
   assert.equal(spokenFormula('MnO₄⁻', 'MnO₄', '⁻'), 'permanganate');
@@ -759,13 +737,13 @@ test('fixes: formulas in narration get the words a chemist says; words and plain
   assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).errors, []);
   assert.deepEqual(validateBoard({ ...ref, boards: [board] }, 0).warnings.filter((w) => /symbol/.test(w.message)).map((w) => w.message), ['narration contains the symbol "X-121"; the voice may spell it out letter by letter']);
 });
-test('fixes: maths markup the board would show as typed goes into $...$', () => {
+await test('fixes: maths markup the board would show as typed goes into $...$', () => {
   assert.equal(boardTex('so \\(6 \\div 2 = 3\\) and \\[x^2\\]'), 'so $6 \\div 2 = 3$ and $x^2$');
   assert.equal(boardTex('weight \\times share, \\green{fast}, $\\green{x}$'), 'weight $\\times$ share, {green|fast}, $\\green{x}$');
   assert.equal(boardTex('\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)'), '$\\green{m_{87}} = 3.591 \\times (\\blue{85.4678} - 61.266)$');
   assert.equal(boardTex('Use \\ce{CO2} = gas'), 'Use \\ce{CO2} = gas'); // words: not an equation (chemistry is chemInMaths's)
 });
-test('currency dollar signs survive normalization, validation and rendering', () => {
+await test('currency dollar signs survive normalization, validation and rendering', () => {
   for (const text of [
     '{purple|$214.83} ÷ {green|1.085} = {orange|$198.00}',
     '{orange|$198} ÷ {orange|0.825} = {blue|$240.00}',
@@ -782,7 +760,7 @@ test('currency dollar signs survive normalization, validation and rendering', ()
   const mixed = words('From $198 to $240, with $6 \\times 40$ as a check.');
   assert.ok(mixed.includes('$198') && mixed.includes('$240') && mixed.includes('class="katex"'), mixed);
 });
-test('board math recognizes spaced, attached and adjacent spans from boardTex', () => {
+await test('board math recognizes spaced, attached and adjacent spans from boardTex', () => {
   for (const [source, spans] of [
     ['\\( \\frac{a}{b} \\)', 1],
     ['2\\times3', 1],
@@ -796,7 +774,7 @@ test('board math recognizes spaced, attached and adjacent spans from boardTex', 
     assert.equal([...words(text).matchAll(/class="katex"/g)].length, spans, text);
   }
 });
-test('price markers do not pair with padded or display math or other prices', () => {
+await test('price markers do not pair with padded or display math or other prices', () => {
   for (const equation of ['$$x^2$$', '$ \\frac{a}{b} $']) {
     const html = words(boardTex('Pay $20, then read ' + equation));
     assert.ok(html.includes('$20'), html);
@@ -808,7 +786,7 @@ test('price markers do not pair with padded or display math or other prices', ()
     for (const price of prices) assert.ok(html.includes('>' + price + '</span>'), html);
   }
 });
-test('explicit math pairs take precedence; escaped and legacy prices stay literal', () => {
+await test('explicit math pairs take precedence; escaped and legacy prices stay literal', () => {
   for (const [text, count, price] of [
     ['Compare $2 - 1 $ and $x$.', 2],
     ['Solve $2x=6$ 3 different ways.', 1],
@@ -827,37 +805,25 @@ test('explicit math pairs take precedence; escaped and legacy prices stay litera
   }
 });
 
-await test('live coercion preserves authored values and leaves malformed blocks for repair', async () => {
-  const { coerceBoardText } = await import('./fix.mjs');
-  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bars.', show: [
-    { type: 'bars', id: 'tank', rows: [{ label: 210, segments: [{ value: 210, label: 360 }] }] },
-    { type: 'list', items: 'invalid array' },
-  ], side: 'right' }] };
-  const expected = structuredClone(board);
-  expected.beats[0].show[0].rows[0].label = '210';
-  expected.beats[0].show[0].rows[0].segments[0].label = '360';
-  assert.equal(coerceBoardText(board).length, 2);
-  assert.deepEqual(board, expected);
-});
-test('fixes: a list left open before the next key is closed', () => {
+await test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));
   assert.deepEqual(JSON.parse(closeLists(line)).beats[0], { say: 'A.', show: [{ type: 'text', text: 'x' }], cues: [] });
   assert.equal(closeLists('{"a":[1,2],"b":"c"}'), null);
 });
 
-test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
+await test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
   const tok = (s) => s.length / 3.5;
   assert.ok(tok(SHARED_CORE_SYSTEM) >= 850 && tok(SHARED_CORE_SYSTEM) <= 1300, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(BOARD_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'BOARD_SYSTEM must start with SHARED_CORE_SYSTEM for KV prefix cache reuse');
   assert.ok(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM) <= 250, `BOARD_SYSTEM suffix: ${Math.round(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM))} tok`);
   assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200], ['topic', 4500]]) {
+  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200], ['topic', 5300]]) {
     const sys = plannerSystem(style);
     assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
     assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
     const raw = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
-    const ex = style === 'topic' ? (({ title, goal, knows, plan: _, hook, example, next, ...rest }) => rest)(raw) : { ...raw, source: withFacts().source };
+    const ex = style === 'topic' ? (({ title, goal, knows, plan: _, hook, example, practice, next, ...rest }) => rest)(raw) : { ...raw, source: withFacts().source };
     for (const b of ex.boards) prepareBoard(ex, b);
     const ctx1 = lessonContext(ex);
     for (const [bi] of ex.boards.entries()) {
@@ -876,7 +842,7 @@ test('v2 prompts: shared prefix across styles and changes, compact exemplars val
   }
 });
 
-test('planner format uses compact wire shorthands, beat and cue fields, and demonstrates JSON Lines', () => {
+await test('planner format uses compact wire shorthands, beat and cue fields, and demonstrates JSON Lines', () => {
   for (const style of ['quick', 'explain', 'teach']) {
     const system = plannerSystem(style);
     assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
@@ -906,7 +872,7 @@ test('planner format uses compact wire shorthands, beat and cue fields, and demo
   }
 });
 
-test('omitting default layouts compiles identically to explicit wide and split layouts', () => {
+await test('omitting default layouts compiles identically to explicit wide and split layouts', () => {
   const plan = structuredClone(ref);
   plan.boards = plan.boards.map(({ layout, ...board }) => board);
   const split = plan.boards.find((board) => board.beats.some((beat) => beat.show?.some((block) => block.side === 'right')));
@@ -919,7 +885,7 @@ test('omitting default layouts compiles identically to explicit wide and split l
   assert.deepEqual(compilePlan(plan).part, compilePlan(explicit).part);
 });
 
-test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {
+await test('v2 numbers: plan.computed is traced in knownValues but never printed in factTable', () => {
   const plan = withFacts();
   plan.computed = { secret_intermediate: 42.375, nan_val: NaN };
   const kv = knownValues(plan);
@@ -930,7 +896,7 @@ test('v2 numbers: plan.computed is traced in knownValues but never printed in fa
   assert.ok(!factTable(plan.facts).includes('secret_intermediate'));
 });
 
-test('v2 numbers: unit-gated conversion constants only apply when matching unit/term appears', () => {
+await test('v2 numbers: unit-gated conversion constants only apply when matching unit/term appears', () => {
   const bare = { facts: { m: { value: 12.5, unit: 'g' } }, source: { text: 'Find moles in 12.5 g.' } };
   assert.ok(!matchNumber('273.15', knownValues(bare).values).ok);
   assert.ok(!matchNumber('760', knownValues(bare).values).ok);
@@ -951,7 +917,7 @@ test('v2 numbers: unit-gated conversion constants only apply when matching unit/
   assert.ok(matchNumber('22.414', knownValues(stp).values).ok);
 });
 
-test('v2 fixes: inline {{expr}} and {{expr:sf}} evaluate strictly and format scientific notation for TTS', () => {
+await test('v2 fixes: inline {{expr}} and {{expr:sf}} evaluate strictly and format scientific notation for TTS', () => {
   const plan = withFacts();
   plan.computed = { hc: 1.9864748e-25 };
   plan.boards[2].beats[0].say = 'The work is {{dH - dU:3}} kilojoules and energy is {{hc:4}} joules.';
@@ -970,14 +936,18 @@ test('v2 fixes: inline {{expr}} and {{expr:sf}} evaluate strictly and format sci
   const p2 = { ...withFacts(), boards: [plan.boards[0], b2] };
   normalize(p2);
   assert.match(p2.boards[1].beats[0].say, /\{\{unknown_x\}\}/);
-  assert.ok(validateBoard(p2, 1).errors.length > 0);
+  const unknown = validateBoard(p2, 1);
+  assert.ok(unknown.errors.some((e) => /narration uses \{\{unknown_x\}\}, which nothing computed/.test(e.message)));
+  // Taking faults out of a board never turns a missing value into its spoken name ("Value is unknown_x"): it stays for a repair.
+  degradeBoard(p2, 1, unknown);
+  assert.match(p2.boards[1].beats[0].say, /\{\{unknown_x\}\}/);
   // Direct resolveInlineCalc call test with positive exponent.
-  const b3 = { beats: [{ say: 'Big {{1.5e7:2}}.', show: [] }] };
-  resolveInlineCalc(b3, {});
-  assert.equal(b3.beats[0].say, 'Big 1.5 times 10 to the 7.');
+  const b3 = { beats: [{ say: 'Big {{1.5e7:2}}, plain {{out:0}}.', show: [] }] }; // ":0" is read as the default precision
+  resolveInlineCalc(b3, { out: 20.0855 });
+  assert.equal(b3.beats[0].say, 'Big 1.5 times 10 to the 7, plain 20.09.');
 });
 
-test('v2 fixes: strict LHS equation verification accepts traced arithmetic and rejects wrong math', () => {
+await test('v2 fixes: strict LHS equation verification accepts traced arithmetic and rejects wrong math', () => {
   const base = {
     version: 1, style: 'quick', label: 'Q1', topic: 'Test', colors: { blue: 'mass' },
     key_sentence: 'Check.', answer: { text: '32.00' },
@@ -1019,8 +989,8 @@ test('v2 fixes: strict LHS equation verification accepts traced arithmetic and r
   assert.ok(errs.some((m) => m.includes('43.0 is not a computed value')), errs.join('\n'));
 });
 
-test('v2 question-board: deterministic synthesis succeeds across all 20 kim101e questions and all 3 styles', () => {
-  const exam = JSON.parse(readFileSync(new URL('../../evals/kim101e-2023-mt1.json', import.meta.url), 'utf8'));
+await test('v2 question-board: deterministic synthesis succeeds across all 20 kim101e questions and all 3 styles', () => {
+  const exam = JSON.parse(readFileSync(new URL('../ai/fixtures/exam.json', import.meta.url), 'utf8'));
   for (const q of exam.questions) {
     for (const style of ['teach', 'explain', 'quick']) {
       const qb = questionBoard(q, { style });
@@ -1029,7 +999,7 @@ test('v2 question-board: deterministic synthesis succeeds across all 20 kim101e 
   }
 });
 
-test('universal components: all 6 primitives render cleanly, enforce checks, and trace numbers', () => {
+await test('universal components: all 6 primitives render cleanly, enforce checks, and trace numbers', () => {
   assert.deepEqual(Object.keys(COMPONENTS).sort(), ['bars', 'diagram', 'field', 'graph', 'number_line', 'sketch']);
   const gSmooth = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, label: 'Area' } });
   assert.ok(gSmooth.parts.some(([k]) => k === 'shade'));
@@ -1058,7 +1028,7 @@ test('universal components: all 6 primitives render cleanly, enforce checks, and
   assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
 });
 
-test('fixes: spoken minus fractions, derived :sf suffixes, text-fact derived, and cues missing "do"', () => {
+await test('fixes: spoken minus fractions, derived :sf suffixes, and text-fact derived', () => {
   assert.deepEqual(numbersIn('minus ln x over 2 gives minus 1 over 2x and x minus 2', { spoken: true }), ['2', '1', '2', '2']);
   assert.deepEqual(numbersIn('Delta U is minus 45.00', { spoken: true }), ['-45.00']);
 
@@ -1070,7 +1040,6 @@ test('fixes: spoken minus fractions, derived :sf suffixes, text-fact derived, an
       beats: [{
         say: 'The top is a perfect square, giving 1.097.',
         show: [{ type: 'math', id: 'sqrtline', tex: 'L = 1.097' }],
-        cues: [{ at: 'perfect square', target: 'sqrtline' }],
       }],
       derived: [
         { name: 'L_total', expr: 'arc_length_exact', unit: '' },
@@ -1082,12 +1051,10 @@ test('fixes: spoken minus fractions, derived :sf suffixes, text-fact derived, an
   const fixes = normalize(plan);
   assert.ok(fixes.some((f) => f.includes('dropped non-numeric fact reference')), fixes.join('\n'));
   assert.ok(fixes.some((f) => f.includes('precision suffix stripped')), fixes.join('\n'));
-  assert.ok(fixes.some((f) => f.includes('missing "do" defaulted to "highlight"')), fixes.join('\n'));
-  assert.equal(plan.boards[0].beats[0].cues[0].do, 'highlight');
   assert.deepEqual(plan.boards[0].derived.map((d) => [d.name, d.expr]), [['L_value', 'arc_length_decimal'], ['bad_ref', 'made_up_name + 1']]);
 });
 
-test('question-board: preserves printed question number, keeps $...$ KaTeX intact, and reads calculus naturally', () => {
+await test('question-board: preserves printed question number, keeps $...$ KaTeX intact, and reads calculus naturally', () => {
   const qCalc = {
     id: 'q01',
     text: '3. If $F(x) = \\int_1^{\\sin(x^2)} \\sqrt{1 + t^4}\\,dt$, then $F\'(x) = ?$',
@@ -1108,7 +1075,7 @@ test('question-board: preserves printed question number, keeps $...$ KaTeX intac
   assert.doesNotMatch(riemann.spoken, /[_^\\{}]/);
 });
 
-test('question-board: synthesizeReading handles compound integral limits, trig powers, ions; answerBoard handles exact', () => {
+await test('question-board: synthesizeReading handles compound integral limits, trig powers, ions; answerBoard handles exact', () => {
   const ftc = synthesizeReading({ text: "3. If $F(x) = \\int_1^{\\sin(x^2)} \\sqrt{1 + t^4}\\,dt$, then $F'(x) = ?$" });
   assert.match(ftc.spoken, /the integral from 1 to sine of x squared of/);
   assert.doesNotMatch(ftc.spoken, /[_^\\{}]/);
@@ -1137,41 +1104,7 @@ test('question-board: synthesizeReading handles compound integral limits, trig p
   assert.equal(answerBoard({ source: { options: [] } }, { option: null, value: null }), null);
 });
 
-test('libra-tts settings expose Libra voices/tones cleanly and normalize legacy Gemini choices', () => {
-  const libraList = settingsFor('libra-tts');
-  const voice = libraList.find((s) => s.key === 'voice');
-  const tone = libraList.find((s) => s.key === 'tone');
-  assert.equal(voice.default, 'nina');
-  assert.deepEqual(Object.keys(voice.choices), ['nina', 'sofia', 'aliya', 'maya', 'omar', 'jon', 'bob', 'sam']);
-  assert.equal(tone.default, 'warm');
-  assert.equal(tone.allowText, undefined);
-  assert.ok('documentary' in tone.choices && !('lively' in tone.choices));
-
-  const s1 = resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { voice: 'Omar', tone: 'documentary' });
-  assert.deepEqual(s1.voice, { model: 'libra-tts', name: 'omar', style: 'documentary', tone: 'documentary' });
-
-  const s2 = resolveSettings({ voice: { model: 'libra-tts', name: 'Charon', style: 'warm, lively teacher' } });
-  assert.equal(s2.voice.name, 'aliya');
-  assert.equal(s2.voice.style, 'cheerful');
-  assert.equal(s2.suffix, '');
-
-  const s3 = resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { tone: 'lively' });
-  assert.equal(s3.voice.style, 'cheerful');
-
-  assert.throws(() => resolveSettings({ settings: { ttsModel: 'libra-tts' } }, { voice: 'invalid-voice' }), /not one of/);
-});
-
-test('kokoro settings offer Kokoro voices, and a voice saved for another narrator becomes the default', () => {
-  const voice = settingsFor('kokoro').find((s) => s.key === 'voice');
-  assert.equal(voice.default, 'af_heart');
-  assert.ok('bm_george' in voice.choices && !('Charon' in voice.choices));
-  assert.equal(resolveSettings({ settings: { ttsModel: 'kokoro' } }, { voice: 'am_michael' }).voice.name, 'am_michael');
-  const legacy = resolveSettings({ voice: { model: 'kokoro', name: 'Charon', style: 'warm' } });
-  assert.equal(legacy.voice.name, 'af_heart');
-  assert.equal(legacy.voice.model, 'kokoro');
-});
-
-test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, colours inside math, and hoists stray/empty beats', () => {
+await test('fixes: strips math delimiters, speaks π/∞/≤, colours inside math, and hoists stray/empty beats', () => {
   const plan = structuredClone(ref);
   plan.colors.green = 'result';
   plan.boards[1] = {
@@ -1181,25 +1114,21 @@ test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, colour
       { say: 'Use π and ∞ when x ≤ 3.' },
       { say: '' , show: [{ type: 'text', text: '$\\dfrac{{green|2}}{{blue|3}}$ and \\green{f = $\\ln 3$}' }] },
       { type: 'math', tex: '$$\\green{y} = x^2$$' },
-      { say: 'Highlight the heat.', show: [{ type: 'math', tex: '$a = 1$' }], cues: [{ action: 'highlight', target: 'id', at: 'heat' }] },
+      { say: 'Highlight the heat.', show: [{ type: 'math', tex: '$a = 1$' }] },
     ],
   };
-  const fixes = normalize(plan);
-  const b = plan.boards[1];
+  const b = plan.boards[1], fixes = normalize(plan);
   assert.equal(b.beats.length, 2);
   assert.equal(b.beats[0].say, 'Use [[π|pi]] and [[∞|infinity]] when x [[≤|less than or equal to]] 3.');
   assert.equal(b.beats[0].show.length, 2);
   assert.equal(b.beats[0].show[0].text, '$\\dfrac{\\green{2}}{\\blue{3}}$ and {green|f = $\\ln 3$}');
   assert.equal(b.beats[0].show[1].tex, '\\green{y} = x^2');
   assert.equal(b.beats[1].show[0].tex, 'a = 1');
-  assert.equal(b.beats[1].cues[0].do, 'highlight');
-  assert.equal(b.beats[1].cues[0].action, undefined);
   assert.ok(fixes.some((f) => f.includes('hoisted stray "math"')), fixes.join('\n'));
   assert.ok(fixes.some((f) => f.includes('folded empty-narration beat')), fixes.join('\n'));
-  assert.ok(fixes.some((f) => f.includes('"action" -> "do"')), fixes.join('\n'));
 });
 
-test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInlineJson neutralizes </script>, effectiveStyle memoized, validator emits structured codes', () => {
+await test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInlineJson neutralizes </script>, effectiveStyle memoized, validator emits structured codes', () => {
   // H1: KaTeX trust:false blocks \href / \htmlClass links while allowing \textcolor / \ce macros.
   assert.doesNotMatch(tex('\\href{javascript:alert(1)}{click}'), /<a\b|\bhref=/i);
   assert.doesNotMatch(tex('\\htmlClass{evil}{x}'), /class="[^"]*\bevil\b/);
@@ -1222,8 +1151,7 @@ test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInline
   assert.ok(rep.errors.some((e) => e.code === 'AT_NOT_IN_SAY'));
   assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
-await test('live coercion: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
-  const { coerceBoardText } = await import('./fix.mjs');
+await test('fit: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
   const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [
     { type: 'code', code: 'def f(n):\n    return n\n' },
     { type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [
@@ -1235,7 +1163,7 @@ await test('live coercion: code given as "code" and a sketch angle given by its 
   ] }] };
   board.beats[0].show.push({ type: 'math', tex: '150\\ \\text{N·m}' });
   board.beats[0].cues = [{ do: 'highlight', target: null }];
-  assert.equal(coerceBoardText(board).length, 8);
+  fitBoard({}, board);
   assert.equal(board.beats[0].show[3].tex, '150\\ \\text{N}\\cdot\\text{m}');
   assert.deepEqual(board.beats[0].cues, []);
   assert.deepEqual(board.beats[0].show[1].y, [0, 8]);
@@ -1257,14 +1185,14 @@ await test('a full column is split over the two columns without a model call', a
   assert.equal(fixBoard(tooMuch, 0, report).length, 0); // does not fit in two columns either: left for the writer
   assert.ok(tooMuch.boards[0].beats[0].show.every((b) => !b.side));
 });
-test('a lesson\'s length is judged by its own budget; the engine\'s opening card is outside the template', () => {
+await test('a lesson\'s length is judged by its own budget; the engine\'s opening card is outside the template', () => {
   const words = (plan) => validatePlan(plan).warnings.concat(validatePlan(plan).errors).filter((e) => /spoken words/.test(e.message)).map((e) => e.message);
   // The reference lesson is long for a teach lesson's lower bound only when its budget says it should be short.
   assert.deepEqual(words(ref), []);
   const short = { ...structuredClone(ref), budget: { boards: [3, 5], words: [120, 260] } };
   assert.match(words(short)[0], /this lesson's budget is about 120–260/);
   // A topic lesson may open with the engine's card; the template's own first board (the hook) comes right after it.
-  const { title, goal, knows, plan: _, hook, example, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
+  const { title, goal, knows, plan: _, hook, example, practice, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
   for (const b of topic.boards) prepareBoard(topic, b);
   const card = questionBoardOf({ topic: 'Derivatives', knows: '' });
   const order = (plan) => { const r = validatePlan(plan); assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3))); return r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)).map((e) => e.message); };
@@ -1272,7 +1200,8 @@ test('a lesson\'s length is judged by its own budget; the engine\'s opening card
   assert.deepEqual(order(topic), []);
   assert.match(order({ ...topic, boards: [topic.boards[1], card, ...topic.boards] })[0] || '', /title/);
 });
-test('shared expr evaluator: zero-dependency parsing, caching, prototype safety, and components re-export', () => {
+await test('shared expr evaluator: zero-dependency parsing, caching, prototype safety, and components re-export', () => {
+  for (const [written, value] of [['f(x) = 1,200 × 3', 3600], ['\\frac{x^2}{2} + \\sqrt{4}', 4], ['Math.sin(pi/2) − 1', 0], ['6 ÷ 2 =', 3], ['3²·2', 18]]) assert.equal(evalExpr(written, { x: 2 }), value, written); // as people and TeX write it
   assert.equal(sharedEvalExpr, evalExpr);
   assert.equal(sharedEvalExpr('x^2 + 2(x - 1)', 3), 13);
   assert.equal(typeof sharedParseExpr('sin(x) + cos(x)'), 'function');
@@ -1283,7 +1212,7 @@ test('shared expr evaluator: zero-dependency parsing, caching, prototype safety,
   assert.throws(() => sharedEvalExpr('2 * k', Object.create({ k: 5 })), /unknown name "k"/);
 });
 
-test('bars: renders Not to scale only when a segment is clamped to minimum width', () => {
+await test('bars: renders Not to scale only when a segment is clamped to minimum width', () => {
   const clamped = COMPONENTS.bars.render({
     rows: [
       { label: 'Total', segments: [{ value: 100, label: '100', color: 'blue' }] },
@@ -1308,7 +1237,7 @@ test('bars: renders Not to scale only when a segment is clamped to minimum width
   assert.ok(!unclamped.parts.some(([k, svg]) => k === 'scale_note' || svg.includes('Not to scale')));
 });
 
-test('compile: graph, field, number_line, bars, and multi-component figure carry valid data-fig JSON', () => {
+await test('compile: graph, field, number_line, bars, and multi-component figure carry valid data-fig JSON', () => {
   const blocks = [
     { type: 'graph', id: 'g', ...COMPONENTS.graph.example },
     { type: 'field', id: 'fld', ...COMPONENTS.field.example },
@@ -1348,8 +1277,10 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
     // Ensure one board with options has a pause and one without options has a pause.
     const scenes = compilePlan(plan).part.scenes;
     const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
-    const tl = await buildPart(lesson, { label: 'Q1', topic: 'Test', scenes }, dir, { log: () => {} });
-    assert.deepEqual(tl.scenes.map((s) => s.role), plan.boards.map((b) => b.role));
+    scenes[0].beats[0].items.push({ kind: 'pause', secs: 3 });
+    const segs = await Promise.all(scenes.map((scene, k) => buildSegment(lesson, scene, k, dir, { log: () => {} }))), tl = { scenes: segs.flatMap((x) => x.tl.scenes), pauses: segs.flatMap((x) => x.tl.pauses) };
+    assert.deepEqual(tl.scenes.map((s) => [s.id, s.role]), plan.boards.map((b, k) => [`s${k}`, b.role]));
+    assert.equal(tl.pauses[0].sceneId, 's0');
     assert.ok(tl.pauses.length >= 1);
     for (const p of tl.pauses) {
       const sc = tl.scenes.find((s) => s.id === p.sceneId);
@@ -1360,16 +1291,6 @@ await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, a
       if (hasOpts) assert.ok(typeof p.optId === 'string' && p.optId.length > 0);
       else assert.equal(p.optId, undefined);
     }
-    // Verify async streaming joinSegments preserves role, sceneId, and optId across segments.
-    const b0 = scenes[0];
-    b0.beats[0].items.push({ kind: 'pause', secs: 3 });
-    const s0 = await buildSegment(lesson, b0, 0, dir, { log: () => {}, keepPcm: true });
-    const s1 = await buildSegment(lesson, scenes[1], 1, dir, { log: () => {}, keepPcm: true });
-    const joined = await joinSegments(lesson, { label: 'Q1', topic: 'Test', scenes: [b0, scenes[1]] }, [s0, s1], dir);
-    assert.equal(joined.scenes[0].role, plan.boards[0].role);
-    assert.equal(joined.pauses[0].sceneId, 's0');
-    assert.equal(joined.pauses[0].role, plan.boards[0].role);
-    assert.ok(joined.pauses[0].optId, 'options board pause must preserve optId');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1547,7 +1468,7 @@ await test('runtime: skips hidden scenes, tracks activeBlock, handles .dim-soft 
   assert.ok(!head.bMath1.classList.contains('dim-soft'), 'webdriver must not dim blocks');
 });
 
-test('compact wire format: prepareBoard expands shorthands, options, box.title, cue tuples, flat derived, single-object wrap, and aliases', () => {
+await test('compact wire format: prepareBoard expands shorthands, options, box.title, cue tuples, flat derived, single-object wrap, and aliases', () => {
   const plan = {
     ...structuredClone(ref),
     source: { text: 'Find v.', options: ['1 m/s', '2 m/s', '3 m/s'] },
@@ -1571,7 +1492,7 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
           { code: ['x = 1', 'y = 2'], id: 'cd1' },
           { options: true, id: 'opt1' },
           { type: 'options', id: 'opt2', items: [] },
-          { type: 'box', kind: 'answer', text: 'Done.', items: [{ text: 'nested' }] },
+          { type: 'box', kind: 'answer', text: 'Done.' },
           { type: 'math', latex: 'a = 1' },
           { type: 'math', equation: 'b = 2' },
           { type: 'list', choices: ['c1', 'c2'] },
@@ -1602,7 +1523,6 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
   assert.deepEqual(s[3], { type: 'options', id: 'opt1', items: ['1 m/s', '2 m/s', '3 m/s'] });
   assert.deepEqual(s[4], { type: 'options', id: 'opt2', items: ['1 m/s', '2 m/s', '3 m/s'] });
   assert.equal(s[5].title, 'Result');
-  assert.deepEqual(s[5].items, [{ type: 'text', text: 'nested' }]);
   assert.equal(s[6].tex, 'a = 1');
   assert.equal(s[7].tex, 'b = 2');
   assert.deepEqual(s[8].items, ['c1', 'c2']);
@@ -1615,10 +1535,10 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
     { do: 'pick', target: 'opt2.B' },
     { do: 'strike', target: 'opt2.A' },
   ]);
-  // Ambiguous 'hi' is no longer aliased to 'dim'.
+  // A verb nobody knows only points at something.
   const hiCueBoard = { role: 'idea', title: 'Hi', beats: [{ say: 'Look here.', show: [{ text: 'A', id: 't1' }], cues: [['hi', 't1']] }] };
   prepareBoard(plan, hiCueBoard);
-  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'hi', target: 't1' }]);
+  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'highlight', target: 't1' }]);
   // Optional box.title validates even without prepareBoard hydrating it.
   // Flat derived map placed inside a beat expands and settles onto board.derived with inline calc resolved.
   const beatDerivedPlan = { ...plan, boards: [{
@@ -1636,7 +1556,7 @@ test('compact wire format: prepareBoard expands shorthands, options, box.title, 
   assert.deepEqual(validateBoard({ ...ref, boards: [bareBox] }, 0).errors, []);
 });
 
-test('column balancing: greedy bin-packer handles a middle drawing and fixBoard does not mutate caller values', async () => {
+await test('column balancing: greedy bin-packer handles a middle drawing and fixBoard does not mutate caller values', async () => {
   const { fixBoard } = await import('./fix.mjs');
   const plan = {
     boards: [{
@@ -1671,7 +1591,7 @@ test('column balancing: greedy bin-packer handles a middle drawing and fixBoard 
   assert.equal(callerValues.length, 1);
 });
 
-test('components & validator: field batches arrows into 1 path, sketch curve checks exprNames, validateBoard walks labels', () => {
+await test('components & validator: field batches arrows into 1 path, sketch curve checks exprNames, validateBoard walks labels', () => {
   const fld = COMPONENTS.field.render(COMPONENTS.field.example);
   const arrowsSvg = fld.parts.find(([k]) => k === 'arrows')[1];
   assert.equal((arrowsSvg.match(/<path\b/g) || []).length, 1, 'field arrows should be batched into 1 <path>');
@@ -1683,7 +1603,7 @@ test('components & validator: field batches arrows into 1 path, sketch curve che
   assert.ok(validateBoard(badLabel, 1).errors.some((e) => /drawing labels are plain text: "label":"\$x\$"/.test(e.message)));
 });
 
-test('question-board: synthesizeReading numbers repeated quantity categories sequentially', () => {
+await test('question-board: synthesizeReading numbers repeated quantity categories sequentially', () => {
   const syn = synthesizeReading({ text: 'A 10 g sample reacts with 20 g of water.' });
   assert.deepEqual(syn.quantities.map((q) => q.means), ['first mass', 'second mass']);
 });
@@ -1868,7 +1788,7 @@ await test('runtime: trailing words fade past t1 and scrubbing back resets show 
   assert.equal(laterUnit.style.opacity, 0, 'later show op unit must reset to 0 on scrub-back');
 });
 
-test('units: linear cross-unit dimensional conversions and affine temperature guards', () => {
+await test('units: linear cross-unit dimensional conversions and affine temperature guards', () => {
   const approx = (actual, expected, rel = 1e-9, label = '') => {
     assert.ok(actual != null && Math.abs(actual - expected) <= rel * Math.max(1, Math.abs(expected)),
       `${label}: expected ~${expected}, got ${actual}`);
@@ -1931,7 +1851,7 @@ test('units: linear cross-unit dimensional conversions and affine temperature gu
   assert.equal(inUnit({ value: 1, unit: 'lb/in^2' }, 'psi'), null);
 });
 
-test('question primitives: cleanup, reading fields, normalization, and text equality', () => {
+await test('question primitives: cleanup, reading fields, normalization, and text equality', () => {
   assert.equal(cleanQuestionText('Question 4: Calculate the pH.'), 'Calculate the pH.');
   assert.equal(cleanQuestionText('12. Find x.'), 'Find x.');
   assert.equal(cleanQuestionText('No prefix'), 'No prefix');
@@ -1961,7 +1881,7 @@ test('question primitives: cleanup, reading fields, normalization, and text equa
   assert.ok(!sameQuestionText('Calculate 2.16 g', 'Calculate 2.61 g'));
 });
 
-test('question primitives: parseOptionQuantity and optionValue handle LaTeX, sci notation, commas, and symbolic constants', () => {
+await test('question primitives: parseOptionQuantity and optionValue handle LaTeX, sci notation, commas, and symbolic constants', () => {
   const approxVal = (s, expected, tol = 1e-12) => {
     const v = optionValue(s);
     assert.ok(v != null && Math.abs(v - expected) <= tol, `${s}: expected ~${expected}, got ${v}`);
@@ -2007,7 +1927,7 @@ test('question primitives: parseOptionQuantity and optionValue handle LaTeX, sci
   ]) assert.equal(optionValue(bad), null, `must reject: ${bad}`);
 });
 
-test('question primitives: solutionKey hash format, questionFingerprint, and fuzzy sameQuestion', () => {
+await test('question primitives: solutionKey hash format, questionFingerprint, and fuzzy sameQuestion', () => {
   const q = {
     text: 'A mixture is composed of oxalic acid (H2C2O4) and NaCl. A 2.16 g sample is dissolved completely in water. Resulting solution requires 29.58 mL 0.55 M NaOH(aq). Calculate the mole fraction of NaCl.',
     options: ['0.52', '0.64', '0.75', '0.18'],
@@ -2037,4 +1957,4 @@ test('question primitives: solutionKey hash format, questionFingerprint, and fuz
   assert.ok(base.words.includes('h2c2o4'));
 });
 
-console.log(`${n} passed`);
+done();

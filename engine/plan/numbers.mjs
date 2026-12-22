@@ -153,3 +153,48 @@ export function checkBoardNumbers(board, bi, values, invalidBlocks = new Set()) 
   });
   return { errors, checked };
 }
+
+// ── Arithmetic a text works out itself ─────────────────────────────────────────────────────────────
+// "u = 3 · 2 + 7 = 13" or "Moles = 54 g ÷ 18.02 g/mol = 2.997 mol": a number after "=" is right when the expression
+// before it, made of known numbers, evaluates to it. Units are dropped only from products and quotients (a sum with
+// units could add grams to kilograms); anything unreadable is simply not verified.
+const FN = /\b(?:sqrt|sin|cos|tan|ln|log|exp|pi)\b/;
+function asExpr(s) {
+  let x = String(s).replace(/\\left|\\right|\\[,;!:]|~|\\quad|\$/g, '').replace(/−/g, '-')
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (m) => `^(${[...m].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c) < 0 ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join('')})`);
+  for (let k = 0; k < 4; k++) x = x.replace(/\\sqrt\{([^{}]*)\}/g, 'sqrt($1)').replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))'); // innermost first
+  x = x.replace(/\\(?:times|cdot)|×|·/g, '*').replace(/÷|\\div/g, '/')
+    .replace(/(\d)\s*(?:°|\^\{?\\circ\}?)/g, '$1*pi/180').replace(/\\pi\b/g, 'pi').replace(/\\(sin|cos|tan|ln|log|exp)\b/g, '$1')
+    .replace(/\\text\{[^{}]*\}|\\mathrm\{[^{}]*\}/g, ' u ').replace(/[{}]/g, (c) => (c === '{' ? '(' : ')'));
+  const words = x.match(/[A-Za-zµμΩ%]+/g)?.filter((w) => !FN.test(w)) || [];
+  x = x.replace(/[A-Za-zµμΩ%]+(?:\s*\/\s*[A-Za-zµμ]+)*(?:\^\(?-?\d+\)?)?/g, (w) => (FN.test(w) ? w : ' '));
+  x = x.replace(/\s+/g, '').replace(/(\d|\))(?=[a-z(])/g, '$1*').replace(/\)\(/g, ')*(').replace(/^[*/]+|[*/]+$/g, '');
+  if (!x || !/\d/.test(x) || /[^0-9.+\-*/^()a-z]/.test(x) || (words.length && /\d\s*[+-]|[+-]\s*\(?\d/.test(x.replace(/^-/, '')))) return null;
+  return x;
+}
+const exactly = (t, v) => {
+  const [m, e = '0'] = t.split('e'), decimals = (m.split('.')[1] || '').length;
+  return Math.abs(v - Number(t)) <= 0.5 * 10 ** (Number(e) - decimals) * 1.0001 + 1e-12 * Math.abs(v);
+};
+
+/** The numbers in these texts that their own written arithmetic, from known values, gives. */
+export function workedNumbers(texts, values) {
+  const known = [...values], ok = new Set();
+  const learn = (t) => { ok.add(t); known.push({ name: 'worked', value: Number(t) }); };
+  for (const text of texts) {
+    for (const seg of String(text || '').split(/(?<!\\)\$+/)) {
+      const parts = seg.split(/=|≈|\\approx/);
+      for (let i = 1; i < parts.length; i++) {
+        const lhs = asExpr(parts[i - 1]), rhs = numbersIn(parts[i]);
+        if (!lhs || !rhs.length || !numbersIn(parts[i - 1]).every((t) => matchNumber(t, known).ok)) continue;
+        let v;
+        try { v = evalExpr(lhs, {}); } catch { continue; }
+        if (!Number.isFinite(v)) continue;
+        if (rhs.length === 1 && exactly(rhs[0], v)) { learn(rhs[0]); continue; }
+        const other = asExpr(parts[i]);
+        try { if (other && Math.abs(evalExpr(other, {}) - v) <= 1e-9 * Math.max(1, Math.abs(v))) rhs.forEach(learn); } catch {}
+      }
+    }
+  }
+  return ok;
+}

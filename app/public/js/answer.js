@@ -2,7 +2,7 @@
 // Stays folded on try 1 wrong (showing a $0 slip diagnosis + trap hint without spoiling) and expands
 // on try 2, correct, or Reveal. Syncs between the tutor sidebar and the pause action bar.
 import { h, icon, rich } from './dom.js';
-import { judgeDetail } from './judge.js';
+import { judge, slipText } from './judge.js';
 
 const show = (v) => {
   if (!Number.isFinite(v)) return '';
@@ -13,19 +13,10 @@ const show = (v) => {
 
 export const canCheckAnswer = (solved) => Boolean(solved && (solved.option || Number.isFinite(solved.value)));
 
-export const answerKey = (solved) => (solved ? JSON.stringify([solved.option ?? null, solved.value ?? null, solved.unit || '', solved.idea || '', solved.trap || '']) : '');
+const answerKey = (solved) => (solved ? JSON.stringify([solved.option ?? null, solved.value ?? null, solved.unit || '', solved.idea || '', solved.trap || '']) : '');
 
-export function diagHint(why, solved) {
-  switch (why) {
-    case 'unit': return solved?.unit ? `Right number — check the unit (${solved.unit}).` : 'Right number — check the unit.';
-    case 'sign': return 'Sign is flipped — check positive versus negative.';
-    case 'reciprocal': return 'That looks inverted — check which quantity goes on top.';
-    case 'percent': return 'Off by a factor of 100 — check percent versus decimal.';
-    case 'power of ten': return 'Off by a power of ten — check decimals or prefixes.';
-    case 'intermediate': return 'That looks like an intermediate step — finish the final step.';
-    default: return 'Not quite yet — check your setup and try once more.';
-  }
-}
+/** What a first wrong try is told: the slip or its shape, never the answer. */
+export const diagHint = (diag, solved) => slipText({ ...diag, unit: solved?.unit }) || 'Not quite yet: check your setup and try once more.';
 
 const MAX_STATES = 24;
 const EMPTY = { tries: 0, open: false, verdict: null, diag: null, lastTyped: '' };
@@ -55,7 +46,7 @@ export function onAnswerChange(fn) {
 export function submitAnswer(solved, typed) {
   if (!canCheckAnswer(solved)) return null;
   const text = String(typed ?? '').trim();
-  const d = judgeDetail(text, solved);
+  const d = judge(text, solved);
   if (!d) return null;
   const key = answerKey(solved), prev = readState(key);
   const tries = prev.tries + 1;
@@ -63,16 +54,15 @@ export function submitAnswer(solved, typed) {
   return writeState(key, { tries, open, verdict: d.correct, diag: d, lastTyped: text });
 }
 
-export function revealAnswer(solved) {
+function revealAnswer(solved) {
   if (!canCheckAnswer(solved)) return null;
   const key = answerKey(solved), prev = readState(key);
   return writeState(key, { ...prev, open: true });
 }
 
-export function answerCard({ onPractice } = {}) {
+export function answerCard({ onPractice }) {
   let solved = null, key = '', mounted = false;
   const el = h('section', { class: 'answer-card', hidden: true, 'aria-label': 'Verified answer' });
-  const practice = () => (onPractice ? onPractice() : el.dispatchEvent(new CustomEvent('es:practice', { bubbles: true })));
 
   const unsub = onAnswerChange((k) => {
     if (mounted && !el.isConnected) { unsub(); return; }
@@ -104,7 +94,7 @@ export function answerCard({ onPractice } = {}) {
       el.replaceChildren(...[
         head,
         tryWrong
-          ? h('p', { class: 'answer-diag', role: 'status' }, icon('close'), h('span', {}, diagHint(st.diag?.why, solved)))
+          ? h('p', { class: 'answer-diag', role: 'status' }, icon('close'), h('span', {}, diagHint(st.diag, solved)))
           : h('p', { class: 'muted small' }, 'Try it first: type your answer to check it, or reveal it.'),
         tryWrong && solved.trap
           ? h('p', { class: 'answer-trap' }, h('b', {}, 'Watch out: '), rich(solved.trap))
@@ -122,15 +112,16 @@ export function answerCard({ onPractice } = {}) {
       st.verdict === true
         ? h('p', { class: 'answer-verdict good' }, icon('check'), 'Right. The lesson shows why it works.')
         : st.verdict === false
-          ? h('p', { class: 'answer-verdict bad' }, icon('close'), st.diag?.why ? `Not quite — ${diagHint(st.diag.why, solved).replace(/\.$/, '')}.` : 'Not quite. Watch the steps below, then try a similar one.')
+          ? h('p', { class: 'answer-verdict bad' }, icon('close'), slipText({ ...st.diag, unit: solved.unit }) || 'Not quite. The steps are below.')
           : null,
       h('p', { class: 'answer-result' }, result),
+      solved.key ? h('p', { class: 'answer-trap' }, `Your sheet says ${solved.key}. Worked out twice by code, it is ${solved.option}.`) : null,
     ];
     if (solved.idea) parts.push(h('p', { class: 'answer-idea' }, rich(solved.idea)));
     if (solved.steps?.length) parts.push(h('ol', { class: 'answer-steps' }, ...solved.steps.map((s) => h('li', {}, rich(s)))));
     if (solved.trap) parts.push(h('p', { class: 'answer-trap' }, h('b', {}, 'Watch out: '), rich(solved.trap)));
     parts.push(h('div', { class: 'answer-foot' },
-      h('button', { class: 'btn soft sm', onclick: practice }, icon('quiz'), 'Practice a similar one')));
+      h('button', { class: 'btn soft sm', onclick: onPractice }, icon('quiz'), 'Practise a similar one')));
     el.replaceChildren(...parts.filter(Boolean));
   };
 
@@ -147,7 +138,7 @@ export function answerCard({ onPractice } = {}) {
   };
 }
 
-/** What a topic lesson sets out to do: its goal, and what to learn after it. */
+/** What a lesson on an idea sets out to do, and what to learn after it. */
 export function goalCard() {
   let design = null;
   const el = h('section', { class: 'answer-card goal-card', hidden: true, 'aria-label': 'This lesson' });

@@ -5,7 +5,7 @@ Written 12 Dec 2026 from the code on `claude/finish-measured`. Decisions marked 
 ## 1. What the app has today
 
 The base is better than a placeholder: one SQLite file (`app-data/app.sqlite`, `node:sqlite`) holds users, sessions,
-lessons (jobs), practice history, memory, reminders, agent threads, push subscriptions and usage. Email/password
+lessons (jobs), practice history, memory, reminders, the agent's conversation, push subscriptions and usage. Email/password
 accounts exist (scrypt hashes), and every per-student table is keyed by user id; lesson routes check ownership.
 
 What blocks a public launch:
@@ -22,7 +22,7 @@ What blocks a public launch:
 | Your data | No account deletion, no export (both stores and KVKK/GDPR need them) | Delete everything for a user in one step; JSON export |
 | Schema | `CREATE TABLE IF NOT EXISTS` plus column checks spread over 8 files | Numbered migrations with `PRAGMA user_version` |
 | Backups | None | Continuous copy of the database off the server |
-| Media | Uploads, page images, narration and videos on the VPS disk | Object storage (section 3) |
+| Media | Uploads, page images, narration on the VPS disk | Object storage (section 3) |
 | Deploy | `nohup` on a raw port opened in the firewall, plain HTTP | systemd service behind Caddy (HTTPS), app bound to localhost |
 | Secrets | `.env`; the push private key lives inside the database | `.env` with mode 600; push keys from env so backups don't carry them |
 
@@ -41,18 +41,17 @@ What blocks a public launch:
 
 Move to Postgres later only if one server stops being enough; the migrations make that a contained job.
 
-## 3. Media: where videos and audio go
+## 3. Media: where uploads and audio go
 
 What a lesson stores (from `engine/build.mjs`): narration is mono AAC at 64 kbps, about 0.5 MB per minute, so a
-5-minute lesson is roughly 2.5–5 MB with its segment files. The board itself is JSON. MP4 video is made only on
-export (H.264 + 160 kbps audio), tens of MB each. Uploads (PDFs, photos) can be up to 100 MB on Pro.
+5-minute lesson is roughly 2.5 MB, one file per board. The board itself is JSON. Uploads (PDFs, photos) can be up to 100 MB on Pro.
 Cached lessons are reused across students, which keeps growth down.
 
 **Recommendation: Cloudflare R2**, bucket location hint Eastern Europe.
 - No egress fees, which matters because students stream the audio over and over.
-- Rough cost: 1,000 active students × 15 lessons a month × 5 MB ≈ 75 GB a month added ≈ $1.10/month per month of growth.
+- Rough cost: 1,000 active students × 15 lessons a month × 2.5 MB ≈ 38 GB a month added ≈ $0.55/month per month of growth.
 - The VPS keeps only a working folder while a lesson is built; finished files go to R2 and are served by short-lived
-  signed URLs (lesson audio, video, uploads). The narration cache and old MP4 exports can expire by rule.
+  signed URLs (lesson audio, uploads). The narration cache can expire by rule.
 - R2 is switched off on your Cloudflare account today; turning it on needs a payment method.
 
 ## 4. Subscriptions **(Ali: provider, plans, prices)**
@@ -80,7 +79,7 @@ Done on `claude/launch-accounts` (12 Dec 2026), with tests:
    third-party script). Sessions stored as hashes, codes rate limited per address and per email, five tries a code.
    The owner is whoever signs in with `APP_OWNER_EMAIL`. Numbered migrations (`PRAGMA user_version`).
    Download my data and Delete account in the account sheet.
-2. Entitlements: plans with lesson, tutor, video and monthly dollar caps; a server-wide daily dollar cap
+2. Entitlements: plans with lesson, message and monthly dollar caps; a server-wide daily dollar cap
    (`APP_DAILY_USD_CAP`, default $20); a subscriptions table and `app/billing.mjs`, which takes events from any
    provider adapter. A student's plan is the best paid-up subscription from any provider.
 6. Paddle web checkout (`app/billing-paddle.mjs`): signed webhooks, server-opened checkout, plan change, Paddle's

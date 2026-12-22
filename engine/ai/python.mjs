@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PYTHON } from '../python-path.mjs';
 
-const ALLOWED = new Set(['math', 'cmath', 'json', 'fractions', 'decimal', 'statistics', 'itertools', 'functools', 'collections', 're', 'sympy', 'numpy']);
+const ALLOWED = new Set(['math', 'cmath', 'json', 'fractions', 'decimal', 'statistics', 'itertools', 'functools', 'collections', 're', 'sympy', 'numpy',
+  'random', 'datetime', 'operator', 'bisect', 'heapq', 'string', 'typing', 'dataclasses', 'enum', 'copy', 'numbers', 'warnings']);
 const MAX_STDOUT = 1 << 20;
 export const PYTHON_IMAGE = process.env.EXPLAINER_PYTHON_IMAGE || 'explainer-python:1';
 const POOL_SIZE = Math.max(1, Number(process.env.EXPLAINER_PYTHON_POOL) || 2), MAX_RUNS_PER_WORKER = 100;
@@ -37,7 +38,9 @@ export function screenPython(code) {
     const bad = (m[1] ? [m[1]] : m[2].split(',')).map((x) => x.trim().split(/[.\s]/)[0]).filter((x) => x && !ALLOWED.has(x));
     if (bad.length) return `import of ${bad.join(', ')} is not allowed (allowed: ${[...ALLOWED].join(', ')})`;
   }
-  const banned = code.match(/\b(open|exec|eval|compile|__import__|globals|locals|getattr|setattr|input|breakpoint)\s*\(|__\w+__/);
+  // Calls, not words: "left the switch open (no current)" and re.compile() are fine.
+  const calls = code.replace(/("""|''')[\s\S]*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""');
+  const banned = calls.match(/(?<!\.)\b(open|exec|eval|compile|__import__|globals|locals|getattr|setattr|input|breakpoint)\s*\(|__\w+__/);
   return banned ? `"${banned[0]}" is not allowed` : null;
 }
 

@@ -1,12 +1,11 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SETTINGS } from '../engine/settings.mjs';
+import { NARRATOR } from '../engine/settings.mjs';
 
 export function loadConfig(env = process.env) {
   const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const DATA = resolve(env.APP_DATA || join(ROOT, 'app-data'));
-  const DEFAULT_LLM = 'deepseek:deepseek-flash';
-  const defaultNarrator = SETTINGS.find((x) => x.key === 'ttsModel')?.default || null;
+  const DEFAULT_LLM = env.APP_MODEL || 'deepseek:deepseek-flash';
 
   return {
     ROOT, DATA,
@@ -37,24 +36,20 @@ export function loadConfig(env = process.env) {
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,
     SAVE_MS: env.APP_SAVE_MS != null ? Number(env.APP_SAVE_MS) : 2000,
 
-    DEFAULT_LLM,
-    SOLVER_MODEL: env.APP_SOLVER || env.APP_LLM || env.APP_MODEL || DEFAULT_LLM,
-    PLANNER_MODEL: env.APP_PLANNER || env.APP_LLM || env.APP_MODEL || DEFAULT_LLM,
-    TUTOR_MODEL: env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#none`,
-    AGENT_MODEL: env.APP_AGENT || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#none`,
+    // One model for everything unless a variable says otherwise: the solver, the lesson writer, the agent (which also
+    // writes practice and files ideas) and the reader of uploads.
+    SOLVER_MODEL: env.APP_SOLVER || DEFAULT_LLM,
+    PLANNER_MODEL: env.APP_PLANNER || DEFAULT_LLM,
+    AGENT_MODEL: env.APP_AGENT || env.APP_MODEL || `${DEFAULT_LLM}#none`,
+    EXTRACT_MODEL: env.APP_EXTRACT || DEFAULT_LLM,
     AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 6),
-    AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 180) * 60e3,
-    QUIZ_MODEL: env.APP_QUIZ || env.APP_TUTOR || env.APP_MODEL || `${DEFAULT_LLM}#none`,
-    EXTRACT_MODEL: env.APP_EXTRACT || env.APP_READ_LLM || env.APP_EXTRACT_LLM || env.APP_MODEL || env.APP_LLM || DEFAULT_LLM,
-    TTS_MODEL: env.APP_TTS_MODEL || '',
-    NARRATOR: env.APP_TTS_MODEL || defaultNarrator,
+    AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 90) * 60e3,
+    NARRATOR,
 
-    SHARED_SOLVED: join(DATA, 'solved'),
     OUT: join(DATA, 'out'),
     PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),
-    UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 5),
+    UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 12),
     ACTIVE_LESSONS: Math.max(1, Number(env.APP_ACTIVE_LESSONS) || 10),
-    FREE_TEXT_SETTINGS: env.APP_FREE_TEXT_SETTINGS === '1',
     TTS_CACHE_DAYS: Number(env.APP_TTS_CACHE_DAYS || 14),
     TTS_CACHE_MB: Number(env.APP_TTS_CACHE_MB || 500),
   };

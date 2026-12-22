@@ -105,7 +105,7 @@ const getCheckHeaderShape = () => (headerChecker ||= getAjv().compile({
 
 export function lessonContext(plan) {
   return {
-    style: effectiveStyle(plan.style, plan.options),
+    style: effectiveStyle(plan.style),
     declared: new Set([...Object.keys(plan.colors || {}), ...EMPHASIS_COLORS]),
     key: norm(plan.key_sentence || ''),
     known: (plan.facts || plan.computed) ? knownValues(plan) : null,
@@ -231,8 +231,9 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     const spoken = beat.say.replace(/\[\[[^\]]*\]\]/g, ' ');
     const sym = spoken.match(SYMBOLS);
     if (sym) err(kpath, `narration contains "${sym[0]}" outside [[shown|spoken]]; the voice reads text literally`, 'write it as [[shown|how it is said]], e.g. [[ΔH|delta H]], or spell it out ("18 degrees Celsius")');
-    const mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
-    if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
+    const unknown = /\{\{[^}]*\}\}/.exec(beat.say), mark = spoken.match(/\$|\\|\*\*|==|\^\^|~~|[{}]/);
+    if (unknown) err(kpath, `narration uses ${unknown[0]}, which nothing computed`, 'use a name from the facts, or compute it in this board\'s "derived"');
+    else if (mark) err(kpath, `narration contains board markup "${mark[0]}"`, 'narration is plain spoken English; markup belongs in blocks');
     const chem = spoken.match(/\b(?:[A-Z][a-z]?-\d{1,3}|(?:[A-Z][a-z]?\d*){2,}\d(?:[A-Z][a-z]?\d*)*|[A-Z][a-z]?\d+)\b/);
     if (chem && !/^(?:[A-Z]\d)$/.test(chem[0])) warn(kpath, `narration contains the symbol "${chem[0]}"; the voice may spell it out letter by letter`, `write it as [[${chem[0]}|how it is said]], e.g. [[Rb-85|rubidium 85]]`);
     if (STAGE_DIRECTION.test(beat.say)) err(kpath, 'narration starts with a stage direction', 'tone is set by the voice settings, never in the text', { code: 'NARRATION_STYLE' });
@@ -330,7 +331,7 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
 
 export const isBlockingLessonError = (e) => e.path === 'answer' || /needs (a|\d+) "answer"/.test(e.message);
 export const isUntraced = (e) => e.code === 'UNTRACED_NUMBER' || e.code === 'UNTRACED_NUMBER_OVERFLOW';
-export const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
+const isBoardWarning = (e) => isUntraced(e) || e.code === 'NARRATION_STYLE';
 export const liveBoardReport = (report) => ({ ...report, errors: report.errors.filter((e) => !isBoardWarning(e)), warnings: [...report.warnings, ...report.errors.filter(isBoardWarning)] });
 
 export function validatePlan(plan, { live = false } = {}) {
