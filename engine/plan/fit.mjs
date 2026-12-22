@@ -8,7 +8,7 @@ import { COMPONENTS, evalExpr, parseExpr } from './components.mjs';
 import { BLOCKS, blockFieldSchema, planSchema } from './schema.mjs';
 
 const BOARD = planSchema.properties.boards.items, BEAT = BOARD.properties.beats.items, CUE = BEAT.properties.cues.items, DERIVED = BOARD.properties.derived.items;
-const TEXT = { type: 'string' }, PLACE = { type: { enum: [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)] }, id: TEXT, side: { enum: ['left', 'right'] }, at: TEXT };
+const TEXT = { type: 'string' }, PLACE = { type: { enum: [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)] }, id: { ...TEXT, pattern: '^[A-Za-z]' }, side: { enum: ['left', 'right'] }, at: TEXT };
 const SHORTHAND = { text: ['text', 'text'], math: ['math', 'tex'], list: ['list', 'items'], code: ['code', 'lines'] }; // {"math": "…"}
 const TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', warn: 'Watch out' };
 const FIELDS = { // other names a field goes by
@@ -22,6 +22,7 @@ const VALUES = { // other names a value goes by; the first one the field allows
   line: ['segment'], vector: ['arrow'], dot: ['point'], text: ['label'], box: ['rect'], ellipse: ['circle'], path: ['curve'], polyline: ['curve'],
   tip: ['idea'], info: ['idea'], result: ['answer'], definition: ['rule'], trap: ['warn'], your_turn: ['try'], practice: ['try'], exercise: ['try'], summary: ['recap'],
   equation: ['math'], formula: ['math'], latex: ['math'], paragraph: ['text'], bullets: ['list'], callout: ['box'], plot: ['graph'], chart: ['graph'], flowchart: ['diagram'],
+  update: ['change', 'rewrite'], edit: ['change', 'rewrite'], delete: ['remove', 'cancel'], create: ['add', 'set'], new: ['add', 'set'], add: ['set'], // a tool's action
 };
 const COLOUR_WORD = /([{\\])(red|gray|white|black|violet|magenta|cyan|teal)((?:#[\w-]+)?\||\{)/g; // {red|…} or \red{…}
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -91,7 +92,7 @@ function names(o, s, path, cx) {
   const props = s.properties, extra = () => Object.keys(o).filter((k) => !(k in props));
   for (const want of Object.keys(props)) {
     if (o[want] !== undefined) continue;
-    const name = extra().find((k) => (FIELDS[want] || []).includes(k.toLowerCase())) ?? (s.required?.includes(want) ? only(extra().filter((k) => k.toLowerCase().startsWith(want))) : undefined);
+    const name = extra().find((k) => (FIELDS[want] || []).includes(k.toLowerCase())) ?? (s.required?.includes(want) ? only(extra().filter((k) => k.toLowerCase().startsWith(want))) : extra().find((k) => want === `${k}_id`));
     if (name !== undefined) { o[want] = o[name]; delete o[name]; cx.note(`${path}: "${name}" -> "${want}"`); }
   }
 }
@@ -103,7 +104,7 @@ function fields(o, s, path, cx, keep = []) {
   for (const k of extra()) if (!keep.includes(k)) { delete o[k]; cx.note(`${path}: unknown field "${k}" dropped`); }
   for (const k of Object.keys(o)) {
     if (!(k in props) || o[k] === undefined) continue;
-    const r = o[k] === null ? NO : k === 'id' ? idOf(o[k]) : fit(o[k], props[k], `${path}.${k}`, k, cx);
+    const r = o[k] === null ? NO : k === 'id' && props.id.pattern ? idOf(o[k]) : fit(o[k], props[k], `${path}.${k}`, k, cx);
     if (r !== NO) { if (k === 'id' && r !== o[k]) { cx.note(`${path}: id "${o[k]}" -> "${r}"`); cx.ids.set(String(o[k]), r); } o[k] = r; }
     else if (!required.includes(k)) { cx.note(`${path}: "${k}" dropped (${JSON.stringify(o[k])?.slice(0, 40)})`); delete o[k]; }
   }
@@ -240,6 +241,9 @@ function cue(c, path, cx) {
 
 /** `{"v": "2*3"}` or `{"v": ["2*3", "m/s"]}` written out as entries. */
 const entries = (d) => (isObj(d) && !('expr' in d) ? Object.entries(d).map(([name, spec]) => { const [expr, unit, means] = [spec].flat(); return { name, expr, ...(unit && { unit }), ...(means && { means }) }; }) : d);
+
+/** Fits an object to a schema in place: the arguments of a tool call. */
+export const fitTo = (o, schema) => fields(o, schema, '', { ids: new Map(), note() {} });
 
 /** Fits one board in place. Returns what was changed, in words. */
 export function fitBoard(plan, board) {

@@ -27,6 +27,8 @@ export function answer({ messages, tools }) {
     if (/slower/i.test(message)) return { text: 'Here it is in smaller steps. <offer kind="slower" request="smaller steps" go="yes">Slower</offer>' };
     return { text: `Look at ${id ? `<circle target="${id}"/>` : ''}this part first. With 12.01 L the numbers agree: <calc expr="V/n" unit="L/mol"/>. <seek board="1"/>` };
   }
+  const told = /^!(\w+) (\{.*\})$/s.exec(message); // "!exam {…}": that call, as written
+  if (told) return { tools: [{ ...call(told[1], {}), function: { name: told[1], arguments: told[2] } }] };
   if (m(/teach me (.+?)[.?!]*$/i)) return { tools: [call('lesson', { idea: m(/teach me (.+?)[.?!]*$/i) })] };
   if (/quiz me|practi[sc]e/i.test(message)) return { tools: [call('practise', { ideas: m(/on (.+?)[.?!]*$/i) ? [m(/on (.+?)[.?!]*$/i)] : [] })] };
   if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };

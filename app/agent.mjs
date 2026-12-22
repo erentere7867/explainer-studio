@@ -16,6 +16,7 @@ HOW YOU WORK
 - When the wish is clear, act without asking. Ask (ask_student, 2–4 short options) only for a detail you need and cannot find; one question at a time.
 - Answer from what is already here when it holds the answer. Call independent tools in one step. Pass [ids] to tools and never show them.
 - Dates are the student's own: work out "Friday" or "the 22nd" from Today.
+- lesson and practise take the student there and end your turn: anything to say goes in the same message, before the call.
 - When a tool fails, say so plainly and offer another way; do not repeat the call.
 - When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there.
 
@@ -50,13 +51,14 @@ const bad = (message) => httpError(400, message);
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : `${-n} day${n === -1 ? '' : 's'} ago`);
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const names = (v, max) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => clip(x, 100, true)).filter(Boolean))].slice(0, max);
+/** The names given, also when they came as one string. */
+const names = (v, max) => [...new Set([v].flat().flatMap((x, _, all) => (all.length === 1 && max > 1 ? String(x ?? '').split(/[,;\n]/) : [x])).map((x) => clip(x, 100, true)).filter(Boolean))].slice(0, max);
 
 /** The student's zone: an IANA name when the page sent one, else minutes behind UTC. */
 const zoneOf = (c) => c.zone || c.tz || 0;
 /** Epoch ms of a local "YYYY-MM-DDTHH:MM" in the student's zone (the offset is the one at that moment). */
 export function localTime(text, zone) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/.exec(String(text || '').trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(String(text || '').trim());
   if (!m) return null;
   const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
   if (!Number.isFinite(wall) || +m[4] > 23 || +m[5] > 59) return null;
@@ -105,7 +107,7 @@ export const TOOLS = [
     },
   },
   {
-    name: 'lesson',
+    name: 'lesson', ends: true, closes: true,
     description: 'Start a narrated board lesson, on a problem (from_message, or question) or on one idea to learn (idea). Free ones start at once; otherwise the student is asked first.',
     parameters: obj({
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
@@ -149,7 +151,7 @@ export const TOOLS = [
     },
   },
   {
-    name: 'practise',
+    name: 'practise', ends: true, closes: true,
     description: 'Open checked questions for the student: on ideas, on a course, or (nothing given) on what they need most. mode "exam" is a timed mock exam with a report.',
     parameters: obj({ mode: str('Default practice.', { enum: ['practice', 'exam'] }), ideas: list('Ideas by their usual names, most needed first.'), course_id: COURSE, count: { type: 'integer', description: 'Number of questions.' }, minutes: { type: 'integer', description: 'Length of a mock exam.' } }),
     async run({ mode, ideas: said, course_id, count, minutes }, c) {
@@ -183,7 +185,7 @@ export const TOOLS = [
     description: 'Add an exam to a course, change one (pass only what changes) or remove one.',
     parameters: obj({ action: str('What to do.', { enum: ['add', 'change', 'remove'] }), exam_id: str('For change and remove.'), course_id: str('For add.'), kind: str('Kind.', { enum: Object.keys(KINDS) }), date: str('YYYY-MM-DD.'), title: str('Only if it has a name.') }, ['action']),
     run({ action, exam_id, course_id, ...patch }, c) {
-      const done = (content, id) => ({ content, ui: { cards: [{ type: 'course', id }], refresh: 'memory' } }), fields = Object.fromEntries(['date', 'kind', 'title'].filter((k) => patch[k] != null).map((k) => [k, patch[k]]));
+      const done = (content, id) => ({ content, ui: { cards: [{ type: 'course', id }], refresh: 'memory' } }), fields = Object.fromEntries(['date', 'kind', 'title'].filter((k) => patch[k] != null).map((k) => [k, k === 'date' ? patch[k].split(/[T ]/)[0] : patch[k]]));
       if (action === 'add') {
         const course = courseFor(c, course_id || c.course?.id), e = c.memory.addExam(c.uid, course.id, fields);
         return done(`Saved for ${course.name}: ${examLine(e, c.today)}.`, course.id);

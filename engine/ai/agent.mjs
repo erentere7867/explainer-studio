@@ -1,14 +1,20 @@
 // Tool-calling agent loop: stable system/tools prefix for prompt caching, streaming text, UI cards, wait tools, and
 // tools that need the student's go-ahead.
-import { stream } from './provider.mjs';
+import { fitTo } from '../plan/fit.mjs';
+import { parseJsonAnswer, stream } from './provider.mjs';
 
 export const toolSpecs = (tools) => tools.map(({ name, description, parameters }) => ({
   type: 'function', function: { name, description, parameters: parameters || { type: 'object', properties: {} } },
 }));
 
-const parseArgs = (raw) => {
-  if (raw && typeof raw === 'object') return raw;
-  try { const v = JSON.parse(raw || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+/** The arguments of a call as its tool takes them; an id copied with its brackets is the id. */
+const argsOf = (raw, tool) => {
+  try {
+    const v = typeof raw === 'object' && raw ? raw : parseJsonAnswer(raw || '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    for (const k of Object.keys(v)) if (typeof v[k] === 'string') v[k] = v[k].trim().replace(/^\[([\w/-]+)\]$/, '$1');
+    return tool.parameters ? fitTo(v, tool.parameters) : v;
+  } catch { return null; }
 };
 
 export async function runTurn({ model, system, messages, tools, ctx = {}, maxSteps = 6, maxTokens = 1500, stage = 'agent', effort,
@@ -39,9 +45,9 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       return done(text ? 'done' : last ? 'limit' : 'empty', text);
     }
     added.push({ role: 'assistant', content: r.text || '', tool_calls: calls, ...(r.reasoning && { reasoning_content: r.reasoning }) });
-    let wait = false;
+    let wait = false, failed = false;
     for (const tc of calls) {
-      const name = tc.function?.name, tool = byName.get(name), args = parseArgs(tc.function?.arguments);
+      const name = tc.function?.name, tool = byName.get(name), args = tool && argsOf(tc.function?.arguments, tool);
       const msg = { role: 'tool', tool_call_id: tc.id, name, content: '' };
       added.push(msg);
       if (!tool) { msg.content = `Error: there is no tool "${name}".`; continue; }
@@ -64,12 +70,15 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
         if (o.ui) { msg.ui = o.ui; onEvent({ type: 'ui', ui: o.ui }); }
         if (o.wait) { msg.pending = true; wait = true; }
       } catch (e) {
+        failed = true;
         if (!e.status) log?.(`agent tool ${name}: ${e.stack || e.message}`);
         msg.content = `Error: ${e.status ? e.message : 'the tool failed; tell the student it did not work and do not retry'}`;
       }
     }
     if (wait) return done('wait');
-    if ((r.text || '').trim() && calls.every((tc) => byName.get(tc.function?.name)?.closes)) return done('done', r.text.trim());
+    // What a call put on the page is the reply (`ends`), or goes with one already written (`closes`): no need to ask again.
+    const text = (r.text || '').trim(), is = (k) => calls.every((tc) => byName.get(tc.function?.name)?.[k]);
+    if (!failed && (is('ends') || (text && is('closes')))) return done('done', text);
   }
 }
 

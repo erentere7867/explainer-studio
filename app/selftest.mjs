@@ -380,6 +380,27 @@ try {
     assert.equal(JSON.stringify(last.messages.slice(0, 3)), JSON.stringify(model.asked.at(-2).messages.slice(0, 3))); // the start stays the same, so it is cached
   });
 
+  await test('every tool works, also when its call is written loosely', async () => {
+    const use = async (name, args) => { const from = model.asked.length, events = await say(`!${name} ${typeof args === 'string' ? args : JSON.stringify(args)}`); return { events, said: model.asked.slice(from).at(-1).messages.findLast((m) => m.role === 'tool')?.content || '' }; };
+    assert.match((await use('course', { name: 'Waves', covers: "Coulomb's law, Gauss's law" })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gauss's law/);
+    const waves = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves');
+    assert.match((await use('exam', { action: 'create', course: `[${waves.id}]`, date: '2999-01-10T09:00', kind: 'Final' })).said, /^Saved for Waves: final.* 2999-01-10/);
+    const exam = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves').exams[0];
+    assert.match((await use('exam', { action: 'update', exam_id: exam.id, date: '2999-01-12' })).said, /^Changed: .*2999-01-12/);
+    assert.match((await use('what_next', {})).said, /Waves/);
+    const set = await use('reminder', { action: 'add', text: 'Review waves', time: '2999-01-05T19:00:00', repeat: 'weekdays' }), id = /\[(\w+)\]/.exec(set.said)[1];
+    assert.match((await use('reminder', { action: 'list' })).said, /Review waves.*every weekday/);
+    assert.equal((await use('reminder', { action: 'delete', reminder_id: id })).said, 'Reminder cancelled.');
+    const asked = model.asked.length, round = (await use('practise', "```json\n{ideas: ['Gauss\\'s law'], count: '3', course: 'Waves',}\n```".replace(/```(?:json)?\n?|\n/g, ''))).events.find((e) => e.type === 'practice');
+    assert.deepEqual([round.names, round.count, round.courseName, model.asked.length - asked], [["Gauss's law"], 3, 'Waves', 1]); // it ends the turn: one call
+    assert.match((await use('look_up', { what: 'lessons', query: 'gauss' })).said, /1 found:\n- lesson \[/);
+    assert.match((await use('look_up', { what: 'conversation', query: 'Griffiths textbook' })).said, /student: remember I use the Griffiths/);
+    assert.ok((await use('show', { items: { type: 'course', id: waves.id } })).events.some((e) => e.type === 'cards' && e.cards[0].id === waves.id));
+    assert.match((await use('exam', { action: 'remove', exam_id: exam.id })).said, /^Removed/);
+    assert.match((await use('exam', { action: 'remove', exam_id: 'nope' })).said, /^Error: no exam with that id/);
+    await call(`/api/memory/courses/${waves.id}`, { method: 'DELETE', who: 'student' });
+  });
+
   await test('a question it asks is answered by the next message', async () => {
     const ask = (await say('ask me')).find((e) => e.type === 'ask');
     assert.deepEqual(ask.options, ['Midterm', 'Final']);
