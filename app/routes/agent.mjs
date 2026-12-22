@@ -2,7 +2,8 @@
 // checked sentence by sentence as it streams. When the student goes quiet, or the window grows long, the conversation is
 // wrapped up: what should last goes to their notes, and the next window opens with a short summary.
 import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
-import { calcScope, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { calcScope, linesOf, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
 import { cleanSettings } from '../../engine/settings.mjs';
@@ -46,6 +47,7 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
       const asked = m.ui?.ask || m.ui?.confirm;
       if (asked) items.push({ role: 'agent', [m.ui.ask ? 'ask' : 'confirm']: { ...asked, open: Boolean(m.pending) } });
       if (asked && m.said) items.push({ role: 'user', text: m.said });
+      if (m.ui?.draw) items.push({ role: 'agent', events: [{ type: 'tag', name: 'draw', ...m.ui.draw }] });
       const cards = (m.ui?.cards || []).filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
       if (cards.length) items.push({ role: 'agent', cards });
     }
@@ -162,7 +164,23 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
 
       const vet = place.lesson ? { scope: calcScope(place.lesson.plan), values: turnValues(place.lesson.plan, place.at.screen, message), boardCount: place.lesson.plan.boards.length, validTargets: place.at.screen ? parseValidTargets(place.at.screen) : null } : {};
       let raw = '', tags = tagStream(), part = [], dropped = 0;
-      const all = [], parts = [], cards = new Set(), said = (events) => { for (const e of vetEvents(events, vet)) if (e.type === 'dropped') console.log(`agent ${uid}: ${e.name} not shown (${e.why}): ${clip(e.body, 80)}`); else { part.push(e); all.push(e); emit(e); } };
+      // What the page gets goes out in order; a drawing is worked out first, and what follows it waits those 0.1 seconds.
+      let line = Promise.resolve();
+      const send = (e) => { line = line.then(() => emit(e)); };
+      /** A drawing from its lines, or from those of the one on the board and more: { pic, errors, shows }, no pic when it is empty. */
+      c.draw = async (lines, on) => {
+        const base = on ? linesOf(place.at?.screen, on) : null, about = { program: place.lesson?.plan.program, facts: vet.scope }, ids = (d) => d.panels.flatMap((p) => p.shapes.map((x) => x.id));
+        const [now, before] = await runPen([{ ...about, code: [...(base || []), ...[lines].flat()] }, { ...about, code: base || [] }]), had = new Set(ids(before)), fresh = ids(now).filter((id) => !had.has(id));
+        for (const x of now.errors) console.log(`agent ${uid}: drawing: ${x}`);
+        return { errors: now.errors, shows: fresh.join(', '), pic: fresh.length ? { panels: now.panels, attrs: base ? { on } : {}, ...(base && { fresh }) } : null };
+      };
+      const draw = async (e) => {
+        const { pic } = await c.draw(e.body, e.attrs.on);
+        if (pic) Object.assign(e, pic);
+        else { for (const k of ['name', 'attrs', 'body']) delete e[k]; Object.assign(e, { type: 'text', text: '(The drawing did not come out.)\n' }); }
+        emit(e);
+      };
+      const all = [], parts = [], cards = new Set(), said = (events) => { for (const e of vetEvents(events, vet)) if (e.type === 'dropped') console.log(`agent ${uid}: ${e.name} not shown (${e.why}): ${clip(e.body, 80)}`); else { part.push(e); all.push(e); if (e.name === 'draw') line = line.then(() => draw(e)); else send(e); } };
       const flush = (final) => {
         for (let m; raw && ((m = SENTENCE.exec(raw)) || final);) { const s = m ? m[0] : raw; raw = raw.slice(s.length); if (leaked(s)) dropped++; else said(tags.push(s)); }
         if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
@@ -173,14 +191,16 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);
-          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) emit({ type: 'doing', label }); return; }
+          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) send({ type: 'doing', label }); return; }
           const { ui } = e, fresh = (ui.cards || []).filter((x) => { const k = JSON.stringify(x); return !cards.has(k) && cards.add(k); });
-          if (fresh.length) emit({ type: 'cards', cards: fresh });
-          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) emit({ ...ui[k], type: k });
-          if (ui.refresh) emit({ type: 'refresh', what: ui.refresh });
-          if (ui.open) emit({ type: 'open', to: ui.open });
+          if (fresh.length) send({ type: 'cards', cards: fresh });
+          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) send({ ...ui[k], type: k });
+          if (ui.draw) send({ type: 'tag', name: 'draw', ...ui.draw });
+          if (ui.refresh) send({ type: 'refresh', what: ui.refresh });
+          if (ui.open) send({ type: 'open', to: ui.open });
         } });
       flush(true);
+      await line;
       if (dropped) { console.log(`agent ${uid}: ${dropped} sentence(s) of leaked reasoning not shown`); for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = m.content.split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((x) => !leaked(x)).join('').trim(); }
       const stopped = r.stopped === 'error' || r.stopped === 'aborted', added = stopped ? whole(r.added) : r.added;
       // What the student saw is kept beside what was written, when the two differ (marks, worked-out numbers).

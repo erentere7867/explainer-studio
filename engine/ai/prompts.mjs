@@ -1,46 +1,71 @@
-// Planner and single-board prompts derived from the same schema, styles and component catalogue as the validator.
+// What the lesson writer is told: how to teach, how a board is written, the drawing tool, and each request. The roles,
+// lengths and colours come from the schema the validator uses.
 import { readFileSync } from 'node:fs';
 import { COMPONENTS } from '../plan/components.mjs';
-import { QUANTITY_COLORS, catalogue, defaultBoardLayout, effectiveStyle } from '../plan/schema.mjs';
+import { QUANTITY_COLORS, defaultBoardLayout, effectiveStyle } from '../plan/schema.mjs';
 import { formatOptions } from '../shared/text.mjs';
 import { questionNumberOf } from '../shared/question.mjs';
+import { PEN_RULES } from './pen.mjs';
 import { PROGRAM_RULES } from './program.mjs';
 import { QUESTION_FORMAT } from './questions.mjs';
 
 const EXAMPLES = Object.fromEntries(['teach', 'explain', 'quick', 'topic'].map((s) => [s, new URL(`./examples/compact-${s}.json`, import.meta.url)]));
 
-const CURRENCY_RULE = String.raw`Escape literal dollars in board text (JSON: {"text":"\\$12.50"}); unescaped $ delimit math.`;
-const SAY_RULE = '"say" is read verbatim: no math, markup or stage directions. Spell symbols or use [[ΔV|delta V]]. Do not read question options.';
-const NUMBER_RULE = 'NUMBERS: FACTS, question values, 0–12 or 1-sf estimates. Compute via {{expr}} or {{expr:sf}} (1–10 sf, default 4), or "derived":{"x":["expr","unit?","means?"]} after "beats" (or "x":"expr"). Use exact FACTS names or earlier "derived" names only. Name a needed question quantity using its given literal and unit: "derived":{"depth":["1.2","m"]}.';
-const LAYOUT = 'Default layout: split with right-side blocks, else wide.';
+const TEACHING = `You are a great private teacher at a board, with one student beside you. You talk, and you write and draw while you talk. What you write here is played back exactly like that: the voice reads every "say", and what stands in "show" appears on the board as it is said.
 
-const PRINCIPLES = `PRINCIPLES (style guide sets length, pauses, concept boards):
-1. Puzzle first, tools just in time.
-2. Orient with board: state plan; title steps "Step k of N · [question]"; re-show used results (boards wipe screen).
-3. Symbols: picture → words → symbol → unit aloud → value (≤ 2 new/board).
-4. Concrete numbers + picture before symbolic equations.
-5. One colour/quantity: {blue|..}, \\blue{..}, "color":"blue"; declare in "colors" (${QUANTITY_COLORS.join(',')}; yellow/pink=emphasis/warn).
-6. One reusable picture doing the reasoning, revealed part by part.
-7. One focal area/board: 30–65 s, ≤ ~6 blocks, keywords/equations only; 3–6 crisp beats (12–28 words, reveal→takeaway, bridge from prior result); box result.
-8. Pause on predictions, 1-step calcs, estimates, recap; reveal next beat.
-9. Estimate before exact; sense-check sign, size, comparison, trap.
-10. Signs as viewpoint ("reaction's side: out is minus"), not rule list.
-11. Write for ear: short sentences, units in words, digits ("101 thousand 325"), exact key_sentence, no filler.
-12. Teach recognition clues and ordered recipe.`;
+HOW YOU TEACH
+1. Every step has a reason, and you say it before you take it ("we want the field at 5 cm, so the surface goes exactly there"). At any moment the student could answer "why are we doing this?".
+2. Results come out in front of the student. Derive them, compute them line by line, or read them off the drawing; never announce one that could be seen coming out. A line of working says what was done to the line before it. No step is skipped because it is "easy algebra".
+3. The drawing does the explaining. Point at it, build it part by part as you speak, and draw a new one whenever the situation changes. A board without a drawing needs a good reason (a few lines of algebra or a calculation are one).
+4. Concrete before general: a real situation and small numbers first, the letters after, each letter introduced on the drawing.
+5. Meet the wrong idea where it tempts ("it is tempting to use the whole charge here; but look at what lies inside"), say why it fails, and go on. It does not need a board of its own.
+6. When a result is there, look at it: does the size make sense, what happens at zero, far away, or when something doubles?
+7. Talk like a person who thinks along: short sentences, "we" and "you", everyday words, the exact term once it is needed. The voice explains; the board holds what is worth keeping (a drawing, a line of maths, a few words). Never read the board aloud.
+8. Say each thing once and move on. No announcements ("In this lesson we will…", "Now let's look at…"), no filler ("As we can see", "Simply put"), no praise, no summary of what was just said, no second thoughts ("wait", "careful, actually"): what you say is settled.
 
-const FORMAT = `FORMAT: Board keys: role, title, layout (wide|split|half|model), beats, derived. Require role, title, beats.
-Beat keys only: "say", "show", "cues", "pause". Require "say"; show/cues are arrays.
-- ${SAY_RULE}
-- ${NUMBER_RULE}
-- ${CURRENCY_RULE}
-- "side" on show entries only; "at" is an exact phrase from this beat's "say". IDs unique per board ([A-Za-z][A-Za-z0-9_]*). Pauses: 4–6 s (6–7 s recap), answer next beat.`;
+WEAK: "Now apply the formula. E equals the enclosed charge over four pi epsilon zero r squared. That gives 1350 newtons per coulomb."
+GOOD: "How much of the 3 nanocoulombs sits inside our surface? It reaches half way out. Half the radius is an eighth of the volume, so an eighth of the charge. [then, as its own beat] Only that eighth pushes on our probe. Put it into the field of a point charge, 5 centimetres away."`;
 
-/** Shared cached prefix across all planner styles and mid-lesson changes. */
-export const SHARED_CORE_SYSTEM = `Write narrated-video lesson plans in JSON (engine draws layout; no coordinates/code).
-${PRINCIPLES}
-${FORMAT}
-CATALOGUE
-${catalogue({ compact: true })}`;
+const FORMAT = String.raw`HOW A BOARD IS WRITTEN
+{"role":"…","title":"…","beats":[{"say":"…","show":[…],"cues":[…],"pause":5}]}
+- A beat is one thing said (one to three sentences) and the one thing that appears with it. A board has 3–7 beats and one subject; it starts empty, so draw or write again what it still needs. Beside a drawing there is room for about five lines of maths, each up to half a board wide: longer working goes on over a second board, a long line is split in two.
+- "say" is spoken by a voice: plain words, no symbols, TeX or markup; numbers as digits, units in words ("5 centimetres"), letters as they are said. [[shown|spoken]] when the subtitle should differ. Never read out answer options.
+- "pause" (seconds, 4–7) only right after you really asked the student something; the player waits for them. The next beat gives the answer.
+- "title": what this board settles, in a few words ("How much charge is inside?"), never "Introduction" or "The formula".
+- "at":"words" on a block makes it appear when those words of its beat are said; without it, with the beat.
+
+WHAT CAN BE SHOWN (each entry of "show" is one of these; "side":"right" puts it in the right column)
+- {"math":"\\blue{E} = \\frac{kQ}{r^2}"} one line of maths in TeX. One line per step.
+- {"text":"…"} a few words; {"list":["…","…"]}; {"type":"note","text":"…"} handwritten aside.
+- {"type":"box","kind":"idea|rule|warn|answer","title":"…","text":"…"} for the few things worth framing: a result, a rule, a trap.
+- {"type":"table","rows":[["…"],…]} (first row is the header); {"code":["line","line"]} for program code only.
+- {"options":true,"id":"o"} the question's own answer options.
+- {"draw":["python line","python line"],"id":"s","side":"right"} A DRAWING, see below.
+- {"type":"bars","id":"b","rows":[{"label":"…","segments":[{"id":"w","value":2,"label":"2 kJ","color":"green"}]}],"total":{"label":"…"}} amounts compared as lengths.
+- {"type":"diagram","id":"d","direction":"right|down|cycle","nodes":[{"id":"a","label":"…"}],"arrows":[{"from":"a","to":"b","label":"…"}]} a chain of causes or a process; never a picture of a thing.
+- {"type":"molecule","id":"m","atoms":[{"el":"O","p":[0,0,0]}],"bonds":[[0,1,1]]} a turning 3D molecule (positions in Å).
+In text: $TeX$ (\\ce{} for chemistry), **bold**, {blue|coloured words}, \\$ for a dollar sign. In TeX: \\blue{…} \\orange{…} and so on.
+- One colour for one quantity through the whole lesson, in words, maths and drawings alike; "colors" in the header says which (${QUANTITY_COLORS.join(', ')}; yellow is emphasis, pink is a warning).
+- "cues" point while you talk: ["hl","s.E","words said"] makes a part of drawing s (or a block's id) glow at those words; ["ans","o.B","words"] picks an option.
+
+THE DRAWING TOOL
+"draw" holds a short Python program, one string a line. It has the lesson's facts by name, what "scene" in the header defines, and these calls:
+${PEN_RULES}
+A new drawing on the same side of the board takes the place of the one before: that is how a picture changes. Draw it again with the change, and say what changed.
+A drawing is true: an arrow points the way you say and is as long as its value, a weight points down, a winding path winds. Read each line once more against what the voice says about it.
+Make drawings big and plain: what matters in colour, the rest grey; at most about eight labels. Use the real numbers and functions of the lesson, so the drawing is right by itself. Let the parts come as you name them (when="…").
+Example: {"draw":["circle((0,0), 10, color='green', fill=True, label='ball')","circle((0,0), r, color='orange', dashed=True, label='our surface', when='surface goes exactly there')","for a in range(0, 360, 45): arrow(polar(r, a), polar(r + 3, a), color='blue', label='E' if a == 0 else '', when='points straight out')"],"id":"s","side":"right"}
+Next to it, a graph of the same thing: ["axes('r (cm)', 'E (N/C)', xticks={10: 'R'})","curve(lambda r: E_R*r/10 if r < 10 else E_R*(10/r)**2, 0, 30, color='blue')","point((5, E_in), 'here', color='orange')"]
+
+NUMBERS
+- Every number the student sees or hears was computed: a fact by its name, {{Q_in}} or {{Q_in:3}} (significant figures; 4 without), also in "say"; or {{expression}} of facts. Typed as digits are only the question's own numbers and small whole ones.
+- What you say about a number must be true of it: "half", "three times", "a bit less than". Check it against the values before you write it. A comparison with everyday things ("like a car battery") has numbers in it too: only one the program computed, or none.
+- A new value for one board: "derived":{"x":["expression of facts","unit"]} after "beats".`;
+
+/** The start every writer's prompt shares: the planner's styles, repairs and mid-lesson changes read it from one cache. */
+export const SHARED_CORE_SYSTEM = `${TEACHING}
+
+${FORMAT}`;
 
 /** Strip blank lines and full-line comments from Python code, capped at maxLines. */
 export function compactPython(code, maxLines = 25) {
@@ -49,95 +74,70 @@ export function compactPython(code, maxLines = 25) {
   return lines.length > maxLines ? [...lines.slice(0, maxLines), '# ...'].join('\n') : lines.join('\n');
 }
 
-/** Topic-specific craft rules (general rules live in PRINCIPLES in SHARED_CORE_SYSTEM). */
-export const TEACHING = `TOPIC CRAFT
-- Keep the hook's puzzle open until the build that earns it; recap confirms it.
-- Name the wrong idea as a student would, grant its appeal, break it with one concrete case.
-- At most one everyday analogy, stating where it breaks.
-- Direct voice ("you", "we"), no hype or praise; end recap with mistake to avoid and next topic.`;
+const LESSON_DESIGN = `HOW TO PLAN IT
+- Find what makes this idea hard: what does a student believe before it, and what has to be seen for it to click? The lesson is built around that moment.
+- One idea. If the request is wider, teach its first building block, say so in the title, and name what comes after in "next".
+- Choose the boards this idea needs, in the order it needs them, as many as it takes: a small idea is done in 4–5 boards, a hard one may take 12. No fixed pattern. Their "role" only says what a board mostly is: hook (a situation that raises the question), picture, build (reasoning, deriving, explaining), example (real numbers, worked in full), mistake, try (the student's own question), recap.
+- Start with a situation the student can see and a question it raises, drawn on the first board; no definitions first. That situation comes back when the idea can answer it.
+- Every idea of the lesson is used on numbers at least once, with every line of the calculation shown.
+- One "try" board near the end: the first practice question in full, a pause, then its working. It is a case the lesson has not worked out, so knowing the example is not enough. Say nothing before the pause that gives part of it away.
+- End when it is done. If a last board helps, it is one drawing or one line that holds the whole idea; not a list of what was said.
+- Use only what "knows" lists and what the lesson has built. When the student starts from zero, build that first.
 
-const DRAWING = `DRAWINGS
-- Picture board: 1 drawing (≥3 parts revealed via cues); example re-shows it or draws its own. Avoid text-only slides.
-- Pick kind: relationship → graph; spatial/forces/geometry → sketch; split/comparison → bars; process/causes → diagram (never geometry); vectors at points → field; scale/intervals → number_line.
-- Declare all shapes/parts up front (later beats reveal/highlight, one block/id per board).
-- Code goes in {"code":[...]} (space-indented), traced via table/diagram, never math.
-- Side diagrams run "down" (chains >4 "down" or wide). "figure" holds catalogue drawings side-by-side only, never sketch shapes. Out/into-page vectors: small labelled circle.
-- Sketch example (3–7 spaced shapes, short plain labels, no TeX): {"type":"sketch","id":"s","side":"right","x":[0,10],"y":[0,6],"shapes":[{"id":"path","kind":"curve","points":[[1,1],[4,2],[7,4],[9,5]],"color":"grey","label":"path"},{"id":"step","kind":"arrow","from":[4,2],"to":[6,3.3],"color":"blue","label":"tiny step"},{"id":"ang","kind":"angle","at":[4,2],"start":33,"end":72,"label":"θ"}]} with ["rev","s.step","one tiny step"]. segment/arrow/rect/brace: from/to; point/circle/label: at; angle: at+start/end (deg, 0=right, 90=up); polygon/curve: points.`;
-
-const TOPIC_DESIGN = `LESSON DESIGN (decide in header, then teach exactly that)
-- Scope: ONE load-bearing idea. Broad topic: teach part 1, name the rest in "next", say so in title.
-- Prerequisites: "knows" lists 2–3 real ones (if missing, teach as build 1). Example, mistake, try, key_sentence use only "knows" and the builds.
-- Hook situation & numbers recur in picture and builds; avoid special cases where the idea collapses (constant speed, straight line, zero). Example is one step harder with small friendly numbers.
-- Hook and picture: words and measured quantities only (no formula/symbol); first formula enters in a build (why we want it + what each term means).
-- Key sentence: ≤16 plain words, no symbols, one idea. Every statement true; name the convention when conventions differ.
-THE HEADER (first turn) carries the design:
-- "plan": ≤40 words (situation, why no formula yet, special case avoided, where formula enters).
-- "hook": situation + numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what follows.
-- "example": {"question": full worked example (or ""), "python": computes every number of the hook's resolution and the example with fact(…), the slip the mistake board breaks with mistake(…), and answer(…)}.
-- "practice": two questions in the form below. The first is the "try" board: numeric, 1–2 mental steps, no options. The second is one step harder and stays for later.
+THE HEADER (first turn, one JSON line) decides it:
+- "think" comes first: 120–250 words of your own thinking, for nobody else. What does a student believe before this lesson, and what must they see for it to click? Which situation shows it? Which drawing carries it, and what changes in it from board to board? What is derived, in which steps? Where do they slip? What can be left out?
+- "title" (≤ 8 words, what gets understood), "topic", "goal" ("After this lesson you can …"), "knows" (1–3 things it leans on), "next" (what follows), "concepts" (2–4 names).
+- "outline": the boards, in order, each as "role: what the student sees or understands on it that they did not before".
+- "hook": the situation of the first board with its numbers, one or two sentences.
+- "key_sentence": the idea in one plain sentence, ≤ 16 words, no symbols. The lesson says it, in these or nearly these words, where it clicks.
+- "colors": {"blue":"what it stands for", …}.
+- "example": {"question":"the worked problem in full","python":"…"}: the program computes every number of the hook, the boards and the example with fact(…), wrong results worth showing with mistake(…), and ends with answer(…). Define functions there too (E = lambda r: …); drawings can use them.
+- "scene": Python lines (may be []) defining the drawings that come back: "def ball(): …" with the drawing calls inside; a board then writes ["ball()", "arrow(…)"].
+- "practice": two questions in the form below. The first is the "try" board: numbers, 1–3 steps. The second is one step harder and stays for later.
 ${QUESTION_FORMAT}
 ${PROGRAM_RULES}
-- Boards write computed numbers as {{fact_name}} or {{fact_name:3}}; mistake contrasts its {{mistake_name}}. Only the numbers of the hook, the example and the try question are typed as digits.`;
+- "answer": {"text":"the example's result in one line"}.`;
 
+// A lesson that solves a question: its answer is known and computed, so the boards follow the solution. Which boards and how
+// long is in the request (lessonOutline, lessonBudget), sized by the solution's steps.
+const SOLVING = `The question is solved and its answer verified; you teach the way there. The question board is already playing: start after it.
+The header (first line) may bring "scene": Python lines defining the drawings that come back ("def tank(): …").
+- Steps: each finds one thing, and its title says which ("Step 1 of 3 · How much energy in all?"). Say why we need it, write the relation, put the numbers in, look at what comes out (sign, unit, size). A new term or letter is explained in the sentence that first uses it.
+- answer: pick the option with the "ans" cue (an open question gets its result in a box), compare with the estimate, and show the likeliest wrong way with its number ({{trap_name}}, if there is one) and why it is wrong.
+- spot: the clue that tells this kind of question from others, and what to do when you see it. One or two sentences.
+- The key sentence is said word for word where it clicks`;
 const GUIDES = {
   teach: {
-    includesRoleList: true,
-    text: (st) => `TYPE: TEACH (length and pauses: as the request says)
-Teach from scratch; say each thing once.
-- question: read full question (not options) + 1-line summary.
-- picture: main drawing, parts revealed, prediction pause.
-- concept (0..${st.max?.concept ?? 2}, optional): only fundamentals the steps need.
-- idea: picture, key sentence, 2–4 step plan.
-- step (1..${st.max?.step ?? 5}): numbers → symbols, box result.
-- formula (optional): only if question centres on a textbook equation.
-- answer: answer cue, sense check, 1-sentence trap (contrast any TRAP NUMBERS via {{trap_name}}).
-- spot: recognition clues, 3–4 step recipe, exact key sentence.
-- recap: pause + answer recalling key sentence and core steps.`,
+    text: (st) => `TEACH FROM ZERO: the student has never seen this.
+${SOLVING}, and again at the end.
+- picture: the situation of the question, built part by part; at its end the student is asked something they can only guess, and the guess is answered.
+- concept (at most ${st.max?.concept ?? 2}, only when a step would be lost without it): one thing the steps need, from the drawing to its name, letter and unit.
+- idea: the one principle, why it holds here, and what it lets us do step by step.
+- formula: only when the question is about a textbook equation: where it comes from.
+- recap: the same idea turned round into a small new question, a pause, and its answer.
+- Ask for a guess or a one-step calculation before you give it, as often as the request allows.`,
   },
   explain: {
-    includesRoleList: true,
-    text: (st) => `TYPE: EXPLAIN (length and pauses: as the request says)
-Explain concepts inline when first used (1–2 plain sentences); no concept/picture/recap boards.
-- question: read full question (not options) + 1-line summary.
-- idea: picture (parts revealed), key sentence, 2–4 step plan.
-- step (1..${st.max.step}): explain new terms inline, numbers → symbols, box result.
-- formula: optional, only if question centres on a textbook equation.
-- answer: answer cue, 1 sense check, 1-sentence trap (contrast any TRAP NUMBERS value via {{trap_name}} and explain why it is wrong).
-- spot: recognition clues, 3–4 step recipe, exact key sentence.`,
+    text: () => `EXPLAIN WHILE SOLVING: the student wants to understand this question; everything is explained when the solution needs it. No boards of theory, no recap.
+${SOLVING}, and once more in "spot".
+- idea: the situation as a drawing, built as its parts are named, the key idea and what it lets us do.`,
   },
   quick: {
-    includesRoleList: true,
-    text: (st) => `TYPE: QUICK (length: as the request says; 0 pauses)
-Revise directly: justify steps, define each new concept in 1 clause. No pauses/concept/picture/formula/recap boards.
-- question: read full question (not options).
-- idea: key sentence + 1-line plan (picture only if instant).
-- step (1..${st.max.step}): calc with units, box result (2 short steps may share a board).
-- answer: answer cue + 1 sense check.
-- spot: 1-sentence recognition + exact key sentence.`,
+    text: () => `QUICK SOLVE: the student knows the subject and revises. Direct and clean, no pauses.
+${SOLVING}.
+- idea: the key idea in one or two sentences, with a drawing if it makes the idea instant.
+- A term gets one clause when it is first used, no more.`,
   },
   topic: {
-    includesRoleList: true,
-    format: 'the lesson header (the design and its program) in the first turn, one board per line in the second',
-    text: (st) => `TYPE: LESSON ON ONE IDEA (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
-Design one idea in the header, then teach it:
-- hook: puzzle in words/numbers (no formula), prediction pause.
-- picture: 1 drawing of the hook's situation (3–6 parts), pause.
-- build (1..${st.max?.build ?? 3}): one new idea each (plain words → name → symbol → unit).
-- example: harder worked case via {{fact_name}}; Python computes every number.
-- mistake: slip in a student's words, broken with {{mistake_name}}.
-- try: the first practice question in full, pause, then {{try_answer}} + reason.
-- recap: key sentence, mistake to avoid, next topic.
-${TEACHING}
-${DRAWING}
-${TOPIC_DESIGN}`,
+    format: 'the header in the first turn, one board per line in the second',
+    text: (st) => `A LESSON ON ONE IDEA, usually ${st.minutes[0]}–${st.minutes[1]} minutes (${st.words[0]}–${st.words[1]} spoken words): as long as the idea needs, never padded.
+${LESSON_DESIGN}`,
   },
 };
 
 /** The writer's system prompt for one lesson style: the shared core, the style's guide, and its example lesson. */
 export function plannerSystem(style) {
   const st = effectiveStyle(style);
-  const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0]);
-  const required = Object.entries(st.required).map(([r, n]) => (n > 1 ? `${n}× ${r}` : r)).join(', ');
   const { version, style: _, label, facts, source, boards, answer, ...header } = JSON.parse(readFileSync(EXAMPLES[style], 'utf8'));
   const shownBoards = style === 'topic' ? boards : boards.filter((b) => b.role !== 'question');
   const example = [{ ...header, answer: { text: answer.text } }, ...shownBoards.map(({ derived, ...board }) => {
@@ -147,12 +147,10 @@ export function plannerSystem(style) {
   const guide = GUIDES[style];
   return `${SHARED_CORE_SYSTEM}
 
-${guide.text(st)}${guide.includesRoleList ? '' : `\nBoards in order: ${roles.map((r) => `${r}: ${st.roleText(r)}`).join(' | ')}`}
-${st.asks ? `Required: ${required}.` : 'Boards: the ones the request\'s outline lists, sized to the problem.'}${st.max ? ` Max: ${Object.entries(st.max).map(([r, n]) => `${n} ${r}`).join(', ')}.` : ''}
+${guide.text(st)}
 
-JSON Lines: ${guide.format || 'header, then one board/line'}. No fences. Omit version, style, label, facts, answer.option.
-${LAYOUT}
-EXAMPLE (${st.name}; match depth, markup, style):
+Write JSON Lines: ${guide.format || 'the header, then one board per line'}. No code fences. Leave out version, style, label, facts, answer.option.
+EXAMPLE (${st.name}): how it should feel. Match its depth and its way of talking, not its boards.
 ${example.map((line) => JSON.stringify(line)).join('\n')}`;
 }
 
@@ -267,7 +265,6 @@ export const BOARD_SYSTEM = `${SHARED_CORE_SYSTEM}
 
 SINGLE-BOARD MODE: Request says FIX or WRITE. Reply with one single-line JSON object:
 {"role":"...","title":"...","beats":[{"say":"...","show":[...],"cues":[...]}],"derived":{...}}
-${LAYOUT} ("derived" optional after "beats"; "pause": <seconds> only where allowed.)
 - Keep math short; ≤ ~6 blocks/board. FIX: change only what errors name. WRITE: match neighbours without repeating.`;
 
 function lessonBrief(plan) {
@@ -280,37 +277,38 @@ FACTS (computed by code):
 ${factTable(plan.facts)}`;
 }
 
-function boardExtras(plan, bi, board) {
+/** A board as its writer wrote it: a drawing by its lines, not by the shapes they came to. */
+export const asWritten = (board) => {
+  const drawings = new Set();
+  const beats = (board?.beats || []).map(({ show, cues, ...beat }) => ({ ...beat, ...(show?.length && { show: show.map((b) => { if (b?.type !== 'drawing') return b; drawings.add(b.id); const { type, code, panels, ...place } = b; return { draw: code, ...place }; }) }),
+    ...(cues?.length && { cues: cues.filter((c) => !(c.do === 'reveal' && drawings.has(String(c.target).split('.')[0]))) }) }));
+  return JSON.stringify({ ...board, beats });
+};
+const derivedBefore = (plan, bi) => {
   const derived = (plan.boards || []).slice(0, bi).flatMap((b) => b?.derived || []);
-  const types = [...new Set(JSON.stringify(board || {}).match(/"type":"[a-z_]+"/g) || [])].map((t) => t.slice(8, -1)).filter((t) => COMPONENTS[t]);
-  return `${derived.length ? `DERIVED (earlier boards; usable by name): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}` +
-    `${types.length ? `${catalogue({ blocks: false, components: types })}\n` : ''}`;
-}
+  return derived.length ? `DERIVED (earlier boards; usable by name): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : '';
+};
 
 export function boardRepairPrompt(plan, bi, report, { style, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
   const board = plan.boards[bi], st = effectiveStyle(style || plan.style);
   return `${lessonBrief(plan)}
-${boardExtras(plan, bi, board)}
-FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}
+${derivedBefore(plan, bi)}FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}
 ${report}
 THE BOARD:
-${JSON.stringify(board)}`;
+${asWritten(board)}`;
 }
 
-/**
- * A drawing-only repair: the one broken block with its errors, what the voice says while it is drawn, the colour key
- * and its catalogue entry. The answer is the corrected block alone (a few hundred tokens, not a whole board).
- */
-export function drawingRepairPrompt(plan, bi, ki, block, errors) {
-  const board = plan.boards[bi], say = board?.beats?.[ki]?.say || '';
-  const type = block?.type === 'figure' ? (block.items || []).map((it) => it?.type).filter((t) => COMPONENTS[t]) : [block?.type].filter((t) => COMPONENTS[t]);
-  return `FIX the drawing on board ${bi + 1} ("${board?.title || ''}"), beat ${ki + 1}. Reply with the corrected block only: one JSON object, same type and id.
-WHAT THE VOICE SAYS WHILE IT IS DRAWN: ${say}
+/** A drawing that came out empty, sent back alone: its lines, what went wrong and what the voice says while it is drawn. */
+export function drawingRepairPrompt(plan, bi, block, errors) {
+  const board = plan.boards[bi];
+  return `FIX the drawing on board ${bi + 1} ("${board?.title || ''}"): its program failed. Reply with one JSON object: {"draw":["line","line"]}.
+WHAT THE VOICE SAYS ON THIS BOARD: ${(board?.beats || []).map((b) => b?.say).join(' ')}
 COLOURS (keep): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
-${type.length ? `${catalogue({ blocks: false, components: [...new Set(type)] })}\n` : ''}ERRORS:
-${errors.map((e) => `- ${String(e.path || '').replace(/^.*?\)\.?/, '').replace(/^boards\[\d+\]\S*/, '') || 'the block'}: ${e.message}${e.fix ? ` (fix: ${e.fix})` : ''}`).join('\n')}
-THE BLOCK:
-${JSON.stringify(block)}`;
+FACTS (there by name):
+${factTable(plan.facts)}
+WHAT WENT WRONG: ${errors.join('; ')}
+THE PROGRAM:
+${block.code.join('\n')}`;
 }
 
 // ── What a board says ─────────────────────────────────────────────────────────────────────────
@@ -323,6 +321,6 @@ export function boardTexts(board) {
     else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
   };
-  for (const beat of board?.beats || []) for (const blk of beat?.show || []) walk(blk);
+  for (const beat of board?.beats || []) for (const blk of beat?.show || []) if (blk?.type === 'drawing') out.push(...COMPONENTS.drawing.texts(blk)); else walk(blk);
   return out;
 }

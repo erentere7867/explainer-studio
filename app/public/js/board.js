@@ -1,5 +1,6 @@
 // Board overlay (1920×1080): Apple Pencil/touch ink, lasso ask, animated tutor marks, screen description, and region crops.
 import { h, icon, popover, svg } from './dom.js';
+import { drawing } from './drawing.js';
 import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
 import { splitStroke, sweepTouchesPath } from './ink-erase.js';
 import { getSetting, setSetting } from './store.js';
@@ -55,6 +56,8 @@ function describe(targets, strokes, info) {
   for (const [id, t] of targets) {
     if (t.kind === 'part' && !t.text) continue;
     lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${fmtBox(t.box)}${t.text ? `: ${t.text}` : ''}`);
+    const code = t.kind === 'drawing' && t.el.querySelector('svg[data-code]')?.dataset.code;
+    if (code) lines.push(...code.split('\n').map((l) => `   | ${l}`));
   }
   if (strokes.length) {
     lines.push("The student's ink (id shape x,y w×h, over what):");
@@ -87,6 +90,40 @@ function inkRects(el) {
     if (r.width > 1 && r.height > 1) out.push(r);
   }
   return out;
+}
+
+/** The space something really takes on the board: its writing, not the column it stands in. */
+function inkBoxOf(el) {
+  const boxes = el.closest('svg') ? [] : inkRects(el);
+  if (!boxes.length) return rect(el);
+  const x = Math.min(...boxes.map((r) => r.left)), y = Math.min(...boxes.map((r) => r.top));
+  return { x, y, w: Math.max(...boxes.map((r) => r.right)) - x, h: Math.max(...boxes.map((r) => r.bottom)) - y };
+}
+
+/** Where words or a symbol stand on the board ("Q_enc", "half the radius"), or null. A single symbol has to stand alone. */
+function wordsOn(targets, said) {
+  const [, id, rest] = /^([\w.]+):(.+)$/.exec(said) || [], within = targets.get(id);
+  let want = within ? rest : said;
+  if (/\\[A-Za-z]/.test(want) && window.katex) { const el = h('span'); window.katex.render(want.replace(/^\$+|\$+$/g, ''), el, { throwOnError: false, output: 'html' }); want = el.textContent; }
+  const bare = (s) => s.replace(/[\s{}$_^*\\\u200b]/g, ''), query = bare(want);
+  if (!query) return null;
+  for (const t of within ? [within] : [...targets.values()].filter((x) => !x.parent)) {
+    const doc = t.el.ownerDocument, walk = doc.createTreeWalker(t.el, NodeFilter.SHOW_TEXT), chars = [];
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement.closest('annotation, .katex-mathml')) [...n.data].forEach((c, i) => { if (bare(c)) chars.push([c, n, i]); });
+    const flat = chars.map((c) => c[0]).join(''), letter = (c) => c && /\p{L}/u.test(c[0]);
+    for (let at = flat.indexOf(query); at >= 0; at = flat.indexOf(query, at + 1)) {
+      const first = chars[at], last = chars[at + query.length - 1];
+      // "E" is the symbol, not a letter of "Enclosed"
+      if (query.length < 3 && ((letter(first) && letter(chars[at - 1]) && chars[at - 1][1] === first[1]) || (letter(last) && letter(chars[at + query.length]) && chars[at + query.length][1] === last[1]))) continue;
+      if (!visible(first[1].parentElement)) continue;
+      const range = doc.createRange(), boxes = [];
+      for (const [, n, i] of chars.slice(at, at + query.length)) { range.setStart(n, i); range.setEnd(n, i + 1); const r = range.getBoundingClientRect(); if (r.width && r.height) boxes.push(r); }
+      if (!boxes.length) continue;
+      const x = Math.min(...boxes.map((r) => r.left)), y = Math.min(...boxes.map((r) => r.top));
+      return { x, y, w: Math.max(...boxes.map((r) => r.right)) - x, h: Math.max(...boxes.map((r) => r.bottom)) - y };
+    }
+  }
+  return null;
 }
 
 function enclosed(targets, poly) {
@@ -342,8 +379,32 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (xy) return { x: +xy[1], y: +xy[2], w: 0, h: 0, point: true };
     const n = /^ink:(\d+)$/.exec(r);
     if (n) { const s = strokes().find((x) => x.n === +n[1]); return s ? bboxOf(s.pts) : null; }
-    const t = T.get(r);
-    return t ? rect(t.el) : null;
+    const part = drawn && [...drawn.el.querySelectorAll('[data-part]')].find((g) => r === `${drawn.on}.${g.dataset.part}` || r === g.dataset.part);
+    if (part) return onLayer(part);
+    const t = !drawn && T.get(r);
+    return t ? inkBoxOf(t.el) : wordsOn(T, r);
+  }
+
+  /** Where something in this layer lies, in the board's own 1920×1080. */
+  function onLayer(el) {
+    const r = el.getBoundingClientRect(), inv = layer.getScreenCTM().inverse(), a = new DOMPoint(r.left, r.top).matrixTransform(inv), b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
+    return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+  }
+
+  /** The tutor's drawing: over the one it adds to, else where the board has room, else over the picture that is there. */
+  let drawn = null;
+  function draw({ panels, fresh, attrs: { on } }) {
+    const T = [...targets({ fresh: true })].filter(([, t]) => !t.parent), old = T.find(([id]) => id === on)?.[1] || T.findLast(([, t]) => t.kind === 'drawing')?.[1];
+    const right = Math.max(0, ...T.map(([, t]) => Math.max(...inkRects(t.el).map((r) => r.right), 0))), low = Math.max(110, ...T.map(([, t]) => t.box.y + t.box.h));
+    const area = old ? { x: old.box.x - 20, y: 90, w: old.box.w + 40, h: 900 } : right < 1080 ? { x: Math.max(1000, right + 40), y: 90, w: 1890 - Math.max(1000, right + 40), h: 900 } : low < 560 ? { x: 60, y: low + 24, w: 1800, h: 990 - low } : { x: 980, y: 90, w: 910, h: 900 };
+    drawn?.g.remove();
+    const el = drawing({ panels, fresh }, { w: area.w - 60, h: area.h - 60 }), k = Math.min(1.25, (area.w - 60) / el.size.w, (area.h - 60) / el.size.h), w = el.size.w * k, hh = el.size.h * k;
+    for (const [name, v] of Object.entries({ x: area.x + (area.w - w) / 2, y: area.y + (area.h - hh) / 2, width: w, height: hh })) el.setAttribute(name, v);
+    const g = svg('g', { class: 'mark tutor-drawing' });
+    g.append(svg('rect', { x: area.x, y: area.y, width: area.w, height: area.h, rx: 22 }), el);
+    marksG.append(g);
+    drawn = { g, el, on: on || '' };
+    return true;
   }
 
   function note(at, body) {
@@ -360,6 +421,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   }
 
   function clearMarks() {
+    drawn = null;
     for (const g of marksG.children) g.classList.add('fade');
     setTimeout(() => marksG.querySelectorAll('.fade').forEach((g) => g.remove()), 400);
   }
@@ -367,6 +429,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   function mark(tag) {
     if (!boardId) return false;
     if (tag.name === 'clear') { clearMarks(); return true; }
+    if (tag.name === 'draw') return draw(tag);
     const T = targets();
     let g;
     if (tag.name === 'note') { const at = resolve(tag.attrs.at, T); if (!at || !tag.body) return false; g = note(at, tag.body); }
@@ -426,7 +489,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setBoard(id) {
       if (id === boardId) return;
       if (cur?.kind === 'eraser') { finishErase(cur.erased); cur = null; }
-      boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); optPickG.replaceChildren(); liveG.replaceChildren();
+      boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); drawn = null; optPickG.replaceChildren(); liveG.replaceChildren();
     },
     setInk(all) {
       hydrated = true;

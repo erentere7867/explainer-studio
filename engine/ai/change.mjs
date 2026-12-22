@@ -5,10 +5,11 @@ import { buildSegment } from '../build.mjs';
 import { compileBoard } from '../plan/compile.mjs';
 import { derivedEntries } from '../plan/numbers.mjs';
 import { formatReport, isUntraced, lessonContext } from '../plan/validate.mjs';
-import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fix.mjs';
+import { degradeBoard, prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatOptions } from '../shared/text.mjs';
+import { drawBoard } from './pen.mjs';
 import { MAX_TOKENS, repairDrawing } from './writer.mjs';
-import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, boardRepairPrompt, factTable } from './prompts.mjs';
+import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, asWritten, boardRepairPrompt, factTable } from './prompts.mjs';
 import { completeWithCap, parseJsonAnswer } from './provider.mjs';
 
 export const CHANGE_KINDS = new Set(['edit', 'detour', 'slower', 'example']);
@@ -18,7 +19,7 @@ export const CHANGE_SYSTEM = `${SHARED_CORE_SYSTEM}
 YOUR TASK (the request says which):
 - edit: rewrite/modify the given board in place to match the student's exact request (simpler analogy, visual diagram, more algebra steps, tighter focus, etc.). 1 board (or 2 if splitting a dense step), same role. Keep verified facts/colours.
 - slower: rewrite the given board in more, smaller steps (each symbol/number introduced individually, calc built line by line). 1–2 boards, same role.
-- detour: 1–2 new boards clarifying the stuck point another way (picture/component, smaller step, everyday comparison). Roles: "concept" (idea/picture), "step" (calculation). Start from what the student saw; end connecting back ("Back to the lesson: ...").
+- detour: 1–2 new boards clearing up the stuck point another way (a new drawing, a smaller step, an everyday comparison). Roles: "concept" (idea/picture), "step" (calculation). Start from what the student saw; end connecting back ("Back to the lesson: ...").
 - example: 1 new concrete worked-example board right after the current board applying the same principle with fresh friendly numbers (computed via "derived" expressions over small literals or FACTS). Role: "step" or "example".
 No pauses. No answer options and no answer cue. Every number must be a FACT, question value, or "derived".
 Return one valid JSON object: { "derived": [ ...new derived values, if any ], "boards": [ ...boards ] }`;
@@ -39,7 +40,7 @@ KEY SENTENCE: ${plan.key_sentence}
 COLOURS (keep): ${Object.entries(plan.colors || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
 FACTS (computed by code):
 ${factTable(plan.facts)}
-${derived.length ? `DERIVED (defined): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}${bi > 0 ? `THE BOARD BEFORE: ${JSON.stringify(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${JSON.stringify(b)}
+${derived.length ? `DERIVED (defined): ${derived.map((d) => `${d.name} = ${d.expr}`).join('; ')}\n` : ''}${bi > 0 ? `THE BOARD BEFORE: ${asWritten(plan.boards[bi - 1])}\n` : ''}THE BOARD THE STUDENT IS ON (board ${bi + 1} of ${plan.boards.length}): ${asWritten(b)}
 
 REQUEST: ${REQUEST_LABEL[kind] || REQUEST_LABEL.detour}
 ${request ? `Student instruction: "${request}"` : ''}`;
@@ -89,26 +90,17 @@ export async function makeChange({ plan, bi, kind = 'detour', request = '', llm,
     const work = { ...plan, colors: { ...plan.colors }, boards: [...plan.boards.slice(0, insertion), ...accepted.map((x) => x.board),
       noPauses({ ...first, role: role(first) }), ...plan.boards.slice(insertion)] };
     const ctx = lessonContext({ ...work, boards: work.boards.slice(0, at) });
-    const prep = (b) => prepareBoard({ ...work, boards: work.boards.slice(0, at) }, b);
-    prep(work.boards[at]);
+    const prep = async (b) => {
+      const before = { ...work, boards: work.boards.slice(0, at) };
+      prepareBoard(before, b);
+      await drawBoard(before, b, { log: (x) => log(`change ${n}: ${x}`), repair: (block, errors) => repairDrawing(cx, { plan: work, bi: at, block, errors }) });
+    };
+    await prep(work.boards[at]);
     let r = settleBoard(work, at, ctx, null).report;
-    // Try targeted drawing repair and $0 structural degradation before a full change-repair call (leave untraced numbers for repair).
+    // What is broken beyond a fix is taken out; a repair call is left for what remains (numbers nothing computed).
     const structural = (rep) => rep.errors.filter((e) => !isUntraced(e));
     let sErrs = structural(r);
     if (sErrs.length) {
-      const drawings = degradeCost(work.boards[at], { errors: sErrs }).drawings;
-      if (drawings.length) {
-        signal?.throwIfAborted?.();
-        await Promise.all(drawings.map(async (block) => {
-          const ki = work.boards[at].beats.findIndex((beat) => Array.isArray(beat?.show) && beat.show.includes(block));
-          const si = work.boards[at].beats[ki].show.indexOf(block);
-          const fixed = await repairDrawing(cx, { plan: work, bi: at, ki, block, errors: sErrs.filter((e) => e.path.startsWith(`boards[${at}].beats[${ki}].show[${si}]`)) });
-          if (fixed && work.boards[at].beats[ki].show[si] === block) work.boards[at].beats[ki].show[si] = fixed;
-        }));
-        prep(work.boards[at]);
-        r = settleBoard(work, at, ctx, null).report;
-        sErrs = structural(r);
-      }
       for (let pass = 0; pass < 3 && sErrs.length; pass++) {
         const changes = degradeBoard(work, at, { errors: sErrs });
         if (!changes.length) break;
@@ -122,7 +114,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request = '', llm,
       const text = await ask(`change-${n}-repair-${++repairs}`, 'change-repair', BOARD_SYSTEM, [{ role: 'user', content: prompt }], { maxTokens: MAX_TOKENS.board, effort: 'none' });
       try {
         const fixed = parseJsonAnswer(text);
-        if (Array.isArray(fixed?.beats)) { work.boards[at] = noPauses({ ...fixed, role: work.boards[at].role }); prep(work.boards[at]); }
+        if (Array.isArray(fixed?.beats)) { work.boards[at] = noPauses({ ...fixed, role: work.boards[at].role }); await prep(work.boards[at]); }
       } catch (e) { log(`change ${n}: a repair was not JSON: ${e.message}`); }
       r = settleBoard(work, at, ctx, null).report;
     }

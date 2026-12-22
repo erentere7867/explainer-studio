@@ -1,6 +1,7 @@
 // The conversation with the tutor, wherever it shows: on its own page, or beside a lesson, where a reply also points at the
 // board. One conversation, one way of sending, one way of drawing what comes back.
 import { cleanQText, fill, h, icon, plural, rich, toast } from './dom.js';
+import { drawing } from './drawing.js';
 import { go } from './main.js';
 import { countdown, dayText, daysTo, examLabel, practicePath } from './plan.js';
 import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
@@ -56,9 +57,9 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
 
   /** One reply: text as it streams, marks drawn on the board, and the buttons it offers. */
   function theirs({ live = false } = {}) {
-    const body = h('div', { class: 'msg-body' }), pieces = [], marks = [], offers = h('div', { class: 'offers' }), verdict = h('div', { class: 'verdict-row', hidden: true });
-    const again = h('button', { class: 'linkish', hidden: true, onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show the marks again');
-    const m = add(h('div', { class: 'msg them' }, body, verdict, offers, again)), renderer = createStreamRenderer(body, renderReply);
+    const body = h('div', { class: 'msg-body' }), pieces = [], marks = [], offers = h('div', { class: 'offers' }), verdict = h('div', { class: 'verdict-row', hidden: true }), pictures = h('div');
+    const again = h('button', { class: 'linkish', hidden: true, onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show it on the board again');
+    const m = add(h('div', { class: 'msg them' }, body, pictures, verdict, offers, again)), renderer = createStreamRenderer(body, renderReply);
     const draw = (now) => { const stick = live && near(); renderer[now ? 'flush' : 'update'](pieces, { live: live && !now, trailing: live && !now ? h('span', { class: 'caret' }) : null, onDraw: () => { if (stick) down(true); } }); };
     return {
       add(e) {
@@ -69,11 +70,12 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
           else if (offer && !attrs.go) offers.append(h('button', { class: 'btn soft sm offer', onclick: (x) => { x.currentTarget.disabled = true; offer(attrs, label); } }, icon('sparkle'), label || 'Do it'));
         } else if (name === 'seek') { if (seek) offers.append(h('button', { class: 'btn soft sm offer seek-btn', onclick: () => { if (!seek(attrs.board - 1)) toast(`Board ${attrs.board} is not ready yet.`); } }, icon('play'), `Board ${attrs.board}${boardTitle(attrs.board - 1) ? ` · ${boardTitle(attrs.board - 1)}` : ''}`)); }
         else if (name === 'verdict') { verdict.hidden = false; fill(verdict, h('span', { class: `verdict-pill ${attrs.status}` }, icon(VERDICT[attrs.status][0]), VERDICT[attrs.status][1], attrs.mistake ? h('span', { class: 'verdict-note' }, ` · ${attrs.mistake}`) : null)); }
+        else if (name === 'draw' && !board) { const pic = drawing(e, { w: 720, h: 460 }); pictures.append(h('figure', { class: 'msg-drawing' }, pic)); if (live) down(); }
         else if (!board) return;
         else if (name === 'clear') { if (live) board.clearMarks(); }
         else { marks.push(e); if (live) board.mark(e); }
       },
-      end() { draw(true); again.hidden = !marks.length; if (!pieces.length && !offers.childElementCount && verdict.hidden) m.remove(); },
+      end() { draw(true); again.hidden = !marks.length; if (!pieces.length && !offers.childElementCount && !pictures.childElementCount && verdict.hidden) m.remove(); },
     };
   }
   const endBubble = () => { bubble?.end(); bubble = null; };

@@ -1,6 +1,6 @@
 import { B, Box, Code, H, List, M, Mol, Note, Opts, S, Svg, T, Table, dim, hl, pause, pick, show, strike } from '../dsl.mjs';
 import { LETTERS } from '../shared/text.mjs';
-import { composeFigure } from './components.mjs';
+import { composeDrawing } from './components.mjs';
 import { defaultBoardLayout } from './schema.mjs';
 
 const COLUMN = { wide: { L: 1776 }, split: { L: 916, R: 796 }, half: { L: 856, R: 856 }, model: { L: 770, R: 942 } };
@@ -12,6 +12,7 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
   held = new Set([...held].filter((h) => h.startsWith(`${bi}:`)).map((h) => h.slice(String(bi).length + 1)));
   const options = new Map();
   let optId = null;
+  const drawn = {}; // the drawing that stands in each column: a new one there takes its place
   const ns = (s) => s.replace(/\{([a-z]*)#([\w-]+)\|/g, `{$1#${p}$2|`);
   const target = (t) => p + t.replace('.', '-');
   const beats = board.beats.map((beat, ki) => {
@@ -31,15 +32,16 @@ export function compileBoard(board, bi, held = new Set(), p = `p${bi}_`) {
         case 'options': options.set(b.id, b.items.length); optId ||= o.id; items.push(Opts(b.items.map(ns), { ...o, cols: b.cols })); break;
         case 'molecule': { const { type, id, side, at, ...spec } = b; items.push(Mol(spec, o)); break; }
         default: {
-          let parts = (b.type === 'figure' ? b.items : [b]).map(({ type, id, side, at, ...params }) => ({ component: type, id, params }));
-          const fit = (f) => Math.min(MAX_SCALE, col / f.w, (o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide) / f.h);
-          let fig = composeFigure(parts, held, p), scale = fit(fig);
+          let { type, id, side, at, ...params } = b;
+          const room = { w: col, h: o.to === 'R' ? MAX_HEIGHT.R : MAX_HEIGHT.wide }, fit = (f) => Math.min(MAX_SCALE, room.w / f.w, room.h / f.h);
+          let fig = composeDrawing(id, type, params, held, p, room), scale = fit(fig);
           if (b.type === 'diagram' && scale < 1 && b.direction !== 'cycle') {
-            const turnedParts = [{ ...parts[0], params: { ...parts[0].params, direction: b.direction === 'down' ? 'right' : 'down' } }];
-            const turned = composeFigure(turnedParts, held, p);
-            if (fit(turned) > scale) { parts = turnedParts; fig = turned; scale = fit(turned); }
+            const other = { ...params, direction: b.direction === 'down' ? 'right' : 'down' }, turned = composeDrawing(id, type, other, held, p);
+            if (fit(turned) > scale) { params = other; fig = turned; scale = fit(turned); }
           }
-          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale, fig: b.type === 'figure' ? parts : parts[0] }));
+          const over = type === 'drawing' ? drawn[o.to] : undefined;
+          if (type === 'drawing') drawn[o.to] = o.id;
+          items.push(Svg(fig.w, fig.h, fig.inner, { ...o, scale, ...(over && { over, dur: 0.4 }), frames: fig.frames, code: params.code?.join('\n') }));
         }
       }
     }

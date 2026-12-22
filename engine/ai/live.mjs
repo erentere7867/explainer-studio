@@ -9,17 +9,18 @@ import { join } from 'node:path';
 import { buildSegment, livePage, warmNarration } from '../build.mjs';
 import { emit } from '../events.mjs';
 import { compileBoard } from '../plan/compile.mjs';
-import { degradeBoard, degradeCost, prepareBoard, settleBoard } from '../plan/fix.mjs';
+import { degradeBoard, prepareBoard, settleBoard } from '../plan/fix.mjs';
 import { formatReport, isBlockingLessonError, lessonContext, liveBoardReport, validateBoard, validateLesson } from '../plan/validate.mjs';
 import { readJsonSafe, readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { ttsUsage } from '../tts.mjs';
 import { checkBoard, flushChecks, untracedNumbers } from './check.mjs';
 import { SKIP_KEYS } from './prompts.mjs';
 import { atEffort } from './provider.mjs';
+import { drawBoard } from './pen.mjs';
 import { totals } from './prices.mjs';
 import { runProgram } from './program.mjs';
 import { warmPython } from './python.mjs';
-import { answerBoard, questionBoard, topicBoard } from './question-board.mjs';
+import { answerBoard, questionBoard } from './question-board.mjs';
 import { addCheck, instantiate, readTemplate } from './questions.mjs';
 import { solve, verifyAnswer } from './solve.mjs';
 import { boardsRequest, designSummary, readTopicHeader, topicSource } from './topic.mjs';
@@ -50,6 +51,8 @@ export function computePlaybackStall(boards) {
   return { initial: +initial.toFixed(1), midLesson: +midLesson.toFixed(1), total: +(initial + midLesson).toFixed(1), gaps };
 }
 
+const drawings = (board) => board.beats.flatMap((beat) => (beat.show || []).filter((b) => b.type === 'drawing'));
+
 const estBoardDur = (board) => {
   const beats = Array.isArray(board?.beats) ? board.beats : [];
   const words = beats.reduce((a, b) => a + (typeof b?.say === 'string' ? b.say.trim().split(/\s+/).filter(Boolean).length : 0), 0);
@@ -64,7 +67,7 @@ function replaceInBoard(board, find, replace) {
   const swap = (s) => { if (done || typeof s !== 'string' || !s.includes(find)) return s; done = true; return s.replace(find, () => replace); };
   const walk = (v) => {
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SKIP_KEYS.has(k) ? x : walk(x)]));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SKIP_KEYS.has(k) || k === 'panels' ? x : walk(x)]));
     return swap(v);
   };
   copy.beats = (copy.beats || []).map((beat) => (beat && typeof beat === 'object' ? { ...beat, say: swap(beat.say), ...(beat.show && { show: walk(beat.show) }) } : beat));
@@ -128,11 +131,11 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
   const source = { text: q.text, options: q.options || [], constants: constants || '' };
   warmPython();
   try {
-    // The opening board (the question read out, or the topic's card) needs no model call: it plays while the rest is made.
+    // A question's opening board (the question read out) needs no model call: it plays while the rest is made.
     emit('stage', topic ? { stage: 'designing', label: 'Planning the lesson' } : { stage: 'solving', label: 'Solving it with code' });
     const solving = !topic && solve({ q, constants, files, llm: solverLlm, outDir, log });
     if (solving) solving.catch(() => {});
-    const qb = topic ? topicBoard(topic, { style }) : questionBoard(q, { style, label });
+    const qb = topic ? null : questionBoard(q, { style, label });
     if (qb) { mark('opening board written'); place(0, { board: qb.board, held: qb.held, written: since() }); }
     const sol = topic ? { q: { id: q.id, text: '', options: [] }, solved: {}, run: { facts: {}, computed: {} }, verified: { option: null }, summary: {}, calls: [] } : await solving;
     if (!topic) mark('solved');
@@ -188,27 +191,18 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       }
       return r;
     };
-    const patchDrawings = (bi, r) => {
-      const board = plan.boards[bi];
-      return Promise.all(degradeCost(board, r).drawings.map(async (block) => {
-        const ki = board.beats.findIndex((beat) => Array.isArray(beat?.show) && beat.show.includes(block)), si = board.beats[ki].show.indexOf(block);
-        const fixed = await repairDrawing(cx, { plan, bi, ki, block, errors: r.errors.filter((e) => e.path.startsWith(`boards[${bi}].beats[${ki}].show[${si}]`)) });
-        if (fixed && board.beats[ki].show[si] === block) board.beats[ki].show[si] = fixed;
-      }));
-    };
-    // A repair call is spent only where taking the fault out would cost the board its drawing or its verified answer.
+    const draw = async (bi) => { await drawBoard(plan, plan.boards[bi], { log: (x) => log(`${q.id}: board ${bi + 1}: ${x}`), repair: (block, errors) => repairDrawing(cx, { plan, bi, block, errors }) }); };
+    // A repair call is spent only where taking the fault out would cost the board its verified answer.
     const accept = async (bi) => {
       prepare(plan.boards[bi]);
+      await draw(bi);
       let r = settle(bi);
       if (r.errors.length && r.errors.every(isLooseCue)) r = settle(bi, false);
-      if (r.errors.length && !r.errors.some(isAnswerError)) {
-        if (degradeCost(plan.boards[bi], r).drawings.length) { await patchDrawings(bi, r); prepare(plan.boards[bi]); r = settle(bi); }
-        r = degrade(bi, r);
-      }
+      if (r.errors.length && !r.errors.some(isAnswerError)) r = degrade(bi, r);
       for (let n = 0; n < maxBoardRepairs && r.errors.length; n++) {
         log(`${q.id}: board ${bi + 1} has ${r.errors.length} error(s), repairing: ${r.errors.slice(0, 4).map((e) => `[${e.code || ''}] ${e.path.replace(/^boards\[\d+\]\.?/, '')}: ${e.message}`.slice(0, 160)).join(' ; ')}`);
         const fixed = await repairBoard(cx, { plan, bi, report: r, style });
-        if (fixed) { plan.boards[bi] = fixed.board; note('normalized', ...fixed.fixes); if (fixed.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); }
+        if (fixed) { plan.boards[bi] = fixed.board; note('normalized', ...fixed.fixes); if (fixed.fixes.some((f) => f.startsWith('colors.'))) ctx = contextOf(); await draw(bi); }
         r = settle(bi);
         if (r.errors.length) r = settle(bi, false);
       }
@@ -245,7 +239,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       if (!a) return null;
       narrate(bi, a);
       const pendingCheck = check(plan, a.board, { facts, bi, llm, log, wait: 0, python: checkPython });
-      if (firstBoardAt && (publishedDur + buildingDur - (Date.now() - firstBoardAt) / 1000) < 5) flushChecks(plan, { end: false });
+      // The first board is read alone and at once; later ones wait for company while there is enough to watch.
+      if (!firstBoardAt || (publishedDur + buildingDur - (Date.now() - firstBoardAt) / 1000) < 5) flushChecks(plan, { end: false });
       const verdict = await pendingCheck;
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.confirm?.usage) cx.record('check-confirm', checks, verdict.confirm.model || atEffort(llm, 'low'), { usage: verdict.confirm.usage, ms: verdict.confirm.ms || 0 });
@@ -266,6 +261,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
         const after = replaceInBoard(board, f.find, f.replace);
         if (!after) { log(`${q.id}: check: board ${bi + 1} has no "${String(f.find).slice(0, 60)}"`); continue; }
         plan.boards[bi] = after;
+        const redrawn = drawings(after).filter((b, i) => b.code.join() !== drawings(board)[i].code.join());
+        if (redrawn.length) { // its shapes, and the cues of its parts, are worked out again
+          for (const b of redrawn) { delete b.panels; for (const beat of after.beats) if (beat.cues) beat.cues = beat.cues.filter((c) => !(c.do === 'reveal' && c.target.startsWith(`${b.id}.`))); }
+          await drawBoard(plan, after, { log: (x) => log(`${q.id}: board ${bi + 1}: ${x}`) });
+          if (drawings(after).length < drawings(board).length) { plan.boards[bi] = board; log(`${q.id}: check: a fix to a drawing of board ${bi + 1} was refused (it draws nothing)`); continue; }
+        }
         // A fix is taken only if the board still passes its checks and the fix brings no number nothing computed.
         const before = new Set(untracedNumbers(plan, board, { facts, bi })), added = untracedNumbers(plan, after, { facts, bi }).filter((t) => !before.has(t));
         const fixedReport = liveBoardReport(validateBoard(plan, bi, a.ctx));
@@ -305,6 +306,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       emit('designed', designSummary(design) || {});
       emit('stage', { stage: 'writing', label: 'Writing the lesson' });
       checkPython = design.example.python || '';
+      plan.program = [checkPython, design.scene].filter(Boolean).join('\n');
       const first = readTemplate(design.practice[0]).template;
       programRun = Promise.all([checkPython && runProgram(checkPython), first && instantiate(first, { seed: q.id })]).then(([run, made]) => {
         const turn = made?.question || null;
@@ -334,7 +336,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       ...lessonRequest({ q: sol.q, solved: sol.solved, facts, verified, style, learner, topic, qb, corrected: qb && sol.summary.corrected }),
       style, label, qb, verified, source, facts, computed, concepts: q.concepts,
       ...(topic && { boardsTurn: () => programRun }),
-      onHeader(p) { plan = p; if (topic) readDesign(); ctx = contextOf(); publish(); mark('lesson header written'); },
+      onHeader(p) { plan = p; if (topic) readDesign(); else { const { scene = [] } = plan; delete plan.scene; plan.program = [checkPython, [scene].flat().join('\n')].filter(Boolean).join('\n'); } ctx = contextOf(); publish(); mark('lesson header written'); },
       onBoard(bi) {
         if (bi === (qb ? 1 : 0)) mark('first lesson board written');
         const written = since(), settled = (accepting = accepting.then(() => accept(bi)));

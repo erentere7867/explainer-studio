@@ -10,7 +10,7 @@ export const COLORS = { blue: '#4cb4ff', orange: '#ff9a3d', green: '#3fe29b', pu
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{${v.replace('#', '##')}}{#1}`]));
 
 export const tex = (src, display = false) => texCache.getOrSet(`${display ? 1 : 0}:${src}`,
-  () => katex.renderToString(src, { displayMode: display, throwOnError: true, strict: false, trust: false, macros: { ...macros } }));
+  () => katex.renderToString(src.replace(/=\s*\?/g, '= {}\\,?'), { displayMode: display, throwOnError: true, strict: false, trust: false, macros: { ...macros } }));
 
 const STYLE_KEYS = { '**': 'b', '==': 'y', __: 'c', '~~': 'p', '^^': 'g' };
 
@@ -37,7 +37,7 @@ export function words(src) {
 }
 
 let auto = 0;
-const block = (rev, html, o = {}) => ({ kind: 'block', rev, html, id: o.id || `b${++auto}`, to: o.to || 'L', at: o.at, dur: o.dur, cls: o.cls || '', style: o.style || '' });
+const block = (rev, html, o = {}) => ({ kind: 'block', rev, html, id: o.id || `b${++auto}`, to: o.to || 'L', at: o.at, dur: o.dur, over: o.over, cls: o.cls || '', style: o.style || '' });
 
 export const T = (s, o = {}) => block('words', `<p class="txt">${words(s)}</p>`, o);
 export const H = (s, o = {}) => block('words', `<h2>${words(s)}</h2>`, o);
@@ -48,8 +48,8 @@ export const Box = (kind, title, s, o = {}) => block('words', `<div class="box $
 export const Table = (rows, o = {}) => block('rows', `<table class="tbl">${rows.map((r, i) => `<tr class="row">${r.map((c) => (i ? `<td>${words(c)}</td>` : `<th>${words(c)}</th>`)).join('')}</tr>`).join('')}</table>`, o);
 export const Code = (lines, o = {}) => block('rows', `<pre class="code">${lines.map((l) => `<div class="row">${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ' '}</div>`).join('')}</pre>`, o);
 export const Svg = (w, h, inner, o = {}) => {
-  const fig = o.fig ? ` data-fig='${escapeHtml(JSON.stringify(o.fig))}'` : '';
-  return block('draw', `<svg class="svg"${fig} viewBox="0 0 ${w} ${h}" style="width:${w * (o.scale || 1.6)}px">${inner}</svg>`, o);
+  const frames = o.frames ? ` data-frames='${escapeHtml(JSON.stringify(o.frames))}' data-code='${escapeHtml(o.code || '')}'` : '';
+  return block('draw', `<svg class="svg"${frames} viewBox="0 0 ${w} ${h}" style="width:${w * (o.scale || 1.6)}px">${inner}</svg>`, o);
 };
 export const Mol = (spec, o = {}) => block('mol', `<div class="mol" data-spec='${escapeHtml(JSON.stringify(spec))}' style="height:${spec.height || 420}px"></div>`, o);
 export const Opts = (items, o = {}) => {

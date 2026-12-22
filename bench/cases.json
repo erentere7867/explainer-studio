@@ -8,7 +8,8 @@
   { "id": "open-incline", "settings": { "explanation": "explain" },
     "text": "A 2.50 kg block is released from rest on a frictionless ramp inclined at 30.0° to the horizontal. How fast is it moving after sliding 3.00 m down the ramp?" },
   { "id": "chain-rule", "topic": "The chain rule" },
-  { "id": "gauss-sphere", "topic": "Gauss's law for spherical symmetry" }
+  { "id": "gauss-sphere", "topic": "Gauss's law for spherical symmetry" },
+    { "id": "line-integral", "topic": "Line integrals" }
  ],
  "practice": [
   { "id": "practice-gauss", "topic": "Gauss's law", "count": 3 }

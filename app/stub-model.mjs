@@ -24,6 +24,7 @@ export function answer({ messages, tools }) {
   if (said.includes('SCREEN')) {
     const id = /^- (\S+) \[/m.exec(said)?.[1];
     if (/Check my/.test(message)) return { text: 'The first line is right. The second drops a factor. <verdict status="wrong" mistake="forgot the factor 1/2"/>' };
+    if (/draw/i.test(message)) return { text: 'Look:\n<draw on="s">\narrow((0, 0), (0, V), "new")\n</draw>\nThe arrow is new. <draw>\nnothing_like_this()\n</draw>\nThat is all. <circle target="s.new"/>' };
     if (/slower/i.test(message)) return { text: 'Here it is in smaller steps. <offer kind="slower" request="smaller steps" go="yes">Slower</offer>' };
     return { text: `Look at ${id ? `<circle target="${id}"/>` : ''}this part first. With 12.01 L the numbers agree: <calc expr="V/n" unit="L/mol"/>. <seek board="1"/>` };
   }
@@ -34,6 +35,7 @@ export function answer({ messages, tools }) {
   if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };
   if (/remember (.+)/i.test(message)) return { tools: [call('remember', { changes: [{ action: 'add', text: m(/remember (.+)/i) }] })] };
   if (/never (?:learned|had) (.+)/i.test(message)) return { tools: [call('remember', { lacks: [m(/never (?:learned|had) (.+?)[.?!]*$/i)] })] };
+  if (/draw/i.test(message)) return { text: 'Here:\n<draw>\ncircle((0, 0), 1, "ball")\n</draw>\nA circle.' };
   if (/ask me/i.test(message)) return { tools: [call('ask_student', { question: 'Which exam is it?', options: ['Midterm', 'Final'] })] };
   if (/solve/i.test(message)) return { tools: [call('lesson', { from_message: true })] };
   return { text: `You said: ${message.slice(0, 200)}. And <calc expr="6*7"/> is worked out.` };

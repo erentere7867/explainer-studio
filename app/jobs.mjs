@@ -20,8 +20,9 @@ import { createRunner } from './jobs/runner.mjs';
 import { clip } from './sqlite.mjs';
 import { applyEvent, coalesce } from './state.mjs';
 
-/** Part of every shared lesson's key: raise it when lessons are written differently enough that old ones should not be reused. */
-const LESSON_VERSION = 5;
+/** Part of every shared lesson's key: raise it when lessons are written differently enough that old ones should not be reused.
+ * A student keeps an older one; asking for its idea again makes a new one. */
+const LESSON_VERSION = 6;
 const RESTARTED = 'interrupted by a server restart';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const isBusy = (l) => ['queued', 'running'].includes(l?.status);
@@ -133,7 +134,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     const settings = cleanSettings(raw, config.NARRATOR), id = identity(job, q, settings, job.userId), part = partId(qid, id.explanation);
     job.lessons ||= {};
     if (isBusy(job.lessons[part])) return { ok: true, part };
-    const base = { qid, explanation: id.explanation, settings, ideas: q.ideas || (q.teach ? [q.teach.idea] : []) };
+    const base = { qid, version: LESSON_VERSION, explanation: id.explanation, settings, ideas: q.ideas || (q.teach ? [q.teach.idea] : []) };
     const shared = sharedFor(id);
     if (shared?.key === id.key) { await giveShared(job, part, base, id.key); return { ok: true, part, cached: true }; }
     // Two students asking for the same lesson at once share one run.
@@ -213,7 +214,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
   /** A lesson on an idea: at once when one is shared for this level, otherwise made. */
   async function createLesson(user, { idea, courseId = null, settings = {} }) {
     const name = ideas.nameOf(idea), course = courseId ? memory.course(user.id, courseId) : null;
-    const had = listForUser(user).find((j) => j.kind === 'topic' && j.questions[0]?.teach?.idea === idea && ['done', 'running', 'queued'].includes(Object.values(j.lessons)[0]?.status));
+    const had = listForUser(user).find((j) => { const l = Object.values(j.lessons)[0]; return j.kind === 'topic' && j.questions[0]?.teach?.idea === idea && l?.version === LESSON_VERSION && ['done', 'running', 'queued'].includes(l.status); });
     if (had) { if (course && !had.courseId) setCourse(had, course.id); return { ok: true, job: had, part: Object.keys(had.lessons)[0], cached: true }; }
     const job = await create(blank(user, { kind: 'topic', status: 'ready', name, subject: course?.name || ideas.get(idea)?.subject || '', settings: cleanSettings(settings, config.NARRATOR),
       questions: [{ id: 't01', text: name, options: [], ideas: [idea], teach: { topic: name, idea, course: course?.name || '' } }] }), course?.id);

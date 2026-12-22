@@ -1,5 +1,6 @@
 import { spokenText } from '../shared/speech.mjs';
-import { COMPONENTS, evalExpr, exprNames } from './components.mjs';
+import { evalExpr, exprNames } from '../shared/expr.mjs';
+import { COMPONENTS } from './components.mjs';
 
 const ROUND_OK = (t) => t.replace('.', '').replace(/^0+/, '').replace(/0+$/, '').length <= 1;
 const place = (t) => (t.includes('.') ? t.split('.')[1].length : -(/0*$/.exec(t)[0].length));
@@ -115,6 +116,7 @@ export function matchNumber(t, values) {
 
 export const SKIP_KEYS = new Set(['type', 'id', 'side', 'at', 'color', 'kind', 'surface', 'direction', 'expr']);
 export function boardStrings(b) {
+  if (b.type === 'drawing') return COMPONENTS.drawing.texts(b).filter((t) => numbersIn(t).some((n) => b.code.some((line) => line.includes(n)))); // the rest was worked out by its program
   const out = [];
   const walk = (x, key) => {
     if (typeof x === 'string') { if (!SKIP_KEYS.has(key)) out.push(x); }
@@ -141,9 +143,7 @@ export function checkBoardNumbers(board, bi, values, invalidBlocks = new Set()) 
     if (typeof beat?.say !== 'string') return;
     const where = [['narration', numbersIn(spokenText(beat.say), { spoken: true }), false]];
     (Array.isArray(beat.show) ? beat.show : []).forEach((b, si) => {
-      for (const x of b?.type === 'figure' ? (Array.isArray(b.items) ? b.items : []) : [b]) {
-        if (typeof x?.type === 'string' && !invalidBlocks.has(x)) where.push([`show[${si}] (${x.type})`, boardStrings(x).flatMap((s) => numbersIn(s)), x.type === 'options']);
-      }
+      if (typeof b?.type === 'string' && !invalidBlocks.has(b)) where.push([`show[${si}] (${b.type})`, boardStrings(b).flatMap((s) => numbersIn(s)), b.type === 'options']);
     });
     for (const [what, nums, options] of where) for (const t of new Set(nums)) {
       checked++;

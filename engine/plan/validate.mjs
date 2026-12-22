@@ -8,7 +8,7 @@ import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, blockFieldSchema, effectiveSt
 
 export { STAGE_DIRECTION, shownText, spokenText };
 
-let ajvInst, planChecker, boardChecker, derivedChecker, headerChecker;
+let ajvInst, planChecker, boardChecker, headerChecker;
 const getAjv = () => (ajvInst ||= new Ajv({ allErrors: true, strict: false }));
 const getCheckPlan = () => (planChecker ||= getAjv().compile(planSchema));
 const fieldCheckers = new Map();
@@ -40,15 +40,11 @@ function blockTexts(b) {
 export function cueTargetIndex(board) {
   const ids = new Map();
   const add = (id, target) => ids.set(id, ids.has(id) ? { kind: 'broken' } : target);
-  const visit = (block, inFigure = false) => {
+  const visit = (block) => {
     if (!block || typeof block !== 'object') return;
     const { type, id, side, at, ...fields } = block;
-    if (type === 'figure' && !inFigure) {
-      if (fieldsOf(type)(fields)) fields.items.forEach((item) => visit(item, true));
-      return;
-    }
     const component = Object.hasOwn(COMPONENTS, type);
-    if (inFigure ? !component : !component && !Object.hasOwn(BLOCKS, type)) return;
+    if (!component && !Object.hasOwn(BLOCKS, type)) return;
     const hasId = typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(id);
     if (!fieldsOf(type)(fields)) {
       if (hasId) add(id, { kind: 'broken' });
@@ -97,7 +93,6 @@ const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫π
 
 const boardSchema = planSchema.properties.boards.items;
 const getCheckBoardShape = () => (boardChecker ||= getAjv().compile(boardSchema));
-export const isDerivedList = (v) => (derivedChecker ||= getAjv().compile(boardSchema.properties.derived))(v);
 const getCheckHeaderShape = () => (headerChecker ||= getAjv().compile({
   ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')),
@@ -119,10 +114,20 @@ export function validateHeader(header) {
   return { ok: !errors.length, errors, warnings: [] };
 }
 
-export const blockLoad = (blk) => (COMPONENTS[blk?.type] || ['figure', 'sketch', 'diagram', 'field'].includes(blk?.type) ? 4
+export const blockLoad = (blk) => (COMPONENTS[blk?.type] ? 4
   : blk?.type === 'code' ? 1 + (blk.lines?.length || 0) / 3 : blk?.type === 'table' ? 1 + (blk.rows?.length || 0) / 2
     : blk?.type === 'list' ? 0.7 * (blk.items?.length || 1) : blk?.type === 'box' ? 1.5 : 1);
 export const COLUMN_LOAD = 7;
+/** A board's blocks, without the drawings that take the place of one already in their column. */
+export function standing(board) {
+  const drawn = new Set();
+  return (board?.beats || []).flatMap((beat) => (Array.isArray(beat?.show) ? beat.show : [])).filter((b) => {
+    if (b?.type !== 'drawing') return b && typeof b === 'object';
+    const side = b.side === 'right' ? 'R' : 'L', first = !drawn.has(side);
+    drawn.add(side);
+    return first;
+  });
+}
 
 export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
   const errors = [], warnings = [], board = plan.boards?.[bi], bpath = `boards[${bi}]`;
@@ -144,7 +149,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     for (const m of s.matchAll(/\\(blue|orange|green|purple|grey)\{/g)) checkColor(path, m[1]);
     try { words(s); } catch (e) { err(path, `TeX error: ${e.message.split('\n')[0]}`, 'fix the $...$ maths (balanced braces, valid commands; \\ce{} for chemistry)'); }
   };
-  const ids = new Map(), invalidBlocks = new Set(), load = { L: 0, R: 0 };
+  const ids = new Map(), invalidBlocks = new Set(), load = { L: 0, R: 0 }, stands = new Set(standing(board));
   const addId = (path, id, info) => { if (ids.has(id)) err(path, `id "${id}" is used twice on this board`, 'give every block, component and highlightable phrase on a board its own id'); ids.set(id, info); };
   let blocks = 0, boardWords = 0, boardPause = 0;
 
@@ -152,16 +157,14 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     const kpath = `${bpath}.beats[${ki}]`;
     (beat.show || []).forEach((blk, si) => {
       const path = `${kpath}.show[${si}] (${blk.type})`;
-      blocks++; load[blk.side === 'right' ? 'R' : 'L'] += blockLoad(blk);
-      const checkBlock = (b, p, inFigure) => {
+      if (stands.has(blk)) { blocks++; load[blk.side === 'right' ? 'R' : 'L'] += blockLoad(blk); }
+      const checkBlock = (b, p) => {
         const { type, id, side, at, ...fields } = b, isComp = !!COMPONENTS[type];
         if (!BLOCKS[type] && !isComp) return err(p, `unknown block type "${type}"`);
-        if (inFigure && !isComp) return err(p, `a figure can only hold components, not "${type}"`);
-        if (inFigure && (side || at)) err(p, 'items inside a figure cannot have side or at', 'put side/at on the figure block itself');
         const check = fieldsOf(type);
         if (!check(fields)) {
           invalidBlocks.add(b);
-          for (const e of ajvMessages(check.errors, p)) errors.push({ ...e, ...(isComp && { fix: `see the ${type} example in the catalogue` }) });
+          for (const e of ajvMessages(check.errors, p)) errors.push(e);
           if (id && !ids.has(id)) ids.set(id, { kind: 'broken' });
           return;
         }
@@ -172,8 +175,8 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
           try { parts = partNames(type, fields); } catch (e) { err(p, `cannot draw: ${e.message}`); }
           for (const x of COMPONENTS[type].check?.(fields) || []) err(p, x.message, x.fix);
           if (id) addId(p, id, { kind: 'component', type, parts });
-          for (const c of componentColors(fields)) checkColor(p, c);
-          walkLabels(fields, (k, v) => {
+          if (type !== 'drawing') for (const c of componentColors(fields)) checkColor(p, c);
+          if (type !== 'drawing') walkLabels(fields, (k, v) => {
             if (/\$|\\/.test(v)) err(p, `drawing labels are plain text: "${k}":"${v}"`, 'write symbols directly (ΔV, m³, °C) without $ or backslashes');
           });
         } else {
@@ -196,12 +199,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         }
         checkAt(p, at, beat.say);
       };
-      if (blk.type === 'figure') {
-        const { type, side, at, id, ...fields } = blk, check = fieldsOf('figure');
-        if (!check(fields)) { errors.push(...ajvMessages(check.errors, path)); return; }
-        checkAt(path, at, beat.say);
-        fields.items.forEach((it, k) => checkBlock(it, `${path}.items[${k}] (${it.type})`, true));
-      } else checkBlock(blk, path, false);
+      checkBlock(blk, path);
     });
   });
 
@@ -220,7 +218,7 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
         if (cue.do === 'answer' && board.role === 'answer') res.answerCue = { board: board.role, letter: part };
       } else if (cue.do === 'reveal') {
         if (t.kind !== 'component' || !part) return err(path, 'reveal needs a component part, like "s.step"', t.kind === 'component' ? `parts of ${head}: ${t.parts.join(', ')}` : undefined, { code: 'REVEAL_NEEDS_PART', head });
-        if (!t.parts.includes(part)) return err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}${t.type === 'sketch' ? `. The voice names "${part}" here, so it must be drawn: add a shape {"id":"${part}","kind":...} to the "shapes" list of the sketch block "${head}" where it is first shown (a beat cannot add shapes later), and keep this cue. Do not return the board unchanged` : ''}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
+        if (!t.parts.includes(part)) return err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
         res.held.add(`${bi}:${cue.target}`);
       } else if (part) {
         if (t.kind === 'component' && !t.parts.includes(part)) err(path, `${head} (${t.type}) has no part "${part}"`, `its parts: ${t.parts.join(', ')}`, { code: 'UNKNOWN_PART', head, type: t.type, part });
@@ -245,7 +243,6 @@ export function validateBoard(plan, bi, ctx = lessonContext(plan)) {
     if (beat.pause) { res.pauses++; boardPause += beat.pause; if (beat.pause < 3) warn(kpath, `a ${beat.pause} s pause is too short to try anything`, 'use 4–6 s, 6–7 s for recap questions'); }
   });
 
-  if (ctx.key && style.keyOn?.includes(board.role) && !res.keyCount) err(bpath, `the ${board.role} board never says the key sentence word for word`, `end one beat's "say" with exactly: ${plan.key_sentence}`);
   if (style.asks === 'topic' && Math.max(load.L, load.R) > COLUMN_LOAD) err(bpath, 'too much in one column to fit the board', 'a drawing or a code block takes half a column. Keep the drawing whole, with every shape the voice names, and put the writing in the column the drawing is not in (a block without "side" is on the left, "side": "right" on the right); keep at most three short blocks in the drawing\'s own column, or move part of the writing to its own board', { code: 'COLUMN_FULL' });
   if (blocks > 8) warn(bpath, `${blocks} blocks on one board`, 'keep a board to about six items with one focal area; split it');
   const secs = boardWords / WORDS_PER_SECOND + boardPause;
@@ -292,11 +289,11 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   const err = (path, message, fix) => errors.push({ path, message, fix });
   const warn = (path, message, fix) => warnings.push({ path, message, fix });
   let rank = 0, last = null;
-  const counts = {}, opener = plan.boards[0]?.role === style.opener ? 1 : 0; // the engine's opening card is outside the template
+  const counts = {};
   plan.boards.forEach((b, i) => {
-    if (i < opener) return;
     const r = style.ranks[b.role], path = `boards[${i}] ("${b.title}")`;
     counts[b.role] = (counts[b.role] || 0) + 1;
+    if (style.free && r) return;
     if (!r) return err(path, `role "${b.role}" is not part of the ${style.name} style`, `use one of: ${Object.keys(style.ranks).join(', ')}`);
     if (r[1] < rank) err(path, `a "${b.role}" board cannot come after a "${last}" board`, `order the boards as the template does: ${Object.keys(style.ranks).sort((a, c) => style.ranks[a][0] - style.ranks[c][0]).join(' → ')}`);
     rank = Math.max(rank, r[0]); last = b.role;
@@ -304,8 +301,8 @@ export function validateLesson(plan, boards, ctx = lessonContext(plan)) {
   const required = plan.budget?.roles ? Object.fromEntries(Object.entries(style.required).filter(([r]) => plan.budget.roles.includes(r))) : style.required;
   for (const [role, n] of Object.entries(required)) if ((counts[role] || 0) < n) err('boards', `the ${style.name} style needs ${n > 1 ? `${n} "${role}" boards` : `a "${role}" board`}`, `add it: ${style.roleText(role)}`);
   for (const [role, n] of Object.entries(style.max || {})) if ((counts[role] || 0) > n) err('boards', `${counts[role]} "${role}" boards; the ${style.name} style allows at most ${n}`, `merge ${role} boards: each board can carry two short ${role === 'step' ? 'calculations' : 'points'}`);
-  const first = style.first || 'question';
-  if (plan.boards[opener]?.role !== first) err(`boards[${opener}]`, `the first board must be the ${first}`, style.roleText(first));
+  const first = 'question';
+  if (!style.free && plan.boards[0]?.role !== first) err('boards[0]', `the first board must be the ${first}`, style.roleText(first));
   const lastBoard = plan.boards.at(-1);
   if (Array.isArray(lastBoard?.beats) && lastBoard.beats.at(-1)?.pause) err(`boards[${plan.boards.length - 1}].beats[${lastBoard.beats.length - 1}]`, 'pause on the last beat: nothing reveals the answer', 'follow every pause with a beat that gives the answer');
 

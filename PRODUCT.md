@@ -15,7 +15,7 @@ An all-in-one STEM study app. A student names a topic or sends a question (typed
 ## Positioning
 What a chat with a model cannot do:
 - **Numbers that are worked out, not written.** Every number in a lesson, a tutor's reply or a practice question comes from a program that ran, and practice answers are worked out twice, independently.
-- **A lesson, not a wall of text.** Maths, drawings and 3D models appear on the board word by word with the narration, with pauses to try it yourself.
+- **A lesson, not a wall of text.** Maths, drawings and 3D models appear on the board word by word with the narration, with pauses to try it yourself. Drawings are worked out from the lesson's own numbers, and the tutor draws into them when you ask.
 - **One tutor that knows the student.** The same tutor in the chat and beside every lesson: it sees the board, the student's ink and photos of their work, draws on the board, remembers what matters, and does things (starts lessons and practice, keeps courses, exams and reminders).
 - **A plan that follows from the evidence.** Courses are lists of ideas; what is shaky or fading, and the days left to the exam, decide what comes next.
 

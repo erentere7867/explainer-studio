@@ -1,14 +1,14 @@
 // Boards put right after they are fitted to the schema (fit.mjs): text and TeX, cues, numbers, layout, and what cannot stand taken out.
 import { COLORS } from '../dsl.mjs';
 import { SPOKEN_SYMBOL, STAGE_DIRECTION, VOICE_DIRECTION, mapSpoken, sayAloud, sayMarkup, speakFormulas, speakSymbols, spokenFormula, spokenSymbol } from '../shared/speech.mjs';
-import { plainExpr } from '../shared/expr.mjs';
+import { evalExpr, exprNames, parseExpr, plainExpr } from '../shared/expr.mjs';
 import { mathSpans, splitMath, unmarked } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
-import { COMPONENTS, evalExpr, exprNames, parseExpr } from './components.mjs';
+import { COMPONENTS } from './components.mjs';
 import { fitBoard } from './fit.mjs';
 import { SKIP_KEYS, addDerived, buildScope, matchNumber, numbersIn } from './numbers.mjs';
 import { BLOCKS, CUES, QUANTITY_COLORS, effectiveStyle } from './schema.mjs';
-import { COLUMN_LOAD, blockLoad, cueTargetIndex, shownText, validateBoard } from './validate.mjs';
+import { COLUMN_LOAD, blockLoad, standing, cueTargetIndex, shownText, validateBoard } from './validate.mjs';
 
 export { speakSymbols, spokenFormula };
 
@@ -147,7 +147,6 @@ export function resolveInlineCalc(board, scope = {}) {
   const resolveBlock = (blk) => {
     if (!blk || typeof blk !== 'object' || blk.type === 'code') return;
     if (blk.type === 'math' && typeof blk.tex === 'string') blk.tex = replaceCalc(blk.tex, { inMath: true });
-    else if (blk.type === 'figure' && Array.isArray(blk.items)) blk.items.forEach(resolveBlock);
     else eachString(blk, (x) => (typeof x === 'string' && x.includes('{{') ? splitMath(x).map((p, i) => replaceCalc(p, { inMath: i % 2 === 1 })).join('') : undefined));
   };
   for (const beat of board.beats || []) {
@@ -161,7 +160,6 @@ export function resolveInlineCalc(board, scope = {}) {
 
 // ── Schema coercion and single-pass board normalization ────────────────────────────────────────
 
-const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 
 export function normalize(plan, { preserve = false } = {}) {
   const fixes = [], scope = {}, textFacts = new Set();
@@ -388,7 +386,7 @@ function recoverBoardCues(board, bi, { invalidTargetsOnly = false, uniqueTiming 
     if (typeof beat?.say !== 'string' || !Array.isArray(beat.cues)) continue;
     const shown = shownText(beat.say), removed = new Set();
     for (const [ci, cue] of beat.cues.entries()) {
-      if (!cue || !Object.hasOwn(CUES, cue.do) || (invalidTargetsOnly && typeof cue.target === 'string')) continue;
+      if (!cue || !CUES.includes(cue.do) || (invalidTargetsOnly && typeof cue.target === 'string')) continue;
       const path = `boards[${bi}].beats[${ki}].cues[${ci}] (${cue.do} ${cue.target ?? ''})`;
       const record = (action, from, to) => changes.push({ action, path, from, ...(to !== undefined && { to }) });
       if (!invalidTargetsOnly && !preserve && cue.do === 'reveal' && typeof cue.target === 'string' && !cue.target.includes('.') && ['block', 'phrase'].includes(ids.get(cue.target)?.kind)) {
@@ -464,64 +462,10 @@ function answerCue(board, letter, options) {
   return `${wrong ? `answer cue picked ${wrong}; ` : ''}answer cue on ${id}.${letter}${blocks.length ? '' : ' (options shown)'}`;
 }
 
-// A figure is 2–3 catalogue drawings side by side. Writers fill it with anything: writing (moved out beside it), sketch
-// shapes typed as blocks (gathered into one sketch), `{"type":"component","component":"incline"}` (read as the incline).
-const SHAPE_KINDS = new Set(['point', 'segment', 'arrow', 'circle', 'arc', 'angle', 'rect', 'polygon', 'curve', 'brace', 'label']);
-const pairsOf = (s) => [s.at, s.from, s.to, ...(Array.isArray(s.points) ? s.points : [])].filter(isPair);
-
-function salvageFigure(fig) {
-  if (fig?.type !== 'figure' || !Array.isArray(fig.items)) return null;
-  const drawings = [], beside = [], shapes = [];
-  for (const raw of fig.items) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-    const it = { ...raw };
-    const alias = it.type === 'component' && [it.component, it.kind, it.name].find((t) => typeof t === 'string' && COMPONENTS[t]);
-    if (alias) { it.type = alias; for (const k of ['component', 'name']) delete it[k]; if (it.kind === alias) delete it.kind; }
-    delete it.side;
-    if (typeof it.at === 'string') delete it.at;
-    if (COMPONENTS[it.type]) drawings.push(it);
-    else if (SHAPE_KINDS.has(it.type) || SHAPE_KINDS.has(it.kind)) {
-      const { type, ...shape } = it;
-      shapes.push({ ...shape, id: String(shape.id || `${shape.kind || type}${shapes.length + 1}`), kind: SHAPE_KINDS.has(it.kind) ? it.kind : type });
-    } else if (BLOCKS[it.type] && it.type !== 'figure') beside.push(it);
-  }
-  if (shapes.length) {
-    const pts = shapes.flatMap(pairsOf), xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
-    const span = (v) => (v.length ? [Math.floor(Math.min(...v)) - 1, Math.ceil(Math.max(...v)) + 1] : [0, 10]);
-    drawings.push({ type: 'sketch', id: `${fig.id || 'fig'}_sketch`, x: span(xs), y: span(ys), shapes: shapes.slice(0, 24) });
-  }
-  const placed = (b) => ({ ...b, ...(fig.side && { side: fig.side }) });
-  if (!drawings.length) return beside.map(placed);
-  const drawing = drawings.length === 1 ? { ...drawings[0], ...(fig.at && { at: fig.at }) } : { type: 'figure', ...(fig.id && { id: fig.id }), items: drawings.slice(0, 3), ...(fig.at && { at: fig.at }) };
-  return [placed(drawing), ...beside.map(placed)];
-}
-
 export function fixBoard(plan, bi, report, { values = [], verified = null, options = plan.source?.options || [], scope = null, preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {
   const board = plan.boards[bi], fixes = [];
   if (!board || typeof board !== 'object') return fixes;
   const beats = Array.isArray(board.beats) ? board.beats : [];
-  for (const [ki, beat] of beats.entries()) {
-    if (!Array.isArray(beat?.show)) continue;
-    for (let si = beat.show.length - 1; si >= 0; si--) {
-      const fig = beat.show[si], path = `boards[${bi}].beats[${ki}].show[${si}] (figure)`;
-      const broken = report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.items`));
-      if (fig?.type === 'figure' && broken) {
-        const salvaged = salvageFigure(fig);
-        if (salvaged && JSON.stringify(salvaged) !== JSON.stringify([fig])) { beat.show.splice(si, 1, ...salvaged); fixes.push(`${path}: figure salvaged into ${salvaged.map((b) => b.type).join(' + ') || 'nothing'}`); continue; }
-      }
-      if (fig?.type !== 'figure' || !Array.isArray(fig.items) || !fig.items.length
-        || Object.keys(fig).some((k) => !['type', 'id', 'side', 'at', 'items'].includes(k))
-        || !report.errors.some((e) => e.path === path || e.path.startsWith(`${path}.`))) continue;
-      const { items, id, side, at } = fig;
-      if ((at !== undefined && typeof at !== 'string') || !items.every((it) => it && !Array.isArray(it) && !it.side && !it.at)) continue;
-      if (items.length === 1 && (Object.hasOwn(COMPONENTS, items[0].type) || (Object.hasOwn(BLOCKS, items[0].type) && items[0].type !== 'figure'))) {
-        if (id && items[0].id && id !== items[0].id) continue;
-      } else if (!(items.length > 1 && !id && items.every((it) => Object.hasOwn(BLOCKS, it.type) && it.type !== 'figure'))) continue;
-      beat.show.splice(si, 1, ...items.map((it) => ({ ...(id && { id }), ...it, ...(side && { side }), ...(at && { at }) })));
-      fixes.push(`${path}: unwrapped figure`);
-    }
-  }
-  if (fixes.length) return fixes;
   const evalScope = scope ? { ...scope } : buildScope(plan, bi + 1).scope;
   const localValues = [...values], nonOptionValues = localValues.filter((v) => !v.option);
   const fix = (path, what) => fixes.push(`${path}: ${what}`);
@@ -681,23 +625,13 @@ export function closeLists(s) {
 // ── Degrade instead of drop ────────────────────────────────────────────────────────────────────
 
 const LIGHT_FIRST = ['note', 'heading', 'text', 'list', 'table', 'math', 'box', 'code'];
-const isDrawing = (blk) => Boolean(COMPONENTS[blk?.type]) || blk?.type === 'figure' || blk?.type === 'molecule';
+const isDrawing = (blk) => Boolean(COMPONENTS[blk?.type]) || blk?.type === 'molecule';
 const errorAt = (e) => /^boards\[\d+\]\.beats\[(\d+)\]\.(show|cues)\[(\d+)\]/.exec(e?.path || '');
-
-/** What degradeBoard would take out, without changing the board: the drawings among it decide whether a repair is worth a call. */
-export function degradeCost(board, report) {
-  const lost = [];
-  for (const e of report.errors) {
-    const m = errorAt(e);
-    if (m?.[2] === 'show') { const blk = board?.beats?.[m[1]]?.show?.[m[3]]; if (blk && !lost.includes(blk)) lost.push(blk); }
-  }
-  return { blocks: lost, drawings: lost.filter(isDrawing) };
-}
 
 /**
  * The last resort before a board would be dropped: take out exactly what the remaining errors point at (a broken
  * block and the cues aimed at it, a broken cue, a broken derived value), clean markup out of narration, give a
- * duplicate id a new name, lighten an overfull column, and add the key sentence where the style requires it. A board
+ * duplicate id a new name, and lighten an overfull column. A board
  * that keeps its narration and what is still valid plays; a dropped board costs a rewrite call and leaves a gap.
  * Returns what changed (empty when nothing could be done).
  */
@@ -723,9 +657,6 @@ export function degradeBoard(plan, bi, report) {
       continue;
     }
     if (e.code === 'COLUMN_FULL') done.push(...balanceColumns(board, bi, { drop: true }));
-    const key = /never says the key sentence word for word/.test(e.message) && plan.key_sentence;
-    const last = board.beats.at(-1);
-    if (key && last && typeof last === 'object') { last.say = `${String(last.say || '').trim()} ${key}`.trim(); done.push(`boards[${bi}]: key sentence added to the last beat`); }
   }
   if (Array.isArray(board.derived)) board.derived = board.derived.filter(Boolean);
   board.beats.forEach((beat, k) => {
@@ -753,7 +684,7 @@ export function degradeBoard(plan, bi, report) {
 // Greedy 2-column bin-packer: keeps drawings whole, balances writing across left/right while keeping order,
 // and in drop mode removes the lightest un-id'd writing from any column still over COLUMN_LOAD.
 function balanceColumns(board, bi, { drop = false } = {}) {
-  const all = board.beats.flatMap((beat) => (Array.isArray(beat.show) ? beat.show : [])).filter((b) => b && typeof b === 'object');
+  const all = standing(board);
   if (!all.length) return [];
   const load = { L: 0, R: 0 }, plan = new Map(), total = all.reduce((s, b) => s + blockLoad(b), 0);
   const target = Math.min(COLUMN_LOAD, Math.ceil(total / 2));
@@ -775,7 +706,8 @@ function balanceColumns(board, bi, { drop = false } = {}) {
   for (const b of all) {
     const next = plan.get(b);
     if (sideOf(b) !== next) {
-      if (next === 'R') b.side = 'right'; else delete b.side;
+      const was = sideOf(b), with_ = b.type === 'drawing' ? board.beats.flatMap((beat) => beat.show || []).filter((x) => x?.type === 'drawing' && sideOf(x) === was) : [b];
+      for (const x of with_) if (next === 'R') x.side = 'right'; else delete x.side; // the drawings that follow in its place go with it
       moved++;
     }
   }

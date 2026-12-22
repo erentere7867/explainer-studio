@@ -319,12 +319,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .explore-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; touch-action: none; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .explore-bar { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-lg); background: var(--surface-2); }
 .explore-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.explore-switch, .explore-curves { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.explore-switch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
 .explore-readout { flex: 1 1 200px; min-width: 0; font-size: var(--fs-sm); color: var(--ink); }
 .explore-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 .explore-ctx:empty { display: none; }
-.explore-slider { flex: 1 1 220px; display: flex; align-items: center; gap: var(--s3); }
-.explore-slider input[type=range] { flex: 1; min-width: 120px; }
 .explore-bar .btn.sm, .pause-bar .btn { min-height: var(--touch); }
 .screen { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--board); box-shadow: var(--shadow-2); touch-action: manipulation; overscroll-behavior: none; container-type: size; }
 .board-content { position: absolute; inset: 0; transform-origin: 0 0; }
@@ -341,6 +339,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .building .inner { width: min(420px, 90%); display: grid; gap: var(--s3); text-align: center; }
 .building h3 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.01em; }
 .building p { margin: 0; color: #a3afc4; font-size: var(--fs-sm); }
+.building .hook { color: #e9edf5; font-size: var(--fs-md); line-height: 1.5; }
 .building .progress { background: rgba(255, 255, 255, .1); }
 .building .progress > i { background: linear-gradient(90deg, #5ad1ff, #9d8cff); }
 .building .steps { display: grid; gap: 6px; text-align: left; margin-top: var(--s2); font-size: var(--fs-sm); color: #8e99ae; }
@@ -391,6 +390,16 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .board-layer .note-in { animation: note-in .45s var(--ease) both; }
 .board-layer .sweep { animation: sweep .5s var(--ease) both; }
 .board-layer .mark { transition: opacity .35s; }
+/* A drawing by the pen (engine/shared/pen.mjs) outside the lesson's own page: the board's colours and faces. */
+.pen { --q-blue: #4cb4ff; --q-orange: #ff9a3d; --q-green: #3fe29b; --q-purple: #cf8cff; --q-grey: #a9a9a4; --yellow: #ffd84a; --pink: #ff6b98; --ink: #f4f4f1; --muted: #8b8b86; --bg: #000; overflow: visible; }
+.pen text { font-family: Inter, sans-serif; }
+.pen text.halo { paint-order: stroke; stroke: #000; stroke-width: 7px; stroke-linejoin: round; }
+.pen .sym { font-family: KaTeX_Math, 'Times New Roman', serif; font-style: italic; font-weight: 400; font-size: 1.12em; }
+.pen .comes { animation: pen-comes .45s var(--ease) both; }
+@keyframes pen-comes { from { opacity: 0; } }
+.tutor-drawing > rect { fill: #000; stroke: #e08cff; stroke-width: 3; stroke-opacity: .55; }
+.msg-drawing { margin: var(--s2) 0 0; padding: var(--s4); border-radius: var(--r-lg); background: #000; }
+.msg-drawing svg { display: block; width: 100%; max-height: 420px; }
 @keyframes mark-draw { to { stroke-dashoffset: 0; } }
 @keyframes note-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes sweep { from { transform: scaleX(0); } }

@@ -2,6 +2,7 @@
 // what it can do. It acts on its own; only something that uses up one of the student's lessons is asked first. Dates,
 // plans, prices and numbers are worked out here, never by the model.
 import { lessonRecord, hashScreen } from '../engine/ai/board.mjs';
+import { PEN_RULES } from '../engine/ai/pen.mjs';
 import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
 import { DAY, dayOf } from './learner.mjs';
@@ -21,26 +22,35 @@ HOW YOU WORK
 - When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there.
 
 WHAT TO USE
-- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To be taught an idea ("teach me", "I don't know X at all"): lesson, with idea.
+- A picture ("draw…", "show me", "what does … look like"), or something they do not get ("what is flux?", "why…?", "I don't understand X"): answer it here, in a few sentences with a drawing (<draw>, below). No lesson; at most say that you can teach it in one.
+- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To be taught an idea from the start ("teach me", "a lesson on", "I never learned X"): lesson, with idea.
 - Quiz me, test me, practice, mock exam: practise.
 - What to do today, a plan, how ready am I: what_next. The app itself plans every day from what a course covers, its exam and what they know. To plan a course, make sure it has its exam (exam) and what it covers (course, in teaching order: from the student, their notes or the usual syllabus); then say what the first days are.
 - What they got wrong, their lessons, what was said earlier: look_up.
-- Why, how, what is, one step of something: explain it in chat in a few sentences, without a lesson.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
 BESIDE A LESSON
 The message holds THE LESSON once, then SCREEN: the ids and places of what is on the board (1920×1080) and their own ink (ink:1, ink:2…). "Here", "this" and "why" are about the board.
 - Answer straight away in 2–5 short plain sentences, with the lesson's own words, colours and symbols. No tool is needed to explain.
 - "I didn't understand here": explain the point being made in another way (a smaller step, an everyday picture); do not repeat the narration.
-- Point with 1–4 tags, each right before the words about it: <circle target="id"/> <underline target="id"/> <box target="id"/> <highlight target="id"/> <arrow from="id|x,y" to="id|x,y"/> <tick at="id|ink:N"/> <cross at="id|ink:N"/> <clear/> <note at="id|x,y">at most 5 words or one short equation, plain text, on empty space</note>. <seek board="N"/> is a button to board N.
+- Point while you talk, with 1–4 tags, each right before the words about it: <circle target="…"/> <underline target="…"/> <box target="…"/> <highlight target="…"/> <arrow from="…" to="…"/> <tick at="…"/> <cross at="…"/> <clear/> <note at="…">at most 5 words or one short equation, plain text</note>. A place is an id from SCREEN, or the words or the symbol themselves as they stand on the board (target="Q_enc", target="half the radius"; with the id in front when they are there twice: target="b2:Q_enc"), or x,y for empty space. Point at the exact term, not at the whole line it is in.
+- Often a drawing says more than sentences: draw it (DRAWING, below). To add to a drawing that is on the board, <draw on="its id">more lines</draw>: its own lines stand under it in SCREEN, and yours go on from there, in the same coordinates. Without "on" it is a new drawing beside what is on the board. <seek board="N"/> is a button to board N.
 - Check their work line by line against the lesson: <tick at="ink:N"/> or <cross at="ink:N"/> on board ink, ✓ or ✗ for a photo; name the first mistake with a hint, not the whole answer; end with <verdict status="right|partial|wrong" mistake="their slip in 3–8 words"/>. Say so if you cannot read it.
 - Change the lesson with <offer kind="slower|detour|example|edit|quiz" request="what the board writer should do">short label</offer>, at most one, at the end: slower = this board again in smaller steps, detour = a new board that clears this up, example = another worked example, edit = this board rewritten as they ask, quiz = checked questions. It is a button; add go="yes" when they asked for exactly that, and it starts by itself.
+
+DRAWING
+<draw>
+line
+line
+</draw>
+draws a picture, anywhere in a reply: on the board beside a lesson, else in the message. (The draw tool does the same with the same lines.) Use it when they ask for a picture, and whenever something is easier seen than said (a situation, a direction, a graph, a circuit, a field, where a term comes from). Say what to look at right after it. It is a short Python program; beside a lesson it has the lesson's FACTS by name.
+${PEN_RULES}
 
 NUMBERS
 Never calculate in your head: <calc expr="…" unit="…"/> does it in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)). Beside a lesson, expr may name its FACTS (vars="T=300" tries another value), and every other number you write must be a FACT, in the question or on the board.
 
 STYLE
-Short and plain: 1–3 sentences or a brief list. Start with the answer. No praise, preamble, headings, tables, emoji or filler. Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
+Short and plain: 1–3 sentences or a brief list. Start with the answer. No praise, preamble, headings, tables, emoji or filler; never a picture made of characters. Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
@@ -107,8 +117,18 @@ export const TOOLS = [
     },
   },
   {
+    name: 'draw', closes: true,
+    description: 'Draw a picture for the student: the same as <draw> in a reply. Write what it shows in the same message, before the call.',
+    parameters: obj({ lines: list('The drawing\'s Python lines (DRAWING).'), on: str('Beside a lesson: the id of the drawing on the board to add to.') }, ['lines']),
+    async run({ lines, on }, c) {
+      const { pic, errors, shows } = await c.draw(lines, on);
+      if (!pic) throw bad(`it drew nothing: ${errors.join('; ') || 'there is no shape in it'}. Put the lines right and call draw again`);
+      return { content: `Drawn, and the student sees it: ${shows}.${errors.length ? ` Left out: ${errors.join('; ')}.` : ''}`, ui: { draw: pic } };
+    },
+  },
+  {
     name: 'lesson', ends: true, closes: true,
-    description: 'Start a narrated board lesson, on a problem (from_message, or question) or on one idea to learn (idea). Free ones start at once; otherwise the student is asked first.',
+    description: 'Start a narrated board lesson of several minutes, on a problem to solve (from_message, or question) or on one idea to learn from the start (idea); not for a picture or a short explanation, which go in your message. Free ones start at once; otherwise the student is asked first.',
     parameters: obj({
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
       question: str('The whole problem, only when it is not their latest message.'),
@@ -304,6 +324,7 @@ export function lessonMessage({ lesson, id, place, message, intent, photo, guide
 }
 
 const DOING = {
+  draw: 'Drawing',
   lesson: 'Preparing the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
   remember: 'Remembering that', 'reminder.set': 'Setting the reminder', 'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', 'look_up.lessons': 'Looking through your lessons', 'look_up.mistakes': 'Looking at what went wrong', 'look_up.conversation': 'Looking back',
 };
