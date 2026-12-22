@@ -98,8 +98,8 @@ const FOCUS_DIM_EXEMPT = 'svg, .mol, .box.answer, .picked, .struck';
 const blocks = [], scenes = [], later = new Map(), opTargets = new Map(), opScenes = new Map();
 let activeBlock = null, orbitYaw = 0, orbitPitch = 0, rev = 0, lastT = 0, lastSeekT = NaN, lastRev = -1;
 
-const OP_BIT = { hl: 1, strike: 2, pick: 4, dim: 8 };
-const OP_NAMES = [[1, 'hl'], [2, 'struck'], [4, 'picked'], [8, 'dimmed']];
+const OP_BIT = { hl: 1, strike: 2, pick: 4, dim: 8, gone: 16 };
+const OP_NAMES = [[1, 'hl'], [2, 'struck'], [4, 'picked'], [8, 'dimmed'], [16, 'gone']];
 
 function register(tl) {
   const added = tl.scenes.map((s) => ({ ...s, el: $(s.id), blocks: [], opIds: new Set(), ops: [], _opState: new Map() }));
@@ -161,7 +161,8 @@ function fit(root = document) {
 }
 
 window.ready = (async () => {
-  await document.fonts.ready;
+  // Boards arrive one by one: what they are written in has to be there before the first is measured and fitted.
+  await Promise.all(['400 1em Inter', '600 1em Inter', '800 1em Inter', '600 1em Caveat', '1em KaTeX_Main', 'bold 1em KaTeX_Main', 'italic 1em KaTeX_Math', '1em KaTeX_AMS', '1em KaTeX_Size1', '1em KaTeX_Size2', '1em KaTeX_Size3', '1em KaTeX_Size4'].map((f) => document.fonts.load(f).catch(() => {})));
   fit();
   if (hasMol(blocks)) await loadThree();
   for (const b of blocks) if (b.rev === 'mol') b.render = molecule(b.el.querySelector('.mol'), b.t0);
@@ -229,7 +230,7 @@ function findSpan(list, t) {
 function resetSceneOps(s) {
   for (const id of s.opIds) {
     const el = opTargets.get(id);
-    el?.classList?.remove('hl', 'struck', 'picked', 'dimmed');
+    el?.classList?.remove('hl', 'struck', 'picked', 'dimmed', 'gone');
     el?.style?.setProperty?.('--p', 0);
     const us = later.get(id);
     if (us) us.forEach((u) => setUnit(u, 0));

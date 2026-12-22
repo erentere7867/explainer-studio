@@ -1,10 +1,10 @@
 // Talking about a lesson board: what the agent is told about a lesson and its screen, and what it may draw. Its reply is a
 // text stream with small tags in it; numbers are worked out by <calc> here, and marks only land on things that are there.
 import { createHash } from 'node:crypto';
-import { evalExpr, exprNames } from '../plan/components.mjs';
 import { derivedEntries, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
+import { evalExpr, exprNames } from '../shared/expr.mjs';
 import { formatOptions, unmarked } from '../shared/text.mjs';
 
 const TAGS = {

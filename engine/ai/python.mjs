@@ -287,10 +287,11 @@ async function runOneshot(code, timeout, { mode } = {}) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-export async function runPythonAsync(code, { timeout = 15e3 } = {}) {
+/** Runs a model's program. `wrap(code)` puts it inside trusted code: only what the model wrote is screened. */
+export async function runPythonAsync(code, { timeout = 15e3, wrap = (c) => c } = {}) {
   const reason = screenPython(code);
   if (reason) return { ok: false, error: reason };
-  const mode = process.env.EXPLAINER_PYTHON_SANDBOX;
-  if (mode === 'docker') return new Promise((resolve) => { poolQueue.push({ id: nextReqId++, code, timeout, settled: false, timer: null, resolve }); dispatchPool(); });
-  return runOneshot(code, timeout, { mode });
+  const mode = process.env.EXPLAINER_PYTHON_SANDBOX, whole = wrap(code);
+  if (mode === 'docker') return new Promise((resolve) => { poolQueue.push({ id: nextReqId++, code: whole, timeout, settled: false, timer: null, resolve }); dispatchPool(); });
+  return runOneshot(whole, timeout, { mode });
 }

@@ -3,6 +3,8 @@
 // here decides when a board is shown.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { COMPONENTS } from '../plan/components.mjs';
+import { fitTo } from '../plan/fit.mjs';
 import { prepareBoard } from '../plan/fix.mjs';
 import { formatReport, validateHeader } from '../plan/validate.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -11,7 +13,9 @@ import { BOARD_SYSTEM, boardRepairPrompt, drawingRepairPrompt, lessonBudget, pla
 import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs';
 import { readTopicHeader, topicRequest } from './topic.mjs';
 
-export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
+export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 6144 };
+// The writer does not reason out of sight: on a whole lesson even "low" runs past 12,000 tokens, over a minute, before its
+// first word. A lesson on an idea is thought through in its header's "think" instead, a question's in its solution.
 const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
 
 /**
@@ -145,13 +149,12 @@ export async function repairBoard(cx, { plan, bi, report, style }) {
   } catch (e) { cx.log(`${cx.id}: board ${bi + 1} repair was not JSON: ${e.message}`); return null; }
 }
 
-/** One broken drawing sent back on its own (its block, errors, narration and catalogue entry). Returns the block or null. */
-export async function repairDrawing(cx, { plan, bi, ki, block, errors }) {
+/** A drawing that came out empty, sent back on its own. Returns its new lines or null. */
+export async function repairDrawing(cx, { plan, bi, block, errors }) {
   try {
-    const answer = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
-      { json: true, maxTokens: 2048, effort: 'none' })).text);
-    const fixed = answer.block ?? answer.show?.[0] ?? answer;
-    return Object.keys(fixed).length > 1 ? { type: block.type, ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
+    const { code } = fitTo(parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, block, errors) }],
+      { json: true, maxTokens: 2048, effort: 'none' })).text), COMPONENTS.drawing.params);
+    return code?.length ? code : null;
   } catch (e) { cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
 }
 

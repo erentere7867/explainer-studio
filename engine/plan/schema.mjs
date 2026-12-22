@@ -17,13 +17,12 @@ const ROLES = {
   build: 'One new idea, and only one: start from the picture, say it in plain words, and only then give it its name, its symbol and its unit. Each build board leans on the one before.',
   example: 'The idea used on real numbers: say what is asked, set it up from the picture, calculate one visible step at a time with units, box the result, and say whether its size makes sense.',
   mistake: 'The wrong idea most students arrive with: show it as a student would write it, say why it is tempting, show the one thing that breaks it, and put the right idea next to it.',
-  title: 'The opening card of a lesson on an idea, made by the engine from the request (never written by the model): the topic and what it builds on.',
   try: 'The student\'s turn: one short question that uses the idea in a slightly new way, a pause, then the answer and the one-line reason.',
 };
 
 export const STYLES = {
   teach: {
-    name: 'Teach from zero', minutes: [5, 10], words: [800, 1500], pauses: [4, 8], keyRepeats: 2,
+    name: 'Teach from zero', minutes: [5, 10], words: [800, 1500], pauses: [2, 6], keyRepeats: 2,
     brief: 'For a student starting from nothing: the full template, with fundamentals just in time, prediction and try-it pauses, how to spot the type, and a recap.',
     required: { question: 1, picture: 1, idea: 1, step: 1, answer: 1, spot: 1, recap: 1 },
     ranks: { question: [0, 0], picture: [1, 1], concept: [1, 3], idea: [2, 2], step: [3, 3], formula: [3, 3], answer: [4, 4], spot: [5, 5], recap: [6, 6] },
@@ -55,14 +54,13 @@ export const STYLES = {
       spot: 'The takeaway: one line to recognise this type next time, and the key sentence.',
     },
   },
-  topic: {
-    name: 'Lesson', minutes: [3, 6], words: [430, 900], pauses: [2, 4], keyRepeats: 2, keyOn: ['recap'], max: { build: 3, example: 2 }, first: 'hook', opener: 'title', asks: 'topic',
-    brief: 'Teaches one topic to a student who did not ask a question: a puzzle, a picture, the idea built one piece at a time, a worked example, the usual mistake, a turn for the student, and a recap.',
-    required: { hook: 1, picture: 1, build: 1, example: 1, mistake: 1, try: 1, recap: 1 },
-    ranks: { hook: [0, 0], picture: [1, 1], build: [2, 2], example: [3, 3], mistake: [4, 4], try: [5, 5], recap: [6, 6] },
+  topic: { // its boards are chosen for the idea: no order, no fixed set
+    name: 'Lesson', minutes: [4, 10], words: [500, 1500], pauses: [1, 4], keyRepeats: 0, asks: 'topic', free: true,
+    brief: 'Teaches one idea the way it needs: a situation, drawings, every step worked out, and a question for the student.',
+    required: { build: 1, try: 1 }, ranks: Object.fromEntries(['hook', 'picture', 'build', 'example', 'mistake', 'try', 'recap'].map((r) => [r, [0, 0]])),
     roles: {
-      picture: 'The hook\'s situation as a drawing, built part by part while it is described: the one picture the rest of the lesson keeps pointing at. Every part the voice names is a shape in the drawing. The puzzle stays open: no formula, no answer yet.',
-      recap: 'The whole lesson in three short lines (what it is, how to use it, the mistake to avoid), the key sentence word for word, and one line on what to learn next.',
+      picture: 'The situation as a drawing, built part by part while it is described.',
+      recap: 'One drawing or one line that holds the whole idea.',
     },
   },
 };
@@ -75,46 +73,31 @@ export const effectiveStyle = (name) => effective[name] || null;
 const str = { type: 'string', minLength: 1 };
 const id = { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*$' };
 const obj = (properties, required) => ({ type: 'object', properties, ...(required?.length ? { required } : {}), additionalProperties: false });
-const MARKUP = 'Board text markup: $TeX$ inline (\\ce{} for chemistry), **bold**, {colour|phrase} for a coloured phrase, ' +
-  '{colour#id|phrase} to make it highlightable by a cue, ==yellow== emphasis. In TeX: \\blue{...} \\orange{...} etc.';
-
 export const defaultBoardLayout = (board) => (board.beats.some((beat) => (beat.show || []).some((b) => b.side === 'right')) ? 'split' : 'wide');
 
+const list = (items, minItems, maxItems) => ({ type: 'array', items, minItems, ...(maxItems && { maxItems }) }), number = { type: 'number' };
+/** What a board can show besides the drawings (components.mjs). The writer is told of both in ai/prompts.mjs. */
 export const BLOCKS = {
-  text: { doc: 'A short paragraph: keywords and labels, not the narrated sentence.', schema: obj({ text: str }, ['text']) },
-  heading: { doc: 'A heading on the board.', schema: obj({ text: str }, ['text']) },
-  note: { doc: 'A short handwritten-style note in yellow.', schema: obj({ text: str }, ['text']) },
-  math: { doc: 'One display equation (KaTeX). Long equations: split across several math blocks.', schema: obj({ tex: str }, ['tex']) },
-  list: { doc: 'Bulleted list of short items.', schema: obj({ items: { type: 'array', minItems: 1, maxItems: 12, items: str } }, ['items']) },
-  box: { doc: 'Callout: idea (key sentence, results), rule (definitions, rules of thumb, recipes), warn (puzzles, traps), answer (final result).',
-    schema: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'text']) },
-  table: { doc: 'Table; the first row is the header.', schema: obj({ rows: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' } } } }, ['rows']) },
-  code: { doc: 'Program code or pseudocode, one string per line, written line by line in a monospace face (indent with spaces). Plain text: no markup, no TeX. Never put code in a math block.',
-    schema: obj({ lines: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', maxLength: 160 } } }, ['lines']) },
-  options: { doc: 'Answer options A, B, C... Cue targets are "<id>.A" etc. Needs an id.',
-    schema: obj({ items: { type: 'array', minItems: 2, maxItems: 8, items: str }, cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']) },
-  molecule: { doc: 'Rotating 3D molecule: atoms with element and position (Å), bonds [i, j, order], optional lone pairs.',
-    schema: obj({ atoms: { type: 'array', minItems: 1, items: obj({ el: str, p: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }, label: { type: ['string', 'boolean'] } }, ['el', 'p']) },
-      bonds: { type: 'array', items: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 3 } },
-      lonePairs: { type: 'array', items: obj({ on: { type: 'integer' }, dir: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } }, ['on', 'dir']) },
-      height: { type: 'number' }, spin: { type: 'number' }, tilt: { type: 'number' } }, ['atoms']) },
-  figure: { doc: 'Several components side by side in one drawing (e.g. two containers to compare). items: component blocks without side/at.',
-    schema: obj({ items: { type: 'array', minItems: 2, maxItems: 3, items: { type: 'object', required: ['type', 'id'] } } }, ['items']) },
+  text: obj({ text: str }, ['text']),
+  heading: obj({ text: str }, ['text']),
+  note: obj({ text: str }, ['text']),
+  math: obj({ tex: str }, ['tex']),
+  list: obj({ items: list(str, 1, 12) }, ['items']),
+  box: obj({ kind: { enum: ['idea', 'rule', 'warn', 'answer'] }, title: str, text: str }, ['kind', 'text']),
+  table: obj({ rows: list(list({ type: 'string' }, 1, 8), 1, 12) }, ['rows']),
+  code: obj({ lines: list({ type: 'string', maxLength: 160 }, 1, 20) }, ['lines']),
+  options: obj({ items: list(str, 2, 8), cols: { type: 'integer', minimum: 1, maximum: 5 } }, ['items']),
+  molecule: obj({ atoms: list(obj({ el: str, p: list(number, 3, 3), label: { type: ['string', 'boolean'] } }, ['el', 'p']), 1), bonds: { type: 'array', items: list({ type: 'integer' }, 2, 3) },
+    lonePairs: { type: 'array', items: obj({ on: { type: 'integer' }, dir: list(number, 3, 3) }, ['on', 'dir']) }, height: number, spin: number, tilt: number }, ['atoms']),
 };
 const BLOCK_TYPES = [...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)];
 
-export const blockFieldSchema = (type) => (BLOCKS[type] ? BLOCKS[type].schema : COMPONENTS[type].params);
+export const blockFieldSchema = (type) => (BLOCKS[type] || COMPONENTS[type].params);
 
-export const CUES = {
-  highlight: 'Glow around a block, a {colour#id|phrase} or a component part, then fade (hold: seconds, or "forever").',
-  reveal: 'Draw a component part when the phrase is said ("<component id>.<part>"). Parts never revealed are drawn with their block.',
-  answer: 'Pick the right option ("<options id>.E") and strike all the others.',
-  pick: 'Mark one option as chosen.',
-  strike: 'Strike out one option.',
-  dim: 'Fade a block or part into the background.',
-};
+/** What a cue does at its words: a glow, a part drawn, an option chosen or struck out, something faded. */
+export const CUES = ['highlight', 'reveal', 'answer', 'pick', 'strike', 'dim'];
 
-const cue = obj({ do: { enum: Object.keys(CUES) }, target: str, at: str,
+const cue = obj({ do: { enum: CUES }, target: str, at: str,
   hold: { anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { const: 'forever' }] } }, ['do', 'target']);
 const derived = { type: 'array', items: obj({ name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, expr: str, unit: { type: 'string' }, means: { type: 'string' } }, ['name', 'expr']) };
 
@@ -133,6 +116,8 @@ export const planSchema = obj({
   facts: { type: 'object', additionalProperties: obj({ value: { type: ['number', 'string'] }, unit: { type: 'string' }, means: { type: 'string' }, trap: { type: 'boolean' } }, ['value']) },
   computed: { type: 'object', additionalProperties: { type: 'number' } },
   derived,
+  scene: {}, // the header's drawings that come back, on their way into the program
+  program: { type: 'string' }, // what the lesson's drawings can use: its functions, and the pictures that come back
   boards: { type: 'array', minItems: 1, items: obj({
     role: { enum: Object.keys(ROLES) }, title: str, layout: { enum: ['wide', 'split', 'half', 'model'] },
     derived,
@@ -144,56 +129,3 @@ export const planSchema = obj({
     }, ['say']) },
   }, ['role', 'title', 'beats']) },
 }, ['version', 'style', 'label', 'topic', 'colors', 'key_sentence', 'answer', 'boards']);
-function compactType(s) {
-  if (!s) return '';
-  if (s.enum) return s.enum[0] === 'blue' && s.enum.includes('muted') ? '' : `:${s.enum.join('|')}`;
-  if (s.type === 'boolean') return ':b';
-  if (s.type === 'integer') return ':i';
-  if (s.type === 'number') return ':n';
-  if (s.type === 'string') return '';
-  if (s.type === 'array') { const inner = compactType(s.items); return `[${inner.startsWith(':') ? inner.slice(1) : inner || 'str'}]`; }
-  if (s.type === 'object' && s.properties) {
-    const keys = Object.keys(s.properties), req = s.required || [];
-    if (!req.length && keys.join(',') === 'label,color') return 'L';
-    return `{${compactObj(s)}}`;
-  }
-  return ':o';
-}
-
-function compactObj(s) {
-  const req = new Set(s.required || []);
-  return Object.entries(s.properties || {}).map(([k, v]) => {
-    const t = compactType(v);
-    return `${k}${req.has(k) ? '' : '?'}${t && !/^[:{[]/.test(t) ? ':' : ''}${t}`;
-  }).join(',');
-}
-
-function compactParts(doc) {
-  return (/Parts:\s*([^\n]+)/.exec(doc)?.[1] || '').replace(/\s*\([^)]*\)/g, '').replace(/\.$/, '').trim()
-    .replace(/then each (\w+) and (\w+) by its id/g, '$1/$2 ids')
-    .replace(/then each (\w+), (\w+) and (\w+) by its id/g, '$1/$2/$3 ids')
-    .replace(/(?:then )?each (\w+) (?:by|with) (?:its|an) id/g, '$1 ids')
-    .replace(/(\w+0), (\w+1)\.\.\.(?: and (\w+1), (\w+2)\.\.\.)?/g, (_, a, _b, c) => (c ? `${a}..,${c}..` : `${a}..`))
-    .replace(/,\s*/g, ',');
-}
-
-export function catalogue({ components = Object.keys(COMPONENTS), blocks = true, compact = false } = {}) {
-  const lines = [];
-  if (blocks) {
-    if (compact) lines.push('BLOCKS(id?,side?:left|right,at?): compact {"text":".."}, {"math":".."}, {"list":[..]}, {"code":[..]}, {"options":true,"id":"o"} (copies question options; or type+items). Other: heading/note(text), box(kind:idea|rule|warn|answer,title?,text; default titles Key idea/In one line/Watch out/Result may be omitted), table(rows), molecule(atoms[{el,p[n,n,n],label?}],bonds?,lonePairs?,height?,spin?,tilt?), figure(items:2–3 components with type+id, no side/at)');
-    else { lines.push('BLOCKS (every block may have id, side: "right", at: "phrase")', ...Object.entries(BLOCKS).map(([t, b]) => `- ${t}: ${b.doc}`), ''); }
-  }
-  if (components.length) lines.push(compact ? 'COMPONENTS (type+id required; untyped fields are strings; n=num,i=int,b=bool; L={label?,color?}):' : 'COMPONENTS (drawings; need an id; cue a part with "<id>.<part>")');
-  for (const t of components) {
-    const c = COMPONENTS[t];
-    if (compact) { const parts = compactParts(c.doc); lines.push(`${t}{${compactObj(c.params)}}${parts ? `|${parts}` : ''}`); }
-    else lines.push(`- ${t}: ${c.doc}`, `  example: ${JSON.stringify({ type: t, id: t.slice(0, 3), ...c.example })}`);
-  }
-  if (blocks) {
-    if (compact) lines.push('CUES tuple [verb,target,at?,hold?] (or {do,target,at?,hold?}; same board): hl|dim(<id>|<id>.<part>), rev(<component>.<part>), ans|pk|str(<options>.<letter>). at=phrase in say; hold=sec|"forever". Ex: ["rev","s.step","tiny step"]; ["ans","o.B"].',
-      'Markup: $TeX$ (\\ce{} chem), **bold**, ==yellow==, {col|..}, {col#id|..}; TeX: \\blue{..} etc.');
-    else lines.push(...(components.length ? [''] : []), 'CUES (fire when "at" is said; "at" must be words from this beat\'s narration)', ...Object.entries(CUES).map(([k, d]) => `- ${k}: ${d}`), '', MARKUP);
-  }
-  return lines.join('\n');
-}
-

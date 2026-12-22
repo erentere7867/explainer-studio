@@ -260,7 +260,7 @@ await test('live: untraced numbers and pacing are logged without repairs or repl
   assert.equal(r.plan.boards[4].beats[4].show[0].tex, plan.boards[4].beats[4].show[0].tex);
   assert.ok(logs.some((m) => /74\.61 is not a computed value/.test(m)));
   assert.ok(logs.some((m) => /warning: .*a 2 s pause is too short/.test(m)));
-  assert.ok(logs.some((m) => /1 pauses; this lesson's budget is 4–6/.test(m))); // the solution's 4 steps size the lesson
+  assert.ok(logs.some((m) => /1 pauses; this lesson's budget is 2–6/.test(m))); // the solution's 4 steps size the lesson
 });
 await test('live: malformed header derived entries are not saved or sent to the tutor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'live-header-derived-'));
@@ -390,7 +390,7 @@ await test('player: streams use the same gesture-authorized audio element across
     pause() {}
   }
   const node = { style: {}, append() {}, querySelector: () => null, querySelectorAll: () => [] };
-  const document = { ...node, fonts: { ready: Promise.resolve() }, querySelector: () => ({ ...node, parentElement: node }),
+  const document = { ...node, fonts: { load: async () => [] }, querySelector: () => ({ ...node, parentElement: node }),
     getElementById: () => node, createElement: () => ({ firstElementChild: node }), addEventListener() {},
     body: { addEventListener() {}, classList: { remove() {} } } };
   const tl = { scenes: [], blocks: [], ops: [], subs: [], pauses: [] };
@@ -415,8 +415,9 @@ await test('player: streams use the same gesture-authorized audio element across
 for (const [badBlock, error] of [
   [{ type: 'table', rows: 'not an array' }, null],
   [{ type: 'unknown_block' }, null],
-  [{ type: 'bars', id: 'bb', rows: 'not an array' }, /FIX the drawing on board 5 [\s\S]*rows: must be array[\s\S]*THE BLOCK:\n\{"type":"bars","id":"bb"/],
-]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is ${error ? 'repaired on its own (a drawing is worth a call)' : 'taken out of its board'}`, async () => {
+  [{ type: 'bars', id: 'bb', rows: 'not an array' }, null],
+  [{ draw: ['arrow((0, 0), nowhere)'], id: 'dd' }, /FIX the drawing on board 5 [\s\S]*WHAT WENT WRONG: line 1: NameError: name 'nowhere'[\s\S]*THE PROGRAM:\narrow\(\(0, 0\), nowhere\)$/],
+]) await test(`live: the question board plays first, boards stream in, ${error ? 'a drawing that comes out empty is asked for again on its own' : `an invalid ${badBlock.type} is taken out of its board`}`, async () => {
   const { liveLesson, liveFeed } = await import('./live.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'live-'));
   writeFileSync(join(dir, 'solver-1.txt'), solverAnswer);
@@ -426,8 +427,7 @@ for (const [badBlock, error] of [
   const lines = [header, ...boards.slice(1, 4), bad, ...boards.slice(5)].map((x) => JSON.stringify(x));
   writeFileSync(join(dir, 'planner-1.txt'), lines.join('\n'));
   writeFileSync(join(dir, 'board-repair-1.txt'), JSON.stringify(boards[4]));
-  // A drawing repair answers with the corrected block alone.
-  writeFileSync(join(dir, 'drawing-repair-1.txt'), JSON.stringify({ type: 'bars', id: 'bb', rows: [{ label: 'heat', segments: [{ value: 2 }] }] }));
+  writeFileSync(join(dir, 'drawing-repair-1.txt'), JSON.stringify({ draw: ['arrow((0, 0), (1, 1), "F")'] })); // its new lines alone
   const out = join(dir, 'out');
   const lesson = { voice: { model: 'fake' }, pace: false, short: 'Test' };
   events.length = 0;
@@ -452,7 +452,8 @@ for (const [badBlock, error] of [
     const repair = readFileSync(join(out, 'ai', 'drawing-repair-1.prompt.txt'), 'utf8');
     assert.match(repair, error);
     const brief = repair.slice(repair.indexOf('FIX the drawing'));
-    assert.ok(brief.length < 2500, `${brief.length} characters`); // the block, its errors and its catalogue entry, not the board or the lesson
+    assert.ok(brief.length < 2500, `${brief.length} characters`); // its lines and what went wrong, not the board or the lesson
+    assert.deepEqual(r.plan.boards[4].beats[4].show.at(-1).panels[0].shapes.map((x) => [x.id, x.label]), [['F', 'F']]);
   }
   // Every board opens on its own first words. Each keeps its timeline and its compressed audio, nothing else.
   for (const { tl, id, dur } of feed.segments) assert.ok(tl.subs[0].t0 < 2 && tl.subs.every((w) => w.t1 <= dur + 0.3), id);
@@ -587,29 +588,28 @@ await test('live: a topic lesson is designed first; its program runs, and the bo
   assert.deepEqual(r.summary.calls.map((c) => c.stage), ['design', 'planner']); // no review, solve or verify call
   // The boards are asked for with the program's results in hand, in the same conversation.
   const asked = readFileSync(join(dir, 'out', 'ai', 'planner-1.prompt.txt'), 'utf8');
-  assert.ok(asked.indexOf('--- assistant\n{"title":"Speed at one instant"') > 0 && /--- user\nYOUR PROGRAM RAN\. ITS NUMBERS:\n[^]*v_drone = 8 m\/s[^]*TRAP NUMBERS[^]*drone_since_start = 4\.5 [^]*Now write the boards/.test(asked));
+  assert.ok(asked.indexOf('--- assistant\n{"think":"') > 0 && /--- user\nYOUR PROGRAM RAN\. ITS NUMBERS:\n[^]*a_25 = 12\.5 m\/s²[^]*TRAP NUMBERS[^]*a_scaled = 10 [^]*Now write the boards/.test(asked));
   // "Your turn" is checked against its own answer, not the worked example's.
-  assert.deepEqual(events.filter((e) => e.type === 'solved').map((e) => [+e.value.toFixed(6), e.unit, e.agreement]), [[8.2, 'm/s', 'try']]);
-  assert.equal(r.plan.label, 'Speed at one instant');
-  // The topic's card opens the lesson at once (no model call); the writer's boards follow it.
-  assert.deepEqual(r.plan.boards.map((b) => b.role), ['title', ...boards.map((b) => b.role)]);
-  assert.deepEqual([r.plan.boards[0].title, r.plan.boards[0].beats[0].say], ['Today\'s topic', 'Today: Derivatives. It builds on the basics you already know, and at the end you try it yourself.']);
-  assert.equal(r.summary.boards[0].role, 'title');
-  assert.equal(r.plan.facts.v3.value, 6);
-  assert.equal(r.plan.facts.v_drone.value, 8);
-  assert.equal(r.plan.facts.drone_since_start.trap, true);
-  for (const k of ['plan', 'hook', 'example', 'goal', 'knows', 'next', 'title']) assert.ok(!(k in r.plan), `the design field "${k}" stays out of the lesson plan`);
+  assert.deepEqual(events.filter((e) => e.type === 'solved').map((e) => [e.value, e.unit, e.agreement]), [[r.plan.facts.try_answer.value, 'm/s²', 'try']]);
+  assert.equal(r.plan.label, 'Why turning is accelerating');
+  assert.deepEqual(r.plan.boards.map((b) => b.role), boards.map((b) => b.role));
+  assert.equal(r.plan.facts.a_25.value, 12.5);
+  assert.equal(r.plan.facts.a_scaled.trap, true);
+  // Its drawings can use what the header defined, and every one of them came out whole.
+  const drawings = r.plan.boards.flatMap((b) => b.beats.flatMap((k) => (k.show || []).filter((x) => x.type === 'drawing')));
+  assert.ok(drawings.length >= 6 && drawings.every((d) => d.panels.length) && !logs.some((m) => /drawing/.test(m)), logs.filter((m) => /drawing/.test(m)).join('\n'));
+  for (const k of ['think', 'outline', 'scene', 'hook', 'example', 'goal', 'knows', 'next', 'title']) assert.ok(!(k in r.plan), `the design field "${k}" stays out of the lesson plan`);
   // The boards wrote the worked-out numbers as placeholders; the engine filled them in from the program.
   const example = JSON.stringify(r.plan.boards.find((b) => b.role === 'example'));
-  assert.ok(!example.includes('{{') && example.includes('9.82') && example.includes('8.2'));
-  assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /How fast is it climbing/);
+  assert.ok(!example.includes('{{') && example.includes('12.5') && example.includes('82 percent'));
+  assert.match(JSON.parse(readFileSync(join(dir, 'out', 'ai', 'design.json'), 'utf8')).example.question, /does it stay on the road/);
   assert.ok(r.summary.timeline.designed <= r.summary.timeline['first lesson board written']);
   assert.deepEqual(r.summary.lesson.errors, []);
   // The topic prompt is built like every style's: the cached core first, the design rules, the example's header with its program.
   const system = plannerSystem('topic');
   assert.ok(system.startsWith(SHARED_CORE_SYSTEM));
-  assert.match(system, /THE HEADER \(first turn\) carries the design/);
-  assert.match(system, /"example":\{"question":"A drone climbs so its height is h = 2t² \+ 1 metres/);
+  assert.match(system, /THE HEADER \(first turn, one JSON line\) decides it/);
+  assert.match(system, /"example":\{"question":"A car takes a bend of radius 50 m/);
 });
 await test('live: when a topic lesson\'s program fails, the writer is told and computes each number on its board', async () => {
   const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json'));
@@ -673,7 +673,7 @@ await test('live: a board is shown as soon as it and the boards before it are re
   assert.deepEqual(shown.map((b) => b.bi), boards.map((_, i) => i)); // in the order written
   assert.ok(shown[1].ready < r.summary.timeline['lesson written'], 'the first lesson board plays while the rest is written');
   assert.ok(shown[3].ready - shown[3].written >= 0.4 && shown[4].ready >= shown[3].ready);
-  assert.deepEqual([r.plan.budget.boards, r.plan.budget.words, r.plan.budget.pauses], [[7, 11], [560, 756], [4, 6]]); // the solver's 4 steps size it
+  assert.deepEqual([r.plan.budget.boards, r.plan.budget.words, r.plan.budget.pauses], [[7, 11], [560, 756], [2, 6]]); // the solver's 4 steps size it
 });
 await test('live: a board whose check fails while the writer still streams fails the lesson through its own path', async () => {
   const { liveFeed } = await import('./live.mjs');
@@ -1792,7 +1792,7 @@ await test('check: leaked reasoning fails a board or an explanation; teaching ph
   assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
 });
 
-await test('check: every teaching board is read by a model, a few to a call; a setup board only for a number nothing computed', async () => {
+await test('check: a lesson on an idea is read whole by a reader that reasons; a question lesson by a quick one whose flags are confirmed', async () => {
   const { checkBoard, flushChecks } = await import('./check.mjs'), { workedNumbers } = await import('../plan/numbers.mjs');
   // Written arithmetic from known numbers settles a number; a sum of mixed units or a wrong result does not.
   const known = [54, 18.016, 3, 2, 7, 6, 18].map((value) => ({ name: 'k', value }));
@@ -1806,25 +1806,25 @@ await test('check: every teaching board is read by a model, a few to a call; a s
     board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
     board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
-  // Setup boards with every number traced (the hook, the picture): no call. The build and the mistake teach (a wrong idea
-  // carries no wrong number) and are read together without reasoning; a later board gets its own call (low-effort
-  // reasoning only when a worked or answer board has an untraced number).
-  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' },
-    { board: 4, find: 'not on the board', replace: 'x', why: 'passed on as written' }], drop: [] }));
+  // A lesson on an idea is written once for everybody: every board is read, together, by a reader that reasons, and what it
+  // finds is taken as it is.
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  // What the quick read flags goes to a reasoning read of the flagged boards: only the changes it keeps are taken.
-  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
   const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
-  const [hook, picture, build, mistake] = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi))));
-  assert.deepEqual([hook.usage, picture.usage, picture.fixes], [null, null, []]);
+  const read4 = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi)))), [hook, , build] = read4;
+  assert.match(hook.usage ? 'read' : '', /read/);
+  assert.equal(read4.filter((v) => v.usage).length, 1); // one call
   assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
-  assert.deepEqual(mistake.fixes, []); // the reasoning read did not keep it
-  assert.ok(Boolean(build.usage) !== Boolean(mistake.usage)); // one call, its usage on one verdict
-  const example = await checkBoard(topic, board('example', 'Worked example', 'Twice the mass needs twice the heat.'), opts(4));
-  assert.ok(example.usage); // its own call (check-2)
+  // A question's lesson rests on a checked solution: a quick read, and what it flags goes to one that reasons.
+  const solving = { ...topic, style: 'teach' };
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [{ board: 1, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }, { board: 2, find: 'Half the mass', replace: 'x', why: 'passed on as written' }], drop: [] }));
+  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 1, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
+  solving.boards = [{ ...topic.boards[2], role: 'step' }, { ...topic.boards[3], role: 'step' }];
+  const [first, second] = await Promise.all(solving.boards.map((b, bi) => checkBoard(solving, b, opts(bi))));
+  assert.deepEqual(first.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
+  assert.deepEqual(second.fixes, []); // the reasoning read did not keep it
   // A board the model calls wrong beyond a fix is not shown; the question as asked, every number traced, needs no call.
   writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [{ board: 3, why: 'claims oil heats slower' }] }));
-  writeFileSync(join(dir, 'check-confirm-2.txt'), JSON.stringify({ keep: [], false_board: [{ board: 3, why: 'claims oil heats slower' }] }));
   const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], opts(2));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
@@ -1843,7 +1843,7 @@ await test('check: every teaching board is read by a model, a few to a call; a s
   assert.deepEqual([lost.ok, lost.fixes, lost.usage, lost.unchecked], [true, [], null, true]);
   // A flag the reasoning read cannot settle changes nothing: the board goes out as written, marked unchecked.
   writeFileSync(join(dir, 'check-6.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'twice as much', why: 'wrong' }], drop: [] }));
-  const unsure = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], { bi: 2, llm: `replay:${dir}`, wait: 5 });
+  const unsure = await checkBoard({ ...topic, style: 'teach', boards: topic.boards.slice(0, 2) }, { ...topic.boards[2], role: 'step' }, { bi: 2, llm: `replay:${dir}`, wait: 5 });
   assert.deepEqual([unsure.ok, unsure.fixes, unsure.unchecked], [true, [], true]);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -1856,7 +1856,7 @@ await test('tutor: a closing tag split across chunks never shows; one written ar
   assert.deepEqual(out.filter((e) => e.flag === 'unverified').map((e) => e.text), ['17.3']); // the chain checks out; a number nothing gives does not
 });
 await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable learner, drift & pause checks, batched check effort', async () => {
-  const { factTable, plannerPrompt, plannerSystem, SHARED_CORE_SYSTEM, TEACHING } = await import('./prompts.mjs');
+  const { factTable, plannerPrompt, plannerSystem, SHARED_CORE_SYSTEM } = await import('./prompts.mjs');
   const { checkBoard, checkPrompt, flushChecks, pedagogyWarnings, untracedNumbers } = await import('./check.mjs');
 
   // factTable separates trap facts without altering normal entries.
@@ -1875,11 +1875,8 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   const pWithout = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, { ...solvedWithPy, python: '' }, {}, { option: null, value: 6, unit: 'm/s' }, 'teach');
   assert.doesNotMatch(pWithout, /VERIFIED METHOD/);
 
-  // TOPIC_DESIGN documents trap(), TEACHING avoids duplicating PRINCIPLES, and plannerSystem('teach') drops question board while keeping SHARED_CORE_SYSTEM.
   assert.match(plannerSystem('topic'), /mistake\(name, value, says\)/);
-  assert.doesNotMatch(TEACHING, /One focal area|≤ ~5 items/);
   assert.ok(plannerSystem('teach').startsWith(SHARED_CORE_SYSTEM));
-  assert.ok(!plannerSystem('teach').split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').slice(1).map((l) => JSON.parse(l)).some((b) => b.role === 'question'));
 
   // Deterministic pedagogy warnings: narration-visual number drift and pause without answer.
   const driftPlan = { style: 'teach', facts: { q_bomb: { value: 74.16, unit: 'kJ' } }, source: { text: 'Bomb heat.' }, boards: [] };
@@ -1909,14 +1906,14 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
     assert.deepEqual(pedagogyWarnings(teachEx, b, { bi }), [], `compact-teach board ${bi + 1} (${b.role})`);
   }
   const topicEx = JSON.parse(read('./examples/compact-topic.json'));
+  topicEx.source = { text: topicEx.example.question };
   for (const [bi, b] of topicEx.boards.entries()) {
     prepareBoard(topicEx, b);
     assert.deepEqual(pedagogyWarnings(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role})`);
     assert.deepEqual(untracedNumbers(topicEx, b, { bi }), [], `compact-topic board ${bi + 1} (${b.role}) untraced`);
   }
 
-  // checkPrompt includes TRAP NUMBERS, QUESTION and compact VERIFIED PYTHON; checkBoard batches verified WORKED boards at
-  // effort:'none', and splits untraced WORKED/answer boards into a separate effort:'low' batch.
+  // checkPrompt includes TRAP NUMBERS, QUESTION and compact VERIFIED PYTHON; checkBoard reads boards that wait together in one call.
   assert.equal(atEffort('deepseek:deepseek-chat', 'none'), 'deepseek:deepseek-chat#none');
   assert.equal(atEffort('deepseek:deepseek-chat#low', 'none'), 'deepseek:deepseek-chat#none');
   const py = 'h = lambda t: 2*t**2 + 1\n# strip me\nfact("v_drone", 8, "m/s")\ntrap("drone_trap", 4.5, "m/s")\n';
@@ -1937,21 +1934,7 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   const [v1, v2] = await Promise.all([p1, p2]);
   assert.equal(v1.ok, true); assert.equal(v2.ok, true);
   assert.equal(Boolean(v1.unchecked || v2.unchecked), false);
-  assert.equal(Boolean(v1.usage) !== Boolean(v2.usage), true); // single batched call (not separate low-effort WORKED call)
-
-  // Untraced number on a WORKED board splits from effort:'none' into effort:'low' (bypasses check-confirm when no confirm file exists).
-  const splitTopic = { ...topic, boards: [] };
-  const b3 = { role: 'build', title: 'Build untraced', beats: [{ say: 'Maybe 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
-  const b4 = { role: 'example', title: 'Example untraced', beats: [{ say: 'Speed is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
-  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
-  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [{ board: 2, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
-  const p3 = checkBoard(splitTopic, b3, { bi: 0, llm: `replay:${dir}` });
-  const p4 = checkBoard(splitTopic, b4, { bi: 1, llm: `replay:${dir}` });
-  flushChecks(splitTopic);
-  const [v3, v4] = await Promise.all([p3, p4]);
-  assert.ok(v3.usage && v4.usage); // separate batches: none (check-2) and low (check-3)
-  assert.deepEqual([v3.unchecked, v4.unchecked], [undefined, undefined]);
-  assert.deepEqual(v4.fixes, [{ find: '17.3', replace: '8', why: 'facts give 8' }]); // applied without check-confirm -> effort:'low'
+  assert.equal(Boolean(v1.usage) !== Boolean(v2.usage), true); // one call
 
   // On solver-verified question lessons, clean concept/idea/recap boards skip LLM check; step and answer boards batch together.
   const splitAns = { ...topic, style: 'teach', boards: [] };
@@ -1960,7 +1943,7 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   const bRecap = { role: 'recap', title: 'Recap', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
   const bStep = { role: 'step', title: 'Step 1', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
   const bCleanAns = { role: 'answer', title: 'Answer', beats: [{ say: 'Speed is 8 metres per second.', show: [{ type: 'text', text: '8 m/s' }] }] };
-  writeFileSync(join(dir, 'check-4.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const [pConcept, pIdea, pRecap, pStep, pCleanAns] = [bConcept, bIdea, bRecap, bStep, bCleanAns].map((b, bi) => checkBoard(splitAns, b, { bi, llm: `replay:${dir}` }));
   flushChecks(splitAns);
   const [vConcept, vIdea, vRecap, vStep, vCleanAns] = await Promise.all([pConcept, pIdea, pRecap, pStep, pCleanAns]);
@@ -1970,7 +1953,7 @@ await test('pedagogy: trap facts, compact Python, prompt dedupe, actionable lear
   // Untraced answer board still splits into effort:'low'.
   const lowAnsPlan = { ...topic, style: 'teach', boards: [] };
   const b5 = { role: 'answer', title: 'Answer untraced', beats: [{ say: 'Answer is 17.3 metres per second.', show: [{ type: 'text', text: '17.3 m/s' }] }] };
-  writeFileSync(join(dir, 'check-5.txt'), JSON.stringify({ fixes: [{ board: 1, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
+  writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [{ board: 1, find: '17.3', replace: '8', why: 'facts give 8' }], drop: [] }));
   const p6 = checkBoard(lowAnsPlan, b5, { bi: 0, llm: `replay:${dir}` });
   flushChecks(lowAnsPlan);
   const v6 = await p6;
@@ -1999,30 +1982,30 @@ await test('marks land only on what is on the screen; a number one step from the
   assert.equal(failCache.size, 0); // a new known number: the others are looked at again
 });
 
-await test('efficiency: live check batches into 1 end-of-lesson call with check-confirm & effort logged; change uses drawing-repair/degrade; prompts slimmed', async () => {
+await test('efficiency: one check that reasons for a lesson on an idea; a change repairs only an empty drawing', async () => {
   const { makeChange } = await import('./change.mjs');
-  const { plannerPrompt, plannerSystem } = await import('./prompts.mjs');
+  const { plannerPrompt } = await import('./prompts.mjs');
   const { SOLVER_SYSTEM } = await import('./solver-prompts.mjs');
 
-  // 1. Live multi-board topic lesson batches check into 1 end-of-lesson call, logging #none and check-confirm (#low) separately.
+  // A lesson on an idea is read by one check that reasons, at the end or when the student is about to catch up.
   const { boards, version, style: _s, label: _l, facts: _f, source: _src, ...header } = JSON.parse(read('./examples/compact-topic.json'));
   const bDir = mkdtempSync(join(tmpdir(), 'live-batch-'));
   writeFileSync(join(bDir, 'design-1.txt'), JSON.stringify(header));
   writeFileSync(join(bDir, 'planner-1.txt'), boards.map((x) => JSON.stringify(x)).join('\n'));
-  writeFileSync(join(bDir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 4, find: '0.1', replace: '0.2', why: 'test flag' }], drop: [] }));
-  writeFileSync(join(bDir, 'check-confirm-1.txt'), JSON.stringify({ keep: [], false_board: [] }));
-  const topic = { topic: 'Derivatives', course: 'Calculus I', level: 'basics' };
-  const br = await liveLesson({ q: { id: 't02', text: 'Derivatives', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
-    label: 'Derivatives', llm: `replay:${bDir}`, outDir: join(bDir, 'out'), log: () => {} });
-  assert.deepEqual(br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']), [['design', ''], ['planner', ''], ['check', 'none'], ['check-confirm', 'low']]);
-  assert.equal(br.plan.facts.v_drone.value, 8);
+  for (const n of [1, 2, 3]) writeFileSync(join(bDir, `check-${n}.txt`), JSON.stringify({ fixes: [], drop: [] }));
+  const topic = { topic: 'Circular motion', course: 'Mechanics', level: 'basics' };
+  const br = await liveLesson({ q: { id: 't02', text: 'Circular motion', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson,
+    label: 'Circular motion', llm: `replay:${bDir}`, outDir: join(bDir, 'out'), log: () => {} });
+  const stages = br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']);
+  assert.deepEqual(stages.slice(0, 2), [['design', ''], ['planner', '']]);
+  assert.ok(stages.length >= 3 && stages.slice(2).every(([stage, effort]) => stage === 'check' && effort === 'low'), JSON.stringify(stages));
   rmSync(bDir, { recursive: true, force: true });
 
-  // 2. change.mjs tries drawing-repair and $0 degradeBoard before full change-repair.
+  // A change: a drawing that comes out empty is asked for again on its own; what is broken beyond a fix is taken out.
   const basePlan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
   const drDir = mkdtempSync(join(tmpdir(), 'change-draw-'));
-  writeFileSync(join(drDir, 'change-1.txt'), JSON.stringify({ boards: [{ role: 'concept', title: 'Bars', beats: [{ say: 'Compare heat.', show: [{ type: 'bars', id: 'bb', rows: 'not an array' }] }] }] }));
-  writeFileSync(join(drDir, 'drawing-repair-1.txt'), JSON.stringify({ type: 'bars', id: 'bb', rows: [{ label: 'heat', segments: [{ value: 2 }] }] }));
+  writeFileSync(join(drDir, 'change-1.txt'), JSON.stringify({ boards: [{ role: 'concept', title: 'Bars', beats: [{ say: 'Compare heat.', show: [{ draw: ['nothing_here()'] }] }] }] }));
+  writeFileSync(join(drDir, 'drawing-repair-1.txt'), JSON.stringify({ draw: ['rect((0, 0), (1, q_bomb), "heat")'] })); // the lesson's numbers are there by name
   const dr = await makeChange({ plan: basePlan, bi: 4, kind: 'detour', request: 'Show bars', llm: `replay:${drDir}`, n: 1, outDir: join(drDir, 'out'), lesson: fakeLesson, log: () => {} });
   assert.deepEqual(dr.calls.map((c) => c.stage), ['change', 'drawing-repair']);
   rmSync(drDir, { recursive: true, force: true });
@@ -2033,20 +2016,83 @@ await test('efficiency: live check batches into 1 end-of-lesson call with check-
   assert.deepEqual(dg.calls.map((c) => c.stage), ['change']);
   rmSync(dgDir, { recursive: true, force: true });
 
-  // 3. Slim SOLVER_SYSTEM and plannerSystem / plannerPrompt.
+  // What the solver and the writer are told holds nothing empty.
   assert.match(SOLVER_SYSTEM, /never override just for LaTeX\/spacing/);
   assert.ok(SOLVER_SYSTEM.includes('"asked":'));
   assert.ok(SOLVER_SYSTEM.includes('"steps":'));
   assert.ok(!SOLVER_SYSTEM.includes('"visual":'));
   const leanPrompt = plannerPrompt({ id: 'q01', text: 'Find speed.', options: [] }, { big_idea: 'v = d/t', trap: 'flip' }, {}, { option: null, value: 5, unit: 'm/s' }, 'teach');
   assert.doesNotMatch(leanPrompt, /\n  asked:|\n  visual anchor:/);
-  assert.ok(plannerSystem('teach').length < 9800, `teach prompt ${plannerSystem('teach').length}`);
-  assert.ok(plannerSystem('topic').length < 18600, `topic prompt ${plannerSystem('topic').length}`);
-  assert.match(plannerSystem('teach'), /\n- picture:/);
-  assert.match(plannerSystem('topic'), /\n- hook:/);
-  assert.match(plannerSystem('teach'), /\{"options":true,"id":"o"\}/);
-  assert.match(plannerSystem('teach'), /\["rev","s\.step","tiny step"\]/);
-  assert.match(plannerSystem('teach'), /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
+});
+// ── The pen ───────────────────────────────────────────────────────────────────────────────────
+const labelsOf = (r) => r.panels.flatMap((x) => x.shapes.map((s) => s.label)).filter(Boolean);
+await test('pen: every usual way to write a call draws; a slip costs its own line', async () => {
+  const { runPen } = await import('./pen.mjs'), { drawPen } = await import('../shared/pen.mjs');
+  const same = [['arrow((0, 0), (1, 2), "F", color="blue")', 'arrow([0, 0], [1, 2], label="F", c="b")', 'arrow(0, 0, 1, 2, "F", "blue")', 'vector((0, 0), (1, 2), "F", color="#4cb4ff")', 'plt.arrow((0, 0), (1, 2), text="$F$", colour="tab:blue")', 'vector((1, 2), "F", color="Blue")', 'arow((0, 0), (1, 2), "F", color="blue", nonsense=3)'],
+    ['circle((0, 0), 2, dashed=True)', 'circle((0, 0), r=2, ls="--")', 'circle(0, 0, 2, linestyle="dashed")', 'circle((0, 0), radius=2, style="dashed")'],
+    ['curve(lambda x: x**2, 0, 2)', 'curve("x^2", 0, 2)', 'curve(lambda x: (x, x**2), domain=(0, 2))', 'plot(lambda x: x**2, (0, 2))'],
+    ['rect((0, 0), (2, 1))', 'rect((0, 0), 2, 1)', 'rect((0, 0), w=2, h=1)', 'rectangle((0, 0), (2, 1))'],
+    ['angle((0, 0), (1, 0), (0, 1), "θ")', 'angle((0, 0), 0, 90, "$\\\\theta$")', 'angle((0, 0), (1, 0), (0, 1), "\\theta")']];
+  const made = await runPen(same.flat().map((code) => ({ code: [code] })));
+  let k = 0;
+  for (const group of same) {
+    const drawn = group.map(() => made[k++]);
+    for (const [i, r] of drawn.entries()) {
+      assert.deepEqual(r.errors, [], group[i]);
+      const plain = (x) => JSON.stringify(x.panels[0].shapes.map(({ id, side, ...rest }) => rest).map((q) => ({ ...q, draw: q.draw.map((d) => ({ ...d, pts: d.pts?.map((p) => p.map((v) => +v.toFixed(3))) })) })));
+      assert.equal(plain(r), plain(drawn[0]), group[i]);
+    }
+  }
+  const [slips] = await runPen([{ code: ['import matplotlib.pyplot as plt', 'arrow((0, 0), (1, 1), "kept")', 'arrow((0, 0), undefined_name)', 'line((0, 0), (1,', 'curve(lambda x: 1 / x, -1, 1, label="1/x")', 'point((2, 2), "$\\frac{a}{b}$")', 'plt.show()'] }]);
+  assert.deepEqual(labelsOf(slips), ['kept', '1/x', 'a/b']);
+  assert.equal(slips.errors.length, 2);
+  assert.equal(slips.panels[0].shapes[1].draw.length, 2); // two branches, not a line across the pole
+  assert.deepEqual((await runPen([{ code: ['open("/etc/passwd")'] }]))[0].panels, []);
+  // What the lesson's program defined is there: its numbers, its functions, its pictures, also under a name the pen uses.
+  const [mine] = await runPen([{ program: 'E = lambda r: 2 * r\ndef ball(**more): circle((0, 0), 3, color="green", **more)', facts: { Q_in: 4, angle: 30, note: 'words' }, code: ['ball(color="orange", label="ball")', 'point((1, E(1)), f"{Q_in} nC")', 'line((0, 0), polar(3, angle))', 'angle((0, 0), 0, angle, "30°")'] }]);
+  assert.deepEqual([mine.errors, labelsOf(mine), mine.panels[0].shapes[0].color], [[], ['ball', '4 nC', '30°'], 'orange']);
+  for (const r of [...made, slips, mine]) assert.ok(!/NaN|undefined|Infinity/.test(JSON.stringify(drawPen(r))));
+});
+await test('pen: true to scale, dashed stays dashed, and no label lies on another or on a number of an axis', async () => {
+  const { runPen } = await import('./pen.mjs'), { drawPen, labelRuns } = await import('../shared/pen.mjs');
+  const [flat, graph, solid, circuit] = (await runPen([
+    ['circle((0, 0), 10, "ball", color="green", fill=True)', 'circle((0, 0), 5, "surface", color="orange", dashed=True)', 'for a in range(0, 360, 45): arrow(polar(5, a), polar(8, a), "E" if a == 0 else "", color="blue")', 'dim((0, 0), polar(5, 250), "5 cm")', 'point((0, 0), "q")'],
+    ['axes("r (cm)", "E (N/C)", xticks={10: "R"})', 'curve(lambda r: 270 * r if r < 10 else 270000 / r**2, 0, 30, "E", color="blue")', 'point((5, 1350), "1350"); point((10, 2700), "2700")', 'hline(2700, "largest")'],
+    ['axes("x", "y", "z")', 'sphere((0, 0, 0), 1, "ball"); ring((0, 0, 0), 2, normal=(0, 0, 1), label="orbit", arrow=True); arrow((0, 0, 0), (0, 0, 2), "B")'],
+    ['battery((0, 0), (0, 4), "12 V"); resistor((0, 4), (6, 4), "R_1"); capacitor((6, 4), (6, 0), "C"); line((6, 0), (0, 0)); ground((0, 0))'],
+  ].map((code) => ({ code }))));
+  for (const r of [flat, graph, solid, circuit]) {
+    assert.deepEqual(r.errors, []);
+    const { w, h, parts, frames } = drawPen(r), texts = parts.flatMap(([id, svg]) => { const [, dx, dy] = /translate\((\S+) (\S+)\)/.exec(svg).map(Number); return [...svg.matchAll(/<text[^>]* x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>(.*?)<\/text>/g)].map((m) => { const size = +m[3], t = m[4].replace(/<[^>]+>/g, ''), wide = t.length * size * 0.42; return { id, t, x: +m[1] + dx - wide / 2, y: +m[2] + dy - size * 0.7, w: wide, h: size * 0.65 }; }); });
+    assert.ok(texts.every((a) => a.x > -4 && a.y > -4 && a.x + a.w < w + 4 && a.y + a.h < h + 4), JSON.stringify(texts));
+    for (const [i, a] of texts.entries()) for (const b of texts.slice(i + 1)) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `"${a.t}" lies on "${b.t}"`);
+    assert.equal(frames.length, r.panels.length);
+  }
+  const f = drawPen(flat).frames[0];
+  assert.equal(f.kx, f.ky); // a circle is round
+  assert.match(drawPen(flat).parts.find(([id]) => id === 'surface')[1], /<circle class="f"[^>]*stroke-dasharray/); // the player draws a "d" line as one stroke: a dashed one fades in
+  assert.deepEqual(labelRuns('v (m/s)').filter((r) => r.math).map((r) => r.t), ['v']); // units stand upright, symbols lean
+  assert.deepEqual(labelRuns('E_in = 12 V').map((r) => [r.t, r.shift || 0, Boolean(r.math)]), [['E', 0, true], ['in', 1, false], [' = 12 ', 0, false], ['V', 0, false]]);
+});
+await test('pen: on a board, parts come with the words, and a picture drawn again takes the place of the one before', async () => {
+  const { drawBoard } = await import('./pen.mjs'), { prepareBoard, settleBoard } = await import('../plan/fix.mjs'), { lessonContext } = await import('../plan/validate.mjs'), { compileBoard } = await import('../plan/compile.mjs'), { buildSegment } = await import('../build.mjs');
+  const plan = { style: 'topic', key_sentence: '', colors: {}, source: { text: '' }, facts: { R: { value: 3 } }, program: 'def ball(): circle((0, 0), R, "ball", color="green")', boards: [] };
+  const board = { role: 'build', title: 'T', beats: [
+    { say: 'Here is the ball, and this is the field. It points straight out.', show: [{ draw: ['ball()', 'arrow((3, 0), (5, 0), "E", when="Points straight out")', 'dim((0, 0), (3, 0), "R", when="radius of the ball")', 'point((0, 0), when="never said")'], id: 's', side: 'right' }, { math: 'E = 1' }] },
+    { say: 'And that is the radius of the ball. Now a smaller one.', show: [{ draw: ['ball()', 'circle((0, 0), 1, "small")'], id: 's', side: 'right' }], cues: [['hl', 's.small', 'smaller one']] }] };
+  plan.boards.push(board);
+  prepareBoard(plan, board);
+  const logs = [];
+  await drawBoard(plan, board, { log: (m) => logs.push(m) });
+  assert.deepEqual(logs, []);
+  const { report } = settleBoard(plan, 0, lessonContext(plan), { option: null }, { preserve: true, cueRecovery: true });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(board.beats.map((b) => b.cues?.map((c) => [c.do, c.target, c.at])), [[['reveal', 's.E', 'points straight out']], [['highlight', 's_2.small', 'smaller one']]]); // the radius is said when its drawing is gone: it is there from the start
+  const seg = await buildSegment({ voice: { model: 'fake' } }, compileBoard(board, 0, report.held), 0, mkdtempSync(join(tmpdir(), 'pen-seg-')), { log() {} });
+  assert.match(seg.html, /<div class="stack"><div class="blk rev-draw[^>]*id="p0_s"[\s\S]*<div class="blk rev-draw[^>]*id="p0_s_2"/);
+  const [first, second] = ['p0_s', 'p0_s_2'].map((id) => seg.tl.blocks.find((b) => b.id === id));
+  assert.deepEqual(seg.tl.ops.filter((o) => o.op === 'gone').map((o) => [o.id, o.t]), [['p0_s', second.t0]]);
+  assert.ok(first.t0 < second.t0);
 });
 await closePythonPool();
 done();

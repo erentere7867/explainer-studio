@@ -229,7 +229,10 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
         const slot = D / blocks.length, start = at(b.at, when(i / blocks.length)), n = countUnits(b.rev, b.html);
         const auto = { words: 0.3, wipe: 0.45, rows: Math.min(1.2, n * 0.2), fade: 0.3, mol: 0.5, draw: Math.min(2.2, Math.max(0.6, slot * 0.6)) }[b.rev];
         tl.blocks.push({ id: b.id, rev: b.rev, t0: +start.toFixed(3), t1: +(start + (b.dur ?? auto)).toFixed(3) });
-        (cols[b.to] || cols.L).push(`<div class="blk rev-${b.rev} ${b.cls}" id="${b.id}" style="${b.style}">${b.html}</div>`);
+        const col = cols[b.to] || cols.L, html = `<div class="blk rev-${b.rev} ${b.cls}" id="${b.id}" style="${b.style}">${b.html}</div>`, under = b.over ? col.findIndex((x) => x.includes(`id="${b.over}"`)) : -1;
+        if (under < 0) { col.push(html); return; }
+        col[under] = `<div class="stack">${col[under].replace(/^<div class="stack">([\s\S]*)<\/div>$/, '$1')}${html}</div>`;
+        tl.ops.push({ id: b.over, op: 'gone', t: +start.toFixed(3), dur: 0.3 });
       });
       for (const o of beat.items.filter((x) => x.kind === 'op')) tl.ops.push({ id: o.id, op: o.op, t: +at(o.at, t0).toFixed(3), dur: o.dur ?? (o.op === 'show' ? 0.8 : 0.3), hold: o.hold });
       const pieces = shown(beat.say).split(/(?<=[.?!])\s+/).flatMap(chunk), len = pieces.reduce((x, p) => x + p.length + 1, 0);

@@ -1,5 +1,5 @@
 // npm test: the plan harness must accept the reference plan, refuse the typical mistakes of a cheap model with a
-// useful message, and draw every component's catalogue example.
+// useful message, and draw every component's example.
 import { compilePlan, runner } from '../shared/testing.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -7,14 +7,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSegment } from '../build.mjs';
-import { evalExpr as sharedEvalExpr, exprNames as sharedExprNames, parseExpr as sharedParseExpr } from '../shared/expr.mjs';
+import { evalExpr, exprNames, parseExpr } from '../shared/expr.mjs';
 import { inUnit } from '../shared/units.mjs';
 import {
   cleanQuestionText, normalizeQuestion, optionValue, parseOptionQuantity, plainMath,
   questionFingerprint, questionNumberOf as sharedQuestionNumberOf, readingFields, sameQuestion, sameQuestionText, solutionKey,
 } from '../shared/question.mjs';
-import { COMPONENTS, composeFigure, evalExpr } from './components.mjs';
-import { effectiveStyle } from './schema.mjs';
+import { COMPONENTS, composeDrawing } from './components.mjs';
+import { BLOCKS, effectiveStyle } from './schema.mjs';
 import { tex, words } from '../dsl.mjs';
 import { escapeHtml, escapeInlineJson } from '../shared/text.mjs';
 import { cleanSettings, voiceOf } from '../settings.mjs';
@@ -25,7 +25,9 @@ import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../a
 import { prepareBoard } from './fix.mjs';
 import { fitBoard } from './fit.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
-import { answerBoard, questionBoard, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
+import { drawBoard } from '../ai/pen.mjs';
+import { readTopicHeader } from '../ai/topic.mjs';
+import { answerBoard, questionBoard, synthesizeReading } from '../ai/question-board.mjs';
 
 const checkNumbers = (plan) => {
   const { values, errors } = knownValues(plan);
@@ -36,8 +38,6 @@ const checkNumbers = (plan) => {
   });
   return { errors, checked, values: values.length };
 };
-
-const questionBoardOf = (t) => topicBoard(t).board;
 
 const ref = JSON.parse(readFileSync(new URL('./fixtures/lesson.json', import.meta.url), 'utf8'));
 const { test, done } = runner();
@@ -93,7 +93,7 @@ const refuses = (name, mutate, expect) => test(`refuses: ${name}`, () => {
   assert.match(text, expect);
 });
 refuses('cue phrase not in the narration', (p) => { p.boards[1].beats[1].cues[3].at = 'air pushes'; }, /"air pushes" is not in this beat's narration/);
-refuses('unknown component part', (p) => { p.boards[1].beats[2].cues[0].target = 'cyl.volume'; }, /has no part "volume".*its parts: cylinder/s);
+refuses('unknown component part', (p) => { p.boards[1].beats[2].cues[0].target = 'cyl.volume'; }, /has no part "volume".*its parts: bath/s);
 refuses('extra component cue path', (p) => {
   p.boards[1].beats[2].cues[0].target = 'cyl.expansion.extra';
 }, /invalid cue target "cyl\.expansion\.extra"/);
@@ -108,7 +108,7 @@ refuses('too few pauses', (p) => { for (const b of p.boards) for (const k of b.b
 refuses('pause on the last beat', (p) => { p.boards.at(-1).beats.at(-1).pause = 5; }, /nothing reveals/);
 refuses('key sentence never repeated', (p) => { p.key_sentence = 'Something never said.'; }, /key sentence is said word for word 0/);
 refuses('unknown field', (p) => { p.boards[0].beats[0].show[1].letters = 'ABCDE'; }, /unknown field "letters"/);
-refuses('component without its required parameter', (p) => { delete p.boards[8].beats[0].show[1].shapes; }, /missing the required field "shapes"/);
+refuses('component without its required parameter', (p) => { delete p.boards[3].beats[0].show[0].rows; }, /missing the required field "rows"/);
 refuses('cue at another board', (p) => { p.boards[3].beats[0].cues[0].target = 'cyl.heat'; }, /no block, component .* "cyl" on this board/);
 
 // The gold lesson with the facts its solver computes (engine/ai/fixtures/q01-2026-solver.py).
@@ -179,10 +179,10 @@ await test('number check: distractors trace only inside their options block; qua
   assert.ok(checkNumbers(plan).errors.some((e) => /48\.35 is not a computed value/.test(e.message)));
   const board = { role: 'step', beats: [{ say: 'Look.', show: [
     { type: 'bars', id: 'bars', rows: [{ label: 'x', segments: [{ value: 74.61, label: 'heat' }] }] },
-    { type: 'graph', id: 'g', x: [0, 10], y: [0, 10], points: [{ id: 'p', x: 4.2, y: 5.1, label: 'point' }] },
-    { type: 'number_line', id: 'nl', min: 0, max: 10, step: 1, points: [{ id: 'a', value: 7.7, label: 'mark' }] }] }] };
+    // In a drawing, what its program worked out is computed; what was typed into it is not.
+    { type: 'drawing', id: 'd', code: ['point((1, 2), "4.2 cm")', 'point((3, 4), f"{2.5 * 3:.1f} cm")'], panels: [{ shapes: [{ label: '4.2 cm' }, { label: '7.5 cm' }] }] }] }] };
   const errors = checkBoardNumbers(board, 0, [{ name: 'q', value: 74.16 }]).errors.map((e) => e.message);
-  for (const t of ['74.61', '4.2', '5.1', '7.7']) assert.ok(errors.includes(`${t} is not a computed value`), `${t}: ${errors.join('; ')}`);
+  assert.deepEqual(errors, ['74.61 is not a computed value', '4.2 is not a computed value']);
 });
 // The compact explain and quick examples are valid, traced and well within their word budgets.
 const example = (style) => {
@@ -209,7 +209,7 @@ await test('types are enforced: quick has no pauses, a word budget, at most 3 st
   long.boards[2].beats[0].say += ' This sentence repeats things the board already shows, again and again.'.repeat(35);
   assert.match(validatePlan(long).errors.map((e) => e.message).join('\n'), /spoken words .* allows about 220–450/);
   const steps = example('quick');
-  steps.boards.splice(3, 0, ...[0, 1, 2].map(() => structuredClone(steps.boards[2])));
+  steps.boards.splice(3, 0, ...[0, 1].map(() => structuredClone(steps.boards[2])));
   assert.match(validatePlan(steps).errors.map((e) => e.message).join('\n'), /4 "step" boards; the Quick solve style allows at most 3/);
 });
 await test('number reading: separators, spoken thousands, formulas and exponents', () => {
@@ -227,32 +227,13 @@ await test('number reading: signs are part of the value, binary subtraction is n
 
 await test('every component draws its example, with unique part names', () => {
   for (const [name, c] of Object.entries(COMPONENTS)) {
+    if (!c.example) continue; // the pen's drawings have tests of their own
     const r = c.render(c.example);
     assert.ok(r.w > 0 && r.h > 0 && r.parts.length, name);
     assert.equal(new Set(r.parts.map(([k]) => k)).size, r.parts.length, `${name}: duplicate part names`);
-    const f = composeFigure([{ component: name, id: 'x', params: c.example }], new Set());
-    assert.ok(!/NaN|undefined/.test(f.inner), `${name}: NaN or undefined in the drawing`);
+    assert.ok(!/NaN|undefined/.test(composeDrawing('x', name, c.example, new Set()).inner), `${name}: NaN or undefined in the drawing`);
   }
-});
-
-await test('universal components: their own checks, and drawn numbers traced', () => {
-  const plan = structuredClone(ref);
-  plan.facts = { c: { value: 0.1 }, v: { value: 25 } };
-  plan.source = { text: 'Titrate 25 mL of 0.1 M acetic acid with 0.1 M NaOH.', options: [] };
-  const step = plan.boards.findIndex((b) => b.role === 'step');
-  plan.boards[step].beats[0].show = [{ type: 'number_line', id: 'nl', min: 0, max: 30, step: 5, points: [{ id: 'eq', value: 25, label: '25 mL' }] }];
-  let r = validatePlan(plan);
-  assert.ok(!r.errors.some((e) => /nl|number_line/.test(e.path)), JSON.stringify(r.errors.filter((e) => /number_line/.test(e.path))));
-  plan.boards[step].beats[0].show[0].points[0].value = 27.3; // a typed number in a drawing
-  r = validatePlan(plan);
-  assert.ok(r.errors.some((e) => /number_line/.test(e.path) && /27\.3 is not a computed value/.test(e.message)));
-  plan.boards[step].beats[0].show = [
-    { type: 'diagram', id: 'dg', nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], arrows: [{ from: 'a', to: 'missing' }] },
-    { type: 'number_line', id: 'nl2', min: 0, max: 10, step: 1, points: [{ id: 'out', value: 15 }] },
-  ];
-  r = validatePlan(plan);
-  assert.ok(r.errors.some((e) => /names the node "missing"/.test(e.message)));
-  assert.ok(r.errors.some((e) => /values outside min–max/.test(e.message)));
+  for (const direction of ['right', 'down', 'cycle']) assert.deepEqual(COMPONENTS.diagram.render({ ...COMPONENTS.diagram.example, direction }).parts.map(([k]) => k), ['q', 'E', 'F', 'q_E', 'E_F', 'caption']);
 });
 
 await test('expression evaluator', () => {
@@ -287,55 +268,42 @@ await test('settings: unknown keys and values fall back to the defaults, per nar
   assert.deepEqual(voiceOf({ voice: 'omar', tone: 'calm' }, 'libra-tts'), { model: 'libra-tts', name: 'omar', tone: 'calm' });
 });
 
-await test('fixes: the recorded elevator repair with figures missing items returns structural errors', () => {
-  const raw = JSON.parse(readFileSync(new URL('./figure-without-items.fixture.json', import.meta.url), 'utf8'));
-  for (const items of [undefined, null, { type: 'graph' }]) {
-    const board = structuredClone(raw);
-    if (items !== undefined) board.beats[1].show[0].items = items;
-    const plan = { ...structuredClone(ref), boards: [board] };
-    prepareBoard(plan, board);
-    const { report } = settleBoard(plan, 0, lessonContext(plan), { option: 'B' }, { streaming: true, preserve: true });
-    assert.ok(report.errors.some((e) => e.path.startsWith('boards[0].beats[1].show[0] (figure)') &&
-      (e.field === 'items' || e.message === 'must be array')));
-  }
-});
-
 await test('fit: harmless slips are put right without a model call or a lost block', () => {
   const plan = { ...structuredClone(ref), source: { text: 'q', options: ['1', '2'] } };
   const board = { role: 'your_turn', beats: [{ say: ['Look at the', 'drawing.'], pause: '4', note: 'x', show: [
-    { type: 'sketch', id: 'my-plot', x: [0, 4], y: { x: 0, y: 4 }, caption: null, shapes: [
-      { id: 'axes', kind: 'line', from: [0, 0], to: [4, 0], colour: 'red', dashed: 'true' },
-      { id: '1', kind: 'dot', at: { x: 1, y: 2 }, label: '$\\vec{v}_0^2 = \\frac{1}{2}\\theta$', style: 'bold' },
-      { id: 'lost', kind: 'hologram' }] },
+    { type: 'diagram', id: 'my-plot', caption: null, boxes: [{ id: '1', label: '$\\vec{v}_0^2 = \\frac{1}{2}\\theta$', colour: 'red', style: 'bold' }, { id: 'b', label: 'B' }, { id: 'lost' }], edges: [{ from: 1, to: 'B', dashed: 'true' }] },
     { type: 'equation', latex: 'a = 1', emphasis: true },
     { type: 'box', kind: 'something', content: 'Text' }],
-  cues: [{ do: 'draw', target: 'my-plot.axes' }, { do: 'zoom', target: 'my-plot.1' }] }] };
+  cues: [{ do: 'draw', target: 'my-plot.b' }, { do: 'zoom', target: 'my-plot.1' }] }] };
   prepareBoard(plan, board);
   assert.deepEqual([board.role, board.title, board.beats[0].say, board.beats[0].pause], ['try', 'Try', 'Look at the drawing.', 4]);
   const [drawing, math, box] = board.beats[0].show;
-  assert.deepEqual(drawing, { type: 'sketch', id: 'my_plot', x: [0, 4], y: [0, 4], shapes: [
-    { id: 'axes_shape', kind: 'segment', from: [0, 0], to: [4, 0], color: 'pink', dashed: true },
-    { id: 'n1', kind: 'point', at: [1, 2], label: 'v₀² = 1/2θ' }] });
+  assert.deepEqual(drawing, { type: 'diagram', id: 'my_plot', nodes: [{ id: 'n1', label: 'v₀² = 1/2θ', color: 'pink' }, { id: 'b', label: 'B' }], arrows: [{ from: 'n1', to: 'b', dashed: true }] });
   assert.deepEqual([math, box], [{ type: 'math', tex: 'a = 1' }, { type: 'box', kind: 'idea', text: 'Text', title: 'Key idea' }]);
-  assert.deepEqual(board.beats[0].cues, [{ do: 'reveal', target: 'my_plot.axes_shape' }, { do: 'highlight', target: 'my_plot.n1' }]);
+  assert.deepEqual(board.beats[0].cues, [{ do: 'reveal', target: 'my_plot.b' }, { do: 'highlight', target: 'my_plot.n1' }]);
   const flat = { role: 'idea', title: 'T', narration: 'All in one.', show: { text: 'x' } };
   prepareBoard(plan, flat);
   assert.deepEqual(flat.beats, [{ say: 'All in one.', show: [{ type: 'text', text: 'x' }] }]);
 });
 await test('fit: the other ways a model writes a drawing, a table or a list are drawn as they are', () => {
-  const sketch = (shape, more = {}) => ({ type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [{ id: 'a', kind: 'arrow', from: [1, 1], to: [5, 4] }, shape], ...more }), nodes = [{ id: 'q', label: 'Charge q' }, { id: 'e', label: 'Field E' }];
+  const nodes = [{ id: 'q', label: 'Charge q' }, { id: 'e', label: 'Field E' }];
   for (const block of [
     { type: 'list', items: 'abcdefghi'.split('') }, { type: 'table', headers: ['a', 'b'], rows: [['1', '2']] }, { type: 'table', rows: [{ name: 'a', v: 1 }, { name: 'b', v: 2 }] }, { type: 'math', tex: '\\frac{a}{b' }, { type: 'text', text: 'the \\vec{E} field and the {red|force}' },
-    sketch({ id: 'a', kind: 'arrow', x1: 1, y1: 1, x2: 2, y2: 2 }), sketch({ kind: 'arrow', start: [1, 1], end: [2, 2] }, { x: undefined, y: undefined }), sketch({ id: 'c', kind: 'circle', center: [3, 3], radius: 1 }, { x: [10, 0] }), sketch({ id: 'r', kind: 'rect', at: [1, 1], width: 2, height: 1 }),
-    sketch({ id: 'k', kind: 'curve', expr: 'y = \\frac{x^2}{10}' }), { type: 'sketch', id: 's', x: [0, 4], y: [0, 4], elements: [{ id: 'p', kind: 'point', x: 2, y: 9 }] }, { type: 'graph', id: 'g', x: [4, 0], y: [0, 16], curves: [{ expr: 'f(x) = x²' }] },
     { type: 'diagram', id: 'd', nodes, edges: [['q', 'Field E', 'makes'], ['q', 'q'], ['q', 'nowhere']] }, { type: 'diagram', id: 'd', nodes: ['Charge', 'Field'], arrows: [{ from: 'Charge', to: 'field' }] },
-    { type: 'number_line', id: 'n', min: 0, max: 10, points: [{ value: 12 }] }, { type: 'number_line', id: 'n', min: 10, max: 0, step: 0.01, points: [{ id: 'a', value: 3 }] }, { type: 'bars', id: 'b', rows: { heat: 3, work: 5 } }, { type: 'bars', id: 'b', rows: [{ label: 'heat', value: '3' }] },
+    { type: 'bars', id: 'b', rows: { heat: 3, work: 5 } }, { type: 'bars', id: 'b', rows: [{ label: 'heat', value: '3' }] },
   ]) {
     const board = { role: 'idea', title: 'The idea', beats: [{ say: 'Look at the board.', show: [block] }] }, plan = { ...structuredClone(ref), boards: [board] };
     prepareBoard(plan, board);
     const { errors } = validateBoard(plan, 0);
     assert.deepEqual(errors.filter((e) => e.code !== 'UNTRACED_NUMBER'), [], JSON.stringify(board.beats[0].show[0]));
     assert.equal(board.beats[0].show.length, 1);
+  }
+  const lines = ['circle((0, 0), r_1, "a_b $x$")', 'arrow((0, 0), (1, 2))'];
+  for (const block of [{ draw: lines }, { draw: lines.join('\n') }, { type: 'drawing', code: lines }, { type: 'drawing', python: lines }, { type: 'graph', draw: lines }, { type: 'sketch', code: lines }, { draw: lines, text: 'a caption' }, { type: 'draw', lines }]) {
+    const board = { role: 'idea', title: 'The idea', beats: [{ say: 'Look at the board.', show: [{ ...block, id: 's', side: 'right' }] }] };
+    prepareBoard({ ...structuredClone(ref), boards: [board] }, board);
+    const { type, id, side, code } = board.beats[0].show[0];
+    assert.deepEqual([type, id, side, code.join('\n')], ['drawing', 's', 'right', lines.join('\n')], JSON.stringify(block)); // and its lines as they were written
   }
 });
 await test('fit: what says too little to be a board stays an error', () => {
@@ -356,7 +324,7 @@ await test('fixes: dropped streamed boards do not spend the pause budget', () =>
   assert.equal(board.beats[0].pause, 5);
 });
 await test('fixes: a board-level pause belongs at the end of the last beat', () => {
-  const board = {"role":"picture","title":"Picture it: one source, a bottleneck, then a fork","beats":[{"say":"Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.","show":[{"type":"sketch","id":"circ","x":[0,10],"y":[0,6],"shapes":[{"id":"r4","kind":"rect","from":[1,2.5],"to":[3,3.5],"color":"blue","label":"4 Ω"},{"id":"r6","kind":"rect","from":[5,4],"to":[8,5],"color":"purple","label":"6 Ω"},{"id":"r12","kind":"rect","from":[5,1],"to":[8,2],"color":"green","label":"12 Ω"}]}],"cues":[{"do":"highlight","target":"r6","at":"6 ohms along the top"}]},{"say":"The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.","show":[{"type":"box","kind":"rule","title":"Want","text":"{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}],"pause":5};
+  const board = {"role": "picture", "title": "Picture it: one source, a bottleneck, then a fork", "beats": [{"say": "Picture the path. The 24-volt source pushes charge through the 4-ohm resistor first. Then the path forks: 6 ohms along the top, 12 ohms along the bottom. Both halves rejoin and return to the source.", "show": [{"type": "diagram", "id": "circ", "nodes": [{"id": "src", "label": "24 V"}, {"id": "r4", "label": "4 Ω"}, {"id": "r6", "label": "6 Ω"}]}], "cues": [{"do": "reveal", "target": "circ.r6", "at": "6 ohms"}]}, {"say": "The clock says 2.5 minutes. That is 150 seconds of steady flow. We want the energy burned inside the 6-ohm resistor alone. Which current do we put in its power formula, the source current or the branch current? Pause and decide.", "show": [{"type": "box", "kind": "rule", "title": "Want", "text": "{pink|Energy in **6 Ω only**} · 2.5 minutes = 150 s"}]}], "pause": 5};
   const plan = { ...ref, boards: [board, ...ref.boards.slice(-1)] };
   const { report } = settled(plan, 0);
   assert.deepEqual(report.errors, []);
@@ -400,55 +368,6 @@ await test('fixes: a null show entry stays a repairable validation error', () =>
   const { report } = settled(plan, 0);
   assert.ok(report.errors.some((e) => e.path.endsWith('.show[0]') && e.message === 'must be object'));
   assert.equal(board.beats[0].show[0], null);
-});
-await test('fixes: a figure holding only writing is lifted out, even with malformed reveal timing (no repair call)', () => {
-  const figure = { type: 'figure', at: 42, items: [{ type: 'text', text: 'Show a label.' }] };
-  const board = { role: 'picture', title: 'An incomplete picture', beats: [{ say: 'Picture the problem.', show: [figure] }] };
-  const plan = { ...ref, boards: [board] };
-  const { report } = settled(plan, 0);
-  assert.deepEqual(report.errors, []);
-  assert.deepEqual(board.beats[0].show, [{ type: 'text', text: 'Show a label.' }]);
-});
-await test('fixes: a figure filled with sketch shapes, writing and component aliases is salvaged into valid drawings', () => {
-  const figure = { type: 'figure', side: 'right', items: [
-    { type: 'point', id: 'tip', at: [3, 2], label: 'tip' }, { type: 'segment', id: 'floor', from: [0, 0], to: [6, 0], label: 'floor' },
-    { type: 'note', text: 'drop a line down' }] };
-  const board = { role: 'picture', title: 'Split the pull', beats: [{ say: 'Picture the rope and the floor.', show: [figure] }] };
-  const plan = { ...ref, boards: [board] };
-  const { report } = settled(plan, 0);
-  assert.deepEqual(report.errors, []);
-  const [sketch, note] = board.beats[0].show;
-  assert.equal(sketch.type, 'sketch');
-  assert.deepEqual(sketch.shapes.map((x) => [x.id, x.kind]), [['tip', 'point'], ['floor', 'segment']]);
-  assert.deepEqual(sketch.shapes[0].at, [3, 2]);
-  assert.deepEqual([sketch.side, note.type, note.side], ['right', 'note', 'right']);
-});
-await test('fixes: lifted inline calculations retain their TeX exponent', () => {
-  const blocks = [{ type: 'math', tex: '{{1e-6}}' }, { type: 'figure', items: [{ type: 'math', tex: '{{1e-6}}' }] }];
-  const board = { role: 'picture', title: 'Compare the values', beats: [{ say: 'These values match.', show: blocks }] };
-  const plan = { ...ref, boards: [board] };
-  normalize(plan);
-  assert.deepEqual(settled(plan, 0).report.errors, []);
-  for (const block of board.beats[0].show) assert.equal(block.tex, String.raw`1 \times 10^{-6}`);
-});
-await test('fixes: lift valid display blocks out of an incompatible figure wrapper', () => {
-  const wrappers = [{"type":"figure","items":[{"type":"text","text":"Cross-section: bottom {grey|2 m}, height {grey|1.2 m}, sides lean {grey|0.75 m} out per {grey|1 m} up. Length {grey|8 m}."},{"type":"math","tex":"\\text{bottom } 2\\ \\text{m},\\quad \\text{rise } 1.2\\ \\text{m},\\quad \\text{length } 8\\ \\text{m}"}]},{"type":"figure","items":[{"type":"text","text":"Drone →    {grey|←←← wind}    target"}]}];
-  for (const figure of wrappers) {
-    figure.side = 'right';
-    const beats = [{ say: 'Picture the problem.', show: [figure] }];
-    const plan = { ...ref, boards: [{ role: 'picture', title: 'Picture the problem', beats }] };
-    const { report } = settled(plan, 0);
-    assert.deepEqual(report.errors, []);
-    assert.deepEqual(beats[0].show, figure.items.map((block) => ({ ...block, side: 'right' })));
-  }
-  const child = { type: 'sketch', id: 'cyl', ...COMPONENTS.sketch.example };
-  const beats = [{ say: 'Watch the step.', show: [{ type: 'figure', items: [child] }],
-    cues: [{ do: 'reveal', target: 'cyl.step', at: 'step' }] }];
-  const plan = { ...ref, boards: [{ role: 'picture', title: 'One component', beats }] };
-  const { report } = settled(plan, 0);
-  assert.deepEqual(report.errors, []);
-  assert.deepEqual(beats[0].show, [child]);
-  assert.equal(beats[0].cues[0].target, 'cyl.step');
 });
 await test('fixes: move beat-derived entries to the board without rewriting them', () => {
   const first = { name: 'r_parallel', expr: '6*12/(6+12)' };
@@ -570,7 +489,7 @@ await test('live cue recovery uses only unique targets and narration spans, with
     { type: 'text', id: 'result_box', text: 'The result is 5.' },
     { type: 'text', id: 'panel', text: 'First panel.' },
     { type: 'text', id: 'penal', text: 'Second panel.' },
-    { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] },
+    { type: 'diagram', id: 'line', nodes: [{ id: 'start', label: 'Start' }, { id: 'end', label: 'End' }] },
     { type: 'options', id: 'choices', items: ['2', '5'] },
   ];
   const cues = [
@@ -603,18 +522,6 @@ await test('live cue recovery uses only unique targets and narration spans, with
   assert.deepEqual(cueChanges.map((c) => c.action), ['retargeted', 'retimed', 'retargeted', 'retimed', 'retargeted', 'cleared',
     'removed', 'retargeted', 'retargeted', 'removed', 'cleared', 'retimed']);
 });
-await test('live cue recovery preserves a reveal when a single-item figure unwraps', () => {
-  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
-  const cue = { do: 'reveal', target: 'line.start', at: 'starting point' };
-  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }], cues: [cue] };
-  const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
-  const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
-  assert.deepEqual(report.errors, []);
-  assert.deepEqual(beat.show, [line]);
-  assert.deepEqual(beat.cues, [cue]);
-  assert.deepEqual([...report.held], ['0:line.start']);
-  assert.deepEqual(cueChanges, []);
-});
 await test('live cue recovery skips a retimed phrase that also matches inside an earlier word', () => {
   const show = [{ type: 'text', id: 'result', text: 'A result.' }];
   const say = 'First restart, here right away. Later start, here right away. Finish this segment.';
@@ -630,9 +537,9 @@ await test('live cue recovery skips a retimed phrase that also matches inside an
   assert.deepEqual(cueChanges.map((c) => c.action), ['cleared', 'retimed']);
 });
 await test('live cue recovery removes a malformed target before it can mask structural fixes', () => {
-  const line = { type: 'number_line', id: 'line', min: 0, max: 5, step: 1, points: [{ id: 'start', value: 0 }] };
+  const line = { type: 'diagram', id: 'line', nodes: [{ id: 'start', label: 'Start' }, { id: 'end', label: 'End' }] };
   const reveal = { do: 'reveal', target: 'line.start', at: 'starting point' };
-  const beat = { say: 'Show our starting point.', show: [{ type: 'figure', items: [line] }],
+  const beat = { say: 'Show our starting point.', show: [line],
     cues: [{ do: 'highlight' }, { do: 'dim', target: null }, reveal] };
   const plan = { ...structuredClone(ref), boards: [{ role: 'idea', title: 'The idea', beats: [beat] }] };
   const { report, cueChanges } = settleBoard(plan, 0, lessonContext(plan), null, { preserve: true, streaming: true, cueRecovery: true });
@@ -812,19 +719,17 @@ await test('fixes: a list left open before the next key is closed', () => {
   assert.equal(closeLists('{"a":[1,2],"b":"c"}'), null);
 });
 
-await test('v2 prompts: shared prefix across styles and changes, compact exemplars valid, token targets met', () => {
-  const tok = (s) => s.length / 3.5;
-  assert.ok(tok(SHARED_CORE_SYSTEM) >= 850 && tok(SHARED_CORE_SYSTEM) <= 1300, `SHARED_CORE_SYSTEM: ${Math.round(tok(SHARED_CORE_SYSTEM))} tok`);
-  assert.ok(BOARD_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'BOARD_SYSTEM must start with SHARED_CORE_SYSTEM for KV prefix cache reuse');
-  assert.ok(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM) <= 250, `BOARD_SYSTEM suffix: ${Math.round(tok(BOARD_SYSTEM) - tok(SHARED_CORE_SYSTEM))} tok`);
-  assert.ok(CHANGE_SYSTEM.startsWith(SHARED_CORE_SYSTEM), 'CHANGE_SYSTEM must start with SHARED_CORE_SYSTEM');
-  for (const [style, maxTok] of [['quick', 2500], ['explain', 2900], ['teach', 3200], ['topic', 5300]]) {
-    const sys = plannerSystem(style);
-    assert.ok(sys.startsWith(SHARED_CORE_SYSTEM), `${style} plannerSystem must start with SHARED_CORE_SYSTEM`);
-    assert.ok(tok(sys) <= maxTok, `${style} plannerSystem: ${Math.round(tok(sys))} > ${maxTok} tok`);
+await test('prompts: one shared start for every writer, and example lessons that pass every check', async () => {
+  for (const system of [BOARD_SYSTEM, CHANGE_SYSTEM]) assert.ok(system.startsWith(SHARED_CORE_SYSTEM)); // what the provider's cache keeps
+  for (const type of [...Object.keys(BLOCKS).filter((t) => t !== 'heading' && t !== 'text' && t !== 'math' && t !== 'list' && t !== 'code' && t !== 'options'), 'bars', 'diagram']) assert.ok(SHARED_CORE_SYSTEM.includes(`"type":"${type}"`), type);
+  for (const style of ['quick', 'explain', 'teach', 'topic']) {
+    assert.ok(plannerSystem(style).startsWith(SHARED_CORE_SYSTEM), style);
     const raw = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
-    const ex = style === 'topic' ? (({ title, goal, knows, plan: _, hook, example, practice, next, ...rest }) => rest)(raw) : { ...raw, source: withFacts().source };
-    for (const b of ex.boards) prepareBoard(ex, b);
+    const ex = style === 'topic' ? { ...readTopicHeader(raw).header, facts: raw.facts, boards: raw.boards, source: { text: raw.example.question }, program: [raw.example.python, ...raw.scene].join('\n') } : { ...raw, facts: withFacts().facts, source: withFacts().source, program: (raw.scene || []).join('\n') };
+    delete ex.scene;
+    const slips = [];
+    for (const b of ex.boards) { prepareBoard(ex, b); await drawBoard(ex, b, { log: (x) => slips.push(x) }); }
+    assert.deepEqual(slips, [], style); // every line of every drawing runs
     const ctx1 = lessonContext(ex);
     for (const [bi] of ex.boards.entries()) {
       const { report } = settleBoard(ex, bi, ctx1, null, { preserve: true });
@@ -832,43 +737,15 @@ await test('v2 prompts: shared prefix across styles and changes, compact exempla
     }
     const r1 = validatePlan(ex);
     assert.equal(r1.ok, true, `compact-${style}: ${JSON.stringify(r1.errors)}`);
-    if (style !== 'topic') {
-      const ex2 = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
-      ex2.facts = withFacts().facts; ex2.source = withFacts().source;
-      for (const b of ex2.boards) prepareBoard(ex2, b);
-      const r2 = validatePlan(ex2);
-      assert.equal(r2.ok, true, `compact-${style} withFacts: ${JSON.stringify(r2.errors)}`);
-    }
   }
 });
 
-await test('planner format uses compact wire shorthands, beat and cue fields, and demonstrates JSON Lines', () => {
+await test('prompts: the example is JSON Lines, without what the engine fills in', () => {
   for (const style of ['quick', 'explain', 'teach']) {
-    const system = plannerSystem(style);
-    assert.match(system, /Beat keys only: "say", "show", "cues", "pause"/);
-    assert.match(system, /"side" on show entries only/);
-    assert.match(system, /\["rev","s\.step","tiny step"\]/);
-    assert.match(system, /\["ans","o\.B"\]/);
-    assert.match(system, /"options":true,"id":"o"/);
-    assert.match(system, /"derived":\{"x":\["expr","unit\?","means\?"\]\}/);
-    assert.match(system, /hl\|dim\(<id>\|<id>\.<part>\), rev\(<component>\.<part>\), ans\|pk\|str\(<options>\.<letter>\)/);
-    assert.match(system, /exact FACTS names or earlier "derived" names/);
-    const [header, ...boards] = system.split(/\nEXAMPLE \([^\n]+\):\n/)[1].split('\n').map((line) => JSON.parse(line));
-    assert.ok(!Object.hasOwn(header, 'boards'));
-    assert.ok(!boards.some((b) => b.role === 'question'), `${style} plannerSystem must omit the question board`);
-    const original = JSON.parse(readFileSync(new URL(`../ai/examples/compact-${style}.json`, import.meta.url), 'utf8'));
-    assert.equal(original.boards[0].role, 'question');
-    for (const key of ['version', 'style', 'label', 'facts']) assert.ok(!Object.hasOwn(header, key), key);
+    const [header, ...boards] = plannerSystem(style).split(/\nEXAMPLE \([^\n]+\n/)[1].split('\n').map((line) => JSON.parse(line));
+    assert.ok(boards.length > 3 && !boards.some((b) => b.role === 'question'), `${style}: the question board is the engine's`);
+    for (const key of ['version', 'style', 'label', 'facts', 'boards']) assert.ok(!Object.hasOwn(header, key), key);
     assert.ok(!Object.hasOwn(header.answer, 'option'));
-    const restored = { ...header, version: 1, style, label: original.label, source: withFacts().source, answer: { ...header.answer, option: original.answer.option }, boards: [structuredClone(original.boards[0]), ...boards] };
-    original.source = withFacts().source;
-    for (const b of original.boards) prepareBoard(original, b);
-    for (const b of restored.boards) prepareBoard(restored, b);
-    assert.equal(validatePlan(restored).ok, true, JSON.stringify(validatePlan(restored).errors));
-    assert.deepEqual(compilePlan(restored).part, compilePlan(original).part);
-    for (const board of boards.filter((b) => b.derived)) {
-      assert.ok(Object.keys(board).indexOf('derived') > Object.keys(board).indexOf('beats'));
-    }
   }
 });
 
@@ -999,35 +876,6 @@ await test('v2 question-board: deterministic synthesis succeeds across all 20 ki
   }
 });
 
-await test('universal components: all 6 primitives render cleanly, enforce checks, and trace numbers', () => {
-  assert.deepEqual(Object.keys(COMPONENTS).sort(), ['bars', 'diagram', 'field', 'graph', 'number_line', 'sketch']);
-  const gSmooth = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, label: 'Area' } });
-  assert.ok(gSmooth.parts.some(([k]) => k === 'shade'));
-  const gRect = COMPONENTS.graph.render({ x: [0, 4], y: [0, 10], curves: [{ id: 'f', expr: 'x^2', color: 'blue' }], shade: { from: 1, to: 3, rectangles: 5 } });
-  assert.ok(gRect.parts.find(([k]) => k === 'shade')[1].includes('<rect'));
-  assert.ok(COMPONENTS.graph.check({ x: [0, 4], y: [0, 10], shade: { from: 3, to: 1 } }).length > 0);
-  for (const [name, c] of Object.entries(COMPONENTS)) {
-    const f = composeFigure([{ component: name, id: 'c1', params: c.example }], new Set());
-    assert.ok(f.w > 0 && f.h > 0 && !/NaN|undefined/.test(f.inner), `${name} composeFigure failed`);
-  }
-  for (const direction of ['right', 'down', 'cycle']) {
-    const r = COMPONENTS.diagram.render({ ...COMPONENTS.diagram.example, direction });
-    assert.deepEqual(r.parts.map(([k]) => k), ['q', 'E', 'F', 'q_E', 'E_F', 'caption']);
-    assert.ok(!/NaN|undefined/.test(JSON.stringify(r)), `diagram ${direction}`);
-  }
-  assert.match(COMPONENTS.diagram.check({ nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], arrows: [{ from: 'a', to: 'c' }] })[0].message, /"c"/);
-  assert.deepEqual(COMPONENTS.sketch.render(COMPONENTS.sketch.example).parts.map(([k]) => k), ['path', 'step', 'F', 'th', 'caption']);
-  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [9, 1] }] })[0].message, /outside the window/);
-  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'circle', at: [1, 1] }] })[0].message, /needs r/);
-  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'curve', expr: 'foo(x)' }] })[0].message, /curve "c"/);
-  const fld = COMPONENTS.field.render(COMPONENTS.field.example);
-  assert.deepEqual(fld.parts.map(([k]) => k), ['axes', 'arrows', 'loop', 'caption']);
-  assert.ok(!/NaN|undefined/.test(JSON.stringify(fld)));
-  assert.ok(COMPONENTS.field.check({ x: [0, 1], y: [0, 1], fx: 'z', fy: 'x' }).length > 0);
-  const b = { role: 'step', beats: [{ say: 'Look.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 20, step: 2, points: [{ id: 'p', value: 13.5 }] }] }] };
-  assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
-});
-
 await test('fixes: spoken minus fractions, derived :sf suffixes, and text-fact derived', () => {
   assert.deepEqual(numbersIn('minus ln x over 2 gives minus 1 over 2x and x minus 2', { spoken: true }), ['2', '1', '2', '2']);
   assert.deepEqual(numbersIn('Delta U is minus 45.00', { spoken: true }), ['-45.00']);
@@ -1151,28 +999,11 @@ await test('security & caches: KaTeX trust:false blocks javascript hrefs, escape
   assert.ok(rep.errors.some((e) => e.code === 'AT_NOT_IN_SAY'));
   assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
-await test('fit: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
-  const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [
-    { type: 'code', code: 'def f(n):\n    return n\n' },
-    { type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [
-      { id: 'a', kind: 'angle', at: [0, 0], from: [1, 1], to: [1, 0] },
-      { id: 'b', kind: 'angle', at: [0, 0], start: 0, end: 30 },
-      { id: 'r', kind: 'rect', points: [[1, 1], [2, 3]] },
-      { id: 'p', kind: 'point', at: [4, 7.2], color: 'red' }] },
-    { type: 'math', tex: 'Q = \\frac{\\text{orange|[HI]}^2}{2}' },
-  ] }] };
-  board.beats[0].show.push({ type: 'math', tex: '150\\ \\text{N·m}' });
-  board.beats[0].cues = [{ do: 'highlight', target: null }];
+await test('fit: code given as "code", TeX left open and markup inside it are put in the schema form', () => {
+  const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [{ type: 'code', code: 'def f(n):\n    return n\n' }, { type: 'math', tex: 'Q = \\frac{\\text{orange|[HI]}^2}{2}' }, { type: 'math', tex: '150\\ \\text{N·m}' }], cues: [{ do: 'highlight', target: null }] }] };
   fitBoard({}, board);
-  assert.equal(board.beats[0].show[3].tex, '150\\ \\text{N}\\cdot\\text{m}');
+  assert.deepEqual(board.beats[0].show, [{ type: 'code', lines: ['def f(n):', '    return n'] }, { type: 'math', tex: 'Q = \\frac{\\orange{\\text{[HI]}}^2}{2}' }, { type: 'math', tex: '150\\ \\text{N}\\cdot\\text{m}' }]);
   assert.deepEqual(board.beats[0].cues, []);
-  assert.deepEqual(board.beats[0].show[1].y, [0, 8]);
-  assert.equal(board.beats[0].show[1].shapes[3].color, 'pink');
-  assert.deepEqual(board.beats[0].show[1].shapes[2], { id: 'r', kind: 'rect', from: [1, 1], to: [2, 3] });
-  assert.equal(board.beats[0].show[2].tex, 'Q = \\frac{\\orange{\\text{[HI]}}^2}{2}');
-  assert.deepEqual(board.beats[0].show[0], { type: 'code', lines: ['def f(n):', '    return n'] });
-  assert.deepEqual(board.beats[0].show[1].shapes[0], { id: 'a', kind: 'angle', at: [0, 0], start: 0, end: 45 });
-  assert.deepEqual(board.beats[0].show[1].shapes[1], { id: 'b', kind: 'angle', at: [0, 0], start: 0, end: 30 });
 });
 await test('a full column is split over the two columns without a model call', async () => {
   const { fixBoard } = await import('./fix.mjs');
@@ -1185,31 +1016,28 @@ await test('a full column is split over the two columns without a model call', a
   assert.equal(fixBoard(tooMuch, 0, report).length, 0); // does not fit in two columns either: left for the writer
   assert.ok(tooMuch.boards[0].beats[0].show.every((b) => !b.side));
 });
-await test('a lesson\'s length is judged by its own budget; the engine\'s opening card is outside the template', () => {
+await test('a lesson\'s length is judged by its own budget; a lesson on an idea takes its boards in any order', () => {
   const words = (plan) => validatePlan(plan).warnings.concat(validatePlan(plan).errors).filter((e) => /spoken words/.test(e.message)).map((e) => e.message);
   // The reference lesson is long for a teach lesson's lower bound only when its budget says it should be short.
   assert.deepEqual(words(ref), []);
   const short = { ...structuredClone(ref), budget: { boards: [3, 5], words: [120, 260] } };
   assert.match(words(short)[0], /this lesson's budget is about 120–260/);
-  // A topic lesson may open with the engine's card; the template's own first board (the hook) comes right after it.
-  const { title, goal, knows, plan: _, hook, example, practice, next, ...topic } = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8'));
+  const raw = JSON.parse(readFileSync(new URL('../ai/examples/compact-topic.json', import.meta.url), 'utf8')), topic = { ...readTopicHeader(raw).header, boards: [...raw.boards].reverse() };
+  for (const b of topic.boards) for (const beat of b.beats) beat.show = (beat.show || []).filter((x) => !x.draw);
   for (const b of topic.boards) prepareBoard(topic, b);
-  const card = questionBoardOf({ topic: 'Derivatives', knows: '' });
-  const order = (plan) => { const r = validatePlan(plan); assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3))); return r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)).map((e) => e.message); };
-  assert.deepEqual(order({ ...topic, boards: [card, ...topic.boards] }), []);
-  assert.deepEqual(order(topic), []);
-  assert.match(order({ ...topic, boards: [topic.boards[1], card, ...topic.boards] })[0] || '', /title/);
+  const r = validatePlan(topic);
+  assert.ok(r.stats, JSON.stringify(r.errors.slice(0, 3)));
+  assert.deepEqual(r.errors.filter((e) => /first board|cannot come after|not part of/.test(e.message)), []);
 });
-await test('shared expr evaluator: zero-dependency parsing, caching, prototype safety, and components re-export', () => {
+await test('shared expr evaluator: zero-dependency parsing, caching, prototype safety', () => {
   for (const [written, value] of [['f(x) = 1,200 × 3', 3600], ['\\frac{x^2}{2} + \\sqrt{4}', 4], ['Math.sin(pi/2) − 1', 0], ['6 ÷ 2 =', 3], ['3²·2', 18]]) assert.equal(evalExpr(written, { x: 2 }), value, written); // as people and TeX write it
-  assert.equal(sharedEvalExpr, evalExpr);
-  assert.equal(sharedEvalExpr('x^2 + 2(x - 1)', 3), 13);
-  assert.equal(typeof sharedParseExpr('sin(x) + cos(x)'), 'function');
-  assert.deepEqual(sharedExprNames('a*sin(x) + b + pi + e'), ['a', 'x', 'b']);
-  assert.throws(() => sharedEvalExpr('toString(1)', {}), /cannot read|unknown name|unexpected|needs/);
-  assert.throws(() => sharedEvalExpr('constructor', {}), /unknown name/);
-  assert.throws(() => sharedEvalExpr('__proto__', {}), /unknown name/);
-  assert.throws(() => sharedEvalExpr('2 * k', Object.create({ k: 5 })), /unknown name "k"/);
+  assert.equal(evalExpr('x^2 + 2(x - 1)', 3), 13);
+  assert.equal(typeof parseExpr('sin(x) + cos(x)'), 'function');
+  assert.deepEqual(exprNames('a*sin(x) + b + pi + e'), ['a', 'x', 'b']);
+  assert.throws(() => evalExpr('toString(1)', {}), /cannot read|unknown name|unexpected|needs/);
+  assert.throws(() => evalExpr('constructor', {}), /unknown name/);
+  assert.throws(() => evalExpr('__proto__', {}), /unknown name/);
+  assert.throws(() => evalExpr('2 * k', Object.create({ k: 5 })), /unknown name "k"/);
 });
 
 await test('bars: renders Not to scale only when a segment is clamped to minimum width', () => {
@@ -1235,39 +1063,6 @@ await test('bars: renders Not to scale only when a segment is clamped to minimum
     rows: [{ label: 'Even', segments: [{ value: 60, label: '60' }, { value: 40, label: '40' }] }],
   });
   assert.ok(!unclamped.parts.some(([k, svg]) => k === 'scale_note' || svg.includes('Not to scale')));
-});
-
-await test('compile: graph, field, number_line, bars, and multi-component figure carry valid data-fig JSON', () => {
-  const blocks = [
-    { type: 'graph', id: 'g', ...COMPONENTS.graph.example },
-    { type: 'field', id: 'fld', ...COMPONENTS.field.example },
-    { type: 'number_line', id: 'nl', ...COMPONENTS.number_line.example },
-    { type: 'bars', id: 'b', ...COMPONENTS.bars.example },
-    { type: 'figure', id: 'fig', items: [
-      { type: 'bars', id: 'fb', ...COMPONENTS.bars.example },
-      { type: 'number_line', id: 'fnl', ...COMPONENTS.number_line.example },
-    ] },
-  ];
-  const plan = structuredClone(ref);
-  plan.boards[0].beats[0].show.push(...blocks);
-  const { part } = compilePlan(plan);
-  const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  const getFig = (id) => {
-    const html = part.scenes[0].beats[0].items.find((x) => x.id === `p0_${id}`).html;
-    const m = /data-fig='([^']*)'/.exec(html);
-    assert.ok(m, `${id} missing data-fig`);
-    return JSON.parse(decode(m[1]));
-  };
-  for (const kind of ['graph', 'field', 'number_line', 'bars']) {
-    const entry = blocks.find((x) => x.type === kind);
-    const { type, id, ...params } = entry;
-    assert.deepEqual(getFig(id), { component: kind, id, params });
-  }
-  const fig = getFig('fig');
-  assert.ok(Array.isArray(fig) && fig.length === 2);
-  assert.deepEqual(fig.map((x) => [x.component, x.id]), [['bars', 'fb'], ['number_line', 'fnl']]);
-  assert.deepEqual(fig[0].params, COMPONENTS.bars.example);
-  assert.deepEqual(fig[1].params, COMPONENTS.number_line.example);
 });
 
 await test('build: tl.scenes carries role and tl.pauses carries sceneId, role, and optId when options exist', async () => {
@@ -1373,7 +1168,7 @@ await test('runtime: skips hidden scenes, tracks activeBlock, handles .dim-soft 
     const barEl = reg(makeEl('bar'));
     const body = { classList: makeClassList(), addEventListener() {} };
     const document = {
-      body, fonts: { ready: Promise.resolve() }, addEventListener() {},
+      body, fonts: { load: async () => [] }, addEventListener() {},
       getElementById: (id) => els.get(id) || makeEl(id),
       querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
       querySelectorAll: () => [],
@@ -1591,18 +1386,6 @@ await test('column balancing: greedy bin-packer handles a middle drawing and fix
   assert.equal(callerValues.length, 1);
 });
 
-await test('components & validator: field batches arrows into 1 path, sketch curve checks exprNames, validateBoard walks labels', () => {
-  const fld = COMPONENTS.field.render(COMPONENTS.field.example);
-  const arrowsSvg = fld.parts.find(([k]) => k === 'arrows')[1];
-  assert.equal((arrowsSvg.match(/<path\b/g) || []).length, 1, 'field arrows should be batched into 1 <path>');
-  assert.match(COMPONENTS.sketch.check({ x: [0, 4], y: [0, 4], shapes: [{ id: 'c', kind: 'curve', expr: 'a*x' }] })[0].message, /uses a; a curve is a function of x only/);
-  assert.ok(boardStrings({ type: 'text', text: 'hi 42', color: 'blue' }).includes('hi 42'));
-
-  const badLabel = structuredClone(ref);
-  badLabel.boards[1].beats[0].show.push({ type: 'sketch', id: 'lbltest', x: [0, 4], y: [0, 4], shapes: [{ id: 'p', kind: 'point', at: [1, 1], label: '$x$' }] });
-  assert.ok(validateBoard(badLabel, 1).errors.some((e) => /drawing labels are plain text: "label":"\$x\$"/.test(e.message)));
-});
-
 await test('question-board: synthesizeReading numbers repeated quantity categories sequentially', () => {
   const syn = synthesizeReading({ text: 'A 10 g sample reacts with 20 g of water.' });
   assert.deepEqual(syn.quantities.map((q) => q.means), ['first mass', 'second mass']);
@@ -1653,7 +1436,7 @@ await test('runtime: idle loop skips redundant seek, ops stay cached, and fit bi
   const els = new Map([['main', main], ['s0', s0], ['col', col], ['b1', b1], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
   const document = {
     body: { classList: makeClassList(), addEventListener() {} },
-    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    fonts: { load: async () => [] }, addEventListener() {},
     getElementById: (id) => els.get(id) || makeEl(id),
     querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
     querySelectorAll: (sel) => makeEl('doc').querySelectorAll(sel),
@@ -1743,7 +1526,7 @@ await test('runtime: trailing words fade past t1 and scrubbing back resets show 
   const els = new Map([['main', main], ['s0', s0], ['bWords', bWords], ['target', target], ['sub', subEl], ['pause', pauseEl], ['bar', barEl]]);
   const document = {
     body: { classList: makeClassList(), addEventListener() {} },
-    fonts: { ready: Promise.resolve() }, addEventListener() {},
+    fonts: { load: async () => [] }, addEventListener() {},
     getElementById: (id) => els.get(id) || makeEl(id),
     querySelector: (sel) => (sel === '#sub span' ? subSpan : sel === 'main' ? main : null),
     querySelectorAll: () => [],

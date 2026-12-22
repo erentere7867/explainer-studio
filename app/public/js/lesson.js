@@ -400,7 +400,6 @@ export function lessonView(root, jobId, part) {
     zoom.y = clampPan(zoom.y, hh, fullscreenFit ? 1080 * fullscreenFit : hh);
     boardContent.style.transform = scale === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
     board.positionOffer();
-    explore.rerender();
   }
   function onPinch(x, y, distance, start) {
     if (followOn) setFollow(false, { reset: false });

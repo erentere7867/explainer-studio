@@ -5,7 +5,7 @@ import { leaked } from '../shared/text.mjs';
 import { boardTexts, compactPython, factTable } from './prompts.mjs';
 import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
-const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a number said in words that disagrees with FACTS ("ten times faster" when the facts give four). Ignore style, wording and length.
+const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a comparison the numbers do not bear out ("ten times faster" when the facts give four, "a third" when it is a half, "like a car battery" when that is far off): work each comparison out. Ignore style, wording and length.
 Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}],"drop":[{"board":N,"why":"≤12 words"}]}. Usually {"fixes":[],"drop":[]}.
 - "find" is copied exactly from the board's narration or board text, as short as still unique. When both are wrong, give one fix for each.
 - Write numbers the way the board already writes them; in narration, say symbols in words.
@@ -94,8 +94,8 @@ function changesOf(out, items, [fixKey, dropKey] = ['fixes', 'drop']) {
 
 // Checks batch into one low-cost effort:'none' call by default. Low-effort reasoning is reserved for untraced numbers
 // on worked/answer boards and for check-confirm, with tight token caps so thinking stays bounded.
-const WORKED = new Set(['example', 'try']), SETUP = new Set(['question', 'title', 'picture', 'hook']);
-const DEADLINE = { none: 8e3, low: 45e3 }, CHECK_MAX_TOKENS = { none: 1024, low: 1024 }, MAX_BATCH = 8;
+const SETUP = new Set(['question', 'picture', 'hook']);
+const DEADLINE = { none: 8e3, low: 45e3 }, CHECK_MAX_TOKENS = { none: 1024, low: 4096 }, MAX_BATCH = 8;
 
 const nearAnchor = (t, anchors) => {
   const n = Number(t);
@@ -172,11 +172,11 @@ export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.b
   const untraced = untracedNumbers(plan, board, { facts, bi: at });
   const warnings = pedagogyWarnings(plan, board, { facts, bi: at });
   const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(warnings.length && { warnings }), ...(leak && { why: `leaked reasoning: "${leak}"` }) };
-  if (leak || !llm || (SETUP.has(board.role) && !untraced.length)) return verdict;
+  if (leak || !llm || (plan.style !== 'topic' && SETUP.has(board.role) && !untraced.length)) return verdict;
   // On solver-verified question lessons, skip LLM check on clean non-step, non-answer boards (no untraced numbers or warnings).
   if (plan.style !== 'topic' && board.role !== 'answer' && board.role !== 'step' && !untraced.length && !warnings.length) return verdict;
-  const needsLow = untraced.length > 0 && (board.role === 'answer' || (plan.style === 'topic' && WORKED.has(board.role)));
-  const effort = needsLow ? 'low' : 'none', open = batchesOf(plan);
+  // A lesson on an idea is written once for many students and rests on no solution checked before: it is read with care.
+  const effort = plan.style === 'topic' || (untraced.length && board.role === 'answer') ? 'low' : 'none', open = batchesOf(plan);
   return new Promise((resolve, reject) => {
     let batch = open.get(effort);
     if (!batch) open.set(effort, (batch = { effort, items: [], sent: false, timer: null, opts: { llm, facts, log, python } }));

@@ -319,12 +319,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .explore-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; touch-action: none; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .explore-bar { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-lg); background: var(--surface-2); }
 .explore-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.explore-switch, .explore-curves { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.explore-switch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
 .explore-readout { flex: 1 1 200px; min-width: 0; font-size: var(--fs-sm); color: var(--ink); }
 .explore-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 .explore-ctx:empty { display: none; }
-.explore-slider { flex: 1 1 220px; display: flex; align-items: center; gap: var(--s3); }
-.explore-slider input[type=range] { flex: 1; min-width: 120px; }
 .explore-bar .btn.sm, .pause-bar .btn { min-height: var(--touch); }
 .screen { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--board); box-shadow: var(--shadow-2); touch-action: manipulation; overscroll-behavior: none; container-type: size; }
 .board-content { position: absolute; inset: 0; transform-origin: 0 0; }
