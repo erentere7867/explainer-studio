@@ -14,7 +14,7 @@ const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/prac
 
 export function practiceView(root, params) {
   const get = (k) => params.get(k) || '', ideas = get('ideas').split(',').filter(Boolean), want = { ideas, topic: get('topic'), course: get('course'), mode: get('mode') || 'practice', count: Number(get('count')) || 0, minutes: Number(get('minutes')) || 0, title: get('title') };
-  const body = h('main', { class: 'page review-page' }), top = topBar({ title: 'Practice' }), scroll = h('div', { class: 'scroll' }, body);
+  const body = h('main', { class: 'page review-page' }), top = topBar({ title: 'Practice', back: { to: '/study', label: 'Study' } }), scroll = h('div', { class: 'scroll' }, body);
   let alive = true, timer = 0, off = () => {};
   root.replaceChildren(top.bar, scroll);
   const course = () => store.memory?.courses.find((c) => c.id === want.course);

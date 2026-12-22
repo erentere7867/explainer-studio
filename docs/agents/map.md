@@ -27,7 +27,7 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
   student knows and what is fading. Nothing else stores mastery.
 - **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: it follows from the courses' ideas,
-  the exam dates and the events. Home, the calendar, a course page and the agent all show the same one.
+  the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
   fixed set of tools (`app/agent.mjs`). It teaches in writing; a lesson is made only when the student asks for one or turns
   the lesson switch on. The lesson writer is the other AI; it runs in the engine and never talks.
@@ -52,14 +52,16 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 
 | Screen | File | Route |
 |---|---|---|
-| Home (greeting, today's plan, continue, library) | `home.js`, `today.js` | `#/` |
+| Home (exam countdown, the week, today's steps, ask box) | `home.js`, `today.js`, `ask.js` | `#/` |
+| Study (the week, practice, courses, library) | `study.js` | `#/study` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
 | Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js`, `explore.js` | `#/l/<job>/<part>` |
 | The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js`; its drawings `drawing.js` | `#/a`, inside the lesson |
 | Practice, review and mock exams | `practice.js`, `quiz.js`, `judge.js` | `#/practice` |
 | Calendar | `calendar.js` | `#/calendar` |
 | Cheat sheets, printable sheet | `cheat.js`, `sheet.js` | `#/cheat/...`, `#/s/...` |
-| Onboarding, student memory | `memory.js` | `#/welcome`, `#/memory` |
+| Onboarding (`?at=material` opens one screen of it) | `onboarding.js`, `welcome-boards.js`, `exam-sheet.js` | `#/welcome` |
+| Student memory | `memory.js` | `#/memory` |
 | Modal sheets (settings, account, help, library) | `sheets.js` | — |
 
 Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch with how the
@@ -85,7 +87,7 @@ bar), `notify.js` (push).
 - `server.mjs` wires everything: config, SQLite, auth, billing, jobs, and the ordered list of route handlers.
 - `config.mjs` reads every `APP_*` environment variable. New settings go there.
 - What a student is learning: `ideas.mjs` (with its starting list `ideas.txt`), `learner.mjs` (events → what they know →
-  the plan), `memory.mjs` (profile, courses with their exams and ideas, notes the agent keeps), `study.mjs` (puts those
+  the plan), `memory.mjs` (profile with study time and goal, courses with their exams and ideas, notes the agent keeps), `study.mjs` (puts those
   together: a course's standing, the level a lesson should be at, the plan in words), `cheat.mjs` (cheat sheets).
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).

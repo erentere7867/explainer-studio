@@ -141,7 +141,8 @@ export function typePicker(value, onChange) {
 }
 
 /** Sends a file to be read, and opens it. `note`: what they say it is; `lesson`: a single problem in it becomes a lesson at once. */
-export async function sendFile(file, { note = '', lesson = false, explanation, courseId = null }) {
+/** Sends a file in to be read; resolves with its id in the library. */
+export async function upload(file, { note = '', lesson = false, explanation, courseId = null } = {}) {
   const form = new FormData();
   form.append('file', await compressUploadImage(file));
   form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
@@ -150,8 +151,9 @@ export async function sendFile(file, { note = '', lesson = false, explanation, c
   if (courseId) form.append('course', courseId);
   const { id } = await api('/api/jobs', { method: 'POST', body: form });
   await refresh();
-  go(`/u/${id}?new=1`);
+  return id;
 }
+export const sendFile = async (file, options) => go(`/u/${await upload(file, options)}?new=1`);
 
 async function compressUploadImage(file, maxSide = 1600, quality = 0.85) {
   if (!file || !String(file.type || '').startsWith('image/') || file.size <= 400 * 1024) return file;

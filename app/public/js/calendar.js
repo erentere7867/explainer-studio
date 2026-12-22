@@ -27,13 +27,13 @@ function reminderDays(r, from, to) {
   return out;
 }
 
-export function calendarView(root) {
+export function calendarView(root, params) {
   const body = h('main', { class: 'page cal-page' });
-  const acct = topBar({ title: 'Calendar' });
+  const acct = topBar({ title: 'Calendar', back: { to: '/study', label: 'Study' } });
   root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
 
-  const now = new Date();
-  let year = now.getFullYear(), month = now.getMonth(), picked = localDay(), reminders = [], remindersLoaded = false;
+  const now = new Date(), asked = /^\d{4}-\d\d-\d\d$/.test(params.get('day')) ? params.get('day') : localDay();
+  let year = Number(asked.slice(0, 4)), month = Number(asked.slice(5, 7)) - 1, picked = asked, reminders = [], remindersLoaded = false;
   const head = h('header', { class: 'cal-head' }), grid = h('div', { class: 'cal-grid', role: 'grid' }), agenda = h('section', { class: 'cal-day', 'aria-live': 'polite' });
   const legend = h('p', { class: 'cal-legend' },
     h('span', {}, h('i', { class: 'mark m-exam' }), 'Exam'), h('span', {}, h('i', { class: 'mark m-step' }), 'Study plan'), h('span', {}, h('i', { class: 'mark m-rem' }), 'Reminder'));

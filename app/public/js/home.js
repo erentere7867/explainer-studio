@@ -1,6 +1,7 @@
-// Home (#/): today, the courses and the library. And one upload (#/u/<id>): its questions, or the guide its notes became.
+// Home (#/): today and the ask box. And one upload (#/u/<id>): its questions, or the guide its notes became.
 import { ask } from './agent.js';
-import { courseGrid, editCourses } from './courses.js';
+import { ask as askAgent } from './agent.js';
+import { askBox } from './ask.js';
 import { ago, brand, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural, rich, toast } from './dom.js';
 import { go } from './main.js';
 import { dayText, practicePath } from './plan.js';
@@ -31,79 +32,13 @@ function installHint() {
 }
 
 export function homeView(root) {
-  const body = h('main', { class: 'page home' });
-  const acct = topBar({ title: brand() });
-  root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
-
-  let filter = '', tab = 'all', coursesKey = '', alive = true;
-  const today = createToday();
-  const coursesSec = h('section', { class: 'section', hidden: true });
-  const find = h('input', { class: 'input search-sm', type: 'search', placeholder: 'Filter library…', 'aria-label': 'Filter library', oninput: (e) => { filter = e.target.value.toLowerCase(); drawLibrary(); } });
-  const tabsEl = h('div', { class: 'seg lib-tabs', role: 'group', 'aria-label': 'Library filter' });
-  const uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' });
-  const libHead = h('div', { class: 'section-head wrap' }), libTools = h('div', { class: 'lib-tools' }, tabsEl, find);
-  const libSec = h('section', { class: 'section', hidden: true }, libHead, libTools, uploads, empty);
-
-  fill(body, today.el, installHint(), coursesSec, libSec);
-
-  const drawTabs = () => {
-    const items = [['all', 'All'], ['lessons', 'Lessons'], ['notes', 'Notes and slides'], ['sets', 'Questions']];
-    fill(tabsEl, items.map(([k, label]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { tab = k; drawTabs(); drawLibrary(); } }, label)));
-  };
-  drawTabs();
-
-  function drawCourses() {
-    const key = JSON.stringify([store.memory?.courses, store.study?.ready, store.jobs.map((j) => [j.id, j.courseId])]);
-    if (key === coursesKey) return;
-    coursesKey = key;
-    coursesSec.hidden = !store.memory;
-    if (!store.memory) return;
-    fill(coursesSec, h('div', { class: 'section-head' }, h('h2', {}, 'Courses'),
-      h('div', { class: 'head-actions' },
-        store.memory.courses.length ? h('button', { class: 'btn quiet sm', onclick: () => go('/courses') }, 'View all') : null,
-        h('button', { class: 'btn secondary sm', onclick: editCourses }, icon('plus'), store.memory.courses.length ? 'Edit' : 'Add course'))),
-    courseGrid());
-  }
-
-  const cardCache = new Map();
-  function matchesTab(j) {
-    if (tab === 'notes') return j.kind === 'notes';
-    if (tab === 'lessons') return j.kind === 'topic' || Object.values(j.lessons || {}).some((l) => l.status !== 'failed');
-    if (tab === 'sets') return j.kind !== 'topic' && j.kind !== 'notes';
-    return true;
-  }
-
-  function drawLibrary() {
-    const hasAny = store.jobs.length > 0;
-    libSec.hidden = !hasAny;
-    if (!hasAny) return;
-    find.hidden = store.jobs.length <= 6;
-    const list = store.jobs.filter((j) => matchesTab(j) && (!filter || `${titleOf(j)} ${j.name || ''} ${j.subject || ''} ${courseOf(j)?.name || ''}`.toLowerCase().includes(filter)));
-    fill(libHead, h('h2', {}, 'Library'), h('span', { class: 'muted small tabular' }, `${list.length} of ${store.jobs.length}`));
-    uploads.hidden = !list.length;
-    empty.hidden = !!list.length;
-    if (!list.length) {
-      empty.replaceChildren(h('b', {}, 'No matching items'), 'Try switching tabs or clearing your filter.');
-      uploads.replaceChildren();
-      return;
-    }
-    const activeIds = new Set(store.jobs.map((j) => j.id));
-    for (const id of cardCache.keys()) if (!activeIds.has(id)) cardCache.delete(id);
-    uploads.replaceChildren(...list.map((j) => {
-      const rev = `${j.rev || 0}:${j.opened || 0}:${courseOf(j)?.name || ''}`, hit = cardCache.get(j.id);
-      if (hit && hit.rev === rev) return hit.el;
-      const el = uploadCard(j);
-      cardCache.set(j.id, { rev, el });
-      return el;
-    }));
-  }
-
-  const draw = () => { if (!alive) return; acct.sync(); today.draw(); drawCourses(); drawLibrary(); };
+  const top = topBar({ title: brand() }), today = createToday(), { el: ask, text } = askBox({ cls: 'slim', send: ({ message, ...extra }) => askAgent(message, null, extra) });
+  root.replaceChildren(top.bar, h('div', { class: 'scroll' }, h('main', { class: 'page home' }, today.el, installHint())), h('div', { class: 'agent-foot' }, ask));
+  const draw = () => { top.sync(); today.draw(); };
   draw();
   loadStudy().catch(() => {});
-  if (matchMedia('(hover: hover) and (pointer: fine)').matches) today.focus();
-  const off = subscribe(draw);
-  return () => { alive = false; off(); };
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) text.focus({ preventScroll: true });
+  return subscribe(draw);
 }
 
 export function uploadCard(j) {

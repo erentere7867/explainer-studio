@@ -151,8 +151,8 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
     const kept = new Set();
     for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room && (!examDay || seen(w.id))) { kept.add(w); room -= w.minutes; }
     // Time to spare is spread over the days instead of spent on the first one.
-    // A student who gave a time gets half of it as new work; mixed practice takes the rest.
-    const pace = Math.min(most, Math.max(20, own ? own / 2 : 0, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / Math.max(1, open))));
+    // A student who gave a time meets everything in the first half of it, and mixed practice fills the rest of each day.
+    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / Math.max(1, own ? Math.ceil(open / 2) : open))));
     const met = new Map(order.filter(seen).map((id) => [id, -1]));
     let from = 0;
     for (const w of work) {
@@ -166,8 +166,8 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       placed.add(w.id);
     }
     if (own && !examDay) for (let i = 0, turn = 0; i <= last; i++) for (let n = 0; n < 3; n++) {
-      const known = [...met].filter(([, at]) => at < i).map(([id]) => id), ids = known.map((_, k) => known[(turn + k) % known.length]).slice(0, 4);
-      if (ids.length < 2 || days[i].minutes + MINUTES.mixed > own || put(i, i, { kind: 'practice', course: c.id, ideas: ids, minutes: MINUTES.mixed, title: 'Mixed practice', why: ids.map(nameOf).join(', ') }) < 0) break;
+      const known = [...met].filter(([, at]) => at <= i).map(([id]) => id), ids = known.map((_, k) => known[(turn + k) % known.length]).slice(0, 4);
+      if (known.length < 2 * (n + 1) || days[i].minutes + MINUTES.mixed > own || put(i, i, { kind: 'practice', course: c.id, ideas: ids, minutes: MINUTES.mixed, title: 'Mixed practice', why: ids.map(nameOf).join(', ') }) < 0) break;
       turn += ids.length;
     }
     if (!examDay) sheet();
