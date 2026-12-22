@@ -8,7 +8,7 @@ import { BLOCKS, EMPHASIS_COLORS, QUANTITY_COLORS, blockFieldSchema, effectiveSt
 
 export { STAGE_DIRECTION, shownText, spokenText };
 
-let ajvInst, planChecker, boardChecker, derivedChecker, headerChecker;
+let ajvInst, planChecker, boardChecker, headerChecker;
 const getAjv = () => (ajvInst ||= new Ajv({ allErrors: true, strict: false }));
 const getCheckPlan = () => (planChecker ||= getAjv().compile(planSchema));
 const fieldCheckers = new Map();
@@ -93,7 +93,6 @@ const SYMBOLS = /[Δ∆×÷≈→←⇒⇌²³⁻⁺°µμ±≤≥≠√∑∫π
 
 const boardSchema = planSchema.properties.boards.items;
 const getCheckBoardShape = () => (boardChecker ||= getAjv().compile(boardSchema));
-export const isDerivedList = (v) => (derivedChecker ||= getAjv().compile(boardSchema.properties.derived))(v);
 const getCheckHeaderShape = () => (headerChecker ||= getAjv().compile({
   ...planSchema, required: planSchema.required.filter((k) => k !== 'boards'),
   properties: Object.fromEntries(Object.entries(planSchema.properties).filter(([k]) => k !== 'boards')),
