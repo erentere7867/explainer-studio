@@ -1,6 +1,6 @@
 # Design: one list of ideas, one agent, one lesson pipeline
 
-Status: proposed 2026-12-21, waiting for the owner's approval. Nothing here is built yet except step 0.
+Status: approved by the owner and built on 2026-12-22. `docs/agents/map.md` says how it works now; this says why.
 
 ## The problem in one paragraph
 

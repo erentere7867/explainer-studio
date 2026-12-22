@@ -10,26 +10,26 @@ web
 STEM students (high school and university: chemistry, physics, maths, statistics, engineering, economics) studying independently across full courses and exam periods. Primary device is an iPad with Apple Pencil installed as a full-screen web app from Safari's Home Screen, while working cleanly on phones and desktops.
 
 ## Product Purpose
-An all-in-one STEM studying platform centered on verified, narrated board lessons. Students organize their courses and exam schedules, ask a persistent study assistant to teach any topic from zero or solve uploaded questions (photo, scan, PDF, or text), annotate boards with Apple Pencil, check handwritten paper or board work with a board-aware tutor, generate exam cheat sheets, and retain mastery through spaced-repetition daily review and mistake-targeted drills.
+An all-in-one STEM study app. A student names a topic or sends a question (typed, photo, scan or PDF) and gets a narrated lesson that builds itself on a board, starting within seconds. Everything they do is remembered as what they know: it decides today's plan before each exam, what to practise, how a lesson starts, and what the tutor says.
 
 ## Positioning
-A neighboring product (ChatGPT, Photomath, Khan Academy) could not truthfully copy the combination of:
-- **Verified numbers everywhere:** a sandboxed Python solver checks every numeric value in lessons, tutor calculations (`<calc>`), and parameterized practice quizzes, or refuses to publish it.
-- **A lesson that builds itself live on a board:** KaTeX maths and chemistry, self-drawing parameterised SVG components, and rotating 3D models timed word by word to narration, streaming board by board with prediction pauses.
-- **A tutor that sees, draws, and grades:** aware of the live board, student ink, and uploaded photos of paper working; draws animated marks directly on the board and offers on-demand slower or alternative boards without altering the original lesson.
-- **Connected course memory and mastery:** persistent student profile, multi-exam course tracking, study assistant with workspace tools, spaced-repetition review, Mistake Radar, and `$0.00` parameterized question-bank drills.
+What a chat with a model cannot do:
+- **Numbers that are worked out, not written.** Every number in a lesson, a tutor's reply or a practice question comes from a program that ran, and practice answers are worked out twice, independently.
+- **A lesson, not a wall of text.** Maths, drawings and 3D models appear on the board word by word with the narration, with pauses to try it yourself.
+- **One tutor that knows the student.** The same tutor in the chat and beside every lesson: it sees the board, the student's ink and photos of their work, draws on the board, remembers what matters, and does things (starts lessons and practice, keeps courses, exams and reminders).
+- **A plan that follows from the evidence.** Courses are lists of ideas; what is shaky or fading, and the days left to the exam, decide what comes next.
 
 ## Operating Context
-Full study workflow across courses (`#/courses`, `#/c/<id>`), study assistant (`#/a`), daily review (`#/review`), student memory (`#/memory`), exam cheat sheets (`#/cheat/<id>`), printable study sheets (`#/s/<id>/<part>`), and the distraction-free lesson player (`#/l/<id>/<part>`). Explanation modes: `teach` (5–10 min), `explain` (3–5 min), `quick` (1.5–3 min), and `topic` lessons taught from zero.
+Home with today's plan (`#/`), courses (`#/courses`, `#/c/<id>`), practice, review and mock exams (`#/practice`), calendar (`#/calendar`), the tutor (`#/a`), what the app remembers (`#/memory`), cheat sheets (`#/cheat/<id>`), printable study sheets (`#/s/<id>/<part>`) and the distraction-free lesson player (`#/l/<id>/<part>`). A question is explained at one of three lengths: `teach`, `explain`, `quick`.
 
 ## Capabilities and Constraints
-- Client is plain ES modules with no framework (`app/public/js/`, design tokens in `app/public/css/app.css`); engine and server are Node.js with a unified SQLite WAL database (`app/db.mjs`).
-- Pen input via Pointer Events with pressure (`perfect-freehand`, stroke & precise eraser); finger or mouse writes only when writing mode is toggled, otherwise taps play/pause and two fingers pinch-zoom.
-- Cost- and latency-conscious by design: DeepSeek Flash by default, adaptive Python-verified solving, per-stage & fuzzy lesson caching, shared solution cache, `$0.00` parameterized question bank, and live board streaming.
-- Supports owner passcode and multi-user student email/password accounts with tiered monthly/daily usage plans.
+- Client is plain ES modules with no framework (`app/public/js/`, design tokens in `app/public/css/app.css`); engine and server are Node.js with one SQLite database.
+- Pen input via Pointer Events with pressure (`perfect-freehand`, stroke and precise eraser); finger or mouse writes only when writing mode is on, otherwise taps play or pause and two fingers pinch-zoom.
+- Cheap to run by design: DeepSeek Flash for every stage, lessons and practice questions shared between students, new versions of a question without a model call, and one agent whose start is always read from the provider's cache.
+- Students sign in with an emailed code, Google or Apple; plans set monthly lessons and daily messages.
 
 ## Evidence on Hand
-Reference lesson in `lessons/kim101e-plan/q01.json` and offline selftest suites (`engine/plan/selftest.mjs`, `engine/ai/selftest.mjs`, `app/selftest.mjs`). No external customer testimonials or ratings exist; future work must not invent any.
+Offline test suites (`npm test`) and measured runs with the real model (`bench/`). No external customer testimonials or ratings exist; future work must not invent any.
 
 ## Product Principles
 1. Teaching quality and conceptual mastery over feature bloat.
