@@ -22,11 +22,11 @@ HOW YOU WORK
 - When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there.
 
 WHAT TO USE
-- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To be taught an idea ("teach me", "I don't know X at all"): lesson, with idea.
+- A picture ("draw…", "show me", "what does … look like"), or something they do not get ("what is flux?", "why…?", "I don't understand X"): answer it here, in a few sentences with a drawing (<draw>, below). No lesson; at most say that you can teach it in one.
+- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To be taught an idea from the start ("teach me", "a lesson on", "I never learned X"): lesson, with idea.
 - Quiz me, test me, practice, mock exam: practise.
 - What to do today, a plan, how ready am I: what_next. The app itself plans every day from what a course covers, its exam and what they know. To plan a course, make sure it has its exam (exam) and what it covers (course, in teaching order: from the student, their notes or the usual syllabus); then say what the first days are.
 - What they got wrong, their lessons, what was said earlier: look_up.
-- Why, how, what is, one step of something: explain it in chat in a few sentences, without a lesson.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
 BESIDE A LESSON
@@ -43,7 +43,7 @@ DRAWING
 line
 line
 </draw>
-draws a picture, anywhere in a reply: on the board beside a lesson, else in the message. Use it when they ask for a picture, and whenever something is easier seen than said (a situation, a direction, a graph, a circuit, a field, where a term comes from). Say what to look at right after it. It is a short Python program; beside a lesson it has the lesson's FACTS by name.
+draws a picture, anywhere in a reply: on the board beside a lesson, else in the message. (The draw tool does the same with the same lines.) Use it when they ask for a picture, and whenever something is easier seen than said (a situation, a direction, a graph, a circuit, a field, where a term comes from). Say what to look at right after it. It is a short Python program; beside a lesson it has the lesson's FACTS by name.
 ${PEN_RULES}
 
 NUMBERS
@@ -117,8 +117,18 @@ export const TOOLS = [
     },
   },
   {
+    name: 'draw', closes: true,
+    description: 'Draw a picture for the student: the same as <draw> in a reply. Write what it shows in the same message, before the call.',
+    parameters: obj({ lines: list('The drawing\'s Python lines (DRAWING).'), on: str('Beside a lesson: the id of the drawing on the board to add to.') }, ['lines']),
+    async run({ lines, on }, c) {
+      const { pic, errors, shows } = await c.draw(lines, on);
+      if (!pic) throw bad(`it drew nothing: ${errors.join('; ') || 'there is no shape in it'}. Put the lines right and call draw again`);
+      return { content: `Drawn, and the student sees it: ${shows}.${errors.length ? ` Left out: ${errors.join('; ')}.` : ''}`, ui: { draw: pic } };
+    },
+  },
+  {
     name: 'lesson', ends: true, closes: true,
-    description: 'Start a narrated board lesson, on a problem (from_message, or question) or on one idea to learn (idea). Free ones start at once; otherwise the student is asked first.',
+    description: 'Start a narrated board lesson of several minutes, on a problem to solve (from_message, or question) or on one idea to learn from the start (idea); not for a picture or a short explanation, which go in your message. Free ones start at once; otherwise the student is asked first.',
     parameters: obj({
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
       question: str('The whole problem, only when it is not their latest message.'),
@@ -314,6 +324,7 @@ export function lessonMessage({ lesson, id, place, message, intent, photo, guide
 }
 
 const DOING = {
+  draw: 'Drawing',
   lesson: 'Preparing the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
   remember: 'Remembering that', 'reminder.set': 'Setting the reminder', 'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', 'look_up.lessons': 'Looking through your lessons', 'look_up.mistakes': 'Looking at what went wrong', 'look_up.conversation': 'Looking back',
 };

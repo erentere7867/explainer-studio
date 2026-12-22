@@ -17,7 +17,7 @@ const UNIT = /^[msgAVWJNCKTFHLΩ]$/;
 const WORDS = new Set(['no', 'up', 'in', 'on', 'at', 'of', 'to', 'by', 'or', 'is', 'go', 'ac', 'dc', 'ln', 'ok', 'cm', 'mm', 'km', 'nm', 'kg', 'ms', 'ns', 'hz', 'ev', 'nc']);
 /** A label as runs of text: symbols lean (v, E, dr, ωt), units and words stand, _ and ^ lower and raise. */
 export function labelRuns(label) {
-  const src = String(label), runs = [], put = (t, o = {}) => { if (t) runs.push({ t, ...o }); };
+  const src = String(label).replace(/\*\*/g, '^').replace(/([_^])\(([^()]*)\)/g, '$1{$2}'), runs = [], put = (t, o = {}) => { if (t) runs.push({ t, ...o }); };
   const words = src.match(/\p{L}{3,}/gu)?.length || 0, short = /^\p{L}{2}(?:[_^=\s]|$)/u.test(src) && !WORDS.has(src.slice(0, 2).toLowerCase());
   // A unit follows a number ("20 m/s", "5m") or stands in brackets after a name ("v (m/s)").
   const unitAt = (i, t) => /\d\s[^\s,;=<>()]*$/.test(src.slice(0, i)) || (UNIT.test(t) && /\d$/.test(src.slice(0, i))) || (/\s\([^)]*$/.test(src.slice(0, i)) && /^[^(]*\)/.test(src.slice(i)) && !/[<>=]/.test(src.slice(src.lastIndexOf('(', i), src.indexOf(')', i))));
@@ -33,7 +33,7 @@ export function labelRuns(label) {
 }
 function measure(label, size, most = 300) {
   const lines = [], runs = labelRuns(label), total = runs.reduce((a, r) => a + width(r.t, r.shift ? size * 0.7 : size), 0);
-  if (total > most && /\s/.test(label)) { // a long label goes on two lines, broken at the space nearest its middle
+  if (total > most && /\s/.test(label) && !/=/.test(label)) { // a long label goes on two lines, broken at the space nearest its middle
     const s = String(label), mid = s.length / 2, cut = [...s.matchAll(/\s/g)].map((m) => m.index).reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a));
     if (!/\$/.test(s)) lines.push(labelRuns(s.slice(0, cut)), labelRuns(s.slice(cut + 1)));
   }
@@ -211,7 +211,7 @@ function drawPanel(panel, FRAME) {
     let best = null;
     for (const q of spots) {
       const box = { ...q, w: m.w, h: m.h };
-      let cost = q.cost + 3.2 * inkIn(box) + 0.05 * taken.reduce((a, b) => a + over(box, b), 0);
+      let cost = q.cost + (hints[0].kind === 'text' ? 0.25 : 3.2) * inkIn(box) + 0.05 * taken.reduce((a, b) => a + over(box, b), 0);
       if (s.side) { const [sx, sy] = s.side; cost += sx || sy ? 4 * (1 - (q.dx * sx - q.dy * sy) / Math.hypot(sx, sy)) : Math.hypot(q.dx, q.dy) * 5; }
       cost += 0.03 * (Math.max(0, -70 - box.x) + Math.max(0, box.x + box.w - W - 70) + Math.max(0, -50 - box.y) + Math.max(0, box.y + box.h - H - 60));
       if (!best || cost < best.cost) best = { ...box, cost };

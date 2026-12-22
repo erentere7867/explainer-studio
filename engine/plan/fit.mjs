@@ -14,7 +14,7 @@ const SHORTHAND = { text: ['text', 'text'], math: ['math', 'tex'], list: ['list'
 const TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', warn: 'Watch out' };
 const FIELDS = { // other names a field goes by
   say: ['narration', 'script', 'speech'], show: ['blocks'], do: ['action', 'op', 'kind', 'verb'], tex: ['latex', 'equation', 'math'], items: ['choices', 'bullets'],
-  lines: ['code', 'text'], code: ['draw', 'python', 'program', 'lines', 'drawing'], rows: ['table', 'data', 'cells'], text: ['content', 'body'], color: ['colour'], el: ['element', 'elem', 'atom', 'symbol'], p: ['pos', 'position', 'xyz', 'coords'],
+  lines: ['code', 'text', 'python', 'program', 'draw'], code: ['draw', 'python', 'program', 'lines', 'drawing'], rows: ['table', 'data', 'cells'], text: ['content', 'body'], color: ['colour'], el: ['element', 'elem', 'atom', 'symbol'], p: ['pos', 'position', 'xyz', 'coords'],
   nodes: ['boxes', 'items'], arrows: ['edges', 'links', 'connections'], label: ['text', 'name'], expr: ['formula', 'function', 'equation'],
 };
 const VALUES = { // other names a value goes by; the first one the field allows

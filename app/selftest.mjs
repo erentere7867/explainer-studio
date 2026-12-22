@@ -400,6 +400,11 @@ try {
     assert.deepEqual([round.names, round.count, round.courseName, model.asked.length - asked], [["Gauss's law"], 3, 'Waves', 1]); // it ends the turn: one call
     assert.match((await use('look_up', { what: 'lessons', query: 'gauss' })).said, /1 found:\n- lesson \[/);
     assert.match((await use('look_up', { what: 'conversation', query: 'Griffiths textbook' })).said, /student: remember I use the Griffiths/);
+    // The model may call for a drawing instead of writing the tag: it is the same drawing, and it is told what came of it.
+    const pic = await use('draw', { code: 'circle((0, 0), 1, "ball")\nnot_there()' });
+    assert.match(pic.said, /^Drawn, and the student sees it: ball\. Left out: line 2: NameError/);
+    assert.equal(pic.events.find((e) => e.name === 'draw').panels[0].shapes[0].label, 'ball');
+    assert.match((await use('draw', { lines: ['not_there()'] })).said, /^Error: it drew nothing: line 1: NameError/);
     assert.ok((await use('show', { items: { type: 'course', id: waves.id } })).events.some((e) => e.type === 'cards' && e.cards[0].id === waves.id));
     assert.match((await use('exam', { action: 'remove', exam_id: exam.id })).said, /^Removed/);
     assert.match((await use('exam', { action: 'remove', exam_id: 'nope' })).said, /^Error: no exam with that id/);
@@ -424,6 +429,7 @@ try {
     assert.equal((await get(`/api/agent?lesson=${first.id}/${first.part}`, 'student')).items.length, 4);
     // It draws on the drawing that is there, from that drawing's own lines and the lesson's numbers; what draws nothing is not shown.
     const drew = await say('draw it', { place: { lesson: { ...place.lesson, screen: `${place.lesson.screen}\n- s [drawing] 1,1 9×9\n   | circle((0, 0), 2, "ball")` } } }), [pic, ...more] = drew.filter((e) => e.name === 'draw');
+    assert.ok(drew.some((e) => e.text?.includes('did not come out'))); // the second one: said, not passed over
     assert.deepEqual([more.length, pic.attrs, pic.fresh, pic.panels[0].shapes.map((x) => x.label)], [0, { on: 's' }, ['new'], ['ball', 'new']]);
     assert.deepEqual(drew.filter((e) => e.type !== 'text' && e.type !== 'done').map((e) => e.name), ['draw', 'circle']); // in the order they were written
     const chat = await say('draw a ball');

@@ -5,9 +5,9 @@ import { leaked } from '../shared/text.mjs';
 import { boardTexts, compactPython, factTable } from './prompts.mjs';
 import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
-const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a comparison the numbers do not bear out ("ten times faster" when the facts give four, "a third" when it is a half, "like a car battery" when that is far off): work each comparison out. Ignore style, wording and length.
+const CHECK_SYSTEM = `You check boards of a narrated lesson before a student sees them. Trust FACTS and VERIFIED PYTHON (do not re-derive from scratch). Report only real errors: a wrong number or arithmetic, a wrong formula, derivative or fact, a conclusion that does not follow from the lesson's own results, narration that contradicts its board, or a comparison the numbers do not bear out ("ten times faster" when the facts give four, "a third" when it is a half, "like a car battery" when that is far off): work each comparison out; or a drawing (its program stands under "draws") that shows something else than the words say: an arrow that points the wrong way (up is +y, a weight points down), a wrong function, a thing in the wrong place. Ignore style, wording and length.
 Reply with one JSON object: {"fixes":[{"board":N,"find":"exact text copied from that board","replace":"the corrected text","why":"≤12 words"}],"drop":[{"board":N,"why":"≤12 words"}]}. Usually {"fixes":[],"drop":[]}.
-- "find" is copied exactly from the board's narration or board text, as short as still unique. When both are wrong, give one fix for each.
+- "find" is copied exactly from the board's narration, its text or a line of its drawing, as short as still unique. When both are wrong, give one fix for each.
 - Write numbers the way the board already writes them; in narration, say symbols in words.
 - "drop" only a board whose teaching is false beyond a short fix.
 - TRAP NUMBERS and wrong methods shown on purpose (a trap, a common mistake, "the wrong way round") are teaching, not errors.
@@ -20,6 +20,9 @@ Reply with one JSON object: {"keep":[{"board":N,"find":"exact text copied from t
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
+/** The programs of a board's drawings: what they show is checked against the words, and a fix is one to their text. */
+const drawnLines = (board) => (board.beats || []).flatMap((x) => x?.show || []).filter((b) => b?.type === 'drawing').map((b) => `\n  draws: ${b.code.join('\n         ')}`).join('');
+
 export function checkPrompt(plan, facts, items, python = '') {
   const first = Math.min(...items.map((x) => x.bi)), before = (plan.boards || []).slice(0, first).filter(Boolean);
   const table = factTable(facts), py = compactPython(python || plan.solved?.python || plan.example?.python || '', 25);
@@ -30,9 +33,10 @@ export function checkPrompt(plan, facts, items, python = '') {
     py ? `VERIFIED PYTHON (trust its formulas and values; do not re-derive):\n${py}` : '',
     plan.key_sentence ? `KEY SENTENCE: ${plan.key_sentence}` : '',
     before.length ? `EARLIER BOARDS (already checked): ${before.map((b, i) => `${i + 1}. ${b.role} "${clip(b.title, 60)}"`).join('; ')}` : '',
+    items.some(({ board }) => drawnLines(board)) && plan.program ? `DEFINED FOR THE DRAWINGS:\n${compactPython(plan.program.split('\n').filter((l) => /^\s*(?:def|return|\w+\s*=\s*lambda)\b/.test(l) || /^\s+/.test(l)).join('\n'), 30)}` : '',
     `CHECK THESE BOARDS:\n${items.map(({ bi, board, verdict }) => `BOARD ${bi + 1} · ${board.role} · "${clip(board.title, 80)}"
   says: ${(board.beats || []).map((x) => x?.say).filter(Boolean).join(' ')}
-  shows: ${boardTexts(board).join(' | ')}${verdict.untraced.length ? `\n  numbers no code computed, check each against the facts: ${verdict.untraced.join(', ')}` : ''}`).join('\n')}`,
+  shows: ${boardTexts(board).join(' | ')}${drawnLines(board)}${verdict.untraced.length ? `\n  numbers no code computed, check each against the facts: ${verdict.untraced.join(', ')}` : ''}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -48,7 +52,8 @@ async function flush(plan, batch) {
   inFlight.set(plan, (inFlight.get(plan) || 0) + 1);
   const { llm, facts, log, python } = batch.opts, t0 = Date.now(), model = atEffort(llm, effort);
   // A check gates publication: a call that has not answered in DEADLINE (a provider latency spike) is asked once more.
-  const ask = () => stream(model, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items, python) }], json: true, maxTokens: CHECK_MAX_TOKENS[effort],
+  const ask = () => stream(model, { stage: 'check', system: CHECK_SYSTEM, messages: [{ role: 'user', content: checkPrompt(plan, facts, batch.items, python) }],
+    json: effort === 'none', maxTokens: CHECK_MAX_TOKENS[effort], // asked for JSON while it reasons, the model sometimes answers nothing at all
     log, signal: AbortSignal.timeout(DEADLINE[effort]) });
   try {
     const r = await ask().catch((e) => { log(`check: no answer in time (${clip(e.message, 80)}); asking once more`); return ask(); });
@@ -72,7 +77,7 @@ async function flush(plan, batch) {
     }
     batch.items.forEach((it, k) => {
       const { fixes, drop, unchecked } = found.get(it);
-      it.resolve({ ...it.verdict, ok: !drop, fixes, ...(unchecked && { unchecked }), ...(drop && { why: `the check found it wrong: ${clip(drop.why, 120) || 'no reason given'}` }),
+      it.resolve({ ...it.verdict, ok: !drop, fixes: [...it.verdict.fixes, ...fixes], ...(unchecked && { unchecked }), ...(drop && { why: `the check found it wrong: ${clip(drop.why, 120) || 'no reason given'}` }),
         ...(k === 0 && { usage: r.usage, model, ms: checkMs, ...(confirm && { confirm }) }) }); // one call: its usage goes on one verdict
     });
   } catch (e) {
@@ -168,10 +173,13 @@ export function untracedNumbers(plan, board, { facts = plan.facts, bi = (plan.bo
  */
 export async function checkBoard(plan, board, { facts = plan.facts, bi = (plan.boards || []).indexOf(board), llm = null, log = () => {}, wait = 10000, python = '' } = {}) {
   const at = bi >= 0 ? bi : (plan.boards || []).length, said = (board?.beats || []).map((b) => b?.say).filter((x) => typeof x === 'string');
-  const leak = said.map((x) => leaked(x, { spoken: true })).find(Boolean) || boardTexts(board).map((t) => leaked(t)).find(Boolean);
+  // A "wait" in the narration is cut out. A recalculation, or a second thought that is all a beat says or that stands on
+  // the board, fails the board: what it corrects is wrong too.
+  const sentences = said.flatMap((x) => { const all = x.split(/(?<=[.!?])\s+/), bad = all.filter((s) => leaked(s, { spoken: true })); return bad.map((s) => ({ s, fails: bad.length === all.length || !/^wait\b/i.test(leaked(s, { spoken: true })) })); });
+  const leak = sentences.find((x) => x.fails)?.s.slice(0, 60) || boardTexts(board).map((t) => leaked(t)).find(Boolean);
   const untraced = untracedNumbers(plan, board, { facts, bi: at });
   const warnings = pedagogyWarnings(plan, board, { facts, bi: at });
-  const verdict = { ok: !leak, fixes: [], usage: null, untraced, ...(warnings.length && { warnings }), ...(leak && { why: `leaked reasoning: "${leak}"` }) };
+  const verdict = { ok: !leak, fixes: sentences.filter((x) => !x.fails).map(({ s }) => ({ find: s, replace: '', why: 'a second thought' })), usage: null, untraced, ...(warnings.length && { warnings }), ...(leak && { why: `leaked reasoning: "${leak}"` }) };
   if (leak || !llm || (plan.style !== 'topic' && SETUP.has(board.role) && !untraced.length)) return verdict;
   // On solver-verified question lessons, skip LLM check on clean non-step, non-answer boards (no untraced numbers or warnings).
   if (plan.style !== 'topic' && board.role !== 'answer' && board.role !== 'step' && !untraced.length && !warnings.length) return verdict;

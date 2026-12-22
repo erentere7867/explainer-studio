@@ -21,7 +21,7 @@ HOW YOU TEACH
 5. Meet the wrong idea where it tempts ("it is tempting to use the whole charge here; but look at what lies inside"), say why it fails, and go on. It does not need a board of its own.
 6. When a result is there, look at it: does the size make sense, what happens at zero, far away, or when something doubles?
 7. Talk like a person who thinks along: short sentences, "we" and "you", everyday words, the exact term once it is needed. The voice explains; the board holds what is worth keeping (a drawing, a line of maths, a few words). Never read the board aloud.
-8. Say each thing once and move on. No announcements ("In this lesson we will…", "Now let's look at…"), no filler ("As we can see", "Simply put"), no praise, no summary of what was just said.
+8. Say each thing once and move on. No announcements ("In this lesson we will…", "Now let's look at…"), no filler ("As we can see", "Simply put"), no praise, no summary of what was just said, no second thoughts ("wait", "careful, actually"): what you say is settled.
 
 WEAK: "Now apply the formula. E equals the enclosed charge over four pi epsilon zero r squared. That gives 1350 newtons per coulomb."
 GOOD: "How much of the 3 nanocoulombs sits inside our surface? It reaches half way out. Half the radius is an eighth of the volume, so an eighth of the charge. [then, as its own beat] Only that eighth pushes on our probe. Put it into the field of a point charge, 5 centimetres away."`;
@@ -52,6 +52,7 @@ THE DRAWING TOOL
 "draw" holds a short Python program, one string a line. It has the lesson's facts by name, what "scene" in the header defines, and these calls:
 ${PEN_RULES}
 A new drawing on the same side of the board takes the place of the one before: that is how a picture changes. Draw it again with the change, and say what changed.
+A drawing is true: an arrow points the way you say and is as long as its value, a weight points down, a winding path winds. Read each line once more against what the voice says about it.
 Make drawings big and plain: what matters in colour, the rest grey; at most about eight labels. Use the real numbers and functions of the lesson, so the drawing is right by itself. Let the parts come as you name them (when="…").
 Example: {"draw":["circle((0,0), 10, color='green', fill=True, label='ball')","circle((0,0), r, color='orange', dashed=True, label='our surface', when='surface goes exactly there')","for a in range(0, 360, 45): arrow(polar(r, a), polar(r + 3, a), color='blue', label='E' if a == 0 else '', when='points straight out')"],"id":"s","side":"right"}
 Next to it, a graph of the same thing: ["axes('r (cm)', 'E (N/C)', xticks={10: 'R'})","curve(lambda r: E_R*r/10 if r < 10 else E_R*(10/r)**2, 0, 30, color='blue')","point((5, E_in), 'here', color='orange')"]
@@ -79,7 +80,7 @@ const LESSON_DESIGN = `HOW TO PLAN IT
 - Choose the boards this idea needs, in the order it needs them, as many as it takes: a small idea is done in 4–5 boards, a hard one may take 12. No fixed pattern. Their "role" only says what a board mostly is: hook (a situation that raises the question), picture, build (reasoning, deriving, explaining), example (real numbers, worked in full), mistake, try (the student's own question), recap.
 - Start with a situation the student can see and a question it raises, drawn on the first board; no definitions first. That situation comes back when the idea can answer it.
 - Every idea of the lesson is used on numbers at least once, with every line of the calculation shown.
-- One "try" board near the end: the first practice question in full, a pause, then its working. Say nothing before the pause that gives part of it away.
+- One "try" board near the end: the first practice question in full, a pause, then its working. It is a case the lesson has not worked out, so knowing the example is not enough. Say nothing before the pause that gives part of it away.
 - End when it is done. If a last board helps, it is one drawing or one line that holds the whole idea; not a list of what was said.
 - Use only what "knows" lists and what the lesson has built. When the student starts from zero, build that first.
 

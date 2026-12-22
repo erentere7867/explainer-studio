@@ -49,10 +49,10 @@ export function readTopicHeader(raw) {
   return { header, design, faults };
 }
 
-/** What the app shows of a design (its title, goal and the topic to learn next), for the live event and cached copies alike. */
+/** What the app shows of a design: its title, its goal, the question it opens with and the topic to learn next. */
 export function designSummary(d) {
   const out = {};
-  for (const [k, n] of [['title', 120], ['goal', 240], ['next', 160]]) if (typeof d?.[k] === 'string' && d[k].trim()) out[k] = d[k].trim().slice(0, n);
+  for (const [k, n] of [['title', 120], ['goal', 240], ['hook', 320], ['next', 160]]) if (typeof d?.[k] === 'string' && d[k].trim()) out[k] = d[k].trim().slice(0, n);
   return Object.keys(out).length ? out : null;
 }
 

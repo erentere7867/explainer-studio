@@ -51,6 +51,8 @@ export function computePlaybackStall(boards) {
   return { initial: +initial.toFixed(1), midLesson: +midLesson.toFixed(1), total: +(initial + midLesson).toFixed(1), gaps };
 }
 
+const drawings = (board) => board.beats.flatMap((beat) => (beat.show || []).filter((b) => b.type === 'drawing'));
+
 const estBoardDur = (board) => {
   const beats = Array.isArray(board?.beats) ? board.beats : [];
   const words = beats.reduce((a, b) => a + (typeof b?.say === 'string' ? b.say.trim().split(/\s+/).filter(Boolean).length : 0), 0);
@@ -65,7 +67,7 @@ function replaceInBoard(board, find, replace) {
   const swap = (s) => { if (done || typeof s !== 'string' || !s.includes(find)) return s; done = true; return s.replace(find, () => replace); };
   const walk = (v) => {
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SKIP_KEYS.has(k) ? x : walk(x)]));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SKIP_KEYS.has(k) || k === 'panels' ? x : walk(x)]));
     return swap(v);
   };
   copy.beats = (copy.beats || []).map((beat) => (beat && typeof beat === 'object' ? { ...beat, say: swap(beat.say), ...(beat.show && { show: walk(beat.show) }) } : beat));
@@ -237,7 +239,8 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       if (!a) return null;
       narrate(bi, a);
       const pendingCheck = check(plan, a.board, { facts, bi, llm, log, wait: 0, python: checkPython });
-      if (firstBoardAt && (publishedDur + buildingDur - (Date.now() - firstBoardAt) / 1000) < 5) flushChecks(plan, { end: false });
+      // The first board is read alone and at once; later ones wait for company while there is enough to watch.
+      if (!firstBoardAt || (publishedDur + buildingDur - (Date.now() - firstBoardAt) / 1000) < 5) flushChecks(plan, { end: false });
       const verdict = await pendingCheck;
       if (verdict.usage) cx.record('check', ++checks, verdict.model || llm, { usage: verdict.usage, ms: verdict.ms || 0 });
       if (verdict.confirm?.usage) cx.record('check-confirm', checks, verdict.confirm.model || atEffort(llm, 'low'), { usage: verdict.confirm.usage, ms: verdict.confirm.ms || 0 });
@@ -258,6 +261,12 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
         const after = replaceInBoard(board, f.find, f.replace);
         if (!after) { log(`${q.id}: check: board ${bi + 1} has no "${String(f.find).slice(0, 60)}"`); continue; }
         plan.boards[bi] = after;
+        const redrawn = drawings(after).filter((b, i) => b.code.join() !== drawings(board)[i].code.join());
+        if (redrawn.length) { // its shapes, and the cues of its parts, are worked out again
+          for (const b of redrawn) { delete b.panels; for (const beat of after.beats) if (beat.cues) beat.cues = beat.cues.filter((c) => !(c.do === 'reveal' && c.target.startsWith(`${b.id}.`))); }
+          await drawBoard(plan, after, { log: (x) => log(`${q.id}: board ${bi + 1}: ${x}`) });
+          if (drawings(after).length < drawings(board).length) { plan.boards[bi] = board; log(`${q.id}: check: a fix to a drawing of board ${bi + 1} was refused (it draws nothing)`); continue; }
+        }
         // A fix is taken only if the board still passes its checks and the fix brings no number nothing computed.
         const before = new Set(untracedNumbers(plan, board, { facts, bi })), added = untracedNumbers(plan, after, { facts, bi }).filter((t) => !before.has(t));
         const fixedReport = liveBoardReport(validateBoard(plan, bi, a.ctx));

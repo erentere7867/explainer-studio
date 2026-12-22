@@ -421,7 +421,7 @@ def field(F, *more, **kw):
             u = v * (longest * max(0.3, (m / top) ** 0.5) / m)
             out.append(path([q(p - u * 0.5), q(p + u * 0.5)] if spots is None else [q(p), q(p + u)], arrow="end", w=0.7))
         return out
-    add("field", s, make, True)
+    add("field", s, make, True if spots is not None else "all")
 
 
 def text(p, *words, **kw):
@@ -676,6 +676,9 @@ def finish(p):
         if 0 < x0 < 0.5 * x1 or x1 < 0 and x1 > 0.5 * x0: x0, x1 = min(x0, 0), max(x1, 0)
         if 0 < y0 < 0.6 * y1 or y1 < 0 and y1 > 0.6 * y0: y0, y1 = min(y0, 0), max(y1, 0)
     if given: x0, x1, y0, y1 = (g if g is not None else v for g, v in zip(given, (x0, x1, y0, y1)))
+    if any(s["kind"] == "field" and loose == "all" for s, _, loose in p["calls"]) and not given:  # a field is seen around what makes it
+        air = 0.35 * max(x1 - x0, y1 - y0, 1e-9); x0, x1, y0, y1 = x0 - air, x1 + air, y0 - air, y1 + air
+        x0, x1 = min(x0, (x0 + x1) / 2 - 0.6 * (y1 - y0)), max(x1, (x0 + x1) / 2 + 0.6 * (y1 - y0)); y0, y1 = min(y0, (y0 + y1) / 2 - 0.34 * (x1 - x0)), max(y1, (y0 + y1) / 2 + 0.34 * (x1 - x0))
     if x1 - x0 < 1e-12: x0, x1 = x0 - 0.5 * (y1 - y0 or 2), x1 + 0.5 * (y1 - y0 or 2)
     if y1 - y0 < 1e-12 and not p["axes"]: y0, y1 = y0 - 0.12 * (x1 - x0), y1 + 0.12 * (x1 - x0)
     elif y1 - y0 < 1e-12: y0, y1 = y0 - 1, y1 + 1

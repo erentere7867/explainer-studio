@@ -2077,6 +2077,26 @@ await test('pen: true to scale, dashed stays dashed, and no label lies on anothe
   assert.deepEqual(labelRuns('v (m/s)').filter((r) => r.math).map((r) => r.t), ['v']); // units stand upright, symbols lean
   assert.deepEqual(labelRuns('E_in = 12 V').map((r) => [r.t, r.shift || 0, Boolean(r.math)]), [['E', 0, true], ['in', 1, false], [' = 12 ', 0, false], ['V', 0, false]]);
 });
+await test('check: a second thought is cut out of the narration; a drawing that says something else is put right and drawn again', async () => {
+  const { checkBoard, checkPrompt } = await import('./check.mjs');
+  const board = { role: 'build', title: 'T', beats: [{ say: 'Both ways give 1. Wait, we must be careful: the second is longer. So the length does not matter.' }] }, plan = { style: 'topic', facts: {}, source: { text: 'q 1' }, boards: [board] };
+  const v = await checkBoard(plan, board, { bi: 0 });
+  assert.deepEqual([v.ok, v.fixes.map((f) => [f.find, f.replace])], [true, [['Wait, we must be careful: the second is longer.', '']]]);
+  assert.equal((await checkBoard(plan, { ...board, beats: [{ say: 'No, wait.' }] }, { bi: 0 })).ok, false); // nothing is left of it
+
+  const { boards, version, style, label, facts, source, ...header } = JSON.parse(read('./examples/compact-topic.json')), dir = mkdtempSync(join(tmpdir(), 'check-draw-'));
+  const two = [{ role: 'hook', title: 'A weight', beats: [{ say: 'The weight pulls straight down.', show: [{ draw: ['box = (0, 0)', 'arrow(box, (0, 2), "weight", color="orange", when="pulls straight down")'], id: 's' }] }] }, boards.find((b) => b.role === 'try')];
+  writeFileSync(join(dir, 'design-1.txt'), JSON.stringify(header));
+  writeFileSync(join(dir, 'planner-1.txt'), two.map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 1, find: 'arrow(box, (0, 2)', replace: 'arrow(box, (0, -2)', why: 'a weight points down' }], drop: [] }));
+  writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
+  const topic = { topic: 'Weight', level: 'basics' };
+  const r = await liveLesson({ q: { id: 't01', text: 'Weight', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson, label: 'Weight', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
+  const [beat] = r.plan.boards[0].beats, [{ code, panels }] = beat.show;
+  assert.deepEqual([code[1].slice(0, 18), panels[0].shapes[0].draw[0].pts.at(-1)], ['arrow(box, (0, -2)', [0, -2]]);
+  assert.deepEqual(beat.cues, [{ do: 'reveal', target: 's.weight', at: 'pulls straight down' }]);
+  assert.match(checkPrompt(r.plan, {}, [{ bi: 0, board: r.plan.boards[0], verdict: { untraced: [] } }]), /DEFINED FOR THE DRAWINGS:\n[\s\S]*def road\(\)[\s\S]*draws: box = \(0, 0\)\n +arrow\(box/);
+});
 await test('the tutor draws: a program with < and > and blank lines in it, whole, however it is cut up on the way', async () => {
   const { linesOf, tagStream, vetEvents } = await import('./board.mjs');
   const text = 'See:\n<draw on="#s">\nfor i in range(3):\n    if 1 < i > 0: point((i, 0), "<b>")\n\narrow((0, 0), (1, 1))\n</draw>\nThere. <circle target="s.b"/>';

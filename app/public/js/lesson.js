@@ -477,9 +477,9 @@ export function lessonView(root, jobId, part) {
     const ticked = stepsTicked ?? now; stepsTicked = Math.max(ticked, now);
     const boardNote = l.built > 0 ? ` (${l.built}${l.total ? ` of ${l.total}` : ''} boards ready)` : '';
     return h('div', { class: 'building' }, h('div', { class: 'inner' },
-      h('h3', {}, l.status === 'queued' ? 'Waiting for the lesson before it' : `Building your lesson${boardNote}`),
-      h('p', {}, 'Every number is verified before it reaches the board.'),
-      l.status === 'running' ? h('p', {}, 'It keeps going if you leave. The lesson starts playing as soon as its first board is ready.') : null,
+      h('h3', {}, l.design?.title ? rich(l.design.title) : l.status === 'queued' ? 'Waiting for the lesson before it' : `Building your lesson${boardNote}`),
+      l.design?.hook ? h('p', { class: 'hook' }, rich(l.design.hook)) : h('p', {}, 'Every number is worked out before it reaches the board.'),
+      l.status === 'running' ? h('p', {}, 'It starts by itself as soon as its first board is ready, and keeps going if you leave.') : null,
       h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } })),
       h('div', { class: 'steps' }, steps.map(([, label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' }, i < now ? scribble('tick', { draw: i >= ticked }) : icon(i === now ? 'spinner' : 'clock'), label)))));
   }

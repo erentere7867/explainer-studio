@@ -92,6 +92,14 @@ function inkRects(el) {
   return out;
 }
 
+/** The space something really takes on the board: its writing, not the column it stands in. */
+function inkBoxOf(el) {
+  const boxes = el.closest('svg') ? [] : inkRects(el);
+  if (!boxes.length) return rect(el);
+  const x = Math.min(...boxes.map((r) => r.left)), y = Math.min(...boxes.map((r) => r.top));
+  return { x, y, w: Math.max(...boxes.map((r) => r.right)) - x, h: Math.max(...boxes.map((r) => r.bottom)) - y };
+}
+
 /** Where words or a symbol stand on the board ("Q_enc", "half the radius"), or null. A single symbol has to stand alone. */
 function wordsOn(targets, said) {
   const [, id, rest] = /^([\w.]+):(.+)$/.exec(said) || [], within = targets.get(id);
@@ -374,7 +382,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const part = drawn && [...drawn.el.querySelectorAll('[data-part]')].find((g) => r === `${drawn.on}.${g.dataset.part}` || r === g.dataset.part);
     if (part) return onLayer(part);
     const t = !drawn && T.get(r);
-    return t ? rect(t.el) : wordsOn(T, r);
+    return t ? inkBoxOf(t.el) : wordsOn(T, r);
   }
 
   /** Where something in this layer lies, in the board's own 1920×1080. */

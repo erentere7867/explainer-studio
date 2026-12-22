@@ -54,7 +54,7 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 | Home (greeting, ask box, today's plan, continue, library) | `home.js`, `today.js`, `ask.js` | `#/` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
 | Lesson player (1920×1080 board, scrub, versions) | `lesson.js`, `board.js`, `ink.js`, `ink-erase.js`, `answer.js`, `explore.js` | `#/l/<job>/<part>` |
-| The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js` | `#/a`, inside the lesson |
+| The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js`; its drawings `drawing.js` | `#/a`, inside the lesson |
 | Practice, review and mock exams | `practice.js`, `quiz.js`, `judge.js` | `#/practice` |
 | Calendar | `calendar.js` | `#/calendar` |
 | Cheat sheets, printable sheet | `cheat.js`, `sheet.js` | `#/cheat/...`, `#/s/...` |
@@ -118,17 +118,25 @@ returns what the model needs to go on in one step; to add one, give it a `run` a
 
 **Where:**
 - `cli.mjs` is the entry the server spawns: `live` makes a lesson, `voice` records a finished one with another voice.
-- `plan/` is the lesson plan: `schema.mjs` (board roles, fields, the compact catalogue the prompt shows),
-  `components.mjs` (parametrised SVG drawings), `fit.mjs` (puts what the model wrote into the schema's form: other names,
-  numbers in quotes, lists of one, other ways to write a drawing), `fix.mjs` (text, cues, numbers and layout put right, and
-  what is beyond that taken out), `validate.mjs`, `numbers.mjs` (where each number comes from), `compile.mjs`.
+- `plan/` is the lesson plan: `schema.mjs` (board roles, what a board can show), `components.mjs` (bars, diagrams and the
+  pen's drawings as SVG), `fit.mjs` (puts what the model wrote into the schema's form: other names, numbers in quotes, lists
+  of one), `fix.mjs` (text, cues, numbers and layout put right, and what is beyond that taken out), `validate.mjs`,
+  `numbers.mjs` (where each number comes from), `compile.mjs`.
 - `build.mjs` turns a settled board into a playable segment; `dsl.mjs` renders KaTeX and text; `runtime.js` is the player
   inside the lesson page; `style.css` holds the board styles; `render.mjs` takes pictures of boards.
 - `tts.mjs` handles narration (providers plus cache). `shared/` is used by the server and the page too: question text,
-  units, answers (`answer-check.mjs`), expressions, speech.
+  units, answers (`answer-check.mjs`), expressions, speech, drawings (`pen.mjs`).
 
 **How:** the engine runs as a child process and reports progress as events on stdout (`events.mjs`). Keep it free of
 server imports. A harmless slip of the model belongs in `plan/fit.mjs`, with a line in its test, never in the prompt or a repair call.
+
+**Drawings: the pen.** The model never places shapes by coordinates it guessed. It writes a few lines of Python
+(`circle(…)`, `curve(f, a, b)`, `field(F)`, `resistor(a, b)`, 3D solids…), which run in the sandbox with the lesson's own
+numbers and functions. `ai/pen.py` is what those lines can call: every usual way to write a call works, and a line that
+fails costs only itself. It gives back shapes in the drawing's units; `shared/pen.mjs` scales them, draws the axes and finds
+each label a free spot, on a board and in the page alike. `ai/pen.mjs` runs it, holds its rules for the prompts
+(`PEN_RULES`), and turns `when="words said"` into cues. A second drawing in a column takes the place of the first. To add a
+call: `API` in `pen.py`, a line in `PEN_RULES`, a case in the pen's tests.
 
 ## AI pipeline — `engine/ai/`
 
@@ -141,12 +149,16 @@ The most expensive and most sensitive code: every change here changes cost and q
   practice and the agent's sums all use it, so what one accepts, all accept.
 - A lesson: `extract.mjs` (reads an upload) → `question-board.mjs` (the first board, no model call) → `solve.mjs`
   (a program solves the question, a second one checks it) or `topic.mjs` (a lesson on an idea: the writer's first turn
-  is a program, the second the boards written from its numbers) → `writer.mjs` + `prompts.mjs` + `jsonl.mjs` (the stream of
-  boards) → `check.mjs` (leaks, numbers without a source, narration that does not match). `live.mjs` runs all of it.
+  is its thinking, its plan and a program, the second the boards written from its numbers; it takes the boards the idea needs,
+  in any order) → `writer.mjs` + `prompts.mjs` + `jsonl.mjs` (the stream of boards) → `pen.mjs` (its drawings) → `check.mjs`
+  (leaks, numbers without a source, words or drawings that do not match; a lesson on an idea, made once for everyone, is read
+  by a check that reasons). `live.mjs` runs all of it. The writer itself does not reason out of sight: on a whole lesson that
+  runs past 12,000 tokens before its first word, so it thinks in the header's `think`.
   `change.mjs` writes extra boards into a finished lesson (slower, another way, an example).
 - `questions.mjs` writes practice questions as programs, each with a separate program that solves it from the question's
   words alone. A question whose two answers differ is dropped. A new version of a kept question costs nothing.
-- `board.mjs` is what the agent sees of a lesson, and what it may draw on the board. `agent.mjs` is the loop of model and
+- `board.mjs` is what the agent sees of a lesson, and what it may do on the board: point at an id, a word or a symbol, and
+  draw (`<draw>` or its `draw` tool, with the pen), also into a drawing that is there, whose lines stand in SCREEN. `agent.mjs` is the loop of model and
   tools. `course.mjs` decides which course an upload belongs to.
 - `examples/` holds the reference lessons the prompts use. `fixtures/` holds recorded model answers for the tests.
 

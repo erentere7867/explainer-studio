@@ -339,6 +339,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .building .inner { width: min(420px, 90%); display: grid; gap: var(--s3); text-align: center; }
 .building h3 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.01em; }
 .building p { margin: 0; color: #a3afc4; font-size: var(--fs-sm); }
+.building .hook { color: #e9edf5; font-size: var(--fs-md); line-height: 1.5; }
 .building .progress { background: rgba(255, 255, 255, .1); }
 .building .progress > i { background: linear-gradient(90deg, #5ad1ff, #9d8cff); }
 .building .steps { display: grid; gap: 6px; text-align: left; margin-top: var(--s2); font-size: var(--fs-sm); color: #8e99ae; }

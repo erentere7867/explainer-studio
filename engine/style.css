@@ -49,7 +49,7 @@ h2 { margin: 0; font-size: 1.05em; font-weight: 800; letter-spacing: -.01em; }
 svg .hl, svg.hl { box-shadow: none; background: none; filter: drop-shadow(0 0 calc(var(--p) * 10px) var(--yellow)); }
 .dimmed { opacity: .28; }
 .stack { display: grid; width: 100%; align-items: center; } .stack > .blk { grid-area: 1 / 1; min-width: 0; }
-.blk.gone { opacity: 0; transition: opacity .3s ease; }
+.blk.gone { opacity: calc(1 - var(--p)); }
 .blk.dim-soft { opacity: .58; transition: opacity .25s ease; }
 body.no-focus-dim .blk.dim-soft { opacity: 1; }
 body.player-embed { --bottom: 24px; }
