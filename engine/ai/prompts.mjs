@@ -4,6 +4,8 @@ import { COMPONENTS } from '../plan/components.mjs';
 import { QUANTITY_COLORS, catalogue, defaultBoardLayout, effectiveStyle } from '../plan/schema.mjs';
 import { formatOptions } from '../shared/text.mjs';
 import { questionNumberOf } from '../shared/question.mjs';
+import { PROGRAM_RULES } from './program.mjs';
+import { QUESTION_FORMAT } from './questions.mjs';
 
 const EXAMPLES = Object.fromEntries(['teach', 'explain', 'quick', 'topic'].map((s) => [s, new URL(`./examples/compact-${s}.json`, import.meta.url)]));
 
@@ -71,8 +73,11 @@ const TOPIC_DESIGN = `LESSON DESIGN (decide in header, then teach exactly that)
 THE HEADER (first turn) carries the design:
 - "plan": ≤40 words (situation, why no formula yet, special case avoided, where formula enters).
 - "hook": situation + numbers in one line. "goal": "After this lesson you can …". "knows": prerequisites. "next": what follows.
-- "example": {"question": full worked example (or ""), "python": computes every number of the hook's resolution, the example and "Your turn" via fact(name, value, unit="", means=""), trap(name, value, unit="", means=""), answer(value, unit=""); what the student is asked for in "Your turn" is fact("try_answer", …); allowed libs only; never print}.
-- Boards write computed numbers as {{fact_name}} or {{fact_name:3}}; mistake contrasts {{trap_name}}. Only hook givens and small counts are typed as digits.`;
+- "example": {"question": full worked example (or ""), "python": computes every number of the hook's resolution and the example with fact(…), the slip the mistake board breaks with mistake(…), and answer(…)}.
+- "practice": two questions in the form below. The first is the "try" board: numeric, 1–2 mental steps, no options. The second is one step harder and stays for later.
+${QUESTION_FORMAT}
+${PROGRAM_RULES}
+- Boards write computed numbers as {{fact_name}} or {{fact_name:3}}; mistake contrasts its {{mistake_name}}. Only the numbers of the hook, the example and the try question are typed as digits.`;
 
 const GUIDES = {
   teach: {
@@ -113,14 +118,14 @@ Revise directly: justify steps, define each new concept in 1 clause. No pauses/c
   topic: {
     includesRoleList: true,
     format: 'the lesson header (the design and its program) in the first turn, one board per line in the second',
-    text: (st) => `TYPE: TOPIC LESSON (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
+    text: (st) => `TYPE: LESSON ON ONE IDEA (${st.minutes[0]}–${st.minutes[1]} min, ${st.words[0]}–${st.words[1]} words, ${st.pauses[0]}–${st.pauses[1]} pauses)
 Design one idea in the header, then teach it:
 - hook: puzzle in words/numbers (no formula), prediction pause.
 - picture: 1 drawing of the hook's situation (3–6 parts), pause.
 - build (1..${st.max?.build ?? 3}): one new idea each (plain words → name → symbol → unit).
 - example: harder worked case via {{fact_name}}; Python computes every number.
-- mistake: slip in a student's words, broken with {{trap_name}}.
-- try: new 1–2 step mental case, pause, then {{try_answer}} + reason.
+- mistake: slip in a student's words, broken with {{mistake_name}}.
+- try: the first practice question in full, pause, then {{try_answer}} + reason.
 - recap: key sentence, mistake to avoid, next topic.
 ${TEACHING}
 ${DRAWING}
@@ -187,17 +192,17 @@ const ONE_STEP_DROPS = new Set(['picture', 'concept', 'formula', 'recap']);
  * told it in its request; the plan keeps it (plan.budget) and the validator judges the lesson by it. Topic lessons
  * keep their style's range (null).
  */
-export function lessonBudget(style, solved = {}, options = {}) {
+export function lessonBudget(style, solved = {}) {
   if (!WORDS[style]) return null;
-  const st = effectiveStyle(style, options), n = Math.max(1, Math.min(5, solutionSteps(solved).length || 1));
+  const st = effectiveStyle(style), n = Math.max(1, Math.min(5, solutionSteps(solved).length || 1));
   const roles = Object.keys(st.required).filter((r) => n > 1 || !ONE_STEP_DROPS.has(r)), optional = n > 1 && Object.keys(st.ranks).some((r) => !st.required[r]);
   const [base, each] = WORDS[style], lo = Math.min(base + each * n, st.words[1]), steps = Math.min(n, st.max?.step ?? n);
   const pauses = style === 'teach' ? [Math.min(n, st.pauses[0]), Math.min(n + 2, st.pauses[1])] : [...st.pauses];
   return { roles, boards: [roles.length, roles.length - 1 + steps + (optional ? 1 : 0)], words: [lo, Math.min(Math.round(lo * 1.35), st.words[1])], pauses };
 }
 
-export function lessonOutline(style, options = {}, solved = {}, { label = 'Question 1', budget = lessonBudget(style, solved, options) } = {}) {
-  const st = effectiveStyle(style, options);
+export function lessonOutline(style, solved = {}, { label = 'Question 1', budget = lessonBudget(style, solved) } = {}) {
+  const st = effectiveStyle(style);
   const asked = solutionSteps(solved);
   const roles = Object.keys(st.ranks).sort((a, b) => st.ranks[a][0] - st.ranks[b][0] || st.ranks[a][1] - st.ranks[b][1])
     .filter((r) => !budget || budget.roles.includes(r) || (!st.required[r] && asked.length > 1));
@@ -226,29 +231,27 @@ export const studentSection = (learner) => {
   return `\n\nSTUDENT (adapt explanations, never structure or numbers):\n${text}\n- Secure concepts: 1 brief clause only, move on.\n- Shaky concepts: add a 1-line recall and aim the trap or prediction pause at their past slip.`;
 };
 
-export function plannerPrompt(q, solved, facts, verified, style, options = {}, { stream = null, budget = lessonBudget(style, solved, options) } = {}) {
-  const st = effectiveStyle(style, options);
+export function plannerPrompt(q, solved, facts, verified, style, learner = null, { stream = null, budget = lessonBudget(style, solved) } = {}) {
+  const st = effectiveStyle(style);
   const [words, boards, pauses] = budget ? [budget.words, budget.boards, budget.pauses] : [st.words, null, st.pauses];
-  const off = [options.recap === false && 'the recap', options.pauses === false && 'pauses'].filter(Boolean);
   const label = `Question ${questionNumberOf(q)}`;
   const py = compactPython(solved.python, 25);
   return `Write the ${st.name} lesson plan for this question.
-${off.length ? `The student turned off ${off.join(' and ')}: leave ${off.length > 1 ? 'them' : 'it'} out.\n` : ''}
 QUESTION ${q.id} (label it "${label}")
 ${q.text}
 ${q.options?.length ? `Options: ${formatOptions(q.options)}` : '(open question: no options)'}
 
-VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value != null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : verified.exact ? ` (${verified.exact})` : ''}. Computed by code${q.key ? ' and matches the answer key' : ''}.${verified.option ? ' Answer board picks it with an "answer" cue on its options block.' : ' Show the answer in a box; no options block or answer cue.'}
+VERIFIED ANSWER: ${verified.option ? `option ${verified.option}` : 'open question'}${verified.value != null ? ` (computed value ${+verified.value.toPrecision(7)}${verified.unit ? ` ${verified.unit}` : ''})` : verified.exact ? ` (${verified.exact})` : ''}. Computed by code${q.key && q.key === verified.option ? ' and matches the answer key' : ''}.${verified.option ? ' Answer board picks it with an "answer" cue on its options block.' : ' Show the answer in a box; no options block or answer cue.'}
 
 THE SOLVER'S ANALYSIS (use it, improve the teaching):
 ${[solved.asked && `  asked: ${solved.asked}`, solved.big_idea && `  big idea: ${solved.big_idea}`, solved.visual && `  visual anchor: ${solved.visual}`, solved.trap && `  trap: ${solved.trap}`].filter(Boolean).join('\n')}
 ${py ? `\nVERIFIED METHOD (Python; match its formulas, order, and units; translate math to plain words and TeX — never copy Python syntax onto the board):\n${py}\n` : ''}
-${outlineText(lessonOutline(style, options, solved, { label, budget }), { qboard: !!stream?.qboard })}
+${outlineText(lessonOutline(style, solved, { label, budget }), { qboard: !!stream?.qboard })}
 
 FACTS (computed by code; the only numbers you may use besides question values, small integers and round estimates):
 ${factTable(facts)}
 
-LENGTH (sized to this problem; say each thing once): ${boards ? `${boards[0]}–${boards[1]} boards in all, the question board included; ` : ''}about ${words[0]}–${words[1]} spoken words; ${pauses[0] === pauses[1] ? pauses[0] : `${pauses[0]}–${pauses[1]}`} pauses.${q.concepts?.length ? '' : ' In the header, add "concepts": 2–5 lower-case concept names.'}${streamFormat(stream?.qboard ?? null, stream?.colors ?? {}, stream?.corrected)}${studentSection(options.learner)}`;
+LENGTH (sized to this problem; say each thing once): ${boards ? `${boards[0]}–${boards[1]} boards in all, the question board included; ` : ''}about ${words[0]}–${words[1]} spoken words; ${pauses[0] === pauses[1] ? pauses[0] : `${pauses[0]}–${pauses[1]}`} pauses.${q.concepts?.length ? '' : ' In the header, add "concepts": 2–5 lower-case concept names.'}${streamFormat(stream?.qboard ?? null, stream?.colors ?? {}, stream?.corrected)}${studentSection(learner)}`;
 }
 
 const streamFormat = (qboard, colors, corrected = null, firstRole = 'question') => `
@@ -284,8 +287,8 @@ function boardExtras(plan, bi, board) {
     `${types.length ? `${catalogue({ blocks: false, components: types })}\n` : ''}`;
 }
 
-export function boardRepairPrompt(plan, bi, report, { style, options = {}, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
-  const board = plan.boards[bi], st = effectiveStyle(style || plan.style, options);
+export function boardRepairPrompt(plan, bi, report, { style, after = plan.boards[bi - 1]?.title, next = plan.boards[bi + 1]?.title } = {}) {
+  const board = plan.boards[bi], st = effectiveStyle(style || plan.style);
   return `${lessonBrief(plan)}
 ${boardExtras(plan, bi, board)}
 FIX board ${bi + 1} (${after ? `after "${after}"` : 'first'}${next ? `, before "${next}"` : ''}); role "${board.role}": ${st.roleText(board.role)}

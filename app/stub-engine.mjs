@@ -1,111 +1,82 @@
-// Offline stub CLI for app selftests (APP_ENGINE=app/stub-engine.mjs).
+// Stands in for the engine in the app's tests and the free test server (APP_ENGINE=app/stub-engine.mjs): the same commands,
+// files and events, with no model call. STUB_LESSON names a finished lesson folder whose boards it plays instead of blanks.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { liveFeed } from '../engine/ai/live.mjs';
-import { designSummary } from '../engine/ai/topic.mjs';
 import { emit } from '../engine/events.mjs';
 import { partId } from '../engine/settings.mjs';
-import { loadLessonFile, writeAtomicSync } from '../engine/shared/fs.mjs';
+import { writeAtomicSync } from '../engine/shared/fs.mjs';
 import { escapeInlineJson } from '../engine/shared/text.mjs';
 
-const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-if (process.argv[2] === 'snapshot') process.exit(0);
-const [cmd, lessonArg, ...rest] = process.argv.slice(2);
-const flag = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
-const lessonDir = resolve(lessonArg);
-const lesson = (await loadLessonFile(lessonDir)) || {};
-const only = flag('only'), qid = only.replace(/-.*/, '');
-const asked = typeof lesson.questions === 'string' && existsSync(lesson.questions) ? JSON.parse(readFileSync(lesson.questions, 'utf8')).questions?.find((x) => x.id === qid) : null;
-const explanation = asked?.teach ? 'topic' : flag('explanation') || lesson.settings?.explanation || 'teach';
-const part = cmd === 'live' ? partId(qid, explanation) : only;
-const outOf = (id) => join(process.env.EXPLAINER_OUT_DIR || join(ROOT, 'out'), basename(lessonDir), id);
-const step = Number(process.env.STUB_STEP_MS ?? 150), solveMs = Number(process.env.STUB_SOLVE_MS ?? step);
-const write = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeAtomicSync(file, text); };
-const ANALYSIS = { idea: 'Moles of gas fix the volume at a given temperature and pressure.', steps: ['How many moles are there?', 'What volume do they fill?'], trap: 'Using the temperature in °C instead of kelvin.' };
+const [cmd, folderArg, id] = process.argv.slice(2), folder = resolve(folderArg), lesson = JSON.parse(readFileSync(join(folder, 'lesson.json'), 'utf8'));
+const { STUB_LESSON: real, STUB_FAIL, STUB_HANG } = process.env, step = Number(process.env.STUB_STEP_MS ?? 150);
+const q = cmd === 'live' ? JSON.parse(readFileSync(lesson.questions, 'utf8')).questions.find((x) => x.id === id) : null;
+const part = q ? partId(id, q.teach ? 'topic' : lesson.explanation) : id, dir = join(process.env.EXPLAINER_OUT_DIR, basename(folder), part);
+const write = (file, data) => { mkdirSync(join(file, '..'), { recursive: true }); writeAtomicSync(file, typeof data === 'string' ? data : JSON.stringify(data)); };
+const from = (file) => (real && existsSync(join(real, file)) ? readFileSync(join(real, file), 'utf8') : null);
 const cost = (stage, usd) => emit('cost', { stage, model: 'stub', input: 1000, cached: 200, output: 100, thinking: 0, usd, ms: 5 });
 
-function boards() {
-  if (process.env.STUB_LESSON) return liveFeed(process.env.STUB_LESSON)?.segments || [];
-  return Array.from({ length: Number(process.env.STUB_BOARDS || 4) }, (_, k) => ({
-    k, id: `s${k}`, title: k ? `Step ${k}` : 'Question', dur: 2, audio: `seg/${k}.m4a`,
-    html: `<section class="scene" id="s${k}"><div class="scene-title">${k ? `Step ${k}` : 'Question'}</div></section>`,
-    tl: { scenes: [{ id: `s${k}`, t0: 0, t1: 2 }], blocks: [], ops: [], subs: [{ t0: 0, t1: 2, text: `Board ${k + 1}.` }], pauses: [] },
-  }));
-}
-
-function writePage(dir, segs) {
-  mkdirSync(dir, { recursive: true });
-  if (process.env.STUB_LESSON) {
-    for (const f of ['index.html', 'audio.m4a']) if (existsSync(join(process.env.STUB_LESSON, f))) copyFileSync(join(process.env.STUB_LESSON, f), join(dir, f));
-    if (existsSync(join(process.env.STUB_LESSON, 'check'))) cpSync(join(process.env.STUB_LESSON, 'check'), join(dir, 'check'), { recursive: true });
-    return;
-  }
+const boards = real ? liveFeed(real).segments : Array.from({ length: Number(process.env.STUB_BOARDS || 4) }, (_, k) => {
+  const title = k ? `Step ${k}` : 'Question';
+  return { k, id: `s${k}`, title, dur: 2, audio: `seg/${k}.m4a`, html: `<section class="scene" id="s${k}"><div class="scene-title">${title}</div></section>`,
+    tl: { scenes: [{ id: `s${k}`, t0: 0, t1: 2 }], blocks: [], ops: [], subs: [{ t0: 0, t1: 2, text: `Board ${k + 1}.` }], pauses: [] } };
+});
+const seconds = +boards.reduce((a, s) => a + s.dur, 0).toFixed(1);
+function writePage() {
+  if (real) for (const f of ['index.html', 'audio.m4a', 'check']) if (existsSync(join(real, f))) cpSync(join(real, f), join(dir, f), { recursive: true });
+  if (real) return;
   let t = 0;
-  const scenes = segs.map((s) => ({ id: s.id, t0: t, t1: (t += s.dur) }));
-  write(join(dir, 'index.html'), `<!doctype html><html><body><main>${segs.map((s) => s.html).join('')}</main><script>window.TL = ${escapeInlineJson({ scenes, blocks: [], ops: [], subs: [], pauses: [], dur: t })};</script></body></html>`);
+  const scenes = boards.map((s) => ({ id: s.id, t0: t, t1: (t += s.dur) }));
+  write(join(dir, 'index.html'), `<!doctype html><html><body><main>${boards.map((s) => s.html).join('')}</main><script>window.TL = ${escapeInlineJson({ scenes, blocks: [], ops: [], subs: [], pauses: [], dur: t })};</script></body></html>`);
 }
 
-if (process.env.STUB_HANG === qid) {
-  console.log(`${qid}: solver call 1 (stub)...`);
-  setInterval(() => {}, 1e9);
-} else if (cmd === 'live') {
-  const dir = outOf(part), all = boards(), segs = [], status = { status: 'building', total: null, error: null };
-  const publish = () => write(join(dir, 'live.json'), JSON.stringify({ ...status, built: segs.length }));
-  mkdirSync(join(dir, 'seg'), { recursive: true });
-  const page = process.env.STUB_LESSON && join(process.env.STUB_LESSON, 'live.html');
-  write(join(dir, 'live.html'), page ? readFileSync(page, 'utf8') : '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
+if (cmd === 'voice') {
+  emit('stage', { stage: 'recording', label: 'Recording the narration' });
+  await sleep(step);
+  writePage();
+  emit('done', { boards: boards.length, seconds, usd: 0 });
+} else if (STUB_HANG && STUB_HANG === q.text) setInterval(() => {}, 1e9);
+else {
+  const topic = q.teach?.topic || 'Moles of a gas', segs = [], status = { status: 'building', total: null, error: null };
+  const publish = () => write(join(dir, 'live.json'), { ...status, built: segs.length });
+  write(join(dir, 'live.html'), from('live.html') || '<!doctype html><script>window.LIVE = {"src":"live.json"};</script>');
   publish();
   emit('stage', { stage: 'solving', label: 'Solving it with code' });
-  if (asked?.teach) { // a topic lesson's design, as the real author writes it in the lesson header
-    const design = { title: asked.teach.topic, goal: `Use ${asked.teach.topic} on a worked example.`, next: 'Partial pressures in gas mixtures' };
-    write(join(dir, 'ai', 'design.json'), JSON.stringify(design));
-    emit('designed', designSummary(design));
+  if (q.teach) {
+    const design = { title: topic, goal: `Use ${topic} on a worked example.`, next: 'Partial pressures' };
+    write(join(dir, 'ai', 'design.json'), design);
+    emit('designed', design);
   }
   const board = (k) => {
-    if (process.env.STUB_LESSON) copyFileSync(join(process.env.STUB_LESSON, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`));
-    const seg = { ...all[k], readyAt: Date.now() };
-    write(join(dir, 'seg', `${k}.json`), JSON.stringify(seg));
-    segs.push(seg); publish();
-    emit('board', { k, role: k ? 'step' : 'question', title: all[k].title, dur: all[k].dur, published: segs.length, total: status.total });
-    console.log(`${qid}: board ${k + 1} ready (${all[k].dur.toFixed(1)} s); ${segs.length} published`);
+    if (real) { mkdirSync(join(dir, 'seg'), { recursive: true }); copyFileSync(join(real, 'seg', `${k}.m4a`), join(dir, 'seg', `${k}.m4a`)); }
+    write(join(dir, 'seg', `${k}.json`), segs[segs.push({ ...boards[k], readyAt: Date.now() }) - 1]);
+    publish();
+    emit('board', { k, role: k ? 'step' : 'question', title: boards[k].title, dur: boards[k].dur, published: segs.length, total: status.total });
   };
   await sleep(step);
   board(0);
-  const solved = resolve(ROOT, lesson.solved || join(lessonDir, 'solved')), solution = join(solved, `${qid}-stub.json`);
-  const cached = existsSync(solution);
-  if (!cached) { await sleep(solveMs); cost('solver', 0.001); write(solution, JSON.stringify({ stub: true })); }
-  emit('solved', asked?.teach ? { option: null, value: 12.01, unit: 'L', agreement: 'try' } // what a topic's "Your turn" asks for, as the real engine reports it
-    : { option: 'B', value: 12.01, unit: 'L', agreement: cached ? 'cached' : 'single', ...ANALYSIS });
+  cost('solver', 0.001);
+  emit('solved', { value: 12.01, unit: 'L', ...(q.teach ? { agreement: 'try' } : { option: q.options?.length ? 'B' : null, agreement: 'single', idea: 'Moles of gas fix the volume at a given temperature and pressure.', steps: ['How many moles are there?', 'What volume do they fill?'], trap: 'Using the temperature in °C instead of kelvin.' }), mistakes: [{ name: 'celsius', value: 1.1, says: 'use °C instead of kelvin' }] });
   emit('stage', { stage: 'writing', label: 'Writing the lesson' });
-  if (process.env.STUB_FAIL === qid) {
+  if (STUB_FAIL && STUB_FAIL === q.text) {
     Object.assign(status, { status: 'failed', error: 'the stub was told to fail', total: segs.length });
-    publish(); emit('failed', { error: 'the stub was told to fail', published: segs.length });
-    console.error(`${qid}: error: the stub was told to fail`);
+    publish();
+    emit('failed', { error: 'the stub was told to fail', published: segs.length });
     process.exit(1);
   }
-  for (let k = 1; k < all.length; k++) { await sleep(step); if (k === all.length - 1) status.total = all.length; board(k); }
+  const plan = JSON.parse(from('ai/plan.json') || JSON.stringify({ label: 'Question', topic, style: q.teach ? 'topic' : lesson.explanation, source: { text: q.text, options: q.options }, key_sentence: 'Gas volume follows from **moles**, temperature and pressure.', facts: { n: { value: 0.5, unit: 'mol', means: 'moles of gas' }, V: { value: 12.01, unit: 'L', means: 'volume' } }, answer: { text: '12.01 L' },
+    boards: boards.map((b, k) => ({ id: b.id, role: k ? 'step' : 'question', title: b.title, beats: [{ say: `Board ${k + 1}.`, show: k ? [{ type: 'math', tex: 'V = \\blue{\\frac{nRT}{P}}' }] : [] }] })) }));
+  for (let k = 1; k < boards.length; k++) { await sleep(step); if (k === boards.length - 1) status.total = boards.length; write(join(dir, 'ai', 'plan.json'), plan); board(k); }
   cost('planner', 0.002);
-  Object.assign(status, { status: 'done', total: segs.length }); publish();
-  writePage(dir, all);
-  write(join(dir, 'ai', 'plan.json'), process.env.STUB_LESSON && existsSync(join(process.env.STUB_LESSON, 'ai', 'plan.json'))
-    ? readFileSync(join(process.env.STUB_LESSON, 'ai', 'plan.json'), 'utf8') : JSON.stringify({ label: 'Question', boards: [] }));
+  Object.assign(status, { status: 'done', total: segs.length });
+  publish();
+  writePage();
+  const python = 'V = n * 0.08206 * T / P\nmistake("celsius", n * 0.08206 * (T - 273.15) / P, "use °C instead of kelvin")\nanswer(V, unit="L")';
+  write(join(folder, `${part}.json`), plan);
+  write(join(dir, 'ai', 'solution.json'), { solved: { asked: 'the volume', big_idea: 'Moles fix the volume.', steps: ['Use PV = nRT.'], trap: 'Celsius.', python }, verified: { value: 12.01, unit: 'L', option: q.options?.length ? 'B' : null }, facts: {}, computed: {} });
+  write(join(dir, 'ai', 'practice.json'), [{ text: 'A gas sample has $n = {{n}}$ mol at $T = {{T}}$ K and $P = {{P}}$ atm. What is its volume in L?', given: { n: [0.2, 0.9, 0.1], T: [290, 330, 10], P: [1, 2, 0.5] }, python, steps: ['Solve $PV = nRT$ for $V$.', 'Put in the numbers.'], options: [], idea: topic, check: 'answer(n * 0.08206 * T / P, unit="L")' }]);
   emit('stage', { stage: 'checking', label: 'Checking the boards' });
-  await sleep(step);
   cost('tts', 0.0005);
-  console.log(`${qid}: live lesson done; plan accepted`);
-  emit('done', { boards: segs.length, seconds: +segs.reduce((a, s) => a + s.dur, 0).toFixed(1), usd: 0.0035 });
-} else if (cmd === 'check' || cmd === 'build') {
-  emit('stage', { stage: 'recording', label: 'Recording the narration' });
-  await sleep(step);
-  const segs = boards(); writePage(outOf(part), segs);
-  emit('stage', { stage: 'checking', label: 'Checking the boards' });
-  await sleep(step);
-  console.log('check: every board fits');
-  emit('done', { boards: segs.length, seconds: segs.reduce((a, s) => a + s.dur, 0), usd: 0 });
-} else if (cmd === 'render') {
-  await sleep(step);
-  write(join(outOf(part), 'video.mp4'), 'not a video');
-  emit('done', { boards: 0, seconds: 0, usd: 0 });
+  emit('done', { boards: segs.length, seconds, usd: 0.0035 });
 }

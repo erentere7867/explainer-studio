@@ -1,4 +1,4 @@
-// The lesson writer's model calls (owned by the AI side; see docs/100x-report.md §2): the request, the streamed
+// The lesson writer's model calls: the request, the streamed
 // lesson and its continuation when cut, and the one-board and one-drawing repairs. live.mjs orchestrates; nothing
 // here decides when a board is shown.
 import { writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { jsonLines } from './jsonl.mjs';
 import { dollars } from './prices.mjs';
 import { BOARD_SYSTEM, boardRepairPrompt, drawingRepairPrompt, lessonBudget, plannerPrompt, plannerSystem } from './prompts.mjs';
 import { capHit, completeWithCap, parseJsonAnswer, stream } from './provider.mjs';
-import { topicRequest } from './topic.mjs';
+import { readTopicHeader, topicRequest } from './topic.mjs';
 
 export const MAX_TOKENS = { planner: { quick: 4096, explain: 8192, teach: 16384, topic: 12288 }, board: 4096 };
 export const EFFORT = { planner: { quick: 'none', explain: 'none', teach: 'none', topic: 'none' } };
@@ -33,19 +33,19 @@ export async function callStage(cx, stage, system, messages, opts = {}) {
  * What the writer is asked: a question lesson from its verified solution, sized by it (`budget`, kept in the plan
  * header), or a topic lesson designed from zero.
  */
-export function lessonRequest({ q, solved, facts, verified, style, options = {}, learner = null, topic = null, qb = null, corrected = null }) {
-  if (topic) return { system: plannerSystem(style), prompt: topicRequest(topic, { learner, options }), budget: null };
-  const budget = lessonBudget(style, solved, options);
+export function lessonRequest({ q, solved, facts, verified, style, learner = null, topic = null, qb = null, corrected = null }) {
+  if (topic) return { system: plannerSystem(style), prompt: topicRequest(topic, { learner }), budget: null };
+  const budget = lessonBudget(style, solved);
   return {
     system: plannerSystem(style), budget,
-    prompt: plannerPrompt(q, solved, facts, verified, style, learner ? { ...options, learner } : options,
+    prompt: plannerPrompt(q, solved, facts, verified, style, learner,
       { stream: { qboard: qb?.board ?? null, colors: qb?.colors ?? {}, corrected }, budget }),
   };
 }
 
 // Reads the writer's stream into the lesson header and boards. Boards come out as written: the caller prepares them
 // (fixes, numbers) once the facts they need exist.
-export function lessonStream({ label, style, options, budget = null, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
+export function lessonStream({ label, style, budget = null, qb = null, verified, source, facts, computed = {}, concepts = null, log = () => {}, id = '' }) {
   const boards = qb ? [qb.board] : [];
   const reader = jsonLines({
     onObject: (obj, { streamed, whole }) => {
@@ -58,13 +58,13 @@ export function lessonStream({ label, style, options, budget = null, qb = null, 
   function take(obj) {
     const events = [];
     if (!out.plan) {
-      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, options, ...(budget && { budget }) };
+      const header = { version: 1, topic: '', key_sentence: '', answer: { text: '' }, ...(obj.role ? {} : obj), ...(label && { label }), style, ...(budget && { budget }) };
       delete header.boards;
       header.colors = { ...(header.colors || {}), ...(qb?.colors || {}) };
       if (verified.option) header.answer = { ...header.answer, option: verified.option };
       if (concepts?.length) header.concepts = concepts;
       else if (Array.isArray(header.concepts)) header.concepts = header.concepts.map((c) => String(c).toLowerCase().trim()).filter(Boolean).slice(0, 5);
-      const h = validateHeader(header);
+      const h = validateHeader(style === 'topic' ? readTopicHeader(header).header : header); // a design's own fields are not the plan's
       if (!h.ok) log(`${id}: header problems: ${formatReport(h)}`);
       if (Array.isArray(header.derived)) header.derived = header.derived.filter((d) => d && typeof d === 'object' && !Array.isArray(d));
       out.plan = { ...header, source, facts, ...(computed && Object.keys(computed).length ? { computed } : {}), boards };
@@ -130,13 +130,13 @@ export async function writeLesson(cx, { system, prompt, style, boardsTurn = null
 }
 
 /** One board written again from its errors. Returns the new board (role and step title kept), or null. */
-export async function repairBoard(cx, { plan, bi, report, style, options }) {
+export async function repairBoard(cx, { plan, bi, report, style }) {
   const board = plan.boards[bi];
   let text;
   try {
-    text = (await callStage(cx, 'board-repair', BOARD_SYSTEM, [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style, options }) }],
+    text = (await callStage(cx, 'board-repair', BOARD_SYSTEM, [{ role: 'user', content: boardRepairPrompt(plan, bi, formatReport({ errors: report.errors, warnings: [] }), { style }) }],
       { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' })).text;
-  } catch (e) { if (e.needResponse) throw e; cx.log(`${cx.id}: board ${bi + 1} repair failed: ${e.message}`); return null; }
+  } catch (e) { cx.log(`${cx.id}: board ${bi + 1} repair failed: ${e.message}`); return null; }
   try {
     const fixed = parseJsonAnswer(text);
     fixed.role = board.role;
@@ -151,7 +151,7 @@ export async function repairDrawing(cx, { plan, bi, ki, block, errors }) {
     const fixed = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
       { json: true, maxTokens: 2048, effort: 'none' })).text);
     return fixed?.type ? { ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
-  } catch (e) { if (e.needResponse) throw e; cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
+  } catch (e) { cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
 }
 
 /** The log line of a finished call (the orchestrator's `record` uses it). */

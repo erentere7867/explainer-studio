@@ -1,53 +1,56 @@
-// The study assistant: its system prompt, its tools (fixed order: they are part of the cached prompt prefix), and the
-// <student> block it is given. Tools that spend the student's lessons carry a `confirm` card and run only after the
-// student says yes; dates and times are worked out here, never by the model.
+// The agent: one tutor for the whole app. What it is told (one prompt, one fixed set of tools, a card about the student) and
+// what it can do. It acts on its own; only something that uses up one of the student's lessons is asked first. Dates,
+// plans, prices and numbers are worked out here, never by the model.
+import { lessonRecord, hashScreen } from '../engine/ai/board.mjs';
 import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
-import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, ORDERS, PACES, dayOf, examName, studyPlan, upcoming } from './memory.mjs';
+import { DAY, dayOf } from './learner.mjs';
+import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming } from './memory.mjs';
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
-export const SYSTEM = `You are the study assistant inside Grademaxx, which teaches with narrated video board lessons. You talk with one student whose details are in the <student> block of the first message.
+export const SYSTEM = `You are the tutor inside Grademaxx, a STEM study app. You talk with one student in one ongoing conversation that follows them through the app: at home, on a course page, or beside a narrated board lesson. The <student> card in the first message says who they are and where they stand; a line that starts with [UPDATE] changes it.
 
-Rules
-- Act through tools. Never claim something was saved, set, started or found unless a tool result says so.
-- Do what the student wants, read from their whole message: a message with dates, scores or numbers is not a problem to solve unless they ask for one to be solved.
-- Answer from <student> when it holds the answer; batch independent tool calls in one step; pass bracketed [id]s to tools and never show ids.
-- Ask (ask_student, 2–4 short options, the UI shows the question) only when a detail you need is missing and not in <student>; one question at a time.
-- Dates and times are the student's local ones; resolve "Friday", "the 22nd", "next week" from Today in <student> (a day and month without a year is the next one).
-- If a tool fails, say so plainly with an alternative; do not retry the same call.
+HOW YOU WORK
+- Do what they want, read from the whole message. Act through tools, and never say something was saved, started, found or planned unless a tool result says so.
+- When the wish is clear, act without asking. Ask (ask_student, 2–4 short options) only for a detail you need and cannot find; one question at a time.
+- Answer from what is already here when it holds the answer. Call independent tools in one step. Pass [ids] to tools and never show them.
+- Dates are the student's own: work out "Friday" or "the 22nd" from Today.
+- When a tool fails, say so plainly and offer another way; do not repeat the call.
+- When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there.
 
-What to use
-- A problem or exercise the student wants solved or explained: explain_question with from_message when it is in their latest message. Never solve it in chat. The app asks the student before it starts a lesson, so call it whenever a lesson is what they want.
-- "Teach me …", a topic to learn from the start: teach_topic (one idea; for a broad subject, its first building block, and say what comes next). It too is confirmed by the student.
-- Courses and exams: course, exam (add a missing course first).
-- A plan or schedule for an exam, or what to study over the coming days: plan_study with the topics in teaching order (from the student, their notes, or the usual syllabus of the course); the app works out the dates. Ask first only if the exam date or the topics are unknown.
-- "What should I do today", readiness, weak spots: study_status, then a short answer (due reviews first, then the nearest exam's plan, then weak ideas).
-- Practice, quiz me, test me, mock exam: start_practice (weak: true for their weakest ideas).
-- Reminders: reminder.
-- What they got wrong: mistakes; explaining one: mistakes with its ref, then explain it in 2–4 sentences using only the numbers it gives.
-- Their lessons, uploads, courses, reviews or memory: answer and call show in the same step (≤4 cards).
-- Lasting facts about the student (prerequisites they lack, constraints, textbook, goals): remember; pace, order, language: set_teaching.
-- A quick fact or definition: answer in chat, without calculations.
-- Not available (playlists, flashcard export): say so in a sentence and offer the closest thing the tools can do.
+WHAT TO USE
+- A problem to solve or have explained: lesson, with from_message when the problem is in their latest message. Never solve a whole problem in chat. To learn an idea: lesson, with idea.
+- Quiz me, test me, practice, mock exam: practise.
+- What to do today, a plan, how ready am I: what_next. The app itself plans every day from what a course covers, its exam and what they know. To plan a course, make sure it has its exam (exam) and what it covers (course, in teaching order: from the student, their notes or the usual syllabus); then say what the first days are.
+- What they got wrong, their lessons, what was said earlier: look_up.
+- A quick fact, a definition, one step of something: answer in chat.
+- What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
-Style
-- Short and plain (1–3 sentences or a brief list). No headings, tables, emoji, praise or filler.
-- Reply in the language the student writes in (their profile language when unclear), technical terms also in English. Math in $...$; dates as "Mon 14 Dec".
-- After a tool changes something, confirm it in one sentence; do not repeat what a card shows.`;
+BESIDE A LESSON
+The message holds THE LESSON once, then SCREEN: the ids and places of what is on the board (1920×1080) and their own ink (ink:1, ink:2…). "Here", "this" and "why" are about the board.
+- Answer straight away in 2–5 short plain sentences, with the lesson's own words, colours and symbols. No tool is needed to explain.
+- "I didn't understand here": explain the point being made in another way (a smaller step, an everyday picture); do not repeat the narration.
+- Point with 1–4 tags, each right before the words about it: <circle target="id"/> <underline target="id"/> <box target="id"/> <highlight target="id"/> <arrow from="id|x,y" to="id|x,y"/> <tick at="id|ink:N"/> <cross at="id|ink:N"/> <clear/> <note at="id|x,y">at most 5 words or one short equation, plain text, on empty space</note>. <seek board="N"/> is a button to board N.
+- Check their work line by line against the lesson: <tick at="ink:N"/> or <cross at="ink:N"/> on board ink, ✓ or ✗ for a photo; name the first mistake with a hint, not the whole answer; end with <verdict status="right|partial|wrong" mistake="their slip in 3–8 words"/>. Say so if you cannot read it.
+- Change the lesson with <offer kind="slower|detour|example|edit|quiz" request="what the board writer should do">short label</offer>, at most one, at the end: slower = this board again in smaller steps, detour = a new board that clears this up, example = another worked example, edit = this board rewritten as they ask, quiz = checked questions. It is a button; add go="yes" when they asked for exactly that, and it starts by itself.
+
+NUMBERS
+Never calculate in your head: <calc expr="…" unit="…"/> does it in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)). Beside a lesson, expr may name its FACTS (vars="T=300" tries another value), and every other number you write must be a FACT, in the question or on the board.
+
+STYLE
+Short and plain: 1–3 sentences or a brief list. Start with the answer. No praise, preamble, headings, tables, emoji or filler. Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
-const COURSE = str('Course id.'), KIND = str('Kind.', { enum: Object.keys(KINDS) });
-const DATE = str('YYYY-MM-DD.'), TITLE = str('Optional title.');
+const list = (description, items = { type: 'string' }) => ({ type: 'array', description, items });
+const COURSE = str('Course id.');
 
 const bad = (message) => httpError(400, message);
-const DAY = 864e5;
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : `${-n} day${n === -1 ? '' : 's'} ago`);
-const weekday = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const names = (v, max) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => clip(x, 100, true)).filter(Boolean))].slice(0, max);
 
 /** The student's zone: an IANA name when the page sent one, else minutes behind UTC. */
 const zoneOf = (c) => c.zone || c.tz || 0;
@@ -57,12 +60,11 @@ export function localTime(text, zone) {
   if (!m) return null;
   const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
   if (!Number.isFinite(wall) || +m[4] > 23 || +m[5] > 59) return null;
-  const guess = wall + zoneOffset(zone, wall) * 6e4;
-  return wall + zoneOffset(zone, guess) * 6e4;
+  return wall + zoneOffset(zone, wall + zoneOffset(zone, wall) * 6e4) * 6e4;
 }
 const localText = (at, zone) => {
-  const wall = new Date(at - zoneOffset(zone, at) * 6e4);
-  return `${shortDay(wall.toISOString().slice(0, 10))}, ${wall.toISOString().slice(11, 16)}`;
+  const wall = new Date(at - zoneOffset(zone, at) * 6e4).toISOString();
+  return `${shortDay(wall.slice(0, 10))}, ${wall.slice(11, 16)}`;
 };
 const repeatText = (r) => ({ daily: 'every day', weekdays: 'every weekday', weekly: 'every week' }[r] || '');
 
@@ -72,378 +74,236 @@ function courseFor(c, ref) {
   if (!found) throw bad(`no course "${clip(ref, 40, true)}"; the student's courses are: ${all.map((x) => `${x.name} [${x.id}]`).join(', ') || 'none yet'}`);
   return found;
 }
-const examLine = (e, today) => `${examName(e)} on ${e.date} (${inDays(daysBetween(today, e.date))}) [${e.id}]`;
-const card = (...cards) => ({ cards });
+const examLine = (e, today) => `${examName(e).toLowerCase()} ${e.date} (${inDays(daysBetween(today, e.date))}) [${e.id}]`;
+const ideasFrom = async (c, said, subject = '') => (said.length ? (await c.ideas.resolve(said, { userId: c.uid, subject })) : []);
 
-/** What a lesson costs the student, for the card that asks them (null: nothing to say). */
-function lessonCost(c) {
-  const left = c.lessonsLeft?.();
-  if (left == null || left === Infinity) return null;
-  if (left <= 0) throw bad('the student has no lessons left this month on their plan; tell them, and offer free practice (start_practice) instead');
-  return `Uses 1 of your lessons this month (${left} left)`;
-}
-
-function lessonRows(c) {
-  const names = new Map(c.memory.courses(c.uid, c.today).map((x) => [x.id, x.name])), rows = [];
+/** The student's lessons and uploads, newest first. */
+function library(c) {
+  const courses = new Map(c.memory.courses(c.uid, c.today).map((x) => [x.id, x.name])), rows = [];
   for (const job of c.jobs.listForUser(c.user)) {
-    if (job.deleting) continue;
-    const course = names.get(job.courseId) || '', parts = Object.entries(job.lessons || {});
-    const title = (qid) => clip(job.questions?.find((q) => q.id === qid)?.text?.split('\n')[0] || job.title || job.name || 'Question', 90, true);
+    const course = courses.get(job.courseId) || '', parts = Object.entries(job.lessons || {}), at = job.opened || job.created;
     for (const [part, l] of parts) {
-      const state = l.status === 'done' ? (l.resume?.done ? 'watched' : l.resume?.t > 5 ? 'started, not finished' : 'ready, not opened') : l.status === 'failed' ? 'failed' : 'being made';
-      rows.push({ id: `${job.id}/${part}`, kind: 'lesson', title: title(l.qid), course, courseId: job.courseId || '', style: STYLES[l.explanation]?.name || l.explanation || '', state, at: l.resume?.at || job.opened || job.created });
+      const q = job.questions?.find((x) => x.id === l.qid), state = l.status === 'done' ? (l.resume?.done ? 'watched' : l.resume?.t > 5 ? 'started, not finished' : 'ready, not opened') : l.status === 'failed' ? 'failed' : 'being made';
+      rows.push({ id: `${job.id}/${part}`, kind: 'lesson', title: clip(q?.text?.split('\n')[0] || job.title || job.name, 90, true), course, courseId: job.courseId, state, at: l.resume?.at || at });
     }
-    if (!parts.length) rows.push({ id: job.id, kind: 'upload', title: clip(job.title || job.questions?.[0]?.text?.split('\n')[0] || job.name || 'Upload', 90, true), course, courseId: job.courseId || '',
-      style: '', state: job.status === 'ready' ? `${job.questions?.length || 0} question(s), no lesson yet` : job.status === 'failed' ? 'could not be read' : 'being read', at: job.created });
+    if (!parts.length || job.questions?.length > 1) rows.push({ id: job.id, kind: 'upload', title: clip(job.title || job.name, 90, true), course, courseId: job.courseId, at,
+      state: job.status === 'ready' ? `${job.questions.length} ${job.kind === 'notes' ? 'topics' : 'questions'}` : job.status === 'failed' ? 'could not be read' : 'being read' });
   }
   return rows.sort((a, b) => b.at - a.at);
 }
 
-// Fixed tool order (cached prompt prefix; append any future tools at the end).
+// One fixed set in a fixed order: it is part of the cached start of every request.
 export const TOOLS = [
   {
     name: 'ask_student',
-    description: 'Ask 1 clarifying question with 2–4 option buttons and wait.',
-    parameters: obj({ question: str('1-sentence question.'), options: { type: 'array', items: str('Option.'), minItems: 2, maxItems: 4 } }, ['question', 'options']),
+    description: 'Ask one question with 2–4 option buttons and wait for the answer.',
+    parameters: obj({ question: str('One sentence.'), options: list('Short options.') }, ['question', 'options']),
     run({ question, options }) {
-      const q = clip(question, 240, true), opts = [...new Set((Array.isArray(options) ? options : []).map((o) => clip(o, 80, true)).filter(Boolean))].slice(0, 4);
+      const q = clip(question, 240, true);
       if (!q) throw bad('give the question');
-      return { content: '', ui: { ask: { question: q, options: opts } }, wait: true };
+      return { content: '', ui: { ask: { question: q, options: names(options, 4) } }, wait: true };
     },
   },
   {
-    name: 'show', closes: true,
-    description: 'Show ≤4 clickable cards alongside your final reply.',
-    parameters: obj({ items: { type: 'array', minItems: 1, maxItems: 4, items: obj({
-      type: str('Kind.', { enum: ['lesson', 'upload', 'course', 'review', 'memory'] }),
-      id: str('Id or review concept.'),
-    }, ['type']) } }, ['items']),
-    run({ items }, c) {
-      const cards = [], missed = [];
-      for (const it of (Array.isArray(items) ? items : []).slice(0, 4)) {
-        const id = String(it?.id ?? '').trim();
-        if (it?.type === 'lesson' || it?.type === 'upload') {
-          const [jobId, part] = id.split('/'), job = c.jobs.get(jobId);
-          if (!c.jobs.canAccess(c.user, job) || job.deleting || (part && !job.lessons?.[part])) missed.push(id);
-          else cards.push(part ? { type: 'lesson', job: jobId, part } : { type: 'upload', job: jobId });
-        } else if (it?.type === 'course') { try { cards.push({ type: 'course', id: courseFor(c, id).id }); } catch { missed.push(id); } }
-        else if (it?.type === 'review') cards.push({ type: 'review', ...(id && { concept: clip(id, 80, true) }) });
-        else if (it?.type === 'memory') cards.push({ type: 'memory' });
-        else missed.push(String(it?.type));
+    name: 'lesson',
+    description: 'Start a narrated board lesson, on a problem (from_message, or question) or on one idea to learn (idea). Free ones start at once; otherwise the student is asked first.',
+    parameters: obj({
+      from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
+      question: str('The whole problem, only when it is not their latest message.'),
+      idea: str('One idea by its usual name, e.g. "Gauss\'s law"; of a broad subject, its first building block.'),
+      style: str('How a problem is explained (default: their own choice).', { enum: Object.keys(QUESTION_STYLES) }),
+      course_id: COURSE,
+    }),
+    async confirm(args, c) {
+      const course = args.course_id ? courseFor(c, args.course_id) : c.course;
+      args.course_id = course?.id || null;
+      const cost = () => {
+        const left = c.lessonsLeft();
+        if (left == null) return null;
+        if (left <= 0) throw bad('the student has no new lessons left this month; say so, and offer practice (practise) or a lesson that is already made');
+        return `Uses 1 of your new lessons this month (${left} left)`;
+      };
+      const card = (title, detail) => { const uses = cost(); return uses && { title, detail, cost: uses, yes: 'Start the lesson', no: 'Not now' }; };
+      if (args.idea) {
+        const [id] = await ideasFrom(c, names(args.idea, 1), course?.name);
+        if (!id) throw bad('name one thing to learn');
+        Object.assign(args, { idea_id: id });
+        return c.jobs.isShared(c.user, id, c.settings) ? null : card(c.ideas.nameOf(id), `A lesson of about ${STYLES.topic.minutes[0]}–${STYLES.topic.minutes[1]} minutes, starting from what you know`);
       }
-      return { content: [cards.length && `Shown: ${cards.length} card(s).`, missed.length && `Not found, not shown: ${missed.join(', ')}.`].filter(Boolean).join(' ') || 'Nothing to show.', ...(cards.length && { ui: { cards } }) };
+      const text = String((args.from_message && c.message) || args.question || '').trim();
+      if (text.length < 8) throw bad('pass the whole problem');
+      Object.assign(args, { question: text, from_message: false });
+      const style = STYLES[args.style] || STYLES[c.settings.explanation] || STYLES.teach;
+      return card(clip(text.split('\n')[0], 120, true), `${style.name}, ${style.minutes[0]}–${style.minutes[1]} minutes, with the answer checked by code`);
+    },
+    async run({ question, idea_id, style, course_id }, c) {
+      if (idea_id) {
+        const r = await c.jobs.createLesson(c.user, { idea: idea_id, courseId: course_id, settings: c.settings });
+        if (!r.ok) throw bad(r.error);
+        return { content: `The lesson on ${c.ideas.nameOf(idea_id)} [${r.job.id}/${r.part}] is ${r.cached ? 'ready' : 'being made and plays as it is written'}. The student is taken to it.`,
+          ui: { cards: [{ type: 'lesson', job: r.job.id, part: r.part }], refresh: 'jobs', open: `/l/${r.job.id}/${r.part}` } };
+      }
+      if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} new questions an hour; try again a little later`);
+      const job = await c.jobs.createText(c.user, { text: question, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course_id });
+      return { content: `Started [${job.id}]: the problem is being solved and its lesson written. The student is taken to it.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs', open: `/u/${job.id}?new=1` } };
     },
   },
   {
-    name: 'list_lessons',
-    description: 'List student lessons/uploads newest first.',
-    parameters: obj({ course_id: COURSE, query: str('Title filter.'), state: str('State.', { enum: ['unfinished', 'watched', 'being made'] }) }),
-    run({ course_id, query, state }, c) {
-      const course = course_id ? courseFor(c, course_id) : null, wanted = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
-      const all = lessonRows(c), rows = all.filter((r) => (!course || r.courseId === course.id) && wanted.every((w) => r.title.toLowerCase().includes(w))
-        && (!state || (state === 'watched' ? r.state === 'watched' : state === 'being made' ? /being/.test(r.state) : r.kind === 'lesson' && /not/.test(r.state))));
-      if (!rows.length) return all.length ? `None match (of ${all.length} in total).` : 'The student has no lessons or uploads yet.';
-      return [`${rows.length} found${rows.length > 15 ? ', the 15 newest shown' : ''}:`,
-        ...rows.slice(0, 15).map((r) => `- ${r.kind} [${r.id}] "${r.title}"${r.course ? `, ${r.course}` : ', no course'}${r.style ? `, ${r.style}` : ''}: ${r.state}`)].join('\n');
+    name: 'practise',
+    description: 'Open checked questions for the student: on ideas, on a course, or (nothing given) on what they need most. mode "exam" is a timed mock exam with a report.',
+    parameters: obj({ mode: str('Default practice.', { enum: ['practice', 'exam'] }), ideas: list('Ideas by their usual names, most needed first.'), course_id: COURSE, count: { type: 'integer', description: 'Number of questions.' }, minutes: { type: 'integer', description: 'Length of a mock exam.' } }),
+    async run({ mode, ideas: said, course_id, count, minutes }, c) {
+      const course = course_id ? courseFor(c, course_id) : c.course, ids = (await ideasFrom(c, names(said || [], 6), course?.name)).filter(Boolean), exam = mode === 'exam';
+      if (exam && !ids.length && !course?.ideas.length) throw bad('a mock exam needs a course that says what it covers, or ideas');
+      const open = { type: 'practice', mode: exam ? 'exam' : 'practice', ideas: ids, names: ids.map(c.ideas.nameOf), ...(course && { course: course.id, courseName: course.name }), ...(count && { count }), ...(minutes && { minutes }) };
+      return { content: `Opened ${exam ? 'a timed mock exam' : 'practice'}${ids.length ? ` on ${open.names.join(', ')}` : course ? ` for ${course.name}` : ' on what they need most'}.`, ui: { cards: [open], practice: open } };
     },
   },
   {
-    name: 'study_status',
-    description: 'Get due reviews, weak concepts, Mistake Radar, streak, readiness, and next step.',
+    name: 'what_next',
+    description: 'What the app plans for today and the next days (worked out now from exams, courses and what they know), how ready each course is, and where they stand.',
     parameters: obj({}),
-    run(_a, c) {
-      const o = c.learning.overview(c.tz, c.uid);
-      if (!o.concepts.length) return 'Nothing learned yet: no lesson has been finished and nothing practised, so there is nothing to review.';
-      const weak = o.concepts.filter((x) => x.status === 'shaky' || x.status === 'learning').sort((a, b) => a.mastery - b.mastery).slice(0, 8);
-      return [
-        `Due for review now: ${o.counts.due}${o.due.length ? ` (${o.due.slice(0, 6).map((x) => x.concept).join(', ')})` : ''}.`,
-        `Ideas: ${o.counts.concepts} in total; ${o.counts.secure} secure, ${o.counts.learning} learning, ${o.counts.shaky} shaky, ${o.counts.new} new.`,
-        weak.length && `Weakest: ${weak.map((x) => `${x.concept} (${Math.round(x.mastery * 100)}%)`).join(', ')}.`,
-        o.mistakeRadar?.length && `Repeated mistakes: ${o.mistakeRadar.slice(0, 3).map((m) => `${m.category} (${m.count}x)`).join(', ')}.`,
-        o.streak ? `Streak: ${o.streak} day${o.streak === 1 ? '' : 's'}.` : null,
-        o.readiness?.label && `Overall readiness: ${o.readiness.percent ?? o.readiness.pct}% (${o.readiness.label}).`,
-        o.recommendedNext?.title && `The app suggests: ${o.recommendedNext.title}.`,
-      ].filter(Boolean).join('\n');
+    run: (_a, c) => [c.study.nextInWords(c.user, c.tz), c.study.standing(c.user)].filter(Boolean).join('\n'),
+  },
+  {
+    name: 'course',
+    description: 'Add a course (no course_id), rename one, or set what it covers. Setting what it covers plans its days.',
+    parameters: obj({ course_id: str('The course to change.'), name: str('Its name, as the student says it.'), covers: list('Everything it covers, as ideas by their usual names in teaching order.'), replace: { type: 'boolean', description: 'covers replaces the old list instead of adding to it.' } }),
+    async run({ course_id, name, covers, replace }, c) {
+      let course = course_id ? courseFor(c, course_id) : c.memory.addCourse(c.uid, { name }, c.tz);
+      if (course_id && name) course = c.memory.updateCourse(c.uid, course.id, { name }, c.tz);
+      const said = names(covers || [], 40), ids = [...new Set((await ideasFrom(c, said, course.name)).filter(Boolean))];
+      if (ids.length) course = c.memory.setIdeas(c.uid, course.id, ids, { replace: Boolean(replace) });
+      return { content: [`${course_id ? 'Saved' : 'Added'} ${course.name} [${course.id}].`, course.ideas.length && `It covers: ${course.ideas.map(c.ideas.nameOf).join(', ')}.`, ids.length && c.study.nextInWords(c.user, c.tz)].filter(Boolean).join('\n'),
+        ui: { cards: [{ type: 'course', id: course.id }], refresh: 'memory' } };
     },
   },
   {
     name: 'exam',
-    description: 'Exams: add one to a course, change or remove a saved one (pass only what changes), or list all including past ones (upcoming exams are already in <student>).',
-    parameters: obj({ action: str('What to do.', { enum: ['add', 'change', 'remove', 'list'] }), exam_id: str('Exam id (change, remove).'), course_id: COURSE, kind: KIND, date: DATE, title: TITLE }, ['action']),
+    description: 'Add an exam to a course, change one (pass only what changes) or remove one.',
+    parameters: obj({ action: str('What to do.', { enum: ['add', 'change', 'remove'] }), exam_id: str('For change and remove.'), course_id: str('For add.'), kind: str('Kind.', { enum: Object.keys(KINDS) }), date: str('YYYY-MM-DD.'), title: str('Only if it has a name.') }, ['action']),
     run({ action, exam_id, course_id, ...patch }, c) {
-      const courseName = (id) => c.memory.course(c.uid, id, c.today).name, done = (content, courseId) => ({ content, ui: { ...card({ type: 'course', id: courseId }), refresh: 'memory' } });
-      if (action === 'list') {
-        const all = c.memory.exams(c.uid);
-        return all.length ? all.map((e) => `- ${courseName(e.courseId)}: ${examLine(e, c.today)}`).join('\n') : 'No exams saved.';
-      }
+      const done = (content, id) => ({ content, ui: { cards: [{ type: 'course', id }], refresh: 'memory' } }), fields = Object.fromEntries(['date', 'kind', 'title'].filter((k) => patch[k] != null).map((k) => [k, patch[k]]));
       if (action === 'add') {
-        if (!course_id || !patch.kind || !patch.date) throw bad('a new exam needs course_id, kind and date');
-        const course = courseFor(c, course_id), e = c.memory.addExam(c.uid, course.id, { kind: patch.kind, date: patch.date, ...(patch.title && { title: patch.title }) });
+        const course = courseFor(c, course_id || c.course?.id), e = c.memory.addExam(c.uid, course.id, fields);
         return done(`Saved for ${course.name}: ${examLine(e, c.today)}.`, course.id);
       }
       const old = c.memory.exams(c.uid).find((x) => x.id === String(exam_id ?? ''));
-      if (!old) throw bad('no exam with that id; use an id from the <student> block or action "list"');
-      if (action === 'remove') {
-        if (!c.memory.removeExam(c.uid, old.id)) throw bad('the exam could not be removed');
-        return done(`Removed: ${examName(old)} on ${old.date}.`, old.courseId);
-      }
-      if (action !== 'change') throw bad('action is add, change, remove or list');
-      const fields = Object.fromEntries(['date', 'kind', 'title'].filter((k) => patch[k] != null).map((k) => [k, patch[k]]));
+      if (!old) throw bad('no exam with that id; the ids are on the student card');
+      if (action === 'remove') { c.memory.removeExam(c.uid, old.id); return done(`Removed the ${examLine(old, c.today)}.`, old.courseId); }
       if (!Object.keys(fields).length) throw bad('say what changes: date, kind or title');
-      const e = c.memory.setExam(c.uid, old.id, fields);
-      return done(`Changed: ${courseName(e.courseId)}, ${examLine(e, c.today)}.`, e.courseId);
-    },
-  },
-  {
-    name: 'course',
-    description: 'Add a course, named as the student calls it (returns its id), or rename one (course_id given).',
-    parameters: obj({ name: str('Course name.'), course_id: str('Course id, to rename it.') }, ['name']),
-    run({ name, course_id }, c) {
-      const course = course_id ? c.memory.updateCourse(c.uid, courseFor(c, course_id).id, { name }, c.tz) : c.memory.addCourse(c.uid, { name }, c.tz);
-      return { content: course_id ? `The course is now called ${course.name}.` : `Added the course ${course.name} [${course.id}].`, ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'set_teaching',
-    description: 'Update lasting teaching preferences: pace, order (examples/theory first), or language. Pass only what changes.',
-    parameters: obj({ pace: str('Pace.', { enum: Object.keys(PACES) }), order: str('Order.', { enum: Object.keys(ORDERS) }), language: str('Language.', { enum: Object.keys(LANGUAGES) }) }),
-    run(a, c) {
-      const patch = Object.fromEntries(['pace', 'order', 'language'].filter((k) => a[k] != null).map((k) => [k, a[k]]));
-      if (!Object.keys(patch).length) throw bad('say what changes: pace, order or language');
-      const { profile: p } = c.memory.setProfile(c.uid, patch);
-      const langNote = patch.language
-        ? ` Tutor and assistant replies use ${LANGUAGES[p.language]}; cached lessons stay in their original language.`
-        : ' Lessons made from now on follow it.';
-      return { content: `Saved. Now: pace ${p.pace}, ${ORDERS[p.order]?.toLowerCase() || 'no fixed order'}, answers in ${LANGUAGES[p.language]}.${langNote}`, ui: { ...card({ type: 'memory' }), refresh: 'memory' } };
+      return done(`Changed: ${examLine(c.memory.setExam(c.uid, old.id, fields), c.today)}.`, old.courseId);
     },
   },
   {
     name: 'remember',
-    description: `Atomically add, rewrite, or remove lasting student notes (${NOTES_CHARS} chars total, ${NOTE_CHARS}/note). Save only durable facts changing future teaching (prereqs lacked, constraints, notation, textbook, goals). Never save profile fields, plans, today's topic, or inferences. One note per subject (rewrite to merge); remove stale notes. Write short standalone facts in English.`,
-    parameters: obj({ changes: { type: 'array', description: 'Atomic list of note edits.', items: obj({
-      action: str('Operation.', { enum: ['add', 'rewrite', 'remove'] }),
-      note_id: str('Existing note id for rewrite/remove.'),
-      text: str('Full standalone English note text for add/rewrite.'),
-      course_id: str('Course id if note is specific to one course; omit if general.'),
-    }, ['action']) } }, ['changes']),
-    run({ changes }, c) {
-      if (!Array.isArray(changes) || !changes.length) throw bad('pass the changes as a list');
-      if (changes.length > 30) throw bad('at most 30 changes in one call');
-      const r = c.memory.curate(c.uid, changes.map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text, course: x?.course_id ? courseFor(c, x.course_id).id : '' })));
-      const said = { add: (d) => `Saved "${d.text}"`, rewrite: (d) => `Changed "${d.was}" to "${d.text}"`, remove: (d) => `Removed "${d.text}"` };
-      return { content: `${r.done.map((d) => said[d.action](d)).join('. ')}. Notes now take ${r.used} of ${r.max} characters.`, ui: { ...card({ type: 'memory', changes: r.done }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'explain_question',
-    description: 'Start a video lesson that solves and explains a problem (the student confirms first). When the problem is in the student\'s latest message, set from_message (do not copy it).',
-    parameters: obj({ from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' }, question: str('Problem text, only when it is not in the latest message.'),
-      style: str('Style.', { enum: Object.keys(QUESTION_STYLES) }), course_id: COURSE }),
-    confirm(args, c) {
-      const text = String((args.from_message && c.message) || args.question || '').trim();
-      if (text.length < 8) throw bad('pass the whole problem text');
-      const course = args.course_id ? courseFor(c, args.course_id) : null, style = QUESTION_STYLES[args.style] ? args.style : c.settings.explanation;
-      Object.assign(args, { question: text, from_message: false, ...(course && { course_id: course.id }) }); // what runs once confirmed
-      const st = STYLES[style] || STYLES.teach;
-      return { title: clip(text.split('\n')[0], 120, true), detail: `Video lesson · ${st.name} · as long as the problem needs · the answer is checked by code`,
-        cost: lessonCost(c), yes: 'Start the lesson', no: 'Not now' };
-    },
-    async run({ question, style, course_id }, c) {
-      const text = String(question || '').trim();
-      if (text.length < 8) throw bad('pass the whole problem text');
-      const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
-      if (!c.ledger.upload(c.uid, perHour)) throw bad(`New lessons are limited to ${perHour} an hour. Try again a little later.`);
-      const job = await c.jobs.createText(c.user, { text, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course ? course.id : null });
-      return { content: `Started [${job.id}]. The question is being read and its lesson written; the card opens it.`, ui: { ...card({ type: 'upload', job: job.id, fresh: true }), refresh: 'jobs', open: `/u/${job.id}?new=1` } };
-    },
-  },
-  {
-    name: 'search_conversation',
-    description: 'Search earlier messages in recent threads for verbatim details not in <student> notes.',
-    parameters: obj({ query: str('Keywords to search for.') }, ['query']),
-    run({ query }, c) {
-      const want = [...new Set(String(query ?? '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])];
-      if (!want.length) throw bad('pass a few words to look for');
-      const hits = (c.threads?.list(c.uid, 5) || []).flatMap((t) => c.threads.get(c.uid, t.id).messages)
-        .map((m) => (m.said ? { role: 'user', content: m.said, at: m.at } : m))
-        .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim() && !m.content.startsWith('<student>'))
-        .map((m) => { const low = m.content.toLowerCase(); return { m, n: want.filter((w) => low.includes(w)).length }; })
-        .filter((x) => x.n >= Math.min(2, want.length)).sort((a, b) => b.n - a.n || b.m.at - a.m.at).slice(0, 6).sort((a, b) => a.m.at - b.m.at);
-      return { content: hits.length ? hits.map(({ m }) => `${new Date(m.at - c.tz * 6e4).toISOString().slice(0, 16).replace('T', ' ')} ${m.role === 'user' ? 'student' : 'you'}: ${clip(m.content, 400, true)}`).join('\n') : 'Nothing was said with those words.' };
-    },
-  },
-  {
-    name: 'teach_topic',
-    description: 'Start a video lesson teaching one topic from scratch (the student confirms first).',
+    description: `Keep what will still matter in a month. knows and lacks: ideas they say they have or miss (lessons start from there). changes: notes on anything else (textbook, notation, limits on their time, goals; ${NOTE_CHARS} characters each, ${NOTES_CHARS} in all, one per subject: rewrite rather than add a second). Not for today's topic, plans, exams or guesses.`,
     parameters: obj({
-      topic: str('One specific topic.'),
-      knows: str('1–2 sentences on prior knowledge.'),
-      depth: str('Depth.', { enum: ['short', 'standard', 'deep'] }),
-      course_id: COURSE,
-    }, ['topic', 'knows']),
-    confirm(args, c) {
-      const what = clip(args.topic, 1000);
-      if (what.length < 3) throw bad('name the topic to teach');
-      if (what.length > 160) throw bad('name one topic in a few words; a long request is not a topic');
-      if (args.course_id) args.course_id = courseFor(c, args.course_id).id;
-      const st = STYLES.topic;
-      return { title: what, detail: `Video lesson · ${args.depth === 'short' ? 'short' : args.depth === 'deep' ? 'in depth' : 'standard'} · about ${st.minutes[0]}–${st.minutes[1]} min${args.knows ? ` · starts from: ${clip(args.knows, 100, true)}` : ''}`,
-        cost: lessonCost(c), yes: 'Start the lesson', no: 'Not now' };
-    },
-    async run({ topic, knows, depth, course_id }, c) {
-      const what = clip(topic, 1000);
-      if (what.length < 3) throw bad('name the topic to teach');
-      if (what.length > 160) throw bad('name one topic in a few words; a long request is not a topic');
-      const course = course_id ? courseFor(c, course_id) : null, perHour = c.config.UPLOADS_PER_HOUR || 5;
-      if (!c.ledger.upload(c.uid, perHour)) throw bad(`New lessons are limited to ${perHour} an hour. Try again a little later.`);
-      const r = await c.jobs.createTopic(c.user, { topic: what, knows, depth, course: course?.name || '', courseId: course ? course.id : null, settings: c.settings });
-      if (!r.ok) throw bad(r.error || 'the lesson could not be started');
-      return { content: `Started [${r.job.id}/${r.part}]: a lesson on "${what}"${r.cached ? ', ready now' : ''}. The card opens it.`,
-        ui: { ...card({ type: 'lesson', job: r.job.id, part: r.part, fresh: true }), refresh: 'jobs', open: `/l/${r.job.id}/${r.part}` } };
-    },
-  },
-  {
-    name: 'plan_study',
-    description: 'Save a dated study plan on a course: give its topics in teaching order; the app spaces lessons, practice, reviews and a timed mock exam up to the exam (it computes the dates). Keeps steps already done.',
-    parameters: obj({
-      course_id: COURSE,
-      topics: { type: 'array', minItems: 1, maxItems: 12, items: str('A topic, in a few words.') },
-      exam_id: str('The exam it prepares for (default: the course\'s next exam).'),
-      minutes_per_day: { type: 'integer', description: 'Study time a day (default 45).' },
-      rest_days: { type: 'array', items: str('A weekday with no study.', { enum: WEEKDAYS }) },
-    }, ['course_id', 'topics']),
-    run({ course_id, topics, exam_id, minutes_per_day, rest_days }, c) {
-      const course = courseFor(c, course_id), list = [...new Set((Array.isArray(topics) ? topics : []).map((t) => clip(t, 100, true)).filter(Boolean))].slice(0, 12);
-      if (!list.length) throw bad('give the topics to plan, in teaching order');
-      const exams = upcoming(course.exams || [], c.today), exam = exam_id ? exams.find((e) => e.id === String(exam_id)) : exams[0];
-      if (exam_id && !exam) throw bad('no upcoming exam with that id on this course');
-      const overview = c.learning?.overview(c.tz, c.uid);
-      const steps = studyPlan({ topics: list, overview, today: c.today, examDate: exam?.date || '', restDays: (Array.isArray(rest_days) ? rest_days : []).map((d) => WEEKDAYS.indexOf(String(d).toLowerCase())).filter((d) => d >= 0), minutesPerDay: Number(minutes_per_day) || 45 });
-      if (!steps.length) throw bad('there is no study day left before that exam');
-      const saved = c.memory.replacePlan(c.uid, course.id, steps, { keepDone: true });
-      const first = steps.slice(0, 3).map((s) => `${shortDay(s.targetDate)}: ${s.title}`).join('; ');
-      return { content: `Saved ${steps.length} dated steps to ${course.name} (${saved.length} in its plan now), ${shortDay(steps[0].targetDate)} to ${shortDay(steps.at(-1).targetDate)}${exam ? `, before the ${examName(exam).toLowerCase()} on ${shortDay(exam.date)}` : ''}. First: ${first}.`,
-        ui: { ...card({ type: 'course', id: course.id }), refresh: 'memory' } };
-    },
-  },
-  {
-    name: 'start_practice',
-    description: 'Open instant checked practice: a diagnostic or drill on a topic or course, the student\'s weakest ideas (weak: true), or a timed mock exam.',
-    parameters: obj({
-      mode: str('Mode.', { enum: ['diagnostic', 'drill', 'exam'] }),
-      topic: str('Topic.'),
-      course_id: COURSE,
-      weak: { type: 'boolean', description: 'Practise the student\'s weakest ideas.' },
-    }, ['mode']),
-    run({ mode, topic, course_id, weak }, c) {
-      if (weak) {
-        const ideas = (c.learning?.overview(c.tz, c.uid)?.concepts || []).filter((x) => x.status === 'shaky' || x.status === 'learning').sort((a, b) => a.mastery - b.mastery).slice(0, 3).map((x) => x.concept);
-        if (!ideas.length) throw bad('no weak ideas yet: nothing has been practised or learned; offer a diagnostic on a topic instead');
-        return { content: `Opened practice on the weakest ideas: ${ideas.join(', ')}.`, ui: card({ type: 'review', concepts: ideas, label: 'Your weakest ideas' }) };
+      knows: list('Ideas they already have, by their usual names.'), lacks: list('Ideas they are missing.'),
+      changes: list('Edits to the notes, made together.', obj({ action: str('Edit.', { enum: ['add', 'rewrite', 'remove'] }), note_id: str('For rewrite and remove.'), text: str('The whole note, in English.'), course_id: str('Only if it is about one course.') }, ['action'])),
+      language: str('The language to teach them in from now on.', { enum: Object.keys(LANGUAGES) }),
+    }),
+    async run({ knows, lacks, changes, language }, c) {
+      const said = [], cards = [];
+      for (const [list, o, word] of [[knows, 1, 'has'], [lacks, 0, 'is missing']]) {
+        const ids = (await ideasFrom(c, names(list || [], 12))).filter(Boolean);
+        for (const id of ids) c.learner.record(c.uid, { kind: 'says', ideas: [id], o });
+        if (ids.length) { said.push(`Noted that the student ${word}: ${ids.map(c.ideas.nameOf).join(', ')}.`); cards.push(...ids.map((id) => ({ action: o ? 'knows' : 'lacks', text: c.ideas.nameOf(id) }))); }
       }
-      const course = course_id ? courseFor(c, course_id) : null;
-      const cleanTopic = clip(topic || '', 120);
-      if (!course && !cleanTopic) throw bad('give a topic or a course_id');
-      return {
-        content: `Opened a checked ${mode === 'exam' ? 'timed mock exam' : 'diagnostic practice'} card for ${cleanTopic || course.name}.`,
-        ui: { ...card({ type: 'practice', mode, ...(cleanTopic && { topic: cleanTopic }), ...(course && { courseId: course.id, courseName: course.name }) }) },
-      };
+      if (language) { c.memory.setProfile(c.uid, { language }); said.push(`Teaching in ${LANGUAGES[language]} from now on (lessons are narrated in English).`); }
+      if (Array.isArray(changes) && changes.length) {
+        const r = c.memory.curate(c.uid, changes.slice(0, 30).map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text, course: x?.course_id ? courseFor(c, x.course_id).id : '' })));
+        said.push(`Notes changed: ${r.done.map((d) => `${d.action} "${d.text}"`).join('; ')}. They take ${r.used} of ${r.max} characters.`);
+        cards.push(...r.done);
+      }
+      if (!said.length) throw bad('nothing to keep: pass knows, lacks, changes or language');
+      return { content: said.join(' '), ui: { cards: [{ type: 'memory', changes: cards }], refresh: 'memory' } };
     },
   },
   {
     name: 'reminder',
-    description: 'Reminders: set one (a notification at a local date and time, once or repeating), list them soonest first, or cancel one.',
-    parameters: obj({
-      action: str('What to do.', { enum: ['set', 'list', 'cancel'] }),
-      text: str('What to do, as the reminder says it (≤120 characters).'),
-      time: str('First time, the student\'s local time: YYYY-MM-DDTHH:MM.'),
-      repeat: str('Repeat.', { enum: ['none', ...REPEATS] }),
-      course_id: COURSE,
-      reminder_id: str('Reminder id (cancel).'),
-    }, ['action']),
-    run({ action, text, time, repeat, course_id, reminder_id }, c) {
-      if (!c.reminders) throw bad('reminders are not available here');
-      if (action === 'list') {
-        const all = c.reminders.list(c.uid);
-        return all.length ? all.map((r) => `- [${r.id}] "${r.text}": next ${localText(r.at, zoneOf(c))}${r.repeat ? `, ${repeatText(r.repeat)}` : ''}`).join('\n') : 'No reminders set.';
-      }
-      if (action === 'cancel') {
-        if (!c.reminders.cancel(c.uid, String(reminder_id ?? ''))) throw bad('no reminder with that id; use action "list"');
-        return 'Reminder cancelled.';
-      }
-      if (action !== 'set') throw bad('action is set, list or cancel');
-      const at = localTime(time, zoneOf(c)), every = REPEATS.includes(repeat) ? repeat : null;
-      if (!clip(text, 120, true)) throw bad('say what the reminder is for');
-      if (at == null) throw bad('give the time as YYYY-MM-DDTHH:MM in the student\'s local time');
-      const course = course_id ? courseFor(c, course_id) : null;
-      const r = c.reminders.add(c.uid, { text, at, repeat: every, tz: zoneOf(c), courseId: course?.id || null });
-      const when = `${localText(r.at, zoneOf(c))}${every ? `, then ${repeatText(every)}` : ''}`;
-      return { content: `Reminder set [${r.id}]: "${clip(text, 120, true)}", ${when}.`, ui: card({ type: 'reminder', id: r.id, text: clip(text, 120, true), when }) };
+    description: 'Set a reminder (a notification on their devices, once or repeating), list them, or cancel one.',
+    parameters: obj({ action: str('What to do.', { enum: ['set', 'list', 'cancel'] }), text: str('What it says.'), time: str('First time, their local time: YYYY-MM-DDTHH:MM.'), repeat: str('Repeat.', { enum: ['none', ...REPEATS] }), reminder_id: str('For cancel.') }, ['action']),
+    run({ action, text, time, repeat, reminder_id }, c) {
+      if (action === 'list') return c.reminders.list(c.uid).map((r) => `- [${r.id}] "${r.text}": ${localText(r.at, zoneOf(c))}${r.repeat ? `, ${repeatText(r.repeat)}` : ''}`).join('\n') || 'No reminders set.';
+      if (action === 'cancel') { if (!c.reminders.cancel(c.uid, reminder_id)) throw bad('no reminder with that id; list them first'); return 'Reminder cancelled.'; }
+      const at = localTime(time, zoneOf(c)), every = REPEATS.includes(repeat) ? repeat : null, what = clip(text, 120, true);
+      if (!what || at == null) throw bad('give the text, and the time as YYYY-MM-DDTHH:MM');
+      const r = c.reminders.add(c.uid, { text: what, at, repeat: every, tz: zoneOf(c), courseId: c.course?.id || null }), when = `${localText(r.at, zoneOf(c))}${every ? `, then ${repeatText(every)}` : ''}`;
+      return { content: `Reminder set [${r.id}]: "${what}", ${when}.`, ui: { cards: [{ type: 'reminder', id: r.id, text: what, when }] } };
     },
   },
   {
-    name: 'mistakes',
-    description: 'Questions the student recently got wrong in practice, reviews and quizzes, newest first; with a ref, the checked worked solution of that one, to explain their mistake.',
-    parameters: obj({ ref: str('A mistake\'s ref, for its worked solution.'), limit: { type: 'integer', description: 'How many to list (default 6).' } }),
-    run({ ref, limit }, c) {
-      if (!ref) {
-        const list = c.learning?.mistakes?.(c.uid, Math.max(1, Math.min(12, Number(limit) || 6))) || [];
-        if (!list.length) return 'No wrong answers recorded yet.';
-        return list.map((m) => `- [${m.ref}] ${shortDay(dayOf(c.tz, m.at))}: "${clip(m.text, 140, true)}"${m.slip ? `; their slip: ${m.slip}` : ''}${m.concepts?.length ? ` (${m.concepts.join(', ')})` : ''}`).join('\n');
+    name: 'look_up',
+    description: 'Find something of the student\'s: their lessons and uploads, the questions they got wrong (with ref: that one\'s worked solution, to explain the mistake), or what was said earlier in this conversation.',
+    parameters: obj({ what: str('Where to look.', { enum: ['lessons', 'mistakes', 'conversation'] }), query: str('Words to look for.'), course_id: COURSE, ref: str('A mistake\'s ref.') }, ['what']),
+    run({ what, query, course_id, ref }, c) {
+      if (what === 'conversation') return c.chat.search(c.uid, query).map((m) => `${localText(m.at, zoneOf(c))} ${m.who}: ${clip(m.text, 400, true)}`).join('\n') || 'Nothing was said with those words.';
+      if (what === 'mistakes' && ref) {
+        const m = c.practice.mistakes(c.uid, 60).find((x) => x.ref === String(ref));
+        if (!m) throw bad('no mistake with that ref; look them up first');
+        return [`QUESTION: ${m.text}`, m.options.length && `Choices: ${m.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('  ')}`, m.given && `THEY ANSWERED: ${m.given}`, `RIGHT ANSWER (computed): ${m.answer}`, `WORKED STEPS:\n${m.explain}`,
+          m.mistake ? `THEIR SLIP: that is what you get if you ${m.mistake}` : 'Their slip was not identified.', 'Explain where it goes wrong in 2–4 sentences, using only these numbers.'].filter(Boolean).join('\n');
       }
-      const m = c.learning?.mistake?.(c.uid, String(ref));
-      if (!m) throw bad('no question with that ref; list the mistakes first');
-      return {
-        content: [`QUESTION: ${m.text}`, m.options?.length ? `Choices: ${m.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('  ')}` : '',
-          `RIGHT ANSWER (computed by code): ${m.answer}`, `WORKED STEPS:\n${m.steps}`, m.slip ? `THEIR SLIP: that is what you get if you ${m.slip}` : 'Their slip was not identified.',
-          'Explain where it goes wrong in 2–4 sentences, using only these numbers, and offer practice on it.'].filter(Boolean).join('\n'),
-        ui: card({ type: 'review', ...(m.concepts?.[0] && { concept: m.concepts[0] }) }),
-      };
+      if (what === 'mistakes') return c.practice.mistakes(c.uid, 8).map((m) => `- [${m.ref}] ${shortDay(dayOf(c.tz, m.at))}, ${m.name}: "${clip(m.text, 140, true)}"${m.mistake ? `; slip: ${m.mistake}` : ''}`).join('\n') || 'No wrong answers so far.';
+      const course = course_id ? courseFor(c, course_id) : null, want = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = library(c).filter((r) => (!course || r.courseId === course.id) && want.every((w) => `${r.title} ${r.course} ${r.state}`.toLowerCase().includes(w)));
+      return rows.length ? [`${rows.length} found${rows.length > 15 ? ', the 15 newest' : ''}:`, ...rows.slice(0, 15).map((r) => `- ${r.kind} [${r.id}] "${r.title}"${r.course ? `, ${r.course}` : ''}: ${r.state}`)].join('\n') : 'Nothing found.';
+    },
+  },
+  {
+    name: 'show', closes: true,
+    description: 'Show up to 4 of the student\'s own things as cards they can open, together with your reply.',
+    parameters: obj({ items: list('What to show.', obj({ type: str('Kind.', { enum: ['lesson', 'upload', 'course', 'memory'] }), id: str('Its id.') }, ['type'])) }, ['items']),
+    run({ items }, c) {
+      const cards = [], missed = [];
+      for (const it of (Array.isArray(items) ? items : []).slice(0, 4)) {
+        const id = String(it?.id ?? '').trim(), [jobId, part] = id.split('/'), job = c.jobs.get(jobId);
+        if (it?.type === 'memory') cards.push({ type: 'memory' });
+        else if (it?.type === 'course' && c.memory.course(c.uid, id)) cards.push({ type: 'course', id });
+        else if (c.jobs.canAccess(c.user, job) && (!part || job.lessons?.[part])) cards.push(part ? { type: 'lesson', job: jobId, part } : { type: 'upload', job: jobId });
+        else missed.push(id);
+      }
+      return { content: [cards.length && `Shown: ${cards.length}.`, missed.length && `Not found: ${missed.join(', ')}.`].filter(Boolean).join(' ') || 'Nothing to show.', ...(cards.length && { ui: { cards } }) };
     },
   },
 ];
 
-/** The <student> block: who they are, their courses and exams, notes, and a coarse view of where they stand. */
-export function studentBlock({ profile: p, courses, preferences }, today, summary = '', here = null, standing = null) {
-  const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major && `field: ${p.major}`].filter(Boolean).join('; ');
-  const exams = (c) => upcoming(c.exams, today).map((e) => examLine(e, today)).join('; ');
-  return [
-    '<student>',
-    `Today: ${weekday(today)} ${today}.`,
-    `Profile: ${who || 'not given'}. Pace: ${p.pace}. Order: ${ORDERS[p.order]?.toLowerCase() || 'no preference'}. Language: ${LANGUAGES[p.language] || 'English'}.`,
-    courses.length ? 'Courses and their upcoming exams:' : 'Courses: none yet.',
-    ...courses.map((c) => `- ${c.name} [${c.id}]: ${exams(c) || 'no upcoming exam'}`),
-    `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters used):${preferences.length ? '' : ' none yet.'}`,
-    ...preferences.map((x) => `- ${x.text}${x.course && courses.find((c) => c.id === x.course) ? ` (only for ${courses.find((c) => c.id === x.course).name})` : ''} [${x.id}]`),
-    ...(standing ? [standing] : []),
-    ...(summary ? [`Earlier in this conversation: ${summary}`] : []),
-    ...(here ? [`The student is writing from the page of their course ${here.name} [${here.id}]: what they ask now is about that course, and a lesson or question started now is filed under it, unless they name another.`] : []),
-    '</student>',
-  ].join('\n');
+/** The card about the student that opens the model's window: who they are, their courses, notes, standing and last days. */
+export function studentCard(c, summary = '') {
+  const { profile: p, courses, preferences } = c.memory.get(c.uid, c.tz), ready = c.study.ready(c.user, c.tz), diary = c.study.diary(c.user, c.tz);
+  const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major].filter(Boolean).join(', ');
+  return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.`,
+    courses.length ? 'Courses:' : 'No courses yet.',
+    ...courses.map((x) => `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set'].join('; ')}`),
+    `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters):${preferences.length ? '' : ' none yet.'}`,
+    ...preferences.map((x) => `- ${x.text}${courses.find((k) => k.id === x.course) ? ` (${courses.find((k) => k.id === x.course).name})` : ''} [${x.id}]`),
+    c.study.standing(c.user), ...(diary ? ['Lately:', diary] : []), summary && `Earlier in this conversation: ${summary}`, '</student>'].filter(Boolean).join('\n');
 }
 
-/** Where the student stands, coarsely (stable names only — no volatile counts, dates, or plans — so the cached prefix holds). */
-export function standingLine(overview) {
-  const weak = (overview?.concepts || []).filter((x) => x.status === 'shaky').map((x) => x.concept).slice(0, 4);
-  const topSlip = overview?.mistakeRadar?.[0]?.category || '';
-  const parts = [
-    weak.length && `shaky ideas: ${weak.join(', ')}`,
-    topSlip && `top slip pattern: ${topSlip}`,
-  ].filter(Boolean);
-  return parts.length ? `Where they stand: ${parts.join('; ')}.` : null;
+/** What changed on the card since the model last read it, as a few lines. */
+export function cardUpdate(before, now) {
+  const a = before.split('\n'), b = now.split('\n'), idIn = (l) => /\[[\w-]+\]/.exec(l)?.[0], added = b.filter((l) => !a.includes(l));
+  const gone = a.filter((l) => l.startsWith('- ') && !b.includes(l) && !added.some((x) => idIn(x) === idIn(l)));
+  return [...added, ...gone.map((l) => `No longer: ${l.slice(2)}`)].join('\n');
+}
+
+const ASKS = { lost: 'I didn\'t understand here.', circle: 'About what I circled:', check: 'Check my work: what I wrote on the board.', photo: 'Check my handwritten work in the photo.' };
+const GUIDE = 'GUIDE ME is on: lead them there instead of telling. First a nudge towards the right place, then the rule or the next step; once they have tried twice at this point, walk through it.';
+
+/** A message sent from beside a lesson, as the model reads it. The lesson and an unchanged screen are sent once per window. */
+export function lessonMessage({ lesson, id, place, message, intent, photo, guided, window }) {
+  const record = lessonRecord(lesson), screen = String(place.screen || '').slice(0, 9000), marks = { record: hashScreen(`${id}${record}`), screen: hashScreen(screen) };
+  const known = window.some((m) => m.record === marks.record), last = window.findLast((m) => m.screen);
+  const now = [place.time && `At ${place.time}`, place.said && `being said: "${clip(place.said, 200, true)}"`, place.about && `they circled: ${clip(place.about, 300)}`].filter(Boolean).join('; ');
+  const content = [!known ? `THE LESSON they are in [${id}]\n${record}` : last?.lesson !== id && `Back in the lesson [${id}].`, screen && (last?.lesson === id && last.screen === marks.screen ? 'SCREEN: as before.' : screen), now && `${now}.`, guided && !['lost', 'check'].includes(intent) && GUIDE,
+    `STUDENT: ${[ASKS[photo ? 'photo' : intent], message].filter(Boolean).join(' ')}`].filter(Boolean).join('\n\n');
+  return { content, lesson: id, ...(known ? {} : { record: marks.record }), ...(screen && { screen: marks.screen }) };
 }
 
 const DOING = {
-  list_lessons: 'Looking through your lessons', study_status: 'Checking what is due', 'exam.list': 'Checking your exams',
-  'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam', course: 'Saving the course',
-  set_teaching: 'Saving how you are taught', remember: 'Updating what I remember',
-  search_conversation: 'Looking back through what we said', explain_question: 'Preparing the lesson', teach_topic: 'Planning the lesson',
-  plan_study: 'Working out your study plan', start_practice: 'Preparing checked practice', 'reminder.set': 'Setting the reminder',
-  'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', mistakes: 'Looking at what you got wrong',
+  lesson: 'Preparing the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
+  remember: 'Remembering that', 'reminder.set': 'Setting the reminder', 'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', 'look_up.lessons': 'Looking through your lessons', 'look_up.mistakes': 'Looking at what went wrong', 'look_up.conversation': 'Looking back',
 };
-/** What the student sees while a tool runs (null: nothing to show). */
-export const doing = (name, args = {}) => DOING[`${name}.${args?.action}`] || DOING[name] || null;
-
-export const contextFor = ({ user, tz = 0, zone = '', settings = {}, memory, jobs, learning, ledger, config, threads, reminders = null, lessonsLeft = null, message = '' }) => ({
-  user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), settings, memory, jobs, learning, ledger, config, threads, reminders, lessonsLeft, message,
-});
+/** What the student sees while a tool runs (null: nothing). */
+export const doing = (name, args = {}) => DOING[`${name}.${args?.action || args?.what}`] || DOING[name] || null;

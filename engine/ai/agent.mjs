@@ -49,10 +49,10 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       if (wait) { msg.content = 'Not done: the turn ended with the question before it. Call it again after the answer if it is still needed.'; continue; }
       onEvent({ type: 'tool', name, args });
       try {
-        // A tool that spends the student's allowance is not run on the model's word: the student is shown what it
-        // will do and the turn waits for their answer (the route runs it then, without another model call).
-        if (tool.confirm) {
-          const card = await tool.confirm(args, ctx);
+        // What uses up the student's allowance is not run on the model's word: they are shown what it will do and the
+        // turn waits for their answer (the route runs it then, without another model call).
+        const card = tool.confirm && await tool.confirm(args, ctx);
+        if (card) {
           Object.assign(msg, { pending: true, args, ui: { confirm: { id: tc.id, ...card } } });
           onEvent({ type: 'ui', ui: msg.ui });
           wait = true;
@@ -73,9 +73,7 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
   }
 }
 
-// Strip reasoning_content from completed prior turns (per DeepSeek spec: keep CoT only inside the active turn's tool loop).
-export const forModel = (messages) => messages.map(({ role, content, modelContent, tool_calls, tool_call_id, name }) => ({
-  role, content: typeof modelContent === 'string' ? modelContent : (content ?? ''),
-  ...(tool_calls && { tool_calls }), ...(tool_call_id && { tool_call_id }),
-  ...(role === 'tool' && name && { name }),
+// What earlier turns look like to the model: only the active turn keeps its reasoning (DeepSeek's rule).
+export const forModel = (messages) => messages.map(({ role, content, tool_calls, tool_call_id, name }) => ({
+  role, content: content ?? '', ...(tool_calls && { tool_calls }), ...(tool_call_id && { tool_call_id }), ...(role === 'tool' && name && { name }),
 }));

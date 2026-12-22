@@ -4,10 +4,10 @@
 
 /** monthlyUsd caps what one student's AI calls may cost in a month, whatever the lesson count says. */
 export const PLANS = {
-  free: { id: 'free', name: 'Free', rank: 0, monthlyLessons: 15, dailyTutorTurns: 30, monthlyVideos: 5, monthlyUsd: 0.75, maxUploadMb: 25, features: ['15 lessons a month', '30 tutor turns a day', 'Instant cached lessons'] },
-  plus: { id: 'plus', name: 'Plus', rank: 1, monthlyLessons: 120, dailyTutorTurns: 250, monthlyVideos: 40, monthlyUsd: 5, maxUploadMb: 50, features: ['120 lessons a month', '250 tutor turns a day', '50 MB PDF and photo uploads'] },
-  pro: { id: 'pro', name: 'Pro', rank: 2, monthlyLessons: 500, dailyTutorTurns: 1000, monthlyVideos: 200, monthlyUsd: 12, maxUploadMb: 100, features: ['500 lessons a month', '1,000 tutor turns a day', '100 MB uploads and priority video'] },
-  owner: { id: 'owner', name: 'Owner', rank: 9, monthlyLessons: Infinity, dailyTutorTurns: Infinity, monthlyVideos: Infinity, monthlyUsd: Infinity, maxUploadMb: 100, features: ['Unlimited'] },
+  free: { id: 'free', name: 'Free', rank: 0, monthlyLessons: 15, dailyTurns: 30, monthlyUsd: 0.75, maxUploadMb: 25, features: ['15 new lessons a month', 'Lessons others already made, without limit', '30 tutor messages a day', 'Practice and review'] },
+  plus: { id: 'plus', name: 'Plus', rank: 1, monthlyLessons: 120, dailyTurns: 250, monthlyUsd: 5, maxUploadMb: 50, features: ['120 new lessons a month', '250 tutor messages a day', '50 MB uploads'] },
+  pro: { id: 'pro', name: 'Pro', rank: 2, monthlyLessons: 500, dailyTurns: 1000, monthlyUsd: 12, maxUploadMb: 100, features: ['500 new lessons a month', '1,000 tutor messages a day', '100 MB uploads'] },
+  owner: { id: 'owner', name: 'Owner', rank: 9, monthlyLessons: Infinity, dailyTurns: Infinity, monthlyUsd: Infinity, maxUploadMb: 100, features: ['Unlimited'] },
 };
 export const PAID = ['plus', 'pro'];
 export const STATUSES = ['active', 'trialing', 'past_due', 'canceled', 'expired', 'refunded'];
@@ -50,31 +50,30 @@ export function normalizeEvent(e) {
   return out;
 }
 
-/** Can a student on `plan` with this month's `usage` (db.usageSummary) start this kind of work? */
+/** Can a student on `plan` with this month's `usage` (db.usageSummary) start this kind of work: 'lesson', 'turn' (a message
+ * to the tutor) or 'practice' (new questions)? Reading an upload and anything already made only needs money left. */
 export function allows(plan, usage, kind) {
   if (plan.id === 'owner') return { ok: true };
   const over = (msg) => ({ ok: false, status: 402, error: `${msg} on the ${plan.name} plan.`, upgrade: plan.id !== 'pro' });
   if ((usage.usdMonth || 0) >= plan.monthlyUsd) return over('This month\'s allowance is used up');
-  if ((kind === 'lesson' || kind === 'narrate') && usage.lessonsMonth >= plan.monthlyLessons) return over(`Monthly lesson limit reached (${plan.monthlyLessons})`);
-  if (kind === 'video' && (usage.videosMonth || 0) >= plan.monthlyVideos) return over(`Monthly video limit reached (${plan.monthlyVideos})`);
-  if (kind === 'tutor' && usage.tutorDay >= plan.dailyTutorTurns) return over(`Daily tutor limit reached (${plan.dailyTutorTurns})`);
+  if (kind === 'lesson' && usage.lessonsMonth >= plan.monthlyLessons) return over(`You have used your ${plan.monthlyLessons} new lessons this month`);
+  if (kind === 'turn' && usage.turnsDay >= plan.dailyTurns) return over(`You have used your ${plan.dailyTurns} tutor messages for today`);
   return { ok: true };
 }
 
-export function quotaCheck(db, user, kind, { cached = false } = {}) {
+export function quotaCheck(db, user, kind) {
   if (!user) return { ok: false, status: 401, error: 'sign in first' };
   const plan = planOf(user);
-  if (plan.id !== 'owner' && !(cached && kind === 'lesson') && db.overDailyBudget?.()) return { ok: false, status: 503, error: 'the server has reached its lesson limit for today; try again tomorrow' };
-  if (plan.id === 'owner' || (cached && kind === 'lesson')) return { ok: true, plan, cached };
-  const usage = db.usageSummary(user.id, periodBounds());
-  return { ...allows(plan, usage, kind), plan, usage };
+  if (plan.id === 'owner') return { ok: true };
+  if (db.overDailyBudget()) return { ok: false, status: 503, error: 'the server has reached its limit for today; try again tomorrow' };
+  return allows(plan, db.usageSummary(user.id, periodBounds()), kind);
 }
 
 const shown = ({ monthlyUsd, rank, ...plan }) => plan;
 /** extra: what the server adds, such as whether web checkout is set up. */
 export function accountSummary(db, user, extra = {}) {
   const plan = planOf(user), { usdMonth, ...usage } = db.usageSummary(user.id, periodBounds());
-  const sub = plan.id === 'owner' ? null : grantOf(db.subscriptionsOf?.(user.id) || []);
+  const sub = plan.id === 'owner' ? null : grantOf(db.subscriptionsOf(user.id));
   return {
     ...extra, subscription: sub?.provider ? { provider: sub.provider, status: sub.status } : null,
     user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role, hasPassword: Boolean(user.has_password || user.password_hash) },

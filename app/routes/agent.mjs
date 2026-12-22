@@ -1,58 +1,51 @@
-// The study assistant's conversation routes: every message goes to the model, which picks tools by what the student
-// wants. A tool that spends the student's lessons waits for their yes ({ confirm, action }), and then runs without
-// another model call. Replies stream sentence by sentence, and a sentence of leaked reasoning is never shown.
-import { forModel, runTurn } from '../../engine/ai/agent.mjs';
-import { leaked } from '../../engine/ai/check.mjs';
-import { complete } from '../../engine/ai/provider.mjs';
-import { SYSTEM, TOOLS, contextFor, doing, standingLine, studentBlock } from '../agent.mjs';
-import { clampTz, readJson, reply, startNdjson } from '../http.mjs';
-import { accountSummary, quotaCheck } from '../entitlements.mjs';
+// /api/agent: the student's one conversation. A message goes to the model with the window so far; what comes back is
+// checked sentence by sentence as it streams. When the student goes quiet, or the window grows long, the conversation is
+// wrapped up: what should last goes to their notes, and the next window opens with a short summary.
+import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
+import { calcScope, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
+import { leaked } from '../../engine/shared/text.mjs';
+import { cleanSettings } from '../../engine/settings.mjs';
+import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, studentCard } from '../agent.mjs';
+import { accountSummary, isOwner, quotaCheck } from '../entitlements.mjs';
+import { clampTz, httpError, readJson, reply, startNdjson } from '../http.mjs';
+import { dayOf } from '../learner.mjs';
+import { zoneOffset } from '../reminders.mjs';
+import { clip } from '../sqlite.mjs';
 
-const MAX_MESSAGE = 4000, WINDOW = 48, KEEP = 20, SHOWN = 300;
+const MAX_MESSAGE = 4000, WINDOW_CHARS = 110e3, TAIL = 6;
+const FAILED = 'I could not answer just now. Try again.';
+const WRAP_UP = `[The app, not the student] This part of the conversation is being put away. Reply with one JSON object and nothing else:
+{"summary": "at most 80 words: what they are working on, what was decided, what is still open", "changes": [edits to the notes as in the remember tool: action, note_id, text; only what will still matter in a month and is not there yet], "knows": [ideas they said they have], "lacks": [ideas they said they miss]}
+Leave a list empty when there is nothing; most conversations change no notes.`;
 const validZone = (z) => { try { return typeof z === 'string' && z.length < 64 && Boolean(new Intl.DateTimeFormat('en-US', { timeZone: z })); } catch { return false; } };
 // A sentence ends at . ! ? before a space, or at a line end; "2.5" and "e.g.x" do not end one.
 const SENTENCE = /^[\s\S]*?(?:[.!?](?=\s)|\n)/;
-const withoutLeaks = (text) => String(text || '').split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((s) => !leaked(s)).join('').trim();
+const size = (messages) => messages.reduce((n, m) => n + String(m.content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
 
-const bodyLines = (block) => String(block || '').split('\n').map((l) => l.trim()).filter((l) => l && l !== '<student>' && l !== '</student>');
-function contextDelta(prev, next) {
-  if (prev === next) return '';
-  const a = bodyLines(prev), b = bodyLines(next);
-  const aSet = new Set(a), bSet = new Set(b);
-  const added = b.filter((l) => !aSet.has(l));
-  const removed = a.filter((l) => !bSet.has(l)).map((l) => `Removed: ${l}`);
-  return [...added, ...removed].join('\n');
-}
-
-function trimDanglingTools(added) {
+/** A turn cut short keeps what was said, not tool calls that never got their results. */
+function whole(added) {
   let end = added.length;
-  while (end > 0) {
-    const last = added[end - 1];
-    if (last.role === 'tool' || (last.role === 'assistant' && last.tool_calls?.length)) end--;
-    else break;
-  }
+  while (end && (added[end - 1].role === 'tool' || added[end - 1].tool_calls?.length)) end--;
   return added.slice(0, end);
 }
 
-export function keepFrom(live, fresh = false) {
-  if (fresh) return live.length;
-  if (live.length <= WINDOW) return 0;
-  return Math.max(0, live.findIndex((m, i) => m.role === 'user' && live.length - i <= KEEP));
-}
-
-export function shownItems(messages, idle = Infinity) {
+/** The conversation as the page draws it. `lesson`: only what was said beside that lesson. */
+export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
   const items = [];
-  let seen = new Set(), last = null;
+  let seen = new Set(), last = null, here = null;
   for (const m of messages) {
-    if (m.role === 'user' && last != null && m.at - last > idle) items.push({ role: 'gap', at: m.at });
-    if (m.at) last = m.at;
+    if (m.role === 'user') here = m.lesson || null;
+    if (lesson && here !== lesson) continue;
+    if (m.role === 'user' && last != null && m.at - last > gap) items.push({ role: 'gap', at: m.at });
+    last = m.at;
     if (m.role === 'user' || m.said) seen = new Set();
-    if (m.role === 'user') items.push({ role: 'user', text: m.content });
-    else if (m.role === 'assistant' && m.content?.trim()) items.push({ role: 'agent', text: m.content.trim() });
+    if (m.role === 'user') items.push({ role: 'user', text: m.text, ...(m.lesson && { lesson: m.lesson, where: m.where, about: m.about }), ...(m.photo && { photo: true }) });
+    else if (m.role === 'assistant' && (m.shown?.length || m.content?.trim())) items.push({ role: 'agent', events: m.shown || [{ type: 'text', text: m.content.trim() }] });
     else if (m.role === 'tool') {
       const asked = m.ui?.ask || m.ui?.confirm;
       if (asked) items.push({ role: 'agent', [m.ui.ask ? 'ask' : 'confirm']: { ...asked, open: Boolean(m.pending) } });
-      if (asked && !m.pending && m.said) items.push({ role: 'user', text: m.said });
+      if (asked && m.said) items.push({ role: 'user', text: m.said });
       const cards = (m.ui?.cards || []).filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
       if (cards.length) items.push({ role: 'agent', cards });
     }
@@ -60,202 +53,170 @@ export function shownItems(messages, idle = Infinity) {
   return items;
 }
 
-export function createAgentRoutes({ config, db, ledger, jobs, learning, memory, threads, reminders = null }) {
-  const busy = new Set();
+export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat }) {
+  const busy = new Set(), wrapping = new Map(), specs = toolSpecs(TOOLS);
+  const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
+  const contextFor = (user, { tz = 0, zone = '', settings = {}, course = null, message = '' } = {}) => ({
+    user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), settings: cleanSettings(settings, config.NARRATOR), course, message,
+    config, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat, lessonsLeft: () => (isOwner(user) ? null : accountSummary(db, user).credits),
+  });
 
-  async function windowOf(thread, fresh) {
-    const live = thread.messages.filter((m) => m.seq >= thread.modelFrom), start = keepFrom(live, fresh);
-    let summary = thread.summary;
-    if (start <= 0) return { live, summary, compacted: false };
-    const toSummarize = live.slice(0, start);
-    const said = toSummarize.map((m) => (m.role === 'user' ? `Student: ${m.content}` : m.role === 'assistant' ? (m.content && `Assistant: ${m.content}`)
-      : `(${m.name}: ${m.said ? `student answered "${m.said}"` : String(m.content).slice(0, 200)})`)).filter(Boolean).join('\n').slice(-12000);
-    if (toSummarize.length >= 4 && said.length >= 400) {
-      try {
-        const r = await complete(config.AGENT_MODEL, { stage: 'agent-summary', maxTokens: 500, effort: 'none',
-          system: 'Summarize this study assistant conversation in ≤120 words of plain sentences (no list): what the student is working on, durable personal details, decisions/changes made, and anything open. Keep prior notes that still hold.',
-          messages: [{ role: 'user', content: `${summary ? `Notes so far: ${summary}\n\n` : ''}${said}` }] });
-        summary = r.text.trim();
-        db?.recordUsage?.({ userId: thread.userId, kind: 'agent_summary', model: config.AGENT_MODEL, usage: r.usage, fromCache: 0, ms: r.ms || 0 });
-      } catch (e) { console.log(`agent ${thread.id}: summary failed (${e.message})`); }
-    }
-    threads.setWindow(thread.id, start < live.length ? live[start].seq : live.at(-1).seq + 1, summary);
-    return { live: live.slice(start), summary, compacted: true };
+  /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */
+  async function wrapUp(user, { keep = 0 } = {}) {
+    const uid = user.id, w = chat.window(uid), c = contextFor(user), t0 = Date.now();
+    if (!w.messages.length) return;
+    let summary = '';
+    try {
+      // The same start as every turn, so nearly all of this call is read from the provider's cache.
+      const r = await stream(config.AGENT_MODEL, { stage: 'agent', system: SYSTEM, messages: [...opening(w.card), ...forModel(w.messages), { role: 'user', content: WRAP_UP }], tools: specs, toolChoice: 'none', maxTokens: 700, effort: 'none' }, () => {});
+      db.recordUsage({ userId: uid, kind: 'wrap-up', model: config.AGENT_MODEL, usage: r.usage, ms: Date.now() - t0 });
+      const out = parseJsonAnswer(r.text), each = (x) => (Array.isArray(x) ? x : []);
+      summary = clip(out.summary, 700);
+      // Each change stands alone: one the notes refuse does not lose the others.
+      for (const x of each(out.changes).slice(0, 8)) { try { memory.curate(uid, [{ action: x.action, id: x.note_id, text: x.text }]); } catch (e) { console.log(`agent ${uid}: a note was not kept: ${e.message.slice(0, 120)}`); } }
+      for (const [names, o] of [[each(out.knows), 1], [each(out.lacks), 0]]) for (const id of names.length ? await ideas.resolve(names.slice(0, 8), { userId: uid }) : []) if (id) learner.record(uid, { kind: 'says', ideas: [id], o });
+    } catch (e) { console.log(`agent ${uid}: wrap-up failed (${e.message.slice(0, 160)}); the last messages are kept as they were`); }
+    summary ||= clip([w.summary, ...w.messages.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).slice(-4).map((m) => `${m.role === 'user' ? 'Student' : 'You'}: ${clip(m.text || m.content, 160)}`)].join(' '), 900);
+    const tail = keep ? w.messages.slice(-keep) : [], from = tail.findIndex((m) => m.role === 'user');
+    chat.setWindow(uid, { start: from >= 0 ? tail[from].seq : w.messages.at(-1).seq + 1, summary, card: '', ...(!keep && { at: Date.now() }) });
+    if (keep) chat.setWindow(uid, { card: studentCard(c, summary) });
   }
+  const wrap = (user, opts) => { const p = wrapUp(user, opts).catch((e) => console.error(`agent wrap-up: ${e.stack || e.message}`)).finally(() => wrapping.delete(user.id)); wrapping.set(user.id, p); return p; };
+  /** Wraps up every conversation left alone for a while. */
+  async function sweep() {
+    for (const uid of chat.idle(Date.now() - config.AGENT_IDLE_MS)) { const user = db.getUserById(uid); if (user && !busy.has(uid) && !wrapping.has(uid) && quotaCheck(db, user, 'practice').ok) await wrap(user); }
+  }
+  const sweeper = setInterval(() => sweep().catch(() => {}), 5 * 60e3);
+  sweeper.unref();
 
-  /** The student's answer to a confirmation card: run the tool (yes) or not (no), with no model call either way. */
-  async function decide({ thread, open, action, c, emit, fresh }) {
-    const tool = TOOLS.find((t) => t.name === open.name), yes = action === 'yes', card = open.ui.confirm;
-    let out = null, text;
-    if (yes) {
-      try { out = await tool.run(open.args, c); } catch (e) { out = { error: e.status ? e.message : 'it could not be started just now; try again' }; }
-      text = out.error ? `${out.error[0].toUpperCase()}${out.error.slice(1)}${/[.!?]$/.test(out.error) ? '' : '.'}`
-        : open.name === 'explain_question' ? 'Starting your lesson: the question is on the board in a moment, and its solution follows, checked by code.' : 'Starting your lesson.';
-    } else text = 'No lesson started.';
-    const done = { ...open, pending: undefined, said: yes ? card.yes : card.no, content: !yes ? 'The student chose not to start it.' : out.content ?? `Error: ${out.error}`,
-      ui: { confirm: card, ...(out?.ui?.cards && { cards: out.ui.cards }) } };
-    threads.save(thread.id, [{ ...done, seq: open.seq }, { role: 'assistant', content: text }]);
-    const cards = fresh(out?.ui?.cards);
-    if (cards.length) emit({ type: 'cards', cards });
+  /** The answer to a confirmation card: does it, or not, with no model call either way. */
+  async function decide({ c, open, yes, emit }) {
+    const tool = TOOLS.find((t) => t.name === open.name), card = open.ui.confirm;
+    let out = null;
+    if (yes) { try { out = await tool.run(open.args, c); } catch (e) { out = { error: e.status ? e.message : 'it could not be started just now; try again' }; } }
+    const text = !yes ? 'No lesson started.' : out.error ? `${out.error[0].toUpperCase()}${out.error.slice(1)}.` : 'Starting your lesson.';
+    chat.save(c.uid, [{ ...open, pending: undefined, said: yes ? card.yes : card.no, content: !yes ? 'The student chose not to start it.' : out.content ?? `Error: ${out.error}`, ui: { confirm: card, ...(out?.ui?.cards && { cards: out.ui.cards }) } }, { role: 'assistant', content: text }]);
+    if (out?.ui?.cards) emit({ type: 'cards', cards: out.ui.cards });
     if (out?.ui?.refresh) emit({ type: 'refresh', what: out.ui.refresh });
-    emit({ type: 'text', delta: text });
+    emit({ type: 'text', text });
     if (out?.ui?.open) emit({ type: 'open', to: out.ui.open });
-    emit({ type: 'done', stopped: 'done' });
+    emit({ type: 'done' });
   }
 
-  async function turn(req, res, user, threadId) {
-    const body = await readJson(req, 4e4), message = String(body.message ?? '').trim(), choice = typeof body.confirm === 'string' ? body.confirm : null;
-    if (!message && !choice) return reply(res, 400, { error: 'say something' });
-    if (message.length > MAX_MESSAGE) return reply(res, 400, { error: `that is too long to send at once; keep it under ${MAX_MESSAGE} characters` });
-    const tz = clampTz(body.tz), zone = validZone(body.zone) ? body.zone : '';
-    const settings = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : {};
-    const here = typeof body.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === body.course) || null : null;
-    if (threadId && !threads.get(user.id, threadId)) return reply(res, 404, { error: 'no such conversation' });
-    if (choice && !threadId) return reply(res, 409, { error: 'that choice is no longer open' });
-    if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
-    const made = !threadId;
-    const owner = user.role === 'owner' || user.id === 'owner';
-    // Confirmation answers are $0 (no model call): resolve them before quotaCheck so capped users can confirm shown cards.
-    if (choice) {
-      const thread = { ...threads.get(user.id, threadId), userId: user.id };
-      const open = thread.messages.findLast((m) => m.pending);
-      if (open?.ui?.confirm?.id !== choice) return reply(res, 409, { error: 'that choice is no longer open' });
-      busy.add(user.id);
-      try {
-        startNdjson(res);
-        const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
-        const seen = new Set(), fresh = (cards = []) => cards.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
-        const c = contextFor({ user, tz, zone, settings, memory, jobs, learning, ledger, config, threads, reminders, message: '',
-          lessonsLeft: owner ? null : () => accountSummary(db, user).credits });
-        await decide({ thread, open, action: body.action === 'yes' ? 'yes' : 'no', c, emit, fresh });
-        res.end();
-      } catch (e) {
-        console.error(`agent: ${e.stack || e.message}`);
-        if (res.headersSent) { if (!res.writableEnded) res.end(`${JSON.stringify({ type: 'error', error: 'The assistant could not answer just now. Try again.' })}\n`); }
-        else reply(res, e.status || 500, { error: e.status ? e.message : 'the assistant failed' });
-      } finally { busy.delete(user.id); }
-      return true;
+  /** Where the message is sent from: a course page, or a lesson with its board (and maybe a picture of their work). */
+  function placeOf(user, body, tz) {
+    const p = body.place || {};
+    if (p.lesson) {
+      const job = jobs.get(p.lesson.job), lesson = jobs.canAccess(user, job) ? jobs.lessonContext(job, String(p.lesson.part)) : null;
+      if (!lesson) throw httpError(404, 'The tutor joins once the first boards are written.');
+      const course = job.courseId ? memory.course(user.id, job.courseId) : null;
+      return { lesson, job, part: String(p.lesson.part), id: `${job.id}/${p.lesson.part}`, course, at: p.lesson };
     }
-    const quota = quotaCheck(db, user, 'tutor');
-    if (!quota.ok) return reply(res, quota.status, { error: quota.error });
-    busy.add(user.id);
+    return { course: typeof p.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === p.course) || null : null };
+  }
+
+  async function turn(req, res, user) {
+    const body = await readJson(req, 1.5e6), uid = user.id, choice = typeof body.confirm === 'string' ? body.confirm : null;
+    const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null, message = String(body.message ?? '').trim();
+    if (!message && !choice && !intent) throw httpError(400, 'say something');
+    if (message.length > MAX_MESSAGE) throw httpError(400, `that is too long to send at once; keep it under ${MAX_MESSAGE} characters`);
+    const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
+    if (busy.has(uid)) throw httpError(409, 'still answering; wait for it to finish');
+    busy.add(uid);
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     try {
-      const thread = { ...(made ? { ...threads.create(user.id, message), messages: [] } : threads.get(user.id, threadId)), userId: user.id };
-      const open = thread.messages.findLast((m) => m.pending);
-      startNdjson(res);
+      await wrapping.get(uid);
+      const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', settings: body.settings, course: place.course });
+      const w = chat.window(uid), open = w.messages.findLast((m) => m.pending);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
-      if (made) emit({ type: 'thread', id: thread.id, title: thread.title });
-      const seen = new Set(), fresh = (cards = []) => cards.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
-      const asking = Boolean(open?.ui?.ask);
-      const c = contextFor({ user, tz, zone, settings, memory, jobs, learning, ledger, config, threads, reminders, message: asking ? '' : message,
-        lessonsLeft: owner ? null : () => accountSummary(db, user).credits });
+      if (choice) {
+        if (open?.ui?.confirm?.id !== choice) throw httpError(409, 'that choice is no longer open');
+        startNdjson(res);
+        await decide({ c, open, yes: body.action === 'yes', emit });
+        return;
+      }
+      const quota = quotaCheck(db, user, 'turn');
+      if (!quota.ok) throw httpError(quota.status, quota.error);
+      startNdjson(res);
 
-      // An open question is answered by this message; an open confirmation is declined by it (the student moved on).
-      const mineBase = asking
-        ? { ...open, pending: undefined, said: message, content: open.ui.ask.options.includes(message) ? `The student chose: ${message}` : `The student typed their own answer: ${message}` }
-        : { role: 'user', content: message };
-      const declined = open?.ui?.confirm ? { ...open, pending: undefined, content: 'Not started: the student wrote something else instead.' } : null;
-      const { live, summary, compacted } = await windowOf(thread, !open && thread.messages.length > 0 && Date.now() - thread.at > config.AGENT_IDLE_MS);
-      let said = false, buffered = '', dropped = 0;
-      // Prefix-cache anchor: <student> snapshot stays frozen for the window; each genuine change is sent once as a compact delta.
-      const standing = standingLine(learning?.overview?.(tz, user.id));
-      const baseContext = studentBlock(memory.get(user.id, tz), c.today, summary, null, standing);
-      let anchor = (!compacted && thread.contextSnapshot) ? thread.contextSnapshot : '';
-      if (!anchor) { anchor = baseContext; threads.setContext(thread.id, anchor); }
-      const lastSentContext = (!compacted && live.findLast((m) => m.studentState)?.studentState) || anchor;
-      const delta = contextDelta(lastSentContext, baseContext);
-      const tailNotes = [];
-      if (delta) tailNotes.push(`Updated student state:\n${delta}`);
-      if (here) tailNotes.push(`The student is writing from their course page: ${here.name} [${here.id}] (file new lessons/plans under it unless they name another).`);
-      const modelContent = tailNotes.length ? `[${tailNotes.join('\n')}]\n\n${mineBase.content}` : undefined;
-      const mine = { ...mineBase, ...(modelContent !== undefined && { modelContent }), ...(delta && { studentState: baseContext }) };
-      const history = asking ? live.map((m) => (m.seq === open.seq ? mine : m)) : [...live.map((m) => (declined && m.seq === open.seq ? declined : m)), mine];
-      const at = asking ? open.seq : (thread.messages.at(-1)?.seq ?? -1) + 1;
-      threads.save(thread.id, [...(declined ? [{ ...declined, seq: open.seq }] : []), { ...mine, seq: at }]);
-      const modelHistory = forModel(history);
+      // The card is frozen at the start of a window; what changed on it since is said once, in the message it changed by.
+      const card = studentCard(c, w.summary), first = !w.card, sent = w.messages.findLast((m) => m.card)?.card || w.card || card, update = card === sent ? '' : cardUpdate(sent, card);
+      if (first) chat.setWindow(uid, { card });
+      const asking = Boolean(open?.ui?.ask), photo = Boolean(image && body.source === 'photo');
+      const read = place.lesson ? lessonMessage({ lesson: place.lesson, id: place.id, place: place.at, message, intent, photo, guided: body.guided === true, window: w.messages })
+        : { content: `${place.course ? `[On the page of their course ${place.course.name} [${place.course.id}].]\n` : ''}${message}` };
+      const note = update ? `[UPDATE]\n${update}\n\n` : '';
+      if (!asking) c.message = message;
+      // An open question is answered by this message; an open confirmation is declined by it (they moved on).
+      const mine = asking ? { ...open, pending: undefined, said: message, content: `${note}The student answered: ${message}` }
+        : { role: 'user', ...read, content: note + read.content, text: message || { lost: 'I didn’t understand here', check: photo ? 'Check my handwritten work' : 'Check my work' }[intent] || 'Explain this',
+          ...(place.at && { where: `board ${Number(place.at.board) + 1}`, ...(place.at.about && { about: clip(place.at.about, 300) }) }), ...(photo && { photo: true }) };
+      if (update) mine.card = card;
+      const declined = open && !asking ? { ...open, pending: undefined, content: 'Not started: the student wrote something else instead.' } : null;
+      const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
+      const at = (chat.recent(uid, 1)[0]?.seq ?? -1) + 1;
+      chat.save(uid, [...(swap ? [swap] : []), ...(asking ? [] : [{ ...mine, seq: at }])]);
+      const asked = forModel(asking ? history : [...history, mine]);
+      if (image) asked.at(-1).files = [{ mimeType: ['image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg', data: image, path: photo ? 'student-work.jpg' : 'board.jpg' }];
+
+      const vet = place.lesson ? { scope: calcScope(place.lesson.plan), values: turnValues(place.lesson.plan, place.at.screen, message), boardCount: place.lesson.plan.boards.length, validTargets: place.at.screen ? parseValidTargets(place.at.screen) : null } : {};
+      let raw = '', tags = tagStream(), part = [], dropped = 0;
+      const all = [], parts = [], cards = new Set(), said = (events) => { for (const e of vetEvents(events, vet)) if (e.type === 'dropped') console.log(`agent ${uid}: ${e.name} not shown (${e.why}): ${clip(e.body, 80)}`); else { part.push(e); all.push(e); emit(e); } };
       const flush = (final) => {
-        for (let m; buffered && ((m = SENTENCE.exec(buffered)) || final);) {
-          const s = m ? m[0] : buffered;
-          buffered = buffered.slice(s.length);
-          if (leaked(s)) dropped++;
-          else { said = true; emit({ type: 'text', delta: s }); }
-        }
+        for (let m; raw && ((m = SENTENCE.exec(raw)) || final);) { const s = m ? m[0] : raw; raw = raw.slice(s.length); if (leaked(s)) dropped++; else said(tags.push(s)); }
+        if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
       };
-      const r = await runTurn({
-        model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal,
-        messages: [{ role: 'user', content: anchor }, { role: 'assistant', content: 'Ready.' }, ...modelHistory],
-        log: (m) => console.log(`agent ${thread.id}: ${m}`),
+      const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal, messages: [...opening(first ? card : w.card), ...asked],
+        // Only checking a student's own work is worth thinking about first: everything else should start at once.
+        effort: intent === 'check' ? 'low' : undefined, maxTokens: intent === 'check' ? 3000 : 1500, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
-          if (e.type === 'text') { buffered += e.delta; flush(false); return; }
+          if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);
-          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) emit({ type: 'doing', label }); }
-          else if (e.type === 'ui') {
-            const cards = fresh(e.ui.cards);
-            if (cards.length) emit({ type: 'cards', cards });
-            if (e.ui.ask) emit({ type: 'ask', ...e.ui.ask });
-            if (e.ui.confirm) emit({ type: 'confirm', ...e.ui.confirm, actions: [{ id: 'yes', label: e.ui.confirm.yes }, { id: 'no', label: e.ui.confirm.no }] });
-            if (e.ui.refresh) emit({ type: 'refresh', what: e.ui.refresh });
-            if (e.ui.open) emit({ type: 'open', to: e.ui.open });
-          }
-        },
-      });
+          if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) emit({ type: 'doing', label }); return; }
+          const { ui } = e, fresh = (ui.cards || []).filter((x) => { const k = JSON.stringify(x); return !cards.has(k) && cards.add(k); });
+          if (fresh.length) emit({ type: 'cards', cards: fresh });
+          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) emit({ ...ui[k], type: k });
+          if (ui.refresh) emit({ type: 'refresh', what: ui.refresh });
+          if (ui.open) emit({ type: 'open', to: ui.open });
+        } });
       flush(true);
-      if (dropped) {
-        console.log(`agent ${thread.id}: ${dropped} sentence(s) of leaked reasoning not shown`);
-        for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = withoutLeaks(m.content);
-      }
-      const toSave = r.stopped === 'error' || r.stopped === 'aborted' ? trimDanglingTools(r.added) : r.added;
-      const failed = (r.stopped === 'error' || r.stopped === 'aborted') && !toSave.length;
-      if (!failed) { threads.save(thread.id, toSave); if (made) threads.prune(user.id); }
-      else if (made) threads.remove(user.id, thread.id);
-      else if (asking) threads.save(thread.id, [open]);
-      else threads.cut(thread.id, at);
-      if (r.steps || r.usage.input) db?.recordUsage?.({ userId: user.id, kind: 'agent', model: config.AGENT_MODEL, usage: r.usage, fromCache: 0, ms: r.ms });
-      if (r.stopped === 'error') {
-        console.error(`agent ${thread.id}: ${r.error?.message}`);
-        emit({ type: 'error', error: 'The assistant could not answer just now. Try again.', ...(failed && { unsent: true }) });
-      } else if (r.stopped !== 'aborted') {
-        if ((r.stopped === 'limit' || r.stopped === 'empty') && !said) emit({ type: 'text', delta: 'I could not finish that. Ask again, or put it another way.' });
-        emit({ type: 'done', stopped: r.stopped });
-      }
-      res.end();
+      if (dropped) { console.log(`agent ${uid}: ${dropped} sentence(s) of leaked reasoning not shown`); for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = m.content.split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((x) => !leaked(x)).join('').trim(); }
+      const stopped = r.stopped === 'error' || r.stopped === 'aborted', added = stopped ? whole(r.added) : r.added;
+      // What the student saw is kept beside what was written, when the two differ (marks, worked-out numbers).
+      r.added.filter((m) => m.role === 'assistant' && m.content?.trim()).forEach((m, i) => { if (parts[i]?.some((e) => e.type === 'tag' || e.flag)) m.shown = parts[i]; });
+      if (added.length || !stopped) chat.save(uid, added); else if (asking) chat.save(uid, [open]); else chat.cut(uid, at);
+      if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.job && { jobId: place.job.id, part: place.part }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
+      if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: FAILED, ...(!added.length && { unsent: true }) }); return; }
+      if (r.stopped === 'aborted') return;
+      if (!all.length && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
+      if (place.lesson) learned(user, place, intent, all);
+      emit({ type: 'done' });
+      if (w.card.length + size(w.messages) + size(added) > WINDOW_CHARS) wrap(user, { keep: TAIL });
     } catch (e) {
-      console.error(`agent: ${e.stack || e.message}`);
-      if (res.headersSent) { if (!res.writableEnded) res.end(`${JSON.stringify({ type: 'error', error: 'The assistant could not answer just now. Try again.' })}\n`); }
-      else reply(res, e.status || 500, { error: e.status ? e.message : 'the assistant failed' });
-    } finally { busy.delete(user.id); }
-    return true;
+      if (!e.status) console.error(`agent: ${e.stack || e.message}`);
+      if (!res.headersSent) throw e;
+      if (!res.writableEnded) res.write(`${JSON.stringify({ type: 'error', error: e.status ? e.message : FAILED })}\n`);
+    } finally { busy.delete(uid); if (res.headersSent && !res.writableEnded) res.end(); }
   }
 
-  const shown = (t, user) => ({ id: t.id, title: t.title, at: t.at, busy: busy.has(user.id), items: shownItems(t.messages.slice(-SHOWN), config.AGENT_IDLE_MS) });
+  /** What a message beside a lesson says about the student: they are stuck here, or their own work was right or not. */
+  function learned(user, { lesson, job, part, at }, intent, events) {
+    const about = { ideas: lesson.ideas.slice(0, 1), job: job.id, part, lesson: lesson.lesson.shared || '', board: Number(at.board) || 0 };
+    if (!about.ideas.length) return;
+    if (intent === 'lost') learner.record(user.id, { kind: 'stuck', ...about, ref: `${job.id}/${part}/${about.board}/${dayOf()}` });
+    const verdict = events.find((e) => e.name === 'verdict')?.attrs;
+    if (verdict) learner.record(user.id, { kind: 'work', ...about, o: { right: 1, partial: 0.5, wrong: 0 }[verdict.status], ...(verdict.mistake && verdict.status !== 'right' && { says: verdict.mistake }) });
+  }
 
-  return async function handleAgentRoute(req, res, url, user) {
-    const p = url.pathname;
-    if (!p.startsWith('/api/agent/')) return false;
-    if (p === '/api/agent/thread') {
-      const now = threads.list(user.id, 1)[0];
-      if (req.method === 'POST') return turn(req, res, user, now?.id || null);
-      if (req.method === 'GET') return reply(res, 200, now ? shown(threads.get(user.id, now.id), user) : { id: null, busy: false, items: [] });
-      if (req.method === 'DELETE') {
-        if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
-        for (const t of threads.list(user.id, 1000)) threads.remove(user.id, t.id);
-        return reply(res, 200, { ok: true });
-      }
-    }
-    if (p === '/api/agent/threads') {
-      if (req.method === 'GET') return reply(res, 200, { threads: threads.list(user.id) });
-      if (req.method === 'POST') return turn(req, res, user, null);
-    }
-    const [, id] = /^\/api\/agent\/threads\/([a-f0-9]{12})$/.exec(p) || [];
-    if (!id) return false;
-    if (req.method === 'POST') return turn(req, res, user, id);
-    if (req.method === 'GET') { const t = threads.get(user.id, id); return t ? reply(res, 200, shown(t, user)) : reply(res, 404, { error: 'no such conversation' }); }
-    if (req.method === 'DELETE') {
-      if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
-      return threads.remove(user.id, id) ? reply(res, 200, { ok: true }) : reply(res, 404, { error: 'no such conversation' });
-    }
-    return false;
-  };
+  async function route(req, res, url, user) {
+    if (url.pathname !== '/api/agent') return false;
+    if (req.method === 'POST') { await turn(req, res, user); return true; }
+    if (req.method === 'GET') return reply(res, 200, { busy: busy.has(user.id), items: shownItems(chat.recent(user.id), { lesson: url.searchParams.get('lesson'), gap: config.AGENT_IDLE_MS }) });
+    if (req.method !== 'DELETE') return reply(res, 405, { error: 'GET, POST or DELETE' });
+    if (busy.has(user.id)) return reply(res, 409, { error: 'still answering; wait for it to finish' });
+    chat.clear(user.id);
+    return reply(res, 200, { ok: true });
+  }
+  return { route, sweep, close: () => clearInterval(sweeper) };
 }

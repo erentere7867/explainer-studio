@@ -8,7 +8,7 @@ import { LONG, api, courseOf, job as jobOf, store, subscribe, titleOf } from './
 
 export function sheetView(root, jobId, part) {
   const body = h('main', { class: 'page study' });
-  let all = false, ink = null, turns = null, key = '', alive = true;
+  let all = false, ink = null, items = null, key = '', alive = true;
   const allBtn = h('button', { class: 'btn secondary sm', 'aria-pressed': 'false', onclick: () => { all = !all; allBtn.setAttribute('aria-pressed', String(all)); draw(); } }, 'All boards');
   const printBtn = h('button', { class: 'btn primary sm', 'aria-label': 'Print or save as PDF', onclick: () => print() }, icon('print'), h('span', {}, 'Print or save as PDF'));
   root.replaceChildren(
@@ -16,23 +16,24 @@ export function sheetView(root, jobId, part) {
       actions: [allBtn, printBtn] }).bar,
     h('div', { class: 'scroll' }, body));
   const get = (url, empty) => api(url).catch(() => empty);
-  Promise.all([get(`/api/jobs/${jobId}/lessons/${part}/ink`, {}), get(`/api/tutor/${jobId}/${part}`, { turns: [] })]).then(([i, t]) => {
+  Promise.all([get(`/api/jobs/${jobId}/lessons/${part}/ink`, {}), get(`/api/agent?lesson=${jobId}/${part}`, { items: [] })]).then(([i, t]) => {
     if (!alive) return;
-    ink = i; turns = t.turns; draw();
+    ink = i; items = t.items; draw();
   });
-  if (jobOf(jobId)?.kind === 'topic' || !store.loaded) get(`/api/jobs/${jobId}/cheatsheet`, null).then((c) => {
+  if (jobOf(jobId)?.kind === 'topic' || !store.loaded) get(`/api/cheat/${jobId}`, null).then((c) => {
     if (!alive) return;
-    key = c?.questions?.[0]?.keySentence || ''; if (key && ink) draw();
+    key = c?.ideas?.[0]?.key || ''; if (key && ink) draw();
   });
 
   function draw() {
     const j = jobOf(jobId), l = j?.lessons?.[part];
     if (!l || !ink) return body.replaceChildren(store.loaded && !l ? h('div', { class: 'empty' }, h('b', {}, 'Lesson not found')) : skel(200));
     const q = j.questions?.find((x) => x.id === l.qid), talk = {};
-    turns.forEach((t, i) => {
-      const n = Number(/^board (\d+)/.exec(t.where || '')?.[1]), reply = turns[i + 1];
-      if (t.role === 'user' && n && reply?.role === 'assistant') (talk[n - 1] ||= []).push({ ask: t.text, shown: reply.shown || [] });
-    });
+    let at = null;
+    for (const it of items) {
+      if (it.role === 'user' && it.where) (talk[Number(it.where.slice(6)) - 1] ||= []).push(at = { ask: it.text, shown: [] });
+      else if (at && it.events) at.shown.push(...it.events);
+    }
     const boards = (l.boards || []).map((b, i) => ({ ...b, i, strokes: ink[b.id] || [], talk: talk[i] || [] })).filter((b) => all || b.strokes.length || b.talk.length);
     body.replaceChildren(
       h('section', { class: 'study-head' },

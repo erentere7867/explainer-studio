@@ -7,26 +7,26 @@ import { h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { memoryView, welcomeView } from './memory.js';
-import { reviewView } from './review.js';
+import { practiceView } from './practice.js';
 import { sheetView } from './sheet.js';
-import { listen, loadAccount, loadMemory, loadOverview, loadSettings, store, subscribe } from './store.js';
+import { listen, loadAccount, loadMemory, loadSettings, loadStudy, store, subscribe } from './store.js';
 
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
 
-const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['review', '/review', 'quiz', 'Practice'], ['calendar', '/calendar', 'calendar', 'Calendar'], ['assistant', '/a', 'tutor', 'Assistant']];
-const PLACE_OF = { home: 'home', u: 'home', s: 'home', cheat: 'courses', memory: 'home', courses: 'courses', c: 'courses', review: 'review', practice: 'review', calendar: 'calendar', a: 'assistant' };
+const PLACES = [['home', '/', 'home', 'Home'], ['courses', '/courses', 'layers', 'Courses'], ['practice', '/practice', 'quiz', 'Practice'], ['calendar', '/calendar', 'calendar', 'Calendar'], ['tutor', '/a', 'tutor', 'Tutor']];
+const PLACE_OF = { home: 'home', u: 'home', cheat: 'courses', memory: 'home', courses: 'courses', c: 'courses', practice: 'practice', calendar: 'calendar', a: 'tutor' };
 const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
-  h('span', { class: 'nav-glyph' }, icon(glyph), key === 'review' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
+  h('span', { class: 'nav-glyph' }, icon(glyph), key === 'practice' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
 nav.append(...Object.values(places));
 
 function syncDueBadge() {
-  const n = store.overview?.due?.length || 0;
+  const n = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0;
   dueBadge.hidden = !n;
   dueBadge.textContent = n > 9 ? '9+' : String(n);
-  places.review.setAttribute('aria-label', n ? `Practice, ${n} due` : 'Practice');
+  places.practice.setAttribute('aria-label', n ? `Practice, ${n} due` : 'Practice');
 }
 subscribe(syncDueBadge);
 
@@ -35,7 +35,7 @@ function drawNav(view) {
   nav.hidden = !place;
   document.body.classList.toggle('has-nav', !!place);
   for (const [key, el] of Object.entries(places)) key === place ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
-  if (place) { syncDueBadge(); loadOverview().catch(() => {}); }
+  if (place) { syncDueBadge(); loadStudy().catch(() => {}); }
 }
 
 export function go(path, { replace = false } = {}) {
@@ -53,13 +53,13 @@ function route() {
   if ((m = /^\/l\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = lessonView(app, m[1], m[2]);
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
   else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
-  else if ((m = /^\/cheat\/course\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1], { kind: 'course' });
+  else if ((m = /^\/cheat\/course\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1], { course: true });
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
   else if (path === '/courses') leave = coursesView(app);
   else if (path === '/calendar') leave = calendarView(app);
-  else if (/^\/a(\/[a-f0-9]{12}|\/new)?$/.test(path)) leave = agentView(app);
-  else if (path === '/review' || path === '/practice') leave = reviewView(app, params);
+  else if (path === '/a') leave = agentView(app);
+  else if (path === '/practice') leave = practiceView(app, params);
   else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) { leave = welcomeView(app); welcome = true; }
   else if (store.memory && path === '/memory') leave = memoryView(app);
   else { leave = homeView(app); onHome = path !== '/welcome'; }

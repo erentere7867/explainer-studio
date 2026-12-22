@@ -284,6 +284,11 @@ function expandCompact(plan, board) {
       const kpath = `board.beats[${ki}]`;
       applyAliases(beat, [['say', FIELD_NAMES.say], ['show', FIELD_NAMES.show]], kpath);
       expandDerived(beat, kpath);
+      if (Array.isArray(beat.derived)) { // written one level too deep: it is the board's
+        board.derived = [...(Array.isArray(board.derived) ? board.derived : []), ...beat.derived];
+        delete beat.derived;
+        fixes.push(`${kpath}.derived: moved to the board`);
+      }
       if (isPlainObj(beat.show) && Object.keys(beat.show).length > 0) {
         beat.show = [beat.show];
         fixes.push(`${kpath}.show: wrapped single object`);
@@ -869,7 +874,7 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     } else if (code === 'UNKNOWN_FIELD' && path === `boards[${bi}]` && e.field === 'pause') {
       const last = beats.at(-1);
       if (!last || typeof last !== 'object' || last.pause !== undefined || !Number.isFinite(board.pause) || board.pause < 0 || board.pause > 15) continue;
-      const style = effectiveStyle(plan.style, plan.options);
+      const style = effectiveStyle(plan.style);
       const laterReq = Object.keys(style?.required || {}).some((role) => style.ranks[role][0] > style.ranks[board.role]?.[0]);
       if (board.pause && (streaming ? !laterReq : bi === plan.boards.length - 1)) continue;
       if (board.pause) {

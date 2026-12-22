@@ -59,3 +59,15 @@ export function safeJsonParse(raw, fallback = null) {
   if (typeof raw !== 'string' || !raw) return fallback;
   try { return JSON.parse(raw); } catch { return fallback; }
 }
+
+// A model correcting itself: never teaching, wherever it appears (narration included).
+const SELF_CORRECTION = /<\/?think>|\bactually,?\s+no\b|\bno,?\s+wait\b|\blet me (?:re-?check|recalculate|recompute|redo)\b|\blet'?s (?:re-?check|recalc\w*|recompute|double-check|redo)\b|\bi (?:made a mistake|was wrong|miscalculated)\b|\b(?:re-?check\w*|recalculat\w*|double-check\w*)\s*:|\bscratch that\b|\bon second thought\b/i;
+// Second thoughts: a spoken "Wait, let's think" can be teaching, a written "Wait, check:" in an explanation is not.
+const SECOND_THOUGHT = /\b(?:wait|hmm+|oops)[,.!—–-]*\s+(?:that'?s|that is|this is|it'?s|i|let|check|actually|so|we need|no)\b|\bactually,?\s+(?:wait|that'?s|it'?s|the (?:answer|correct)|i|if they)\b|(?:^|[.!?:;]\s+|\(\s*|\n\s*)(?:wait|hmm+|oops|actually)\b/i;
+
+/** The first sign of leaked reasoning in a text (a few words of it), or null. Spoken narration is held only to
+ * self-corrections; written text (explanations, chat) also to second thoughts. */
+export function leaked(text, { spoken = false } = {}) {
+  const s = String(text ?? ''), m = SELF_CORRECTION.exec(s) || (!spoken && SECOND_THOUGHT.exec(s));
+  return m ? m[0].replace(/^[\s.!?:;(]+/, '').slice(0, 40) : null;
+}

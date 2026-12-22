@@ -78,7 +78,6 @@ function timeTokens(tokens, heardWords, total) {
   return { s, e, matched: matched / Math.max(1, n) };
 }
 
-const PACE = { sentence: 0.5, comma: 0.3, other: 0.2, tempo: 1 };
 const FRAME_SAMPLES = Math.round(RATE * 0.01);
 const QUIET_SQ_SUM = (32768 * 10 ** (-38 / 20)) ** 2 * FRAME_SAMPLES;
 const SILENT_SQ_SUM = (32768 * 10 ** (-50 / 20)) ** 2 * FRAME_SAMPLES;
@@ -178,7 +177,7 @@ async function narrate(lesson, beats, { log }) {
     const [pcmFile] = await synthAll([script.join('\n\n')], lesson.voice, { log });
     pcm = readFileSync(pcmFile);
     heardWords = readJsonSafeSync(`${pcmFile}.words.json`, []);
-    const pace = lesson.pace === false ? null : { ...PACE, ...lesson.pace };
+    const pace = lesson.pace || null;
     if (pace && heardWords.length) {
       const before = pcm.length / 2 / RATE;
       ({ pcm, words: heardWords } = await applyPace(pcm, heardWords, pace));
@@ -241,7 +240,7 @@ function layout(lesson, scenes, cut, { first = 0, offset = 0.2 } = {}) {
         c += p.length + 1;
         tl.subs.push({ t0: +a.toFixed(3), t1: +(c >= len ? t0 + D + 0.25 : when((speech.map[c] ?? speech.spoken.length) / speech.spoken.length)).toFixed(3), text: p });
       }
-      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0) * (lesson.pauseScale ?? 1);
+      const hold = beat.items.filter((x) => x.kind === 'pause').reduce((x, p) => x + p.secs, 0);
       if (hold) {
         const entry = { t0: +(to + offset).toFixed(3), t1: +(to + offset + hold).toFixed(3), sceneId: id };
         if (scene.role) entry.role = scene.role;
@@ -401,11 +400,11 @@ function page(lesson, part, scenes, tl, live = null) {
 <link rel="stylesheet" href="/engine/style.css">
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.min.js"}}</script>
 </head><body>
-<header><div class="hd-l">${words(lesson.short)}</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
+<header><div class="hd-l">Grademaxx</div><div class="hd-r"><b>${words(part.label)}</b> · ${words(part.topic)}</div>
 <div class="progress"><i id="bar"></i></div></header>
 <main>${scenes}</main>
 <div id="pause"><b>❚❚</b> <span>Pause and try</span><i></i></div>
-<div id="sub"${lesson.subtitles === false ? ' style="display:none"' : ''}><span></span></div>
+<div id="sub"><span></span></div>
 ${tl ? `<script>window.TL = ${escapeInlineJson(tl)};</script>` : `<script>window.LIVE = ${escapeInlineJson({ src: live })};</script>`}
 <script type="module" src="/engine/runtime.js"></script>
 </body></html>`;

@@ -1,24 +1,26 @@
-// Checks a student's typed answer against the verified one, with no model call (shared by the page and the tests).
-import { diagnoseReply, parseReply } from '../../../engine/shared/answer-check.mjs';
+// Checks a typed answer in the page, with no model call, and says what a wrong one looks like.
+import { diagnoseReply } from '../../../engine/shared/answer-check.mjs';
 
-/** Reads a typed answer: an option letter, or a number with an optional power of ten. */
-export function readAnswer(text) {
-  const r = parseReply(text, { loose: true });
-  if (!r) return null;
-  return r.option ? { option: r.option } : { value: r.value };
+const SAYS = {
+  unit: (x) => `The number is right: check the unit${x.unit ? ` (${x.unit})` : ''}.`,
+  sign: 'Right size, wrong sign: check the direction, or whether it is negative.',
+  reciprocal: 'That is one over the answer: check which quantity goes on top.',
+  percent: 'Off by a factor of 100: check percent and decimal.',
+  'power of ten': 'Right digits, wrong power of ten: check a unit conversion.',
+  intermediate: 'That is a step on the way: finish the last one.',
+  'not an option': 'That is not one of the choices.',
+  unreadable: 'Write a number (with its unit) or a letter.',
+};
+/** What to tell a student about a wrong answer: the slip that leads to it when the question knows it, else its shape. */
+export function slipText({ why, mistake, unit = '' }) {
+  if (mistake) return `That is what you get if you ${String(mistake).replace(/^(?:that is what you get )?(?:if )?(?:you )?/i, '').replace(/[.\s]+$/, '')}.`;
+  const s = SAYS[why];
+  return typeof s === 'function' ? s({ unit }) : s || '';
 }
 
-/** Detailed diagnosis for a typed answer against the verified one: { correct, why, value, unit } (or null when unreadable). */
-export function judgeDetail(typed, solved) {
-  if (!solved) return null;
-  const q = { options: [], unit: solved.unit || '', answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } };
-  const d = diagnoseReply(q, typed, { tol: 0.01, loose: true });
-  if (d.why === 'unreadable') return null;
-  return { correct: d.correct, why: d.why || null, value: d.value ?? null, unit: d.unit ?? '' };
-}
-
-/** true / false when the typed answer is the same option or a value within 1 % of the verified one; null when it cannot be compared. */
+/** A typed answer against a lesson's checked one: { correct, why, mistake }, or null when it cannot be read. */
 export function judge(typed, solved) {
-  const d = judgeDetail(typed, solved);
-  return d ? d.correct : null;
+  if (!solved) return null;
+  const d = diagnoseReply({ options: [], unit: solved.unit || '', mistakes: solved.mistakes || [], answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } }, typed, { tol: 0.01, loose: true });
+  return d.why === 'unreadable' ? null : { correct: d.correct, why: d.why || null, mistake: d.mistake?.says || null };
 }

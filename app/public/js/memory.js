@@ -9,7 +9,7 @@ const YEARS = {
   'high-school': [[9, 'Grade 9'], [10, 'Grade 10'], [11, 'Grade 11'], [12, 'Grade 12']],
   university: [[1, '1st year'], [2, '2nd year'], [3, '3rd year'], [4, '4th year +']],
 };
-const SUBS = { slower: 'Every step shown', faster: 'Skip the obvious', examples: 'Then the rule', theory: 'Then examples', tr: 'Terms stay in English' };
+const SUBS = { tr: 'Terms stay in English' };
 const FIELDS = ['Mechanical engineering', 'Medicine', 'Computer science', 'Economics'];
 const profile = () => store.memory.profile;
 const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
@@ -37,11 +37,7 @@ function fieldInput() {
   return h('label', { class: 'field', for: 'mem-major' }, h('span', {}, profile().level === 'high-school' ? 'Track or focus' : 'Major or field'), input);
 }
 
-const teachingFields = () => [
-  choices('Pace', 'pace', fromSet(store.memory.choices.paces)),
-  choices('Order', 'order', fromSet(store.memory.choices.orders), { clearable: true }),
-  choices('Tutor language', 'language', fromSet(store.memory.choices.languages)),
-];
+const languageField = () => choices('Your tutor answers in', 'language', fromSet(store.memory.choices.languages));
 
 function addRow({ label, placeholder, button, max, add }) {
   const input = h('input', { class: 'input', maxlength: max, autocomplete: 'off', placeholder, 'aria-label': label });
@@ -72,8 +68,8 @@ const courseAdder = (draw) => addRow({ label: 'Course name', placeholder: 'Cours
 export function coursesEditor() { const c = courseList({ dates: true, empty: 'No courses yet.' }); return [courseAdder(c.draw), c.list]; }
 
 // First run: one short question per screen, big targets for a thumb, nothing that cannot be skipped, and it ends on the
-// student's first question so the app shows what it does inside the first minute. Teaching style is left at its defaults
-// (the tutor language follows the phone); it lives on the memory page.
+// student's first question so the app shows what it does inside the first minute. The language follows the
+// phone; it can be changed on the memory page.
 const STEPS = [
   { key: 'name', title: 'What should your tutor call you?', lead: 'Just a first name is fine.', body: (next) => {
     const input = h('input', { class: 'input onb-big', id: 'onb-name', maxlength: 60, autocomplete: 'given-name', autocapitalize: 'words', enterkeyhint: 'next',
@@ -160,11 +156,11 @@ export function memoryView(root) {
     h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
       h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
-      section('Courses and exams', 'Named the way your school names them, with the exam dates you know.', courseAdder(courses.draw), courses.list),
-      section('How you are taught', 'Pace and order shape every new lesson. The language is the one your tutor answers in.', teachingFields()),
-      section('What it remembers', 'Notes your tutor keeps from what you told it, and your own standing requests. Remove any that is wrong.',
+      section('Courses and exams', 'Named the way your school names them. What each one covers is on its own page.', courseAdder(courses.draw), courses.list),
+      section('Language', 'What your tutor and practice speak. Lessons are narrated in English.', languageField()),
+      section('What it remembers', 'Notes from your conversation, and anything you want it to always keep in mind. Remove what is wrong.',
         addRow({ label: 'A request for your tutor', placeholder: 'Something your tutor should always do', button: 'Add', max: 200, add: async (t) => { await addPreference(t); drawPrefs(); } }), prefs),
-      section('What it learned from your work', 'Weak and strong concepts come from your quizzes and reviews, not from this page.',
-        h('button', { class: 'btn secondary', onclick: () => go('/review') }, 'Open your review', icon('chevron'))))));
+      section('What it learned from your work', 'What you know and the slips you make come from your answers, lessons and checked work.',
+        h('button', { class: 'btn secondary', onclick: () => go('/practice') }, 'See what you know', icon('chevron'))))));
   return null;
 }

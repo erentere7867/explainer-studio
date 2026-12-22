@@ -105,7 +105,7 @@ const getCheckHeaderShape = () => (headerChecker ||= getAjv().compile({
 
 export function lessonContext(plan) {
   return {
-    style: effectiveStyle(plan.style, plan.options),
+    style: effectiveStyle(plan.style),
     declared: new Set([...Object.keys(plan.colors || {}), ...EMPHASIS_COLORS]),
     key: norm(plan.key_sentence || ''),
     known: (plan.facts || plan.computed) ? knownValues(plan) : null,

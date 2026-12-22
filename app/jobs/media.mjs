@@ -17,7 +17,7 @@ export async function pageInfo(page) {
 
 export const liveCount = (dir) => readFile(join(dir, 'live.json'), 'utf8').then((t) => JSON.parse(t).built, () => 0);
 
-export function downscaleScaleFilter() {
+function downscaleScaleFilter() {
   return "scale='if(lte(max(iw,ih)/min(iw,ih),2),trunc(iw*min(1,1800/max(iw,ih))/2)*2,trunc(iw*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)':'if(lte(max(iw,ih)/min(iw,ih),2),trunc(ih*min(1,1800/max(iw,ih))/2)*2,trunc(ih*min(1,min(1200/min(iw,ih),3600/max(iw,ih)))/2)*2)'";
 }
 
@@ -35,41 +35,15 @@ export async function makeCover(src, out, runCmd) {
   else if (/\.(jpe?g|png|webp|gif|heic)$/i.test(src)) await runCmd('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '5', out]);
 }
 
-export function ensureCoverBackground(dataDir, job, runCmd) {
-  if (!job?.file) return;
-  const dir = join(dataDir, 'jobs', job.id), cover = join(dir, 'cover.jpg');
-  if (!existsSync(cover)) makeCover(join(dir, job.file), cover, runCmd).catch(() => {});
-}
-
-export async function pruneOrphans({
-  out, dataDir, hasJob, maxAgeMs = 2 * 3600e3,
-  db = null, activeCacheKeys = null, cacheMaxAgeMs = 30 * 86400e3, maxLessons = 500, maxExtracts = 500,
-}) {
-  const cutoff = Date.now() - maxAgeMs;
+/** Removes what no upload or shared lesson points to any more, once it is a couple of hours old. */
+export async function pruneOrphans({ out, dataDir, hasJob, keep, maxAgeMs = 2 * 3600e3 }) {
+  const old = Date.now() - maxAgeMs, shared = join(dataDir, 'cache', 'lessons');
   let removed = 0;
-  for (const [dir, re] of [[out, /^job-([a-f0-9]{12})(?:-|$)/], [join(dataDir, 'jobs'), /^([a-f0-9]{12})$/], [join(dataDir, 'lessons'), /^job-([a-f0-9]{12})(?:-|$)/]]) {
-    for (const name of await readdir(dir).catch(() => [])) {
-      const m = re.exec(name);
-      if (!m || hasJob(m[1])) continue;
-      const full = join(dir, name), st = await stat(full).catch(() => null);
-      if (st && st.mtimeMs < cutoff) { await rm(full, { recursive: true, force: true }).catch(() => {}); removed++; }
-    }
-  }
-  if (db?.pruneCaches) db.pruneCaches({ maxLessons, maxExtracts, maxAgeMs: cacheMaxAgeMs });
-  const keepKeys = db?.listLessonCacheKeys ? db.listLessonCacheKeys() : null;
-  if (keepKeys) {
-    const cacheDir = join(dataDir, 'cache', 'lessons');
-    const active = activeCacheKeys instanceof Set ? activeCacheKeys : new Set(activeCacheKeys || []);
-    for (const name of await readdir(cacheDir).catch(() => [])) {
-      const full = join(cacheDir, name);
-      if (/\.(tmp|old)$/.test(name)) {
-        const st = await stat(full).catch(() => null);
-        if (st && st.mtimeMs < cutoff) { await rm(full, { recursive: true, force: true }).catch(() => {}); removed++; }
-        continue;
-      }
-      if (keepKeys.has(name) || active.has(name)) continue;
-      await rm(full, { recursive: true, force: true }).catch(() => {});
-      removed++;
+  for (const [dir, orphan] of [[out, (n) => { const m = /^job-([a-f0-9]{12})-/.exec(n); return m && !hasJob(m[1]); }], [join(dataDir, 'jobs'), (n) => !hasJob(n)],
+    [join(dataDir, 'lessons'), (n) => { const m = /^job-([a-f0-9]{12})-/.exec(n); return m && !hasJob(m[1]); }], [shared, (n) => !keep.has(n)]]) {
+    for (const name of (await readdir(dir).catch(() => [])).filter(orphan)) {
+      const st = await stat(join(dir, name)).catch(() => null);
+      if (st && st.mtimeMs < old) { await rm(join(dir, name), { recursive: true, force: true }).catch(() => {}); removed++; }
     }
   }
   return removed;

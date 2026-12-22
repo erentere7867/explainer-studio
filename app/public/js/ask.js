@@ -37,7 +37,7 @@ export function askBox({ courseId = null, placeholder = 'Paste a problem, name a
     const t = text.value.trim();
     if (busy || (!file && !t)) return;
     busy = true; err.hidden = true; box.classList.add('busy'); sync();
-    if (onAsk && !file) return onAsk(t, {});
+    if (onAsk && !file) return onAsk(t);
     try { await sendQuestion({ file, text: t, explanation, courseId }); }
     catch (x) { fail(friendly(x)); busy = false; box.classList.remove('busy'); sync(); }
   } }, text, picked,

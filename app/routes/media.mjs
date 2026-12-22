@@ -10,7 +10,7 @@ const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|cs
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/(engine\/(?:runtime\.js|style\.css|shared\/(?:answer-check|expr|speech|units)\.mjs)|node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|three\/build|perfect-freehand\/dist\/esm)\/[\w./@-]+)$/;
-const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/sheets.js'];
+const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js'];
 
 export function createMediaRoutes({ config, jobs }) {
   const { ROOT, DATA } = config;
@@ -168,10 +168,7 @@ export function createMediaRoutes({ config, jobs }) {
         if (!jobs.watchLive(req, res, job, lv[2], from)) send(res, 404, { error: 'not found' });
         return true;
       }
-      if (lv[3] === 'live.json') {
-        const feed = await liveFeedAsync(dir, Number(url.searchParams.get('from')) || 0);
-        return reply(res, feed ? 200 : 404, feed || { error: 'not found' });
-      }
+      if (lv[3] === 'live.json') { const feed = await liveFeedAsync(dir, Number(url.searchParams.get('from')) || 0); return reply(res, feed ? 200 : 404, feed || { error: 'not found' }); }
       await serveFile(req, res, join(dir, 'seg', `${lv[4]}.m4a`));
       return true;
     }
@@ -183,12 +180,6 @@ export function createMediaRoutes({ config, jobs }) {
       return true;
     }
 
-    const f = /^\/files\/([a-f0-9]{12})\/([a-z0-9-]+)\/(video\.mp4|subs\.srt)$/.exec(p);
-    if (f) {
-      if (!jobs.requireJob(user, f[1], res)) return true;
-      await serveFile(req, res, join(jobs.partDir(f[1], f[2]), f[3]));
-      return true;
-    }
     return false;
   }
 

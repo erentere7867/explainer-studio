@@ -1,0 +1,179 @@
+# The ideas every student's list starts with: "name < what it builds on". Other wordings after "=". New ones are added as students name them.
+[Calculus]
+Functions and graphs
+Trigonometric functions < Functions and graphs
+Exponentials and logarithms < Functions and graphs
+Limits < Functions and graphs
+Continuity < Limits
+Derivative < Limits = differentiation, instantaneous rate of change
+Differentiation rules < Derivative = power rule, product rule, quotient rule
+Chain rule < Differentiation rules = derivative of a composite function
+Implicit differentiation < Chain rule
+Related rates < Implicit differentiation
+Optimisation < Differentiation rules = maxima and minima, critical points
+L'Hôpital's rule < Differentiation rules
+Taylor series < Differentiation rules, Infinite series = maclaurin series
+Definite integral < Limits = area under a curve, riemann sum
+Fundamental theorem of calculus < Derivative, Definite integral
+Integration by substitution < Fundamental theorem of calculus, Chain rule = u-substitution, u-sub
+Integration by parts < Fundamental theorem of calculus, Differentiation rules = ibp
+Partial fractions < Fundamental theorem of calculus
+Improper integrals < Definite integral, Limits
+Arc length and volumes < Definite integral = volume of revolution
+Infinite series < Limits = convergence tests, ratio test
+First-order differential equations < Fundamental theorem of calculus = separable equations, separation of variables, integrating factor
+Second-order differential equations < First-order differential equations
+Laplace transform < Improper integrals, Second-order differential equations
+Fourier series < Definite integral, Trigonometric functions
+[Vector calculus]
+Vectors and components = adding vectors, vector components
+Dot product < Vectors and components = scalar product
+Cross product < Vectors and components = vector product, right-hand rule
+Partial derivatives < Derivative
+Scalar and vector fields < Vectors and components, Functions and graphs = vector field, scalar field
+Gradient < Partial derivatives, Scalar and vector fields = grad, directional derivative
+Divergence < Partial derivatives, Scalar and vector fields = div
+Curl < Partial derivatives, Cross product
+Double and triple integrals < Definite integral, Partial derivatives = multiple integrals
+Cylindrical and spherical coordinates < Double and triple integrals
+Line integrals < Dot product, Scalar and vector fields, Definite integral = circulation, work along a path
+Surface integrals < Double and triple integrals, Scalar and vector fields = flux integral
+Divergence theorem < Divergence, Surface integrals
+Stokes' theorem < Curl, Line integrals, Surface integrals
+Green's theorem < Line integrals, Double and triple integrals
+[Linear algebra]
+Systems of linear equations = gaussian elimination, row reduction
+Matrix multiplication < Systems of linear equations = matrix operations
+Matrix inverse < Matrix multiplication
+Determinants < Matrix multiplication
+Linear independence and span < Systems of linear equations
+Basis and dimension < Linear independence and span = rank, null space
+Linear transformations < Matrix multiplication, Linear independence and span
+Eigenvalues and eigenvectors < Determinants, Linear transformations
+Diagonalisation < Eigenvalues and eigenvectors, Matrix inverse
+Orthogonality and projections < Dot product, Basis and dimension = gram-schmidt
+Least squares < Orthogonality and projections
+Singular value decomposition < Diagonalisation, Orthogonality and projections = svd
+Complex numbers = euler's formula, phasors
+[Mechanics]
+Units and dimensional analysis = unit conversion, significant figures
+Motion in one dimension < Derivative = kinematics, suvat, constant acceleration
+Projectile motion < Motion in one dimension, Vectors and components
+Newton's laws of motion < Vectors and components, Motion in one dimension = newton's second law, f=ma, net force, free-body diagram
+Friction < Newton's laws of motion
+Inclined planes < Friction
+Tension and pulleys < Newton's laws of motion = atwood machine
+Circular motion < Newton's laws of motion = centripetal force
+Gravitation < Circular motion = newton's law of gravitation, orbits
+Work and kinetic energy < Newton's laws of motion, Dot product = work-energy theorem
+Conservation of energy < Work and kinetic energy = potential energy, mechanical energy
+Power < Work and kinetic energy
+Momentum and impulse < Newton's laws of motion = conservation of momentum
+Collisions < Momentum and impulse, Conservation of energy = elastic collision, inelastic collision
+Centre of mass < Momentum and impulse
+Torque < Cross product, Newton's laws of motion = moment of a force, static equilibrium
+Moment of inertia < Torque
+Rotational motion < Moment of inertia = angular acceleration, rolling
+Angular momentum < Rotational motion, Momentum and impulse
+Simple harmonic motion < Newton's laws of motion, Trigonometric functions = spring, pendulum, oscillations
+Damped and driven oscillations < Simple harmonic motion, Second-order differential equations = resonance
+Fluids at rest < Newton's laws of motion = buoyancy, archimedes' principle, hydrostatic pressure
+Fluid flow < Fluids at rest, Conservation of energy = bernoulli's equation, continuity equation
+[Waves and optics]
+Waves < Simple harmonic motion = wavelength and frequency, wave speed
+Standing waves < Waves
+Doppler effect < Waves
+Interference and diffraction < Waves = double slit, diffraction grating
+Refraction < Waves = snell's law
+Lenses and mirrors < Refraction = thin lens equation
+[Electromagnetism]
+Electric charge and Coulomb's law < Vectors and components = coulomb's law, electrostatic force
+Electric field < Electric charge and Coulomb's law = field of a point charge
+Electric flux < Electric field, Dot product, Surface integrals
+Gauss's law < Electric flux = gauss's law for electric fields, gaussian surface, enclosed charge, gauss's law for spherical symmetry, gauss-flux
+Electric potential < Electric field, Work and kinetic energy, Line integrals = voltage, potential difference
+Capacitance < Electric potential, Gauss's law = parallel-plate capacitor, dielectrics
+Current and resistance < Electric potential = ohm's law, resistivity
+Series and parallel circuits < Current and resistance = equivalent resistance
+Kirchhoff's laws < Series and parallel circuits = kvl, kcl, mesh analysis, nodal analysis
+RC circuits < Capacitance, Kirchhoff's laws, First-order differential equations = time constant
+Magnetic force < Cross product, Electric charge and Coulomb's law = lorentz force, force on a wire
+Magnetic field of currents < Magnetic force = biot-savart law
+Gauss's law for magnetism < Gauss's law, Magnetic field of currents = no magnetic monopoles
+Ampère's law < Magnetic field of currents, Line integrals = amperes law
+Magnetic flux < Magnetic field of currents, Surface integrals
+Faraday's law of induction < Magnetic flux, Electric potential = lenz's law, induced emf, electromagnetic induction
+Inductance < Faraday's law of induction = rl circuits, inductors
+AC circuits < Inductance, Capacitance, Complex numbers = impedance, rlc circuit
+Displacement current < Ampère's law, Capacitance = ampère–maxwell law
+Maxwell's equations < Gauss's law, Gauss's law for magnetism, Faraday's law of induction, Displacement current = maxwell's equations in integral form, maxwell's equations in differential form
+Electromagnetic waves < Maxwell's equations, Waves = wave equation
+[Thermodynamics]
+Temperature and heat = specific heat, calorimetry
+Ideal gas law < Units and dimensional analysis = pv=nrt, gas laws
+Kinetic theory of gases < Ideal gas law
+First law of thermodynamics < Temperature and heat, Ideal gas law = internal energy, pv work
+Heat engines < First law of thermodynamics = carnot cycle, efficiency
+Entropy < Heat engines = second law of thermodynamics
+[Modern physics]
+Photoelectric effect < Waves = photons
+Atomic spectra < Photoelectric effect = bohr model, rydberg formula, emission spectrum, hydrogen atom
+Matter waves < Photoelectric effect = de broglie wavelength, uncertainty principle
+Schrödinger equation < Matter waves, Second-order differential equations = particle in a box, wavefunction
+Special relativity < Motion in one dimension = time dilation, length contraction
+Radioactive decay < Exponentials and logarithms = half-life
+[Chemistry]
+Atomic structure = isotopes, average atomic mass
+Electron configuration < Atomic structure = orbitals, quantum numbers
+Periodic trends < Electron configuration = electronegativity, ionisation energy
+Ionic and covalent bonding < Periodic trends = lewis structures
+Molecular geometry < Ionic and covalent bonding = vsepr
+Hybridisation < Molecular geometry
+Intermolecular forces < Molecular geometry = hydrogen bonding
+Moles and molar mass < Atomic structure = avogadro's number, molecular weight
+Empirical and molecular formulas < Moles and molar mass = percent composition
+Balancing equations = net ionic equation
+Stoichiometry < Balancing equations, Moles and molar mass = mole ratio
+Limiting reagent < Stoichiometry = limiting reactant, excess reagent
+Percent yield < Limiting reagent = theoretical yield
+Solution concentration < Moles and molar mass = molarity, dilution, molality, mole fraction
+Gas stoichiometry < Ideal gas law, Stoichiometry = partial pressure, dalton's law
+Enthalpy < Temperature and heat, Stoichiometry = hess's law, bond energy
+Gibbs free energy < Enthalpy, Entropy = spontaneity
+Reaction rates < Solution concentration = rate law, reaction order
+Activation energy < Reaction rates, Exponentials and logarithms = arrhenius equation
+Chemical equilibrium < Reaction rates = equilibrium constant, le chatelier's principle, ice table
+Acids and bases < Chemical equilibrium, Exponentials and logarithms = ph, pka
+Buffers < Acids and bases = henderson-hasselbalch
+Titration < Acids and bases, Solution concentration
+Solubility product < Chemical equilibrium = ksp, precipitation
+Oxidation and reduction < Balancing equations = redox, oxidation number
+Electrochemistry < Oxidation and reduction, Gibbs free energy = galvanic cell, nernst equation, electrolysis
+Colligative properties < Solution concentration = boiling point elevation, freezing point depression
+[Statistics]
+Descriptive statistics = mean and median, standard deviation, variance
+Probability rules = independent events, addition rule
+Counting = permutations and combinations
+Conditional probability < Probability rules
+Bayes' theorem < Conditional probability = bayes rule
+Random variables < Probability rules, Descriptive statistics = expected value
+Binomial distribution < Random variables, Counting
+Poisson distribution < Random variables
+Normal distribution < Random variables = gaussian distribution, z-score
+Central limit theorem < Normal distribution = sampling distribution
+Confidence intervals < Central limit theorem
+Hypothesis testing < Confidence intervals = p-value, t-test, significance
+Correlation and linear regression < Descriptive statistics = regression line
+Chi-square test < Hypothesis testing
+Analysis of variance < Hypothesis testing = anova
+[Economics]
+Supply and demand
+Elasticity < Supply and demand
+Marginal cost and revenue < Derivative = profit maximisation
+Time value of money < Exponentials and logarithms = compound interest, present value
+[Computing]
+Algorithm complexity = big o notation
+Recursion
+Sorting algorithms < Algorithm complexity
+Graph search < Recursion = breadth-first search, depth-first search
+Dynamic programming < Recursion

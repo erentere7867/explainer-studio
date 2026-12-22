@@ -1,19 +1,16 @@
-// Calendar (#/calendar): the month at a glance, built only from what the student already has: each course's exam dates,
-// the dated steps of the study plans (the ones the study assistant writes, and the ones added by hand) and the
-// reminders the assistant set. Tapping a day lists it; plan steps can be started or ticked off, reminders cancelled.
-import { daysTo, launchPlanStep } from './courses.js';
+// Calendar (#/calendar): the month at a glance: exams, the steps planned for the days ahead (worked out again on every
+// visit) and the reminders the tutor set. Tapping a day lists it.
 import { fill, h, icon, localDay, plural, toast } from './dom.js';
+import { ask as askAgent } from './agent.js';
 import { go } from './main.js';
-import { api, friendly, store, subscribe, updatePlanItem } from './store.js';
+import { countdown, dayText, daysTo, examLabel, stepRow } from './plan.js';
+import { api, friendly, loadStudy, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
-const KIND = { lesson: 'Lesson', drill: 'Practice', mock: 'Mock exam', review: 'Review', notes: 'Cheat sheet' };
-const EXAM = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 const REPEAT = { daily: 'every day', weekdays: 'on weekdays', weekly: 'every week' };
 const dayOf = (d) => localDay(d);
-const parse = (iso) => new Date(`${iso}T12:00`);
 const monthName = (y, m) => new Date(y, m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-const longDay = (iso) => parse(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+const longDay = (iso) => dayText(iso, { weekday: 'long', day: 'numeric', month: 'long' });
 const clock = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
 /** The days of a reminder inside [from, to] (ISO days): one for a one-off, every matching day for a repeat. */
@@ -50,10 +47,7 @@ export function calendarView(root) {
     const by = new Map(), add = (d, item) => { if (d >= from && d <= to) (by.get(d) || by.set(d, []).get(d)).push(item); };
     const courses = store.memory?.courses || [];
     for (const course of courses) for (const exam of course.exams || []) if (exam.date) add(exam.date, { type: 'exam', course, exam });
-    for (const step of store.memory?.plans || []) {
-      const course = courses.find((c) => c.id === step.courseId);
-      if (step.targetDate && course) add(step.targetDate, { type: 'step', course, step });
-    }
+    for (const d of store.study?.days || []) for (const step of d.steps) add(d.date, { type: 'step', step });
     for (const r of reminders) for (const d of reminderDays(r, from, to)) add(d, { type: 'reminder', reminder: r });
     return by;
   }
@@ -79,11 +73,11 @@ export function calendarView(root) {
         h('button', { class: 'icon-btn', 'aria-label': 'Previous month', onclick: () => move(-1) }, icon('left')),
         h('button', { class: 'icon-btn', 'aria-label': 'Next month', onclick: () => move(1) }, icon('chevron'))));
 
-    const anything = (store.memory?.plans || []).some((p) => p.targetDate) || (store.memory?.courses || []).some((c) => (c.exams || []).length) || reminders.length;
+    const anything = store.study?.days.some((d) => d.steps.length) || (store.memory?.courses || []).some((c) => c.exams.length) || reminders.length;
     intro.hidden = !store.loaded || !remindersLoaded || !!anything;
     if (!intro.hidden) {
-      fill(intro, h('p', {}, 'Nothing is planned yet. Ask the study assistant to plan your days to an exam (say the course, the exam date, how long you can study a day and your days off) or to remind you of something. It all shows up here.'),
-        h('button', { class: 'btn primary', onclick: () => go('/a') }, icon('tutor'), 'Plan with the assistant'));
+      fill(intro, h('p', {}, 'Nothing is planned yet. With a course, what it covers and its exam date, every day gets its steps here. Your tutor can set it up, and remind you of anything.'),
+        h('button', { class: 'btn primary', onclick: () => askAgent('Plan my days') }, icon('tutor'), 'Plan with your tutor'));
     }
 
     const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
@@ -92,14 +86,14 @@ export function calendarView(root) {
       Array.from({ length: weeks }, (_, row) => h('div', { class: 'cal-row', role: 'row' }, cells.slice(row * 7, row * 7 + 7).map((d) => {
         const iso = dayOf(d), list = by.get(iso) || [], out = d.getMonth() !== month;
         const has = (t) => list.some((x) => x.type === t);
-        const open = list.filter((x) => x.type === 'step' && !x.step.done).length;
+        const open = list.filter((x) => x.type === 'step').length;
         const label = [longDay(iso), has('exam') ? 'exam' : null, open ? plural(open, 'study step') : null, has('reminder') ? 'reminder' : null].filter(Boolean).join(', ');
         return h('button', { class: `cal-cell${out ? ' out' : ''}${iso === today ? ' today' : ''}${iso === picked ? ' picked' : ''}${iso < today ? ' past' : ''}`,
           role: 'gridcell', 'aria-label': label, 'aria-pressed': String(iso === picked), onclick: () => { picked = iso; if (out) { year = d.getFullYear(); month = d.getMonth(); } draw(); } },
         h('span', { class: 'n tabular' }, d.getDate()),
         list.length ? h('span', { class: 'marks', 'aria-hidden': 'true' },
           has('exam') ? h('i', { class: 'mark m-exam' }) : null,
-          list.some((x) => x.type === 'step') ? h('i', { class: `mark m-step${open ? '' : ' done'}` }) : null,
+          open ? h('i', { class: 'mark m-step' }) : null,
           has('reminder') ? h('i', { class: 'mark m-rem' }) : null) : null);
       }))));
 
@@ -114,17 +108,12 @@ export function calendarView(root) {
     }
     fill(agenda, h('h2', {}, title),
       exams.map(({ course, exam }) => {
-        const d = daysTo(exam.date), name = exam.title || EXAM[exam.kind] || 'Exam';
         return h('button', { class: 'cal-item is-exam', onclick: () => go(`/c/${course.id}`) },
           h('i', { class: 'mark m-exam', 'aria-hidden': 'true' }),
-          h('span', { class: 'what' }, h('b', {}, `${course.name}: ${name}`), h('small', {}, d == null ? '' : d < 0 ? 'Passed' : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : `In ${d} days`)),
+          h('span', { class: 'what' }, h('b', {}, `${course.name}: ${examLabel(exam)}`), h('small', {}, countdown(daysTo(exam.date)))),
           icon('chevron'));
       }),
-      steps.length ? h('ol', { class: 'cal-steps' }, steps.map(({ course, step }) => h('li', { class: `cal-item is-step${step.done ? ' done' : ''}` },
-        h('button', { class: `plan-check${step.done ? ' on' : ''}`, 'aria-label': step.done ? `Mark “${step.title}” not done` : `Mark “${step.title}” done`, 'aria-pressed': String(!!step.done),
-          onclick: async () => { try { await updatePlanItem(step.id, { done: !step.done }); } catch (e) { toast(friendly(e)); } } }, step.done ? icon('check') : null),
-        h('span', { class: 'what' }, h('b', {}, step.title), h('small', {}, `${KIND[step.kind] || 'Study'}, ${course.name}`)),
-        step.done ? null : h('button', { class: 'btn secondary sm', onclick: () => launchPlanStep(step, course) }, 'Start')))) : null,
+      steps.length ? h('ol', { class: 'today-steps' }, steps.map(({ step }, i) => h('li', {}, stepRow(step, { next: picked === today && !i })))) : null,
       rems.map(({ reminder: r }) => h('div', { class: 'cal-item is-rem' },
         h('i', { class: 'mark m-rem', 'aria-hidden': 'true' }),
         h('span', { class: 'what' }, h('b', {}, r.text), h('small', { class: 'tabular' }, [clock(r.at), REPEAT[r.repeat]].filter(Boolean).join(', '))),
@@ -136,6 +125,7 @@ export function calendarView(root) {
   }
 
   draw();
+  loadStudy().catch(() => {});
   loadReminders();
   const onReminder = () => loadReminders();
   window.addEventListener('reminder', onReminder);

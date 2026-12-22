@@ -1,7 +1,10 @@
 // Safe zero-dependency math expression parser and evaluator with LRU caching.
 // Shared by the lesson engine (Node) and browser manipulatives (no Node imports).
 
-const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, ln: Math.log, log: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
+const FN = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, exp: Math.exp, ln: Math.log, log: Math.log10, log10: Math.log10, sqrt: Math.sqrt, abs: Math.abs };
+// A number as a program writes it, 9e9 included: read whole, so its "e9" is never taken for a name.
+const NUMBER = '\\d+\\.?\\d*(?:e[+-]?\\d+)?';
+const TOKEN = new RegExp(`${NUMBER}|[a-z_][a-z0-9_]*|\\*\\*|[-+*/^()]`, 'gi');
 const MAX_CACHE = 512;
 const compiled = new Map();
 
@@ -18,11 +21,12 @@ export function evalExpr(src, scope) {
   return fn(typeof scope === 'number' ? { x: scope } : scope);
 }
 
-export const exprNames = (src) => [...new Set((src.match(/[a-z_][a-z0-9_]*/gi) || []).filter((t) => !Object.hasOwn(FN, t) && t !== 'pi' && t !== 'e'))];
+export const exprNames = (src) => [...new Set((src.match(TOKEN) || []).filter((t) => /^[a-z_]/i.test(t) && !Object.hasOwn(FN, t) && t !== 'pi' && t !== 'e'))];
 
 export function parseExpr(src) {
-  const toks = src.match(/\d+\.?\d*(?:e[+-]?\d+)?|[a-z_][a-z0-9_]*|[-+*/^()]/gi);
+  const toks = src.match(TOKEN);
   if (!toks || toks.join('') !== src.replace(/\s+/g, '')) throw new Error(`cannot read expression "${src}"`);
+  toks.forEach((t, k) => { if (t === '**') toks[k] = '^'; }); // Python's power
   let i = 0;
   const peek = () => toks[i], next = () => toks[i++];
   const primary = () => {
