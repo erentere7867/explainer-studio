@@ -119,15 +119,16 @@ returns what the model needs to go on in one step; to add one, give it a `run` a
 **Where:**
 - `cli.mjs` is the entry the server spawns: `live` makes a lesson, `voice` records a finished one with another voice.
 - `plan/` is the lesson plan: `schema.mjs` (board roles, fields, the compact catalogue the prompt shows),
-  `components.mjs` (parametrised SVG drawings), `fix.mjs` (turns what the model wrote into a valid plan without asking it
-  again), `validate.mjs`, `numbers.mjs` (where each number comes from), `compile.mjs`.
+  `components.mjs` (parametrised SVG drawings), `fit.mjs` (puts what the model wrote into the schema's form: other names,
+  numbers in quotes, lists of one, other ways to write a drawing), `fix.mjs` (text, cues, numbers and layout put right, and
+  what is beyond that taken out), `validate.mjs`, `numbers.mjs` (where each number comes from), `compile.mjs`.
 - `build.mjs` turns a settled board into a playable segment; `dsl.mjs` renders KaTeX and text; `runtime.js` is the player
   inside the lesson page; `style.css` holds the board styles; `render.mjs` takes pictures of boards.
 - `tts.mjs` handles narration (providers plus cache). `shared/` is used by the server and the page too: question text,
   units, answers (`answer-check.mjs`), expressions, speech.
 
 **How:** the engine runs as a child process and reports progress as events on stdout (`events.mjs`). Keep it free of
-server imports. Deterministic repair belongs in `plan/fix.mjs`, never in prompts or the server.
+server imports. A harmless slip of the model belongs in `plan/fit.mjs`, with a line in its test, never in the prompt or a repair call.
 
 ## AI pipeline — `engine/ai/`
 
@@ -151,7 +152,7 @@ The most expensive and most sensitive code: every change here changes cost and q
 
 **How:** count the cost. Keep the start of every prompt the same from call to call (the order of system text and tools
 matters). Prefer code over another model call. When a model's answer is refused, first ask whether it was right: if so, fix
-the reader (`fix.mjs`, `program.mjs`), add the answer to the tests, and do not add a retry. Any behaviour change needs a
+the reader (`fit.mjs`, `program.mjs`), add the answer to the tests, and do not add a retry. Any behaviour change needs a
 test in `engine/ai/selftest.mjs`. If the change should make lessons cheaper, faster or better, measure it (next section).
 
 ## Measuring with the real model (paid, keep it minimal)

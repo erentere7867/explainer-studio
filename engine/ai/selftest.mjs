@@ -9,7 +9,7 @@ import { liveLesson } from './live.mjs';
 import { callStage } from './writer.mjs';
 import { optionValue, questionFingerprint, readingFields, sameQuestion } from '../shared/question.mjs';
 import { solve, verifyAnswer } from './solve.mjs';
-import { normalize, objectAt, prepareBoard, renameFields, settleBoard, speakSymbols } from '../plan/fix.mjs';
+import { normalize, prepareBoard, settleBoard, speakSymbols } from '../plan/fix.mjs';
 import { lessonContext, spokenText } from '../plan/validate.mjs';
 import { closePythonPool, runPythonAsync, screenPython } from './python.mjs';
 import { mapTime } from '../build.mjs';
@@ -411,7 +411,7 @@ await test('player: streams use the same gesture-authorized audio element across
 });
 
 for (const [badBlock, error] of [
-  [{ type: 'list', items: 'not an array' }, null],
+  [{ type: 'table', rows: 'not an array' }, null],
   [{ type: 'unknown_block' }, null],
   [{ type: 'bars', id: 'bb', rows: 'not an array' }, /FIX the drawing on board 5 [\s\S]*rows: must be array[\s\S]*THE BLOCK:\n\{"type":"bars","id":"bb"/],
 ]) await test(`live: the question board plays first, boards stream in, an invalid ${badBlock.type} is ${error ? 'repaired on its own (a drawing is worth a call)' : 'taken out of its board'}`, async () => {
@@ -921,22 +921,6 @@ await test('prices: peak hours, cached input, unknown prices stay unknown', () =
 });
 
 
-await test('renameFields: a field under another name moves to the required one, without a repair call', () => {
-  const plan = { boards: [{ beats: [{ show: [{ type: 'molecule', atoms: [{ element: 'C', pos: [0, 0, 0] }, { el: 'O', p: [1, 0, 0] }] }] }] }] };
-  assert.equal(objectAt(plan, 'boards[0].beats[0].show[0] (molecule).atoms[1]').el, 'O');
-  const at = 'boards[0].beats[0].show[0] (molecule).atoms[0]';
-  const report = { errors: [{ path: at, message: 'is missing the required field "el"' }, { path: at, message: 'is missing the required field "p"' },
-    { path: at, message: 'has an unknown field "element"' }, { path: at, message: 'has an unknown field "pos"' }] };
-  assert.equal(renameFields(plan, report).length, 2);
-  assert.deepEqual(plan.boards[0].beats[0].show[0].atoms[0], { el: 'C', p: [0, 0, 0] });
-  // Two candidates for one field, or no candidate: nothing is guessed.
-  const two = { a: { elem: 'C', element: 'N' } };
-  assert.equal(renameFields(two, { errors: [{ path: 'a', message: 'is missing the required field "el"' }, { path: 'a', message: 'has an unknown field "elem"' },
-    { path: 'a', message: 'has an unknown field "element"' }] }).length, 0);
-  const none = { a: { colour: 'blue' } };
-  assert.equal(renameFields(none, { errors: [{ path: 'a', message: 'is missing the required field "label"' }, { path: 'a', message: 'has an unknown field "colour"' }] }).length, 0);
-});
-
 await test('solver program: judged against the choices; its own variables stand in for facts it did not name; errors go back in full', async () => {
   const { executeSolverCode } = await import('./solve.mjs');
   const ok = await executeSolverCode(q, python);
@@ -1159,13 +1143,6 @@ await test('prompts: the outline comes from the type and the solver\'s steps; th
   const written = lessonStream(base);
   written.push(JSON.stringify({ topic: 't', concepts: ['Enthalpy ', 'PV work'] }));
   assert.deepEqual(written.plan.concepts, ['enthalpy', 'pv work']);
-});
-
-await test('normalize: a box without a heading gets its kind\'s usual one, instead of a repair call', () => {
-  const plan = { boards: [{ beats: [{ say: 'The answer.', show: [{ type: 'box', kind: 'answer', text: 'ΔV = 19.74 L' }, { type: 'box', kind: 'rule', title: 'Spot it', text: 'x' }] }] }] };
-  const fixes = normalize(plan);
-  assert.deepEqual(plan.boards[0].beats[0].show.map((b) => b.title), ['Result', 'Spot it']);
-  assert.equal(fixes.filter((f) => /title/.test(f)).length, 1);
 });
 
 await test('build: a cue phrase with an ion is found as the validator finds it; subtitles show the ion as Mn²⁺', async () => {

@@ -1,9 +1,10 @@
-// Unified board canonicalization, cue recovery, and deterministic structural repair (single pipeline).
+// Boards put right after they are fitted to the schema (fit.mjs): text and TeX, cues, numbers, layout, and what cannot stand taken out.
 import { COLORS } from '../dsl.mjs';
 import { SPOKEN_SYMBOL, STAGE_DIRECTION, VOICE_DIRECTION, mapSpoken, sayAloud, sayMarkup, speakFormulas, speakSymbols, spokenFormula, spokenSymbol } from '../shared/speech.mjs';
 import { mathSpans, splitMath } from '../shared/text.mjs';
 import { sameUnit } from '../shared/units.mjs';
 import { COMPONENTS, evalExpr, exprNames, parseExpr } from './components.mjs';
+import { fitBoard } from './fit.mjs';
 import { SKIP_KEYS, addDerived, buildScope, matchNumber, numbersIn } from './numbers.mjs';
 import { BLOCKS, CUES, QUANTITY_COLORS, effectiveStyle } from './schema.mjs';
 import { COLUMN_LOAD, blockLoad, cueTargetIndex, isDerivedList, shownText, validateBoard } from './validate.mjs';
@@ -12,31 +13,8 @@ export { speakSymbols, spokenFormula };
 
 const TEX_COLOURS = Object.keys(COLORS);
 const BLOCK_TYPES = new Set([...Object.keys(BLOCKS), ...Object.keys(COMPONENTS)]);
-const BOX_TITLES = { answer: 'Result', idea: 'Key idea', rule: 'In one line', warn: 'Watch out' };
-const COLOR_ALIASES = { red: 'pink', gray: 'grey', white: 'ink', black: 'ink', violet: 'purple', magenta: 'pink', cyan: 'blue', teal: 'green' };
-const CUE_ALIASES = {
-  hl: 'highlight', foc: 'highlight', focus: 'highlight', pt: 'highlight', point: 'highlight',
-  rev: 'reveal', sh: 'reveal', show: 'reveal',
-  ans: 'answer',
-  pk: 'pick',
-  str: 'strike',
-};
-const BLOCK_SHORTHANDS = { text: ['text', 'text'], math: ['math', 'tex'], list: ['list', 'items'], code: ['code', 'lines'] };
-const FIELD_NAMES = {
-  el: ['element', 'elem', 'atom', 'symbol'],
-  p: ['pos', 'position', 'xyz', 'coords'],
-  color: ['colour'],
-  rows: ['table', 'data', 'cells'],
-  do: ['action', 'op', 'kind'],
-  tex: ['latex', 'equation'],
-  items: ['choices'],
-  say: ['narration', 'script', 'speech'],
-  show: ['blocks'],
-  lines: ['code'],
-};
-const TEXT_KEYS = new Set(['say', 'title', 'text', 'tex', 'label', 'note', 'caption', 'x_label', 'y_label', 'unit', 'means', 'expr']);
 const OPTION_CUES = new Set(['answer', 'pick', 'strike']);
-const TEX_SYMBOL = /\\(?:times|div|cdot|pm|approx|to|rightarrow|Rightarrow|leftarrow|longrightarrow|rightleftharpoons|Delta|delta|leq|geq|neq|le|ge|ne|sim|propto|infty|circ|degree)(?![A-Za-z])/g;
+const TEX_RUN = /\\(?!ce\{)[A-Za-z]+(?:\{[^{}]*\})*(?:[_^](?:\{[^{}]*\}|\w))*/g; // \vec{E}_0 or \Delta written without its dollars
 
 const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const itemSlots = (b) => (Array.isArray(b.items) ? b.items.map((_, i) => [b.items, i]) : []);
@@ -103,7 +81,7 @@ export function boardTex(s) {
   }
   return splitMath(out).map((part, i) => {
     if (i % 2) { const q = part.startsWith('$$') ? 2 : 1; return `${'$'.repeat(q)}${texColours(part.slice(q, -q))}${'$'.repeat(q)}`; }
-    return part.replace(TEX_SYMBOL, (m) => `$${m}$`);
+    return part.replace(TEX_RUN, (m) => `$${m}$`);
   }).join('');
 }
 
@@ -183,228 +161,6 @@ export function resolveInlineCalc(board, scope = {}) {
 // ── Schema coercion and single-pass board normalization ────────────────────────────────────────
 
 const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
-const angleDeg = (at, p) => (Math.atan2(p[1] - at[1], p[0] - at[0]) * 180) / Math.PI;
-
-function expandCompact(plan, board) {
-  const fixes = [];
-  if (!isPlainObj(board)) return fixes;
-  const applyAliases = (obj, map, path) => {
-    for (const [want, aliases] of map) {
-      if (obj[want] !== undefined) continue;
-      for (const a of aliases) {
-        if (obj[a] !== undefined) {
-          obj[want] = obj[a]; delete obj[a];
-          fixes.push(`${path}: "${a}" -> "${want}"`);
-          break;
-        }
-      }
-    }
-  };
-  const expandBlock = (blk, path) => {
-    if (!isPlainObj(blk)) return blk;
-    if (blk.type === undefined) {
-      if (blk.options === true) {
-        delete blk.options; blk.type = 'options';
-        fixes.push(`${path}: options shorthand -> {"type":"options"}`);
-      } else {
-        const hits = Object.keys(BLOCK_SHORTHANDS).filter((k) => blk[k] !== undefined);
-        if (hits.length === 1) {
-          const sk = hits[0], [type, field] = BLOCK_SHORTHANDS[sk];
-          blk.type = type;
-          if (sk !== field) { blk[field] = blk[sk]; delete blk[sk]; }
-          fixes.push(`${path}: shorthand "${sk}" -> "${type}"`);
-        }
-      }
-    }
-    if (blk.type === 'math') applyAliases(blk, [['tex', FIELD_NAMES.tex]], path);
-    else if (blk.type === 'options' || blk.type === 'list') applyAliases(blk, [['items', FIELD_NAMES.items]], path);
-    if (blk.type === 'options' && (blk.items === undefined || (Array.isArray(blk.items) && !blk.items.length))
-      && Array.isArray(plan?.source?.options) && plan.source.options.length) {
-      blk.items = [...plan.source.options];
-      fixes.push(`${path}: options items populated from source`);
-    }
-    if (blk.type === 'box' && !blk.title && BOX_TITLES[blk.kind]) {
-      blk.title = BOX_TITLES[blk.kind];
-      fixes.push(`${path}: title "${blk.title}"`);
-    }
-    if (Array.isArray(blk.items) && blk.items.some(isPlainObj)) {
-      blk.items.forEach((it, i) => expandBlock(it, `${path}.items[${i}]`));
-    }
-    if (Array.isArray(blk.rows)) {
-      blk.rows.forEach((r, i) => {
-        if (isPlainObj(r) && Array.isArray(r.items) && r.items.some(isPlainObj)) {
-          r.items.forEach((it, j) => expandBlock(it, `${path}.rows[${i}].items[${j}]`));
-        }
-      });
-    }
-    return blk;
-  };
-  const expandCue = (c, path) => {
-    if (Array.isArray(c) && c.length >= 2 && typeof c[0] === 'string') {
-      const [rawVerb, target, at, hold] = c;
-      const lower = rawVerb.toLowerCase();
-      const verb = CUE_ALIASES[lower] || lower;
-      const out = { do: verb, target };
-      if (typeof at === 'string' && at) out.at = at;
-      if (hold === true || hold === 'forever') out.hold = 'forever';
-      else if (typeof hold === 'number' && Number.isFinite(hold) && hold > 0) out.hold = hold;
-      fixes.push(`${path}: cue tuple -> "${verb}"`);
-      return out;
-    }
-    if (isPlainObj(c) && typeof c.do === 'string') {
-      const mapped = CUE_ALIASES[c.do.toLowerCase()];
-      if (mapped && mapped !== c.do) { fixes.push(`${path}: "${c.do}" -> "${mapped}"`); c.do = mapped; }
-    }
-    return c;
-  };
-  const expandDerived = (obj, path) => {
-    if (!isPlainObj(obj.derived) || !Object.keys(obj.derived).length) return;
-    obj.derived = Object.entries(obj.derived).map(([name, spec]) => {
-      if (Array.isArray(spec)) {
-        const [expr, unit, means] = spec;
-        return {
-          name,
-          expr: typeof expr === 'number' && Number.isFinite(expr) ? String(expr) : expr,
-          ...(unit ? { unit } : {}),
-          ...(means ? { means } : {}),
-        };
-      }
-      return { name, expr: typeof spec === 'number' && Number.isFinite(spec) ? String(spec) : spec };
-    });
-    fixes.push(`${path}.derived: expanded flat map`);
-  };
-  expandDerived(board, 'board');
-  if (isPlainObj(board.show) && Object.keys(board.show).length > 0) {
-    board.show = [board.show];
-    fixes.push('board.show: wrapped single object');
-  }
-  if (Array.isArray(board.beats)) {
-    board.beats.forEach((beat, ki) => {
-      if (!isPlainObj(beat)) return;
-      const kpath = `board.beats[${ki}]`;
-      applyAliases(beat, [['say', FIELD_NAMES.say], ['show', FIELD_NAMES.show]], kpath);
-      expandDerived(beat, kpath);
-      if (Array.isArray(beat.derived)) { // written one level too deep: it is the board's
-        board.derived = [...(Array.isArray(board.derived) ? board.derived : []), ...beat.derived];
-        delete beat.derived;
-        fixes.push(`${kpath}.derived: moved to the board`);
-      }
-      if (isPlainObj(beat.show) && Object.keys(beat.show).length > 0) {
-        beat.show = [beat.show];
-        fixes.push(`${kpath}.show: wrapped single object`);
-      }
-      if (isPlainObj(beat.cues) && Object.keys(beat.cues).length > 0) {
-        beat.cues = [beat.cues];
-        fixes.push(`${kpath}.cues: wrapped single object`);
-      }
-      if (Array.isArray(beat.show)) beat.show.forEach((blk, si) => expandBlock(blk, `${kpath}.show[${si}]`));
-      if (Array.isArray(beat.cues)) beat.cues = beat.cues.map((c, ci) => expandCue(c, `${kpath}.cues[${ci}]`));
-    });
-  }
-  return fixes;
-}
-
-export function coerceBoardText(board) {
-  const fixes = [];
-  const recolor = (o, path) => {
-    if (Array.isArray(o)) return o.forEach((v) => recolor(v, path));
-    if (!o || typeof o !== 'object') return;
-    if (typeof o.colour === 'string' && !o.color) { o.color = o.colour; delete o.colour; fixes.push(`${path}: "colour" -> "color"`); }
-    if (typeof o.color === 'string' && Object.hasOwn(COLOR_ALIASES, o.color.toLowerCase())) {
-      const next = COLOR_ALIASES[o.color.toLowerCase()];
-      fixes.push(`${path}: colour "${o.color}" -> "${next}"`);
-      o.color = next;
-    }
-    for (const v of Object.values(o)) if (v && typeof v === 'object') recolor(v, path);
-  };
-  const visitBlock = (blk, path) => {
-    if (!blk || typeof blk !== 'object') return;
-    if (blk.type !== 'code') recolor(blk, path);
-    const codeKey = blk.type === 'code' && blk.lines === undefined
-      && ['code', 'text'].find((k) => typeof blk[k] === 'string' || (Array.isArray(blk[k]) && blk[k].every((l) => typeof l === 'string')));
-    if (codeKey) {
-      blk.lines = Array.isArray(blk[codeKey]) ? blk[codeKey] : blk[codeKey].replace(/\n+$/, '').split('\n');
-      delete blk[codeKey];
-      fixes.push(`${path}: code "${codeKey}" -> "lines"`);
-    }
-    if (typeof blk.tex === 'string' && /\\text\{[^{}]*·/.test(blk.tex)) {
-      let tex = blk.tex, was;
-      do { was = tex; tex = tex.replace(/\\text\{([^{}]*?)\s*·\s*([^{}]*)\}/, '\\text{$1}\\cdot\\text{$2}'); } while (tex !== was);
-      blk.tex = tex;
-      fixes.push(`${path}: "·" inside \\text -> \\cdot`);
-    }
-    if (typeof blk.tex === 'string' && /\\text\{[a-z]+\|/.test(blk.tex)) {
-      const tex = blk.tex.replace(/\\text\{(blue|orange|green|purple|grey|yellow|pink)\|([^{}|]*)\}/g, '\\$1{\\text{$2}}');
-      if (tex !== blk.tex) { blk.tex = tex; fixes.push(`${path}: {colour|...} inside TeX -> colour macro`); }
-    }
-    if (blk.type === 'sketch' && Array.isArray(blk.shapes)) {
-      for (const s of blk.shapes) {
-        if (['rect', 'segment', 'arrow', 'brace'].includes(s?.kind) && s.from === undefined && s.to === undefined && Array.isArray(s.points) && s.points.length === 2 && s.points.every(isPair)) {
-          [s.from, s.to] = s.points; delete s.points;
-          fixes.push(`${path}: ${s.kind} "${s.id}" points -> from/to`);
-        }
-        if (s?.kind === 'rect' && s.from === undefined && isPair(s.at) && isPair(s.to)) {
-          s.from = s.at; delete s.at;
-          fixes.push(`${path}: rect "${s.id}" at/to -> from/to`);
-        }
-        if (s?.kind === 'angle' && s.start === undefined && s.end === undefined && isPair(s.at) && isPair(s.from) && isPair(s.to)) {
-          let a = angleDeg(s.at, s.from), b = angleDeg(s.at, s.to);
-          if ((((b - a) % 360) + 360) % 360 > 180) [a, b] = [b, a];
-          if (b < a) b += 360;
-          s.start = Math.round(a * 10) / 10; s.end = Math.round(b * 10) / 10;
-          delete s.from; delete s.to;
-          fixes.push(`${path}: angle "${s.id}" arms -> start/end`);
-        }
-      }
-      if (isPair(blk.x) && isPair(blk.y)) {
-        const pts = blk.shapes.flatMap((s) => [s?.at, s?.from, s?.to, ...(Array.isArray(s?.points) ? s.points : [])]).filter(isPair);
-        let widened = false;
-        for (const [px, py] of pts) {
-          const x0 = Math.min(blk.x[0], Math.floor(px)), x1 = Math.max(blk.x[1], Math.ceil(px));
-          const y0 = Math.min(blk.y[0], Math.floor(py)), y1 = Math.max(blk.y[1], Math.ceil(py));
-          if (x0 !== blk.x[0] || x1 !== blk.x[1] || y0 !== blk.y[0] || y1 !== blk.y[1]) {
-            blk.x = [x0, x1]; blk.y = [y0, y1]; widened = true;
-          }
-        }
-        if (widened) fixes.push(`${path}: sketch window widened`);
-      }
-    }
-    if (blk.type === 'figure' && Array.isArray(blk.items)) blk.items.forEach((it, i) => visitBlock(it, `${path}.items[${i}]`));
-  };
-  if (Array.isArray(board?.beats)) board.beats.forEach((beat, k) => {
-    if (Array.isArray(beat?.cues) && beat.cues.some((c) => c && typeof c === 'object' && c.target == null)) {
-      beat.cues = beat.cues.filter((c) => !(c && typeof c === 'object' && c.target == null));
-      fixes.push(`board.beats[${k}]: cue with no target dropped`);
-    }
-    if (Array.isArray(beat?.show)) beat.show.forEach((blk, i) => visitBlock(blk, `board.beats[${k}].show[${i}]`));
-  });
-  const coerceWalk = (value, key, path, parentType) => {
-    if (value && typeof value === 'object' && value.type === 'code') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      const asText = TEXT_KEYS.has(key)
-        || (key === 'items' && (parentType === 'list' || parentType === 'options'))
-        || (key === 'rows' && parentType === 'table');
-      if (asText) {
-        fixes.push(`${path}: converted number to string`);
-        return Object.is(value, -0) ? '-0' : String(value);
-      }
-      return value;
-    }
-    if (typeof value === 'string' && /&nbsp;|\u00a0/.test(value)) {
-      fixes.push(`${path}: non-breaking spaces made plain`);
-      return value.replace(/&nbsp;|\u00a0/g, ' ');
-    }
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) value[i] = coerceWalk(value[i], key, `${path}[${i}]`, parentType);
-    } else if (value && typeof value === 'object') {
-      const nextType = typeof value.type === 'string' ? value.type : parentType;
-      for (const k of Object.keys(value)) value[k] = coerceWalk(value[k], k, `${path}.${k}`, nextType);
-    }
-    return value;
-  };
-  coerceWalk(board, '', 'board', '');
-  return fixes;
-}
 
 export function normalize(plan, { preserve = false } = {}) {
   const fixes = [], scope = {}, textFacts = new Set();
@@ -459,13 +215,6 @@ export function normalize(plan, { preserve = false } = {}) {
       if (kept.length !== b.beats.length) b.beats = kept;
     }
     for (const [ki, beat] of (b.beats || []).entries()) {
-      for (const [ci, cue] of (beat?.cues || []).entries()) {
-        if (cue && typeof cue === 'object' && !cue.do) {
-          const alias = typeof cue.action === 'string' ? 'action' : typeof cue.op === 'string' ? 'op' : null;
-          if (alias) { cue.do = cue[alias]; delete cue[alias]; fixes.push(`boards[${bi}].beats[${ki}].cues[${ci}]: "${alias}" -> "do"`); }
-          else if (typeof cue.target === 'string' && cue.target.trim()) { cue.do = 'highlight'; fixes.push(`boards[${bi}].beats[${ki}].cues[${ci}]: missing "do" defaulted to "highlight"`); }
-        }
-      }
       if (typeof beat.say !== 'string') continue;
       const before = beat.say, said = sayMarkup(before.replace(STAGE_DIRECTION, '').replace(VOICE_DIRECTION, '').trimStart());
       const formulas = speakFormulas(said);
@@ -476,7 +225,6 @@ export function normalize(plan, { preserve = false } = {}) {
       }
       for (const [si, blk] of (beat.show || []).entries()) {
         const path = `boards[${bi}].beats[${ki}].show[${si}] (${blk?.type})`;
-        if (blk?.type === 'box' && !blk.title && BOX_TITLES[blk.kind]) { blk.title = BOX_TITLES[blk.kind]; fixes.push(`${path}: title "${blk.title}"`); }
         if (blk?.type === 'math' && typeof blk.tex === 'string') {
           const tex = mathTex(blk.tex);
           if (tex !== blk.tex) { blk.tex = tex; fixes.push(`${path}: math block TeX/colour cleaned`); }
@@ -519,35 +267,6 @@ export function objectAt(root, path) {
     o = o[m[1] ?? Number(m[2])];
   }
   return o;
-}
-
-export function renameFields(root, report) {
-  const at = new Map();
-  for (const e of report.errors || []) {
-    let missingField = null, unknownField = null;
-    if (e.code === 'MISSING_FIELD') missingField = e.field;
-    else if (e.code === 'UNKNOWN_FIELD') unknownField = e.field;
-    else if (!e.code && e.message) {
-      const m = /is missing the required field "([^"]+)"|has an unknown field "([^"]+)"/.exec(e.message);
-      if (m) { missingField = m[1] || null; unknownField = m[2] || null; }
-    }
-    if (!missingField && !unknownField) continue;
-    const slot = at.get(e.path) || at.set(e.path, { missing: [], unknown: [] }).get(e.path);
-    (missingField ? slot.missing : slot.unknown).push(missingField || unknownField);
-  }
-  const fixes = [];
-  for (const [path, { missing, unknown }] of at) {
-    const obj = objectAt(root, path);
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue;
-    for (const want of missing) {
-      const names = unknown.filter((u) => (FIELD_NAMES[want] || []).includes(u.toLowerCase()) || u.toLowerCase().startsWith(want.toLowerCase()));
-      if (names.length !== 1 || !(names[0] in obj) || want in obj) continue;
-      obj[want] = obj[names[0]]; delete obj[names[0]];
-      unknown.splice(unknown.indexOf(names[0]), 1);
-      fixes.push(`${path}: "${names[0]}" -> "${want}"`);
-    }
-  }
-  return fixes;
 }
 
 // ── Unified phrase matching & cue recovery ─────────────────────────────────────────────────────
@@ -826,32 +545,10 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
     for (const block of Array.isArray(beat?.show) ? beat.show : []) if (block?.id) reserved.add(block.id);
     for (const cue of Array.isArray(beat?.cues) ? beat.cues : []) if (typeof cue?.target === 'string') reserved.add(cue.target.split('.')[0]);
   }
-  let movedDerived = false;
 
   for (const e of report.errors) {
     const { path, code } = e;
-    if (code === 'UNKNOWN_FIELD' && e.field === 'derived' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
-      const beat = beatOf(path), entries = beat?.derived;
-      if (!isDerivedList(entries) || (board.derived !== undefined && !isDerivedList(board.derived))) continue;
-      const ds = { ...evalScope }, fresh = [], seen = new Set();
-      let conflict = false;
-      for (const entry of entries) {
-        if (seen.has(entry.name)) { conflict = true; break; }
-        seen.add(entry.name);
-        if (Object.hasOwn(ds, entry.name)) {
-          let v;
-          try { v = evalExpr(entry.expr, ds); } catch { conflict = true; break; }
-          if (!Number.isFinite(v) || Math.abs(v - ds[entry.name]) > 1e-6 * Math.max(1, Math.abs(ds[entry.name]))) { conflict = true; break; }
-          continue;
-        }
-        if (addDerived([entry], ds, [], () => path).length) { conflict = true; break; }
-        fresh.push(entry);
-      }
-      if (conflict) continue;
-      if (fresh.length) (board.derived ||= []).push(...fresh);
-      Object.assign(evalScope, ds); delete beat.derived; movedDerived ||= fresh.length > 0;
-      fix(path, fresh.length ? 'moved derived entries to board' : 'dropped duplicate beat derived entries');
-    } else if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
+    if (code === 'MISSING_ID' || (code === 'MISSING_FIELD' && e.field === 'id' && /\.show\[\d+\].*\.items\[\d+\]$/.test(path))) {
       const block = objectAt(plan, path);
       if (!COMPONENTS[block?.type] || block.id !== undefined) continue;
       let n = 1; while (reserved.has(`${block.type}${n}`)) n++;
@@ -892,22 +589,6 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
       if (moves.some(([into]) => !into || typeof into !== 'object' || (into.cues !== undefined && !Array.isArray(into.cues)))) continue;
       for (const [into, cue] of moves) (into.cues ||= []).push(cue);
       fix(path, `${board.cues.length} cue(s) moved into beats`); delete board.cues;
-    } else if (code === 'UNKNOWN_FIELD' && e.field === 'at' && /^boards\[\d+\]\.beats\[\d+\]$/.test(path)) {
-      const beat = beatOf(path);
-      if (beat && typeof beat.at === 'string') { delete beat.at; fix(path, 'dropped beat.at'); }
-    } else if (code === 'UNKNOWN_FIELD' && /\.show\[\d+\]/.test(path)) {
-      const o = objectAt(plan, path), field = e.field;
-      if (!o || typeof o !== 'object' || !(field in o)) continue;
-      const value = o[field];
-      if (field === 'colour' && !o.color) o.color = value;
-      else if (preserve && value !== '' && value != null) continue;
-      delete o[field];
-      fix(path, `unknown field "${field}" dropped`);
-    } else if (code === 'BAD_ENUM') {
-      const key = /\.(\w+)$/.exec(path)?.[1], o = key && objectAt(plan, path.slice(0, -key.length - 1));
-      const val = typeof o?.[key] === 'string' ? o[key].toLowerCase() : null;
-      const hits = val ? (e.allowed || []).filter((a) => val.includes(String(a).toLowerCase())) : [];
-      if (hits.length === 1) { fix(path, `"${o[key]}" -> "${hits[0]}"`); o[key] = hits[0]; }
     } else if (e.number && !matchNumber(e.number, nonOptionValues).ok) {
       const verifiedLHS = verifyEquationLHS(board, e.number, nonOptionValues, evalScope);
       if (verifiedLHS && (board.derived === undefined || Array.isArray(board.derived))) {
@@ -922,7 +603,6 @@ export function fixBoard(plan, bi, report, { values = [], verified = null, optio
   if (!cueRecovery) {
     for (const c of recoverBoardCues(board, bi, { uniqueTiming: false, preserve })) fix(c.path, `cue ${c.action}: ${c.from}${c.to !== undefined ? ` -> ${c.to}` : ''}`);
   }
-  if (movedDerived) for (const change of resolveInlineCalc(board, evalScope)) fix(`boards[${bi}]`, `inline calc: ${change}`);
   return fixes;
 }
 
@@ -937,8 +617,7 @@ function compareOpenAnswer(text, verified) {
 }
 
 function checkBoard(plan, bi, ctx, verified) {
-  let r = validateBoard(plan, bi, ctx);
-  if (renameFields(plan, r).length) r = validateBoard(plan, bi, ctx);
+  const r = validateBoard(plan, bi, ctx);
   const board = plan.boards[bi], beats = Array.isArray(board?.beats) ? board.beats : null;
   if (board?.role === 'answer' && verified?.option) {
     const wrong = (beats || []).flatMap((beat) => (Array.isArray(beat?.cues) ? beat.cues : []))
@@ -965,12 +644,11 @@ function checkBoard(plan, bi, ctx, verified) {
 
 /** The harness's own fixes for one board as it arrives (none changes what it teaches); returns what was fixed. */
 export function prepareBoard(plan, board) {
-  const expanded = expandCompact(plan, board);
-  const coerced = coerceBoardText(board);
-  if (!Array.isArray(board.beats) || board.beats.some((beat) => !beat || typeof beat !== 'object'
-    || (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return [...expanded, ...coerced];
+  const fitted = fitBoard(plan, board);
+  if (!Array.isArray(board?.beats) || board.beats.some((beat) => !isPlainObj(beat) || (beat.show != null && !Array.isArray(beat.show)) || (beat.cues != null && !Array.isArray(beat.cues)))) return fitted;
   const derived = [...(plan.derived || []), ...(plan.boards || []).flatMap((b) => (b && b !== board ? b.derived || [] : []))];
-  return [...expanded, ...coerced, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true })];
+  // Fitted again after the values are filled in: "{{mass}}" where a number goes is a number only then.
+  return [...fitted, ...speakSymbols({ boards: [board] }), ...normalize({ facts: plan.facts, computed: plan.computed, derived, boards: [board], colors: plan.colors }, { preserve: true }), ...fitBoard(plan, board)];
 }
 
 export function settleBoard(plan, bi, ctx, verified, { preserve = false, streaming = false, acceptedBoards, cueRecovery = false } = {}) {

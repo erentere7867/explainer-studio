@@ -24,6 +24,7 @@ import { boardTex, closeLists, degradeBoard, findPhrase, normalize, resolveInlin
 import { STAGE_DIRECTION, lessonContext, validateBoard, validatePlan } from './validate.mjs';
 import { BOARD_SYSTEM, SHARED_CORE_SYSTEM, factTable, plannerSystem } from '../ai/prompts.mjs';
 import { prepareBoard } from './fix.mjs';
+import { fitBoard } from './fit.mjs';
 import { CHANGE_SYSTEM } from '../ai/change.mjs';
 import { answerBoard, questionBoard, synthesizeReading, topicBoard } from '../ai/question-board.mjs';
 
@@ -300,19 +301,31 @@ await test('fixes: the recorded elevator repair with figures missing items retur
   }
 });
 
-await test('fixes: malformed array fields stay repairable after preparation and settlement', () => {
-  const invalid = [
-    { beats: null },
-    { beats: [{ say: 'Start here.', show: null }] },
-    { beats: [{ say: 'Start here.', cues: {}, show: [] }], cues: [{ do: 'highlight', target: 'missing' }] },
-    { beats: [{ say: 'Start here.' }], derived: {} },
-    { beats: [{ say: 'Start here.' }], derived: [null] },
-    { beats: [{ say: 'Start here.', show: [{ type: 'number_line', id: 'nl', min: 0, max: 2, step: 1, points: {} }] }] },
-    { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] },
-  ];
-  for (const fields of invalid) {
-    const board = { role: 'idea', title: 'The idea', ...fields };
-    const plan = { ...structuredClone(ref), boards: [board] };
+await test('fit: harmless slips are put right without a model call or a lost block', () => {
+  const plan = { ...structuredClone(ref), source: { text: 'q', options: ['1', '2'] } };
+  const board = { role: 'your_turn', beats: [{ say: ['Look at the', 'drawing.'], pause: '4', note: 'x', show: [
+    { type: 'sketch', id: 'my-plot', x: [0, 4], y: { x: 0, y: 4 }, caption: null, shapes: [
+      { id: 'axes', kind: 'line', from: [0, 0], to: [4, 0], colour: 'red', dashed: 'true' },
+      { id: '1', kind: 'dot', at: { x: 1, y: 2 }, label: '$\\vec{v}_0^2 = \\frac{1}{2}\\theta$', style: 'bold' },
+      { id: 'lost', kind: 'hologram' }] },
+    { type: 'equation', latex: 'a = 1', emphasis: true },
+    { type: 'box', kind: 'something', content: 'Text' }],
+  cues: [{ do: 'draw', target: 'my-plot.axes' }, { do: 'zoom', target: 'my-plot.1' }] }] };
+  prepareBoard(plan, board);
+  assert.deepEqual([board.role, board.title, board.beats[0].say, board.beats[0].pause], ['try', 'Try', 'Look at the drawing.', 4]);
+  const [drawing, math, box] = board.beats[0].show;
+  assert.deepEqual(drawing, { type: 'sketch', id: 'my_plot', x: [0, 4], y: [0, 4], shapes: [
+    { id: 'axes_shape', kind: 'segment', from: [0, 0], to: [4, 0], color: 'pink', dashed: true },
+    { id: 'n1', kind: 'point', at: [1, 2], label: 'v₀² = 1/2θ' }] });
+  assert.deepEqual([math, box], [{ type: 'math', tex: 'a = 1' }, { type: 'box', kind: 'idea', text: 'Text', title: 'Key idea' }]);
+  assert.deepEqual(board.beats[0].cues, [{ do: 'reveal', target: 'my_plot.axes_shape' }, { do: 'highlight', target: 'my_plot.n1' }]);
+  const flat = { role: 'idea', title: 'T', narration: 'All in one.', show: { text: 'x' } };
+  prepareBoard(plan, flat);
+  assert.deepEqual(flat.beats, [{ say: 'All in one.', show: [{ type: 'text', text: 'x' }] }]);
+});
+await test('fit: what says too little to be a board stays an error', () => {
+  for (const fields of [{ beats: null }, { beats: [{ say: 'Start here.', show: [{ type: 'table', rows: {} }] }] }, { beats: [{ say: 'Start here.', show: [{ type: 'text', text: null }] }] }, { beats: [{ show: [] }] }]) {
+    const board = { role: 'idea', title: 'The idea', ...fields }, plan = { ...structuredClone(ref), boards: [board] };
     prepareBoard(plan, board);
     assert.ok(settled(plan, 0, null).report.errors.length, JSON.stringify(fields));
   }
@@ -431,23 +444,11 @@ await test('fixes: move beat-derived entries to the board without rewriting them
     { say: 'Then combine the two branches.', derived: [third] },
   ] };
   const plan = { ...ref, facts: {}, boards: [board] };
-  const { report, fixes } = settled(plan, 0);
-  assert.deepEqual(report.errors, []);
-  assert.equal(fixes.length, 2);
-  assert.deepEqual(board.derived, [first, second, third]);
+  board.beats[1].derived.push({ ...second });
+  prepareBoard(plan, board);
+  assert.deepEqual(settled(plan, 0).report.errors, []);
+  assert.deepEqual(board.derived, [first, second, third]); // the same entry written twice counts once
   assert.ok(board.beats.every((beat) => !Object.hasOwn(beat, 'derived')));
-
-  board.beats[0].derived = [{ ...second, expr: '10' }];
-  const conflict = settled(plan, 0);
-  assert.ok(conflict.report.errors.some((e) => e.code === 'UNKNOWN_FIELD' && e.field === 'derived'));
-  assert.deepEqual(board.derived, [first, second, third]);
-  assert.equal(board.beats[0].derived[0].expr, '10');
-
-  board.beats[0].derived = [{ ...second, expr: 'r_parallel' }];
-  const dup = settled(plan, 0);
-  assert.deepEqual(dup.report.errors, []);
-  assert.equal(board.beats[0].derived, undefined);
-  assert.deepEqual(board.derived, [first, second, third]);
 });
 await test('fixes: hoisted beat declarations resolve inline calculations before publication', () => {
   const board = { role: 'concept', title: 'Inline calculation', beats: [{
@@ -456,7 +457,7 @@ await test('fixes: hoisted beat declarations resolve inline calculations before 
     derived: [{ name: 'branch', expr: '4+2' }],
   }] };
   const plan = { ...ref, facts: {}, boards: [board] };
-  normalize(plan);
+  prepareBoard(plan, board);
   const { report } = settled(plan, 0);
   assert.equal(board.beats[0].show[0].text, 'Branch value: 6');
   assert.equal(board.beats[0].say, 'The branch value is 6.');
@@ -481,7 +482,7 @@ await test('fixes: inline calculations keep reveal timing phrases in sync with n
     };
     const board = { role: 'concept', title: 'Timed reveal', beats: [beat], ...(!hoisted && { derived }) };
     const plan = { ...ref, boards: [board] };
-    normalize(plan);
+    prepareBoard(plan, board);
     const { report } = settled(plan, 0);
     assert.deepEqual(report.errors, []);
     assert.equal(beat.cues[0].at, 'branch value is 6');
@@ -674,6 +675,7 @@ await test('fixes: cues written on the board go into their beats; unknown block 
   b.cues = b.beats[1].cues;
   delete b.beats[1].cues;
   b.beats[0].show[0].caption = 'where the energy went';
+  prepareBoard(plan, b);
   const { report } = settled(plan, 3);
   assert.deepEqual(report.errors, []);
   assert.equal(b.cues, undefined);
@@ -788,18 +790,6 @@ await test('explicit math pairs take precedence; escaped and legacy prices stay 
   }
 });
 
-await test('live coercion preserves authored values and leaves malformed blocks for repair', async () => {
-  const { coerceBoardText } = await import('./fix.mjs');
-  const board = { role: 'picture', title: 'Recorded Teach regression', beats: [{ say: 'See the bars.', show: [
-    { type: 'bars', id: 'tank', rows: [{ label: 210, segments: [{ value: 210, label: 360 }] }] },
-    { type: 'list', items: 'invalid array' },
-  ], side: 'right' }] };
-  const expected = structuredClone(board);
-  expected.beats[0].show[0].rows[0].label = '210';
-  expected.beats[0].show[0].rows[0].segments[0].label = '360';
-  assert.equal(coerceBoardText(board).length, 2);
-  assert.deepEqual(board, expected);
-});
 await test('fixes: a list left open before the next key is closed', () => {
   const line = '{"role":"step","title":"S","beats":[{"say":"A.","show":[{"type":"text","text":"x"},"cues":[]}]}]}';
   assert.throws(() => JSON.parse(line));
@@ -1023,7 +1013,7 @@ await test('universal components: all 6 primitives render cleanly, enforce check
   assert.ok(checkBoardNumbers(b, 0, []).errors.some((e) => e.number === '13.5'));
 });
 
-await test('fixes: spoken minus fractions, derived :sf suffixes, text-fact derived, and cues missing "do"', () => {
+await test('fixes: spoken minus fractions, derived :sf suffixes, and text-fact derived', () => {
   assert.deepEqual(numbersIn('minus ln x over 2 gives minus 1 over 2x and x minus 2', { spoken: true }), ['2', '1', '2', '2']);
   assert.deepEqual(numbersIn('Delta U is minus 45.00', { spoken: true }), ['-45.00']);
 
@@ -1035,7 +1025,6 @@ await test('fixes: spoken minus fractions, derived :sf suffixes, text-fact deriv
       beats: [{
         say: 'The top is a perfect square, giving 1.097.',
         show: [{ type: 'math', id: 'sqrtline', tex: 'L = 1.097' }],
-        cues: [{ at: 'perfect square', target: 'sqrtline' }],
       }],
       derived: [
         { name: 'L_total', expr: 'arc_length_exact', unit: '' },
@@ -1047,8 +1036,6 @@ await test('fixes: spoken minus fractions, derived :sf suffixes, text-fact deriv
   const fixes = normalize(plan);
   assert.ok(fixes.some((f) => f.includes('dropped non-numeric fact reference')), fixes.join('\n'));
   assert.ok(fixes.some((f) => f.includes('precision suffix stripped')), fixes.join('\n'));
-  assert.ok(fixes.some((f) => f.includes('missing "do" defaulted to "highlight"')), fixes.join('\n'));
-  assert.equal(plan.boards[0].beats[0].cues[0].do, 'highlight');
   assert.deepEqual(plan.boards[0].derived.map((d) => [d.name, d.expr]), [['L_value', 'arc_length_decimal'], ['bad_ref', 'made_up_name + 1']]);
 });
 
@@ -1102,7 +1089,7 @@ await test('question-board: synthesizeReading handles compound integral limits, 
   assert.equal(answerBoard({ source: { options: [] } }, { option: null, value: null }), null);
 });
 
-await test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, colours inside math, and hoists stray/empty beats', () => {
+await test('fixes: strips math delimiters, speaks π/∞/≤, colours inside math, and hoists stray/empty beats', () => {
   const plan = structuredClone(ref);
   plan.colors.green = 'result';
   plan.boards[1] = {
@@ -1112,22 +1099,18 @@ await test('fixes: strips math delimiters, speaks π/∞/≤, fixes cue action, 
       { say: 'Use π and ∞ when x ≤ 3.' },
       { say: '' , show: [{ type: 'text', text: '$\\dfrac{{green|2}}{{blue|3}}$ and \\green{f = $\\ln 3$}' }] },
       { type: 'math', tex: '$$\\green{y} = x^2$$' },
-      { say: 'Highlight the heat.', show: [{ type: 'math', tex: '$a = 1$' }], cues: [{ action: 'highlight', target: 'id', at: 'heat' }] },
+      { say: 'Highlight the heat.', show: [{ type: 'math', tex: '$a = 1$' }] },
     ],
   };
-  const fixes = normalize(plan);
-  const b = plan.boards[1];
+  const b = plan.boards[1], fixes = normalize(plan);
   assert.equal(b.beats.length, 2);
   assert.equal(b.beats[0].say, 'Use [[π|pi]] and [[∞|infinity]] when x [[≤|less than or equal to]] 3.');
   assert.equal(b.beats[0].show.length, 2);
   assert.equal(b.beats[0].show[0].text, '$\\dfrac{\\green{2}}{\\blue{3}}$ and {green|f = $\\ln 3$}');
   assert.equal(b.beats[0].show[1].tex, '\\green{y} = x^2');
   assert.equal(b.beats[1].show[0].tex, 'a = 1');
-  assert.equal(b.beats[1].cues[0].do, 'highlight');
-  assert.equal(b.beats[1].cues[0].action, undefined);
   assert.ok(fixes.some((f) => f.includes('hoisted stray "math"')), fixes.join('\n'));
   assert.ok(fixes.some((f) => f.includes('folded empty-narration beat')), fixes.join('\n'));
-  assert.ok(fixes.some((f) => f.includes('"action" -> "do"')), fixes.join('\n'));
 });
 
 await test('security & caches: KaTeX trust:false blocks javascript hrefs, escapeInlineJson neutralizes </script>, effectiveStyle memoized, validator emits structured codes', () => {
@@ -1153,8 +1136,7 @@ await test('security & caches: KaTeX trust:false blocks javascript hrefs, escape
   assert.ok(rep.errors.some((e) => e.code === 'AT_NOT_IN_SAY'));
   assert.ok(rep.errors.some((e) => e.code === 'UNKNOWN_ID' && e.head === 'no_such_id'));
 });
-await test('live coercion: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
-  const { coerceBoardText } = await import('./fix.mjs');
+await test('fit: code given as "code" and a sketch angle given by its arms are put in the schema form', async () => {
   const board = { role: 'build', title: 'T', beats: [{ say: 'x', show: [
     { type: 'code', code: 'def f(n):\n    return n\n' },
     { type: 'sketch', id: 's', x: [0, 10], y: [0, 6], shapes: [
@@ -1166,7 +1148,7 @@ await test('live coercion: code given as "code" and a sketch angle given by its 
   ] }] };
   board.beats[0].show.push({ type: 'math', tex: '150\\ \\text{N·m}' });
   board.beats[0].cues = [{ do: 'highlight', target: null }];
-  assert.equal(coerceBoardText(board).length, 8);
+  fitBoard({}, board);
   assert.equal(board.beats[0].show[3].tex, '150\\ \\text{N}\\cdot\\text{m}');
   assert.deepEqual(board.beats[0].cues, []);
   assert.deepEqual(board.beats[0].show[1].y, [0, 8]);
@@ -1502,7 +1484,7 @@ await test('compact wire format: prepareBoard expands shorthands, options, box.t
           { code: ['x = 1', 'y = 2'], id: 'cd1' },
           { options: true, id: 'opt1' },
           { type: 'options', id: 'opt2', items: [] },
-          { type: 'box', kind: 'answer', text: 'Done.', items: [{ text: 'nested' }] },
+          { type: 'box', kind: 'answer', text: 'Done.' },
           { type: 'math', latex: 'a = 1' },
           { type: 'math', equation: 'b = 2' },
           { type: 'list', choices: ['c1', 'c2'] },
@@ -1533,7 +1515,6 @@ await test('compact wire format: prepareBoard expands shorthands, options, box.t
   assert.deepEqual(s[3], { type: 'options', id: 'opt1', items: ['1 m/s', '2 m/s', '3 m/s'] });
   assert.deepEqual(s[4], { type: 'options', id: 'opt2', items: ['1 m/s', '2 m/s', '3 m/s'] });
   assert.equal(s[5].title, 'Result');
-  assert.deepEqual(s[5].items, [{ type: 'text', text: 'nested' }]);
   assert.equal(s[6].tex, 'a = 1');
   assert.equal(s[7].tex, 'b = 2');
   assert.deepEqual(s[8].items, ['c1', 'c2']);
@@ -1546,10 +1527,10 @@ await test('compact wire format: prepareBoard expands shorthands, options, box.t
     { do: 'pick', target: 'opt2.B' },
     { do: 'strike', target: 'opt2.A' },
   ]);
-  // Ambiguous 'hi' is no longer aliased to 'dim'.
+  // A verb nobody knows only points at something.
   const hiCueBoard = { role: 'idea', title: 'Hi', beats: [{ say: 'Look here.', show: [{ text: 'A', id: 't1' }], cues: [['hi', 't1']] }] };
   prepareBoard(plan, hiCueBoard);
-  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'hi', target: 't1' }]);
+  assert.deepEqual(hiCueBoard.beats[0].cues, [{ do: 'highlight', target: 't1' }]);
   // Optional box.title validates even without prepareBoard hydrating it.
   // Flat derived map placed inside a beat expands and settles onto board.derived with inline calc resolved.
   const beatDerivedPlan = { ...plan, boards: [{
