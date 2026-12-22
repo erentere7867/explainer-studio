@@ -152,10 +152,18 @@ await test('what to do next: foundations first, a lesson before its practice, sp
   let known = step(null, { kind: 'watched', at: now - 30 * DAY });
   for (let i = 0; i < 3; i++) known = step(known, { kind: 'answer', o: 1, at: now - (20 - i) * DAY });
   assert.equal(plan({ states: new Map([['z', known]]) }).days.flatMap((d) => d.steps).filter((s) => s.kind === 'review').length, 1);
+  // Two hours a day, never on a Friday (2026-12-11) or Sunday: the time is used, never passed, and days off stay empty.
+  const own = plan({ minutes: 120, rest: [5, 0], courses: [{ id: 'k', name: 'K', exam: exam('2026-12-20'), ideas: Array.from({ length: 12 }, (_, i) => `i${i}`) }] });
+  assert.ok(own.days.every((d) => d.minutes <= 120 && ![5, 0].includes(new Date(`${d.date}T12:00Z`).getUTCDay())));
+  assert.ok(own.days.some((d) => d.minutes >= 90) && own.days.flatMap((d) => d.steps).some((s) => s.title === 'Mixed practice') && !own.left.length);
 });
 
 await test('memory: notes stay few and never say the same twice; a course keeps what it covers in order', () => {
   const m = openMemory(memoryDb()), c = m.addCourse('u', { name: 'EM', exam: '2999-01-10' });
+  m.setProfile('u', { goal: 'exam', minutes: 120, rest: [5, 0] });
+  const { goal, minutes, rest } = m.setProfile('u', { major: 'Medicine' }).profile;
+  assert.deepEqual([goal, minutes, rest], ['exam', 120, [0, 5]]);
+  for (const bad of [{ goal: 'x' }, { minutes: 5 }, { rest: [0, 1, 2, 3, 4, 5, 6] }, { rest: [9] }]) assert.throws(() => m.setProfile('u', bad), { status: 400 });
   assert.equal(c.exam, '2999-01-10');
   assert.throws(() => m.addCourse('u', { name: 'em' }), { status: 409 });
   assert.throws(() => m.addExam('u', c.id, { date: '2026-02-30' }), /real date/);
