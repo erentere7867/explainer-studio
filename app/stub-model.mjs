@@ -17,10 +17,11 @@ export function answer({ messages, tools }) {
     return { text: Array.from({ length: n }, (_, k) => JSON.stringify(QUESTION(ideas[k % ideas.length], `${Date.now() % 1e6}${k}`))).join('\n') };
   }
   if (system.startsWith('Solve the question independently')) return { text: JSON.stringify({ python: 'answer(m * a, unit="N")' }) };
+  if (system.startsWith('Read uploaded')) return { text: JSON.stringify({ is_study_question: true, material_type: 'questions', title: 'Midterm 2023', subject: 'Physics', paper: { how: 'Open-ended: one long problem in three parts, a symbolic result first.', minutes: 90 }, questions: [{ text: 'A sphere of radius $a$ holds a charge density $\\rho = kr$. Find $E$ inside and outside.', topic: "Gauss's law" }, { text: 'Find the work done by $F = (y, x)$ along $y = x^2$ from (0,0) to (1,1).', topic: 'Line integrals' }] }) };
   if (!tools) return { text: '{}' };
   if (said.startsWith('[The app, not the student]')) return { text: JSON.stringify({ summary: 'They tried the app.', changes: [{ action: 'add', text: 'Uses the Griffiths textbook.' }], knows: [], lacks: [] }) };
   if (last.role === 'tool') return { text: last.content.startsWith('Error') ? `That did not work: ${last.content.slice(7)}` : 'Done. Anything else?' };
-  const message = said.replace(/^\[UPDATE\][\s\S]*?\n\n/, '').replace(/^\[On the page[^\n]*\n/, '').split('STUDENT: ').at(-1).trim(), m = (re) => re.exec(message)?.[1]?.trim();
+  const message = said.replace(/^\[UPDATE\][\s\S]*?\n\n/, '').replace(/^(?:\[(?:On the page|The lesson switch|With a photo)[^\n]*(?:\n|$))+/, '').split('STUDENT: ').at(-1).trim(), m = (re) => re.exec(message)?.[1]?.trim();
   if (said.includes('SCREEN')) {
     const id = /^- (\S+) \[/m.exec(said)?.[1];
     if (/Check my/.test(message)) return { text: 'The first line is right. The second drops a factor. <verdict status="wrong" mistake="forgot the factor 1/2"/>' };
@@ -37,6 +38,8 @@ export function answer({ messages, tools }) {
   if (/never (?:learned|had) (.+)/i.test(message)) return { tools: [call('remember', { lacks: [m(/never (?:learned|had) (.+?)[.?!]*$/i)] })] };
   if (/draw/i.test(message)) return { text: 'Here:\n<draw>\ncircle((0, 0), 1, "ball")\n</draw>\nA circle.' };
   if (/ask me/i.test(message)) return { tools: [call('ask_student', { question: 'Which exam is it?', options: ['Midterm', 'Final'] })] };
+  if (said.includes('[The lesson switch is on')) return { tools: [call('lesson', { idea: message })] };
+  if (said.includes('[With a photo.]')) return { text: 'The second line is wrong. <verdict status="wrong" idea="Gauss\'s law" mistake="used the outer radius"/>' };
   if (/solve/i.test(message)) return { tools: [call('lesson', { from_message: true })] };
   return { text: `You said: ${message.slice(0, 200)}. And <calc expr="6*7"/> is worked out.` };
 }

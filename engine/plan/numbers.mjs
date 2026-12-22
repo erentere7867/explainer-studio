@@ -177,6 +177,29 @@ const exactly = (t, v) => {
   return Math.abs(v - Number(t)) <= 0.5 * 10 ** (Number(e) - decimals) * 1.0001 + 1e-12 * Math.abs(v);
 };
 
+// An expression of nothing but numbers, or null: a symbol or a unit in it could stand for anything.
+const NOT_NAMES = /\\(?:cdot|times|div|[dt]?frac|sqrt|pi|left|right|quad)(?![A-Za-z])|\\[,;:! ]/g;
+const plainSum = (s) => { const bare = s.replace(NOT_NAMES, ' '); return /[A-Za-z°%\\]/.test(bare) ? null : asExpr(s); };
+const valueOf = (expr) => { try { const v = evalExpr(expr, {}); return Number.isFinite(v) ? v : null; } catch { return null; } };
+
+/** Written arithmetic that is false ("4\\cdot 4\\pi \\approx 25.13"), each as a fix: { find, replace }. Rounding passes, and so does a
+ *  power of ten (a unit changed on the way). */
+export function wrongSums(texts) {
+  const out = [];
+  for (const text of texts) for (const seg of String(text || '').split(/(?<!\\)\$+/)) {
+    const parts = seg.split(/(=|≈|\\approx(?![A-Za-z]))/);
+    for (let i = 2; i < parts.length; i += 2) {
+      const left = plainSum(parts[i - 2]), [, shown] = /^\s*(\d+(?:\.\d+)?)(?!\.?\d|\s*(?:\\(?!text|mathrm|q?quad|[,;:! ])|[-+*/^×·÷(]))/.exec(parts[i]) || [];
+      const v = left && /[-+*/^(]/.test(left.replace(/^-/, '')) ? valueOf(left) : null, w = Number(shown);
+      if (v == null || !shown || !w || !v || exactly(shown, v)) continue;
+      const r = Math.abs(v / w), digits = shown.replace(/^0\.0*|\./g, '').replace(/0+$/, '').length;
+      if (Math.abs(r / 10 ** Math.round(Math.log10(r)) - 1) <= (digits > 2 ? 0.02 : digits > 1 || parts[i - 1] === '=' ? 0.06 : 0.15)) continue;
+      out.push({ find: (parts[i - 2] + parts[i - 1] + parts[i].slice(0, parts[i].indexOf(shown) + shown.length)).trim(), replace: (parts[i - 2] + parts[i - 1] + parts[i].slice(0, parts[i].indexOf(shown))).trim() + ` ${+v.toPrecision(4)}` });
+    }
+  }
+  return out;
+}
+
 /** The numbers in these texts that their own written arithmetic, from known values, gives. */
 export function workedNumbers(texts, values) {
   const known = [...values], ok = new Set();

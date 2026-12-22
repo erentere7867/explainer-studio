@@ -3,7 +3,7 @@ import { formatOptions } from '../shared/text.mjs';
 import { PROGRAM_RULES } from './program.mjs';
 
 // A computed value is matched to its option by code, so the model need not work the numbers out in its head first.
-const ANSWER_RULE = '- A numeric answer, open or multiple choice: compute it and call answer(value, unit="…"); it is matched to the closest option for you, so never work numbers out in your head first. A conceptual choice: answer(option="B"). A symbolic or conceptual open answer: answer(exact=…).';
+const ANSWER_RULE = '- A numeric answer, open or multiple choice: compute it and call answer(value, unit="…"); it is matched to the closest option for you, so never work numbers out in your head first. A conceptual choice: answer(option="B"). A symbolic or conceptual open answer: answer(exact=…). A question with parts: fact() for the result of each part, and one answer(value) for the last number it asks for.';
 
 export const SOLVER_SYSTEM = `You solve exam questions (chemistry, physics, maths, statistics, engineering) for a lesson and prove every number with code.
 

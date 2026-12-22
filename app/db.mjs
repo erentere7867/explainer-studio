@@ -68,7 +68,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     resumes: q('SELECT job_id, part, t, at, done FROM lesson_resume'), dropResumes: q('DELETE FROM lesson_resume WHERE job_id = ?'),
     share: q('INSERT OR REPLACE INTO shared_lessons (key, exact, loose, words, style, voice, title, job, private, uses, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'),
     sharedExact: q('SELECT * FROM shared_lessons WHERE exact = ? AND style = ? ORDER BY uses DESC'), sharedLoose: q("SELECT * FROM shared_lessons WHERE loose = ? AND loose != '' AND style = ? ORDER BY uses DESC"),
-    sharedUsed: q('UPDATE shared_lessons SET uses = uses + 1, used_at = ? WHERE key = ?'), sharedKeys: q('SELECT key FROM shared_lessons'), sharedDrop: q('DELETE FROM shared_lessons WHERE key = ?'),
+    sharedUsed: q('UPDATE shared_lessons SET uses = uses + 1, used_at = ? WHERE key = ?'), sharedGet: q('SELECT * FROM shared_lessons WHERE key = ?'), sharedKeys: q('SELECT key FROM shared_lessons'), sharedDrop: q('DELETE FROM shared_lessons WHERE key = ?'),
     sharedOld: q('SELECT key FROM shared_lessons ORDER BY used_at DESC LIMIT -1 OFFSET ?'), sharedPrivate: q('SELECT key FROM shared_lessons WHERE job = ? AND private = 1'),
     getRead: q('SELECT data_json FROM extract_cache WHERE sha256 = ?'), putRead: q('INSERT OR REPLACE INTO extract_cache (sha256, data_json, created_at) VALUES (?, ?, ?)'),
     pruneReads: q('DELETE FROM extract_cache WHERE created_at < ? OR sha256 NOT IN (SELECT sha256 FROM extract_cache ORDER BY created_at DESC LIMIT 500)'),
@@ -169,6 +169,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       if (!rows.length && fp.loose) rows = st.sharedLoose.all(fp.loose, style).filter((r) => sameQuestion(fp, { exact: r.exact, loose: r.loose, words: safeJsonParse(r.words, []) }));
       return rows.sort((a, b) => (b.voice === voice) - (a.voice === voice));
     },
+    shared: (key) => st.sharedGet.get(key),
     sharedUsed: (key) => st.sharedUsed.run(Date.now(), key),
     sharedKeys: () => new Set(st.sharedKeys.all().map((r) => r.key)),
     dropPrivateShares(jobs) { const keys = jobs.flatMap((id) => st.sharedPrivate.all(id).map((r) => r.key)); for (const k of keys) st.sharedDrop.run(k); return keys; },

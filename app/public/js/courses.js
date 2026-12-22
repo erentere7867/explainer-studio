@@ -64,7 +64,7 @@ export function courseView(root, id) {
     if (c) menu(more, [{ label: 'Rename', icon: 'edit', onclick: () => renamePrompt({ title: 'Rename course', label: '', value: c.name, onSave: (name) => setCourse(id, { name }) }) },
       { label: 'Remove course', icon: 'trash', onclick: () => confirmSheet({ title: `Remove ${c.name}?`, message: n ? `What is filed under it (${n}) is kept, without a course.` : 'Nothing is filed under it.', onConfirm: async () => { await dropCourse(id); go('/courses', { replace: true }); } }) }], { label: 'Course' });
   } }, icon('more'));
-  const top = topBar({ title, back: { to: '/courses', label: 'All courses' }, actions: own ? [more] : [] }), ask = askBox({ courseId: own ? id : null, placeholder: 'Ask about this course, or send its slides, syllabus or a past exam…', onAsk: (t) => askAgent(t, own ? id : null) });
+  const top = topBar({ title, back: { to: '/courses', label: 'All courses' }, actions: own ? [more] : [] }), { el: ask } = askBox({ courseId: () => (own ? id : null), placeholder: 'Ask about this course, or send its slides, syllabus or a past exam…', send: ({ message, ...extra }) => askAgent(message, own ? id : null, extra) });
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   let drawn = '';
   const slot = h('div'), rest = h('div');

@@ -36,6 +36,8 @@ const FORMULA_NAMES = Object.fromEntries((
 
 export const SUB = '₀₁₂₃₄₅₆₇₈₉', SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 export const SUP_MAP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
+/** Powers typed in plain text, as they are read: 10^-9 → 10⁻⁹, x^2 → x². */
+export const raised = (s) => String(s).replace(/(?<=[\w)])\^\(?([-−+]?\d+)\)?/g, (_, p) => [...p].map((c) => SUP_MAP[c]).join(''));
 export const SUP_REV = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', '⁺': '+' };
 export const SUB_REV = Object.fromEntries([...SUB].map((c, i) => [c, String(i)]));
 const FORMULA = /(?<![\w(^])([A-Z][a-z]?(?:[A-Z][a-z]?|[0-9₀-₉]+|\((?:[A-Z][a-z]?[0-9₀-₉]*)+\)[0-9₀-₉]*)*)(\^?[0-9⁰¹²³⁴-⁹]*[+\-−⁺⁻](?![\w(]))?(?![\w(₀-₉⁰¹²³⁴-⁹])/g;

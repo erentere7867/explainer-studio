@@ -3,11 +3,11 @@
 import { fill, fmt, h, icon, plural, scribble, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { countdown, ideaChip, learnButton, nextExam, practicePath } from './plan.js';
-import { choices, playRound } from './quiz.js';
+import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
 import { openIdea } from './sheets.js';
-import { COUNTED, apiJson, friendly, ideaOf, loadMemory, loadStudy, store, streamJson, subscribe } from './store.js';
+import { COUNTED, apiJson, friendly, ideaOf, loadMemory, loadStudy, store, streamJson, subscribe, titleOf } from './store.js';
 import { topBar } from './top.js';
 
 const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/practice') }, icon('left'), 'All practice');
@@ -60,21 +60,26 @@ export function practiceView(root, params) {
   function examSetup() {
     const courses = (store.memory?.courses || []).filter((c) => c.covers.length);
     let count = want.count || 6;
-    const seg = h('div', { class: 'seg' }), draw = () => fill(seg, [4, 6, 10].map((n) => h('button', { 'aria-pressed': String(count === n), onclick: () => { count = n; draw(); } }, `${n} questions, ${n * 3} min`)));
-    draw();
-    const pick = h('select', { class: 'input', onchange: () => { want.course = pick.value; } }, courses.map((c) => h('option', { value: c.id, selected: c.id === want.course }, c.name)));
     want.course ||= courses[0]?.id || '';
+    // A past exam says how long a question takes there; the new ones are written like it.
+    const real = () => store.jobs.find((j) => j.courseId === want.course && j.paper), each = () => { const x = real(); return x?.paper.minutes ? Math.max(2, Math.round(x.paper.minutes / x.questions.length)) : 3; };
+    const like = h('p', { class: 'muted small' }), seg = h('div', { class: 'seg' }), draw = () => {
+      fill(seg, [4, 6, 10].map((n) => h('button', { 'aria-pressed': String(count === n), onclick: () => { count = n; draw(); } }, `${n} questions, ${n * each()} min`)));
+      fill(like, real() ? `Written like ${titleOf(real())}.` : ['Have a past exam? ', h('button', { class: 'linkish', onclick: () => go(`/c/${want.course}`) }, 'Send it'), ' and this one is written like it.']);
+    };
+    draw();
+    const pick = h('select', { class: 'input', onchange: () => { want.course = pick.value; draw(); } }, courses.map((c) => h('option', { value: c.id, selected: c.id === want.course }, c.name)));
     const start = h('button', { class: 'btn primary', onclick: async () => {
       start.disabled = true; start.lastChild.textContent = 'Writing and checking the questions…';
       let made = null, problem = '';
-      try { await streamJson('/api/practice', { ...want, mode: 'exam', count, minutes: want.minutes || count * 3 }, (e) => { if (e.type === 'done') made = e; if (e.type === 'error') problem = e.error; }); } catch (e) { problem = friendly(e); }
+      try { await streamJson('/api/practice', { ...want, mode: 'exam', count, minutes: want.minutes || count * each() }, (e) => { if (e.type === 'done') made = e; if (e.type === 'error') problem = e.error; }); } catch (e) { problem = friendly(e); }
       if (!alive) return;
       if (made) exam(made); else { toast(problem || 'The exam could not be made just now.'); start.disabled = false; start.lastChild.textContent = 'Start the exam'; }
     } }, icon('play'), h('span', {}, 'Start the exam'));
     const ready = ideas.length || courses.length;
     fill(body, h('section', { class: 'card review-intro' }, h('div', { class: 'review-head-row' }, h('h1', {}, 'Mock exam'), back()),
       h('p', { class: 'muted' }, ready ? 'Like the real one: a clock, no hints, and nothing marked until you hand in. Then your score, and what to do about each gap.' : 'A mock exam needs to know what the course covers. Add its topics on the course page, or ask your tutor to.'),
-      ready ? h('div', { class: 'setup-grid' }, ideas.length || courses.length < 2 ? null : h('label', { class: 'field' }, h('span', {}, 'Course'), pick), h('div', { class: 'field' }, h('span', {}, 'Length'), seg)) : null,
+      ready ? h('div', { class: 'setup-grid' }, ideas.length || courses.length < 2 ? null : h('label', { class: 'field' }, h('span', {}, 'Course'), pick), h('div', { class: 'field' }, h('span', {}, 'Length'), seg)) : null, courses.length ? like : null,
       h('div', { class: 'go' }, ready ? start : h('button', { class: 'btn primary', onclick: () => go('/courses') }, 'Open your courses'))));
   }
 
@@ -95,7 +100,7 @@ export function practiceView(root, params) {
       h('div', { class: 'review-cards' }, r.questions.map((q, i) => {
         const opts = choices(q, (letter, k) => { answers[q.id] = letter; opts.forEach((b, j) => b.classList.toggle('selected', j === k)); count(); });
         return h('article', { class: 'quiz-card' }, h('div', { class: 'quiz-n' }, `Question ${i + 1}`), h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
-          opts.length ? h('div', { class: 'quiz-opts' }, opts) : h('div', { class: 'quiz-input' }, h('input', { class: 'input', autocomplete: 'off', placeholder: q.unit ? `Your answer in ${q.unit}` : 'Your answer', oninput: (e) => { answers[q.id] = e.target.value; count(); } })));
+          opts.length ? h('div', { class: 'quiz-opts' }, opts) : h('div', { class: 'quiz-input' }, h('input', { class: 'input', autocomplete: 'off', placeholder: answerIn(q), oninput: (e) => { answers[q.id] = e.target.value; count(); } })));
       })), h('div', { class: 'exam-foot' }, h('button', { class: 'btn primary', onclick: handIn }, 'Hand in')));
     scroll.scrollTop = 0;
   }

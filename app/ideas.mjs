@@ -13,10 +13,10 @@ export const wording = (name) => String(name ?? '').normalize('NFKD').replace(/\
   .split(' ').filter((w) => !['the', 'a', 'an', 'of', 'for', 'in', 'and'].includes(w)).map((w) => (w.length > 3 && !/(ss|us|is|ics)$/.test(w) ? w.replace(/s$/, '') : w)).join(' ').slice(0, 80);
 const idOf = (name) => createHash('sha256').update(wording(name)).digest('hex').slice(0, 10);
 
-const FILE_SYSTEM = `You keep the list of ideas a study app teaches. An idea is what one short lesson teaches: "Chain rule", "Gauss's law".
-For each numbered name reply with the number of the idea it is about: the one a student would have to learn to handle it. A part, special case, translation or everyday description of an idea is that idea; two ideas named together count as the first. A related but different idea is not it (magnetic flux is not electric flux).
-When none fits, give the idea it needs instead: {"idea": its usual English name in 1–5 words, "subject": …, "needs": [up to 3 numbers of ideas in the list it builds on]}. When it is not something to study, 0.
-Reply with one JSON object: {"1": N or {…} or 0, "2": …}.`;
+const FILE_SYSTEM = `You keep the list of ideas a study app teaches, in any subject. An idea is what one short lesson teaches ("Chain rule", "Gauss's law", "Epithelial tissue"), never a whole field ("Calculus", "Histology").
+For each numbered name reply with the idea in the list it is about, copied exactly: the one a student would have to learn to handle it. A part, special case, translation or everyday description of an idea is that idea; two ideas named together count as the first. A related but different idea is not it (magnetic flux is not electric flux), nor is one from another subject.
+When none is clearly it, make a new one, as narrow as the name: {"idea": its usual English name in 1–5 words, "subject": …, "needs": [up to 3 ideas in the list it builds on]}. Names about different things get different ideas. When it is not something to study, 0.
+Reply with one JSON object: {"1": "an idea in the list" or {…} or 0, "2": …}.`;
 
 export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console.log } = {}) {
   const { db, q, tx } = openSqlite(dbArg);
@@ -62,13 +62,13 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     if (fresh.length && llm) {
       try {
         // The list is sent whole and in a fixed order, so all but the names is read from the provider's prompt cache.
-        const ideas = st.all.all().slice(0, LISTED), known = ideas.map((x, i) => `${i + 1}. ${x.name}`).join('\n');
+        const ideas = st.all.all().slice(0, LISTED), known = ideas.map((x) => x.name).join('\n');
         const r = await complete(llm, { stage: 'ideas', system: `${FILE_SYSTEM}\n\nIDEAS\n${known}`, json: true, maxTokens: 200 + 80 * fresh.length, effort: 'none',
           messages: [{ role: 'user', content: `${subject ? `SUBJECT: ${clip(subject, 60)}\n` : ''}NAMES\n${fresh.map((n, i) => `${i + 1}. ${n}`).join('\n')}` }] });
         onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
-        const out = parseJsonAnswer(r.text), at = (n) => ideas[Number(n) - 1]?.id;
+        const out = parseJsonAnswer(r.text);
         tx(() => fresh.forEach((name, i) => {
-          const a = out[i + 1], id = at(a) || at(a?.idea) || (a?.idea ? add(a.idea, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map((n) => at(n) || find(n)).filter(Boolean), by: 'model' }) : null);
+          const a = out[i + 1], said = typeof a === 'string' ? a : a?.idea, id = wording(said) ? find(said) || add(said, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map(find).filter(Boolean), by: 'model' }) : null;
           if (id) st.name.run(wording(name), id, name, 'model', Date.now());
         }));
         graph = null;

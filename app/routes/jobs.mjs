@@ -35,7 +35,7 @@ export function createJobsRoutes({ config, db, ledger, sse, jobs, ideas, memory 
       let settings = {};
       try { settings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
       const courseId = form.has('course') ? String(form.get('course')) : null;
-      const job = ext === null ? await jobs.createText(user, { text, settings, courseId }) : await jobs.createUpload(user, { file, ext, settings, courseId });
+      const job = ext === null ? await jobs.createText(user, { text, settings, courseId }) : await jobs.createUpload(user, { file, ext, note: clip(text, 300), lesson: form.get('lesson') === '1', settings, courseId });
       return reply(res, 200, { id: job.id, job: jobs.publicJob(job) });
     }
     if (is('POST', '/api/lessons')) {

@@ -10,7 +10,7 @@ import { COUNTED, courseOf, recentLessons, store, titleOf } from './store.js';
 
 const ORDER = ['weak', 'learning', 'fading', 'new', 'secure'];
 const STARTERS = [
-  { label: 'Teach me integration by parts', run: () => learn({ topic: 'integration by parts' }).catch(() => {}) },
+  { label: 'Teach me integration by parts', run: () => askAgent('Teach me integration by parts') },
   { label: 'Solve a problem step by step', prompt: 'A 2 kg block slides down a 30° frictionless incline. Find its acceleration and its speed after 3 s.' },
   { label: 'Test me on something', run: () => go('/practice') },
 ];
@@ -39,7 +39,7 @@ function planCard(steps, exam) {
   if (!course || course.covers.length) return null;
   return h('section', { class: 'card plan-start' }, h('h2', { class: 'kicker' }, 'Plan your days'),
     h('p', {}, `What does ${course.name} cover? With its topics${exam ? '' : ' and an exam date'} here, every day gets its few steps: what to learn, what to practise, and what to review before you forget it.`),
-    h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: () => go(`/c/${course.id}`) }, 'Add its topics'), h('button', { class: 'btn secondary', onclick: () => askAgent(`Plan my days for ${course.name}`, course.id) }, icon('sparkle'), 'Ask your tutor to')));
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: () => askAgent(`Plan my days for ${course.name}`, course.id) }, icon('sparkle'), 'Let your tutor plan it'), h('button', { class: 'btn secondary', onclick: () => go(`/c/${course.id}`) }, 'Type its topics')));
 }
 
 function examCard(exam) {
@@ -80,7 +80,7 @@ function resumeCard() {
 /** The Today block: its composer lives across redraws (what the student types is kept); the rest redraws when the data under it changes. */
 export function createToday() {
   const head = h('header', { class: 'today-head' }), plan = h('div', { class: 'plan-slot' }), tries = h('div', { class: 'tries' }), side = h('aside', { class: 'today-side', 'aria-label': 'Your lesson, exam and ideas' });
-  const ask = askBox({ onAsk: (t) => askAgent(t) }), text = ask.querySelector('textarea');
+  const { el: ask, text } = askBox({ send: ({ message, ...extra }) => askAgent(message, null, extra) });
   const el = h('section', { class: 'today', 'aria-label': 'Today' }, h('div', { class: 'today-main' }, head, plan, h('div', { class: 'today-ask' }, ask, tries)), side);
   let key = '';
   function draw() {
@@ -93,7 +93,7 @@ export function createToday() {
       steps.length ? h('p', { class: 'why' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, icon('sparkle')), handArrow(), h('span', {}, slip ? `Lately you ${slip.says} (${slip.name}). ` : '', `First: ${steps[0].title} (${steps[0].why}).`)) : null);
     fill(plan, planCard(steps, exam));
     const next = recentLessons().find((x) => x.lesson.design?.next)?.lesson.design.next;
-    const chips = !store.jobs.length ? STARTERS : [weak && { label: `Quiz me on ${weak.name}`, run: () => go(practicePath({ ideas: [weak.id] })) }, next && { label: `Teach me ${next}`, run: () => learn({ topic: next }).catch(() => {}) }, { label: 'What should I do today?', run: () => askAgent('What should I do today?') }].filter(Boolean);
+    const chips = !store.jobs.length ? STARTERS : [weak && { label: `Quiz me on ${weak.name}`, run: () => go(practicePath({ ideas: [weak.id] })) }, next && { label: `Lesson on ${next}`, run: () => learn({ topic: next }).catch(() => {}) }, { label: 'What should I do today?', run: () => askAgent('What should I do today?') }].filter(Boolean);
     fill(tries, store.loaded ? chips.map((c) => h('button', { class: 'chip try', onclick: () => { if (c.run) return c.run(); text.value = c.prompt; text.dispatchEvent(new Event('input')); text.focus(); } }, c.label)) : null);
     const cards = [resumeCard(), examCard(exam), mapCard(exam?.course)].filter(Boolean);
     fill(side, cards);

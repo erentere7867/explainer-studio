@@ -1004,6 +1004,11 @@ await test('solver: open questions agree within 0.5% across compatible units and
   assert.ok(sameAnswer(open(null, '', null, 'H₂SO₄'), open(null, '', null, '\\ce{H2SO4}')));
   assert.ok(!sameAnswer(open(null, '', null, '2x'), open(null, '', null, '3x')));
   assert.ok(sameAnswer(open(0, ''), open(1e-11, '')));
+  // Two solves that found the same numbers agree, however each put them into words.
+  const parts = open(null, '', null, 'Q=3.9270e-10 C; E_in=-1694113.601*r**2 + 112940.9*r; r_max=3.333 cm; E_max=1882.3 V/m');
+  assert.ok(sameAnswer(parts, open(null, '', null, '(a) Q = pi*rho0*a^3/3 = 3.926991e-10 C; (c) maximum at r = 2a/3 = 0.0333333 m, Emax = 1882.35 V/m')));
+  assert.ok(sameAnswer(parts, open(1882.35, 'V/m')) && !sameAnswer(parts, open(1411.8, 'V/m')));
+  assert.ok(!sameAnswer(parts, open(null, '', null, '(a) Q = 3.926991e-10 C; (c) Emax = 1411.76 V/m')));
   const mc = (option, options = ['a', 'b'], extra = {}) => ({ q: { options }, verified: { option, ...extra } });
   assert.ok(sameAnswer(mc('B'), mc('B')) && !sameAnswer(mc('A'), mc('B')) && !sameAnswer(mc('B'), mc('B', ['a', 'c'])));
   assert.ok(sameAnswer(mc('B', ['2x', '2*x*cos(x**2)'], { exact: '2*x*cos(x**2)' }), mc('B', ['2x', '2*x*cos(x**2)'])));
@@ -1443,6 +1448,15 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
   assert.ok(qb && qb.board);
 });
 
+await test('practice: a worked step in the wrong unit shows the answer, and powers of ten stay maths inside a formula', async () => {
+  const { instantiate, questionRequest } = await import('./questions.mjs');
+  const { question: q } = await instantiate({ text: 'A cable stores {{e}} nJ per metre. (a) Say why. (b) Find it for two metres.', given: { e: [19, 19, 1] }, options: [], idea: 'energy',
+    steps: ['In joules, $W = {{W}}\\,\\text{J}$.', '$W = {{W}}\\,\\text{nJ}$.'], python: "W = 2 * e * 1e-9\nanswer(W * 1e9, unit='nJ')" });
+  assert.deepEqual(q.steps, ['In joules, $W = 3.8 \\times 10^{-8}\\,\\text{J}$.', '$W = 38\\,\\text{nJ}$.']);
+  const asked = questionRequest({ ideas: ['Energy'], like: { how: 'Open-ended, three parts.', real: ['Find the energy.'], formulas: ['$W = QV/2$'] } });
+  assert.match(asked, /EXAMS: Open-ended[\s\S]*NOTATION: \$W = QV\/2\$[\s\S]*\n- Find the energy\.\nDIFFICULTY: as hard as those exams/);
+});
+
 await test('extract: repairs ," "} / ," ":} and unescaped LaTeX backslashes, preserves \\n, retries once at low', async () => {
   const { EXTRACT_LEAN_SYSTEM, extractQuestions, readTypedQuestion, repairJsonText } = await import('./extract.mjs'), parseExtractLine = (l) => JSON.parse(repairJsonText(l));
 
@@ -1792,13 +1806,16 @@ await test('check: leaked reasoning fails a board or an explanation; teaching ph
   assert.ok(bad.untraced.includes('74.61')); // reported for the pipeline to decide on
 });
 
-await test('check: a lesson on an idea is read whole by a reader that reasons; a question lesson by a quick one whose flags are confirmed', async () => {
-  const { checkBoard, flushChecks } = await import('./check.mjs'), { workedNumbers } = await import('../plan/numbers.mjs');
+await test('check: all boards in one quick read; what it flags, and arithmetic that code finds false, goes to one that reasons', async () => {
+  const { checkBoard, flushChecks } = await import('./check.mjs'), { workedNumbers, wrongSums } = await import('../plan/numbers.mjs');
   // Written arithmetic from known numbers settles a number; a sum of mixed units or a wrong result does not.
   const known = [54, 18.016, 3, 2, 7, 6, 18].map((value) => ({ name: 'k', value }));
   assert.deepEqual([...workedNumbers(['Moles = 54 g ÷ 18.02 g/mol = 2.997 mol.', '$u = 3 \\cdot 2 + 7 = 6 + 7 = 13$', '$\\dfrac{6}{2\\sqrt{18}} \\approx 0.7071$'], known)],
     ['2.997', '6', '7', '13', '0.7071']);
   assert.deepEqual([...workedNumbers(['5 kg + 3 g = 8 kg', 'Moles = 54 g ÷ 18.02 g/mol = 3.5 mol.', 'n = 54 ÷ 17.5 = 3.086'], known)], []);
+  assert.deepEqual(wrongSums(['$v\\cdot 2\\pi R = 4\\cdot 4\\pi \\approx 25.13$', '3 + 4 = 8']).map((f) => f.replace), ['4\\cdot 4\\pi \\approx 50.27', '3 + 4 = 7']);
+  // Rounding, a unit changed on the way, and anything with a symbol or an angle in it pass.
+  assert.deepEqual(wrongSums(['$\\frac{1}{3} \\approx 0.33$', '$9.8 \\cdot 5 \\approx 50$', '$0.5 \\cdot 2 \\cdot 9.8^2 = 0.096\\text{ kJ}$', '$\\sin(30) = 0.5$', '$3 \\cdot 10^8 / 2 = 1.5 \\times 10^8$', '$2 x = 5$', '$1 - \\frac14 = \\frac34$', '6 · 7 = 42.']), []);
   const dir = mkdtempSync(join(tmpdir(), 'check-'));
   const board = (role, title, say, text = '') => ({ role, title, beats: [{ say, ...(text && { show: [{ type: 'text', id: 't', text }] }) }] });
   const topic = { style: 'topic', key_sentence: 'Heat needed is mass times specific heat times the rise.', facts: { q_water: { value: 4184, unit: 'J' }, ratio: { value: 4, unit: '' } }, boards: [] };
@@ -1806,25 +1823,28 @@ await test('check: a lesson on an idea is read whole by a reader that reasons; a
     board('picture', 'Picture it', 'One kilogram of water and one of oil take the same heat.'),
     board('build', 'Specific heat', 'Water needs ten times more heat than oil.', 'water: 4184 J'),
     board('mistake', 'The usual mistake', 'Half the mass does not mean half the heat capacity.')];
-  // A lesson on an idea is written once for everybody: every board is read, together, by a reader that reasons, and what it
-  // finds is taken as it is.
-  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], drop: [] }));
+  // A lesson on an idea: every board is read, together, and a false sum is put right with the words that rest on it.
+  topic.boards[1].beats[0].show = [{ type: 'math', id: 'm', tex: '4\\cdot 4\\pi \\approx 25.13' }];
+  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 2, find: 'the same heat', replace: 'different heat', why: 'w' }, { board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
+  writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ worked: [{ board: 3, out: '4184 / 1046 = 4, not 10' }], fixes: [{ board: 3, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], drop: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const opts = (bi) => ({ bi, llm: `replay:${dir}`, wait: 30 });
-  const read4 = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi)))), [hook, , build] = read4;
+  const read4 = await Promise.all(topic.boards.map((b, bi) => checkBoard(topic, b, opts(bi)))), [hook, picture, build] = read4;
+  assert.deepEqual(picture.fixes.map((f) => f.replace), ['different heat', '4\\cdot 4\\pi \\approx 50.27']);
   assert.match(hook.usage ? 'read' : '', /read/);
   assert.equal(read4.filter((v) => v.usage).length, 1); // one call
   assert.deepEqual(build.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
   // A question's lesson rests on a checked solution: a quick read, and what it flags goes to one that reasons.
   const solving = { ...topic, style: 'teach' };
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [{ board: 1, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }, { board: 2, find: 'Half the mass', replace: 'x', why: 'passed on as written' }], drop: [] }));
-  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 1, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
+  writeFileSync(join(dir, 'check-confirm-2.txt'), JSON.stringify({ keep: [{ board: 1, find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }], false_board: [] }));
   solving.boards = [{ ...topic.boards[2], role: 'step' }, { ...topic.boards[3], role: 'step' }];
   const [first, second] = await Promise.all(solving.boards.map((b, bi) => checkBoard(solving, b, opts(bi))));
   assert.deepEqual(first.fixes, [{ find: 'ten times more', replace: 'four times more', why: 'the facts give a ratio of 4' }]);
   assert.deepEqual(second.fixes, []); // the reasoning read did not keep it
   // A board the model calls wrong beyond a fix is not shown; the question as asked, every number traced, needs no call.
   writeFileSync(join(dir, 'check-3.txt'), JSON.stringify({ fixes: [], drop: [{ board: 3, why: 'claims oil heats slower' }] }));
+  writeFileSync(join(dir, 'check-confirm-3.txt'), JSON.stringify({ keep: [], false_board: [{ board: 3, why: 'claims oil heats slower' }] }));
   const wrong = await checkBoard({ ...topic, boards: topic.boards.slice(0, 2) }, topic.boards[2], opts(2));
   assert.deepEqual([wrong.ok, wrong.why], [false, 'the check found it wrong: claims oil heats slower']);
   const plan = { ...good, facts: JSON.parse(read('./fixtures/q01-2026-facts.json')).facts, source: { text: q.text, options: q.options } };
@@ -1985,12 +2005,12 @@ await test('marks land only on what is on the screen; a number one step from the
   assert.equal(failCache.size, 0); // a new known number: the others are looked at again
 });
 
-await test('efficiency: one check that reasons for a lesson on an idea; a change repairs only an empty drawing', async () => {
+await test('efficiency: a lesson on an idea with nothing flagged costs no reasoning; a change repairs only an empty drawing', async () => {
   const { makeChange } = await import('./change.mjs');
   const { plannerPrompt } = await import('./prompts.mjs');
   const { SOLVER_SYSTEM } = await import('./solver-prompts.mjs');
 
-  // A lesson on an idea is read by one check that reasons, at the end or when the student is about to catch up.
+  // Its boards are read together, at the end or when the student is about to catch up.
   const { boards, version, style: _s, label: _l, facts: _f, source: _src, ...header } = JSON.parse(read('./examples/compact-topic.json'));
   const bDir = mkdtempSync(join(tmpdir(), 'live-batch-'));
   writeFileSync(join(bDir, 'design-1.txt'), JSON.stringify(header));
@@ -2001,7 +2021,7 @@ await test('efficiency: one check that reasons for a lesson on an idea; a change
     label: 'Circular motion', llm: `replay:${bDir}`, outDir: join(bDir, 'out'), log: () => {} });
   const stages = br.summary.calls.map((c) => [c.stage, c.model.split('#')[1] || '']);
   assert.deepEqual(stages.slice(0, 2), [['design', ''], ['planner', '']]);
-  assert.ok(stages.length >= 3 && stages.slice(2).every(([stage, effort]) => stage === 'check' && effort === 'low'), JSON.stringify(stages));
+  assert.ok(stages.length >= 3 && stages.slice(2).every(([stage, effort]) => stage === 'check' && effort === 'none'), JSON.stringify(stages));
   rmSync(bDir, { recursive: true, force: true });
 
   // A change: a drawing that comes out empty is asked for again on its own; what is broken beyond a fix is taken out.
@@ -2089,6 +2109,7 @@ await test('check: a second thought is cut out of the narration; a drawing that 
   writeFileSync(join(dir, 'design-1.txt'), JSON.stringify(header));
   writeFileSync(join(dir, 'planner-1.txt'), two.map((x) => JSON.stringify(x)).join('\n'));
   writeFileSync(join(dir, 'check-1.txt'), JSON.stringify({ fixes: [{ board: 1, find: 'arrow(box, (0, 2)', replace: 'arrow(box, (0, -2)', why: 'a weight points down' }], drop: [] }));
+  writeFileSync(join(dir, 'check-confirm-1.txt'), JSON.stringify({ keep: [{ board: 1, find: 'arrow(box, (0, 2)', replace: 'arrow(box, (0, -2)', why: 'a weight points down' }], false_board: [] }));
   writeFileSync(join(dir, 'check-2.txt'), JSON.stringify({ fixes: [], drop: [] }));
   const topic = { topic: 'Weight', level: 'basics' };
   const r = await liveLesson({ q: { id: 't01', text: 'Weight', options: [], teach: topic }, constants: '', style: 'topic', topic, lesson: fakeLesson, label: 'Weight', llm: `replay:${dir}`, outDir: join(dir, 'out'), log: () => {} });
