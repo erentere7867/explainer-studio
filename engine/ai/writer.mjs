@@ -138,7 +138,7 @@ export async function repairBoard(cx, { plan, bi, report, style }) {
       { json: true, maxTokens: MAX_TOKENS.board, effort: 'none' })).text;
   } catch (e) { cx.log(`${cx.id}: board ${bi + 1} repair failed: ${e.message}`); return null; }
   try {
-    const fixed = parseJsonAnswer(text);
+    const answer = parseJsonAnswer(text), fixed = answer.board ?? answer.boards?.[0] ?? answer;
     fixed.role = board.role;
     if (!fixed.title || board.role === 'step') fixed.title = board.title;
     return { board: fixed, fixes: prepareBoard(plan, fixed) };
@@ -148,9 +148,10 @@ export async function repairBoard(cx, { plan, bi, report, style }) {
 /** One broken drawing sent back on its own (its block, errors, narration and catalogue entry). Returns the block or null. */
 export async function repairDrawing(cx, { plan, bi, ki, block, errors }) {
   try {
-    const fixed = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
+    const answer = parseJsonAnswer((await callStage(cx, 'drawing-repair', BOARD_SYSTEM, [{ role: 'user', content: drawingRepairPrompt(plan, bi, ki, block, errors) }],
       { json: true, maxTokens: 2048, effort: 'none' })).text);
-    return fixed?.type ? { ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
+    const fixed = answer.block ?? answer.show?.[0] ?? answer;
+    return Object.keys(fixed).length > 1 ? { type: block.type, ...fixed, ...(block.side && { side: block.side }), ...(typeof block.at === 'string' && !fixed.at && { at: block.at }) } : null;
   } catch (e) { cx.log(`${cx.id}: board ${bi + 1} drawing repair failed: ${e.message}`); return null; }
 }
 

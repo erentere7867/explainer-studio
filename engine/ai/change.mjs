@@ -105,6 +105,7 @@ export async function makeChange({ plan, bi, kind = 'detour', request = '', llm,
           const fixed = await repairDrawing(cx, { plan: work, bi: at, ki, block, errors: sErrs.filter((e) => e.path.startsWith(`boards[${at}].beats[${ki}].show[${si}]`)) });
           if (fixed && work.boards[at].beats[ki].show[si] === block) work.boards[at].beats[ki].show[si] = fixed;
         }));
+        prep(work.boards[at]);
         r = settleBoard(work, at, ctx, null).report;
         sErrs = structural(r);
       }

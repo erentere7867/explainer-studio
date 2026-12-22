@@ -202,7 +202,7 @@ export async function liveLesson({ q, constants, files = [], style = 'teach', le
       let r = settle(bi);
       if (r.errors.length && r.errors.every(isLooseCue)) r = settle(bi, false);
       if (r.errors.length && !r.errors.some(isAnswerError)) {
-        if (degradeCost(plan.boards[bi], r).drawings.length) { await patchDrawings(bi, r); r = settle(bi); }
+        if (degradeCost(plan.boards[bi], r).drawings.length) { await patchDrawings(bi, r); prepare(plan.boards[bi]); r = settle(bi); }
         r = degrade(bi, r);
       }
       for (let n = 0; n < maxBoardRepairs && r.errors.length; n++) {
