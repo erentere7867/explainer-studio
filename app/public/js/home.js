@@ -14,7 +14,7 @@ import { topBar } from './top.js';
 function statusChip(l) {
   if (l.status === 'done') return l.resume?.done ? h('span', { class: 'chip good' }, icon('check'), 'Watched') : null;
   if (l.status === 'failed') return h('span', { class: 'chip bad' }, 'Failed');
-  return h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), l.status === 'queued' ? 'Waiting' : 'Building');
+  return h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), l.status === 'queued' ? 'Waiting' : 'Creating');
 }
 
 function installHint() {
@@ -130,7 +130,7 @@ export function uploadCard(j) {
         h('div', { class: 'line' },
           j.status === 'reading' ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Reading')
             : j.status === 'failed' ? h('span', { class: 'chip bad' }, 'Could not read') : kindTag,
-          building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Building') : null,
+          building ? h('span', { class: 'chip accent' }, h('i', { class: 'dot pulse' }), 'Creating') : null,
           h('span', { class: 'facts' }, subParts)))),
     more);
 }

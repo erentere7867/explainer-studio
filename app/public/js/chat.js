@@ -19,7 +19,7 @@ function cardFor(c) {
     const x = store.memory?.courses.find((k) => k.id === c.id), next = x?.exams.find((e) => daysTo(e.date) >= 0);
     return x && row(`/c/${x.id}`, 'layers', x.name, [next && `${examLabel(next)} ${dayText(next.date)}, ${countdown(daysTo(next.date))}`, x.covers.length && `covers ${plural(x.covers.length, 'idea')}`].filter(Boolean).join(', ') || 'Open the course');
   }
-  if (c.type === 'practice') return row(practicePath(c), 'quiz', c.mode === 'exam' ? `Mock exam: ${c.courseName || c.names.join(', ')}` : `Practise ${c.names.join(', ') || c.courseName || 'what you need most'}`, c.mode === 'exam' ? 'Timed, then your score and gaps' : 'Checked questions, marked at once');
+  if (c.type === 'practice') return row(practicePath(c), 'quiz', c.mode === 'exam' ? `Mock exam: ${c.courseName || c.names.join(', ')}` : `Practise ${c.names.join(', ') || c.courseName || 'what you need most'}`, c.mode === 'exam' ? 'Timed, then your score and gaps' : 'Answers marked as you go');
   if (c.type === 'reminder') return h('div', { class: 'agent-card' }, h('span', { class: 'glyph' }, icon('clock')), h('span', { class: 'what' }, h('b', {}, c.text), h('small', {}, c.when)));
   if (c.type === 'memory') {
     const [first, ...more] = c.changes || [];

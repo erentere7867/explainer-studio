@@ -10,15 +10,11 @@ import { LONG, api, apiFetch, apiJson, courseOf, friendly, getSetting, job as jo
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-const FALLBACK_STEPS = [['designing', 'Planning the lesson'], ['reading', 'Reading the question'], ['solving', 'Solving it with code'], ['writing', 'Writing the lesson'], ['recording', 'Recording the narration'], ['checking', 'Checking the boards']];
-const TOPIC_STEPS = { reading: null, designing: 'Planning the lesson', solving: 'Checking the example' };
-const lessonSteps = (topic) => (store.steps ? Object.entries(store.steps).map(([k, [label]]) => [k, label]) : FALLBACK_STEPS)
-  .map(([k, label]) => [k, topic && k in TOPIC_STEPS ? TOPIC_STEPS[k] : label]).filter(([k, label]) => label && (topic || k !== 'designing'));
 const hintOnce = (key, text) => { if (!pref(key, false)) toast(text, 0, { label: 'Got it', onclick: () => setPref(key, true) }); };
 
 export function lessonView(root, jobId, part) {
   let P = null, st = { t: 0, dur: 0, playing: false }, boards = [], shown = null, poster = null;
-  let picturesShown = false, failedNote = false, stepsTicked = null, lastSave = 0;
+  let picturesShown = false, failedNote = false, lastSave = 0;
   let zoom = { scale: 1, x: 0, y: 0 }, pinchStart, fullscreenFit, tutorBeforeFocus = false;
   let lastTitleKey = '', lastDrawRev = -1, dragging = false, lastBoard = -1, rev = -1, calmTimer = 0, ending = null, alive = true;
   let lastPlaying = null, lastRate = null, lastDur = -1, lastSec = -1, lastSaid = null, lastCtxKey = '';
@@ -41,7 +37,7 @@ export function lessonView(root, jobId, part) {
     h('button', { class: 'icon-btn', 'aria-label': 'Settings', onclick: () => openSettings({ onPencilOnlyChange: board.setPencilOnly }) }, icon('settings')), tutorBtn);
 
   const screen = h('div', { class: 'screen' }), boardContent = h('div', { class: 'board-content' });
-  const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'The next board is being written. It continues by itself.');
+  const coming = h('div', { class: 'coming', hidden: true, role: 'status' }, h('i', { class: 'dot pulse' }), 'Next board coming up…');
   const stage = h('div', { class: 'stage' }, screen);
 
   const captionBar = h('div', { class: 'caption-bar', hidden: true, 'aria-live': 'polite' }, h('span'));
@@ -228,7 +224,7 @@ export function lessonView(root, jobId, part) {
   const lessonBoard = (id) => changes.find((c) => c.segs.some((x) => x.id === id))?.after ?? id;
 
   async function change(kind, request) {
-    if (lesson()?.status !== 'done' || !P) return toast('Boards can be modified once the lesson finishes building.');
+    if (lesson()?.status !== 'done' || !P) return toast('You can change boards once the lesson is finished.');
     const id = lessonBoard(boards[current()].id), n = Number(id.slice(1)) + 1;
     P.pause();
     const pendingLabel = {
@@ -237,8 +233,7 @@ export function lessonView(root, jobId, part) {
       example: ` Writing a fresh worked example after board ${n}…`,
       detour: ` Writing a clarifying board after board ${n}…`,
     }[kind] || ` Updating board ${n}…`;
-    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')), pendingLabel,
-      h('div', { class: 'small' }, 'Every number is checked against the lesson before it is read out.'));
+    const note = tutor.note(h('span', { class: 'typing' }, h('i'), h('i'), h('i')), pendingLabel);
     try {
       const j = await apiJson(changesUrl, 'POST', { kind, board: id, request });
       changes.push(j.change); versionsBtn.hidden = false; await apply(j.change);
@@ -254,7 +249,7 @@ export function lessonView(root, jobId, part) {
       if (targetBoard) P.seek(targetBoard.t + 0.01);
       note.replaceChildren(icon('check'), doneLabel,
         h('div', {}, h('button', { class: 'btn soft sm offer', onclick: jump }, icon('play'), 'Play this board')));
-    } catch (e) { note.replaceChildren(friendly(e) || 'The modified board could not be made just now.'); }
+    } catch (e) { note.replaceChildren(friendly(e) || 'That board could not be changed just now.'); }
     tutor.scroll();
   }
 
@@ -473,15 +468,11 @@ export function lessonView(root, jobId, part) {
       return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'), h('p', {}, whyFailed(l.error)),
         h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back' : 'Back to the questions'))));
     }
-    const steps = lessonSteps(l.explanation === 'topic'), now = Math.max(0, steps.findIndex(([step]) => step === l.step));
-    const ticked = stepsTicked ?? now; stepsTicked = Math.max(ticked, now);
-    const boardNote = l.built > 0 ? ` (${l.built}${l.total ? ` of ${l.total}` : ''} boards ready)` : '';
     return h('div', { class: 'building' }, h('div', { class: 'inner' },
-      h('h3', {}, l.design?.title ? rich(l.design.title) : l.status === 'queued' ? 'Waiting for the lesson before it' : `Building your lesson${boardNote}`),
-      l.design?.hook ? h('p', { class: 'hook' }, rich(l.design.hook)) : h('p', {}, 'Every number is worked out before it reaches the board.'),
-      l.status === 'running' ? h('p', {}, 'It starts by itself as soon as its first board is ready, and keeps going if you leave.') : null,
-      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } })),
-      h('div', { class: 'steps' }, steps.map(([, label], i) => h('div', { class: i < now ? 'did' : i === now ? 'now' : '' }, i < now ? scribble('tick', { draw: i >= ticked }) : icon(i === now ? 'spinner' : 'clock'), label)))));
+      h('h3', {}, l.design?.title ? rich(l.design.title) : l.status === 'queued' ? 'Waiting for the lesson before it' : 'Creating your lesson'),
+      l.design?.hook ? h('p', { class: 'hook' }, rich(l.design.hook)) : null,
+      l.status === 'running' ? h('p', {}, 'It starts on its own in a moment. You can leave and come back.') : null,
+      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } }))));
   }
 
   function loadPage(l) {

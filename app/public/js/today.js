@@ -38,7 +38,7 @@ function planCard(steps, exam) {
   const course = exam?.course || store.memory?.courses?.[0];
   if (!course || course.covers.length) return null;
   return h('section', { class: 'card plan-start' }, h('h2', { class: 'kicker' }, 'Plan your days'),
-    h('p', {}, `What does ${course.name} cover? With its topics${exam ? '' : ' and an exam date'} here, every day gets its few steps: what to learn, what to practise, and what to review before you forget it.`),
+    h('p', {}, `What does ${course.name} cover? Add its topics${exam ? '' : ' and an exam date'} to get a short plan for each day.`),
     h('div', { class: 'row-btns' }, h('button', { class: 'btn primary', onclick: () => go(`/c/${course.id}`) }, 'Add its topics'), h('button', { class: 'btn secondary', onclick: () => askAgent(`Plan my days for ${course.name}`, course.id) }, icon('sparkle'), 'Ask your tutor to')));
 }
 

@@ -76,7 +76,7 @@ export function calendarView(root) {
     const anything = store.study?.days.some((d) => d.steps.length) || (store.memory?.courses || []).some((c) => c.exams.length) || reminders.length;
     intro.hidden = !store.loaded || !remindersLoaded || !!anything;
     if (!intro.hidden) {
-      fill(intro, h('p', {}, 'Nothing is planned yet. With a course, what it covers and its exam date, every day gets its steps here. Your tutor can set it up, and remind you of anything.'),
+      fill(intro, h('p', {}, 'Nothing planned yet. Add a course and its exam date to get a plan for each day, or ask your tutor to set it up.'),
         h('button', { class: 'btn primary', onclick: () => askAgent('Plan my days') }, icon('tutor'), 'Plan with your tutor'));
     }
 

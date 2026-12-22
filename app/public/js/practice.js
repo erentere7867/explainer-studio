@@ -30,7 +30,7 @@ export function practiceView(root, params) {
     fill(body,
       h('section', { class: 'card review-intro' },
         h('h1', {}, now?.kind === 'review' ? `${plural(now.ideas.length, 'idea')} to review` : now ? now.title : known.length ? 'Nothing is due today' : 'Practise what you learn'),
-        h('p', { class: 'muted' }, now?.kind === 'review' ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}: a few minutes now keeps what took hours to learn.` : now ? `${now.why[0].toUpperCase()}${now.why.slice(1)}. New numbers every time, and a wrong answer names the slip behind it.` : 'New numbers every time, and a wrong answer names the slip behind it.'),
+        h('p', { class: 'muted' }, now?.kind === 'review' ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}: a few minutes now keeps what took hours to learn.` : now ? `${now.why[0].toUpperCase()}${now.why.slice(1)}. New questions every time, and you see exactly where you went wrong.` : 'New questions every time, and you see exactly where you went wrong.'),
         h('div', { class: 'go' }, now ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: now.ideas, mode: now.kind === 'review' ? 'review' : 'practice', title: now.kind === 'review' ? 'Review' : '' })) }, icon('play'), `Start (${now.minutes} min)`)
           : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: known.sort((a, b) => a.mastery - b.mastery).slice(0, 4).map((x) => x.id) })) }, icon('play'), 'Practise the weakest') : null)),
       h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'btn secondary', type: 'submit' }, 'Practise it')),
@@ -65,7 +65,7 @@ export function practiceView(root, params) {
     const pick = h('select', { class: 'input', onchange: () => { want.course = pick.value; } }, courses.map((c) => h('option', { value: c.id, selected: c.id === want.course }, c.name)));
     want.course ||= courses[0]?.id || '';
     const start = h('button', { class: 'btn primary', onclick: async () => {
-      start.disabled = true; start.lastChild.textContent = 'Writing and checking the questions…';
+      start.disabled = true; start.lastChild.textContent = 'Creating your exam…';
       let made = null, problem = '';
       try { await streamJson('/api/practice', { ...want, mode: 'exam', count, minutes: want.minutes || count * 3 }, (e) => { if (e.type === 'done') made = e; if (e.type === 'error') problem = e.error; }); } catch (e) { problem = friendly(e); }
       if (!alive) return;

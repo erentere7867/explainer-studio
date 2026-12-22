@@ -120,9 +120,9 @@ function openHelp() {
     ['Write on the board', 'The Apple Pencil always writes. With a finger, turn on Write in the controls. Colours, highlighter, eraser and undo appear while you write.'],
     ['Circle to ask', 'Draw a loop around anything on the board, with the Pencil or after tapping Circle to ask, and the tutor answers about just that.'],
     ['Check my work', 'Write your working on the board, then ask the tutor to check it. It marks what is right and what is not.'],
-    ['Slower, another example, Quiz me', 'This board again in smaller steps, another worked example, or checked questions. Your original lesson is always kept; Versions switches added boards on or off.'],
+    ['Slower, another example, Quiz me', 'This board again in smaller steps, another worked example, or a few questions. Your original lesson is always kept; Versions switches added boards on or off.'],
     ['Study sheet', 'The boards you wrote on or asked about, with the tutor’s explanations, to print or save as a PDF.'],
-    ['Numbers', 'A green underline means the number was worked out by code. A dotted amber one could not be checked: check it yourself.'],
+    ['Numbers', 'A dotted underline means the tutor is not sure of that number. Check it yourself.'],
   ];
   const close = sheet({ title: 'How it works',
     body: [h('ul', { class: 'help-list' }, items.map(([t, s]) => h('li', {}, h('b', {}, t), h('span', {}, s)))), h('div', { class: 'group' }, h('h3', {}, 'Keys'), keyList())],

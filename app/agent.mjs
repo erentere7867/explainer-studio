@@ -156,7 +156,7 @@ export const TOOLS = [
       if (text.length < 8) throw bad('pass the whole problem');
       Object.assign(args, { question: text, from_message: false });
       const style = STYLES[args.style] || STYLES[c.settings.explanation] || STYLES.teach;
-      return card(clip(text.split('\n')[0], 120, true), `${style.name}, ${style.minutes[0]}–${style.minutes[1]} minutes, with the answer checked by code`);
+      return card(clip(text.split('\n')[0], 120, true), `${style.name}, ${style.minutes[0]}–${style.minutes[1]} minutes`);
     },
     async run({ question, idea_id, style, course_id }, c) {
       if (idea_id) {

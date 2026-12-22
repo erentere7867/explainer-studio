@@ -36,7 +36,7 @@ export function agentView(root) {
   const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, form));
   const welcome = h('div', { class: 'agent-welcome' }, h('div', { class: 'avatar big' }, icon('sparkle')), h('h1', {}, 'Your tutor'),
-    h('p', { class: 'muted' }, 'It teaches, quizzes, plans your days to an exam and remembers what you tell it. The same conversation goes on beside every lesson.'),
+    h('p', { class: 'muted' }, 'Ask anything, get quizzed, or plan for an exam. It remembers what you tell it.'),
     h('div', { class: 'welcome-grid' }, starters().map((p) => h('button', { class: 'welcome-chip', onclick: () => say(p) }, h('span', {}, p), icon('chevron')))));
   const chat = createChat({ log, scroller: scroll, place: () => (course ? { course } : {}), onBusy: (on) => { busy = on; form.classList.toggle('busy', on); sync(); if (!on && matchMedia('(pointer: fine)').matches) text.focus(); },
     onStart: () => welcome.remove(), onEmpty: () => { if (!first) log.append(welcome); } });

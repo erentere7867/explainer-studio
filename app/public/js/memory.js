@@ -156,7 +156,7 @@ export function memoryView(root) {
     h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
       h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
-      section('Courses and exams', 'Named the way your school names them. What each one covers is on its own page.', courseAdder(courses.draw), courses.list),
+      section('Courses and exams', 'Use the names your school uses.', courseAdder(courses.draw), courses.list),
       section('Language', 'What your tutor and practice speak. Lessons are narrated in English.', languageField()),
       section('What it remembers', 'Notes from your conversation, and anything you want it to always keep in mind. Remove what is wrong.',
         addRow({ label: 'A request for your tutor', placeholder: 'Something your tutor should always do', button: 'Add', max: 200, add: async (t) => { await addPreference(t); drawPrefs(); } }), prefs),
