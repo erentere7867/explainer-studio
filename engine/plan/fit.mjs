@@ -3,7 +3,7 @@
 // no place is taken out. None of this is worth asking the model again.
 import katex from 'katex';
 import { SUB, SUP_MAP } from '../shared/speech.mjs';
-import { splitMath } from '../shared/text.mjs';
+import { splitMath, unmarked } from '../shared/text.mjs';
 import { COMPONENTS, evalExpr } from './components.mjs';
 import { BLOCKS, blockFieldSchema, planSchema } from './schema.mjs';
 
@@ -36,11 +36,11 @@ const symbol = (cmd) => katex.renderToString(cmd, { output: 'mathml', throwOnErr
 export function plainTex(s) {
   const plain = (t) => {
     let out = t, was;
-    do { was = out; out = out.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\(?:vec|hat|bar|text|mathrm|mathbf|mathit|ce|blue|orange|green|purple|grey|yellow|pink)\{([^{}]*)\}/g, '$1'); } while (out !== was);
+    do { was = out; out = out.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\(?:vec|hat|bar|text|mathrm|mathbf|mathit|ce)\{([^{}]*)\}/g, '$1'); } while (out !== was);
     return out.replace(/_\{?(\d+)\}?/g, (_, d) => [...d].map((c) => SUB[c]).join('')).replace(/\^\{?([\d+−-]+)\}?/g, (_, d) => [...d].map((c) => SUP_MAP[c]).join(''))
       .replace(/\\(?:left|right|q?quad)(?![A-Za-z])|\\[ ,;:!]/g, ' ').replace(/\\[A-Za-z]+/g, symbol).replace(/[{}]/g, '').replace(/ {2,}/g, ' ').trim();
   };
-  const text = s.replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1').replace(/\*\*|==/g, '');
+  const text = unmarked(s);
   return text.includes('$') ? splitMath(text).map((part, i) => (i % 2 ? plain(part.replace(/^\$+|\$+$/g, '')) : part)).join('') : /\\[A-Za-z]/.test(text) ? plain(text) : text;
 }
 

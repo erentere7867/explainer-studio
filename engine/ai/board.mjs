@@ -5,7 +5,7 @@ import { evalExpr, exprNames } from '../plan/components.mjs';
 import { derivedEntries, knownValues, matchNumber, numbersIn } from '../plan/numbers.mjs';
 import { STYLES } from '../plan/schema.mjs';
 import { spokenText } from '../plan/validate.mjs';
-import { formatOptions } from '../shared/text.mjs';
+import { formatOptions, unmarked } from '../shared/text.mjs';
 
 const TAGS = {
   circle: ['target'], underline: ['target'], box: ['target'], highlight: ['target'], arrow: ['from', 'to'],
@@ -20,7 +20,7 @@ const COORD_RE = /^\d{1,4}\s*,\s*\d{1,4}$/;
 const INK_RE = /^ink:\d+$/;
 
 const fmtNum = (v) => (typeof v === 'number' ? +v.toPrecision(10) : JSON.stringify(v));
-const plainText = (s) => String(s || '').replace(/\{[a-z]*#?[\w-]*\|([^}]*)\}/g, '$1').replace(/\^\^|\*\*/g, '').replace(/\s+/g, ' ').trim();
+const plainText = (s) => unmarked(s).replace(/\s+/g, ' ');
 
 function summarizeBoard(b) {
   const boxes = [], rest = [];

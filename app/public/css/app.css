@@ -1198,7 +1198,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .cheat-card p { margin: 0; }
 
 /* responsive, touch, motion & print */
-@media (orientation: portrait), (max-width: 900px) {
+@media (orientation: portrait), (max-width: 900px) and (min-height: 501px) {
   .lesson-view, .lesson-view.no-tutor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .lesson-main { padding: var(--s3) calc(var(--s3) + var(--safe-r)) var(--s2) calc(var(--s3) + var(--safe-l)); grid-template: 'focus' auto 'stage' auto 'below' auto 'controls' auto 'thumbs' auto / minmax(0, 1fr); }
   .stage { display: block; }
@@ -1242,10 +1242,13 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .sheet-body { padding: var(--s2) var(--s5) var(--s5); }
   .sheet-foot { padding-inline: var(--s5); }
   .controls { flex-wrap: wrap; gap: 0; }
-  .controls .rate { min-width: 44px; }
-  .controls .scrub { order: -1; flex: 1 1 100%; height: var(--touch); margin: 0; }
-  .controls .time { min-width: 0; font-size: var(--fs-xs); margin: 0 auto 0 var(--s2); }
-  .controls .explore-btn, .controls .follow-btn { font-size: var(--fs-xs); padding: 0 10px; }
+  .controls .rate { min-width: 38px; padding: 0; }
+  .controls .scrub { order: -2; flex: 1 1 60%; height: var(--touch); margin: 0; }
+  .controls .time { order: -1; min-width: 0; font-size: var(--fs-xs); margin-left: var(--s3); }
+  .controls::before { content: ""; flex-basis: 100%; } /* the buttons take the next line */
+  .controls .icon-btn { width: min(40px, 10.2vw); }
+  .controls .play + .icon-btn { margin-right: auto; }
+  .controls .explore-btn, .controls .follow-btn { font-size: var(--fs-xs); padding: 0 6px; }
   .pause-actions { width: 100%; margin-left: 0; }
   .pause-actions .btn { flex: 1 1 auto; }
   .topbar .title .sub, .tutor-empty .avatar, .tutor-empty p, .inkbar .sep, .topbar > .btn > span { display: none; }
@@ -1374,7 +1377,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .page.review-page .seg::-webkit-scrollbar { display: none; }
 .tutor { background: var(--surface); }
 
-@media (orientation: portrait), (max-width: 900px) {
+@media (orientation: portrait), (max-width: 900px) and (min-height: 501px) {
   .lesson-view.no-tutor { grid-template-rows: minmax(0, 1fr) auto; }
   .no-tutor .lesson-main { align-content: center; }
   .no-tutor .tutor { margin: 0 calc(var(--s3) + var(--safe-r)) calc(var(--s3) + var(--safe-b)) calc(var(--s3) + var(--safe-l)); padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-full); background: var(--surface); box-shadow: none; }
@@ -1383,6 +1386,12 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .no-tutor .tutor-head .sees, .no-tutor .grab { display: none; }
   .lesson-view:not(.no-tutor) .tutor { border-top: 1px solid var(--line-2); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: none; }
   .lesson-view:not(.no-tutor) .tutor-head { padding-top: var(--s4); }
+}
+/* A phone held sideways: the board gets the height and the tutor opens beside it. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .thumbs { display: none; }
+  .lesson-main { padding-block: var(--s1) var(--safe-b); gap: var(--s1); }
+  .lesson-view { --tutor-w: 320px; }
 }
 @media (max-width: 640px) {
   .page.home { padding-top: var(--s4); }

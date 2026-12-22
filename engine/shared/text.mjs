@@ -48,6 +48,18 @@ export function splitMath(text) {
   return parts;
 }
 
+const MARK = /\\(?:blue|orange|green|purple|grey|yellow|pink)\{|\{(?:(?:blue|orange|green|purple|grey|yellow|pink|ink|muted)(?:#[\w-]+)?|#[\w-]+)\|/;
+/** Board writing without its marks, whatever is nested in them: "{green|$\frac{a}{b}$}", "\blue{x}", "**key**", "==this==". */
+export function unmarked(text) {
+  let s = String(text ?? '');
+  for (let m; (m = MARK.exec(s));) {
+    let depth = 1, i = m.index + m[0].length;
+    for (; i < s.length && depth; i++) depth += s[i] === '{' ? 1 : s[i] === '}' ? -1 : 0;
+    s = s.slice(0, m.index) + s.slice(m.index + m[0].length, i - (depth ? 0 : 1)) + s.slice(i);
+  }
+  return s.replace(/(\*\*|==)([^*=]+)\1/g, '$2').trim();
+}
+
 export const escapeHtml = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 

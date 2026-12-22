@@ -1,6 +1,6 @@
 import { evalExpr, exprNames, parseExpr } from '../shared/expr.mjs';
 import { createLruCache } from '../shared/fs.mjs';
-import { escapeHtml } from '../shared/text.mjs';
+import { escapeHtml, unmarked } from '../shared/text.mjs';
 
 export { evalExpr, exprNames, parseExpr };
 
@@ -13,12 +13,11 @@ const col = (c, d = 'ink') => VAR[c] || VAR[d];
 const tint = (c, a) => `rgba(${RGB[c] || RGB.ink},${a})`;
 const textWidth = (s, size, bold = false) => String(s ?? '').length * size * (bold ? 0.6 : 0.55);
 const r1 = (x) => Math.round(x * 10) / 10;
-const plain = (s) => String(s).replace(/\{[a-z]+\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1');
 
 function text(x, y, s, { size = 24, color = 'ink', weight = 400, anchor = 'middle', fill } = {}) {
   if (s === undefined || s === null || s === '') return '';
   return `<text class="f" x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"` +
-    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${escapeHtml(plain(s))}</text>`;
+    `${weight !== 400 ? ` font-weight="${weight}"` : ''} fill="${fill || col(color)}">${escapeHtml(unmarked(s))}</text>`;
 }
 const ln = (x1, y1, x2, y2, c, w = 4, ex = '') => `<line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${col(c)}" stroke-width="${w}"${ex}/>`;
 const svgPath = (d, c, w = 5, ex = '') => `<path class="d" d="${d}" fill="none" stroke="${col(c)}" stroke-width="${w}"${ex}/>`;

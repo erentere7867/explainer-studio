@@ -17,7 +17,8 @@ import { writeAtomic } from '../engine/shared/fs.mjs';
 import { runner } from '../engine/shared/testing.mjs';
 import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
-import { isRule, plainTex } from './cheat.mjs';
+import { unmarked } from '../engine/shared/text.mjs';
+import { isRule } from './cheat.mjs';
 import { openIdeas, wording } from './ideas.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
@@ -242,8 +243,9 @@ await test('the conversation: one per student, drawn as it was, searched by word
 });
 
 await test('a cheat sheet keeps rules, not one problem\'s arithmetic, and undoes the board\'s colours', () => {
-  assert.equal(plainTex('E = \\blue{\\frac{Q}{\\orange{4\\pi r^2}}}'), 'E = \\frac{Q}{4\\pi r^2}');
-  assert.deepEqual(['E = \\frac{Q}{4\\pi r^2}', 'E = 1350', 'r = 0.5', '\\text{C} / \\text{m} = \\text{N}', '{{E}} = k'].map(isRule), [true, false, false, false, false]);
+  assert.equal(unmarked('E = \\blue{\\frac{Q}{\\orange{4\\pi r^2}}}'), 'E = \\frac{Q}{4\\pi r^2}');
+  assert.equal(unmarked('{green#w|$\\dfrac{\\partial h}{\\partial x}$} is **the** ==slope==, $\\frac{|x|}{2}$'), '$\\dfrac{\\partial h}{\\partial x}$ is the slope, $\\frac{|x|}{2}$');
+  assert.deepEqual(['E = \\frac{Q}{4\\pi r^2}', 'E = 1350', 'r = 0.5', '\\text{C} / \\text{m} = \\text{N}', '{{E}} = k', '\\frac{\\partial h}{\\partial x} = 2$', '\\oint B dA = 0'].map(isRule), [true, false, false, false, false, false, true]);
 });
 
 // ── The server, end to end ──────────────────────────────────────────────────────────────────────
