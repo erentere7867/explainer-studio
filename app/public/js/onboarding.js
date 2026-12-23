@@ -3,7 +3,7 @@
 // (?step=…), so the phone's back button goes one question back.
 import { askBox } from './ask.js';
 import { ask as askAgent } from './agent.js';
-import { brand, fill, h, icon, plural } from './dom.js';
+import { brand, calm, enter, fill, h, icon, plural } from './dom.js';
 import { courseNamed, examSheet } from './exam-sheet.js';
 import { go } from './main.js';
 import { attempt, levelFields, profile, timeFields } from './memory.js';
@@ -18,26 +18,46 @@ const DEGREES = ['Medicine', 'Business', 'Economics', 'Computer science', 'Engin
 const SUBJECTS = ['Maths', 'Biology', 'Chemistry', 'Physics', 'Economics', 'Computer science', 'Statistics', 'Geography'];
 const GOALS = { exam: ['clock', 'A plan that ends on exam day'], class: ['calendar', 'A little each week'], homework: ['pen', 'Step by step, when you are stuck'], learn: ['sparkle', 'Pick a topic and go'] };
 const courses = () => store.memory.courses;
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TURN = 7000;
 const row = (glyph, title, sub, onclick) => h('button', { class: 'onb-row', onclick }, icon(glyph), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null), icon('chevron'));
 
 // ── The screens. Each returns { el, save?, stop? } and may change the foot through `foot({ next, off, run })`. ──────────
 
+/** Draws a board the way the tutor does: each line is drawn in turn, and words and shapes come as the pen reaches them. */
+function drawBoard(board) {
+  if (calm()) return;
+  const parts = [...board.querySelectorAll('path, text, circle, rect')], step = 2200 / parts.length;
+  parts.forEach((el, i) => {
+    const line = el.tagName === 'path' && !el.hasAttribute('stroke-dasharray') && el.getTotalLength(), dash = `${line} ${line}`;
+    el.animate(line ? [{ strokeDasharray: dash, strokeDashoffset: line, opacity: 0 }, { opacity: 1, offset: 0.05 }, { strokeDasharray: dash, strokeDashoffset: 0, opacity: 1 }] : [{ opacity: 0 }, { opacity: 1 }],
+      { duration: line ? Math.min(1400, 500 + line * 1.4) : 600, delay: 150 + i * step, easing: 'cubic-bezier(.4, 0, .3, 1)', fill: 'backwards' });
+  });
+}
+
 function welcome({ foot }) {
   let i = -1;
   const board = h('div', { class: 'onb-board' }), field = h('b'), said = h('p'), dots = h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, WELCOME_BOARDS.map(() => h('i')));
-  const turn = (n) => {
+  const show = (n) => {
     i = n % WELCOME_BOARDS.length;
     const [name, words, drawing] = WELCOME_BOARDS[i];
     board.innerHTML = drawing;
     field.textContent = name; said.textContent = words;
     [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
+    drawBoard(board);
   };
-  turn(0);
-  const timer = reduced() ? 0 : setInterval(() => turn(i + 1), 5000);
+  let timer = 0;
+  const wait = () => { clearTimeout(timer); if (!calm()) timer = setTimeout(turn, TURN); };
+  const turn = () => {
+    clearTimeout(timer);
+    const parts = [field, board, said], next = () => { show(i + 1); if (!calm()) [field, said].forEach((x) => x.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600 })); wait(); };
+    if (calm()) return next();
+    timer = setTimeout(next, 300);
+    parts.forEach((x) => x.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320 }));
+  };
+  show(0); wait();
   foot({ next: 'Get started' });
-  return { el: h('div', { class: 'onb-hero' }, h('button', { class: 'onb-show', 'aria-label': 'Show another subject', onclick: () => turn(i + 1) }, field, board, said, dots),
-    h('h1', { tabindex: -1 }, 'Whatever you’re studying, watch it click.'), h('p', { class: 'lead' }, 'Ask anything. A lesson draws itself on the board, and your tutor stays beside you.')), stop: () => clearInterval(timer) };
+  return { el: h('div', { class: 'onb-hero' }, h('button', { class: 'onb-show', 'aria-label': 'Show another subject', onclick: turn }, field, board, said, dots),
+    h('h1', { tabindex: -1 }, 'Whatever you’re studying, watch it click.'), h('p', { class: 'lead' }, 'Ask anything. A lesson draws itself on the board, and your tutor stays beside you.')), stop: () => clearTimeout(timer) };
 }
 
 function goal({ next }) {
@@ -52,14 +72,20 @@ function studying() {
   function subjects() {
     const has = (name) => courses().find((c) => c.name.toLowerCase() === name.toLowerCase());
     const input = h('input', { class: 'input', maxlength: 80, autocomplete: 'off', placeholder: 'Add a subject', 'aria-label': 'Add a subject' });
-    const toggle = (name) => attempt(async () => { const c = has(name); if (!c) await courseNamed(name); else if (!c.covers.length && !c.exams.length) await dropCourse(c.id); }).then(draw);
+    const picks = h('div', { class: 'onb-picks' }), sync = () => [...picks.children].forEach((b) => b.setAttribute('aria-pressed', String(!!has(b.textContent))));
+    const toggle = (name) => attempt(async () => { const c = has(name); if (!c) await courseNamed(name); else if (!c.covers.length && !c.exams.length) await dropCourse(c.id); }).then(() => (SUBJECTS.includes(name) ? sync() : draw()));
     fill(what, h('form', { class: 'add-row', onsubmit: (e) => { e.preventDefault(); if (input.value.trim() && !has(input.value.trim())) toggle(input.value); } }, input, h('button', { class: 'btn secondary', type: 'submit' }, 'Add')),
-      h('div', { class: 'onb-picks' }, [...new Set([...SUBJECTS, ...courses().map((c) => c.name)])].map((s) => h('button', { 'aria-pressed': String(!!has(s)), onclick: () => toggle(s) }, s, has(s) ? icon('check') : null))));
+      picks);
+    fill(picks, [...new Set([...SUBJECTS, ...courses().map((c) => c.name)])].map((s) => h('button', { onclick: () => toggle(s) }, s, icon('check'))));
+    sync();
   }
   function degree() {
-    const own = profile().level === 'self', input = h('input', { class: 'input onb-big', id: 'onb-major', maxlength: 80, autocomplete: 'off', placeholder: own ? 'Anything at all' : 'Your degree', value: profile().major, onchange: () => attempt(() => saveProfile({ major: input.value })) });
+    const own = profile().level === 'self', input = h('input', { class: 'input onb-big', id: 'onb-major', maxlength: 80, autocomplete: 'off', placeholder: own ? 'Anything at all' : 'Your degree', value: profile().major, onchange: () => attempt(() => saveProfile({ major: input.value })).then(sync) });
+    const picks = h('div', { class: 'onb-picks' }, DEGREES.map((d) => h('button', { onclick: () => attempt(() => saveProfile({ major: d })).then(() => { input.value = d; sync(); }) }, d, icon('check'))));
+    const sync = () => [...picks.children].forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === profile().major)));
+    sync();
     fill(what, h('label', { class: 'field', for: 'onb-major' }, h('span', {}, own ? 'What do you want to learn?' : 'Your degree'), input),
-      h('div', { class: 'onb-picks' }, DEGREES.map((d) => h('button', { 'aria-pressed': String(profile().major === d), onclick: () => attempt(() => saveProfile({ major: d })).then(draw) }, d, profile().major === d ? icon('check') : null))));
+      picks);
   }
   draw();
   return { el: [levelFields(draw), what] };
@@ -195,7 +221,7 @@ const STEPS = [
 let session = null; // what this run has read and asked so far
 export function welcomeView(root, params) {
   const single = params.get('at'), at = STEPS.find((s) => s.key === (single || params.get('step')) && (!s.on || s.on())) || STEPS[0];
-  if (single || !session || at.key === 'welcome') session = { upload: null, found: 0, checked: false };
+  if (single || !session || at.key === 'welcome') session = { upload: null, found: 0, checked: false, at: 0, bar: 0 };
   let current = null, run = null, busy = false;
   const bar = h('i'), track = h('div', { class: 'progress' }, bar), logo = h('div', { class: 'title' }, brand()), main = h('div', { class: 'onb-step' }), back = h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => move(-1) }, icon('left')), skip = h('button', { class: 'btn quiet sm', onclick: () => (at.key === 'welcome' ? leave() : move(1)) }, at.key === 'welcome' ? 'Close' : 'Skip');
   const nextBtn = h('button', { class: 'btn primary block', onclick: press }), footer = h('div', { class: 'onb-foot' }, nextBtn);
@@ -216,12 +242,14 @@ export function welcomeView(root, params) {
   async function show() {
     if (at.key === 'ready') await attempt(() => saveProfile({ onboarded: true })); // reaching the end counts, whatever is tapped there
     const list = shown(), i = list.indexOf(at), text = (x) => (typeof x === 'function' ? x() : x);
-    bar.style.width = `${(100 * i) / (list.length - 1)}%`;
+    const width = (100 * i) / (list.length - 1);
+    bar.style.width = `${session.bar}%`; void bar.offsetWidth; bar.style.width = `${width}%`; // goes on from the last screen
     back.hidden = track.hidden = !i; logo.hidden = !!i; skip.hidden = at.key === 'ready' || (at.key === 'welcome' && !profile().onboarded); // whoever redoes the setup can turn back
     foot({ next: 'Continue' });
     current = at.make({ foot, next: () => move(1), leave, session });
     fill(main, at.title ? [h('h1', { tabindex: -1 }, text(at.title)), h('p', { class: 'lead' }, text(at.lead))] : null, current.el);
-    main.classList.remove('in'); void main.offsetWidth; main.classList.add('in');
+    enter(main, i < session.at ? 'in-back' : 'in');
+    Object.assign(session, { at: i, bar: width });
     main.closest('.scroll')?.scrollTo(0, 0);
     main.querySelector('h1').focus({ preventScroll: true });
   }

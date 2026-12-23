@@ -1,7 +1,7 @@
 // Home (#/): how long until the exam, the week, and today as a path: what is done, what is next, what follows.
 // Everything shown comes from the student's own exams, courses and work.
 import { ask as askAgent } from './agent.js';
-import { cleanQText, fill, h, icon, plural, rich, skel } from './dom.js';
+import { cleanQText, enter, fill, h, icon, plural, rich, skel } from './dom.js';
 import { go } from './main.js';
 import { nextExam, runStep, stepRow, weekStrip } from './plan.js';
 import { loadStudy, recentLessons, store, titleOf } from './store.js';
@@ -69,7 +69,7 @@ function headline(exam, steps) {
 
 export function createToday() {
   const head = h('header', { class: 'today-head' }), week = h('div'), plan = h('div', { class: 'today-plan' }), el = h('section', { class: 'today', 'aria-label': 'Today' }, head, week, plan);
-  let key = '';
+  let key = '', drawn = false;
   const load = () => {
     fill(plan, skel(120), skel(64), skel(64));
     loadStudy().then(draw).catch(() => { if (!store.study) fill(plan, h('div', { class: 'rest-day' }, h('p', {}, 'Your plan didn’t load.'), h('button', { class: 'btn secondary', onclick: load }, 'Try again'))); });
@@ -84,6 +84,8 @@ export function createToday() {
     fill(head, headline(exam, steps));
     fill(week, exam || store.memory.courses.length ? weekStrip() : null);
     fill(plan, path(steps) || planStart(exam));
+    if (!drawn) enter(el);
+    drawn = true;
   }
   return { el, draw };
 }

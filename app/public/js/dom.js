@@ -24,6 +24,13 @@ export function h(tag, attrs = {}, ...kids) {
 }
 
 export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Plays an element's entrance once: the class starts it and goes when it is over, so a later redraw does not play it again. */
+export function enter(el, cls = 'enter') {
+  clearTimeout(el.entering);
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  el.entering = setTimeout(() => el.classList.remove(cls), 1400);
+}
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const autoGrow = (ta, max) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, max)}px`; };
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
