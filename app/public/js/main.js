@@ -3,7 +3,7 @@ import { agentView } from './agent.js';
 import { calendarView } from './calendar.js';
 import { cheatView } from './cheat.js';
 import { courseView, coursesView } from './courses.js';
-import { h, icon, toast } from './dom.js';
+import { enter, h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { memoryView } from './memory.js';
@@ -22,7 +22,18 @@ const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
   h('span', { class: 'nav-glyph' }, icon(glyph), key === 'study' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
-nav.append(...Object.values(places));
+// The highlight behind the current tab: one element that slides from tab to tab.
+const pill = h('i', { class: 'nav-pill', 'aria-hidden': 'true' }), wide = matchMedia('(min-width: 1024px)');
+nav.append(pill, ...Object.values(places));
+function movePill() {
+  const on = nav.querySelector('[aria-current]'), glyph = on?.firstChild;
+  if (!on?.offsetWidth) return;
+  const [x, y, box] = wide.matches ? [on.offsetLeft, on.offsetTop, on] : [on.offsetLeft + glyph.offsetLeft, on.offsetTop + glyph.offsetTop, glyph];
+  Object.assign(pill.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px`, transform: `translate(${x}px, ${y}px)` });
+  requestAnimationFrame(() => pill.classList.add('placed')); // the first time it is simply there
+}
+addEventListener('resize', movePill);
+document.fonts?.ready.then(movePill);
 
 function syncDueBadge() {
   const n = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0;
@@ -37,7 +48,7 @@ function drawNav(view) {
   nav.hidden = !place;
   document.body.classList.toggle('has-nav', !!place);
   for (const [key, el] of Object.entries(places)) key === place ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
-  if (place) { syncDueBadge(); loadStudy().catch(() => {}); }
+  if (place) { movePill(); syncDueBadge(); loadStudy().catch(() => {}); }
 }
 
 export function go(path, { replace = false } = {}) {
@@ -67,6 +78,7 @@ function route() {
   else if (store.memory && path === '/memory') leave = memoryView(app);
   else { leave = homeView(app); onHome = path !== '/welcome'; }
   app.dataset.view = path.split('/')[1] || 'home';
+  enter(app);
   drawNav(welcome ? 'welcome' : onHome ? 'home' : app.dataset.view);
 }
 

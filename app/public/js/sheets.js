@@ -1,5 +1,5 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
-import { cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
+import { calm, cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
@@ -10,7 +10,10 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
 
 export function sheet({ title, body, foot, label, cls = '', onClose = () => {} }) {
   const prev = document.activeElement;
-  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); onClose(); };
+  const close = () => {
+    if (wrap.inert) return;
+    wrap.inert = true; wrap.classList.add('closing'); setTimeout(() => wrap.remove(), calm() ? 0 : 220);
+    document.removeEventListener('keydown', onKey); prev?.focus?.(); onClose(); };
   const onKey = (e) => {
     if (e.key === 'Escape') return close();
     if (e.key !== 'Tab') return;

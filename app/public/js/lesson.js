@@ -1,7 +1,7 @@
 // Lesson view (#/l/<upload>/<part>): 1920×1080 player, scrub/chapters, pinch-zoom, ink bar, versions, and tutor.
 import { canCheckAnswer, diagHint, getAnswerState, onAnswerChange, submitAnswer } from './answer.js';
 import { createBoard, createInkBar } from './board.js';
-import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, toast } from './dom.js';
+import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, svg, toast } from './dom.js';
 import { createExploreOverlay, findExplorables } from './explore.js';
 import { go } from './main.js';
 import { learn, solve, styleSwitch } from './start.js';
@@ -14,7 +14,7 @@ const hintOnce = (key, text) => { if (!pref(key, false)) toast(text, 0, { label:
 
 export function lessonView(root, jobId, part) {
   let P = null, st = { t: 0, dur: 0, playing: false }, boards = [], shown = null, poster = null;
-  let picturesShown = false, failedNote = false, lastSave = 0;
+  let barAt = 3, picturesShown = false, failedNote = false, lastSave = 0;
   let zoom = { scale: 1, x: 0, y: 0 }, pinchStart, fullscreenFit, tutorBeforeFocus = false;
   let lastTitleKey = '', lastDrawRev = -1, dragging = false, lastBoard = -1, rev = -1, calmTimer = 0, ending = null, alive = true;
   let lastPlaying = null, lastRate = null, lastDur = -1, lastSec = -1, lastSaid = null, lastCtxKey = '';
@@ -474,11 +474,17 @@ export function lessonView(root, jobId, part) {
       return h('div', { class: 'building' }, h('div', { class: 'inner' }, h('h3', {}, 'This lesson could not be made'), h('p', {}, whyFailed(l.error)),
         h('div', {}, h('button', { class: 'btn secondary sm', onclick: () => go(`/u/${jobId}`) }, l.explanation === 'topic' ? 'Back' : 'Back to the questions'))));
     }
-    return h('div', { class: 'building' }, h('div', { class: 'inner' },
+    // The card is made anew on every step: the pen and the bar go on from where they were.
+    const bar = h('i', { style: { width: `${barAt}%` } }), pen = svg('svg', { class: 'pen-line', viewBox: '0 0 240 60', 'aria-hidden': 'true' }), line = svg('path', { d: 'M6 30C26 2 46 2 66 30S106 58 126 30 166 2 186 30 220 52 234 30', pathLength: 100 });
+    line.style.animationDelay = `-${Date.now() % 7000}ms`;
+    pen.append(line);
+    barAt = Math.max(3, l.progress || 0);
+    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = `${barAt}%`; }));
+    return h('div', { class: 'building' }, h('div', { class: 'inner' }, l.status === 'running' ? pen : null,
       h('h3', {}, l.design?.title ? rich(l.design.title) : l.status === 'queued' ? 'Waiting for the lesson before it' : 'Creating your lesson'),
       l.design?.hook ? h('p', { class: 'hook' }, rich(l.design.hook)) : null,
       l.status === 'running' ? h('p', {}, 'It starts on its own in a moment. You can leave and come back.') : null,
-      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } })), styles(l)));
+      h('div', { class: 'progress' }, bar), styles(l)));
   }
 
   function loadPage(l) {

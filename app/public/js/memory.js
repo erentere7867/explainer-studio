@@ -14,7 +14,8 @@ export const attempt = async (f) => { try { await f(); return true; } catch (e) 
 
 function choices(label, key, items, { clearable = false, onChange } = {}) {
   const box = h('div', { class: `opts n${items.length}`, role: 'group', 'aria-label': label });
-  const draw = () => fill(box, items.map(([v, text, sub]) => h('button', { class: 'opt', 'aria-pressed': String(profile()[key] === v), onclick: async () => {
+  const draw = () => items.forEach(([v], i) => box.children[i].setAttribute('aria-pressed', String(profile()[key] === v)));
+  fill(box, items.map(([v, text, sub]) => h('button', { class: 'opt', onclick: async () => {
     const next = clearable && profile()[key] === v ? (key === 'year' ? null : '') : v;
     if (await attempt(() => saveProfile({ [key]: next }))) { draw(); onChange?.(); }
   } }, text, sub ? h('small', {}, sub) : null)));
@@ -34,10 +35,11 @@ const TIMES = [[30, '30 min', 'Light'], [60, '1 hour', 'Steady'], [120, '2 hours
 /** How long a day, and which days. */
 export function timeFields() {
   const days = h('div', { class: 'day-picks', role: 'group', 'aria-label': 'Study days' });
-  const draw = () => fill(days, [1, 2, 3, 4, 5, 6, 0].map((d) => {
-    const date = new Date(2024, 0, 7 + d), off = profile().rest.includes(d);
-    return h('button', { 'aria-pressed': String(!off), 'aria-label': date.toLocaleDateString(undefined, { weekday: 'long' }), onclick: async () => {
-      if (await attempt(() => saveProfile({ rest: off ? profile().rest.filter((x) => x !== d) : [...profile().rest, d] }))) draw();
+  const week = [1, 2, 3, 4, 5, 6, 0], off = (d) => profile().rest.includes(d), draw = () => week.forEach((d, i) => days.children[i].setAttribute('aria-pressed', String(!off(d))));
+  fill(days, week.map((d) => {
+    const date = new Date(2024, 0, 7 + d);
+    return h('button', { 'aria-label': date.toLocaleDateString(undefined, { weekday: 'long' }), onclick: async () => {
+      if (await attempt(() => saveProfile({ rest: off(d) ? profile().rest.filter((x) => x !== d) : [...profile().rest, d] }))) draw();
     } }, date.toLocaleDateString(undefined, { weekday: 'narrow' }));
   }));
   draw();

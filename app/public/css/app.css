@@ -27,7 +27,7 @@
   --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-xl: 26px; --r-full: 999px;
   --touch: 44px; --bar: 60px; --tutor-w: 360px; --thumbs-h: 112px;
   --nav: 76px; --nav-h: 64px; --dock: calc(var(--nav-h) + 20px + var(--safe-b)); --w-read: 760px; --w-wide: 1080px;
-  --ease: cubic-bezier(.2, .7, .2, 1); --spring: cubic-bezier(.16, 1, .3, 1); --fast: 150ms; --med: 220ms; --slow: 280ms;
+  --ease: cubic-bezier(.2, .7, .2, 1); --spring: cubic-bezier(.16, 1, .3, 1); --soft: cubic-bezier(.32, .72, .24, 1); --fast: 150ms; --med: 220ms; --slow: 280ms;
   --board: #000;
   --sans: 'Host Grotesk', system-ui, -apple-system, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -233,10 +233,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .page { max-width: var(--w-wide); margin: 0 auto; padding: var(--s7) calc(var(--s6) + var(--safe-r)) calc(var(--s8) + var(--safe-b)) calc(var(--s6) + var(--safe-l)); }
 .page.agent-page, .page.review-page { max-width: var(--w-read); }
 .page.onb { max-width: 600px; padding-top: clamp(var(--s6), 9vh, 96px); }
-.page.home > *, .page.courses-page > *, .page.review-page > *, .page.mem > * { animation: rise var(--med) var(--spring) both; }
-.page.home > :nth-child(2), .page.review-page > :nth-child(2) { animation-delay: 35ms; }
-.page.home > :nth-child(3), .page.review-page > :nth-child(3) { animation-delay: 70ms; }
-.page.home > :nth-child(n+4), .page.review-page > :nth-child(n+4) { animation-delay: 105ms; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
 .page h1 { margin: 0; font: var(--h-weight) clamp(24px, 3vw, 30px)/1.15 var(--display); letter-spacing: var(--h-track); overflow-wrap: anywhere; }
@@ -735,8 +731,6 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 
 /* onboarding & memory */
 .onb-step { min-width: 0; }
-.onb-step.in { animation: step-in var(--med) var(--ease) both; }
-@keyframes step-in { from { opacity: 0; transform: translateY(6px); } }
 .onb-step h1 { margin-bottom: var(--s3); text-wrap: balance; outline: none; }
 .onb-step .lead { margin: 0 0 var(--s6); color: var(--muted); font-size: var(--fs-md); max-width: 46ch; }
 .onb-foot { display: flex; justify-content: center; align-items: center; gap: var(--s3); flex: none; padding: var(--s3) max(var(--s4), calc((100% - 600px) / 2 + var(--s6))) calc(var(--s3) + var(--safe-b)); border-top: 1px solid var(--line); background: var(--bg); }
@@ -1136,6 +1130,62 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .practise-now h2 { font-size: var(--fs-xl); }
 .practise-now p { color: var(--ink-2); }
 
+/* Motion: slow to settle, never in the way. Entrances play once a visit (dom.js enter()); only the next step on Home, the tutor's
+   mark and a lesson being made keep moving. None of it runs for someone who asked for less motion. */
+.nav-pill { display: none; }
+:root:not([data-look]) .nav-pill { position: absolute; top: 0; left: 0; display: block; border-radius: var(--r-full); background: var(--accent-soft); }
+:root:not([data-look]) .nav-item[aria-current], :root:not([data-look]) .nav-item[aria-current] .nav-glyph { background: none; }
+@media (min-width: 1024px) { :root:not([data-look]) .nav-pill { background: var(--surface-3); } }
+.pen-line { justify-self: center; width: 180px; height: 45px; fill: none; stroke: #7cc3ee; stroke-width: 3; stroke-linecap: round; }
+.path .now .dot::after { content: ''; grid-area: 1 / 1; width: 26px; height: 26px; border-radius: 50%; background: var(--cta); opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-pill.placed { transition: transform .5s var(--soft), width .5s var(--soft); }
+  .nav-item { transition: background var(--med), color .35s; }
+  .opt, .onb-row, .onb-picks button, .day-picks button, .week b, .start-row { transition: background .3s var(--soft), color .3s, border-color .3s, transform .25s var(--soft); }
+  .onb-row:active, .onb-picks button:active, .day-picks button:active, .start-row:active, .course:active, .upload:active { transform: scale(.98); }
+
+  .enter .page > * { animation: rise .55s var(--soft) both; }
+  .enter .page > :nth-child(2) { animation-delay: 60ms; }
+  .enter .page > :nth-child(3) { animation-delay: 120ms; }
+  .enter .page > :nth-child(n+4) { animation-delay: 180ms; }
+  .enter .page.onb > *, .enter .page.home > .today, .enter .page.agent-page > * { animation: none; }
+  .enter .meter > i { animation: grow .9s .25s var(--soft) both; transform-origin: left; }
+  @keyframes grow { from { transform: scaleX(0); } }
+
+  .today.enter .today-head { animation: rise .6s var(--soft) both; }
+  .today.enter .countdown b { animation: settle .8s var(--soft) both; transform-origin: left bottom; }
+  @keyframes settle { from { opacity: 0; transform: translateY(10px) scale(.94); } }
+  .today.enter .week button { animation: rise .5s calc(120ms + 35ms * var(--i, 0)) var(--soft) both; }
+  .today.enter .path-item, .today.enter .rest-day, .today.enter .starts > *, .today.enter .plan-start { animation: rise .6s calc(260ms + 80ms * var(--i, 0)) var(--soft) both; }
+  .today.enter .path-item::before { animation: down .6s calc(420ms + 80ms * var(--i, 0)) var(--soft) both; transform-origin: top; }
+  @keyframes down { from { transform: scaleY(0); } }
+  .today.enter .pic i { animation: grow .9s .6s var(--soft) both; transform-origin: left; }
+  .week :nth-child(2), .path > :nth-child(2), .starts > :nth-child(2) { --i: 1; } .week :nth-child(3), .path > :nth-child(3), .starts > :nth-child(3) { --i: 2; }
+  .week :nth-child(4), .path > :nth-child(4), .starts > :nth-child(4) { --i: 3; } .week :nth-child(5), .path > :nth-child(5) { --i: 4; }
+  .week :nth-child(6), .path > :nth-child(6) { --i: 5; } .week :nth-child(7), .path > :nth-child(n+7) { --i: 6; }
+  .path .now .dot::after { animation: breathe 4.5s ease-out infinite; }
+  @keyframes breathe { 0% { opacity: .35; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.9); } }
+
+  .onb-step.in, .onb-step.in-back { animation: glide .5s var(--soft) both; --from: 28px; }
+  .onb-step.in-back { --from: -28px; }
+  @keyframes glide { from { opacity: 0; transform: translateX(var(--from)); } }
+  .onb-step.in .onb-list > *, .onb-step.in .onb-picks > *, .onb-step.in .onb-week li, .onb-step.in .group { animation: rise .5s var(--soft) both; }
+  .onb-step.in .onb-list > :nth-child(2), .onb-step.in .onb-week li:nth-child(2), .onb-step.in .onb-picks > :nth-child(n+3) { animation-delay: 70ms; }
+  .onb-step.in .onb-list > :nth-child(3), .onb-step.in .onb-week li:nth-child(3), .onb-step.in .onb-picks > :nth-child(n+6) { animation-delay: 140ms; }
+  .onb-step.in .onb-list > :nth-child(n+4), .onb-step.in .onb-week li:nth-child(n+4), .onb-step.in .onb-picks > :nth-child(n+8) { animation-delay: 210ms; }
+  .onb-dots i.on { background: #4a505d; overflow: hidden; }
+  .onb-dots i.on::after { content: ''; display: block; height: 100%; border-radius: inherit; background: #f3f4f7; transform-origin: left; animation: grow 7s linear both; }
+
+  .agent-welcome .avatar.big { animation: float 6s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-4px); } }
+  .pen-line path { stroke-dasharray: 100; animation: pen-line 7s ease-in-out infinite; }
+  @keyframes pen-line { 0% { stroke-dashoffset: 100; opacity: 1; } 55%, 72% { stroke-dashoffset: 0; opacity: 1; } 92% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: 100; opacity: 0; } }
+  .sheet-wrap.closing .scrim { opacity: 0; transition: opacity .22s; }
+  .sheet-wrap.closing .sheet { opacity: 0; transform: translateY(24px); transition: transform .22s ease-in, opacity .2s; animation: none; }
+  .start-ask > * { animation: rise .45s var(--soft) both; }
+}
+.sheet-wrap.closing { pointer-events: none; }
+
 /* The first run. */
 .onb-bar { gap: var(--s3); }
 .onb-bar .progress { flex: 1; max-width: 600px; margin-inline: auto; }
@@ -1156,7 +1206,8 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .onb-picks { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .onb-picks button { display: inline-flex; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s4); border: 0; border-radius: var(--pill); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
 .onb-picks button[aria-pressed=true] { background: var(--accent-soft); }
-.onb-picks svg { width: 18px; height: 18px; color: var(--accent); }
+.onb-picks svg { width: 0; height: 18px; margin-left: calc(-1 * var(--s2)); opacity: 0; color: var(--accent); transition: width var(--med) var(--soft), opacity var(--med), margin var(--med) var(--soft); }
+.onb-picks [aria-pressed=true] svg { width: 18px; margin-left: 0; opacity: 1; }
 .onb-step .group { margin-bottom: var(--s5); }
 .onb-show { display: grid; gap: var(--s3); width: 100%; margin-bottom: var(--s4); padding: var(--s5) var(--s4); border: 0; border-radius: var(--r-xl); background: var(--board); color: #cdd1da; font: inherit; text-align: left; cursor: pointer; }
 .onb-show > b { color: #7cc3ee; font-weight: 600; }
