@@ -6,7 +6,7 @@ import { settingsFor } from '../../engine/settings.mjs';
 import { planOf, quotaCheck } from '../entitlements.mjs';
 import { httpError, parseMultipart, readJson, reply } from '../http.mjs';
 import { clip } from '../sqlite.mjs';
-import { EXPECTED, STEPS } from '../state.mjs';
+import { EXPECTED } from '../state.mjs';
 
 const MB = 1024 * 1024;
 
@@ -14,7 +14,7 @@ export function createJobsRoutes({ config, db, ledger, sse, jobs, ideas, memory 
   const tooMany = () => httpError(429, `${config.UPLOADS_PER_HOUR} uploads an hour at most; try again a little later`);
   return async function handleJobsRoute(req, res, url, user) {
     const p = url.pathname, is = (method, path) => req.method === method && p === path;
-    if (is('GET', '/api/settings')) return reply(res, 200, { settings: settingsFor(config.NARRATOR), styles: QUESTION_STYLES, steps: STEPS, expectedBoards: EXPECTED });
+    if (is('GET', '/api/settings')) return reply(res, 200, { settings: settingsFor(config.NARRATOR), styles: QUESTION_STYLES, expectedBoards: EXPECTED });
     if (is('GET', '/api/jobs')) return reply(res, 200, jobs.libraryPayload(user));
     if (is('GET', '/api/events')) {
       const { jobs: list, ...status } = jobs.libraryPayload(user);

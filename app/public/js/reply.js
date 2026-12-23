@@ -15,10 +15,7 @@ export function renderReply(pieces) {
   // Formulas also come as \[…\] and \(…\), or spread over lines.
   const text = pieces.map((p) => (p.flag ? `\u0000${marked.push({ ...p, text: clean(p.text) }) - 1}\u0000` : clean(p.text))).join('')
     .replace(/\\\[([\s\S]+?)\\\]/g, '$$$$$1$$$$').replace(/\\\((.+?)\\\)/g, '$$$1$$').replace(/\$\$[^$]+\$\$/g, (m) => m.replace(/\s*\n\s*/g, ' '));
-  const numberEl = (p, child = p.text) => h('span', {
-    class: p.flag === 'computed' ? 'num computed' : 'num unverified',
-    title: p.flag === 'computed' ? `Verified: ${p.expr}` : 'Not a value computed for this lesson: check it',
-  }, child);
+  const numberEl = (p, child = p.text) => (p.flag === 'unverified' ? h('span', { class: 'num unverified', title: 'Double-check this number' }, child) : child);
   const formula = (src, display) => {
     let flag = null;
     const plain = src.replace(/\u0000(\d+)\u0000/g, (_, i) => {

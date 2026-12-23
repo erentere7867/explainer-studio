@@ -26,7 +26,7 @@ function courseCard(c) {
 export function courseGrid() {
   if (!store.memory) return null;
   const { courses } = store.memory, loose = jobsIn('none').length;
-  if (!courses.length) return h('button', { class: 'course add', onclick: editCourses }, h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'With what a course covers and when its exam is, every day gets its plan.')), icon('chevron'));
+  if (!courses.length) return h('button', { class: 'course add', onclick: editCourses }, h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Add an exam date and get a study plan for every day.')), icon('chevron'));
   return h('div', { class: 'courses' }, courses.map(courseCard), loose ? h('button', { class: 'course', onclick: () => go('/c/none') }, h('span', { class: 'course-name' }, h('b', {}, 'No course'), h('span', { class: 'course-line' }, plural(loose, 'item'))), icon('chevron')) : null);
 }
 

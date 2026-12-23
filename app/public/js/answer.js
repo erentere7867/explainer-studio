@@ -62,7 +62,7 @@ function revealAnswer(solved) {
 
 export function answerCard({ onPractice }) {
   let solved = null, key = '', mounted = false;
-  const el = h('section', { class: 'answer-card', hidden: true, 'aria-label': 'Verified answer' });
+  const el = h('section', { class: 'answer-card', hidden: true, 'aria-label': 'Answer' });
 
   const unsub = onAnswerChange((k) => {
     if (mounted && !el.isConnected) { unsub(); return; }
@@ -75,7 +75,7 @@ export function answerCard({ onPractice }) {
     el.hidden = false;
     const st = readState(key);
     const result = [solved.option && `Option ${solved.option}`, Number.isFinite(solved.value) && `${show(solved.value)}${solved.unit ? ` ${solved.unit}` : ''}`].filter(Boolean).join(' · ');
-    const head = h('div', { class: 'answer-head' }, h('span', { class: 'answer-badge' }, icon('check'), 'Verified'), h('b', {}, 'Answer'));
+    const head = h('div', { class: 'answer-head' }, h('b', {}, 'Answer'));
 
     if (!st.open) {
       const input = h('input', {
@@ -115,7 +115,7 @@ export function answerCard({ onPractice }) {
           ? h('p', { class: 'answer-verdict bad' }, icon('close'), slipText({ ...st.diag, unit: solved.unit }) || 'Not quite. The steps are below.')
           : null,
       h('p', { class: 'answer-result' }, result),
-      solved.key ? h('p', { class: 'answer-trap' }, `Your sheet says ${solved.key}. Worked out twice by code, it is ${solved.option}.`) : null,
+      solved.key ? h('p', { class: 'answer-trap' }, `Your sheet says ${solved.key}. We get ${solved.option}.`) : null,
     ];
     if (solved.idea) parts.push(h('p', { class: 'answer-idea' }, rich(solved.idea)));
     if (solved.steps?.length) parts.push(h('ol', { class: 'answer-steps' }, ...solved.steps.map((s) => h('li', {}, rich(s)))));

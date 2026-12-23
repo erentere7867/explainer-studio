@@ -1,6 +1,6 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {}, steps: null, expectedBoards: null, account: null, memory: null, study: null };
+export const store = { jobs: [], loaded: false, settings: [], styles: {}, expectedBoards: null, account: null, memory: null, study: null };
 export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick', topic: 'Lesson' };
 export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve', topic: 'Lesson' };
 /** Where a student stands on an idea, in words. */
@@ -64,13 +64,12 @@ export function hrefOf(j) {
 
 export function whyFailed(error) {
   const m = String(error || '');
-  if (/server restart/i.test(m)) return 'The server restarted while it was being made. Start it again.';
-  if (/nothing happened for/i.test(m)) return 'It stopped responding while being written. Start it again.';
-  if (/credit|allowance|limit|plan/i.test(m)) return m;
-  if (/tts|voice|narrat|speech|kokoro|audio/i.test(m)) return 'The narration could not be recorded. Try again in a minute.';
-  if (/timed? ?out|ECONN|fetch failed|network|5\d\d/i.test(m)) return 'The model did not answer in time. Try again in a minute.';
-  if (!m || /^stopped \(exit/.test(m)) return 'Something went wrong while it was being written. Try again.';
-  return `${m.length > 180 ? `${m.slice(0, 178)}…` : m}${/[.!?]$/.test(m) ? '' : '.'} Try again.`;
+  if (/server restart/i.test(m)) return 'It was interrupted. Start it again.';
+  if (/nothing happened for/i.test(m)) return 'It got stuck. Start it again.';
+  if (/allowance is used|you have used your/i.test(m)) return m;
+  if (/tts|voice|narrat|speech|kokoro|audio/i.test(m)) return 'The sound could not be added. Try again in a minute.';
+  if (/timed? ?out|ECONN|fetch failed|network|5\d\d/i.test(m)) return 'It took too long. Try again in a minute.';
+  return 'Something went wrong. Try again.';
 }
 
 export function titleOf(j) {
@@ -172,7 +171,7 @@ export const currentSettings = () => Object.fromEntries(store.settings.map((s) =
 export async function loadSettings() {
   try {
     const d = await api('/api/settings');
-    Object.assign(store, { settings: d.settings, styles: d.styles, steps: d.steps || null, expectedBoards: d.expectedBoards || null });
+    Object.assign(store, { settings: d.settings, styles: d.styles, expectedBoards: d.expectedBoards || null });
     emit();
   } catch (e) { console.warn(e); }
 }

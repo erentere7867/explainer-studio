@@ -70,7 +70,7 @@ export function playRound({ into, body, offers = () => [], onEnd = () => {}, scr
   let round = null, count = 0, answered = 0, right = 0, closed = false;
   into.append(note);
   const over = () => { if (closed && count && answered === count) { loadStudy({ force: true }).catch(() => {}); onEnd({ right, of: count, missed: [...missed] }); } };
-  const describe = (problem = '') => fill(note, closed ? null : typing(), problem ? `${problem} ` : closed ? `${plural(count, 'question')}. Two tries each; every answer is worked out by code.` : ` ${count ? 'Checking the next one…' : 'Writing questions and checking their answers…'}`);
+  const describe = (problem = '') => fill(note, closed ? null : typing(), problem ? `${problem} ` : closed ? `${plural(count, 'question')}. Two tries each.` : ` ${count ? 'Next one coming up…' : 'Creating your questions…'}`);
   const again = (q, el) => h('button', { class: 'btn soft sm', onclick: async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
