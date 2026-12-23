@@ -235,8 +235,8 @@ cd mobile && npm ci && APP_PUBLIC_URL=https://your-domain npx cap sync
   - `GOOGLE_REVERSED_CLIENT_ID` is a build setting that fills the URL scheme in `Info.plist`.
   - The bundle id is `app.grademaxx` unless `APP_ID` changes it.
 - GitHub Actions: `.github/workflows/phone-apps.yml` runs only when started by hand. It builds a debug APK (kept 7
-  days as a download on the run's page) and, if ticked, an iOS simulator build with no signing, which shows the
-  project compiles. GitHub starts a hand-run workflow only if the file is also on the default branch (`main`);
+  days as a download on the run's page) and, if ticked, an unsigned iPhone and iPad app (`.ipa`, also
+  7 days) that Sideloadly or AltStore signs with your own Apple ID and installs. GitHub starts a hand-run workflow only if the file is also on the default branch (`main`);
   after that, Run workflow lets you pick `claude/launch-accounts` and asks for the site address. On a private repo,
   macOS minutes count ten times.
 
