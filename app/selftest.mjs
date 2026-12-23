@@ -152,10 +152,18 @@ await test('what to do next: foundations first, a lesson before its practice, sp
   let known = step(null, { kind: 'watched', at: now - 30 * DAY });
   for (let i = 0; i < 3; i++) known = step(known, { kind: 'answer', o: 1, at: now - (20 - i) * DAY });
   assert.equal(plan({ states: new Map([['z', known]]) }).days.flatMap((d) => d.steps).filter((s) => s.kind === 'review').length, 1);
+  // Two hours a day, never on a Friday (2026-12-11) or Sunday: the time is used, never passed, and days off stay empty.
+  const own = plan({ minutes: 120, rest: [5, 0], courses: [{ id: 'k', name: 'K', exam: exam('2026-12-20'), ideas: Array.from({ length: 12 }, (_, i) => `i${i}`) }] });
+  assert.ok(own.days.every((d) => d.minutes <= 120 && ![5, 0].includes(new Date(`${d.date}T12:00Z`).getUTCDay())));
+  assert.ok(own.days.some((d) => d.minutes >= 60) && own.days.flatMap((d) => d.steps).some((s) => s.title === 'Mixed practice') && !own.left.length);
 });
 
 await test('memory: notes stay few and never say the same twice; a course keeps what it covers in order', () => {
   const m = openMemory(memoryDb()), c = m.addCourse('u', { name: 'EM', exam: '2999-01-10' });
+  m.setProfile('u', { goal: 'exam', minutes: 120, rest: [5, 0] });
+  const { goal, minutes, rest } = m.setProfile('u', { major: 'Medicine' }).profile;
+  assert.deepEqual([goal, minutes, rest], ['exam', 120, [0, 5]]);
+  for (const bad of [{ goal: 'x' }, { minutes: 5 }, { rest: [0, 1, 2, 3, 4, 5, 6] }, { rest: [9] }]) assert.throws(() => m.setProfile('u', bad), { status: 400 });
   assert.equal(c.exam, '2999-01-10');
   assert.throws(() => m.addCourse('u', { name: 'em' }), { status: 409 });
   assert.throws(() => m.addExam('u', c.id, { date: '2026-02-30' }), /real date/);
@@ -571,6 +579,37 @@ try {
     assert.equal((await call('/api/account', { method: 'DELETE' })).status, 400); // the owner stays
   });
 
+  await test('the first run turns a syllabus into a course with its exam, topics and a plan', async () => {
+    as.fresh = await signIn(base, 'fresh@test.test', data);
+    const { chromium } = await import('playwright'), browser = await chromium.launch();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), page = await ctx.newPage(), next = () => page.locator('.onb-foot .btn').click();
+      page.setDefaultTimeout(10000);
+      await ctx.addCookies([{ name: 'sid', value: as.fresh.slice(4), url: base }]);
+      await page.goto(`${base}/#/`);
+      await next();
+      await page.getByText('Pass an exam').click();
+      await page.getByText('University').click();
+      await page.getByText('Medicine').click();
+      await next();
+      await page.locator('input[type=file]').first().setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
+      await page.getByText('3 topics and 1 exam found').waitFor();
+      await next();
+      await page.getByText('We found these').waitFor();
+      await next();
+      await page.getByText('2 hours').click();
+      await next();
+      await page.locator('.quiz-card').first().waitFor();
+      await next();
+      await page.locator('.onb-week li').first().waitFor();
+      const { courses: [made], profile } = await get('/api/memory', 'fresh');
+      assert.deepEqual([made.name, made.covers.length, made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 3, ['2999-01-21'], 120, 'exam', 'Medicine', true]);
+      await page.getByText('Look around first').click();
+      await page.locator('.path-item.now').waitFor();
+      assert.match(await page.locator('.today-head h1').innerText(), /days to your\s+Physiology midterm/);
+    } finally { await browser.close(); }
+  });
+
   await test('every page opens on an iPad and a phone without an error, and a question beside a lesson is answered there', async () => {
     await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });
     const { chromium } = await import('playwright'), browser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
@@ -579,7 +618,7 @@ try {
         const ctx = await browser.newContext({ viewport, hasTouch: true }), page = await ctx.newPage(), problems = [];
         await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
         page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/404/.test(m.text())) problems.push(m.text()); });
-        for (const [path, sign] of [['/', '.today-head h1'], ['/courses', '.course'], [`/c/${course.id}`, '.cover-row'], ['/practice', '.review-intro'], [`/practice?mode=exam&course=${course.id}`, '.setup-grid'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${first.id}`, '.q'], [`/s/${first.id}/${first.part}`, '.study-card'], [`/l/${first.id}/${first.part}`, '.lesson-main iframe']]) {
+        for (const [path, sign] of [['/', '.today-head h1'], ['/courses', '.course'], ['/study', '.week'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.cover-row'], ['/practice', '.review-intro'], [`/practice?mode=exam&course=${course.id}`, '.setup-grid'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${first.id}`, '.q'], [`/s/${first.id}/${first.part}`, '.study-card'], [`/l/${first.id}/${first.part}`, '.lesson-main iframe']]) {
           await page.goto(`${base}/#${path}`); await page.reload();
           await page.waitForSelector(sign, { timeout: 10000 }).catch(() => problems.push(`${path}: no ${sign}`));
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);

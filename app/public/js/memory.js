@@ -1,19 +1,16 @@
-// First-run onboarding (#/welcome) and student memory editor (#/memory).
-import { brand, fill, h, icon, localDay, toast } from './dom.js';
+// What the tutor knows about the student (#/memory), and the fields the first run shares with it.
+import { fill, h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
-import { ask } from './agent.js';
-import { askBox } from './ask.js';
-import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveName, saveProfile, setCourse, store } from './store.js';
+import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
   'high-school': [[9, 'Grade 9'], [10, 'Grade 10'], [11, 'Grade 11'], [12, 'Grade 12']],
   university: [[1, '1st year'], [2, '2nd year'], [3, '3rd year'], [4, '4th year +']],
 };
 const SUBS = { tr: 'Terms stay in English' };
-const FIELDS = ['Mechanical engineering', 'Medicine', 'Computer science', 'Economics'];
-const profile = () => store.memory.profile;
-const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
+export const profile = () => store.memory.profile;
+export const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
 
 function choices(label, key, items, { clearable = false, onChange } = {}) {
   const box = h('div', { class: `opts n${items.length}`, role: 'group', 'aria-label': label });
@@ -26,11 +23,25 @@ function choices(label, key, items, { clearable = false, onChange } = {}) {
 }
 const fromSet = (set) => Object.entries(set).map(([v, text]) => [v, text, SUBS[v]]);
 
-function levelFields() {
+export function levelFields(changed = () => {}) {
   const year = h('div');
   const drawYear = () => fill(year, YEARS[profile().level] ? choices('Which year?', 'year', YEARS[profile().level], { clearable: true }) : null);
   drawYear();
-  return [choices('Level', 'level', fromSet(store.memory.choices.levels), { clearable: true, onChange: drawYear }), year];
+  return [choices('Level', 'level', fromSet(store.memory.choices.levels), { clearable: true, onChange: () => { drawYear(); changed(); } }), year];
+}
+
+const TIMES = [[30, '30 min', 'Light'], [60, '1 hour', 'Steady'], [120, '2 hours', 'Serious'], [180, '3 hours', 'Exam season']];
+/** How long a day, and which days. */
+export function timeFields() {
+  const days = h('div', { class: 'day-picks', role: 'group', 'aria-label': 'Study days' });
+  const draw = () => fill(days, [1, 2, 3, 4, 5, 6, 0].map((d) => {
+    const date = new Date(2024, 0, 7 + d), off = profile().rest.includes(d);
+    return h('button', { 'aria-pressed': String(!off), 'aria-label': date.toLocaleDateString(undefined, { weekday: 'long' }), onclick: async () => {
+      if (await attempt(() => saveProfile({ rest: off ? profile().rest.filter((x) => x !== d) : [...profile().rest, d] }))) draw();
+    } }, date.toLocaleDateString(undefined, { weekday: 'narrow' }));
+  }));
+  draw();
+  return [choices('Time a day', 'minutes', TIMES), h('div', { class: 'group' }, h('span', { class: 'group-label' }, 'Which days?'), days)];
 }
 
 function fieldInput() {
@@ -68,79 +79,6 @@ function courseList({ dates = false, empty, changed }) {
 const courseAdder = (draw) => addRow({ label: 'Course name', placeholder: 'Course name, for example Thermodynamics', button: 'Add course', max: 80, add: async (name) => { await addCourse(name); draw(); } });
 export function coursesEditor() { const c = courseList({ dates: true, empty: 'No courses yet.' }); return [courseAdder(c.draw), c.list]; }
 
-// First run: one short question per screen, big targets for a thumb, nothing that cannot be skipped, and it ends on the
-// student's first question so the app shows what it does inside the first minute. The language follows the
-// phone; it can be changed on the memory page.
-const STEPS = [
-  { key: 'name', title: 'What should your tutor call you?', lead: 'Just a first name is fine.', body: (next) => {
-    const input = h('input', { class: 'input onb-big', id: 'onb-name', maxlength: 60, autocomplete: 'given-name', autocapitalize: 'words', enterkeyhint: 'next',
-      value: store.account?.user?.name || '', placeholder: 'Your name' });
-    input.setAttribute('aria-label', 'Your name');
-    return { el: input,
-      save: () => (input.value.trim() && input.value.trim() !== store.account?.user?.name ? saveName(input.value.trim()) : null), focus: input, next };
-  } },
-  { key: 'level', title: 'Where are you studying?', lead: 'So explanations go to the right depth.', body: (next) => ({
-    el: h('div', { class: 'onb-cards' }, Object.entries(store.memory.choices.levels).map(([v, text]) => h('button', { class: 'opt onb-card', 'aria-pressed': String(profile().level === v),
-      onclick: async () => { if (await attempt(() => saveProfile({ level: v, year: null }))) next(); } }, text))),
-  }) },
-  { key: 'field', title: 'What are you studying?', lead: 'Examples come from your field.', skip: () => profile().level === 'self', body: () => {
-    const field = fieldInput(), input = field.querySelector('input');
-    return { el: [YEARS[profile().level] ? choices('Year', 'year', YEARS[profile().level], { clearable: true }) : null, field,
-      h('div', { class: 'tries' }, FIELDS.map((f) => h('button', { class: 'chip try', onclick: () => { input.value = f; attempt(() => saveProfile({ major: f })); } }, f)))],
-      save: () => (input.value !== profile().major ? saveProfile({ major: input.value }) : null) };
-  } },
-  { key: 'courses', title: 'Any courses with exams coming up?', lead: 'Add them now or later. An exam date lets your tutor plan the weeks before it.', body: () => {
-    const c = courseList({ dates: true, empty: 'None yet.' }); return { el: [courseAdder(c.draw), c.list] };
-  } },
-  { key: 'ask', title: 'Ask your first question', lead: 'Paste a problem, name a topic, or add a photo of your homework.', last: true, body: () => ({
-    el: [askBox({ placeholder: 'For example: why does ice float on water?', send: ({ message, ...extra }) => ask(message, null, extra) }).el, h('button', { class: 'btn quiet onb-later', onclick: () => go('/', { replace: true }) }, 'Look around first')],
-  }) },
-];
-
-export function welcomeView(root) {
-  let step = 0, busy = false, current = null;
-  const dots = h('span', { class: 'steps', role: 'img' }), main = h('div', { class: 'onb-step' }), foot = h('div', { class: 'onb-foot' });
-  const visible = () => STEPS.filter((s) => !s.skip?.());
-  const done = () => attempt(() => saveProfile({ onboarded: true }));
-  const forward = async () => {
-    if (busy) return;
-    busy = true; document.activeElement?.blur?.();
-    const ok = await attempt(async () => { await current?.save?.(); });
-    busy = false;
-    if (ok) show(step + 1);
-  };
-  const show = async (n) => {
-    const steps = visible();
-    step = Math.max(0, Math.min(n, steps.length - 1));
-    const s = steps[step];
-    if (s.last) await done(); // reaching the end counts, so a first question or "Look around first" both land on home
-    dots.setAttribute('aria-label', `Step ${step + 1} of ${steps.length}`);
-    fill(dots, steps.map((_, i) => h('i', { class: i <= step ? 'on' : '' })));
-    current = s.body(forward);
-    fill(main, h('h1', { tabindex: -1 }, s.title), h('p', { class: 'lead' }, s.lead), current.el);
-    fill(foot, step ? h('button', { class: 'btn quiet', onclick: () => show(step - 1) }, 'Back') : h('span'),
-      s.last || s.key === 'level' ? null : h('button', { class: 'btn primary', onclick: forward }, 'Continue', icon('chevron')));
-    foot.hidden = s.last;
-    main.classList.remove('in'); void main.offsetWidth; main.classList.add('in');
-    main.closest('.scroll')?.scrollTo(0, 0);
-    (current.focus || main.querySelector('h1')).focus({ preventScroll: true });
-  };
-  main.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT' || e.target.type === 'date') return;
-    if (e.target.closest('.add-row') && e.target.value.trim()) return;
-    e.preventDefault(); forward();
-  });
-  const skipAll = async () => { if (await done()) go('/', { replace: true }); };
-  root.replaceChildren(
-    h('header', { class: 'topbar onb-bar' }, h('div', { class: 'title' }, brand()), dots, h('button', { class: 'btn quiet sm', onclick: skipAll }, 'Skip')),
-    h('div', { class: 'scroll' }, h('main', { class: 'page onb' }, main)), foot);
-  // The tutor answers in the phone's language when the app speaks it; the student can change it later.
-  const lang = (navigator.language || '').slice(0, 2);
-  if (!profile().onboarded && lang !== profile().language && store.memory.choices.languages[lang]) saveProfile({ language: lang }).catch(() => {});
-  show(0);
-  return null;
-}
-
 export function memoryView(root) {
   const section = (title, note, ...body) => h('section', { class: 'mem-sec' }, h('div', { class: 'mem-head' }, h('h2', {}, title), h('p', {}, note)), h('div', { class: 'mem-body' }, body));
   const prefs = h('div', { class: 'rows' }), courses = courseList({ dates: true, empty: 'No courses yet.', changed: () => drawPrefs() });
@@ -157,6 +95,7 @@ export function memoryView(root) {
     h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
       h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
+      section('Study time', 'Your days are planned to fit it.', timeFields()),
       section('Courses and exams', 'Use the names your school uses.', courseAdder(courses.draw), courses.list),
       section('Language', 'What your tutor and practice speak. Lessons are narrated in English.', languageField()),
       section('What it remembers', 'Notes from your conversation, and anything you want it to always keep in mind. Remove what is wrong.',

@@ -38,6 +38,11 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
      CREATE TABLE subscriptions (provider TEXT NOT NULL, ref TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, plan TEXT NOT NULL, status TEXT NOT NULL, period_end INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (provider, ref));
      CREATE INDEX idx_subscriptions_user ON subscriptions(user_id);
      CREATE INDEX idx_usage_at ON usage_events(at);`,
+    // 2. What a student studies for, how long a day, and the weekdays they take off. The table is memory.mjs's own.
+    `CREATE TABLE IF NOT EXISTS student_profile (user_id TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT '', year INTEGER, major TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'en', onboarded_at INTEGER, updated_at INTEGER NOT NULL);
+     ALTER TABLE student_profile ADD COLUMN goal TEXT NOT NULL DEFAULT '';
+     ALTER TABLE student_profile ADD COLUMN minutes INTEGER;
+     ALTER TABLE student_profile ADD COLUMN rest TEXT NOT NULL DEFAULT '';`,
   ];
   for (let v = q('PRAGMA user_version').get().user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version = ${v + 1}`); });
 

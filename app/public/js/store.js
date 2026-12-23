@@ -203,6 +203,7 @@ export async function dropCourse(id) {
 export const addIdeas = async (courseId, names) => setCourseTo((await inMemory(`courses/${courseId}/ideas`, 'POST', { names })).course);
 export const dropIdea = async (courseId, idea) => setCourseTo((await inMemory(`courses/${courseId}/ideas/${idea}`, 'DELETE')).course);
 export const addExam = async (courseId, exam) => setCourseTo((await inMemory(`courses/${courseId}/exams`, 'POST', exam)).course);
+export const editExam = async (examId, exam) => setCourseTo((await inMemory(`exams/${examId}`, 'PATCH', exam)).course);
 export const removeExam = async (examId) => setCourseTo((await inMemory(`exams/${examId}`, 'DELETE')).course);
 export const addPreference = async (text) => remember({ preferences: [...store.memory.preferences, (await inMemory('preferences', 'POST', { text })).preference] });
 export async function dropPreference(id) { await inMemory(`preferences/${id}`, 'DELETE'); remember({ preferences: store.memory.preferences.filter((x) => x.id !== id) }); }

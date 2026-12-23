@@ -7,7 +7,7 @@ import { runPythonAsync } from '../engine/ai/python.mjs';
 import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
 import { DAY, dayOf } from './learner.mjs';
-import { KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming } from './memory.mjs';
+import { GOALS, KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming } from './memory.mjs';
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
@@ -328,7 +328,7 @@ export const TOOLS = [
 export function studentCard(c, summary = '') {
   const { profile: p, courses, preferences } = c.memory.get(c.uid, c.tz), ready = c.study.ready(c.user, c.tz), diary = c.study.diary(c.user, c.tz);
   const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major].filter(Boolean).join(', ');
-  return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.`,
+  return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.${p.goal ? ` Here to: ${GOALS[p.goal].toLowerCase()}.` : ''}${p.minutes ? ` Studies ${p.minutes} min a day${p.rest.length ? `, never on ${p.rest.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}` : ''}.` : ''}`,
     courses.length ? 'Courses:' : 'No courses yet.',
     ...courses.map((x) => `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set', c.study.papers(c.user, x.id).map((j) => `past exam "${j.title || j.name}"`).join(', ') || 'no past exam yet'].join('; ')}`),
     `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters):${preferences.length ? '' : ' none yet.'}`,

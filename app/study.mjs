@@ -28,8 +28,8 @@ export function createStudy({ learner, memory, ideas, jobs }) {
   };
 
   function look(user, tz = 0) {
-    const uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses } = memory.get(uid, tz);
-    const plan = nextSteps({ states, slips, nameOf, needsOf, today, now, lessonOf: (id) => lessonOf(user, id),
+    const uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
+    const plan = nextSteps({ states, slips, nameOf, needsOf, today, now, minutes, rest, lessonOf: (id) => lessonOf(user, id),
       courses: courses.map((c) => { const e = upcoming(c.exams, today)[0]; return { id: c.id, name: c.name, ideas: c.ideas, exam: e && { date: e.date, label: examLabel(e) } }; }) });
     const inCourses = new Map();
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);
@@ -59,8 +59,14 @@ export function createStudy({ learner, memory, ideas, jobs }) {
     weakestFirst: (user, ids) => { const st = learner.states(uidOf(user)), t = Date.now(); return [...ids].filter((id) => ideas.get(id)).sort((a, b) => mastery(st.get(a), t) - mastery(st.get(b), t)); },
     /** What every screen draws from (GET /api/study). */
     overview(user, tz = 0) {
-      const { plan, slips, ideas: list } = look(user, tz);
-      return { streak: learner.streak(uidOf(user), tz), ideas: list, days: plan.days, left: plan.left.map((x) => ({ ...x, name: nameOf(x.idea) })), ready: plan.ready, slips: slips.map((s) => ({ ...s, name: nameOf(s.idea) })) };
+      const { plan, slips, ideas: list, today } = look(user, tz), done = new Map();
+      for (const e of learner.events(uidOf(user))) {
+        if (!e.idea || !['watched', 'answer'].includes(e.kind) || dayOf(tz, e.at) !== today) continue;
+        const key = `${e.kind} ${e.idea}`, d = done.get(key) || { kind: e.kind, name: nameOf(e.idea), n: 0, right: 0 };
+        d.n++; if (e.o >= 0.6) d.right++;
+        done.set(key, d);
+      }
+      return { done: [...done.values()], streak: learner.streak(uidOf(user), tz), ideas: list, days: plan.days, left: plan.left.map((x) => ({ ...x, name: nameOf(x.idea) })), ready: plan.ready, slips: slips.map((s) => ({ ...s, name: nameOf(s.idea) })) };
     },
     /** Today and the days ahead in words, for the agent. */
     nextInWords(user, tz = 0) {

@@ -5,6 +5,7 @@ import { dayOf } from './learner.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 export const LEVELS = { 'high-school': 'High school', university: 'University', self: 'On my own' };
+export const GOALS = { exam: 'Pass an exam', class: 'Keep up with class', homework: 'Help with homework', learn: 'Learn something new' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
 export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 export const NOTE_CHARS = 200, NOTES_CHARS = 1200;
@@ -34,7 +35,7 @@ export const examName = (e) => e.title || KINDS[e.kind] || 'Exam';
 export function openMemory(dbArg) {
   const { db, q, tx } = openSqlite(dbArg);
   db.exec(`
-    CREATE TABLE IF NOT EXISTS student_profile (user_id TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT '', year INTEGER, major TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'en', onboarded_at INTEGER, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS student_profile (user_id TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT '', year INTEGER, major TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'en', onboarded_at INTEGER, updated_at INTEGER NOT NULL, goal TEXT NOT NULL DEFAULT '', minutes INTEGER, rest TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS courses (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, exam TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, UNIQUE (user_id, name));
     CREATE TABLE IF NOT EXISTS exams (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, course_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'exam', title TEXT NOT NULL DEFAULT '', date TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_exams_user ON exams(user_id, date);
@@ -44,7 +45,7 @@ export function openMemory(dbArg) {
   const id = () => randomBytes(6).toString('hex');
   const st = {
     profile: q('SELECT * FROM student_profile WHERE user_id = ?'),
-    putProfile: q('INSERT INTO student_profile (user_id, level, year, major, language, onboarded_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET level=excluded.level, year=excluded.year, major=excluded.major, language=excluded.language, onboarded_at=excluded.onboarded_at, updated_at=excluded.updated_at'),
+    putProfile: q('INSERT INTO student_profile (user_id, level, year, major, language, onboarded_at, updated_at, goal, minutes, rest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET level=excluded.level, year=excluded.year, major=excluded.major, language=excluded.language, onboarded_at=excluded.onboarded_at, updated_at=excluded.updated_at, goal=excluded.goal, minutes=excluded.minutes, rest=excluded.rest'),
     courses: q('SELECT id, name FROM courses WHERE user_id = ? ORDER BY created_at, rowid'),
     course: q('SELECT id, name FROM courses WHERE user_id = ? AND id = ?'),
     courseNamed: q('SELECT id FROM courses WHERE user_id = ? AND name = ?'),
@@ -66,7 +67,8 @@ export function openMemory(dbArg) {
   };
   const profile = (uid) => {
     const r = st.profile.get(uid);
-    return { level: r?.level || '', year: r?.year || null, major: r?.major || '', language: r?.language || 'en', onboarded: Boolean(r?.onboarded_at) };
+    return { level: r?.level || '', year: r?.year || null, major: r?.major || '', language: r?.language || 'en', onboarded: Boolean(r?.onboarded_at),
+      goal: r?.goal || '', minutes: r?.minutes || null, rest: [...(r?.rest || '')].map(Number) };
   };
   const pub = ({ course_id, ...e }) => ({ ...e, courseId: course_id });
   const withExams = (c, all, today) => { const exams = all.filter((e) => e.course_id === c.id).map(({ course_id, ...e }) => e); return { ...c, exam: upcoming(exams, today)[0]?.date || '', exams, ideas: st.ideasOf.all(c.id).map((r) => r.idea) }; };
@@ -109,8 +111,19 @@ export function openMemory(dbArg) {
       if (has('major')) p.major = clip(patch.major, 80);
       if (has('language')) p.language = oneOf(patch.language, LANGUAGES, 'language') || 'en';
       if (p.level === 'self') p.year = null;
+      if (has('goal')) p.goal = oneOf(patch.goal, GOALS, 'goal');
+      if (has('minutes')) {
+        const n = patch.minutes == null ? null : Number(patch.minutes);
+        if (n !== null && !(Number.isInteger(n) && n >= 10 && n <= 480)) throw fail('study time is 10 to 480 minutes a day');
+        p.minutes = n;
+      }
+      if (has('rest')) {
+        const days = [...new Set(Array.isArray(patch.rest) ? patch.rest : [])];
+        if (days.length > 6 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw fail('keep at least one day to study');
+        p.rest = days.sort();
+      }
       const now = Date.now();
-      st.putProfile.run(uid, p.level, p.year, p.major, p.language, r?.onboarded_at || (patch.onboarded === true ? now : null), now);
+      st.putProfile.run(uid, p.level, p.year, p.major, p.language, r?.onboarded_at || (patch.onboarded === true ? now : null), now, p.goal, p.minutes, p.rest.join(''));
       return get(uid);
     },
     addCourse(uid, { name, exam } = {}, tz = 0) {

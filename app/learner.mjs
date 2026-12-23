@@ -95,18 +95,19 @@ export function openLearner(dbArg) {
 }
 
 // ── What to do next ─────────────────────────────────────────────────────────────────────────────
-const MINUTES = { lesson: 7, practice: 5, mock: 20, sheet: 5 };
+const MINUTES = { mixed: 20, lesson: 7, practice: 5, mock: 20, sheet: 5 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
  * The one answer to "what should I do": worked out from what the student knows, what their exams need and the time
- * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in teaching order] }]. A day has `perDay`
+ * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in teaching order] }]. A day has the student's own `minutes` (45 when they gave none), never on a weekday in `rest`; it has
  * minutes; close to an exam it has more when there is more to do. Returns the days ahead, each a short list of steps, what does not fit before an exam (`left`), and how ready each course is.
  */
-export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = () => [], lessonOf = () => null, slips = [], today, now = Date.now(), perDay = 45, horizon = 14 }) {
+export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = () => [], lessonOf = () => null, slips = [], today, now = Date.now(), minutes: own = null, rest = [], horizon = 14 }) {
+  const perDay = own || 45, off = (i) => rest.includes(new Date(`${addDays(today, i)}T12:00Z`).getUTCDay());
   const days = Array.from({ length: horizon }, (_, i) => ({ date: addDays(today, i), minutes: 0, steps: [] })), left = [], ready = {};
   const put = (from, to, s, most = perDay) => {
-    for (let i = Math.max(0, from); i <= Math.min(to, days.length - 1); i++) if (days[i].minutes + s.minutes <= most || !days[i].steps.length) { days[i].steps.push(s); days[i].minutes += s.minutes; return i; }
+    for (let i = Math.max(0, from); i <= Math.min(to, days.length - 1); i++) if ((!off(i) || most === Infinity) && (days[i].minutes + s.minutes <= most || !days[i].steps.length)) { days[i].steps.push(s); days[i].minutes += s.minutes; return i; }
     return -1;
   };
   const about = (id) => {
@@ -121,7 +122,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
   const due = [...states].filter(([, s]) => s.tries && s.know >= 0.4).sort((a, b) => mastery(a[1], now) - mastery(b[1], now)).map(([id, s]) => ({ id, day: Math.max(0, Math.ceil((dueAt(s) - now) / DAY)) }));
   for (let i = 0; i < horizon; i++) {
     const on = due.filter((x) => x.day === i).map((x) => x.id).slice(0, 5);
-    if (on.length) put(i, i, { kind: 'review', ideas: on, minutes: Math.max(3, on.length * 2), title: `Review ${on.length === 1 ? nameOf(on[0]) : plural(on.length, 'idea')}`, why: 'before you forget' });
+    if (on.length) put(i, i + 6, { kind: 'review', ideas: on, minutes: Math.max(3, on.length * 2), title: `Review ${on.length === 1 ? nameOf(on[0]) : plural(on.length, 'idea')}`, why: 'before you forget' });
     if (!i) on.forEach((id) => placed.add(id));
   }
 
@@ -145,12 +146,14 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       return { id, pos, steps, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
     });
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
-    const most = !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150;
-    let room = (last + 1) * most - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
+    const most = own || !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150, open = days.slice(0, last + 1).filter((_, i) => !off(i)).length;
+    let room = open * most - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
     const kept = new Set();
     for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room && (!examDay || seen(w.id))) { kept.add(w); room -= w.minutes; }
     // Time to spare is spread over the days instead of spent on the first one.
-    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / (last + 1))));
+    // A student who gave a time meets everything in the first half of it, and mixed practice fills the rest of each day.
+    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / Math.max(1, own ? Math.ceil(open / 2) : open))));
+    const met = new Map(order.filter(seen).map((id) => [id, -1]));
     let from = 0;
     for (const w of work) {
       if (!kept.has(w)) { left.push({ idea: w.id, course: c.id }); continue; }
@@ -158,9 +161,14 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
         const step = { kind: x.kind, course: c.id, ideas: [w.id], minutes: MINUTES[x.kind], title: `${x.kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(w.id)}`, why: about(w.id), ...(x.kind === 'lesson' && lessonOf(w.id) && { lesson: lessonOf(w.id) }) };
         const paced = put(from, last, step, pace), at = paced < 0 ? put(from, last, step, most) : paced;
         if (at < 0) { left.push({ idea: w.id, course: c.id }); break; }
-        if (x.kind === 'lesson') from = Math.max(from, at);
+        if (x.kind === 'lesson') { from = Math.max(from, at); met.set(w.id, at); }
       }
       placed.add(w.id);
+    }
+    if (own && !examDay) for (let i = 0, turn = 0; i <= last; i++) for (let n = 0; n < 3; n++) {
+      const known = [...met].filter(([, at]) => at <= i).map(([id]) => id), ids = known.map((_, k) => known[(turn + k) % known.length]).slice(0, 4);
+      if (known.length < 2 * (n + 1) || days[i].minutes + MINUTES.mixed > own || put(i, i, { kind: 'practice', course: c.id, ideas: ids, minutes: MINUTES.mixed, title: 'Mixed practice', why: ids.map(nameOf).join(', ') }) < 0) break;
+      turn += ids.length;
     }
     if (!examDay) sheet();
   }

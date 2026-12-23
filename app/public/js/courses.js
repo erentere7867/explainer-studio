@@ -2,6 +2,7 @@
 // idea, the days ahead, and everything filed under it.
 import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
+import { examSheet } from './exam-sheet.js';
 import { fill, h, icon, menu, plural, toast } from './dom.js';
 import { uploadCard } from './home.js';
 import { go } from './main.js';
@@ -9,7 +10,7 @@ import { coursesEditor } from './memory.js';
 import { countdown, dayText, daysTo, examLabel, practicePath, stepRow } from './plan.js';
 import { slipList } from './practice.js';
 import { confirmSheet, openIdea, renamePrompt, sheet } from './sheets.js';
-import { STATUS, addExam, addIdeas, courseOf, dropCourse, dropIdea, friendly, ideaOf, loadStudy, removeExam, setCourse, store, subscribe } from './store.js';
+import { STATUS, addIdeas, courseOf, dropCourse, dropIdea, friendly, ideaOf, loadStudy, removeExam, setCourse, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
 const jobsIn = (id) => store.jobs.filter((j) => (id === 'none' ? !courseOf(j) : j.courseId === id));
@@ -31,19 +32,12 @@ export function courseGrid() {
 }
 
 export function coursesView(root) {
-  const list = h('div'), top = topBar({ title: 'Courses' });
+  const list = h('div'), top = topBar({ title: 'Courses', back: { to: '/study', label: 'Study' } });
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, h('main', { class: 'page courses-page' }, h('div', { class: 'hello split' }, h('h1', {}, 'Courses'), h('button', { class: 'btn secondary', onclick: editCourses }, icon('plus'), 'Add or edit')), list)));
   const draw = () => { top.sync(); fill(list, courseGrid()); };
   draw();
   loadStudy().catch(() => {});
   return subscribe(draw);
-}
-
-function addExamSheet(course) {
-  const kind = h('select', { class: 'input' }, Object.entries(store.memory.choices.kinds).map(([v, l]) => h('option', { value: v }, l))), title = h('input', { class: 'input', maxlength: 60, placeholder: 'Only if it has a name' }), date = h('input', { class: 'input tabular', type: 'date' });
-  const save = async () => { if (!date.value) return date.focus(); if (await attempt(() => addExam(course.id, { kind: kind.value, title: title.value.trim(), date: date.value }), 'Exam saved.')) close(); };
-  const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
-  const close = sheet({ title: `An exam in ${course.name}`, body: [field('Date', date), field('Kind', kind), field('Name', title)], foot: [h('button', { class: 'btn quiet', onclick: () => close() }, 'Cancel'), h('button', { class: 'btn primary', onclick: save }, 'Save')] });
 }
 
 /** What the course covers: each idea with where the student stands. A tap opens it; new ones are typed as a list. */
@@ -64,7 +58,7 @@ export function courseView(root, id) {
     if (c) menu(more, [{ label: 'Rename', icon: 'edit', onclick: () => renamePrompt({ title: 'Rename course', label: '', value: c.name, onSave: (name) => setCourse(id, { name }) }) },
       { label: 'Remove course', icon: 'trash', onclick: () => confirmSheet({ title: `Remove ${c.name}?`, message: n ? `What is filed under it (${n}) is kept, without a course.` : 'Nothing is filed under it.', onConfirm: async () => { await dropCourse(id); go('/courses', { replace: true }); } }) }], { label: 'Course' });
   } }, icon('more'));
-  const top = topBar({ title, back: { to: '/courses', label: 'All courses' }, actions: own ? [more] : [] }), { el: ask } = askBox({ courseId: () => (own ? id : null), placeholder: 'Ask about this course, or send its slides, syllabus or a past exam…', send: ({ message, ...extra }) => askAgent(message, own ? id : null, extra) });
+  const top = topBar({ title, back: { to: '/study', label: 'Study' }, actions: own ? [more] : [] }), { el: ask } = askBox({ courseId: () => (own ? id : null), placeholder: 'Ask about this course, or send its slides, syllabus or a past exam…', send: ({ message, ...extra }) => askAgent(message, own ? id : null, extra) });
   root.replaceChildren(top.bar, h('div', { class: 'scroll' }, body));
   let drawn = '';
   const slot = h('div'), rest = h('div');
@@ -79,7 +73,7 @@ export function courseView(root, id) {
     title.textContent = c.name;
     fill(slot, h('header', { class: 'course-hero' }, h('div', { class: 'course-hero-top' }, h('h1', {}, c.name), ready == null ? null : h('div', { class: 'course-ring' }, h('b', { class: 'tabular' }, `${ready}%`), h('span', {}, 'ready'))),
       own ? h('div', { class: 'exam-chips' }, c.exams.map((e) => h('span', { class: `exam-pill${daysTo(e.date) >= 0 && daysTo(e.date) <= 7 ? ' soon' : ''}` }, h('b', {}, examLabel(e)), h('span', {}, ` ${dayText(e.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${countdown(daysTo(e.date))}`),
-        h('button', { class: 'exam-x', 'aria-label': `Remove ${examLabel(e)}`, onclick: () => attempt(() => removeExam(e.id)) }, icon('close')))), h('button', { class: 'exam-add-btn', onclick: () => addExamSheet(c) }, icon('plus'), 'Add an exam')) : null,
+        h('button', { class: 'exam-x', 'aria-label': `Remove ${examLabel(e)}`, onclick: () => attempt(() => removeExam(e.id)) }, icon('close')))), h('button', { class: 'exam-add-btn', onclick: () => examSheet({ course: c }) }, icon('plus'), 'Add an exam')) : null,
       own && c.covers.length ? h('div', { class: 'course-actions' }, h('button', { class: 'btn primary sm', onclick: () => go(practicePath({ course: id })) }, icon('quiz'), 'Practise'), h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ course: id, mode: 'exam' })) }, icon('clock'), 'Mock exam'), h('button', { class: 'btn secondary sm', onclick: () => go(`/cheat/course/${id}`) }, icon('notes'), 'Cheat sheet')) : null));
     if (!body.contains(slot)) fill(body, slot, own ? ask : null, rest);
     fill(rest, days.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'The days ahead'), h('button', { class: 'link', onclick: () => go('/calendar') }, 'Calendar')),

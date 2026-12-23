@@ -17,6 +17,10 @@ export function answer({ messages, tools }) {
     return { text: Array.from({ length: n }, (_, k) => JSON.stringify(QUESTION(ideas[k % ideas.length], `${Date.now() % 1e6}${k}`))).join('\n') };
   }
   if (system.startsWith('Solve the question independently')) return { text: JSON.stringify({ python: 'answer(m * a, unit="N")' }) };
+  if (system.startsWith('Read uploaded') && JSON.stringify(last.content).includes('PHYSIOLOGY 201')) {
+    return { text: JSON.stringify({ is_study_question: true, material_type: 'notes', title: 'Physiology 201', subject: 'physiology', summary: 'How cells signal.', formulas: [], traps: [], exams: [{ kind: 'midterm', title: 'Midterm', date: '2999-01-21' }],
+      topics: ['Cell membranes', 'Nerve signals', 'Muscle contraction'].map((title, i) => ({ id: `t0${i + 1}`, type: 'topic', title, summary: title, knows: '', concepts: [title.toLowerCase()], depth: 'short' })) }) };
+  }
   if (system.startsWith('Read uploaded')) return { text: JSON.stringify({ is_study_question: true, material_type: 'questions', title: 'Midterm 2023', subject: 'Physics', paper: { how: 'Open-ended: one long problem in three parts, a symbolic result first.', minutes: 90 }, questions: [{ text: 'A sphere of radius $a$ holds a charge density $\\rho = kr$. Find $E$ inside and outside.', topic: "Gauss's law" }, { text: 'Find the work done by $F = (y, x)$ along $y = x^2$ from (0,0) to (1,1).', topic: 'Line integrals' }] }) };
   if (!tools) return { text: '{}' };
   if (said.startsWith('[The app, not the student]')) return { text: JSON.stringify({ summary: 'They tried the app.', changes: [{ action: 'add', text: 'Uses the Griffiths textbook.' }], knows: [], lacks: [] }) };

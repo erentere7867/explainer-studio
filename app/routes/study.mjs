@@ -2,10 +2,10 @@
 import { cheatSheet } from '../cheat.mjs';
 import { clampTz, readJson, reply } from '../http.mjs';
 import { dayOf } from '../learner.mjs';
-import { KINDS, LANGUAGES, LEVELS } from '../memory.mjs';
+import { GOALS, KINDS, LANGUAGES, LEVELS } from '../memory.mjs';
 import { clip } from '../sqlite.mjs';
 
-const CHOICES = { levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
+const CHOICES = { goals: GOALS, levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
 
 export function createStudyRoutes({ memory, study, ideas, jobs }) {
   return async function handleStudyRoute(req, res, url, user) {
