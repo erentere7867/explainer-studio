@@ -10,9 +10,14 @@ import { topBar } from './top.js';
 const TABS = { all: ['All', () => true], lessons: ['Lessons', (j) => j.kind === 'topic' || Object.values(j.lessons || {}).some((l) => l.status !== 'failed')],
   notes: ['Notes and slides', (j) => j.kind === 'notes'], sets: ['Questions', (j) => j.kind !== 'topic' && j.kind !== 'notes'] };
 
+/** Today's step to practise now: a review first; what still waits for its lesson is not offered yet. */
+export function practiceNow() {
+  const steps = store.study?.days[0]?.steps || [], taught = (s) => !steps.some((x) => x.kind === 'lesson' && s.ideas.includes(x.ideas[0]));
+  return steps.find((s) => s.kind === 'review') || steps.find((s) => s.kind === 'practice' && taught(s));
+}
+
 function practiseCard() {
-  // What waits for its lesson first is not offered as practice yet.
-  const steps = store.study?.days[0]?.steps || [], next = steps.find((s) => s.kind === 'review' || (s.kind === 'practice' && !steps.some((x) => x.kind === 'lesson' && x.ideas[0] === s.ideas[0])));
+  const next = practiceNow();
   return h('section', { class: 'card practise-now' }, h('div', { class: 'grow' }, h('h2', {}, next ? 'Practise now' : 'Practice'), h('p', {}, next ? `${next.kind === 'review' ? `${plural(next.ideas.length, 'topic')} to review` : next.title}, ${next.minutes} min` : 'Pick a topic or take a mock exam')),
     next ? h('button', { class: 'btn quiet', onclick: () => go('/practice') }, 'More') : null, h('button', { class: 'btn primary', onclick: () => (next ? runStep(next) : go('/practice')) }, next ? 'Start' : 'Open'));
 }

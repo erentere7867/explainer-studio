@@ -1082,8 +1082,9 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .today-head h1 { font-size: 40px; line-height: 1.1; }
 .today-head p { margin: 0; }
 .today-head .countdown { display: flex; align-items: center; gap: var(--s4); font-size: var(--fs-xl); line-height: 1.2; }
-.countdown b { font: inherit; font-size: 80px; line-height: .9; letter-spacing: -.05em; }
-.countdown span { display: grid; }
+.countdown b { flex: none; font: inherit; font-size: 80px; line-height: .9; letter-spacing: -.05em; }
+.countdown span { display: grid; min-width: 0; overflow-wrap: break-word; }
+.exam-name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .countdown small { color: var(--ink-2); font-size: var(--fs-lg); font-weight: 400; letter-spacing: 0; }
 .ready { display: grid; gap: var(--s2); flex: 1 1 180px; max-width: 240px; color: var(--muted); font-size: var(--fs-sm); }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -1114,6 +1115,9 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .path-go p { margin: var(--s1) var(--s2) 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .path-go .btn { min-height: 50px; }
 .path-body > .btn { min-height: 50px; margin-top: var(--s3); }
+.path .linkish { min-height: 26px; padding: 0; color: var(--muted); }
+.rest-day { display: grid; gap: var(--s4); justify-items: start; }
+.rest-day p { margin: 0; color: var(--ink-2); }
 .path .step { grid-template-columns: minmax(0, 1fr) auto; min-height: var(--touch); padding: 0; align-items: start; }
 .path .step .n { display: none; }
 .path .step:hover { background: none; }
@@ -1373,9 +1377,10 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 :root:not([data-look]) .seg button { border-radius: var(--r-full); padding: 0 var(--s4); }
 :root:not([data-look]) .seg button[aria-pressed=true] { background: var(--surface-3); box-shadow: none; }
 :root:not([data-look]) .opts .opt { border-color: transparent; background: var(--surface); }
-:root:not([data-look]) .sheet .opts .opt { background: var(--surface-3); }
+:root:not([data-look]) .sheet .opts .opt, :root:not([data-look]) .card .opts .opt { background: var(--surface-3); }
 :root:not([data-look]) .opts .opt[aria-pressed=true] { background: var(--accent-soft); box-shadow: none; }
-:root:not([data-look]) .sheet .opts .opt[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
+:root:not([data-look]) .sheet .opts .opt[aria-pressed=true], :root:not([data-look]) .card .opts .opt[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
+:root:not([data-look]) .sheet .opts .opt[aria-pressed=true] small, :root:not([data-look]) .card .opts .opt[aria-pressed=true] small { color: inherit; opacity: .75; }
 :root:not([data-look]) .input { background: var(--surface); border-color: var(--line-2); }
 :root:not([data-look]) .empty { border: 0; background: var(--surface); }
 :root:not([data-look]) .chip { background: var(--surface-2); }
@@ -1445,7 +1450,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .cal-cell { position: relative; display: grid; grid-template-rows: auto 1fr; justify-items: center; align-content: start; gap: 6px; min-height: 76px; padding: 10px 4px 8px; border: 0; border-radius: var(--r-md); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; transition: background var(--fast); }
 .cal-cell:hover { background: var(--surface-2); }
 .cal-cell .n { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: var(--fs-md); font-weight: 500; }
-.cal-cell.out { background: none; color: var(--faint); }
+.cal-cell.out { background: none; color: var(--muted); }
 .cal-cell.past:not(.today) .n { color: var(--muted); }
 .cal-cell.today .n { background: var(--cta); color: var(--on-cta); font-weight: 700; }
 .cal-cell.picked { background: var(--surface-3); box-shadow: inset 0 0 0 2px var(--accent); }
