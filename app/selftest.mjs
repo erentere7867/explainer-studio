@@ -649,6 +649,9 @@ try {
       await page.getByText('Look around first').click();
       await page.locator('.path-item.now').waitFor();
       assert.match(await page.locator('.today-head h1').innerText(), /days to your\s+Physiology midterm/);
+      // Turning back from what a lesson asks first leaves Home as it was: the button works again.
+      const start = page.locator('.path-item.now .btn');
+      if (/Start/.test(await start.innerText())) for (let i = 0; i < 2; i++) { await start.click(); await page.locator('.start-ask').waitFor(); await page.getByRole('button', { name: 'Close' }).click(); }
     } finally { await browser.close(); }
   });
 

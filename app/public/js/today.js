@@ -24,7 +24,7 @@ const fromStep = (s) => ({ title: s.title, why: s.why, min: `${s.minutes} min`, 
 
 function nowCard(x) {
   const why = x.why && x.why !== 'not started' ? h('p', {}, sentence(x.why)) : null;
-  const start = h('button', { class: 'btn primary block', onclick: () => { start.disabled = true; Promise.resolve(x.run()).catch(() => { start.disabled = false; }); } }, icon('play'), x.label);
+  const start = h('button', { class: 'btn primary block', onclick: () => { start.disabled = true; Promise.resolve(x.run()).finally(() => { start.disabled = false; }); } }, icon('play'), x.label);
   return h('li', { class: 'path-item now' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'path-body' },
     h('div', { class: 'path-line' }, h('b', {}, rich(x.title)), h('span', { class: 'tabular' }, x.min)),
     !x.pic && !why ? start : h('div', { class: 'card path-card' }, x.pic ? h('button', { class: 'pic', 'aria-label': `${x.label} ${x.title}`, onclick: x.run }, h('img', { src: x.pic, alt: '', onerror: (e) => { e.target.closest('.path-card').classList.add('bare'); e.target.parentElement.remove(); } }), h('i', { style: { width: `${x.done}%` } })) : null,

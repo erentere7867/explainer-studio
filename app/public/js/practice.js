@@ -16,7 +16,7 @@ const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/prac
 export function practiceView(root, params) {
   const get = (k) => params.get(k) || '', ideas = get('ideas').split(',').filter(Boolean), want = { ideas, topic: get('topic'), course: get('course'), mode: get('mode') || 'practice', count: Number(get('count')) || 0, minutes: Number(get('minutes')) || 0, title: get('title') };
   const body = h('main', { class: 'page review-page' }), top = topBar({ title: 'Practice', back: { to: '/study', label: 'Study' } }), scroll = h('div', { class: 'scroll' }, body);
-  let alive = true, timer = 0, off = () => {};
+  let alive = true, timer = 0;
   root.replaceChildren(top.bar, scroll);
   const course = () => store.memory?.courses.find((c) => c.id === want.course);
 
@@ -119,9 +119,9 @@ export function practiceView(root, params) {
     scroll.scrollTop = 0;
   }
 
-  const open = () => (want.mode === 'exam' ? examSetup() : ideas.length || want.topic || want.course || want.mode === 'review' ? round() : hub());
-  if (want.mode === 'exam' || !(ideas.length || want.topic || want.course)) off = subscribe(() => { if (alive && want.mode !== 'exam' && !body.contains(document.activeElement)) hub(); });
-  Promise.allSettled([loadStudy(), store.memory || loadMemory()]).then(() => { if (alive) open(); });
+  const view = want.mode === 'exam' ? examSetup : ideas.length || want.topic || want.course || want.mode === 'review' ? round : hub;
+  const off = subscribe(() => { top.sync(); if (view === hub && !body.contains(document.activeElement)) hub(); });
+  Promise.allSettled([loadStudy(), store.memory || loadMemory()]).then(() => { if (alive) view(); });
   if (!store.study) fill(body, skel(140));
   return () => { alive = false; clearInterval(timer); off(); };
 }

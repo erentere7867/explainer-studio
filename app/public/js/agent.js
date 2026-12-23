@@ -1,11 +1,11 @@
 // The tutor's own page (#/a): the whole conversation.
 import { askBox } from './ask.js';
 import { createChat } from './chat.js';
-import { h, icon, menu } from './dom.js';
+import { fill, h, icon, menu } from './dom.js';
 import { go } from './main.js';
 import { nextExam } from './plan.js';
 import { confirmSheet } from './sheets.js';
-import { api, store } from './store.js';
+import { api, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
 let first = null;
@@ -13,9 +13,9 @@ let first = null;
 export function ask(message, course = null, extra = {}) { first = { message, course, ...extra }; go('/a'); }
 
 function starters() {
-  const exam = nextExam(), course = exam?.course || store.memory?.courses?.[0];
+  const exam = nextExam(), course = exam?.course || store.memory?.courses?.[0], field = store.memory?.profile.major;
   return course ? [`Plan my days for ${course.name}`, 'What should I do today?', `Quiz me on ${course.name}`, 'Explain what I got wrong last time']
-    : ['Teach me integration by parts', 'Quiz me on stoichiometry', 'Add my courses and exam dates', 'What should I study first?'];
+    : [...(field ? [`What should I learn first in ${field}?`, `Quiz me on ${field}`] : ['Why does demand push prices up?', 'Quiz me on the human heart']), 'Add my courses and exam dates', 'Help me with my homework'];
 }
 
 export function agentView(root) {
@@ -28,11 +28,22 @@ export function agentView(root) {
   const box = askBox({ cls: 'slim', courseId: () => course, send: say });
   const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, box.el));
+  // The account and the courses can arrive after the page.
+  const grid = h('div', { class: 'welcome-grid' });
+  let shown = '';
+  const draw = () => {
+    const asks = starters();
+    top.sync();
+    if (shown === (shown = asks.join())) return;
+    fill(grid, asks.map((p) => h('button', { class: 'welcome-chip', onclick: () => say({ message: p }) }, h('span', {}, p), icon('chevron'))));
+  };
+  draw();
   const welcome = h('div', { class: 'agent-welcome' }, h('div', { class: 'avatar big' }, icon('sparkle')), h('h1', {}, 'Your tutor'),
     h('p', { class: 'muted' }, 'Ask anything, get quizzed, or plan for an exam. It remembers what you tell it.'),
-    h('div', { class: 'welcome-grid' }, starters().map((p) => h('button', { class: 'welcome-chip', onclick: () => say({ message: p }) }, h('span', {}, p), icon('chevron')))));
+    grid);
   const chat = createChat({ log, scroller: scroll, place: () => (course ? { course } : {}), onBusy: (on) => { busy = on; box.lock(on); if (!on && matchMedia('(pointer: fine)').matches) box.text.focus(); },
     onStart: () => welcome.remove(), onEmpty: () => { if (!first) log.append(welcome); } });
   chat.load().then(() => { if (first && !busy) { const it = first; first = null; say(it); } });
-  return () => chat.stop();
+  const off = subscribe(draw);
+  return () => { off(); chat.stop(); };
 }
