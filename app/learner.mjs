@@ -7,12 +7,14 @@ import { clip, openSqlite } from './sqlite.mjs';
 export const DAY = 864e5;
 const START = 0.2, WATCHED = 0.35, SLIP = 0.1, LEARN = 0.1, ACTIVE = new Set(['watched', 'answer', 'work']);
 
-/** One event on an idea: watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not). */
+/** One event on an idea: watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not),
+ *  level (zero, basics or solid: what they answered when asked where a lesson should start). */
 export function step(s0, e) {
   const s = s0 || { know: START, stability: 0, last: 0, tries: 0, right: 0, watched: 0, stuck: 0, slips: [], seen: 0 };
   const n = { ...s, seen: e.at };
-  if (e.kind === 'watched') return { ...n, watched: s.watched + 1, know: Math.max(s.know, WATCHED), last: s.last || e.at, stability: s.stability || 1 };
+  if (e.kind === 'watched') return { ...n, watched: s.watched + 1, know: Math.max(s.know, WATCHED), lacks: false, last: s.last || e.at, stability: s.stability || 1 };
   if (e.kind === 'stuck') return { ...n, stuck: s.stuck + 1, know: s.know * 0.85 };
+  if (e.kind === 'level') return { ...n, level: e.level, know: e.level === 'solid' ? Math.max(s.know, 0.7) : e.level === 'zero' ? Math.min(s.know, 0.1) : s.know, lacks: e.level === 'zero' };
   if (e.kind === 'says') return { ...n, know: e.o ? Math.max(s.know, 0.7) : Math.min(s.know, 0.1), lacks: !e.o };
   if (e.kind !== 'answer' && e.kind !== 'work') return n;
   const o = Math.min(1, Math.max(0, Number(e.o) || 0)), guess = e.mc ? 0.25 : 0.05, k = s.know, passed = o >= 0.6;
@@ -71,6 +73,8 @@ export function openLearner(dbArg) {
     /** The students who got lost at this board of a shared lesson, each with the words they heard there (when known). */
     lostAt: (lesson, board) => st.lost.all(lesson, board),
     events: (user) => read(user).events,
+    /** How they like to be taught: what they chose last, null before they were asked. */
+    style: (user) => read(user).events.findLast((e) => e.kind === 'style')?.style || null,
     /** Days in a row with something learned, today or yesterday included. */
     streak(user, tz = 0, now = Date.now()) {
       const days = new Set(read(user).events.filter((e) => ACTIVE.has(e.kind)).map((e) => dayOf(tz, e.at)));
@@ -95,16 +99,18 @@ export function openLearner(dbArg) {
 }
 
 // ── What to do next ─────────────────────────────────────────────────────────────────────────────
-const MINUTES = { mixed: 20, lesson: 7, practice: 5, mock: 20, sheet: 5 };
+const NEAR = 14, MINUTES = { mixed: 20, lesson: 7, practice: 5, mock: 20, sheet: 5 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
  * The one answer to "what should I do": worked out from what the student knows, what their exams need and the time
- * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in teaching order] }]. A day has the student's own `minutes` (45 when they gave none), never on a weekday in `rest`; it has
- * minutes; close to an exam it has more when there is more to do. Returns the days ahead, each a short list of steps, what does not fit before an exam (`left`), and how ready each course is.
+ * left, never stored. `courses`: [{ id, name, exam: { date, label }, ideas: [ids in syllabus order] }]. Every course is planned
+ * whole, in that order. A day has the student's own `minutes`, never on a weekday in `rest`; without them it has 45, and more
+ * close to an exam when there is more to do. Returns the days ahead, each a short list of steps, what does not fit before an
+ * exam (`left`), and how ready each course is.
  */
-export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = () => [], lessonOf = () => null, slips = [], today, now = Date.now(), minutes: own = null, rest = [], horizon = 14 }) {
-  const perDay = own || 45, off = (i) => rest.includes(new Date(`${addDays(today, i)}T12:00Z`).getUTCDay());
+export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf = () => null, slips = [], today, now = Date.now(), minutes: own = null, rest = [], horizon = 180 }) {
+  const perDay = own || 45, weekday = new Date(`${today}T12:00Z`).getUTCDay(), off = (i) => rest.includes((weekday + i) % 7);
   const days = Array.from({ length: horizon }, (_, i) => ({ date: addDays(today, i), minutes: 0, steps: [] })), left = [], ready = {};
   const put = (from, to, s, most = perDay) => {
     for (let i = Math.max(0, from); i <= Math.min(to, days.length - 1); i++) if ((!off(i) || most === Infinity) && (days[i].minutes + s.minutes <= most || !days[i].steps.length)) { days[i].steps.push(s); days[i].minutes += s.minutes; return i; }
@@ -127,10 +133,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
   }
 
   for (const c of sorted) {
-    const until = c.exam ? Math.round((Date.parse(c.exam.date) - Date.parse(today)) / DAY) : horizon, last = Math.min(Math.max(0, until - 1), horizon - 1);
-    // An idea's own missing foundations come before it.
-    const order = [], add = (id, depth = 0) => { if (order.includes(id) || depth > 4) return; for (const n of needsOf(id)) { const s = states.get(n); if (s && ['weak'].includes(statusOf(s, now))) add(n, depth + 1); } order.push(id); };
-    c.ideas.forEach((id) => add(id));
+    const until = c.exam ? Math.round((Date.parse(c.exam.date) - Date.parse(today)) / DAY) : horizon, last = Math.min(Math.max(0, until - 1), horizon - 1), order = c.ideas;
     ready[c.id] = order.length ? Math.round((100 * order.reduce((sum, id) => sum + (states.has(id) ? mastery(states.get(id), now) : 0), 0)) / order.length) : null;
     const mock = c.exam && until >= 3 && order.length >= 3 ? { kind: 'mock', course: c.id, ideas: order, minutes: MINUTES.mock, title: 'Timed mock exam', why: `like the real ${c.exam.label.toLowerCase()}` } : null;
     if (mock && until - 2 < horizon) put(until - 2, last, mock);
@@ -146,13 +149,15 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       return { id, pos, steps, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
     });
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
-    const most = own || !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150, open = days.slice(0, last + 1).filter((_, i) => !off(i)).length;
+    const most = own || !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150, open = days.slice(0, last + 1).filter((_, i) => !off(i)).length, soon = Math.min(last, NEAR - 1);
     let room = open * most - days.slice(0, last + 1).reduce((n, d) => n + d.minutes, 0);
     const kept = new Set();
     for (const w of c.exam ? [...work].sort((a, b) => b.worth - a.worth || a.pos - b.pos) : work) if (w.minutes <= room && (!examDay || seen(w.id))) { kept.add(w); room -= w.minutes; }
     // Time to spare is spread over the days instead of spent on the first one.
-    // A student who gave a time meets everything in the first half of it, and mixed practice fills the rest of each day.
-    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / Math.max(1, own ? Math.ceil(open / 2) : open))));
+    // A student who gave a time meets everything in the first half of it, and mixed practice fills the rest of each day. Without an
+    // exam to spread it towards, two weeks set the pace, and what is left of the course goes on after them.
+    const towards = c.exam ? open : days.slice(0, NEAR).filter((_, i) => !off(i)).length, span = own ? Math.ceil(towards / 2) : towards;
+    const pace = Math.min(most, Math.max(20, Math.ceil([...kept].reduce((n, w) => n + w.minutes, 0) / Math.max(1, span))));
     const met = new Map(order.filter(seen).map((id) => [id, -1]));
     let from = 0;
     for (const w of work) {
@@ -165,7 +170,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, needsOf = 
       }
       placed.add(w.id);
     }
-    if (own && !examDay) for (let i = 0, turn = 0; i <= last; i++) for (let n = 0; n < 3; n++) {
+    if (own && !examDay) for (let i = 0, turn = 0; i <= (c.exam ? last : soon); i++) for (let n = 0; n < 3; n++) {
       const known = [...met].filter(([, at]) => at <= i).map(([id]) => id), ids = known.map((_, k) => known[(turn + k) % known.length]).slice(0, 4);
       if (known.length < 2 * (n + 1) || days[i].minutes + MINUTES.mixed > own || put(i, i, { kind: 'practice', course: c.id, ideas: ids, minutes: MINUTES.mixed, title: 'Mixed practice', why: ids.map(nameOf).join(', ') }) < 0) break;
       turn += ids.length;

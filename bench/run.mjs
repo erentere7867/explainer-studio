@@ -98,16 +98,17 @@ function usageSince(id) {
 }
 
 // ---- one lesson, as the student sees it ---------------------------------------------------------------------------
-async function waitForPart(jobId, t0, seen) {
+async function openQuestion(jobId, style, t0, seen) {
   for (;;) {
-    const { jobs = [] } = await json('/api/jobs');
-    const job = jobs.find((j) => j.id === jobId);
+    const job = (await json('/api/jobs')).jobs?.find((j) => j.id === jobId);
     if (job?.status === 'failed') throw new Error(`reading failed: ${job.error}`);
-    if (job?.status === 'ready') seen.read ??= round((performance.now() - t0) / 1000);
-    const [part, lesson] = Object.entries(job?.lessons || {})[0] || [];
-    if (lesson?.status === 'failed') throw new Error(`lesson failed: ${lesson.error}`);
-    if (lesson?.live) return part;
-    if (performance.now() - t0 > 10 * 60e3) throw new Error('no lesson started within 10 minutes');
+    if (job?.status === 'ready') {
+      seen.read = round((performance.now() - t0) / 1000);
+      const r = await json(`/api/jobs/${jobId}/lessons`, { method: 'POST', body: { qid: job.questions[0].id, style, start: true } });
+      if (r.status !== 200) throw new Error(`the lesson did not start: ${r.status} ${r.error}`);
+      return r.part;
+    }
+    if (performance.now() - t0 > 10 * 60e3) throw new Error('nothing was read within 10 minutes');
     await sleep(50);
   }
 }
@@ -118,7 +119,7 @@ async function lessonCase(c) {
   const form = new FormData(), seen = {};
   let jobId, part;
   if (c.topic) {
-    const r = await json('/api/lessons', { method: 'POST', body: { topic: c.topic, settings: c.settings || {} } });
+    const r = await json('/api/lessons', { method: 'POST', body: { topic: c.topic, settings: c.settings || {}, style: c.settings?.explanation || 'teach', start: true } });
     if (r.status !== 200) throw new Error(`POST /api/lessons: ${r.status} ${r.error}`);
     ({ id: jobId, part } = r);
   } else {
@@ -128,7 +129,7 @@ async function lessonCase(c) {
     const r = await json('/api/jobs', { method: 'POST', form });
     if (r.status !== 200) throw new Error(`POST /api/jobs: ${r.status} ${r.error}`);
     jobId = r.id;
-    part = await waitForPart(jobId, t0, seen);
+    part = await openQuestion(jobId, c.settings?.explanation || 'teach', t0, seen);
   }
   const lessonStarted = at();
   const segs = [];

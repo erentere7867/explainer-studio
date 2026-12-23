@@ -97,9 +97,10 @@ function drawGiven(given, seed) {
   return out;
 }
 
+// The choice a program named: answer(choice="no"), answer("no") and answer("B") all say it.
 const pickOf = (options, a) => {
-  const byText = options.findIndex((o) => a.choice != null && bare(o) === bare(a.choice));
-  return byText >= 0 ? byText : a.option ? LETTERS.indexOf(a.option) : -1;
+  const said = a.choice ?? a.text, byText = options.findIndex((o) => said != null && bare(o) === bare(said));
+  return byText >= 0 ? byText : LETTERS.indexOf(a.option || (/^[A-H]$/.test(said) ? said : '-'));
 };
 /** Do two programs give the same answer (the same choice, or a value within 1 % once in one unit)? */
 function agree(a, b, options) {

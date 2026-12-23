@@ -131,5 +131,6 @@ export const sayMarkup = (s) => mapSpoken(s, (p) => p
   .replace(/\{[a-z]+(?:#[\w-]+)?\|([^{}]*)\}/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/==([^=]+)==/g, '$1')
   .replace(/\$([\w .,%]+)\$/g, '$1'));
 
-export const STAGE_DIRECTION = /^\s*(?:\([^)]{1,40}\)|\[[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;
+// "(smiling)"; not a point or an interval, which a sentence may start with: "(1, 0) is in the set".
+export const STAGE_DIRECTION = /^\s*(?:\((?=[^)]*[A-Za-z]{3})[^)]{1,40}\)|\[(?=[^\]|]*[A-Za-z]{3})[^\]|]{1,40}\]|\*[^*]{1,40}\*)\s*[:,-]?\s*/;
 export const VOICE_DIRECTION = /^\s*(?:say|read|speak)(?: (?:it|this|that|the following))?(?:,? (?:and )?(?:\w+ly|aloud|with (?:enthusiasm|energy|emphasis|feeling|a smile)|in an? [\w -]{1,25}(?:tone|voice)))+\s*:/i;

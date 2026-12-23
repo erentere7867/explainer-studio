@@ -5,12 +5,11 @@ import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
 import { calcScope, linesOf, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
 import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
-import { QUESTION_STYLES } from '../../engine/plan/schema.mjs';
 import { createLruCache } from '../../engine/shared/fs.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
 import { cleanSettings } from '../../engine/settings.mjs';
 import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, studentCard } from '../agent.mjs';
-import { accountSummary, isOwner, quotaCheck } from '../entitlements.mjs';
+import { quotaCheck } from '../entitlements.mjs';
 import { clampTz, httpError, readJson, reply, startNdjson } from '../http.mjs';
 import { dayOf } from '../learner.mjs';
 import { zoneOffset } from '../reminders.mjs';
@@ -48,8 +47,8 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
     if (m.role === 'user') items.push({ role: 'user', text: m.text, ...(m.lesson && { lesson: m.lesson, where: m.where, about: m.about }), ...(m.photo && { photo: true }) });
     else if (m.role === 'assistant' && (m.shown?.length || m.content?.trim())) items.push({ role: 'agent', events: m.shown || [{ type: 'text', text: m.content.trim() }] });
     else if (m.role === 'tool') {
-      const asked = m.ui?.ask || m.ui?.confirm;
-      if (asked) items.push({ role: 'agent', [m.ui.ask ? 'ask' : 'confirm']: { ...asked, open: Boolean(m.pending) } });
+      const asked = m.ui?.ask;
+      if (asked) items.push({ role: 'agent', ask: { ...asked, open: Boolean(m.pending) } });
       if (asked && m.said) items.push({ role: 'user', text: m.said });
       if (m.ui?.draw) items.push({ role: 'agent', events: [{ type: 'tag', name: 'draw', ...m.ui.draw }] });
       const cards = (m.ui?.cards || []).filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
@@ -65,7 +64,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
   const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
   const contextFor = (user, { tz = 0, zone = '', settings = {}, course = null, message = '' } = {}) => ({
     user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), settings: cleanSettings(settings, config.NARRATOR), course, message,
-    config, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat, photo: () => pictures.get(user.id)?.file, lessonsLeft: () => (isOwner(user) ? null : accountSummary(db, user).credits),
+    config, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
   });
 
   /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */
@@ -96,20 +95,6 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
   const sweeper = setInterval(() => sweep().catch(() => {}), 5 * 60e3);
   sweeper.unref();
 
-  /** The answer to a confirmation card: does it, or not, with no model call either way. */
-  async function decide({ c, open, yes, emit }) {
-    const tool = TOOLS.find((t) => t.name === open.name), card = open.ui.confirm;
-    let out = null;
-    if (yes) { try { out = await tool.run(open.args, c); } catch (e) { out = { error: e.status ? e.message : 'it could not be started just now; try again' }; } }
-    const text = !yes ? 'No lesson started.' : out.error ? `${out.error[0].toUpperCase()}${out.error.slice(1)}.` : 'Starting your lesson.';
-    chat.save(c.uid, [{ ...open, pending: undefined, said: yes ? card.yes : card.no, content: !yes ? 'The student chose not to start it.' : out.content ?? `Error: ${out.error}`, ui: { confirm: card, ...(out?.ui?.cards && { cards: out.ui.cards }) } }, { role: 'assistant', content: text }]);
-    if (out?.ui?.cards) emit({ type: 'cards', cards: out.ui.cards });
-    if (out?.ui?.refresh) emit({ type: 'refresh', what: out.ui.refresh });
-    emit({ type: 'text', text });
-    if (out?.ui?.open) emit({ type: 'open', to: out.ui.open });
-    emit({ type: 'done' });
-  }
-
   /** Where the message is sent from: a course page, or a lesson with its board (and maybe a picture of their work). */
   function placeOf(user, body, tz) {
     const p = body.place || {};
@@ -123,10 +108,10 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
   }
 
   async function turn(req, res, user) {
-    const body = await readJson(req, 1.5e6), uid = user.id, choice = typeof body.confirm === 'string' ? body.confirm : null;
+    const body = await readJson(req, 1.5e6), uid = user.id;
     const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null, message = String(body.message ?? '').trim();
     const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
-    if (!message && !choice && !intent && !image) throw httpError(400, 'say something');
+    if (!message && !intent && !image) throw httpError(400, 'say something');
     if (message.length > MAX_MESSAGE) throw httpError(400, `that is too long to send at once; keep it under ${MAX_MESSAGE} characters`);
     if (busy.has(uid)) throw httpError(409, 'still answering; wait for it to finish');
     busy.add(uid);
@@ -137,12 +122,6 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', settings: body.settings, course: place.course });
       const w = chat.window(uid), open = w.messages.findLast((m) => m.pending);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
-      if (choice) {
-        if (open?.ui?.confirm?.id !== choice) throw httpError(409, 'that choice is no longer open');
-        startNdjson(res);
-        await decide({ c, open, yes: body.action === 'yes', emit });
-        return;
-      }
       const quota = quotaCheck(db, user, 'turn');
       if (!quota.ok) throw httpError(quota.status, quota.error);
       startNdjson(res);
@@ -151,17 +130,17 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       const card = studentCard(c, w.summary), first = !w.card, sent = w.messages.findLast((m) => m.card)?.card || w.card || card, update = card === sent ? '' : cardUpdate(sent, card);
       if (first) chat.setWindow(uid, { card });
       const asking = Boolean(open?.ui?.ask) && !image, photo = Boolean(image && body.source === 'photo');
-      if (!place.lesson && Object.hasOwn(QUESTION_STYLES, body.lesson ?? '')) c.lesson = body.lesson; // the lesson switch is on, with this way of explaining
+      c.lesson = !place.lesson && body.lesson === true; // the lesson switch is on
       const read = place.lesson ? lessonMessage({ lesson: place.lesson, id: place.id, place: place.at, message, intent, photo, guided: body.guided === true, window: w.messages })
         : { content: [place.course && `[On the page of their course ${place.course.name} [${place.course.id}].]`, c.lesson && LESSON_ON, photo && '[With a photo.]', message].filter(Boolean).join('\n') };
       const note = update ? `[UPDATE]\n${update}\n\n` : '';
       if (!asking) c.message = message;
-      // An open question is answered by this message; an open confirmation is declined by it (they moved on).
+      // An open question is answered by this message, unless a picture came instead.
       const mine = asking ? { ...open, pending: undefined, said: message, content: `${note}The student answered: ${message}` }
         : { role: 'user', ...read, content: note + read.content, text: message || { lost: 'I didn’t understand here', check: photo ? 'Check my handwritten work' : 'Check my work' }[intent] || (place.lesson ? 'Explain this' : 'A photo'),
           ...(place.at && { where: `board ${Number(place.at.board) + 1}`, ...(place.at.about && { about: clip(place.at.about, 300) }) }), ...(photo && { photo: true }) };
       if (update) mine.card = card;
-      const declined = open && !asking ? { ...open, pending: undefined, content: 'Not started: the student wrote something else instead.' } : null;
+      const declined = open && !asking ? { ...open, pending: undefined, content: 'The student sent a picture instead of answering.' } : null;
       const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
       const at = (chat.recent(uid, 1)[0]?.seq ?? -1) + 1;
       chat.save(uid, [...(swap ? [swap] : []), ...(asking ? [] : [{ ...mine, seq: at }])]);
@@ -201,7 +180,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
           if (e.type === 'tool') { const label = doing(e.name, e.args); if (label) send({ type: 'doing', label }); return; }
           const { ui } = e, fresh = (ui.cards || []).filter((x) => { const k = JSON.stringify(x); return !cards.has(k) && cards.add(k); });
           if (fresh.length) send({ type: 'cards', cards: fresh });
-          for (const k of ['ask', 'confirm', 'practice']) if (ui[k]) send({ ...ui[k], type: k });
+          for (const k of ['ask', 'practice', 'learn']) if (ui[k]) send({ ...ui[k], type: k });
           if (ui.draw) send({ type: 'tag', name: 'draw', ...ui.draw });
           if (ui.refresh) send({ type: 'refresh', what: ui.refresh });
           if (ui.open) send({ type: 'open', to: ui.open });

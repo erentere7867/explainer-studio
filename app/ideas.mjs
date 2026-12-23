@@ -15,7 +15,7 @@ const idOf = (name) => createHash('sha256').update(wording(name)).digest('hex').
 
 const FILE_SYSTEM = `You keep the list of ideas a study app teaches, in any subject. An idea is what one short lesson teaches ("Chain rule", "Gauss's law", "Epithelial tissue"), never a whole field ("Calculus", "Histology").
 For each numbered name reply with the idea in the list it is about, copied exactly: the one a student would have to learn to handle it. A part, special case, translation or everyday description of an idea is that idea; two ideas named together count as the first. A related but different idea is not it (magnetic flux is not electric flux), nor is one from another subject.
-When none is clearly it, make a new one, as narrow as the name: {"idea": its usual English name in 1–5 words, "subject": …, "needs": [up to 3 ideas in the list it builds on]}. Names about different things get different ideas. When it is not something to study, 0.
+When none is clearly it, make a new one, as narrow as the name: {"idea": its usual English name in 1–5 words, "subject": …, "needs": [up to 3 ideas in the list it builds on]}. Two names of one request share an idea only when they mean the same thing. When it is not something to study, 0.
 Reply with one JSON object: {"1": "an idea in the list" or {…} or 0, "2": …}.`;
 
 export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console.log } = {}) {
@@ -36,7 +36,8 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     for (const n of needs) if (n !== id) st.need.run(id, n);
     return id;
   };
-  if (!st.all.get()) tx(() => {
+  // Read at every start, so an idea added to the list reaches a database that is already in use.
+  tx(() => {
     let subject = '';
     const later = [];
     for (const line of readFileSync(SEED, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))) {

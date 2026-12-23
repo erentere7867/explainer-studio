@@ -35,6 +35,7 @@ import { createMediaRoutes } from './routes/media.mjs';
 import { createReminderRoutes } from './routes/reminders.mjs';
 import { createStudyRoutes } from './routes/study.mjs';
 import { createSseHub } from './sse.mjs';
+import { openStart } from './start.mjs';
 import { createStudy } from './study.mjs';
 
 const config = loadConfig();
@@ -68,6 +69,7 @@ const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
 reminders.start();
 const jobs = createJobManager({ config, db: appDb, ledger, sse, memory, ideas, levelFor: (uid, idea) => study.levelFor(uid, idea), lostAt: learner.lostAt });
 const study = createStudy({ learner, memory, ideas, jobs });
+const start = openStart(appDb.db, { llm: config.AGENT_MODEL, ideas, learner, memory, levelFor: study.levelFor, onUsage: (u) => appDb.recordUsage(u) });
 const practice = openPractice({ db: appDb.db, llm: config.AGENT_MODEL, ideas, learner, memory, usage: (u) => appDb.recordUsage(u), allow: (user) => quotaCheck(appDb, user, 'practice') });
 // A finished lesson is filed under its idea, and the questions it leaves behind join that idea's practice.
 jobs.whenDone(async (job, part, dir) => {
@@ -96,8 +98,8 @@ const authedHandlers = [
   agent.route,
   createPracticeRoutes({ practice, ideas, learner, study, jobs }),
   createReminderRoutes({ reminders, push }),
-  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, ideas, memory }),
-  createLessonsRoutes({ config, db: appDb, jobs, learner }),
+  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, ideas, memory, start }),
+  createLessonsRoutes({ config, db: appDb, jobs, learner, start }),
   handleMedia.route,
 ];
 

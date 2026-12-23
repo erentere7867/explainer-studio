@@ -6,9 +6,10 @@ import { ago, brand, cleanOptText, cleanQText, fill, fmt, h, icon, menu, plural,
 import { go } from './main.js';
 import { dayText, practicePath } from './plan.js';
 import { inlineReply } from './reply.js';
-import { confirmSheet, openIdea, openLibrary, qLabel, renamePrompt, sheet, typePicker } from './sheets.js';
+import { confirmSheet, openIdea, openLibrary, qLabel, renamePrompt, sheet } from './sheets.js';
+import { learn, solve } from './start.js';
 import {
-  LABEL, addExam, courseOf, friendly, getSetting, hrefOf, ideaOf, job as jobOf, loadStudy, moveJob, nounOf, removeJob, renameJob, setSetting, startLesson, store, subscribe, titleOf, whyFailed,
+  LONG, addExam, courseOf, friendly, hrefOf, ideaOf, job as jobOf, loadStudy, moveJob, nounOf, removeJob, renameJob, store, subscribe, titleOf, whyFailed,
 } from './store.js';
 import { createToday } from './today.js';
 import { topBar } from './top.js';
@@ -102,6 +103,9 @@ const removeSheet = (j, building) => {
   });
 };
 
+/** The student's lesson on an idea: [its path, the lesson], newest first. */
+const lessonOn = (idea) => store.jobs.flatMap((j) => Object.entries(j.lessons || {}).filter(([, l]) => l.explanation === 'topic' && l.ideas?.[0] === idea && l.status !== 'failed').map(([part, l]) => [`/l/${j.id}/${part}`, l]))[0];
+
 // Notes, slides or a syllabus: what they cover, topic by topic, with a lesson and practice for each.
 function renderNotesGuide(j) {
   const n = j.notes || {}, topics = j.questions || [], course = courseOf(j), exams = (n.exams || []).filter((e) => e.date);
@@ -111,12 +115,11 @@ function renderNotesGuide(j) {
     return h('div', { class: 'detected-exam' }, h('div', {}, h('b', {}, e.title || e.kind), h('span', { class: 'muted small' }, `, ${dayText(e.date)}`)), btn);
   };
   const topicCard = (t, i) => {
-    const [part, l] = Object.entries(j.lessons || {}).find(([, x]) => x.qid === t.id && x.status !== 'failed') || [], s = ideaOf(t.ideas[0]);
+    const idea = t.ideas[0], s = ideaOf(idea), [path, l] = lessonOn(idea) || [];
     const watch = h('button', { class: 'btn primary sm', onclick: async () => {
-      if (part) return go(`/l/${j.id}/${part}`);
-      watch.disabled = true;
-      try { go(`/l/${j.id}/${await startLesson(j.id, t.id, 'topic')}`); } catch (e) { watch.disabled = false; toast(friendly(e)); }
-    } }, icon('play'), part ? 'Open the lesson' : 'Lesson');
+      if (path) return go(path);
+      watch.disabled = true; await learn({ idea, courseId: j.courseId || null }); watch.disabled = false;
+    } }, icon('play'), path ? 'Open the lesson' : 'Lesson');
     return h('article', { class: 'card module-card' }, h('div', { class: 'module-top' }, h('span', { class: 'qn' }, `${i + 1}`), h('div', { class: 'module-copy' }, h('b', {}, rich(t.title || t.text || t.teach.topic)), t.summary ? h('p', { class: 'muted small' }, rich(t.summary)) : null,
       h('button', { class: 'linkish', onclick: () => openIdea(t.ideas[0], j.courseId || null) }, h('i', { class: `st ${s?.status || 'new'}` }), t.teach.topic))),
     h('div', { class: 'module-actions' }, l ? statusChip(l) : null, h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [t.ideas[0]], course: j.courseId || '' })) }, icon('quiz'), 'Practise'), watch));
@@ -134,18 +137,14 @@ export function uploadView(root, id, params) {
     actions: [h('button', { class: 'icon-btn', 'aria-label': 'Library', title: 'Library', onclick: () => openLibrary({}) }, icon('library'))] });
   root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
   const opened = new Set();
-  let seen = null;
+  let starting = Boolean(params.get('lesson')); // sent in to become a lesson: it opens once it is read
   const draw = () => {
     acct.sync();
     const j = jobOf(id);
     if (!j) return fill(body, store.loaded ? h('div', { class: 'empty' }, h('b', {}, 'Not found'), 'This is not in your library.') : null);
     const kindSub = j.questions?.length && j.kind !== 'topic' ? plural(j.questions.length, j.kind === 'notes' ? 'topic' : 'question') : null;
     fill(title, h('b', {}, rich(titleOf(j))), h('span', { class: 'sub' }, [courseOf(j)?.name || j.subject, kindSub].filter(Boolean).join(', ')));
-    seen ||= new Set(params.get('new') ? [] : Object.keys(j.lessons || {}));
-    if (j.kind !== 'notes' && j.status !== 'reading' && j.status !== 'queued' && params.get('new') && j.questions?.length === 1) {
-      const part = Object.keys(j.lessons || {}).find((p) => !seen.has(p));
-      if (part) return go(`/l/${id}/${part}`, { replace: true });
-    }
+    if (starting && j.status === 'ready') { starting = false; if (j.kind !== 'notes' && j.questions.length === 1) solve(id, j.questions[0].id); }
     const reading = j.status === 'reading' || j.status === 'queued', hasQ = (j.questions?.length || 0) > 0;
     if (reading && !hasQ) {
       return fill(body, h('div', { class: 'card reading' }, h('b', {}, j.kind === 'topic' ? 'Preparing your lesson…' : 'Reading your material…'),
@@ -170,37 +169,22 @@ export function uploadView(root, id, params) {
 }
 
 function questionCard(j, q, opened) {
-  let type = q.teach ? 'topic' : getSetting('explanation') || 'teach';
   const lessons = Object.entries(j.lessons || {}).filter(([, l]) => l.qid === q.id);
   const text = h('div', {
     class: `q-text ${opened.has(q.id) ? '' : 'clamp'}`,
     onclick: (e) => { e.currentTarget.classList.toggle('clamp'); if (opened.has(q.id)) opened.delete(q.id); else opened.add(q.id); },
   }, q.teach ? h('b', {}, q.teach.topic) : rich(cleanQText(q.text)),
   q.options?.length ? h('div', { class: 'q-opts' }, q.options.map((o, i) => h('span', {}, h('b', {}, 'ABCDEFGH'[i]), rich(cleanOptText(o))))) : null);
-  const exists = () => lessons.find(([, l]) => l.explanation === type && l.status !== 'failed');
-  const failed = () => lessons.find(([, l]) => l.explanation === type && l.status === 'failed');
-  const note = h('span', { class: 'failed-note small grow', role: 'status', hidden: true }), picker = h('div'), err = h('span', { class: 'error small', role: 'alert', hidden: true });
+  const made = lessons.filter(([, l]) => l.status !== 'failed'), failed = !made.length && lessons[0]?.[1];
   const start = h('button', { class: 'btn primary', onclick: async () => {
-    const have = exists();
-    if (have) return go(`/l/${j.id}/${have[0]}`);
-    start.disabled = true; err.hidden = true;
-    try { go(`/l/${j.id}/${await startLesson(j.id, q.id, type)}`); }
-    catch (e) { start.disabled = false; err.textContent = friendly(e); err.hidden = false; start.lastChild.textContent = 'Try again'; }
-  } }, icon('play'), h('span'));
+    if (made.length) return go(`/l/${j.id}/${made.at(-1)[0]}`);
+    start.disabled = true; await solve(j.id, q.id); start.disabled = false;
+  } }, icon('play'), made.length ? 'Open' : failed ? 'Try again' : 'Lesson');
   const guide = q.teach ? null : h('button', { class: 'btn secondary', onclick: () => ask([`${qLabel(q.id, q)} of “${titleOf(j)}”:`, q.text, (q.options || []).map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('\n'), j.constants && `Data: ${j.constants}`].filter(Boolean).join('\n').slice(0, 3900), j.courseId || null) }, icon('tutor'), 'Ask the tutor');
-  const drawStart = () => {
-    const fail = failed();
-    start.lastChild.textContent = exists() ? 'Open' : fail ? 'Try again' : 'Make lesson';
-    note.hidden = !!exists() || !fail;
-    if (!note.hidden) note.textContent = `This lesson could not be made. ${whyFailed(fail[1].error)}`;
-  };
-  if (!q.teach) picker.replaceChildren(typePicker(type, (k) => { type = k; setSetting('explanation', k); drawStart(); }));
-  drawStart();
-  const made = lessons.filter(([, l]) => l.status !== 'failed');
   return h('article', { class: 'card q' },
     h('div', { class: 'q-top' }, h('span', { class: 'qn' }, qLabel(q.id, q)), text),
     made.length ? h('div', { class: 'made' }, made.map(([part, l]) => h('button', { onclick: () => go(`/l/${j.id}/${part}`) },
-      icon(l.status === 'done' ? 'play' : 'clock'), LABEL[l.explanation],
+      icon(l.status === 'done' ? 'play' : 'clock'), LONG[l.style || l.explanation],
       l.status === 'done' ? h('span', { class: 'muted' }, l.resume?.t && !l.resume.done ? `${fmt(l.resume.t)} / ${fmt(l.seconds)}` : fmt(l.seconds)) : statusChip(l)))) : null,
-    h('div', { class: 'q-actions' }, picker, h('div', { class: 'go' }, note, err, guide, start)));
+    h('div', { class: 'q-actions' }, h('div', { class: 'go' }, failed ? h('span', { class: 'failed-note small grow', role: 'status' }, `This lesson could not be made. ${whyFailed(failed.error)}`) : null, guide, start)));
 }

@@ -24,7 +24,7 @@ export function agentView(root) {
     title: 'Clear the conversation?', message: 'The messages are deleted. What your tutor knows about you, your courses, exams and lessons stay.', confirm: 'Clear it',
     onConfirm: async () => { await api('/api/agent', { method: 'DELETE' }); go('/a', { replace: true }); } }) }], { label: 'Conversation' }) }, icon('more'));
   const top = topBar({ title: 'Tutor', actions: [more] }), log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
-  const say = ({ message, lesson = null, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
+  const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
   const box = askBox({ cls: 'slim', courseId: () => course, send: say });
   const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, box.el));

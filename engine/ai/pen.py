@@ -1,7 +1,7 @@
 # The pen: what a drawing's program may call. It turns each call into shapes in the drawing's own units and prints them;
 # engine/shared/pen.mjs scales them, places the labels and draws. Every call takes its values in any usual form, runs line
 # by line, and a line that fails costs only itself. pen.mjs (engine/ai) puts __JOB__ in and runs this file in the sandbox.
-import ast, difflib, json, math
+import ast, difflib, json, math, re
 from fractions import Fraction
 
 COLORS = "blue orange green purple grey yellow pink ink muted".split()
@@ -631,6 +631,9 @@ def run(code, name, errors):
     try: tree = parsed(code)
     except SyntaxError as e:
         lines = code.split("\n"); bad = (e.lineno or 1) - 1
+        # "point((i, j)) for i in range(3)" is a list of them.
+        many = ";".join(re.sub(r"^(\s*)(.*\)\s+for\s[^:]+)$", r"\1[\2]", part) for part in lines[bad].split(";"))
+        if many != lines[bad]: return run("\n".join([*lines[:bad], many, *lines[bad + 1:]]), name, errors)
         errors.append(f"line {bad + 1}: {why(e)}")
         if len(lines) > 1: run("\n".join(lines[:bad] + lines[bad + 1:]), name, errors) if len(errors) < 4 else None
         return

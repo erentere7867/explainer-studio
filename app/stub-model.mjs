@@ -18,9 +18,10 @@ export function answer({ messages, tools }) {
   }
   if (system.startsWith('Solve the question independently')) return { text: JSON.stringify({ python: 'answer(m * a, unit="N")' }) };
   if (system.startsWith('Read uploaded') && JSON.stringify(last.content).includes('PHYSIOLOGY 201')) {
-    return { text: JSON.stringify({ is_study_question: true, material_type: 'notes', title: 'Physiology 201', subject: 'physiology', summary: 'How cells signal.', formulas: [], traps: [], exams: [{ kind: 'midterm', title: 'Midterm', date: '2999-01-21' }],
-      topics: ['Cell membranes', 'Nerve signals', 'Muscle contraction'].map((title, i) => ({ id: `t0${i + 1}`, type: 'topic', title, summary: title, knows: '', concepts: [title.toLowerCase()], depth: 'short' })) }) };
+    return { text: JSON.stringify({ is_study_question: true, material_type: 'notes', title: 'Physiology 201', subject: 'physiology', summary: 'How cells signal.', formulas: [], traps: [], exams: [{ kind: 'midterm', title: 'Midterm', date: '2999-01-21' }], syllabus: true,
+      topics: ['Cell membranes', 'Nerve signals, muscle contraction'].map((title, i) => ({ id: `t0${i + 1}`, type: 'topic', title, summary: title, knows: '', concepts: [title.toLowerCase()], depth: 'short' })) }) };
   }
+  if (system.startsWith('A tutor is about to teach')) return { text: JSON.stringify({ question: `What does ${/IDEA: (.+?)(?: \(|\n|$)/.exec(said)[1]} say?`, right: 'The right one', wrong: ['A mix-up', 'Half of it'] }) };
   if (system.startsWith('Read uploaded')) return { text: JSON.stringify({ is_study_question: true, material_type: 'questions', title: 'Midterm 2023', subject: 'Physics', paper: { how: 'Open-ended: one long problem in three parts, a symbolic result first.', minutes: 90 }, questions: [{ text: 'A sphere of radius $a$ holds a charge density $\\rho = kr$. Find $E$ inside and outside.', topic: "Gauss's law" }, { text: 'Find the work done by $F = (y, x)$ along $y = x^2$ from (0,0) to (1,1).', topic: 'Line integrals' }] }) };
   if (!tools) return { text: '{}' };
   if (said.startsWith('[The app, not the student]')) return { text: JSON.stringify({ summary: 'They tried the app.', changes: [{ action: 'add', text: 'Uses the Griffiths textbook.' }], knows: [], lacks: [] }) };
@@ -35,14 +36,14 @@ export function answer({ messages, tools }) {
   }
   const told = /^!(\w+) (\{.*\})$/s.exec(message); // "!exam {…}": that call, as written
   if (told) return { tools: [{ ...call(told[1], {}), function: { name: told[1], arguments: told[2] } }] };
-  if (m(/teach me (.+?)[.?!]*$/i)) return { tools: [call('lesson', { idea: m(/teach me (.+?)[.?!]*$/i) })] };
+  if (m(/teach me (.+?)[.?!]*$/i)) return { tools: [call('lesson', { ideas: m(/teach me (.+?)[.?!]*$/i).split(/ and |, /) })] };
   if (/quiz me|practi[sc]e/i.test(message)) return { tools: [call('practise', { ideas: m(/on (.+?)[.?!]*$/i) ? [m(/on (.+?)[.?!]*$/i)] : [] })] };
   if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };
   if (/remember (.+)/i.test(message)) return { tools: [call('remember', { changes: [{ action: 'add', text: m(/remember (.+)/i) }] })] };
   if (/never (?:learned|had) (.+)/i.test(message)) return { tools: [call('remember', { lacks: [m(/never (?:learned|had) (.+?)[.?!]*$/i)] })] };
   if (/draw/i.test(message)) return { text: 'Here:\n<draw>\ncircle((0, 0), 1, "ball")\n</draw>\nA circle.' };
   if (/ask me/i.test(message)) return { tools: [call('ask_student', { question: 'Which exam is it?', options: ['Midterm', 'Final'] })] };
-  if (said.includes('[The lesson switch is on')) return { tools: [call('lesson', { idea: message })] };
+  if (said.includes('[The lesson switch is on')) return { tools: [call('lesson', { ideas: [message] })] };
   if (said.includes('[With a photo.]')) return { text: 'The second line is wrong. <verdict status="wrong" idea="Gauss\'s law" mistake="used the outer radius"/>' };
   if (/solve/i.test(message)) return { tools: [call('lesson', { from_message: true })] };
   return { text: `You said: ${message.slice(0, 200)}. And <calc expr="6*7"/> is worked out.` };

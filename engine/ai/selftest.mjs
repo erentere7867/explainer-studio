@@ -900,6 +900,9 @@ await test('normalize: symbols keep their shown form and get a spoken one; stage
   normalize(plan);
   const say = plan.boards[0].beats[0].say;
   assert.doesNotMatch(say, /smiling/);
+  const point = { boards: [{ beats: [{ say: '(1, 0) is in the set, and (0, 1) is too.' }] }] };
+  normalize(point);
+  assert.match(spokenText(point.boards[0].beats[0].say), /1, 0.*is in the set/); // a point is no stage direction
   assert.match(say, /\[\[18 °C\|18 degrees Celsius\]\]/);
   assert.equal(spokenText(say).replace(/\s+/g, ' '), 'It rose by 18 degrees Celsius, so delta T = 2 times 9.');
 });
@@ -1446,6 +1449,14 @@ await test('solver handles non-finite Infinity/NaN JSON and Question 11 gets ins
     topic: 'limits at infinity',
   }, { style: 'quick' });
   assert.ok(qb && qb.board);
+});
+
+await test('practice: a choice is the same answer however the program names it', async () => {
+  const { instantiate } = await import('./questions.mjs');
+  for (const said of ['answer("no")', 'answer(choice="no")', 'answer("B")', 'answer(option="B")']) {
+    const { question, why } = await instantiate({ text: 'Is $x + y = 1$ a subspace?', given: {}, options: ['yes', 'no'], steps: ['The origin is not in it.'], python: said, check: 'answer(choice="no")', idea: 'subspaces' });
+    assert.equal(question?.options['AB'.indexOf(question.answer.option)], 'no', `${said}: ${why}`);
+  }
 });
 
 await test('practice: a worked step in the wrong unit shows the answer, and powers of ten stay maths inside a formula', async () => {
@@ -2071,6 +2082,8 @@ await test('pen: every usual way to write a call draws; a slip costs its own lin
   assert.equal(slips.errors.length, 2);
   assert.equal(slips.panels[0].shapes[1].draw.length, 2); // two branches, not a line across the pole
   assert.deepEqual((await runPen([{ code: ['open("/etc/passwd")'] }]))[0].panels, []);
+  const [grid] = await runPen([{ code: ['axes("x", "y"); point((9, 9)) for k in range(1)', 'point((i, j), color="grey") for i in range(3) for j in range(2)'] }]);
+  assert.deepEqual([grid.errors, grid.panels[0].shapes.length], [[], 7]); // a list of points without its brackets
   // What the lesson's program defined is there: its numbers, its functions, its pictures, also under a name the pen uses.
   const [mine] = await runPen([{ program: 'E = lambda r: 2 * r\ndef ball(**more): circle((0, 0), 3, color="green", **more)', facts: { Q_in: 4, angle: 30, note: 'words' }, code: ['ball(color="orange", label="ball")', 'point((1, E(1)), f"{Q_in} nC")', 'line((0, 0), polar(3, angle))', 'angle((0, 0), 0, angle, "30°")'] }]);
   assert.deepEqual([mine.errors, labelsOf(mine), mine.panels[0].shapes[0].color], [[], ['ball', '4 nC', '30°'], 'orange']);

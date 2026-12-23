@@ -16,7 +16,8 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
   let busy = false, circled = null, photo = null, changing = false, loaded = false, kind = '', quizzing = false;
   const sees = h('span'), body = h('div', { class: 'tutor-body', 'aria-live': 'polite' }), suggest = h('div', { class: 'suggest' }), answer = answerCard({ onPractice: () => quiz() }), goal = goalCard();
   const empty = h('div', { class: 'tutor-empty' }, h('h3', {}, 'Ask about anything on the board'), h('p', {}, 'Your tutor sees the board, what you write on it, and photos of your working.'), suggest);
-  body.append(goal.el, answer.el, empty);
+  const taught = h('div');
+  body.append(taught, goal.el, answer.el, empty);
   const guided = () => pref('es-guided', false);
 
   const chat = createChat({ log: body, lesson: `${jobId}/${part}`, board, seek: onSeek, boardTitle, practise: (c) => quiz(c), onStart: () => empty.remove(), onBusy: (on) => { busy = on; sync(); },
@@ -102,7 +103,8 @@ export function createTutorPanel({ jobId, part, board, info, pause, onOpen, onCl
     },
     check() { if (board.inkBox()) ask({ intent: 'check' }); else toast('Write your working on the board first, with the Pencil (or turn on writing).'); },
     /** What the lesson is (its job may arrive after the panel): a topic shows its goal, a question its checked answer. */
-    setLesson({ topic, solved, design }) {
+    setLesson({ topic, solved, design, style, styles }) {
+      if (style !== taught.dataset.style) { taught.dataset.style = style; taught.replaceChildren(styles()); }
       const next = topic ? 'topic' : 'question';
       if (next !== kind) { kind = next; suggest.replaceChildren(...ASKS[kind].map((s) => h('button', { onclick: () => ask({ message: s }) }, s))); }
       answer.set(topic ? null : solved); goal.set(topic ? design : null);

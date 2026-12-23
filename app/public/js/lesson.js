@@ -4,7 +4,7 @@ import { createBoard, createInkBar } from './board.js';
 import { cleanQText, edgeFade, fmt, h, icon, menu, plural, rich, scribble, toast } from './dom.js';
 import { createExploreOverlay, findExplorables } from './explore.js';
 import { go } from './main.js';
-import { learn } from './plan.js';
+import { learn, solve, styleSwitch } from './start.js';
 import { keyList, openLibrary, openSettings, qLabel, sheet } from './sheets.js';
 import { LONG, api, apiFetch, apiJson, courseOf, friendly, getSetting, job as jobOf, pref, saveResume, setPref, store, subscribe, whyFailed } from './store.js';
 import { createTutorPanel } from './tutor.js';
@@ -442,7 +442,7 @@ export function lessonView(root, jobId, part) {
       if (store.loaded) { controls.classList.add('off'); titleBox.replaceChildren(h('b', {}, 'Lesson not found')); screen.replaceChildren(progressCard({ status: 'failed', error: 'This lesson is not in your library.' })); }
       return;
     }
-    tutor.setLesson({ topic: l.explanation === 'topic', solved: l.solved, design: l.design });
+    tutor.setLesson({ topic: l.explanation === 'topic', solved: l.solved, design: l.design, style: l.style || l.explanation, styles: () => styles(l) });
     drawPauseBar();
     const revKey = `${j.rev || 0}:${l.status}:${l.built || 0}:${l.step || ''}:${l.progress || 0}`;
     if (revKey === lastDrawRev && shown === 'page') return;
@@ -453,7 +453,7 @@ export function lessonView(root, jobId, part) {
     if (titleKey !== lastTitleKey) {
       lastTitleKey = titleKey;
       titleBox.replaceChildren(h('b', {}, q?.teach ? '' : `${qLabel(l.qid, q)}: `, rich(cleanQText(q?.text?.split('\n')[0] || j.name))),
-        h('span', { class: 'sub' }, [q?.teach ? null : LONG[l.explanation], l.seconds ? fmt(l.seconds) : null, q?.teach ? j.subject : jobLabel].filter(Boolean).join(', ')));
+        h('span', { class: 'sub' }, [LONG[l.style || l.explanation], l.seconds ? fmt(l.seconds) : null, q?.teach ? j.subject : jobLabel].filter(Boolean).join(', ')));
     }
     const playable = l.page && (l.status === 'done' || (l.live && l.built > 0));
     controls.classList.toggle('off', !playable);
@@ -462,6 +462,12 @@ export function lessonView(root, jobId, part) {
     if (l.status === 'done' && P && !picturesShown) { picturesShown = true; drawThumbs(boards); }
     if (l.status === 'failed' && !failedNote) { failedNote = true; toast('The rest of this lesson could not be made. You can watch what is ready.', 5000); }
   }
+
+  /** How this lesson is taught; another way opens the same lesson taught that way. */
+  const styles = (l) => {
+    const j = jobOf(jobId), idea = l.explanation === 'topic' && l.ideas?.[0];
+    return styleSwitch(l.style || l.explanation, (style) => (idea ? learn({ idea, courseId: j.courseId || null, style }) : solve(jobId, l.qid, style)));
+  };
 
   function progressCard(l) {
     if (l.status === 'failed') {
@@ -472,7 +478,7 @@ export function lessonView(root, jobId, part) {
       h('h3', {}, l.design?.title ? rich(l.design.title) : l.status === 'queued' ? 'Waiting for the lesson before it' : 'Creating your lesson'),
       l.design?.hook ? h('p', { class: 'hook' }, rich(l.design.hook)) : null,
       l.status === 'running' ? h('p', {}, 'It starts on its own in a moment. You can leave and come back.') : null,
-      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } }))));
+      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.max(3, l.progress || 0)}%` } })), styles(l)));
   }
 
   function loadPage(l) {
@@ -625,7 +631,7 @@ export function lessonView(root, jobId, part) {
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: () => { ending?.remove(); ending = null; setTutor(true); tutor.quiz(); } }, icon('quiz'), 'Quiz me'),
         next && l.explanation !== 'topic' ? h('button', { class: 'btn secondary', onclick: () => go(`/u/${jobId}`) }, `Next question (${qLabel(next.id)})`) : null,
-        upNext ? h('button', { class: 'btn secondary next', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ topic: upNext, courseId: j.courseId || null }).catch(() => { b.disabled = false; }); } }, h('span', {}, `Next: ${upNext}`), icon('chevron')) : null),
+        upNext ? h('button', { class: 'btn secondary next', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ topic: upNext, courseId: j.courseId || null }).then(() => { b.disabled = false; }); } }, h('span', {}, `Next: ${upNext}`), icon('chevron')) : null),
       h('div', { class: 'row' },
         h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${jobId}/${part}`) }, icon('notes'), 'Study sheet'),
         h('button', { class: 'btn quiet sm', onclick: () => { ending?.remove(); ending = null; P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));

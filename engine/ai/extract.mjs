@@ -12,7 +12,7 @@ export const MIME = {
   '.heic': 'image/heic', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/plain',
 };
 const READ_EFFORT = { text: 'none', file: process.env.APP_EXTRACT_EFFORT || 'none' };
-const MAX_QUESTIONS = 25, MAX_TOPICS = 10, CAP = 16384;
+const MAX_QUESTIONS = 25, MAX_TOPICS = 40, CAP = 16384;
 const EXTRACT_READ_ERROR = 'Could not read any study questions from this upload. Try a clearer photo or paste the text.';
 
 export const EXTRACT_LEAN_SYSTEM = `Read uploaded study material (exam/homework questions, lecture slides, notes, textbook pages, or a course syllabus). Do not solve questions.
@@ -31,6 +31,7 @@ Write ONE JSON object on ONE line, nothing else (no fences, no line breaks):
 
 3) If the material is LECTURE SLIDES, NOTES, TEXTBOOK EXPLANATION, or a SYLLABUS (no printed problems to solve):
 {"is_study_question":true,"material_type":"notes","title":"short clear lecture or syllabus title","subject":"...","summary":"2-3 plain sentences summarizing the core scope","constants":"any given constants or empty","formulas":["$key = formula$"],"traps":["1-3 short common pitfalls mentioned or implied"],"exams":[{"kind":"midterm|final|quiz|exam","title":"Midterm 1","date":"YYYY-MM-DD"}],"topics":[2–8 objects, one per teachable topic/module, in order]}
+- A SYLLABUS or course outline: also "syllabus":true before "topics", and then every topic it lists, in its own order, up to 40, each only {"id","type","title"}; split a line that names several.
 - Each topic:
   {"id":"t01","type":"topic","title":"concise topic name (≤65 chars)","summary":"1-2 plain sentences of what this module covers","knows":"prereq assumed in ≤15 words","concepts":["2-4 lower-case concept names"],"depth":"short|standard|deep"}
 
@@ -46,7 +47,7 @@ Question rules:
 - "id": q01, q02...; "key": "A"–"H" if visible else null; never change/round numbers; mark unreadable parts "[unreadable]".`;
 
 const STR = { type: 'string' }, STRS = { type: 'array', items: STR };
-const HEADER = { properties: { is_study_question: { type: 'boolean' }, is_study_material: { type: 'boolean' }, reject_reason: STR, material_type: STR, kind: STR, title: STR, subject: STR, summary: STR, constants: STR, formulas: STRS, traps: STRS,
+const HEADER = { properties: { syllabus: { type: 'boolean' }, is_study_question: { type: 'boolean' }, is_study_material: { type: 'boolean' }, reject_reason: STR, material_type: STR, kind: STR, title: STR, subject: STR, summary: STR, constants: STR, formulas: STRS, traps: STRS,
   exams: { type: 'array', items: { type: 'object', properties: { kind: STR, title: STR, date: STR } } }, paper: { type: 'object', properties: { how: STR, minutes: { type: 'number' } } }, questions: { type: 'array', items: { type: 'object' } }, topics: { type: 'array', items: { type: 'object' } } } };
 /** A date as YYYY-MM-DD, also from "22 December 2026", "22.12.2026" (day first) or a date with a time; null when it is none. */
 function isoDate(v) {
@@ -143,6 +144,7 @@ function createCollector() {
     if (Array.isArray(obj.formulas)) header.formulas = cleanList(obj.formulas, 12, 180);
     if (Array.isArray(obj.traps)) header.traps = cleanList(obj.traps, 8, 200);
     if (Array.isArray(obj.exams)) header.exams = normalizeExams(obj.exams);
+    if (obj.syllabus === true) header.syllabus = true;
     if (obj.paper?.how) header.paper = { how: String(obj.paper.how).replace(/\s+/g, ' ').trim().slice(0, 400), minutes: Math.round(obj.paper.minutes) || null };
   };
 
@@ -277,7 +279,7 @@ export async function extractQuestions({ file, text, note = '', llm, log = () =>
     if (header.kind === 'notes' && topics.length) {
       return {
         kind: 'notes', title: header.title, subject: header.subject, summary: header.summary, constants: header.constants,
-        formulas: header.formulas, traps: header.traps, exams: header.exams,
+        formulas: header.formulas, traps: header.traps, exams: header.exams, syllabus: header.syllabus,
         topics, questions: topics, usage: r.usage, _response: r,
       };
     }

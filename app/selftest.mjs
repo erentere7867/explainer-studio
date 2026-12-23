@@ -31,6 +31,7 @@ import { judge, slipText } from './public/js/judge.js';
 import { shownItems } from './routes/agent.mjs';
 import { applyEvent, coalesce } from './state.mjs';
 import { startStubModel } from './stub-model.mjs';
+import { createStudy } from './study.mjs';
 import { signIn } from './test-signin.mjs';
 
 const { test, done } = runner(), memoryDb = () => new DatabaseSync(':memory:'), quiet = () => {};
@@ -133,13 +134,17 @@ await test('knowing an idea moves only with evidence: watching is not knowing, w
   assert.match(standing({ states: l.states('u'), slips: [{ idea: 'i1', says: 'forgot the half', count: 2 }], nameOf: () => 'Gauss' }), /Gauss.*forgot the half \(Gauss, 2 times\)/);
 });
 
-await test('what to do next: foundations first, a lesson before its practice, spread over the days, and what cannot fit is named', () => {
-  const now = Date.parse('2026-12-10T12:00:00Z'), today = '2026-12-10', nameOf = (id) => id.toUpperCase(), needsOf = (id) => (id === 'c' ? ['a'] : []);
-  const plan = (o) => nextSteps({ nameOf, needsOf, today, now, ...o }), exam = (date) => ({ date, label: 'Midterm' });
+await test('what to do next: the whole course in its order, a lesson before its practice, and what cannot fit is named', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z'), today = '2026-12-10', nameOf = (id) => id.toUpperCase();
+  const plan = (o) => nextSteps({ nameOf, today, now, ...o }), exam = (date) => ({ date, label: 'Midterm' });
   const weakA = step(step(null, { kind: 'watched', at: now - DAY }), { kind: 'answer', o: 0, at: now - DAY });
   const p = plan({ courses: [{ id: 'k', name: 'K', exam: exam('2026-12-17'), ideas: ['c', 'b', 'd'] }], states: new Map([['a', weakA]]) });
   const steps = p.days.flatMap((d) => d.steps.map((s) => ({ ...s, date: d.date })));
-  assert.deepEqual([steps[0].kind, steps[0].ideas], ['practice', ['a']]); // what C builds on comes before C
+  assert.deepEqual(steps.filter((s) => s.kind === 'lesson').map((s) => s.ideas[0]), ['c', 'b', 'd']); // the syllabus says the order
+  // A course without an exam is planned to its end too, past the two weeks that set the pace.
+  const long = plan({ courses: [{ id: 'k', name: 'K', ideas: Array.from({ length: 60 }, (_, i) => `i${i}`) }] }), taught = long.days.flatMap((d) => d.steps).filter((s) => s.kind === 'lesson').map((s) => s.ideas[0]);
+  assert.deepEqual([taught.length, taught[0], taught.at(-1), long.left.length], [60, 'i0', 'i59', 0]);
+  assert.ok(long.days.length > 14 && long.days.every((d) => d.minutes <= 45));
   assert.ok(steps.findIndex((s) => s.kind === 'lesson' && s.ideas[0] === 'c') < steps.findIndex((s) => s.kind === 'practice' && s.ideas[0] === 'c'));
   assert.equal(steps.find((s) => s.kind === 'mock').date, '2026-12-15');
   assert.ok(steps.every((s) => s.date < '2026-12-17') && p.days.length > 1 && p.days[0].minutes <= 25);
@@ -158,6 +163,17 @@ await test('what to do next: foundations first, a lesson before its practice, sp
   assert.ok(own.days.some((d) => d.minutes >= 60) && own.days.flatMap((d) => d.steps).some((s) => s.title === 'Mixed practice') && !own.left.length);
 });
 
+await test('where a lesson starts: from what they did, what they said, what it builds on; else it is a guess', () => {
+  const at = Date.now() - DAY, seen = step(null, { kind: 'watched', at }), right = (n) => { let x = seen; for (let i = 0; i < n; i++) x = step(x, { kind: 'answer', o: 1, at }); return x; };
+  const level = (states, notes = []) => createStudy({ learner: { states: () => new Map(Object.entries(states)) }, memory: { get: () => ({ preferences: notes.map((text) => ({ text })) }) }, ideas: { nameOf: (x) => x, needsOf: (x) => (x === 'c' ? ['a', 'b'] : []) }, jobs: null }).levelFor('u', 'c');
+  const said = (l) => step(null, { kind: 'level', level: l, at });
+  for (const [states, notes, want] of [[{}, [], ['zero', false]], [{ a: seen }, [], ['zero', false]], [{ a: seen, b: seen }, [], ['basics', true]], [{ a: said('zero'), b: seen }, [], ['zero', true]], [{ a: step(said('zero'), { kind: 'watched', at }), b: seen }, [], ['basics', true]],
+    [{ c: seen }, [], ['basics', true]], [{ c: right(3) }, [], ['solid', true]], [{ c: said('solid') }, [], ['solid', true]], [{ c: said('basics') }, [], ['basics', true]], [{}, ['Start from zero'], ['zero', true]],
+    [{ c: step(step(said('solid'), { kind: 'answer', o: 0, at }), { kind: 'answer', o: 0, at }) }, [], ['zero', true]]]) assert.deepEqual(Object.values(level(states, notes)), want, JSON.stringify([states, notes]));
+  assert.equal(statusOf(said('zero'), at), 'weak');
+  assert.equal(statusOf(said('solid'), at), 'new'); // saying is not showing
+});
+
 await test('memory: notes stay few and never say the same twice; a course keeps what it covers in order', () => {
   const m = openMemory(memoryDb()), c = m.addCourse('u', { name: 'EM', exam: '2999-01-10' });
   m.setProfile('u', { goal: 'exam', minutes: 120, rest: [5, 0] });
@@ -169,6 +185,7 @@ await test('memory: notes stay few and never say the same twice; a course keeps 
   assert.throws(() => m.addExam('u', c.id, { date: '2026-02-30' }), /real date/);
   assert.deepEqual(m.setIdeas('u', c.id, ['a', 'b']).ideas, ['a', 'b']);
   assert.deepEqual(m.setIdeas('u', c.id, ['b', 'c']).ideas, ['a', 'b', 'c']);
+  assert.deepEqual(m.setIdeas('u', c.id, ['c', 'd', 'a'], { first: true }).ideas, ['c', 'd', 'a', 'b']); // a syllabus says the order
   assert.equal(m.setIdeas('other', c.id, ['x']), null);
   const { done: [added] } = m.curate('u', [{ action: 'add', text: 'Uses the Griffiths textbook' }]);
   assert.equal(added.text, 'Uses the Griffiths textbook');
@@ -323,7 +340,8 @@ const get = async (path, who) => (await call(path, { who })).json(), post = asyn
 const until = async (f, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await delay(60)) { const v = await f(); if (v) return v; } throw new Error('timed out waiting'); };
 const lessonOf = async (id, part, who) => (await get('/api/jobs', who)).jobs.find((j) => j.id === id)?.lessons[part];
 const say = (message, extra = {}, who = 'student') => post('/api/agent', { message, tz: 0, ...extra }, who), text = (events) => events.filter((e) => e.type === 'text').map((e) => e.text).join('');
-const upload = async (question, who = 'owner') => { const f = new FormData(); f.set('text', question); f.set('settings', '{"explanation":"quick"}'); const r = await call('/api/jobs', { method: 'POST', body: f, who }); assert.equal(r.status, 200, await r.clone().text()); return (await r.json()).id; };
+const upload = async (question, who = 'owner') => { const f = new FormData(); f.set('text', question); const r = await call('/api/jobs', { method: 'POST', body: f, who }); assert.equal(r.status, 200, await r.clone().text()); const { id } = await r.json();
+  await until(async () => (await get('/api/jobs', who)).jobs.find((j) => j.id === id)?.status === 'ready'); assert.equal((await post(`/api/jobs/${id}/lessons`, { qid: 'q01', style: 'quick' }, who)).part, 'q01-quick'); return id; };
 /** A Server-Sent Events reader: wait(f) resolves with the first event (so far or to come) for which f(event) holds. */
 function stream(path, headers = {}, cookie = as.owner) {
   const got = [], waiting = new Set();
@@ -369,7 +387,7 @@ try {
   await test('a lesson on an idea plays board by board as it is made, and is made once for everyone at its level', async () => {
     const lib = stream('/api/events', {}, as.student);
     await lib.wait((e) => e.event === 'library');
-    first = await post('/api/lessons', { topic: 'Gauss law' }, 'student');
+    first = await post('/api/lessons', { topic: 'Gauss law', start: true }, 'student');
     assert.equal(first.cached, false);
     const live = await until(async () => (await call(`/lesson/${first.id}/${first.part}/live.json`, { who: 'student' })).status === 200 && stream(`/lesson/${first.id}/${first.part}/live.events?from=0`, {}, as.student));
     const last = await live.wait((e) => e.event === 'status' && e.data.status === 'done');
@@ -380,7 +398,7 @@ try {
     const made = await lib.wait((e) => e.event === 'job' && e.data.lessons?.[first.part]?.status === 'done'), l = made.data.lessons[first.part];
     assert.deepEqual([l.progress, l.boards.length, l.design.next, l.solved.agreement, l.ref], [100, 4, 'Partial pressures', 'try', undefined]);
     lib.close();
-    const shared = await post('/api/lessons', { topic: "gauss's law" }, 'other');
+    const shared = await post('/api/lessons', { topic: "gauss's law", start: true }, 'other');
     assert.deepEqual([shared.cached, shared.job.lessons[shared.part].status, shared.job.lessons[shared.part].design.next], [true, 'done', 'Partial pressures']);
     const { usage } = await get('/api/account', 'other');
     assert.deepEqual([usage.lessonsMonth, usage.sharedMonth], [0, 1]); // one someone else made costs nothing
@@ -419,16 +437,36 @@ try {
     assert.deepEqual([(await lessonOf(id, 'q01-quick')).status, (await lessonOf(id, 'q01-quick')).error], ['failed', 'interrupted by a server restart']);
   });
 
-  await test('the agent acts: it opens free lessons, asks before one that uses up a lesson, and remembers what is missing', async () => {
+  await test('before a lesson: only what is not known is asked, once, and every answer is one of three levels and three styles', async () => {
+    as.third = await signIn(base, 'third@test.test', data);
+    const open = (body, who = 'third') => post('/api/lessons', body, who), kinds = async () => (await get('/api/jobs', 'third')).jobs.length, level = (r) => r.job.questions[0].teach.level, how = (r) => r.job.lessons[r.part].style;
+    const { ask, title } = await open({ topic: 'Curl' });
+    assert.deepEqual([title, ask.style, ask.level.question, ask.level.options.length, 'right' in ask.level, await kinds()], ['Curl', true, 'What does Curl say?', 3, false, 0]);
+    const curl = await open({ topic: 'Curl', answer: 'none', style: 'quick' });
+    assert.deepEqual([level(curl), how(curl)], ['zero', 'quick']);
+    assert.equal((await get('/api/study', 'third')).ideas.find((x) => x.name === 'Curl').status, 'weak');
+    assert.equal((await open({ topic: 'curl' })).id, curl.id); // opened again it asks nothing
+    // The style is remembered, so only the level is left to ask; the right choice skips the basics, a wrong one does not.
+    const second = await open({ topic: 'Entropy' }), pick = (r, right) => r.ask.level.options.findIndex((o) => (o === 'The right one') === right);
+    assert.deepEqual(Object.keys(second.ask), ['level']);
+    const solid = await open({ topic: 'Entropy', answer: pick(second, true) }), third = await open({ topic: 'Torque' }), basics = await open({ topic: 'Torque', answer: pick(third, false) });
+    assert.deepEqual([level(solid), how(solid), level(basics)], ['solid', 'quick', 'basics']);
+    const asked = model.asked.length, started = await open({ topic: 'Entropy', start: true }, 'owner'), again = await open({ topic: 'Curl' }, 'owner');
+    assert.deepEqual([level(started), how(started), Object.keys(again.ask), model.asked.length], ['zero', 'quick', ['level'], asked]); // "Just start", in the style they chose for a problem before; the question was written once for everyone
+    // Another way to be taught: one tap, remembered from then on. A problem is asked for its style alone.
+    const slower = await open({ topic: 'Curl', style: 'explain', start: true });
+    assert.deepEqual([slower.id !== curl.id, level(slower), how(slower)], [true, 'zero', 'explain']);
+    const f = new FormData(); f.set('text', 'What is 5 + 5?');
+    const { id } = await (await call('/api/jobs', { method: 'POST', body: f, who: 'third' })).json(), ready = await until(async () => { const x = (await get('/api/jobs', 'third')).jobs.find((x) => x.id === id); return x.status === 'ready' && x; });
+    assert.deepEqual(ready.lessons, {}); // read, and nothing made before it is opened
+    assert.equal((await post(`/api/jobs/${id}/lessons`, { qid: 'q01' }, 'third')).part, 'q01-explain');
+  });
+
+  await test('the agent acts: it offers lessons for the student to open, and remembers what is missing', async () => {
     course = (await post('/api/memory/courses', { name: 'EM Theory' }, 'student')).course;
-    const shared = await say('Teach me Gauss law', { place: { course: course.id } });
-    assert.ok(shared.some((e) => e.type === 'open' && e.to.startsWith('/l/')) && !shared.some((e) => e.type === 'confirm'));
-    const asks = await say('Teach me skin depth'), card = asks.find((e) => e.type === 'confirm');
-    assert.deepEqual([card.title, /1 of your new lessons/.test(card.cost)], ['skin depth', true]);
-    assert.ok(!asks.some((e) => e.type === 'open'));
-    assert.equal((await post('/api/agent', { confirm: 'not-this', action: 'yes' }, 'student')).status, 409);
-    const before = model.asked.length, yes = await post('/api/agent', { confirm: card.id, action: 'yes' }, 'student');
-    assert.ok(yes.some((e) => e.type === 'open') && model.asked.length === before); // the yes needs no model
+    const before = (await get('/api/jobs', 'student')).jobs.length, two = await say('Teach me skin depth and Gauss law', { place: { course: course.id } });
+    assert.deepEqual(two.find((e) => e.type === 'cards').cards.map((x) => [x.type, x.name, x.course]), [['learn', 'skin depth', course.id], ['learn', "Gauss's law", course.id]]);
+    assert.ok(!two.some((e) => ['learn', 'open'].includes(e.type)) && (await get('/api/jobs', 'student')).jobs.length === before); // nothing is made before it is opened
     await say('I never learned line integrals.');
     assert.equal((await get('/api/study', 'student')).ideas.find((x) => x.name === 'Line integrals').status, 'weak');
     await say('remember I use the Griffiths textbook');
@@ -440,11 +478,12 @@ try {
   });
 
   await test('the lesson switch makes the lesson; a photo is looked at, stays in view, and can be filed as the course\'s past exam', async () => {
-    as.third = await signIn(base, 'third@test.test', data);
     const course = (await post('/api/memory/courses', { name: 'Physics' }, 'third')).course, say3 = (message, extra = {}) => say(message, extra, 'third');
-    const on = await say3('skin effect', { lesson: 'quick' });
-    assert.ok(on.some((e) => e.type === 'open') && !on.some((e) => e.type === 'confirm'));
-    const pictures = () => model.asked.at(-1).messages.filter((m) => Array.isArray(m.content)).length, image = 'A'.repeat(400);
+    const on = await say3('skin effect', { lesson: true });
+    assert.deepEqual(on.filter((e) => e.type === 'learn').map((e) => e.name), ['skin effect']);
+    const problem = await say3('!lesson {"question":"A 2 kg block slides down a 30 degree incline. Find a."}');
+    assert.match(problem.find((e) => e.type === 'open').to, /^\/u\/\w+$/);
+    const pictures = () => model.asked.findLast((x) => x.tools).messages.filter((m) => Array.isArray(m.content)).length, image = 'A'.repeat(400);
     const work = await say3('', { image, source: 'photo' });
     assert.deepEqual([work.find((e) => e.name === 'verdict').attrs.status, pictures()], ['wrong', 1]);
     assert.ok((await get('/api/study', 'third')).slips.some((s) => /outer radius/.test(s.says)));
@@ -567,7 +606,7 @@ try {
     const id = (await get('/api/account', 'other')).user.id, db = new DatabaseSync(join(data, 'app.sqlite'));
     for (let i = 0; i < 15; i++) db.prepare("INSERT INTO usage_events (user_id, kind, usd, from_cache, at) VALUES (?, 'lesson', 0.001, 0, ?)").run(id, Date.now());
     db.close();
-    assert.equal((await post('/api/lessons', { topic: 'entropy' }, 'other')).status, 402);
+    assert.equal((await post('/api/lessons', { topic: 'entropy', start: true }, 'other')).status, 402);
     assert.equal((await get('/api/jobs', 'other')).jobs.length, 1); // nothing half-made is left behind
     assert.equal((await post('/api/lessons', { topic: 'Gauss law' }, 'other')).status, 200);
     assert.equal((await call('/api/jobs', { who: 'nobody' })).status, 401);
@@ -603,7 +642,7 @@ try {
       await next();
       await page.locator('.onb-week li').first().waitFor();
       const { courses: [made], profile } = await get('/api/memory', 'fresh');
-      assert.deepEqual([made.name, made.covers.length, made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 3, ['2999-01-21'], 120, 'exam', 'Medicine', true]);
+      assert.deepEqual([made.name, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'Medicine', true]);
       await page.getByText('Look around first').click();
       await page.locator('.path-item.now').waitFor();
       assert.match(await page.locator('.today-head h1').innerText(), /days to your\s+Physiology midterm/);
@@ -630,6 +669,14 @@ try {
         await page.locator('.ask textarea').fill('hello there');
         await page.locator('.ask-send').click();
         await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].at(-1)?.textContent.includes('You said: hello there'), null, { timeout: 10000 }).catch(() => problems.push('no answer in the chat'));
+        // A lesson from the box: what is not known is asked, then it opens; one tap there and it is taught another way.
+        await page.locator('.ask-lesson').click();
+        await page.locator('.ask textarea').fill(viewport.width > 500 ? 'Resonance' : 'Buoyancy');
+        await page.locator('.ask-send').click();
+        await page.getByText('I haven’t learned this').click();
+        await page.waitForURL(/#\/l\//, { timeout: 10000 }).catch(() => problems.push('the lesson did not open'));
+        const before = page.url();
+        if (viewport.width > 500) { await page.locator('.tutor .style-switch button', { hasText: 'Quick' }).click(); await page.waitForURL((u) => u.href !== before, { timeout: 10000 }).catch(() => problems.push('the style did not change')); }
         assert.deepEqual(problems, []);
         await ctx.close();
       }

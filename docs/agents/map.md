@@ -24,13 +24,13 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 - **An idea** ("Gauss's law") is the one name for something to learn. Lessons, practice, courses, the plan and what a
   student knows all point at idea ids. `app/ideas.mjs` turns any wording into an idea: known wordings from the database, new
   ones by one model call, whose answer is kept for every student.
-- **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
+- **Events** are what a student did (watched, answer, work, stuck, says) and answered before a lesson (level, style). `app/learner.mjs` works out from them what the
   student knows and what is fading. Nothing else stores mastery.
-- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: it follows from the courses' ideas,
+- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order, from its ideas,
   the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
-  fixed set of tools (`app/agent.mjs`). It teaches in writing; a lesson is made only when the student asks for one or turns
-  the lesson switch on. The lesson writer is the other AI; it runs in the engine and never talks.
+  fixed set of tools (`app/agent.mjs`). It teaches in writing; it offers a lesson
+  only when the student asks for one or turns the lesson switch on. The lesson writer is the other AI; it runs in the engine and never talks.
 
 | Folder | What |
 |---|---|
@@ -64,8 +64,8 @@ APP_DATA/out/<job>/<part>/    built lesson pages, played in an iframe by app/pub
 | Student memory | `memory.js` | `#/memory` |
 | Modal sheets (settings, account, help, library) | `sheets.js` | — |
 
-Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch with how the
-lesson explains; words and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps and starts them),
+Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch; words
+and photos go to the tutor, other files are read first), `start.js` (opens a lesson: asks what is missing, and the switch between styles), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps and starts them),
 `dom.js` (`h()` builds elements, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
 bar), `notify.js` (push).
 
@@ -88,13 +88,15 @@ bar), `notify.js` (push).
 - `config.mjs` reads every `APP_*` environment variable. New settings go there.
 - What a student is learning: `ideas.mjs` (with its starting list `ideas.txt`), `learner.mjs` (events → what they know →
   the plan), `memory.mjs` (profile with study time and goal, courses with their exams and ideas, notes the agent keeps), `study.mjs` (puts those
-  together: a course's standing, the level a lesson should be at, the plan in words), `cheat.mjs` (cheat sheets).
+  together: a course's standing, `levelFor`: the level a lesson should be at and whether anything shows it, the plan in words), `cheat.mjs` (cheat sheets).
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
-- Lessons: `jobs.mjs` (uploads and lessons from asking to done, lessons shared between students;
+- Lessons are made when they are opened. `start.mjs` first settles the level (zero, basics, solid) and the style (teach, explain,
+  quick), asking the student only what nothing shows: a question on the idea (written once for everyone) and, the first time, the
+  style. `jobs.mjs` (uploads and lessons from asking to done, lessons shared between students;
   a board where many got lost is written again for those who come after: `improve`),
   `jobs/runner.mjs` (spawns the engine, with a watchdog), `jobs/live.mjs` (streams boards over SSE), `jobs/media.mjs`
   (covers, thumbnails), `state.mjs` (engine events → job state), `ledger.mjs` (lessons in the making, upload limits).

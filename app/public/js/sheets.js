@@ -3,14 +3,14 @@ import { cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
-import { LABEL, LONG, STATUS, api, choosePlan, currentSettings, deleteAccount, fetchMetrics, friendly, getSetting, appStore, ideaOf, inApp, loadAccount, loadStudy, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { LONG, STATUS, api, choosePlan, currentSettings, deleteAccount, fetchMetrics, friendly, getSetting, appStore, ideaOf, inApp, loadAccount, loadStudy, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function sheet({ title, body, foot, label, cls = '' }) {
+export function sheet({ title, body, foot, label, cls = '', onClose = () => {} }) {
   const prev = document.activeElement;
-  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); };
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); onClose(); };
   const onKey = (e) => {
     if (e.key === 'Escape') return close();
     if (e.key !== 'Tab') return;
@@ -130,30 +130,19 @@ function openHelp() {
 }
 
 // Sending something in
-export function typePicker(value, onChange) {
-  const box = h('div', { class: 'types', role: 'radiogroup', 'aria-label': 'Explanation' });
-  const draw = () => fill(box, Object.entries(store.styles).map(([k, s]) => h('button', {
-    class: 'type', role: 'radio', 'aria-pressed': String(value === k), 'aria-checked': String(value === k),
-    onclick: () => { value = k; onChange(k); draw(); },
-  }, h('b', {}, LONG[k] || s.name), h('span', {}, `${s.minutes[0]}–${s.minutes[1]} min`))));
-  draw();
-  return box;
-}
-
-/** Sends a file to be read, and opens it. `note`: what they say it is; `lesson`: a single problem in it becomes a lesson at once. */
-/** Sends a file in to be read; resolves with its id in the library. */
-export async function upload(file, { note = '', lesson = false, explanation, courseId = null } = {}) {
+/** Sends a file in to be read (`note`: what they say it is); resolves with its id in the library. */
+export async function upload(file, { note = '', courseId = null } = {}) {
   const form = new FormData();
   form.append('file', await compressUploadImage(file));
-  form.append('settings', JSON.stringify({ ...currentSettings(), explanation }));
+  form.append('settings', JSON.stringify(currentSettings()));
   if (note) form.append('text', note);
-  if (lesson) form.append('lesson', '1');
   if (courseId) form.append('course', courseId);
   const { id } = await api('/api/jobs', { method: 'POST', body: form });
   await refresh();
   return id;
 }
-export const sendFile = async (file, options) => go(`/u/${await upload(file, options)}?new=1`);
+/** Sends it and opens it; with `lesson`, a single problem in it opens as a lesson. */
+export const sendFile = async (file, { lesson, ...options }) => go(`/u/${await upload(file, options)}${lesson ? '?lesson=1' : ''}`);
 
 async function compressUploadImage(file, maxSide = 1600, quality = 0.85) {
   if (!file || !String(file.type || '').startsWith('image/') || file.size <= 400 * 1024) return file;
@@ -179,7 +168,7 @@ export function openLibrary(current = {}) {
     for (const [part, l] of lessons) {
       const q = j.questions?.find((x) => x.id === l.qid);
       tree.append(h('button', { class: current.job === j.id && current.part === part ? 'now' : '', onclick: () => nav(`/l/${j.id}/${part}`) },
-        h('span', { class: 'qn' }, qLabel(l.qid, q)), h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || ''))), h('span', { class: 'chip' }, LABEL[l.explanation])));
+        h('span', { class: 'qn' }, qLabel(l.qid, q)), h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || ''))), h('span', { class: 'chip' }, LONG[l.style || l.explanation])));
     }
     if (j.kind !== 'topic' && ((j.questions || []).length > 1 || !lessons.length)) {
       tree.append(h('button', { onclick: () => nav(`/u/${j.id}`) }, icon('layers'),
@@ -326,6 +315,6 @@ export function openIdea(id, courseId = null) {
     h('div', { class: `concept-summary card ${x.status}` }, h('div', { class: 'concept-top' }, h('b', {}, STATUS[x.status]), x.tries ? h('span', { class: 'muted small tabular' }, `${x.right} of ${x.tries} right`) : null), h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })),
       h('p', { class: 'muted small' }, x.due ? (x.due <= Date.now() ? 'Due for a review now.' : `Review it again on ${dayText(new Date(x.due).toISOString().slice(0, 10))}.`) : x.status === 'new' ? 'Not learned or practised here yet.' : 'Watched, not practised yet.')),
     slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips'), h('ul', { class: 'concept-mistakes' }, slips.map((s) => h('li', {}, icon('help'), h('span', {}, `You ${s.says}`, s.count > 1 ? h('b', { class: 'muted' }, ` (${s.count} times)`) : null))))) : null,
-    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'concept-sources' }, lessons.map(({ j, part, l, q }) => h('button', { class: 'concept-source', onclick: away(() => go(`/l/${j.id}/${part}`)) }, h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || titleOf(j)))), h('span', { class: 'chip' }, LABEL[l.explanation]), icon('chevron'))))) : null),
+    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'concept-sources' }, lessons.map(({ j, part, l, q }) => h('button', { class: 'concept-source', onclick: away(() => go(`/l/${j.id}/${part}`)) }, h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || titleOf(j)))), h('span', { class: 'chip' }, LONG[l.style || l.explanation]), icon('chevron'))))) : null),
   foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, icon('quiz'), 'Practise it')] });
 }
