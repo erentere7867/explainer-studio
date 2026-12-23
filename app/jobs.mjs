@@ -24,7 +24,7 @@ import { applyEvent, coalesce } from './state.mjs';
 
 /** Part of every shared lesson's key: raise it when lessons are written differently enough that old ones should not be reused.
  * A student keeps an older one; asking for its idea again makes a new one. */
-const LESSON_VERSION = 6;
+const LESSON_VERSION = 7;
 const LOST = 3, LOST_SHARE = 0.25; // a board is written again when this many students, and this share of them, got lost at it
 const RESTARTED = 'interrupted by a server restart';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -40,7 +40,7 @@ async function linkTree(src, dst) {
   }
 }
 
-export function createJobManager({ config, db, ledger, sse, memory, ideas, levelFor = () => 'basics', lostAt = () => [] }) {
+export function createJobManager({ config, db, ledger, sse, memory, ideas, levelFor = () => ({ level: 'basics' }), lostAt = () => [] }) {
   const { ROOT, DATA, OUT } = config, SHARED = join(DATA, 'cache', 'lessons');
   const jobs = new Map(), byUser = new Map(), pubs = createLruCache(500), making = new Map(), improving = new Set(); // making: shared key → the run making it
   const tellStatus = new Map(), changedJobs = new Set(), removed = new Map();
@@ -99,15 +99,14 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
   function changed(job, { now = false } = {}) { job.rev = clock = Math.max(clock + 1, Date.now()); announce(job.id); saves.save(job.id, now); }
 
   // ── Making a lesson, once ───────────────────────────────────────────────────────────────────
-  /** What a lesson can be shared by: the question's own text, or the idea; how it is explained; the student's level. */
+  /** What a lesson can be shared by: the question's own text, or the idea and the student's level at it; and how it teaches. */
   function identity(job, q, settings, uid) {
     const school = memory.get(uid).profile.level === 'high-school' ? 'school' : '', explanation = q.teach ? 'topic' : settings.explanation;
-    const level = q.teach ? levelFor(uid, q.teach.idea) : '', style = [LESSON_VERSION, explanation, level, school, q.key ? `key ${q.key}` : ''].join('|');
+    const level = q.teach ? q.teach.level || levelFor(uid, q.teach.idea).level : '', style = [LESSON_VERSION, explanation, q.teach ? settings.explanation : '', level, school, q.key ? `key ${q.key}` : ''].join('|');
     const fp = q.teach ? { exact: `idea:${q.teach.idea}`, loose: '', words: [] } : questionFingerprint(q, job.constants), voice = voiceOf(settings, config.NARRATOR);
     return { explanation, level, school, style, fp, voice, key: sha(JSON.stringify([fp.exact, style, voice])).slice(0, 24) };
   }
   const sharedFor = (id) => db.sharedFor({ fp: id.fp, style: id.style, voice: JSON.stringify(id.voice) }).find((row) => existsSync(join(SHARED, row.key, 'live.json'))) || null;
-  const isShared = (user, idea, settings = {}) => { const id = identity({}, { teach: { idea } }, cleanSettings(settings, config.NARRATOR), user.id); return sharedFor(id)?.key === id.key; };
 
   function fail(job, part, error) {
     const l = job.lessons[part];
@@ -136,8 +135,9 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
     if (job.deleting || !q) return { ok: false, status: 409, error: 'this upload is being removed' };
     const settings = cleanSettings(raw, config.NARRATOR), id = identity(job, q, settings, job.userId), part = partId(qid, id.explanation);
     job.lessons ||= {};
-    if (isBusy(job.lessons[part])) return { ok: true, part };
-    const base = { qid, version: LESSON_VERSION, explanation: id.explanation, settings, ideas: q.ideas || (q.teach ? [q.teach.idea] : []) };
+    const has = job.lessons[part];
+    if (isBusy(has) || (has?.status === 'done' && has.version === LESSON_VERSION)) return { ok: true, part, cached: true };
+    const base = { qid, version: LESSON_VERSION, explanation: id.explanation, style: settings.explanation, settings, ideas: q.ideas || (q.teach ? [q.teach.idea] : []) };
     const shared = sharedFor(id);
     if (shared?.key === id.key) { await giveShared(job, part, base, id.key); return { ok: true, part, cached: true }; }
     // Two students asking for the same lesson at once share one run.
@@ -170,7 +170,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
       await rm(dir, { recursive: true, force: true });
       await cp(join(SHARED, revoice.key, 'ai'), join(dir, 'ai'), { recursive: true });
       await cp(join(dir, 'ai', 'plan.json'), join(own, `${part}.json`));
-    } else if (q.teach) await writeAtomic(questions, JSON.stringify({ questions: [{ ...q, teach: { ...q.teach, level: id.level } }] }, null, 1));
+    } else if (q.teach) await writeAtomic(questions, JSON.stringify({ questions: [{ ...q, teach: { ...q.teach, level: id.level, style: l.style } }] }, null, 1));
     const log = await openLog(job.id, part);
     const r = await runCli([revoice ? 'voice' : 'live', own, revoice ? part : q.id], { log, onEvent: (e) => { applyEvent(l, e); if (e.type === 'board') pushLive(dir, l, e.published); changed(job); } });
     log.end();
@@ -217,50 +217,55 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
   const blank = (user, fields) => { const id = randomBytes(6).toString('hex'); return { id, userId: user.id, created: Date.now(), status: 'reading', lessons: {}, questions: [], ...fields }; };
   const create = async (job, courseId) => { if (courseId && memory.course(job.userId, courseId)) job.courseId = courseId; await mkdir(join(DATA, 'jobs', job.id), { recursive: true }); index(job); changed(job, { now: true }); return job; };
 
-  /** A typed problem, to be made into a lesson. */
+  /** A typed problem. */
   async function createText(user, { text, settings = {}, courseId = null }) {
     const job = await create(blank(user, { settings: cleanSettings(settings, config.NARRATOR), name: clip(text, 60) }), courseId);
     await writeFile(join(DATA, 'jobs', job.id, 'text.txt'), text.slice(0, 20000));
-    enqueue(Object.assign(() => read(job, user, { text, lesson: true }), { job: job.id }), 'extract');
+    enqueue(Object.assign(() => read(job, { text }), { job: job.id }), 'extract');
     return job;
   }
-  /** A file to read. `note`: what the student said it is; `lesson`: a single question in it gets its lesson at once. */
-  async function createUpload(user, { file, ext, note = '', lesson = false, settings = {}, courseId = null }) {
+  /** A file to read. `note`: what the student said it is. */
+  async function createUpload(user, { file, ext, note = '', settings = {}, courseId = null }) {
     const buf = Buffer.from(await file.arrayBuffer()), job = await create(blank(user, { settings: cleanSettings(settings, config.NARRATOR), file: `upload${ext}`, name: clip(file.name, 80) }), courseId), path = join(DATA, 'jobs', job.id, job.file);
     await writeFile(path, buf);
     await downscale(path);
     makeCover(path, join(DATA, 'jobs', job.id, 'cover.jpg'), runCmd).catch(() => {});
-    enqueue(Object.assign(() => read(job, user, { path, note, lesson, hash: sha(Buffer.concat([buf, Buffer.from(note)])) }), { job: job.id }), 'extract');
+    enqueue(Object.assign(() => read(job, { path, note, hash: sha(Buffer.concat([buf, Buffer.from(note)])) }), { job: job.id }), 'extract');
     return job;
   }
-  /** A lesson on an idea: at once when one is shared for this level, otherwise made. */
-  async function createLesson(user, { idea, courseId = null, settings = {} }) {
-    const name = ideas.nameOf(idea), course = courseId ? memory.course(user.id, courseId) : null;
-    const had = listForUser(user).find((j) => { const l = Object.values(j.lessons)[0]; return j.kind === 'topic' && j.questions[0]?.teach?.idea === idea && l?.version === LESSON_VERSION && ['done', 'running', 'queued'].includes(l.status); });
+  /** The student's own lesson on an idea, in this style or (none named) in any: { job, part }, or null. */
+  function lessonOn(user, idea, style = null) {
+    const job = listForUser(user).find((j) => { const l = Object.values(j.lessons)[0]; return j.kind === 'topic' && j.questions[0]?.teach?.idea === idea && l?.version === LESSON_VERSION && (!style || l.style === style) && ['done', 'running', 'queued'].includes(l.status); });
+    return job ? { job, part: Object.keys(job.lessons)[0] } : null;
+  }
+  /** A lesson on an idea at this level: at once when the student has it or one is shared, otherwise made. */
+  async function createLesson(user, { idea, level, courseId = null, settings = {} }) {
+    const name = ideas.nameOf(idea), course = courseId ? memory.course(user.id, courseId) : null, had = lessonOn(user, idea, settings.explanation)?.job;
     if (had) { if (course && !had.courseId) setCourse(had, course.id); return { ok: true, job: had, part: Object.keys(had.lessons)[0], cached: true }; }
     const job = await create(blank(user, { kind: 'topic', status: 'ready', name, subject: course?.name || ideas.get(idea)?.subject || '', settings: cleanSettings(settings, config.NARRATOR),
-      questions: [{ id: 't01', text: name, options: [], ideas: [idea], teach: { topic: name, idea, course: course?.name || '' } }] }), course?.id);
+      questions: [{ id: 't01', text: name, options: [], ideas: [idea], teach: { topic: name, idea, level, course: course?.name || '' } }] }), course?.id);
     const r = await startLesson(job, 't01', job.settings, { user });
     if (!r.ok) { drop(job); await rm(join(DATA, 'jobs', job.id), { recursive: true, force: true }); return r; }
     return { job, ...r };
   }
 
-  async function read(job, user, { text = null, path = null, note = '', lesson = false, hash = sha(text || '') }) {
+  async function read(job, { text = null, path = null, note = '', hash = sha(text || '') }) {
     const t0 = Date.now(), file = join(DATA, 'jobs', job.id, 'questions.json');
     try {
-      // One clearly posed typed problem needs no reader: its lesson starts at once.
-      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v4:${hash}`);
+      // One clearly posed typed problem needs no reader.
+      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v5:${hash}`);
       const set = typed ? { questions: [typed] } : before || await extractQuestions({ file: path, text, note, llm: config.EXTRACT_MODEL, onQuestion: (x, h) => {
         if (h?.subject) job.subject ||= h.subject;
         if (h?.constants) job.constants ||= h.constants;
         if (h?.kind !== 'notes' && !job.questions.some((y) => y.id === x.id)) job.questions.push(x); // topics show once they are filed under their ideas
         changed(job);
       } }).catch((e) => { if (text == null || !e.rejected) throw e; return { questions: [normalizeQuestion({ text }, 0)] }; }); // what they typed is what they want taught
-      const items = set.kind === 'notes' ? set.topics : set.questions;
-      Object.assign(job, { subject: set.subject || '', constants: set.constants || '', ...(set.title && !job.title && { title: set.title }), ...(set.paper && { paper: set.paper }),
+      // A line of a syllabus ("Matrix algebra, inverses, LU decomposition") is a topic for each thing it names.
+      const items = set.syllabus ? set.topics.flatMap((t) => t.title.split(/[,;]\s+(?![^(]*\))/)).filter((x) => x.length > 2).map((title, i) => ({ id: `t${String(i + 1).padStart(2, '0')}`, title, text: title, options: [] })) : set.kind === 'notes' ? set.topics : set.questions;
+      Object.assign(job, { subject: set.subject || '', constants: set.constants || '', ...(set.title && !job.title && { title: set.title }), ...(set.paper && { paper: set.paper }), ...(set.syllabus && { syllabus: true }),
         ...(set.kind === 'notes' && { kind: 'notes', notes: { summary: set.summary || '', formulas: set.formulas || [], traps: set.traps || [], exams: set.exams || [] } }) });
       if (!typed) {
-        if (!before) { const { usage, ...keep } = set; db.keepRead(`v4:${hash}`, keep); }
+        if (!before) { const { usage, ...keep } = set; db.keepRead(`v5:${hash}`, keep); }
         db.recordUsage({ userId: job.userId, kind: 'extract', jobId: job.id, model: config.EXTRACT_MODEL, usage: before ? null : set.usage, fromCache: before ? 1 : 0, ms: Date.now() - t0 });
         // Every name in the upload is filed under its idea in one go.
         const names = items.map((x) => x.title || x.topic || x.concepts?.[0] || '').map(String), found = await ideas.resolve(names, { userId: job.userId, subject: job.subject });
@@ -271,7 +276,6 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
       await writeAtomic(file, JSON.stringify({ file: job.file ? join(DATA, 'jobs', job.id, job.file) : undefined, constants: job.constants, questions: job.questions }, null, 1));
       await fileUnderCourse(job);
       changed(job, { now: true });
-      if (lesson && set.kind !== 'notes' && job.questions.length === 1) { const r = await startLesson(job, job.questions[0].id, job.settings, { user }); if (!r.ok) { job.error = r.error; changed(job, { now: true }); } }
     } catch (e) { Object.assign(job, { status: 'failed', error: e.message }); changed(job, { now: true }); }
   }
 
@@ -283,14 +287,15 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
       if (usage) db.recordUsage({ userId: job.userId, kind: 'file', jobId: job.id, model: config.EXTRACT_MODEL, usage });
       if (course) Object.assign(job, { courseId: course.id, filed: 'auto' });
     }
-    // What the course's own material is about is what the course covers.
-    if (job.courseId) memory.setIdeas(job.userId, job.courseId, [...new Set(job.questions.flatMap((x) => x.ideas?.slice(0, 1) || []))]);
+    if (job.courseId) covers(job);
   }
+  /** What the course's own material is about is what the course covers; a syllabus says in which order. */
+  const covers = (job) => memory.setIdeas(job.userId, job.courseId, [...new Set(job.questions.flatMap((x) => x.ideas?.slice(0, 1) || []))], { first: Boolean(job.syllabus) });
   function setCourse(job, courseId) {
     if (courseId && !memory.course(job.userId, courseId)) return false;
     job.courseId = courseId || '';
     delete job.filed;
-    if (courseId) memory.setIdeas(job.userId, courseId, [...new Set(job.questions.flatMap((x) => x.ideas?.slice(0, 1) || []))]);
+    if (courseId) covers(job);
     changed(job, { now: true });
     return true;
   }
@@ -315,7 +320,7 @@ export function createJobManager({ config, db, ledger, sse, memory, ideas, level
   }
 
   return {
-    map: jobs, get: (id) => jobs.get(id) || null, canAccess, partDir, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, createLesson, isShared, improve, startLesson, deleteJob, watchLive, lessonContext, runCmd,
+    map: jobs, get: (id) => jobs.get(id) || null, canAccess, partDir, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, createLesson, lessonOn, improve, startLesson, deleteJob, watchLive, lessonContext, runCmd,
     makeCover: (src, out) => makeCover(src, out, runCmd), whenDone: (fn) => { onDone = fn; },
     requireJob(user, id, res, msg = 'not found') { const job = jobs.get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; },
     updateResume(job, part, resume) { job.lessons[part].resume = resume; job.opened = Math.max(job.opened || 0, resume.at); pubs.delete(job.id); db.putResume(job.id, part, resume); },

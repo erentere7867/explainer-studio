@@ -1,5 +1,4 @@
-// Tool-calling agent loop: stable system/tools prefix for prompt caching, streaming text, UI cards, wait tools, and
-// tools that need the student's go-ahead.
+// Tool-calling agent loop: stable system/tools prefix for prompt caching, streaming text, UI cards and wait tools.
 import { fitTo } from '../plan/fit.mjs';
 import { parseJsonAnswer, stream } from './provider.mjs';
 
@@ -55,15 +54,6 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       if (wait) { msg.content = 'Not done: the turn ended with the question before it. Call it again after the answer if it is still needed.'; continue; }
       onEvent({ type: 'tool', name, args });
       try {
-        // What uses up the student's allowance is not run on the model's word: they are shown what it will do and the
-        // turn waits for their answer (the route runs it then, without another model call).
-        const card = tool.confirm && await tool.confirm(args, ctx);
-        if (card) {
-          Object.assign(msg, { pending: true, args, ui: { confirm: { id: tc.id, ...card } } });
-          onEvent({ type: 'ui', ui: msg.ui });
-          wait = true;
-          continue;
-        }
         const out = await tool.run(args, ctx);
         const o = typeof out === 'string' ? { content: out } : (out || {});
         msg.content = String(o.content ?? '');

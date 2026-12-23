@@ -13,13 +13,18 @@ const examLabel = (e) => e.title || KINDS[e.kind] || 'Exam';
 export function createStudy({ learner, memory, ideas, jobs }) {
   const { nameOf, needsOf } = ideas, uidOf = (user) => (typeof user === 'string' ? user : user.id);
 
-  /** How a lesson on this idea should start for this student: from zero, from the basics, or straight at the hard part. */
+  /** Where a lesson on this idea should start for this student (from zero, from the basics, or straight at the hard part), and
+   *  whether something they did or said shows it (`sure`): their answers on it, what they said, then what it builds on. */
   function levelFor(uid, idea) {
-    const states = learner.states(uid), s = states.get(idea), t = Date.now();
-    if (s && s.right >= 2 && s.know >= 0.7) return 'solid';
-    const missing = needsOf(idea).filter((n) => !states.has(n) || ['new', 'weak'].includes(statusOf(states.get(n), t)));
-    if (s?.lacks || needsOf(idea).some((n) => states.get(n)?.lacks)) return 'zero';
-    return missing.length && memory.get(uid).preferences.some((p) => FROM_ZERO.test(p.text)) ? 'zero' : 'basics';
+    const states = learner.states(uid), s = states.get(idea), t = Date.now(), needs = needsOf(idea).map((n) => states.get(n)), sure = (level) => ({ level, sure: true });
+    if (s?.know >= 0.7 && (s.right >= 2 || !s.tries)) return sure('solid');
+    if (s?.tries >= 2 && s.know < 0.4) return sure('zero');
+    if (s?.level) return sure(s.level);
+    if (s?.lacks || needs.some((n) => n?.lacks)) return sure('zero');
+    if (s?.tries || s?.watched) return sure('basics');
+    if (needs.length && needs.every((n) => ['learning', 'fading', 'secure'].includes(statusOf(n, t)))) return sure('basics');
+    if (needs.some((n) => statusOf(n, t) === 'weak') || memory.get(uid).preferences.some((p) => FROM_ZERO.test(p.text))) return sure('zero');
+    return { level: 'zero', sure: false };
   }
 
   const lessonOf = (user, idea) => {
@@ -29,7 +34,7 @@ export function createStudy({ learner, memory, ideas, jobs }) {
 
   function look(user, tz = 0) {
     const uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
-    const plan = nextSteps({ states, slips, nameOf, needsOf, today, now, minutes, rest, lessonOf: (id) => lessonOf(user, id),
+    const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id) => lessonOf(user, id),
       courses: courses.map((c) => { const e = upcoming(c.exams, today)[0]; return { id: c.id, name: c.name, ideas: c.ideas, exam: e && { date: e.date, label: examLabel(e) } }; }) });
     const inCourses = new Map();
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);
@@ -88,7 +93,7 @@ export function createStudy({ learner, memory, ideas, jobs }) {
         l.n++; if (e.o >= 0.6) l.right++; if (e.says) l.says.add(e.says);
         lines.set(key, l);
       }
-      const word = { watched: () => 'watched the lesson on', answer: (l) => `${l.right} of ${l.n} right on`, work: (l) => `${l.right} of ${l.n} pieces of handwritten work right on`, stuck: () => 'got stuck in the lesson on', says: () => 'said what they know of' };
+      const word = { watched: () => 'watched the lesson on', answer: (l) => `${l.right} of ${l.n} right on`, work: (l) => `${l.right} of ${l.n} pieces of handwritten work right on`, stuck: () => 'got stuck in the lesson on', says: () => 'said what they know of', level: () => 'said where to start with' };
       return [...lines.values()].slice(-14).map((l) => `${l.day}: ${word[l.kind]?.(l) || l.kind} ${l.name}${l.says.size ? ` (${clip([...l.says].join('; '), 120, true)})` : ''}`).join('\n');
     },
   };

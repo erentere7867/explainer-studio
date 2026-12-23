@@ -10,13 +10,18 @@ const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // How much the student already knows, as one of three levels. A lesson is written for its level and never for one
 // student, so everyone at that level can be given it.
-const LEVELS = { zero: 'from zero: teach every prerequisite the topic needs', basics: 'knows the usual prerequisites', solid: 'solid: skip the basics, spend the time on the hard part' };
+const LEVELS = { zero: 'from zero: has not learned this or what it builds on; teach every prerequisite the topic needs before using it', basics: 'knows the usual prerequisites', solid: 'solid: skip the basics, spend the time on the hard part' };
+
+// How the student likes to be taught. Like the level, one of a few, so a lesson suits everyone who chose the same.
+const STYLES = { teach: 'step by step: one thing at a time, every step and symbol explained, nothing skipped', explain: 'explained as it goes: one example carries the lesson, and each idea comes when the example needs it',
+  quick: 'quick: only the idea, one example and the usual mistake, in 4–5 boards' };
 
 /** The user message: the request, the student, and the order of the boards. */
 export function topicRequest(topic, { learner = null } = {}) {
   return `Plan and write a lesson for this request.
 TOPIC: ${clip(topic.topic, 300)}${topic.course ? `\nCOURSE: ${clip(topic.course, 120)}` : ''}
 LEVEL: ${LEVELS[topic.level] || LEVELS.basics}
+HOW THEY LIKE TO BE TAUGHT: ${STYLES[topic.style] || STYLES.teach}
 
 Write the header line only. Its programs run, and you write the boards from their numbers.${studentSection(learner)}`;
 }

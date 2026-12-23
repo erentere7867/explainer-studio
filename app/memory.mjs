@@ -196,11 +196,13 @@ export function openMemory(dbArg) {
       return { done, used, max: NOTES_CHARS };
     },
     removePreference: (uid, prefId) => st.dropPreference.run(uid, prefId).changes > 0,
-    /** What a course covers, in teaching order. `replace` starts the list again; otherwise new ideas join its end. */
-    setIdeas(uid, courseId, ids, { replace = false } = {}) {
+    /** What a course covers, in syllabus order. `replace` starts the list again, `first` puts these before what is there (a
+     *  syllabus says the order); otherwise new ideas join its end. */
+    setIdeas(uid, courseId, given, { replace = false, first = false } = {}) {
       if (!st.course.get(uid, courseId)) return null;
       tx(() => {
-        if (replace) st.dropIdeas.run(courseId);
+        const ids = first ? [...new Set([...given, ...st.ideasOf.all(courseId).map((r) => r.idea)])] : given;
+        if (replace || first) st.dropIdeas.run(courseId);
         const from = st.ideasOf.all(courseId).length;
         ids.slice(0, Math.max(0, MAX_IDEAS - from)).forEach((idea, i) => st.addIdea.run(courseId, idea, from + i));
       });

@@ -4,6 +4,7 @@ import { cleanQText, fill, h, icon, plural, rich, toast } from './dom.js';
 import { drawing } from './drawing.js';
 import { go } from './main.js';
 import { countdown, dayText, daysTo, examLabel, practicePath } from './plan.js';
+import { learn } from './start.js';
 import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
 import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, loadStudy, refresh, store, streamJson, subscribe, titleOf, whyFailed } from './store.js';
 
@@ -25,12 +26,13 @@ function cardFor(c) {
     const [first, ...more] = c.changes || [];
     return first ? row('/memory', 'user', MEMO[first.action], `${first.text}${more.length ? `, and ${more.length} more` : ''}`, 'wraps') : row('/memory', 'user', 'What your tutor knows', plural(store.memory?.preferences.length || 0, 'note'));
   }
+  if (c.type === 'learn') return h('button', { class: 'agent-card', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea: c.idea, courseId: c.course || null }).then(() => { b.disabled = false; }); } }, h('span', { class: 'glyph' }, icon('play')), h('span', { class: 'what' }, h('b', {}, c.name), h('small', {}, 'Lesson')), icon('chevron'));
   const j = jobOf(c.job);
   if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
   const part = c.part || (j.questions?.length === 1 && Object.keys(j.lessons || {})[0]), l = part && j.lessons[part];
   if (l) {
     const q = j.questions.find((x) => x.id === l.qid), state = l.status === 'done' ? (l.resume?.done ? 'watched' : l.resume?.t > 5 ? 'continue' : 'ready') : l.status === 'failed' ? `could not be made. ${whyFailed(l.error)}` : 'being written';
-    return row(`/l/${j.id}/${part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner', cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.explanation]}, ${state}`, ['done', 'failed'].includes(l.status) ? '' : 'working');
+    return row(`/l/${j.id}/${part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner', cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.style || l.explanation]}, ${state}`, ['done', 'failed'].includes(l.status) ? '' : 'working');
   }
   const n = j.questions?.length || 0;
   return row(`/u/${j.id}`, j.status === 'reading' ? 'spinner' : j.status === 'failed' ? 'help' : 'notes', titleOf(j), j.status === 'reading' ? 'Being read' : j.status === 'failed' ? 'Could not be read' : plural(n, j.kind === 'notes' ? 'topic' : 'question'), j.status === 'reading' ? 'working' : '');
@@ -89,13 +91,11 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     for (const c of list) { const slot = h('div', { class: 'slot' }); slots.push({ c, slot }); fill(slot, cardFor(c)); wrap.append(slot); }
     add(wrap);
   }
-  function showQuestion({ question, title, detail, cost, options, id, yes, no, open = true }) {
+  function showQuestion({ question, options, open = true }) {
     const own = h('input', { type: 'text', placeholder: 'Or type your answer', 'aria-label': 'Your own answer', maxlength: 400 });
-    const el = h('div', { class: `agent-ask${open ? '' : ' closed'}` }, h('p', { class: 'q' }, rich(question || title)), detail ? h('p', { class: 'muted small' }, detail) : null, cost ? h('p', { class: 'small' }, cost) : null);
+    const el = h('div', { class: `agent-ask${open ? '' : ' closed'}` }, h('p', { class: 'q' }, rich(question)));
     if (open) {
-      const opt = (label, act, cls = '') => h('button', { class: `opt ${cls}`, onclick: act }, label);
-      el.append(...(id ? [h('div', { class: 'opts' }, opt(yes, () => say(yes, { confirm: id, action: 'yes' }), 'primary'), opt(no, () => say(no, { confirm: id, action: 'no' })))]
-        : [h('div', { class: 'opts' }, options.map((o) => opt(o, () => say(o)))), h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); if (own.value.trim()) say(own.value.trim()); } }, own, h('button', { class: 'icon-btn', type: 'submit', 'aria-label': 'Send your answer' }, icon('send')))]));
+      el.append(h('div', { class: 'opts' }, options.map((o) => h('button', { class: 'opt', onclick: () => say(o) }, o))), h('form', { class: 'own', onsubmit: (e) => { e.preventDefault(); if (own.value.trim()) say(own.value.trim()); } }, own, h('button', { class: 'icon-btn', type: 'submit', 'aria-label': 'Send your answer' }, icon('send'))));
       asking = el;
     }
     add(el);
@@ -106,7 +106,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     endBubble();
     if (e.type === 'doing') doing(e.label);
     else if (e.type === 'cards') showCards(e.cards);
-    else if (e.type === 'ask' || e.type === 'confirm') { doing(null); showQuestion(e); }
+    else if (e.type === 'ask') { doing(null); showQuestion(e); }
     else if (e.type === 'refresh') { if (e.what === 'memory') Promise.all([loadMemory(), loadStudy({ force: true })]).catch(() => {}); else refresh(); }
   }
 
@@ -121,9 +121,9 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     let next = null, reached = false, failed = null;
     abort = new AbortController();
     try {
-      await streamJson('/api/agent', { ...(extra.confirm ? extra : { message, ...extra }), place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, settings: currentSettings() }, (e) => {
+      await streamJson('/api/agent', { message, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, settings: currentSettings() }, (e) => {
         reached = true;
-        if (e.type === 'open') next = () => go(e.to); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
+        if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
       }, { signal: abort.signal });
     } catch (e) { if (alive) failed = { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
     if (!alive) return true;
@@ -144,7 +144,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
       if (it.role === 'gap') add(h('div', { class: 'agent-gap' }, new Date(it.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })));
       else if (it.role === 'user') mine(it);
       else if (it.cards) showCards(it.cards);
-      else if (it.ask || it.confirm) showQuestion(it.ask || it.confirm);
+      else if (it.ask) showQuestion(it.ask);
       else { const b = theirs(); it.events.forEach(b.add); b.end(); }
     }
     if (!t.items.length) onEmpty();

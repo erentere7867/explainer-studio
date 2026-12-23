@@ -46,8 +46,11 @@ Systems of linear equations = gaussian elimination, row reduction
 Matrix multiplication < Systems of linear equations = matrix operations
 Matrix inverse < Matrix multiplication
 Determinants < Matrix multiplication
+LU decomposition < Systems of linear equations, Matrix multiplication = lu factorization, lu factorisation
+Subspaces < Vectors and components = vector spaces, vector spaces and subspaces, subspace
 Linear independence and span < Systems of linear equations
-Basis and dimension < Linear independence and span = rank, null space
+Basis and dimension < Linear independence and span = rank
+Null space and column space < Systems of linear equations, Subspaces = null space, column space, fundamental subspaces, four fundamental subspaces
 Linear transformations < Matrix multiplication, Linear independence and span
 Eigenvalues and eigenvectors < Determinants, Linear transformations
 Diagonalisation < Eigenvalues and eigenvectors, Matrix inverse

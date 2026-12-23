@@ -18,7 +18,7 @@ function cleanStroke(s) {
     color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color).toLowerCase() : '#ffffff', w: Math.min(60, Math.max(1, Number(s.w) || 3)), pen: !!s.pen, pts } : null;
 }
 
-export function createLessonsRoutes({ config, db, jobs, learner }) {
+export function createLessonsRoutes({ config, db, jobs, learner, start }) {
   const serially = createSerial(), changing = new Set();
 
   /** A board of the lesson again more slowly, cleared up, worked with other numbers, or as they ask. */
@@ -84,7 +84,12 @@ export function createLessonsRoutes({ config, db, jobs, learner }) {
     if (!job) return true;
     if (!part) {
       if (req.method !== 'POST') return reply(res, 405, { error: 'POST' });
-      const body = await readJson(req, 1e5), r = job.status === 'ready' ? await jobs.startLesson(job, body.qid, body.settings || job.settings, { user }) : { ok: false, status: 409, error: 'its questions are not read yet' };
+      const body = await readJson(req, 1e5), q = job.questions?.find((x) => x.id === body.qid);
+      if (job.status !== 'ready' || !q) return reply(res, 409, { error: 'its questions are not read yet' });
+      const first = await start.settle(user.id, q.teach?.idea || null, body);
+      if (first.ask) return reply(res, 200, { ask: first.ask, title: q.teach?.topic || '' });
+      if (q.teach) q.teach.level = first.level;
+      const r = await jobs.startLesson(job, q.id, { ...job.settings, ...body.settings, explanation: first.style }, { user });
       return r.ok ? reply(res, 200, { part: r.part, job: jobs.publicJob(job) }) : reply(res, r.status, { error: r.error, upgrade: r.upgrade });
     }
     const lesson = job.lessons?.[part];

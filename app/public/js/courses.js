@@ -44,9 +44,11 @@ export function coursesView(root) {
 function coversSection(c) {
   const input = h('input', { class: 'input', placeholder: 'Topics, separated by commas', 'aria-label': 'Topics to add', maxlength: 1000 }), add = h('button', { class: 'btn secondary', type: 'submit' }, icon('plus'), 'Add');
   const form = h('form', { class: 'add-row', onsubmit: async (e) => { e.preventDefault(); if (!input.value.trim()) return input.focus(); const names = input.value; input.value = ''; add.disabled = true; if (!await attempt(() => addIdeas(c.id, names))) input.value = names; add.disabled = false; } }, input, add);
+  // The whole course is planned: what is not learned yet says the day it is up.
+  const day = new Map((store.study?.days || []).toReversed().flatMap((d) => d.steps.filter((x) => x.kind === 'lesson' && x.course === c.id).map((x) => [x.ideas[0], d.date])));
   const rows = c.covers.map((x) => {
     const s = ideaOf(x.id), more = h('button', { class: 'icon-btn', 'aria-label': `More for ${x.name}`, onclick: () => menu(more, [{ label: 'Practise', icon: 'quiz', onclick: () => go(practicePath({ ideas: [x.id], course: c.id })) }, { label: 'Not in this course', icon: 'close', onclick: () => attempt(() => dropIdea(c.id, x.id)) }], { label: x.name }) }, icon('more'));
-    return h('div', { class: 'cover-row' }, h('button', { class: 'cover-open', onclick: () => openIdea(x.id, c.id) }, h('i', { class: `st ${s?.status || 'new'}`, 'aria-hidden': 'true' }), h('b', {}, x.name), h('span', { class: 'muted small' }, s?.tries ? `${s.right} of ${s.tries} right` : STATUS[s?.status || 'new'])), more);
+    return h('div', { class: 'cover-row' }, h('button', { class: 'cover-open', onclick: () => openIdea(x.id, c.id) }, h('i', { class: `st ${s?.status || 'new'}`, 'aria-hidden': 'true' }), h('b', {}, x.name), h('span', { class: 'muted small' }, day.has(x.id) ? dayText(day.get(x.id), { weekday: 'short', day: 'numeric', month: 'short' }) : s?.tries ? `${s.right} of ${s.tries} right` : STATUS[s?.status || 'new'])), more);
   });
   return h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'What it covers'), c.covers.length ? null : h('button', { class: 'btn soft sm', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, icon('sparkle'), 'Ask your tutor')),
     c.covers.length ? h('div', { class: 'card cover-list' }, rows) : h('p', { class: 'muted' }, 'List its topics, in the order they are taught, or send your syllabus or slides above. Your days are planned from this.'), form);

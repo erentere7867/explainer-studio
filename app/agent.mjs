@@ -1,10 +1,9 @@
 // The agent: one tutor for the whole app. What it is told (one prompt, one fixed set of tools, a card about the student) and
-// what it can do. It acts on its own; only something that uses up one of the student's lessons is asked first. Dates,
-// plans, prices and numbers are worked out here, never by the model.
+// what it can do. It acts on its own; only a lesson waits for the student to open it. Dates, plans, prices and numbers are
+// worked out here, never by the model.
 import { lessonRecord, hashScreen } from '../engine/ai/board.mjs';
 import { PEN_RULES } from '../engine/ai/pen.mjs';
 import { runPythonAsync } from '../engine/ai/python.mjs';
-import { QUESTION_STYLES, STYLES } from '../engine/plan/schema.mjs';
 import { httpError } from './http.mjs';
 import { DAY, dayOf } from './learner.mjs';
 import { GOALS, KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming } from './memory.mjs';
@@ -18,7 +17,7 @@ HOW YOU WORK
 - When the wish is clear, act without asking. When something is missing and you can sensibly assume it, assume it, say so in half a sentence and go on; ask (ask_student, 2–4 short options, one question) only when a wrong guess would waste their time.
 - Act through tools, and never say something was saved, started, found or planned unless a tool result says so. Answer from what is already here when it holds the answer. Call independent tools in one step. Pass [ids] to tools and never show them.
 - Dates are the student's own: work out "Friday" or "the 22nd" from Today.
-- lesson and practise take the student there and end your turn: anything to say goes in the same message, before the call.
+- lesson and practise end your turn: anything to say goes in the same message, before the call.
 - When a tool fails, say so plainly and offer another way; do not repeat the call.
 - When they say what they cannot do yet or already know ("I never learned line integrals"), remember it at once (lacks, knows): lessons and plans start from there. Only what they say themselves; what their work shows is what <verdict> records.
 
@@ -28,11 +27,11 @@ You teach in writing, right here. That is what every question, problem and "teac
 - An idea ("what is…?", "why…?", "teach me…"): what it means in plain words, then a picture or a familiar case, then the formula and what each symbol stands for, then one small example. Start from what the card says they know. Of something big, teach the first part well and name the next.
 - "Draw…", "show me", or anything easier seen than said: a drawing (<draw>, below).
 - A photo: look at what it is. Their own working: go through it line by line, say what is right, quote the first line that is wrong and say why, with a hint for putting it right rather than the whole solution; end with <verdict status="right|partial|wrong" idea="the idea it is about" mistake="their slip in 3–8 words"/> (idea: its usual name, "Gauss's law"). A problem: teach it as above. An exam paper, homework sheet, slides, notes or what the teacher wrote on the board: file it (material), and answer whatever they asked about it. Say so if you cannot read it.
-- A lesson is another thing: a narrated board video of several minutes. Make one (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on. Do not offer it.
+- A lesson is another thing: a narrated board video of several minutes. Put it before them (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on; when they name several things, pass them all. Do not ask what they know or how they want it: the app does. Do not offer it.
 
 THEIR COURSES AND EXAMS
 - Quiz me, test me, practice, mock exam: practise.
-- What to do today, a plan, how ready am I: what_next, and say the plan. That is the whole answer: its steps are on their home page to start, so start none of them. The app itself plans every day from what a course covers, its exam and what they know, so a course must say what it covers. When one does not, fill it in yourself (course) with what such a course usually covers at their level, in teaching order, say that you assumed it and that their syllabus would make it exact, and go on to the first days. Ask only when its name does not tell you what it is about.
+- What to do today, a plan, how ready am I: what_next, and say the plan. That is the whole answer: its steps are on their home page to start, so start none of them. The app itself plans every day from what a course covers, its exam and what they know, the whole course in its order, so a course must say what it covers, in the order of the syllabus. Change that order (course, with replace) only when they ask for another one. When one does not, fill it in yourself (course) with what such a course usually covers at their level, in syllabus order, say that you assumed it and that their syllabus would make it exact, and go on to the first days. Ask only when its name does not tell you what it is about.
 - Know how each course is examined. When a course says "no past exam yet" and you set it up, plan it, or practise for it, ask once, in one sentence, whether they have a past exam or photos of what the teacher writes on the board (sent right here), and what the exams are like: open-ended or multiple choice, how hard. Practice and mock exams are then written like the real ones. Keep what they tell you as a note on that course (remember, with course_id). Hold nothing up for it, and do not ask again.
 - What they got wrong, their lessons, what was said earlier: look_up.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
@@ -146,48 +145,26 @@ export const TOOLS = [
   },
   {
     name: 'lesson', ends: true, closes: true,
-    description: 'Make a narrated board lesson of several minutes, on a problem (from_message, or question) or on one idea to learn from the start (idea). Only when they ask for a lesson or a video, or the message says the lesson switch is on.',
+    description: 'Offer narrated board lessons of several minutes: on ideas to learn (ideas), or on a problem (from_message, or question). Each is made when the student opens it, and the app itself asks where to start and how to teach. Only when they ask for a lesson or a video, or the message says the lesson switch is on.',
     parameters: obj({
+      ideas: list('Every idea they want a lesson on, by its usual name, in the order to learn them; of a broad subject, its first building blocks.'),
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
       question: str('The whole problem, only when it is not in their latest message as they typed it (it is in a photo, or was said earlier).'),
-      idea: str('One idea by its usual name, e.g. "Gauss\'s law"; of a broad subject, its first building block.'),
-      style: str('How a problem is explained (default: their own choice).', { enum: Object.keys(QUESTION_STYLES) }),
       course_id: COURSE,
     }),
-    async confirm(args, c) {
-      const course = args.course_id ? courseFor(c, args.course_id) : c.course;
-      args.course_id = course?.id || null;
-      const cost = () => {
-        const left = c.lessonsLeft();
-        if (left == null) return null;
-        if (left <= 0) throw bad('the student has no new lessons left this month; say so, and offer practice (practise) or a lesson that is already made');
-        return `Uses 1 of your new lessons this month (${left} left)`;
-      };
-      // With the lesson switch on they have said yes already, and how it should be explained.
-      if (c.lesson) args.style = c.lesson;
-      const card = (title, detail) => { const uses = cost(); return uses && !c.lesson && { title, detail, cost: uses, yes: 'Start the lesson', no: 'Not now' }; };
-      if (args.idea) {
-        const [id] = await ideasFrom(c, names(args.idea, 1), course?.name);
-        if (!id) throw bad('name one thing to learn');
-        Object.assign(args, { idea_id: id });
-        return c.jobs.isShared(c.user, id, c.settings) ? null : card(c.ideas.nameOf(id), `A lesson of about ${STYLES.topic.minutes[0]}–${STYLES.topic.minutes[1]} minutes, starting from what you know`);
+    async run({ ideas: said, from_message, question, course_id }, c) {
+      const course = course_id ? courseFor(c, course_id) : c.course, wanted = names(said || [], 6);
+      if (wanted.length) {
+        const ids = [...new Set((await ideasFrom(c, wanted, course?.name)).filter(Boolean))], cards = ids.map((id) => ({ type: 'learn', idea: id, name: c.ideas.nameOf(id), course: course?.id || '' }));
+        if (!cards.length) throw bad('name one thing to learn');
+        // With the switch on they asked for exactly this, so the first one opens; otherwise they open what they want.
+        return { content: `${c.lesson ? 'Opened' : 'Offered, each to open with a tap'}: ${cards.map((x) => x.name).join(', ')}.`, ui: { cards, ...(c.lesson && { learn: cards[0] }) } };
       }
-      const text = String((args.from_message && c.message) || args.question || '').trim();
-      if (text.length < 8) throw bad('pass the whole problem');
-      Object.assign(args, { question: text, from_message: false });
-      const style = STYLES[args.style] || STYLES[c.settings.explanation] || STYLES.teach;
-      return card(clip(text.split('\n')[0], 120, true), `${style.name}, ${style.minutes[0]}–${style.minutes[1]} minutes`);
-    },
-    async run({ question, idea_id, style, course_id }, c) {
-      if (idea_id) {
-        const r = await c.jobs.createLesson(c.user, { idea: idea_id, courseId: course_id, settings: c.settings });
-        if (!r.ok) throw bad(r.error);
-        return { content: `The lesson on ${c.ideas.nameOf(idea_id)} [${r.job.id}/${r.part}] is ${r.cached ? 'ready' : 'being made and plays as it is written'}. The student is taken to it.`,
-          ui: { cards: [{ type: 'lesson', job: r.job.id, part: r.part }], refresh: 'jobs', open: `/l/${r.job.id}/${r.part}` } };
-      }
+      const text = String((from_message && c.message) || question || '').trim();
+      if (text.length < 8) throw bad('name the ideas, or pass the whole problem');
       if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} new questions an hour; try again a little later`);
-      const job = await c.jobs.createText(c.user, { text: question, settings: { ...c.settings, ...(QUESTION_STYLES[style] && { explanation: style }) }, courseId: course_id });
-      return { content: `Started [${job.id}]: the problem is being solved and its lesson written. The student is taken to it.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs', open: `/u/${job.id}?new=1` } };
+      const job = await c.jobs.createText(c.user, { text, settings: c.settings, courseId: course?.id || null });
+      return { content: `Filed as [${job.id}]; the student is taken to it.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs', open: `/u/${job.id}${c.lesson ? '?lesson=1' : ''}` } };
     },
   },
   {
@@ -223,7 +200,7 @@ export const TOOLS = [
   {
     name: 'course',
     description: 'Add a course (no course_id), rename one, or set what it covers. Setting what it covers plans its days.',
-    parameters: obj({ course_id: str('The course to change.'), name: str('Its name, as the student says it.'), covers: list('Everything it covers, as ideas by their usual names in teaching order.'), replace: { type: 'boolean', description: 'covers replaces the old list instead of adding to it.' } }),
+    parameters: obj({ course_id: str('The course to change.'), name: str('Its name, as the student says it.'), covers: list('Everything it covers, as ideas by their usual names in syllabus order.'), replace: { type: 'boolean', description: 'covers replaces the old list instead of adding to it; also to put it in another order.' } }),
     async run({ course_id, name, covers, replace }, c) {
       let course = course_id ? courseFor(c, course_id) : c.memory.addCourse(c.uid, { name }, c.tz);
       if (course_id && name) course = c.memory.updateCourse(c.uid, course.id, { name }, c.tz);
@@ -358,7 +335,7 @@ export function lessonMessage({ lesson, id, place, message, intent, photo, guide
 
 const DOING = {
   draw: 'Drawing', compute: 'Working it out', material: 'Filing it',
-  lesson: 'Preparing the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
+  lesson: 'Finding the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',
   remember: 'Remembering that', 'reminder.set': 'Setting the reminder', 'reminder.list': 'Checking your reminders', 'reminder.cancel': 'Cancelling the reminder', 'look_up.lessons': 'Looking through your lessons', 'look_up.mistakes': 'Looking at what went wrong', 'look_up.conversation': 'Looking back',
 };
 /** What the student sees while a tool runs (null: nothing). */

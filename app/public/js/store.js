@@ -1,8 +1,7 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
 const listeners = new Set();
 export const store = { jobs: [], loaded: false, settings: [], styles: {}, expectedBoards: null, account: null, memory: null, study: null };
-export const LABEL = { teach: 'Teach', explain: 'Explain', quick: 'Quick', topic: 'Lesson' };
-export const LONG = { teach: 'Teach from zero', explain: 'Explain while solving', quick: 'Quick solve', topic: 'Lesson' };
+export const LONG = { teach: 'Step by step', explain: 'Explain as we go', quick: 'Quick', topic: 'Lesson' };
 /** Where a student stands on an idea, in words. */
 export const STATUS = { new: 'Not started', weak: 'Needs work', learning: 'Learning', fading: 'Fading', secure: 'Secure' };
 export const COUNTED = { new: 'not started', weak: 'to work on', learning: 'being learned', fading: 'fading', secure: 'secure' };
@@ -273,10 +272,10 @@ export async function deleteAccount() { await api('/api/account', { method: 'DEL
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
 export const fetchMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
-/** A lesson on an idea (its id, or `topic`: its name in any words): the one the student has, a shared one, or a new one. */
-export async function startIdea({ idea = null, topic = '', courseId = null }) {
-  const r = await apiJson('/api/lessons', 'POST', { idea, topic, courseId, settings: currentSettings() });
-  upsert(r.job);
+/** A lesson on an idea (its id, or `topic`: its name in any words): { id, part }, or { ask } with what the student has to say first. */
+export async function startIdea(body) {
+  const r = await apiJson('/api/lessons', 'POST', { ...body, settings: currentSettings() });
+  if (r.job) upsert(r.job);
   return r;
 }
 
@@ -299,10 +298,11 @@ export function setLook(l) {
   for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0b0c0f');
 }
 
-export async function startLesson(jobId, qid, explanation) {
-  const r = await apiJson(`/api/jobs/${jobId}/lessons`, 'POST', { qid, settings: { ...currentSettings(), explanation } });
-  upsert(r.job);
-  return r.part;
+/** The same for a question of an upload. */
+export async function startLesson(jobId, qid, said) {
+  const r = await apiJson(`/api/jobs/${jobId}/lessons`, 'POST', { qid, ...said, settings: currentSettings() });
+  if (r.job) upsert(r.job);
+  return { ...r, id: jobId };
 }
 
 export function saveResume(jobId, part, t) {
