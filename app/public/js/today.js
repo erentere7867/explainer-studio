@@ -63,7 +63,7 @@ function headline(exam, steps) {
     const min = steps.reduce((n, s) => n + s.minutes, 0);
     return [h('h1', {}, store.jobs.length || store.memory?.courses.length ? 'Today' : 'Ask your first question'), min ? h('p', { class: 'muted' }, `${plural(steps.length, 'step')}, ${min} min`) : null];
   }
-  return [h('h1', { class: 'countdown' }, exam.days ? h('b', { class: 'tabular' }, String(exam.days)) : null, h('span', {}, h('small', {}, exam.days ? `${exam.days === 1 ? 'day' : 'days'} to your` : 'Today is your'), name)),
+  return [h('h1', { class: 'countdown' }, exam.days ? h('b', { class: 'tabular' }, String(exam.days)) : null, h('span', {}, h('small', {}, exam.days ? `${exam.days === 1 ? 'day' : 'days'} to your` : 'Today is your'), h('span', { class: 'exam-name' }, name))),
     !ready ? null : h('div', { class: 'ready' }, h('div', { class: 'meter', role: 'img', 'aria-label': `${ready}% ready` }, h('i', { style: { width: `${ready}%` } })), h('span', {}, `About ${ready}% ready`))];
 }
 

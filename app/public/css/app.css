@@ -1084,6 +1084,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 .today-head .countdown { display: flex; align-items: center; gap: var(--s4); font-size: var(--fs-xl); line-height: 1.2; }
 .countdown b { flex: none; font: inherit; font-size: 80px; line-height: .9; letter-spacing: -.05em; }
 .countdown span { display: grid; min-width: 0; overflow-wrap: break-word; }
+.exam-name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .countdown small { color: var(--ink-2); font-size: var(--fs-lg); font-weight: 400; letter-spacing: 0; }
 .ready { display: grid; gap: var(--s2); flex: 1 1 180px; max-width: 240px; color: var(--muted); font-size: var(--fs-sm); }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -1379,9 +1380,10 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
 :root:not([data-look]) .seg button { border-radius: var(--r-full); padding: 0 var(--s4); }
 :root:not([data-look]) .seg button[aria-pressed=true] { background: var(--surface-3); box-shadow: none; }
 :root:not([data-look]) .opts .opt { border-color: transparent; background: var(--surface); }
-:root:not([data-look]) .sheet .opts .opt { background: var(--surface-3); }
+:root:not([data-look]) .sheet .opts .opt, :root:not([data-look]) .card .opts .opt { background: var(--surface-3); }
 :root:not([data-look]) .opts .opt[aria-pressed=true] { background: var(--accent-soft); box-shadow: none; }
-:root:not([data-look]) .sheet .opts .opt[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
+:root:not([data-look]) .sheet .opts .opt[aria-pressed=true], :root:not([data-look]) .card .opts .opt[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
+:root:not([data-look]) .sheet .opts .opt[aria-pressed=true] small, :root:not([data-look]) .card .opts .opt[aria-pressed=true] small { color: inherit; opacity: .75; }
 :root:not([data-look]) .input { background: var(--surface); border-color: var(--line-2); }
 :root:not([data-look]) .empty { border: 0; background: var(--surface); }
 :root:not([data-look]) .chip { background: var(--surface-2); }
