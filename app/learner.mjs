@@ -8,7 +8,7 @@ export const DAY = 864e5;
 const START = 0.2, WATCHED = 0.35, SLIP = 0.1, LEARN = 0.1, ACTIVE = new Set(['watched', 'answer', 'work']);
 
 /** One event on an idea: watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not),
- *  level (zero, basics or solid: what they answered when asked where a lesson should start). */
+ *  level (zero, basics or solid: asked before a lesson until every topic had one lesson; still in the log). */
 export function step(s0, e) {
   const s = s0 || { know: START, stability: 0, last: 0, tries: 0, right: 0, watched: 0, stuck: 0, slips: [], seen: 0 };
   const n = { ...s, seen: e.at };
@@ -41,11 +41,10 @@ export function openLearner(dbArg) {
   const { db, q, tx } = openSqlite(dbArg);
   db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, job TEXT, part TEXT, idea TEXT, data TEXT, ref TEXT);
     CREATE INDEX IF NOT EXISTS events_user ON events (user, at);
-    CREATE INDEX IF NOT EXISTS events_stuck ON events (json_extract(data, '$.lesson')) WHERE kind = 'stuck';
+    DROP INDEX IF EXISTS events_stuck;
     CREATE UNIQUE INDEX IF NOT EXISTS events_once ON events (user, kind, ref) WHERE ref IS NOT NULL;`);
   const st = {
     add: q('INSERT INTO events (user, kind, at, job, part, idea, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING'),
-    lost: q("SELECT user, MAX(json_extract(data, '$.heard')) AS heard FROM events WHERE kind = 'stuck' AND json_extract(data, '$.lesson') = ? AND json_extract(data, '$.board') = ? GROUP BY user"),
     all: q('SELECT kind, at, job, part, idea, data, ref FROM events WHERE user = ? ORDER BY at, id'),
   };
   const cache = new Map(); // user → { events, states }
@@ -70,14 +69,12 @@ export function openLearner(dbArg) {
       return list[0] ? { idea: list[0], before: mastery(before, at), after: mastery(after, at), status: statusOf(after, at) } : null;
     },
     states: (user) => read(user).states,
-    /** The students who got lost at this board of a shared lesson, each with the words they heard there (when known). */
-    lostAt: (lesson, board) => st.lost.all(lesson, board),
     events: (user) => read(user).events,
-    /** How they like to be taught: what they chose last, null before they were asked. */
-    style: (user) => read(user).events.findLast((e) => e.kind === 'style')?.style || null,
+    /** The days with something learned. */
+    daysOf: (user, tz = 0) => new Set(read(user).events.filter((e) => ACTIVE.has(e.kind)).map((e) => dayOf(tz, e.at))),
     /** Days in a row with something learned, today or yesterday included. */
     streak(user, tz = 0, now = Date.now()) {
-      const days = new Set(read(user).events.filter((e) => ACTIVE.has(e.kind)).map((e) => dayOf(tz, e.at)));
+      const days = this.daysOf(user, tz);
       let day = dayOf(tz, now), n = 0;
       if (!days.has(day)) day = addDays(day, -1);
       for (; days.has(day); day = addDays(day, -1)) n++;
@@ -99,7 +96,7 @@ export function openLearner(dbArg) {
 }
 
 // ── What to do next ─────────────────────────────────────────────────────────────────────────────
-const NEAR = 14, MINUTES = { mixed: 20, lesson: 7, practice: 5, mock: 20, sheet: 5 };
+const NEAR = 14, MINUTES = { mixed: 20, lesson: 10, practice: 5, mock: 20, sheet: 5 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
@@ -145,8 +142,9 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
       const s = states.get(id), taught = seen(id), k = mastery(s, now), steps = [];
       if (!taught || (s.tries >= 2 && k < 0.25 && s.watched < 2)) steps.push({ kind: 'lesson', gain: 0.45 * (1 - k) });
       steps.push({ kind: 'practice', gain: 0.35 * (1 - k) });
-      const minutes = steps.reduce((n, x) => n + MINUTES[x.kind], 0);
-      return { id, pos, steps, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
+      // A lesson that is made says how long it is; one to come is taken to be as long as most.
+      const made = lessonOf(id, c.id), takes = { ...MINUTES, ...(made?.dur && { lesson: Math.ceil(made.dur / 60) }) }, minutes = steps.reduce((n, x) => n + takes[x.kind], 0);
+      return { id, pos, steps, made, takes, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
     });
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
     const most = own || !c.exam || until > 7 ? perDay : until > 2 ? 90 : 150, open = days.slice(0, last + 1).filter((_, i) => !off(i)).length, soon = Math.min(last, NEAR - 1);
@@ -163,7 +161,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     for (const w of work) {
       if (!kept.has(w)) { left.push({ idea: w.id, course: c.id }); continue; }
       for (const x of w.steps) {
-        const step = { kind: x.kind, course: c.id, ideas: [w.id], minutes: MINUTES[x.kind], title: `${x.kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(w.id)}`, why: about(w.id), ...(x.kind === 'lesson' && lessonOf(w.id) && { lesson: lessonOf(w.id) }) };
+        const step = { kind: x.kind, course: c.id, ideas: [w.id], minutes: w.takes[x.kind], title: `${x.kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(w.id)}`, why: about(w.id), ...(x.kind === 'lesson' && w.made && { lesson: { id: w.made.id, status: w.made.status, goal: w.made.goal } }) };
         const paced = put(from, last, step, pace), at = paced < 0 ? put(from, last, step, most) : paced;
         if (at < 0) { left.push({ idea: w.id, course: c.id }); break; }
         if (x.kind === 'lesson') { from = Math.max(from, at); met.set(w.id, at); }

@@ -92,7 +92,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
           const spare = [], add = async (row) => { const x = await draw(row, { mc: pick(round.questions.length % 2 === 0) }); if (x) await give(x); };
           const w = await writeTemplates({ llm, n: missing, signal, log,
             request: questionRequest({ ideas: wanted.map(ideas.nameOf), level: levelOf(wanted[0]), asked: askedTexts, learner: standing({ states, slips: learner.slips(uid), nameOf: ideas.nameOf, now }),
-              about: `${title}${course ? ` (${course})` : ''}.${language2}`, ...(lesson ? { method: lesson.method, program: lesson.program } : choices != null && { like }) }),
+              about: `${title}${course ? ` (${course})` : ''}.${language2}`, ...(lesson ? { method: lesson.method } : choices != null && { like }) }),
             onTemplate: async (t) => {
               const id = wanted.find((x) => ideas.find(t.idea) === x || ideas.nameOf(x).toLowerCase() === t.idea.toLowerCase()) || wanted[0];
               const row = { id: keep(t, { idea: id, level: levelOf(id), language, lesson: own }), idea: id, body: JSON.stringify(t) };
@@ -188,7 +188,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
 }
 
 /** /api/practice: start (streamed), answer, again, hand-in. */
-export function createPracticeRoutes({ practice, ideas, learner, study, jobs }) {
+export function createPracticeRoutes({ practice, ideas, learner, study, lessons }) {
   return async function handlePracticeRoute(req, res, url, user) {
     const m = /^\/api\/practice(?:\/(answer|again|hand-in))?$/.exec(url.pathname);
     if (!m || req.method !== 'POST') return false;
@@ -202,10 +202,10 @@ export function createPracticeRoutes({ practice, ideas, learner, study, jobs }) 
     const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
     try {
       const mode = ['review', 'exam'].includes(body.mode) ? body.mode : 'practice', course = body.course ? study.course(user, String(body.course)) : null;
-      const lesson = body.lesson ? jobs.lessonForPractice(user, body.lesson.job, body.lesson.part) : null;
+      const l = body.lesson ? lessons.get(body.lesson) : null, lesson = l && lessons.canSee(user.id, l) ? { key: l.id, idea: l.idea, method: lessons.about(l).summary || '' } : null;
       let about = (Array.isArray(body.ideas) ? body.ideas : []).map(String).filter((id) => ideas.get(id));
       if (!about.length && body.topic) about = (await ideas.resolve([clip(body.topic, 160)], { userId: user.id })).filter(Boolean);
-      if (!about.length && lesson) about = lesson.ideas;
+      if (!about.length && lesson?.idea) about = [lesson.idea];
       if (!about.length && course) about = study.weakestFirst(user, course.ideas);
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);
       const n = Math.max(1, Math.min(12, Number(body.count) || (mode === 'exam' ? 8 : Math.max(4, Math.min(6, about.length)))));

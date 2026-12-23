@@ -6,7 +6,6 @@ import { createServer as netServer } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { PYTHON_IMAGE, closePythonPool } from '../engine/ai/python.mjs';
-import { readJsonSafe } from '../engine/shared/fs.mjs';
 import { pruneTtsCache } from '../engine/tts.mjs';
 import { createAuth } from './auth.mjs';
 import { createBilling } from './billing.mjs';
@@ -20,6 +19,7 @@ import { securityHeaders, send, serveFile } from './http.mjs';
 import { openIdeas } from './ideas.mjs';
 import { createJobManager } from './jobs.mjs';
 import { openLearner } from './learner.mjs';
+import { openLessons } from './lessons.mjs';
 import { openLedger } from './ledger.mjs';
 import { createMailer } from './mail.mjs';
 import { openMemory } from './memory.mjs';
@@ -35,7 +35,6 @@ import { createMediaRoutes } from './routes/media.mjs';
 import { createReminderRoutes } from './routes/reminders.mjs';
 import { createStudyRoutes } from './routes/study.mjs';
 import { createSseHub } from './sse.mjs';
-import { openStart } from './start.mjs';
 import { createStudy } from './study.mjs';
 
 const config = loadConfig();
@@ -67,21 +66,17 @@ const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
     .catch((e) => console.error(`reminder ${r.id}: notification not sent: ${e.message}`));
 } });
 reminders.start();
-const jobs = createJobManager({ config, db: appDb, ledger, sse, memory, ideas, levelFor: (uid, idea) => study.levelFor(uid, idea), lostAt: learner.lostAt });
-const study = createStudy({ learner, memory, ideas, jobs });
-const start = openStart(appDb.db, { llm: config.AGENT_MODEL, ideas, learner, memory, levelFor: study.levelFor, onUsage: (u) => appDb.recordUsage(u) });
+const jobs = createJobManager({ config, db: appDb, sse, memory, ideas, stats: () => lessons.stats() });
 const practice = openPractice({ db: appDb.db, llm: config.AGENT_MODEL, ideas, learner, memory, usage: (u) => appDb.recordUsage(u), allow: (user) => quotaCheck(appDb, user, 'practice') });
-// A finished lesson is filed under its idea, and the questions it leaves behind join that idea's practice.
-jobs.whenDone(async (job, part, dir) => {
-  const l = job.lessons[part], q = job.questions.find((x) => x.id === l.qid), plan = await readJsonSafe(join(dir, 'ai', 'plan.json')), left = await readJsonSafe(join(dir, 'ai', 'practice.json')) || [];
-  if (!l.ideas.length) { l.ideas = (await ideas.resolve([plan?.topic || plan?.concepts?.[0] || ''], { userId: job.userId, subject: job.subject })).filter(Boolean); q.ideas = l.ideas; jobs.changed(job, { now: true }); }
-  if (l.ideas[0]) for (const t of left) practice.keep(t, { idea: ideas.find(t.idea) || l.ideas[0], lesson: l.shared });
-});
+const lessons = openLessons({ db: appDb, config, ideas, learner, sse, runEngine: jobs.runEngine,
+  // A student who asked for a lesson and left is told when it is there.
+  onReady: (l, waiting) => { for (const uid of waiting) push.notify(uid, { title: 'Your lesson is ready', body: l.title, url: `/#/l/${l.id}`, tag: `lesson-${l.id}` }).catch((e) => console.error(`lesson ${l.id}: notification not sent: ${e.message}`)); } });
+const study = createStudy({ learner, memory, ideas, jobs, lessons });
 
 const runDiskCleanup = () => {
   const freed = pruneTtsCache(config.TTS_CACHE_DAYS, config.TTS_CACHE_MB * 1e6);
   if (freed) console.log(`narration cache: ${(freed / 1e6).toFixed(0)} MB of old clips deleted`);
-  jobs.prune().then((n) => { if (n) console.log(`orphaned outputs: ${n} removed`); }).catch(() => {});
+  Promise.all([jobs.prune(), lessons.prune()]).then(([a, b]) => { const n = a + b; if (n) console.log(`orphaned outputs: ${n} removed`); }).catch(() => {});
 };
 runDiskCleanup();
 const cleanupTimer = setInterval(runDiskCleanup, 6 * 3600e3);
@@ -91,15 +86,15 @@ sessionTimer.unref();
 
 const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
-const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat: openChat(appDb.db) });
+const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat: openChat(appDb.db) });
 const authedHandlers = [
   createAccountRoutes({ db: appDb, jobs, auth, billing, storeKeys: config.REVENUECAT_KEYS }),
-  createStudyRoutes({ memory, study, ideas, jobs }),
+  createStudyRoutes({ memory, study, ideas, jobs, lessons }),
   agent.route,
-  createPracticeRoutes({ practice, ideas, learner, study, jobs }),
+  createPracticeRoutes({ practice, ideas, learner, study, lessons }),
   createReminderRoutes({ reminders, push }),
-  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, ideas, memory, start }),
-  createLessonsRoutes({ config, db: appDb, jobs, learner, start }),
+  createJobsRoutes({ config, db: appDb, ledger, sse, jobs, lessons }),
+  createLessonsRoutes({ lessons, jobs, learner, ideas, memory }),
   handleMedia.route,
 ];
 
@@ -141,7 +136,8 @@ async function shutdown() {
   try { server.close(); } catch {}
   const forceExit = setTimeout(() => process.exit(0), 1500);
   forceExit.unref?.();
-  await Promise.allSettled([closePythonPool(), jobs.close()]);
+  lessons.close(); jobs.close();
+  await closePythonPool().catch(() => {});
   try { appDb.close(); } catch {}
   process.exit(0);
 }
@@ -153,6 +149,6 @@ server.listen(listenPort, config.HOST, () => {
   const addr = server.address(), actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
   const ips = Object.values(networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
   console.log(`Grademaxx on port ${actualPort}: ${ips.map((ip) => `http://${ip}:${actualPort}`).join('  ') || `http://localhost:${actualPort}`}`);
-  console.log(`models: ${config.SOLVER_MODEL} (solve), ${config.PLANNER_MODEL} (write), ${config.AGENT_MODEL} (agent), ${config.EXTRACT_MODEL} (read uploads), ${config.NARRATOR} (narrate)`);
+  console.log(`models: ${config.LESSON_MODEL} (lessons), ${config.AGENT_MODEL} (tutor, practice), ${config.EXTRACT_MODEL} (read uploads), ${config.VOICE.model}/${config.VOICE.name} (voice)`);
 });
 agent.sweep().catch(() => {});

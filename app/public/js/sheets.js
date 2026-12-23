@@ -1,9 +1,9 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
-import { calm, cleanQText, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
+import { calm, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
-import { LONG, STATUS, api, choosePlan, currentSettings, deleteAccount, fetchMetrics, friendly, getSetting, appStore, ideaOf, inApp, loadAccount, loadStudy, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { STATUS, api, choosePlan, deleteAccount, fetchMetrics, friendly, getSetting, appStore, ideaOf, inApp, loadAccount, loadStudy, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
 
 const layer = () => document.getElementById('layer');
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -57,13 +57,9 @@ export function renamePrompt({ title, label, value, onSave }) {
 
 // Settings: one row per choice (what it is, then its control), grouped by what it changes.
 const LOOK_INFO = [['studio', 'Studio', 'Calm and familiar. Light or dark.'], ['board', 'Board', 'Black, like your lesson boards.'], ['lab', 'Lab', 'Grid paper and numbers.']];
-const HINTS = { voice: 'Who narrates your next lessons.', tone: 'How the narrator sounds.' };
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const rowText = (label, hint) => h('span', { class: 'set-text' }, h('b', {}, label), hint ? h('small', {}, hint) : null);
 
 const toggleRow = (label, hint, on, onChange) => h('label', { class: 'set-row' }, rowText(label, hint), h('input', { type: 'checkbox', role: 'switch', class: 'toggle', checked: on, onchange: (e) => onChange(e.target.checked) }));
-const choiceRow = (s) => h('div', { class: 'set-row' }, rowText(s.label, HINTS[s.key]), h('span', { class: 'set-ctl' }, h('select', { class: 'input', 'aria-label': s.label, onchange: (e) => setSetting(s.key, e.target.value) },
-  Object.entries(s.choices).map(([k, c]) => h('option', { value: k, selected: k === getSetting(s.key) }, c.hint ? `${c.label} · ${c.hint}` : cap(c.label))))));
 
 function lookPicker(onPick) {
   const box = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Style' });
@@ -103,30 +99,29 @@ export function openSettings({ onPencilOnlyChange } = {}) {
     title: 'Settings', cls: 'wide',
     body: h('div', { class: 'settings' },
       section('Style', lookPicker(syncLook), h('div', { class: 'set-list' }, themeRow), darkNote),
-      section('Narration', h('p', { class: 'set-note' }, 'For the next lesson you make. The lesson you are watching keeps its own.'), h('div', { class: 'set-list' }, store.settings.filter((s) => s.group === 'Voice').map(choiceRow))),
       section('Writing', h('div', { class: 'set-list' }, toggleRow('Write with Apple Pencil only', 'Fingers scroll and tap; only the Pencil writes.', !!getSetting('pencilOnly'), (on) => { setSetting('pencilOnly', on); onPencilOnlyChange?.(on); }))),
       section('Reminders', h('div', { class: 'set-list' }, notificationRow())),
       section('Help', h('div', { class: 'set-list' },
-        link('How it works', 'Pauses, writing, circling to ask, the study sheet', () => { close(); openHelp(); }),
+        link('How it works', 'Writing, circling to ask, the quiz, the study sheet', () => { close(); openHelp(); }),
         link('Redo the setup', 'Your goal, subjects, exams and study time. Nothing is deleted.', () => { close(); go('/welcome'); }),
         link('Keyboard keys', 'For the lesson player', () => { close(); const done = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => done() }, 'Done') }); })))),
     foot: [h('span', { class: 'grow' }, h('button', { class: 'btn quiet sm', onclick: logout }, icon('logout'), 'Sign out')), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')],
   });
 }
 
-const SHORTCUTS = [['Space', 'Play or pause'], ['← →', 'Back or forward 5 seconds'], ['[  ]', 'Slower or faster'], ['N  P', 'Next or previous board'],
+const SHORTCUTS = [['Space', 'Play or pause'], ['← →', 'Back or forward 5 seconds'], 
   ['C', 'Subtitles on or off'], ['W', 'Write on the board'], ['T', 'Show or hide the tutor'], ['F', 'Full screen'], ['?', 'This list']];
 export const keyList = () => h('dl', { class: 'keys' }, SHORTCUTS.flatMap(([k, d]) => [h('dt', {}, ...k.split('  ').map((x) => h('kbd', {}, x))), h('dd', {}, d)]));
 
 function openHelp() {
   const items = [
-    ['Pause and try', 'The lesson stops for you to predict or work a step. Continue when you are ready.'],
     ['Write on the board', 'The Apple Pencil always writes. With a finger, turn on Write in the controls. Colours, highlighter, eraser and undo appear while you write.'],
     ['Circle to ask', 'Draw a loop around anything on the board, with the Pencil or after tapping Circle to ask, and the tutor answers about just that.'],
+    ['Turn it', 'A picture in space turns under your finger.'],
     ['Check my work', 'Write your working on the board, then ask the tutor to check it. It marks what is right and what is not.'],
-    ['Slower, another example, Quiz me', 'This board again in smaller steps, another worked example, or a few questions. Your original lesson is always kept; Versions switches added boards on or off.'],
-    ['Study sheet', 'The boards you wrote on or asked about, with the tutor’s explanations, to print or save as a PDF.'],
-    ['Numbers', 'A dotted underline means the tutor is not sure of that number. Check it yourself.'],
+    ['Check yourself', 'After a lesson, a few questions show whether it clicked, and take you back to the moment that explains what did not.'],
+    ['Your own version', 'Under More in the tutor: the same lesson, made again the way you want it.'],
+    ['Study sheet', 'The parts you wrote on or asked about, with the tutor’s explanations, to print or save as a PDF.'],
   ];
   const close = sheet({ title: 'How it works',
     body: [h('ul', { class: 'help-list' }, items.map(([t, s]) => h('li', {}, h('b', {}, t), h('span', {}, s)))), h('div', { class: 'group' }, h('h3', {}, 'Keys'), keyList())],
@@ -138,7 +133,6 @@ function openHelp() {
 export async function upload(file, { note = '', courseId = null } = {}) {
   const form = new FormData();
   form.append('file', await compressUploadImage(file));
-  form.append('settings', JSON.stringify(currentSettings()));
   if (note) form.append('text', note);
   if (courseId) form.append('course', courseId);
   const { id } = await api('/api/jobs', { method: 'POST', body: form });
@@ -165,20 +159,8 @@ export function openLibrary(current = {}) {
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const nav = (path) => { close(); go(path); };
   const tree = h('nav', { class: 'tree', 'aria-label': 'Library' });
-  for (const j of store.jobs) {
-    const lessons = Object.entries(j.lessons || {});
-    if (!lessons.length && j.status !== 'ready') continue;
-    tree.append(h('h4', { title: titleOf(j) }, titleOf(j)));
-    for (const [part, l] of lessons) {
-      const q = j.questions?.find((x) => x.id === l.qid);
-      tree.append(h('button', { class: current.job === j.id && current.part === part ? 'now' : '', onclick: () => nav(`/l/${j.id}/${part}`) },
-        h('span', { class: 'qn' }, qLabel(l.qid, q)), h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || ''))), h('span', { class: 'chip' }, LONG[l.style || l.explanation])));
-    }
-    if (j.kind !== 'topic' && ((j.questions || []).length > 1 || !lessons.length)) {
-      tree.append(h('button', { onclick: () => nav(`/u/${j.id}`) }, icon('layers'),
-        h('span', { class: 'grow' }, `All ${j.questions?.length || ''} ${j.kind === 'notes' ? 'topics' : 'questions'}`), icon('chevron')));
-    }
-  }
+  if (store.lessons.length) tree.append(h('h4', {}, 'Lessons'), ...store.lessons.map((l) => h('button', { class: current.lesson === l.id ? 'now' : '', onclick: () => nav(`/l/${l.id}`) }, icon(l.status === 'ready' ? 'play' : 'clock'), h('span', { class: 'grow' }, rich(l.title)), l.dur ? h('span', { class: 'chip' }, `${Math.max(1, Math.round(l.dur / 60))} min`) : null)));
+  if (store.jobs.length) tree.append(h('h4', {}, 'What you sent in'), ...store.jobs.filter((j) => j.status === 'ready').map((j) => h('button', { onclick: () => nav(`/u/${j.id}`) }, icon(j.kind === 'notes' ? 'notes' : 'layers'), h('span', { class: 'grow' }, rich(titleOf(j))), icon('chevron'))));
   const scrim = h('div', { class: 'scrim', onclick: close });
   const drawer = h('aside', { class: 'drawer', role: 'dialog', 'aria-label': 'Library' },
     h('header', { class: 'drawer-head' }, h('b', {}, 'Library'),
@@ -190,7 +172,6 @@ export function openLibrary(current = {}) {
 }
 
 export function qLabel(qid, q = null) {
-  if (q?.teach) return 'Lesson';
   if (Number.isInteger(q?.number) && q.number > 0 && q.number < 1000) return `Q${q.number}`;
   const m = /^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.):]\s+/i.exec(String(q?.text || '').trim());
   return m && Number(m[1]) > 0 && Number(m[1]) < 1000 ? `Q${Number(m[1])}` : `Q${Number(String(qid).replace(/\D/g, '')) || qid}`;
@@ -226,9 +207,8 @@ function planCard(acc) {
   const until = planUntil ? new Date(planUntil).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : '';
   return h('div', { class: 'group' }, h('h3', {}, `${plan.name} plan`),
     until ? h('p', { class: 'muted small', style: { margin: 0 } }, `Paid until ${until}`) : null,
-    row('New lessons this month', usage.lessonsMonth || 0, plan.monthlyLessons),
+    row('Lessons made for you this month', usage.lessonsMonth || 0, plan.monthlyLessons),
     row('Messages to your tutor today', usage.turnsDay || 0, plan.dailyTurns),
-    usage.sharedMonth ? h('p', { class: 'muted small', style: { margin: 0 } }, `${usage.sharedMonth} more were already made and cost you nothing.`) : null,
     planActions(acc));
 }
 
@@ -267,10 +247,10 @@ export function openAccountSheet() {
     const acc = store.account;
     if (!acc) return fill(wrapBody, skel(72), skel(120));
     const isOwner = (acc.plan?.id || '').toLowerCase() === 'owner' || acc.user?.role === 'owner';
-    const study = store.study, lessons = store.jobs.reduce((n, j) => n + Object.values(j.lessons || {}).filter((l) => l.status === 'done').length, 0);
+    const study = store.study, watched = store.lessons.filter((l) => l.done).length;
     const stat = (val, label) => h('div', { class: 'stat-tile' }, h('b', { class: 'tabular' }, val), h('span', {}, label));
     const devBox = isOwner && metrics ? h('details', { class: 'dev-disclosure' }, h('summary', {}, 'What the AI cost, last 30 days'), h('div', { class: 'dev-metrics' },
-      h('div', { class: 'dev-kpis' }, stat(`$${metrics.usd.toFixed(3)}`, 'spent'), stat(String(metrics.lessons.made), 'lessons made'), stat(`${metrics.lessons.firstBoard ?? '–'} s`, 'to the first board'), stat(String(metrics.shared), 'lessons shared')),
+      h('div', { class: 'dev-kpis' }, stat(`$${metrics.usd.toFixed(3)}`, 'spent'), stat(String(metrics.lessons.made), 'lessons made'), stat(metrics.lessons.usd == null ? '–' : `$${metrics.lessons.usd.toFixed(3)}`, 'a lesson, usually'), stat(metrics.lessons.took == null ? '–' : `${Math.round(metrics.lessons.took)} min`, 'to make one')),
       h('div', { class: 'dev-stages' }, metrics.stages.map((s) => h('div', { class: 'dev-stage-row' }, h('span', { class: 'mono' }, s.kind), h('span', { class: 'muted small tabular' }, `${s.calls}× · ${s.cachedPct}% cached · ${(s.ms / 1000).toFixed(1)} s`), h('b', { class: 'mono small' }, `$${s.usd.toFixed(4)}`)))))) : null;
     fill(wrapBody,
       h('div', { class: 'account-head card' },
@@ -285,7 +265,7 @@ export function openAccountSheet() {
           stat(String(study?.streak || 0), 'days in a row'),
           stat(String(study?.ideas.filter((x) => x.status === 'secure').length || 0), 'ideas secure'),
           stat(String(study?.ideas.reduce((n, x) => n + x.tries, 0) || 0), 'questions answered'),
-          stat(String(lessons), 'lessons'))),
+          stat(String(watched), 'lessons watched'))),
       h('div', { class: 'group' }, h('h3', {}, 'Sign-in'),
         h('p', { class: 'muted small', style: { margin: 0 } }, acc.user?.hasPassword ? 'Password set. You can also sign in with a one-time code.' : 'No password set yet. Add one to sign in without a one-time code.'),
         h('div', { class: 'row-actions' },
@@ -312,13 +292,13 @@ export function openAccountSheet() {
 /** What the app knows about one idea: how well it is known, the slips made on it, its lessons, and the two things to do. */
 export function openIdea(id, courseId = null) {
   const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', mastery: 0, tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id);
-  const lessons = store.jobs.flatMap((j) => Object.entries(j.lessons || {}).filter(([, l]) => l.ideas?.includes(id) && l.status !== 'failed').map(([part, l]) => ({ j, part, l, q: j.questions?.find((k) => k.id === l.qid) }))).slice(0, 5);
+  const lessons = store.lessons.filter((l) => l.idea === id && l.status !== 'failed').slice(0, 5);
   const pct = Math.round(x.mastery * 100), away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, 'btn secondary');
   teach.addEventListener('click', () => close());
   const close = sheet({ title: x.name, body: h('div', { class: 'concept-sheet' },
     h('div', { class: `concept-summary card ${x.status}` }, h('div', { class: 'concept-top' }, h('b', {}, STATUS[x.status]), x.tries ? h('span', { class: 'muted small tabular' }, `${x.right} of ${x.tries} right`) : null), h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })),
       h('p', { class: 'muted small' }, x.due ? (x.due <= Date.now() ? 'Due for a review now.' : `Review it again on ${dayText(new Date(x.due).toISOString().slice(0, 10))}.`) : x.status === 'new' ? 'Not learned or practised here yet.' : 'Watched, not practised yet.')),
     slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips'), h('ul', { class: 'concept-mistakes' }, slips.map((s) => h('li', {}, icon('help'), h('span', {}, `You ${s.says}`, s.count > 1 ? h('b', { class: 'muted' }, ` (${s.count} times)`) : null))))) : null,
-    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'concept-sources' }, lessons.map(({ j, part, l, q }) => h('button', { class: 'concept-source', onclick: away(() => go(`/l/${j.id}/${part}`)) }, h('span', { class: 'grow' }, rich(cleanQText(q?.text?.split('\n')[0] || titleOf(j)))), h('span', { class: 'chip' }, LONG[l.style || l.explanation]), icon('chevron'))))) : null),
+    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'concept-sources' }, lessons.map((l) => h('button', { class: 'concept-source', onclick: away(() => go(`/l/${l.id}`)) }, h('span', { class: 'grow' }, rich(l.title)), l.done ? h('span', { class: 'chip good' }, 'Watched') : null, icon('chevron'))))) : null),
   foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, icon('quiz'), 'Practise it')] });
 }

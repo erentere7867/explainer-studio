@@ -5,11 +5,11 @@
   { "id": "one-step-typed", "text": "A car travels 150 km in 2.5 hours. What is its average speed in km/h?" },
   { "id": "mc-he-emission",
     "text": "Determine the wavelength of the line in the emission spectrum of He+ produced by an electron transition from n = 5 to n = 2.\nA) 78.6 nm\nB) 91.5 nm\nC) 108.5 nm\nD) 128.4 nm\nE) 139.6 nm" },
-  { "id": "open-incline", "settings": { "explanation": "explain" },
+  { "id": "open-incline", 
     "text": "A 2.50 kg block is released from rest on a frictionless ramp inclined at 30.0° to the horizontal. How fast is it moving after sliding 3.00 m down the ramp?" },
   { "id": "chain-rule", "topic": "The chain rule" },
   { "id": "gauss-sphere", "topic": "Gauss's law for spherical symmetry" },
-    { "id": "line-integral", "topic": "Line integrals" }
+  { "id": "line-integral", "topic": "Line integrals" }
  ],
  "practice": [
   { "id": "practice-gauss", "topic": "Gauss's law", "count": 3 }

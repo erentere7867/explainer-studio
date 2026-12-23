@@ -11,7 +11,7 @@ import { welcomeView } from './onboarding.js';
 import { practiceView } from './practice.js';
 import { sheetView } from './sheet.js';
 import { studyView } from './study.js';
-import { listen, loadAccount, loadMemory, loadSettings, loadStudy, store, subscribe } from './store.js';
+import { listen, loadAccount, loadMemory, loadStudy, store, subscribe } from './store.js';
 
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
@@ -63,9 +63,9 @@ function route() {
   document.querySelectorAll('.toast, .menu').forEach((x) => x.remove());
   document.querySelectorAll('.popover').forEach((x) => x.close?.());
   let m, welcome = false, onHome = false;
-  if ((m = /^\/l\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = lessonView(app, m[1], m[2]);
+  if ((m = /^\/l\/([a-f0-9]{12})$/.exec(path))) leave = lessonView(app, m[1]);
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
-  else if ((m = /^\/s\/([a-f0-9]{12})\/([a-z0-9-]+)$/.exec(path))) leave = sheetView(app, m[1], m[2]);
+  else if ((m = /^\/s\/([a-f0-9]{12})$/.exec(path))) leave = sheetView(app, m[1]);
   else if ((m = /^\/cheat\/course\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1], { course: true });
   else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
   else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
@@ -104,7 +104,6 @@ addEventListener('resize', fitHomeScreenApp);
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 route();
 listen();
-loadSettings();
 loadAccount();
 loadMemory().then(() => {
   const path = (location.hash.slice(1) || '/').split('?')[0];
@@ -113,3 +112,4 @@ loadMemory().then(() => {
   if ((path === '/' && !store.memory.profile.onboarded) || (['/welcome', '/memory'].includes(path) && !document.querySelector('.mem, .onb'))) route();
 });
 window.addEventListener('reminder', ({ detail: r }) => toast(`Reminder: ${r.text}`, 0));
+window.addEventListener('lesson-ready', ({ detail: l }) => { if (location.hash !== `#/l/${l.id}`) toast(`Your lesson on ${l.title} is ready`, 10e3, { label: 'Watch', onclick: () => go(`/l/${l.id}`) }); });

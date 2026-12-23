@@ -1,5 +1,5 @@
 // A drawing by the tutor, as the page shows it: on the board beside a lesson, else in the message.
-import { drawPen } from '../../../engine/shared/pen.mjs';
+import { drawPen } from '/engine/shared/pen.mjs';
 import { svg } from './dom.js';
 
 /**

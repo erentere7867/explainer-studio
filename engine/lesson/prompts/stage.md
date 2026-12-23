@@ -1,0 +1,58 @@
+# THE STAGE
+
+A lesson is JavaScript. Each file in `parts/` is one part (a chapter), played in the order of the names: `01-….js`, `02-….js`. A file runs from top to bottom in a scope of its own, and so does time: **what is written lower happens later**. It is real code: write functions, loops, whatever helps. `shared.js`, if there is one, is put in front of every part (your helpers, the numbers and colours that come back; make things in functions there, or every part makes them again).
+
+The stage is 1920 × 1080 pixels, black, x to the right and y **down**. Captions cover everything below y = 960: stay above it. It is watched on an iPad or a phone, so things are big: labels 40 px and more, nothing below 34, and what matters fills the stage, with air around it.
+
+```js
+part('Where the slope comes from');                // the title of the part, first thing in every file
+const ax = axes({ x: [0, 4], y: [0, 9], width: 900, height: 700, left: 160, cy: 480 });
+const f = ax.plot((x) => x * x), p = ax.dot(1, 1), q = ax.dot(3, 9, { color: 'orange' });
+say('Here is a curve, and two points on it.', {    // the voice speaks; meanwhile:
+  'a curve': () => { ax.show(); f.show(); },       //   at these words, this happens
+  'two points': () => { p.show(); q.show(); },
+});
+const chord = (x) => ax.line([1, 1], [x, x * x], { color: 'orange', stroke: 5 }), c = chord(3);
+c.show();                                          // between sentences: it is drawn in silence
+say('Now let the second one slide towards the first.', () => over(3, (t) => {   // something that changes all the time
+  const x = 3 - 1.99 * t; q.move({ at: ax.pt(x, x * x) }); c.become(chord(x));
+}));
+```
+
+## Voice
+`say(text, during)` speaks, and takes as long as it takes. `during` is a function (from the first word on) or `{ 'words of the sentence': () => … }`: tie what happens to the exact words that speak of it. The next line of code waits until both the voice and `during` are done. Plain spoken words, no symbols or TeX: "x squared", "minus 3", "the integral of E". `[[v₀|v zero]]` when the caption should read differently from the voice.
+`wait(seconds)` is silence: a moment to look, to think about a question you just asked.
+
+## Making things
+Nothing is visible until it is shown. Everything returns a thing you can place, show, move, point at.
+- `text(str, {size: 42, color, bold, font: 'hand'|'mono', width, textAlign})`: `**bold**`, `$TeX$`, `{blue|coloured words}`, `\n`.
+- `math(tex, {size: 60, color})`: write TeX as tex`\frac{a}{b}`, with its backslashes as they are; colours as `\blue{…}`.
+- `line([x,y], [x,y], …)`, `arrow(a, b, {bend, both, dashed})` between points or things, `rect(w, h, {radius})`, `circle(r)`, `ellipse(rx, ry)`, `dot([x,y])`, `polygon(points)`, `curve(points)` smooth, `brace(thing, 'below', 'label')`, `shape(svgPath)` for any outline at all. They take `{color, fill, stroke: thickness, dashed, opacity, behind}`.
+- `group(a, b, …)` handles several as one; `row([…], {gap})`, `column([…], {gap, align})` also line them up.
+Colours: ink grey faint blue orange green purple yellow pink, or `'#rrggbb'`.
+
+## Places
+Any of these when you make a thing, or in `thing.move({…})`: `at: [cx, cy]` (its centre) or `at: otherThing`; `left right top bottom cx cy` (pixels); `below above rightOf leftOf: thing` with `gap: 28` and `align` (`'left'|'center'|'right'`, or `'top'|'center'|'bottom'`; below and above line up left edges unless told otherwise); `inside: thing` or `inside: [left, top, right, bottom]`: in the middle of it, made smaller if it does not fit; `dx dy` to nudge. Things know their size, measured for real: `t.left t.right t.top t.bottom t.cx t.cy t.width t.height`. 
+
+Do not work out coordinates in your head: it takes long and comes out wrong. Give each part of the picture its region of the stage, put rows, columns and formulas `inside` it, and what belongs to something `below` or `rightOf` it. Then run it: you are told what touches, what is too small and what falls off, and `watch` shows you the rest.
+```js
+const left = [80, 90, 940, 900], right = [1020, 90, 1840, 900];
+const steps = column([math(tex`E = \frac{\lambda}{2\pi\varepsilon r}`), math(tex`V = \int_a^b E\,dr`)], { gap: 60, inside: right });
+```
+
+## What things do
+Each takes its time (last argument `{dur, delay, ease}`), and the next line waits for it.
+- `show()` in the way that suits it, or `show('fade'|'pop'|'now')`; `hide()`; `clear()` empties the stage, `clear(a, b)` all but these. A part ends by clearing; `keep({ A, L, arrows })` at its end carries things over (lists too), as `kept.A`, `kept.arrows` in the next file.
+- `move({…place})`, `set({color, fill, opacity, scale, rotate, width})`.
+- `become(…)` turns a formula into another (`eq.become(tex`x = \pm 3`)`: symbols they share travel, the rest fades), or a line, arrow, graph or shape into another of its kind (`v.become(ax.vector([0, 1]))`).
+- `find('x^2')` is a piece of a formula or text, itself a thing: colour it, `pulse()` it, copy it. `find('3', 2)`: the second one, `-1`: the last.
+- `copy()` lies on the original, ready to travel: `eq.find('3').copy().move({ at: L.at(1, 0) })`.
+- Pointing: `pulse()`, `mark(color)` highlighter, `frame(color)`, `circle(color)`, `underline(color)`, `strike()`: the last five are things too, hide them when they have done their work. `focus(a, b)` dims all the rest, `unfocus()`.
+- Together: `together(() => { a.show(); b.move(…); })`; with several functions, each runs as its own sequence side by side. `cascade(things, (t) => t.show(), 0.12)` one after another. `over(seconds, (t) => …)` calls you with t from 0 to 1 and plays back whatever you set: make things before it, change them inside it. This is how anything can move.
+
+## Things with parts
+- `matrix([[1, 2], ['a', '-1/2']], {size, color, augmented: columns before the bar, bars: true for a determinant, cell: least column width})`: `M.at(i, j)`, `M.row(i)`, `M.col(j)` (from 0); `M.put(i, j, value)` or `M.put([[i, j, v], …])`; `M.addRow(to, k, from)`, `M.scaleRow(i, k)`, `M.swapRows(i, j)` compute exactly and show it; `M.values`.
+- `axes({x: [from, to], y: [from, to], width, height, equal, ticks: true|false|step, labels: ['x', 'y']})`: `ax.pt(x, y)` is that point on the stage; `ax.plot(f, {from, to})`, `ax.curve((t) => [x, y], [a, b])`, `ax.line(p, q)`, `ax.vector([x, y], {from})`, `ax.arrow(p, q)`, `ax.dot(x, y)`, `ax.polygon(points)`, `ax.area(f, {from, to, under: g})`, `ax.label('words or $x$', [x, y], {side})`, `ax.field((x, y) => [u, v])`, `ax.grid()`; `ax.transform([[a, b], [c, d]], {dur})` or a function (x, y) → [x, y] bends everything drawn in it while the axes stay; one transform follows on another, and with `{fresh: true}` it starts from where things were drawn, so inside `over` you can sweep a matrix: `over(4, (t) => ax.transform([[2 - 3 * t, 1], [1, 2 - 3 * t]], { fresh: true }))`. All of these, the grid too, come hidden: show them.
+- `space({at, unit: pixels per 1, az, el, size})` is a view in 3D, z up: `s.axes()`, `s.vector(v, {from})`, `s.arrow(p, q)`, `s.line(p, q, …)`, `s.curve((t) => [x, y, z], [a, b])`, `s.dot(p)`, `s.label(str, p, {side})`, `s.sphere(centre, r, {wire: true})`, `s.plane({point, normal, size})`, `s.polygon(points)`, `s.surface((u, v) => [x, y, z], {u: [a, b], v: [a, b]})`, `s.field((x, y, z) => [u, v, w], points)`; `s.turn({az, el}, {dur: 4})` turns it: turn it whenever depth matters.
+- `table(rows)`, `code('…')` with `.line(n)`, `component('resistor', a, b, {label})` (also capacitor battery inductor switch diode lamp source spring).
+These save work. They are not the limit: with `shape`, `over` and a few functions of your own you can draw and move anything.

@@ -40,20 +40,6 @@ export function mergeUsage(r, first) {
   return r;
 }
 
-/** Runs complete() and retries once at 2x maxTokens if the model hits its token cap (when allowCapRetry is true). */
-export async function completeWithCap(spec, req, { allowCapRetry = true, label = req.stage, log = req.log } = {}) {
-  const capped = (finish) => Boolean(capHit(finish) && req.maxTokens);
-  let r = await complete(spec, req).catch((e) => { if (capped(e.finish)) return { finish: e.finish, empty: true }; throw e; });
-  if (capped(r.finish)) {
-    if (!allowCapRetry) throw new Error(`${label} capped, not using a cut answer`);
-    log?.(`${label} hit its ${req.maxTokens}-token cap${r.empty ? ' with no answer' : ''}, asking again with ${req.maxTokens * 2}`);
-    const first = r;
-    r = mergeUsage(await complete(spec, { ...req, maxTokens: req.maxTokens * 2 }), first);
-    if (capped(r.finish)) throw new Error(`${label} capped twice, not using a cut answer`);
-  }
-  return r;
-}
-
 function noText(m, finish, detail = `finish ${finish}`) {
   const e = new Error(`no text from ${m.model} (${detail})`);
   e.finish = finish;
@@ -103,8 +89,7 @@ async function buildOpenaiMessages(m, system, messages, key, log) {
   };
   const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
   const msg = async (x) => (x.role === 'tool' ? { role: 'tool', tool_call_id: x.tool_call_id, content: x.content }
-    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }),
-      ...(x.prefix && { prefix: true }) });
+    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }), });
   return { messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(msg))], parsed };
 }
 
@@ -115,17 +100,14 @@ function withParsingCost(usage, parsed) {
 }
 
 async function buildRequest(m, req, isStream) {
-  const { system, messages, json, maxTokens = 32768, log, tools, toolChoice, stop } = req;
+  const { system, messages, json, maxTokens, log, tools, toolChoice } = req;
   const { url, key, extra } = openaiTarget(m);
   const { messages: built, parsed } = await buildOpenaiMessages(m, system, messages, key, log);
-  // A trailing assistant message marked `prefix` is continued word for word (DeepSeek serves this on /beta).
-  const continuing = messages.at(-1)?.role === 'assistant' && messages.at(-1).prefix;
-  if (continuing && m.provider !== 'deepseek') throw new Error(`${m.provider} cannot continue an answer from a prefix`);
   return {
-    url: continuing ? url.replace('api.deepseek.com/', 'api.deepseek.com/beta/') : url, headers: { Authorization: `Bearer ${key}` }, parsed,
+    url, headers: { Authorization: `Bearer ${key}` }, parsed,
     body: {
-      model: m.model, max_tokens: maxTokens, ...(isStream && { stream: true, stream_options: { include_usage: true } }),
-      ...(json && !tools && { response_format: { type: 'json_object' } }), ...(stop && { stop }), ...extra,
+      model: m.model, ...(maxTokens && { max_tokens: maxTokens }), ...(isStream && { stream: true, stream_options: { include_usage: true } }),
+      ...(json && !tools && { response_format: { type: 'json_object' } }), ...extra,
       ...(tools && { tools, ...(toolChoice && { tool_choice: toolChoice }) }), messages: built,
     },
   };

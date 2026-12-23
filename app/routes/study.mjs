@@ -7,7 +7,7 @@ import { clip } from '../sqlite.mjs';
 
 const CHOICES = { goals: GOALS, levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
 
-export function createStudyRoutes({ memory, study, ideas, jobs }) {
+export function createStudyRoutes({ memory, study, ideas, jobs, lessons }) {
   return async function handleStudyRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id, tz = clampTz(url.searchParams.get('tz')), is = (method, path) => req.method === method && p === path;
     if (is('GET', '/api/study')) return reply(res, 200, study.overview(user, tz));
@@ -15,7 +15,7 @@ export function createStudyRoutes({ memory, study, ideas, jobs }) {
     if (cheatId && req.method === 'GET') {
       const course = ofCourse ? memory.course(uid, cheatId, dayOf(tz)) : null, job = ofCourse ? null : jobs.requireJob(user, cheatId, res, 'no such upload');
       if (ofCourse && !course) return reply(res, 404, { error: 'no such course' });
-      return course || job ? reply(res, 200, cheatSheet(user, { jobs, study, ideas, course, job, tz })) : true;
+      return course || job ? reply(res, 200, cheatSheet(user, { jobs, study, ideas, lessons, course, job, tz })) : true;
     }
     if (!p.startsWith('/api/memory')) return false;
 

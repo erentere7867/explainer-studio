@@ -7,34 +7,14 @@ import { DAY, dayOf, dueAt, mastery, nextSteps, standing, statusOf } from './lea
 import { KINDS, upcoming } from './memory.mjs';
 import { clip } from './sqlite.mjs';
 
-const FROM_ZERO = /\b(?:from (?:zero|scratch|the (?:start|beginning))|no (?:background|prior|experience)|beginner|(?:does|do)(?:n'?t| not) know|never (?:learn|seen|stud|met|done)\w*|new to|only have)\b/i;
 const examLabel = (e) => e.title || KINDS[e.kind] || 'Exam';
 
-export function createStudy({ learner, memory, ideas, jobs }) {
-  const { nameOf, needsOf } = ideas, uidOf = (user) => (typeof user === 'string' ? user : user.id);
-
-  /** Where a lesson on this idea should start for this student (from zero, from the basics, or straight at the hard part), and
-   *  whether something they did or said shows it (`sure`): their answers on it, what they said, then what it builds on. */
-  function levelFor(uid, idea) {
-    const states = learner.states(uid), s = states.get(idea), t = Date.now(), needs = needsOf(idea).map((n) => states.get(n)), sure = (level) => ({ level, sure: true });
-    if (s?.know >= 0.7 && (s.right >= 2 || !s.tries)) return sure('solid');
-    if (s?.tries >= 2 && s.know < 0.4) return sure('zero');
-    if (s?.level) return sure(s.level);
-    if (s?.lacks || needs.some((n) => n?.lacks)) return sure('zero');
-    if (s?.tries || s?.watched) return sure('basics');
-    if (needs.length && needs.every((n) => ['learning', 'fading', 'secure'].includes(statusOf(n, t)))) return sure('basics');
-    if (needs.some((n) => statusOf(n, t) === 'weak') || memory.get(uid).preferences.some((p) => FROM_ZERO.test(p.text))) return sure('zero');
-    return { level: 'zero', sure: false };
-  }
-
-  const lessonOf = (user, idea) => {
-    for (const j of jobs.listForUser(user)) for (const [part, l] of Object.entries(j.lessons || {})) if (l.ideas?.[0] === idea && l.status === 'done') return { job: j.id, part };
-    return null;
-  };
+export function createStudy({ learner, memory, ideas, jobs, lessons }) {
+  const { nameOf } = ideas, uidOf = (user) => (typeof user === 'string' ? user : user.id);
 
   function look(user, tz = 0) {
     const uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
-    const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id) => lessonOf(user, id),
+    const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id, course) => lessons.topic(uid, id, courses.find((c) => c.id === course)),
       courses: courses.map((c) => { const e = upcoming(c.exams, today)[0]; return { id: c.id, name: c.name, ideas: c.ideas, exam: e && { date: e.date, label: examLabel(e) } }; }) });
     const inCourses = new Map();
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);
@@ -46,7 +26,6 @@ export function createStudy({ learner, memory, ideas, jobs }) {
   }
 
   return {
-    levelFor, lessonOf,
     course: (user, id) => memory.course(uidOf(user), id),
     /** The past exams read for a course. */
     papers: (user, courseId) => jobs.listForUser(user).filter((j) => j.courseId === courseId && j.paper && j.status === 'ready'),
@@ -64,14 +43,16 @@ export function createStudy({ learner, memory, ideas, jobs }) {
     weakestFirst: (user, ids) => { const st = learner.states(uidOf(user)), t = Date.now(); return [...ids].filter((id) => ideas.get(id)).sort((a, b) => mastery(st.get(a), t) - mastery(st.get(b), t)); },
     /** What every screen draws from (GET /api/study). */
     overview(user, tz = 0) {
-      const { plan, slips, ideas: list, today } = look(user, tz), done = new Map();
+      const { plan, slips, ideas: list, today, courses } = look(user, tz), done = new Map();
+      // Every screen asks for this, so here the next lessons of the plan are kept ready.
+      lessons.ahead(user, plan.days.flatMap((d) => d.steps).filter((s) => s.kind === 'lesson').map((s) => ({ idea: s.ideas[0], course: courses.find((c) => c.id === s.course) })));
       for (const e of learner.events(uidOf(user))) {
         if (!e.idea || !['watched', 'answer'].includes(e.kind) || dayOf(tz, e.at) !== today) continue;
         const key = `${e.kind} ${e.idea}`, d = done.get(key) || { kind: e.kind, name: nameOf(e.idea), n: 0, right: 0 };
         d.n++; if (e.o >= 0.6) d.right++;
         done.set(key, d);
       }
-      return { done: [...done.values()], streak: learner.streak(uidOf(user), tz), ideas: list, days: plan.days, left: plan.left.map((x) => ({ ...x, name: nameOf(x.idea) })), ready: plan.ready, slips: slips.map((s) => ({ ...s, name: nameOf(s.idea) })) };
+      return { done: [...done.values()], streak: learner.streak(uidOf(user), tz), studied: [...learner.daysOf(uidOf(user), tz)].sort().slice(-7), ideas: list, days: plan.days, left: plan.left.map((x) => ({ ...x, name: nameOf(x.idea) })), ready: plan.ready, slips: slips.map((s) => ({ ...s, name: nameOf(s.idea) })) };
     },
     /** Today and the days ahead in words, for the agent. */
     nextInWords(user, tz = 0) {

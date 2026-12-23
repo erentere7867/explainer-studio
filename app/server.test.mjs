@@ -1,0 +1,370 @@
+// The app end to end, without a paid call: the real server with a stub engine and a stub model, then its pages in a browser.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import test, { after, before } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { DAY } from './learner.mjs';
+import { startStubModel } from './stub-model.mjs';
+import { signIn } from './test-signin.mjs';
+
+const data = mkdtempSync(join(tmpdir(), 'grademaxx-test-')), model = await startStubModel(), as = {};
+const docker = spawnSync('docker', ['image', 'inspect', 'explainer-python:1'], { stdio: 'ignore' }).status === 0;
+let app, base, output = '', gauss, course;
+async function start(env = {}) {
+  app = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, APP_DATA: data, APP_OWNER_EMAIL: 'owner@test.test', APP_MAIL: 'outbox', APP_PUBLIC_URL: '', PORT: '',
+    APP_ENGINE: 'app/stub-engine.mjs', APP_MODEL: model.model, OPENAI_API_KEY: 'x', STUB_STEP_MS: '50', STUB_FAIL: 'What is 2 + 2?', ...(docker && { EXPLAINER_PYTHON_SANDBOX: 'docker' }), ...env } });
+  app.stderr.on('data', (d) => { output += d; });
+  for await (const line of createInterface({ input: app.stdout })) { const port = /on port (\d+)/.exec(line)?.[1]; if (port) { base = `http://127.0.0.1:${port}`; break; } }
+  app.stdout.on('data', (d) => { output += d; }).resume();
+  if (!base) throw new Error(output || 'the server did not start');
+}
+const stop = async () => { const gone = once(app, 'exit'); app.kill(); await gone; };
+const call = (path, { method = 'GET', body, who = 'owner', headers = {} } = {}) => fetch(base + path, { method, headers: { Cookie: as[who] || '', ...(body && !(body instanceof FormData) && { 'Content-Type': 'application/json' }), ...headers }, body: body instanceof FormData ? body : body && JSON.stringify(body) });
+const get = async (path, who) => (await call(path, { who })).json(), post = async (path, body = {}, who) => { const r = await call(path, { method: 'POST', body, who }), t = await r.text(); return /ndjson/.test(r.headers.get('content-type')) ? t.trim().split('\n').map((l) => JSON.parse(l)) : { status: r.status, ...JSON.parse(t) }; };
+const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; Date.now() < end; await delay(60)) { const v = await f(); if (v) return v; } throw new Error('timed out waiting'); };
+const over = (id, who) => until(async () => { const { lesson } = await get(`/api/lessons/${id}`, who); return ['ready', 'failed'].includes(lesson.status) && lesson; });
+const say = (message, extra = {}, who = 'student') => post('/api/agent', { message, tz: 0, ...extra }, who), text = (events) => events.filter((e) => e.type === 'text').map((e) => e.text).join('');
+const upload = async (question, who = 'owner') => { const f = new FormData(); f.set('text', question); const r = await call('/api/jobs', { method: 'POST', body: f, who }); assert.equal(r.status, 200, await r.clone().text()); const { id } = await r.json();
+  await until(async () => (await get('/api/jobs', who)).jobs.find((j) => j.id === id)?.status === 'ready'); return id; };
+/** A Server-Sent Events reader: wait(f) resolves with the first event (so far or to come) for which f(event) holds. */
+function stream(path, headers = {}, cookie = as.owner) {
+  const got = [], waiting = new Set();
+  let ended = false, res = null;
+  const check = () => {
+    for (const w of waiting) {
+      const e = got.find(w.f);
+      if (e || ended) { waiting.delete(w); clearTimeout(w.timer); e ? w.ok(e) : w.fail(new Error(`${path}: ended without it`)); }
+    }
+  };
+  const req = request(base + path, { headers: { Cookie: cookie, ...headers } }, (r) => {
+    res = r;
+    let buf = '';
+    r.setEncoding('utf8');
+    r.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+        const e = { at: Date.now() };
+        for (const l of buf.slice(0, i).split('\n')) { const m = /^(id|event|data): ?(.*)$/.exec(l); if (m) e[m[1]] = m[2]; }
+        if (e.event) { e.data = JSON.parse(e.data); got.push(e); }
+      }
+      check();
+    });
+    r.on('end', () => { ended = true; check(); });
+  });
+  req.on('error', () => { ended = true; check(); });
+  req.end();
+  return { got, headers: () => res?.headers, ended: () => ended, close: () => req.destroy(),
+    wait: (f, ms = 15000) => new Promise((ok, fail) => {
+      const w = { f, ok, fail, timer: setTimeout(() => { waiting.delete(w); fail(new Error(`${path}: timed out waiting`)); }, ms) };
+      waiting.add(w);
+      check();
+    }) };
+}
+
+before(async () => { await start(); for (const who of ['owner', 'student', 'other', 'third', 'fresh']) as[who] = await signIn(base, `${who}@test.test`, data); });
+after(async () => { if (app?.exitCode === null) await stop(); model.close(); rmSync(data, { recursive: true, force: true }); });
+/** What the server said goes with the failure. */
+const step = (name, fn) => test(name, async () => { try { await fn(); } catch (e) { console.error(output.slice(-3000)); throw e; } });
+
+step('a topic has one lesson, made once for everyone; whoever waits for it is told', async () => {
+  const lib = stream('/api/events', {}, as.student);
+  await lib.wait((e) => e.event === 'library');
+  const { lesson } = await post('/api/lessons', { topic: 'Gauss law' }, 'student');
+  gauss = lesson.id;
+  assert.ok(['waiting', 'making'].includes(lesson.status));
+  await lib.wait((e) => e.event === 'lesson' && e.data.label === 'Writing the lesson');
+  const { data: made } = await lib.wait((e) => e.event === 'lesson' && e.data.status === 'ready');
+  lib.close();
+  assert.deepEqual([made.id, made.title, made.parts.length, made.dur > 300], [gauss, "Gauss's law", 6, true]);
+  const same = await post('/api/lessons', { topic: "gauss's law" }, 'other');
+  assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
+  assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
+  for (const f of ['lesson.json', 'voice.m4a', 'cover.jpg']) assert.equal((await call(`/lesson/${gauss}/${f}`, { who: 'other' })).status, 200);
+  assert.equal((await call(`/lesson/${gauss}/session.json`, { who: 'other' })).status, 404);
+  assert.equal((await call(`/lesson/${gauss}/lesson.json`, { who: 'nobody' })).status, 401);
+});
+
+step('how far they watched, what they wrote on it and the quiz are the student\'s own', async () => {
+  const at = `/api/lessons/${gauss}`, { lesson, quiz } = await get(at, 'student');
+  assert.equal((await post(`${at}/progress`, { t: 30 }, 'student')).done, false);
+  assert.equal((await post(`${at}/progress`, { t: lesson.dur - 5 }, 'student')).done, true);
+  assert.equal((await post(`${at}/progress`, { t: 1 }, 'student')).done, true); // a second look does not undo it
+  assert.deepEqual((await get('/api/study', 'student')).ideas.map((x) => [x.name, x.status]), [["Gauss's law", 'learning']]);
+  assert.equal((await post(`${at}/quiz`, { q: 0, option: quiz[0].answer }, 'student')).right, true);
+  // Two parts saved at once, one slowly: both stay.
+  const stroke = { pts: [[1, 2, 0.5]] }, body = JSON.stringify({ part: 0, strokes: Array.from({ length: 401 }, (_, i) => ({ ...stroke, n: i + 1 })) });
+  const slow = request(`${base}${at}/ink`, { method: 'PUT', headers: { Cookie: as.student, 'Content-Length': Buffer.byteLength(body) } }), answered = once(slow, 'response');
+  slow.write(body.slice(0, 20));
+  assert.equal((await call(`${at}/ink`, { method: 'PUT', body: { part: 1, strokes: [stroke] }, who: 'student' })).status, 200);
+  slow.end(body.slice(20));
+  assert.equal((await answered)[0].statusCode, 200);
+  const saved = await get(`${at}/ink`, 'student');
+  assert.deepEqual([Object.keys(saved), saved[0].length, await get(`${at}/ink`, 'other')], [['0', '1'], 401, {}]);
+});
+
+step('a problem gets a lesson of its own, and so does a student who wants one told differently', async () => {
+  const id = await upload('What is 1 + 1?', 'student'), { lesson } = await post('/api/lessons', { job: id, qid: 'q01' }, 'student');
+  assert.equal((await over(lesson.id, 'student')).status, 'ready');
+  const again = await upload('What is 1 + 1?', 'other');
+  assert.equal((await post('/api/lessons', { job: again, qid: 'q01' }, 'other')).lesson.id, lesson.id); // the same problem is explained once
+  assert.equal((await call(`/api/lessons/${lesson.id}`, { who: 'third' })).status, 404);
+  const bad = await post('/api/lessons', { job: await upload('What is 2 + 2?'), qid: 'q01' }), failed = await over(bad.lesson.id);
+  assert.deepEqual([failed.status, failed.error], ['failed', 'the stub was told to fail']);
+  const { lesson: mine } = await post(`/api/lessons/${gauss}/version`, { request: 'slower, with a cube' }, 'student');
+  assert.deepEqual([mine.of, mine.request, (await over(mine.id, 'student')).status], [gauss, 'slower, with a cube', 'ready']);
+  assert.equal((await call(`/api/lessons/${mine.id}`, { who: 'other' })).status, 404);
+  assert.equal((await post('/api/lessons', { topic: 'Gauss law' }, 'student')).lesson.id, gauss); // the topic's lesson is still everyone's
+});
+
+step('the next three lessons of a course are made ahead, and a server that stops goes on with them', async () => {
+  const { course: c } = await post('/api/memory/courses', { name: 'Mechanics' }, 'third');
+  await post(`/api/memory/courses/${c.id}/ideas`, { names: 'Vectors, Kinematics, Newton laws, Friction, Work and energy' }, 'third');
+  await stop(); await start({ STUB_STEP_MS: '3000' });
+  await until(async () => (await get('/api/study', 'third')).days.some((d) => d.steps.some((s) => s.lesson?.status === 'making')));
+  await stop();
+  assert.equal(spawnSync('pgrep', ['-f', data]).status, 1); // no engine is left behind
+  await start();
+  const steps = await until(async () => { const l = (await get('/api/study', 'third')).days.flatMap((d) => d.steps).filter((s) => s.kind === 'lesson'); return l.filter((s) => s.lesson?.status === 'ready').length >= 3 && l; });
+  assert.deepEqual(steps.map((s) => s.lesson?.status || null), ['ready', 'ready', 'ready', null, null]);
+  assert.equal((await get('/api/lessons', 'third')).lessons.length, 0); // theirs once they open them
+});
+
+step('the agent acts: it offers lessons for the student to open, and remembers what is missing', async () => {
+  course = (await post('/api/memory/courses', { name: 'EM Theory' }, 'student')).course;
+  const before = (await get('/api/lessons', 'student')).lessons.length, two = await say('Teach me skin depth and Gauss law', { place: { course: course.id } });
+  assert.deepEqual(two.find((e) => e.type === 'cards').cards.map((x) => [x.type, x.name, x.course]), [['learn', 'skin depth', course.id], ['learn', "Gauss's law", course.id]]);
+  assert.ok(!two.some((e) => ['learn', 'open'].includes(e.type)) && (await get('/api/lessons', 'student')).lessons.length === before); // nothing is made before it is opened
+  await say('I never learned line integrals.');
+  assert.equal((await get('/api/study', 'student')).ideas.find((x) => x.name === 'Line integrals').status, 'weak');
+  await say('remember I use the Griffiths textbook');
+  assert.match((await get('/api/memory', 'student')).preferences[0].text, /Griffiths/);
+  assert.match(text(await say('hello')), /You said: hello.*42/);
+  const last = model.asked.at(-1), card0 = last.messages[1].content;
+  assert.ok(card0.startsWith('<student>') && !/student@test/.test(JSON.stringify(last.messages.slice(1)))); // no address leaves the server
+  assert.equal(JSON.stringify(last.messages.slice(0, 3)), JSON.stringify(model.asked.at(-2).messages.slice(0, 3))); // the start stays the same, so it is cached
+});
+
+
+step('the lesson switch makes the lesson; a photo is looked at, stays in view, and can be filed as the course\'s past exam', async () => {
+  const course = (await post('/api/memory/courses', { name: 'Physics' }, 'third')).course, say3 = (message, extra = {}) => say(message, extra, 'third');
+  const on = await say3('skin effect', { lesson: true });
+  assert.deepEqual(on.filter((e) => e.type === 'learn').map((e) => e.name), ['skin effect']);
+  const problem = await say3('!lesson {"question":"A 2 kg block slides down a 30 degree incline. Find a."}');
+  assert.match(problem.find((e) => e.type === 'open').to, /^\/u\/\w+$/);
+  const pictures = () => model.asked.findLast((x) => x.tools).messages.filter((m) => Array.isArray(m.content)).length, image = 'A'.repeat(400);
+  const work = await say3('', { image, source: 'photo' });
+  assert.deepEqual([work.find((e) => e.name === 'verdict').attrs.status, pictures()], ['wrong', 1]);
+  assert.ok((await get('/api/study', 'third')).slips.some((s) => /outer radius/.test(s.says)));
+  await say3('and the next line?');
+  assert.equal(pictures(), 1);
+  const filed = await say3('!material {"what":"midterm 2023"}', { place: { course: course.id } }), { job } = filed.find((e) => e.type === 'cards').cards[0];
+  const read = await until(async () => { const j = (await get('/api/jobs', 'third')).jobs.find((x) => x.id === job); return j.status === 'ready' && j; });
+  assert.deepEqual([read.title, read.courseId, read.paper.minutes, read.questions.length], ['Midterm 2023', course.id, 90, 2]);
+  await say3('hello again');
+  assert.match(model.asked.at(-1).messages.at(-1).content, /past exam "Midterm 2023"/); // the tutor learns of it by itself
+  const round = async () => { const from = model.asked.length, r = (await post('/api/practice', { course: course.id, count: 1 }, 'third')).at(-1); return { r, wrote: model.asked.slice(from).filter((x) => x.messages[0].content.startsWith('You write practice questions')) }; };
+  const one = await round();
+  assert.match(one.wrote[0].messages[1].content, /LIKE THIS TEACHER'S EXAMS: Open-ended[\s\S]*\n- A sphere of radius/);
+  assert.equal(one.r.questions[0].options.length, 0); // open-ended there, so open-ended here
+  assert.equal((await round()).wrote.length, 0); // kept, with new numbers
+  const told = async (line) => { await say3(line); return model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content; };
+  await say3('!course {"name":"Kurul 2"}');
+  assert.match(await told('!what_next {}'), /Kurul 2 \[\w+\] does not say what it covers.*Fill it in/);
+  assert.equal(await told('!compute {"python":"print(\\"E =\\", sqrt(16) * 2)"}'), 'E = 8.0');
+  assert.match(await told('!compute {"python":"print(nope)"}'), /^Error: the program stopped: .*nope/);
+});
+
+
+step('every tool works, also when its call is written loosely; one that cannot be meant says what it takes', async () => {
+  const use = async (name, args) => { const from = model.asked.length, events = await say(`!${name} ${typeof args === 'string' ? args : JSON.stringify(args)}`); return { events, said: model.asked.slice(from).at(-1).messages.findLast((m) => m.role === 'tool')?.content || '' }; };
+  assert.match((await use('course', { name: 'Waves', covers: ["Coulomb's law", 'Gradient, divergence and curl', "Gauss's law"] })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gradient, Divergence, Curl, Gauss's law/);
+  const waves = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves');
+  assert.match((await use('exam', { action: 'create', course: waves.id })).said, /^Error: "action" is one of add, /);
+  assert.match((await use('exam', { action: 'add', course: `[${waves.id}]`, date: '2999-01-10T09:00', kind: 'Final' })).said, /^Saved for Waves: final.* 2999-01-10/);
+  const exam = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves').exams[0];
+  assert.match((await use('exam', { action: 'change', exam_id: exam.id, date: '2999-01-12' })).said, /^Changed: .*2999-01-12/);
+  assert.match((await use('what_next', {})).said, /Waves/);
+  const set = await use('reminder', { action: 'set', text: 'Review waves', time: '2999-01-05T19:00:00', repeat: 'weekdays' }), id = /\[(\w+)\]/.exec(set.said)[1];
+  assert.match((await use('reminder', { action: 'list' })).said, /Review waves.*every weekday/);
+  assert.equal((await use('reminder', { action: 'cancel', reminder_id: id })).said, 'Reminder cancelled.');
+  const asked = model.asked.length, round = (await use('practise', "```json\n{ideas: ['Gauss\\'s law'], count: '3', course: 'Waves',}\n```".replace(/```(?:json)?\n?|\n/g, ''))).events.find((e) => e.type === 'practice');
+  assert.deepEqual([round.names, round.count, round.courseName, model.asked.length - asked], [["Gauss's law"], 3, 'Waves', 1]); // it ends the turn: one call
+  assert.match((await use('look_up', { what: 'lessons', query: 'gauss' })).said, /found:\n- lesson \[/);
+  assert.match((await use('look_up', { what: 'conversation', query: 'Griffiths textbook' })).said, /student: remember I use the Griffiths/);
+  // The model may call for a drawing instead of writing the tag: it is the same drawing, and it is told what came of it.
+  const pic = await use('draw', { lines: 'circle((0, 0), 1, "ball")\nnot_there()' });
+  assert.match(pic.said, /^Drawn, and the student sees it: ball\. Left out: line 2: NameError/);
+  assert.equal(pic.events.find((e) => e.name === 'draw').panels[0].shapes[0].label, 'ball');
+  assert.match((await use('draw', { lines: ['not_there()'] })).said, /^Error: it drew nothing: line 1: NameError/);
+  assert.ok((await use('show', { items: { type: 'course', id: waves.id } })).events.some((e) => e.type === 'cards' && e.cards[0].id === waves.id));
+  assert.match((await use('exam', { action: 'remove', exam_id: exam.id })).said, /^Removed/);
+  assert.match((await use('exam', { action: 'remove', exam_id: 'nope' })).said, /^Error: no exam with that id/);
+  await call(`/api/memory/courses/${waves.id}`, { method: 'DELETE', who: 'student' });
+});
+
+
+step('a question it asks is answered by the next message', async () => {
+  const ask = (await say('ask me')).find((e) => e.type === 'ask');
+  assert.deepEqual(ask.options, ['Midterm', 'Final']);
+  await say('Final');
+  assert.match(model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content, /The student answered: Final/);
+});
+
+
+step('beside a lesson the tutor points at the board, and checked work counts', async () => {
+  const place = { lesson: { id: gauss, part: 1, t: 80, time: '1:20', screen: 'SCREEN: part 2\n- b1 [text] 1,1 9×9: V = nRT/P' } }, events = await say('why this?', { place });
+  assert.deepEqual(events.filter((e) => e.type === 'tag').map((e) => e.name), ['circle', 'seek']);
+  assert.ok(events.some((e) => e.flag === 'computed' && e.text === '24.02 L/mol'));
+  assert.match(model.asked.at(-1).messages.at(-1).content, /THE LESSON they are in[\s\S]*## Part 1/);
+  const check = await say('', { intent: 'check', place });
+  assert.equal(check.find((e) => e.name === 'verdict').attrs.status, 'wrong');
+  assert.ok((await get('/api/study', 'student')).slips.some((x) => x.says === 'forgot the factor 1/2'));
+  assert.equal((await get(`/api/agent?lesson=${gauss}`, 'student')).items.length, 4);
+  const drew = await say('draw it', { place }), pics = drew.filter((e) => e.name === 'draw');
+  assert.deepEqual([pics.length, pics[0].panels[0].shapes.map((x) => x.label)], [1, ['new']]);
+  assert.ok(drew.some((e) => e.text?.includes('did not come out'))); // the second one: said, not passed over
+  assert.ok((await get('/api/agent', 'student')).items.at(-1).events.some((e) => e.panels)); // it is there when they come back
+  // Asked for the lesson told differently, it has one made for this student alone.
+  const { cards: [{ id }] } = (await say('!lesson {"change":"with a cube"}', { place }, 'third')).find((e) => e.type === 'cards');
+  assert.deepEqual([(await over(id, 'third')).request, (await call(`/api/lessons/${id}`, { who: 'student' })).status], ['with a cube', 404]);
+});
+
+step('practice: a hint, a wrong try, new numbers, and what it says about the student', async () => {
+  const one = (await post('/api/practice', { lesson: gauss, count: 1 }, 'student')).at(-1), q = one.questions[0];
+  assert.ok(!('answer' in q) && !('explain' in q) && !('mistakes' in q));
+  const answer = (body, id = q.id) => post('/api/practice/answer', { round: one.id, id, ...body }, 'student');
+  assert.match((await answer({ hint: true })).hint, /F = ma/);
+  assert.equal((await answer({ reply: '0.001' })).done, false);
+  assert.ok((await answer({ reveal: true })).done);
+  const { question } = await post('/api/practice/again', { round: one.id, id: q.id }, 'student'), [m, a] = question.text.match(/([\d.]+) (?=kg|m\/s)/g).map(Number);
+  assert.equal((await answer({ reply: `${m * a} N` }, question.id)).correct, true);
+  assert.equal((await post('/api/practice/answer', { round: one.id, id: q.id, reply: '1' }, 'other')).status, 404);
+});
+
+step('a mock exam is spread over the course, marked at the end, and turns into what to study', async () => {
+  const covers = (await post(`/api/memory/courses/${course.id}/ideas`, { names: "Coulomb's law, Gauss law\nelectric potential" }, 'student')).course.covers;
+  assert.equal(covers.length, 3);
+  await post(`/api/memory/courses/${course.id}/exams`, { kind: 'midterm', date: new Date(Date.now() + 6 * DAY).toISOString().slice(0, 10) }, 'student');
+  const exam = (await post('/api/practice', { course: course.id, mode: 'exam', count: 3 }, 'student')).at(-1);
+  assert.equal(new Set(exam.questions.map((q) => q.idea)).size, 3);
+  assert.equal((await post('/api/practice/answer', { round: exam.id, id: exam.questions[0].id, reply: '1' }, 'student')).status, 400);
+  const report = await post('/api/practice/hand-in', { round: exam.id, answers: {}, seconds: 20 }, 'student');
+  assert.deepEqual([report.score, report.of, report.ideas.length], [0, 3, 3]);
+  const study = await get('/api/study', 'student');
+  assert.ok(study.days[0].steps.length && study.days.flatMap((d) => d.steps).some((s) => s.kind === 'mock') && study.ready[course.id] < 40);
+  const sheet = await get(`/api/cheat/course/${course.id}`, 'student');
+  assert.deepEqual([sheet.ideas.length, sheet.ideas.find((x) => x.name === "Gauss's law").formulas], [3, ['$A = LU$']]);
+});
+
+
+step('limits: a used-up plan still opens what is made, and says so for the rest', async () => {
+  const id = (await get('/api/account', 'other')).user.id, db = new DatabaseSync(join(data, 'app.sqlite'));
+  for (let i = 0; i < 15; i++) db.prepare("INSERT INTO usage_events (user_id, kind, usd, at) VALUES (?, 'lesson', 0, ?)").run(id, Date.now());
+  db.close();
+  assert.equal((await post('/api/lessons', { topic: 'entropy' }, 'other')).status, 402);
+  assert.equal((await post('/api/lessons', { topic: 'Gauss law' }, 'other')).status, 200);
+});
+
+step('an account goes with everything in it', async () => {
+  assert.equal((await call('/api/account', { method: 'DELETE', who: 'other' })).status, 200);
+  assert.equal((await call('/api/jobs', { who: 'other' })).status, 401);
+  assert.equal((await call('/api/account', { method: 'DELETE' })).status, 400); // the owner stays
+});
+
+step('the first run turns a syllabus into a course with its exam, topics and a plan', async () => {
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), page = await ctx.newPage(), next = () => page.locator('.onb-foot .btn').click();
+    page.setDefaultTimeout(10000);
+    await ctx.addCookies([{ name: 'sid', value: as.fresh.slice(4), url: base }]);
+    await page.goto(`${base}/#/`);
+    await next();
+    await page.getByText('Pass an exam').click();
+    await page.getByText('University').click();
+    await page.getByText('Medicine').click();
+    await next();
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
+    await page.getByText('3 topics and 1 exam found').waitFor();
+    await next();
+    await page.getByText('We found these').waitFor();
+    await next();
+    await page.getByText('2 hours').click();
+    await next();
+    await page.getByText('5 questions. Two tries each.').waitFor(); // never one more than asked for
+    await page.goBack();
+    await page.getByText('How much can you study?').waitFor();
+    await next();
+    await next();
+    await page.locator('.onb-week li').first().waitFor();
+    const { courses: [made], profile } = await get('/api/memory', 'fresh');
+    assert.deepEqual([made.name, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'Medicine', true]);
+    await page.getByText('Look around first').click();
+    await page.locator('.path-item.now').waitFor();
+    assert.match(await page.locator('.today-head h1').innerText(), /days to your\s+Physiology midterm/);
+    // The setup can be done again from Settings, and left without changing anything.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByText('Redo the setup').click();
+    await page.locator('.onb-board svg').waitFor();
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.locator('.path-item.now').waitFor();
+    assert.equal((await get('/api/memory', 'fresh')).profile.minutes, 120);
+  } finally { await browser.close(); }
+});
+
+
+step('every page opens on an iPad and a phone without an error, and a lesson plays, asks and lets the tutor answer', async () => {
+  await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), job = (await get('/api/jobs', 'student')).jobs[0].id;
+  try {
+    for (const viewport of [{ width: 1180, height: 820 }, { width: 390, height: 844 }]) {
+      const ctx = await browser.newContext({ viewport, hasTouch: true }), page = await ctx.newPage(), problems = [], shown = (sign, what) => page.waitForSelector(sign, { timeout: 15000 }).catch(() => problems.push(what || `no ${sign}`));
+      page.setDefaultTimeout(15000);
+      await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
+      page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+      for (const [path, sign] of [['/', '.today-head h1'], ['/courses', '.course'], ['/study', '.week'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.cover-row'], ['/practice', '.review-intro'], [`/practice?mode=exam&course=${course.id}`, '.setup-grid'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
+        await page.goto(`${base}/#${path}`); await page.reload();
+        await shown(sign, `${path}: no ${sign}`);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);
+      }
+      // The lesson: it plays, its last part leads to the questions, and they say why.
+      await page.locator('.poster-play').click();
+      await shown('.film [data-id]', 'nothing on the stage');
+      await page.locator('.chapter').last().click();
+      await page.waitForFunction(() => document.querySelector('.chapter:last-child.now'));
+      const bar = await page.locator('.scrub').boundingBox();
+      await page.mouse.click(bar.x + bar.width - 1, bar.y + bar.height / 2);
+      await page.keyboard.press('ArrowRight');
+      await page.locator('.endcard .btn.primary').click();
+      await page.locator('.recap .opt').first().click();
+      await shown('.recap-why p');
+      await page.locator('.recap-head .icon-btn').click();
+      if (viewport.width > 500) { // beside it, the tutor marks what it talks about
+        await page.locator('.topbar [aria-label=Tutor]').click();
+        await page.locator('.tutor textarea').fill('why this?');
+        await page.keyboard.press('Enter');
+        await shown('.board-layer .mark', 'the tutor marked nothing');
+      }
+      await page.goto(`${base}/#/a`);
+      await page.locator('.ask textarea').fill('hello there');
+      await page.locator('.ask-send').click();
+      await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].some((m) => m.textContent.includes('You said: hello there')));
+      // A lesson from the box opens on its page and says it is being made, or plays.
+      await page.locator('.ask-lesson').click();
+      await page.locator('.ask textarea').fill(viewport.width > 500 ? 'Resonance' : 'Buoyancy');
+      await page.locator('.ask-send').click();
+      await page.waitForURL(/#\/l\//);
+      await shown('.poster-play', 'the new lesson did not open');
+      assert.deepEqual(problems, []);
+      await ctx.close();
+    }
+  } finally { await browser.close(); }
+});

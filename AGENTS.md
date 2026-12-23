@@ -12,12 +12,12 @@ The factory (one agent delegating to many) is a separate mode. Use it only if th
 
 ## What we are building
 
-A STEM study app students pay a subscription for, used mostly on an iPad or a phone. A student asks a question or
-names a topic and gets a lesson that builds itself live on a board, with narration, verified numbers and a tutor that
-sees the board. Around it are courses, exams, practice, a study plan and a tutor that remembers.
+A STEM study app students pay a subscription for, used mostly on an iPad or a phone. Every topic
+has one narrated, animated lesson, made once by an agent that takes its time, with verified numbers and a tutor that
+sees what is on the screen. Around it are courses, exams, practice, a study plan and a tutor that remembers.
 
 What matters, in order:
-1. **Fast.** The first board shows in seconds and the app reacts instantly.
+1. **Fast.** The app reacts instantly, and a lesson is there when it is opened, because it was made before.
 2. **Cheap to run.** Every model call costs money. Fewer calls, fewer tokens and more caching mean more usage per
    subscriber.
 3. **Correct and useful.** Numbers are computed and verified, never guessed. The AI helps; it doesn't pad.
@@ -57,7 +57,7 @@ code you notice elsewhere goes in your report with its file:line, so it gets rem
 anything the task asked for.
 
 **Finish properly.** New non-trivial logic (a branch, a loop, a parser, money or security) gets one small check in the
-matching self-test. A shortcut with a known limit gets a comment: `shortcut: <the limit>, <when to upgrade>`. End your
+matching test. A shortcut with a known limit gets a comment: `shortcut: <the limit>, <when to upgrade>`. End your
 reply with one or two lines: what you skipped or didn't check, and any risk.
 
 **Keep it fast and modular.** No extra round trips or blocking work on the request path; stream when you can, cache

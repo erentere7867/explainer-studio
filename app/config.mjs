@@ -1,6 +1,5 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NARRATOR } from '../engine/settings.mjs';
 
 export function loadConfig(env = process.env) {
   const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -32,24 +31,22 @@ export function loadConfig(env = process.env) {
     /** App Store and Google Play subscriptions arrive through RevenueCat's signed webhook. */
     REVENUECAT: env.REVENUECAT_WEBHOOK_SECRET ? { secret: env.REVENUECAT_WEBHOOK_SECRET } : null,
     TRUST_PROXY: env.TRUST_PROXY === '1',
-    ENGINE: env.APP_ENGINE || 'engine/cli.mjs',
+    ENGINE: env.APP_ENGINE || 'engine/lesson/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,
-    SAVE_MS: env.APP_SAVE_MS != null ? Number(env.APP_SAVE_MS) : 2000,
 
-    // One model for everything unless a variable says otherwise: the solver, the lesson writer, the agent (which also
-    // writes practice and files ideas) and the reader of uploads.
-    SOLVER_MODEL: env.APP_SOLVER || DEFAULT_LLM,
-    PLANNER_MODEL: env.APP_PLANNER || DEFAULT_LLM,
+    // One model for everything unless a variable says otherwise: the maker of lessons, the tutor (which also writes practice
+    // and files ideas) and the reader of uploads.
+    LESSON_MODEL: env.APP_LESSON || DEFAULT_LLM,
     AGENT_MODEL: env.APP_AGENT || env.APP_MODEL || `${DEFAULT_LLM}#none`,
     EXTRACT_MODEL: env.APP_EXTRACT || DEFAULT_LLM,
     AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 6),
     AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 90) * 60e3,
-    NARRATOR,
+    /** The voice every lesson is recorded with. */
+    VOICE: { model: env.APP_TTS_MODEL || 'kokoro', name: env.APP_VOICE || 'af_heart' },
 
-    OUT: join(DATA, 'out'),
+    /** Lessons made at the same time. */
     PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),
     UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 12),
-    ACTIVE_LESSONS: Math.max(1, Number(env.APP_ACTIVE_LESSONS) || 10),
     TTS_CACHE_DAYS: Number(env.APP_TTS_CACHE_DAYS || 14),
     TTS_CACHE_MB: Number(env.APP_TTS_CACHE_MB || 500),
   };

@@ -137,7 +137,7 @@ function material({ foot, next, session }) {
     } });
     fill(el, field('Course', name), h('div', { class: 'card onb-found' }, h('b', { class: 'good' }, [plural(items.length, notes ? 'topic' : 'question'), exams.length && plural(exams.length, 'exam')].filter(Boolean).join(' and '), ' found'),
       exams.map((e) => h('div', {}, icon('calendar'), h('span', {}, examLabel(e)), h('small', {}, dayText(e.date, { day: 'numeric', month: 'long' })))),
-      notes ? items.slice(0, 6).map((t) => h('div', {}, icon('notes'), h('span', {}, t.title || t.teach.topic))) : null, items.length > 6 && notes ? h('small', {}, `and ${items.length - 6} more`) : null),
+      notes ? items.slice(0, 6).map((t) => h('div', {}, icon('notes'), h('span', {}, t.title || t.topic))) : null, items.length > 6 && notes ? h('small', {}, `and ${items.length - 6} more`) : null),
     h('button', { class: 'btn quiet', onclick: again }, 'Use another file'));
   }
   // Redrawn when the reading moves on, never while the student types.

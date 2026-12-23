@@ -1,142 +1,61 @@
-// Board overlay (1920×1080): Apple Pencil/touch ink, lasso ask, animated tutor marks, screen description, and region crops.
+// What lies over a lesson's picture, in its own 1920×1080: the student's ink, the loop to ask about something, the tutor's marks
+// and drawings, and what of the picture the tutor is told or shown.
 import { h, icon, popover, svg } from './dom.js';
+import { valueAt } from '/engine/stage/timeline.mjs';
 import { drawing } from './drawing.js';
 import { HIGHLIGHTER, INK, bboxOf, inside, isLoop, shapeOf, smoothPoints, strokeOpacity, strokePath, strokeRadius, touching } from './ink.js';
 import { splitStroke, sweepTouchesPath } from './ink-erase.js';
 import { getSetting, setSetting } from './store.js';
 
 const TUTOR = '#e08cff', GOOD = '#4fd6a6', BAD = '#ff7aa8';
-const shortId = (id) => id.replace(/^(?:p\d+|x\d+_\d+)_/, '').replace('-', '.');
-const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
 const fmtBox = (b) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}×${Math.round(b.h)}`;
-const texOf = (el) => el.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
-
-function visible(el) {
-  const r = el.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return false;
-  const view = el.ownerDocument.defaultView;
-  for (let e = el; e; e = e.parentElement) {
-    const cs = view.getComputedStyle(e);
-    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) return false;
-    if (e.classList.contains('scene')) return true;
-  }
-  return true;
-}
-
-function textOf(el) {
-  const c = el.cloneNode(true);
-  c.querySelectorAll('.box-t, p, li, td, th, .opt-l, h2, text').forEach((e) => e.append(' '));
-  c.querySelectorAll('.katex').forEach((k) => k.replaceWith(`$${texOf(k)}$`));
-  return c.textContent.replace(/\s+/g, ' ').trim();
-}
-
-const kindOf = (el) => (el.matches('.rev-wipe') ? 'equation' : el.matches('.rev-draw') ? 'drawing' : el.matches('.rev-mol') ? '3D model'
-  : el.querySelector('.opts') ? 'options' : el.querySelector('table') ? 'table' : el.querySelector('h2') ? 'heading'
-    : el.querySelector('.box') ? 'box' : el.querySelector('ul') ? 'list' : el.querySelector('.note') ? 'note' : 'text');
-
-function boardTargets(scene) {
-  const out = new Map();
-  if (!scene) return out;
-  for (const el of scene.querySelectorAll('.blk[id]')) {
-    if (!visible(el)) continue;
-    const kind = kindOf(el), id = shortId(el.id);
-    out.set(id, { el, kind, box: rect(el), text: kind === 'equation' ? `$${texOf(el)}$` : kind === 'drawing' ? '' : textOf(el).slice(0, 220) });
-    for (const sub of el.querySelectorAll('.seg[id], .opt[id], svg [id]')) {
-      if (!visible(sub)) continue;
-      out.set(shortId(sub.id), { el: sub, kind: sub.matches('.seg') ? 'phrase' : sub.matches('.opt') ? 'option' : 'part', box: rect(sub), text: textOf(sub).slice(0, 120), parent: id });
-    }
-  }
-  return out;
-}
+const around = (boxes) => { const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y)); return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y }; };
+/** How strongly something shows: its own opacity and that of all it lies in. */
+function shows(el, root) { let o = 1; for (let e = el; e && e !== root; e = e.parentNode) { if (e.getAttribute('visibility') === 'hidden') return 0; o *= Number(e.getAttribute('opacity') ?? 1); } return o; }
 
 const overlap = (a, b) => (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
 
 function describe(targets, strokes, info) {
-  const lines = [`SCREEN: board ${info.index + 1} "${info.title}" (id [kind] x,y w×h: content)`];
-  for (const [id, t] of targets) {
-    if (t.kind === 'part' && !t.text) continue;
-    lines.push(`${t.parent ? '   ' : ''}- ${id} [${t.kind}] ${fmtBox(t.box)}${t.text ? `: ${t.text}` : ''}`);
-    const code = t.kind === 'drawing' && t.el.querySelector('svg[data-code]')?.dataset.code;
-    if (code) lines.push(...code.split('\n').map((l) => `   | ${l}`));
-  }
+  const lines = [`SCREEN: part ${info.part + 1} "${info.title}" at ${info.time} (id [kind] x,y w×h: content)`];
+  for (const [id, t] of targets) if (t.text || t.kind !== 'shape') lines.push(`- ${id} [${t.kind}] ${fmtBox(t.box)}${t.text ? `: ${t.text}` : ''}`);
   if (strokes.length) {
     lines.push("The student's ink (id shape x,y w×h, over what):");
     for (const s of strokes) {
-      const b = bboxOf(s.pts), over = [...targets].filter(([, t]) => !t.parent && overlap(b, t.box) > 0.15).map(([id]) => id);
+      const b = bboxOf(s.pts), over = [...targets].filter(([, t]) => overlap(b, t.box) > 0.15).map(([id]) => id);
       lines.push(`- ink:${s.n} ${shapeOf(s)} ${fmtBox(b)}${over.length ? ` over ${over.join(', ')}` : ''}`);
     }
   }
   return lines.join('\n');
 }
 
-function inkRects(el) {
-  const doc = el.ownerDocument, view = doc.defaultView, out = [], shown = new Map();
-  const seen = (e) => {
-    if (!shown.has(e)) {
-      const cs = view.getComputedStyle(e);
-      shown.set(e, cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) >= 0.05 && (e === el || !e.parentElement || seen(e.parentElement)));
-    }
-    return shown.get(e);
-  };
-  const walk = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = doc.createRange();
-  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-    if (!t.textContent.trim() || !t.parentElement || t.parentElement.closest('annotation, .katex-mathml') || !seen(t.parentElement)) continue;
-    range.selectNodeContents(t);
-    for (const r of range.getClientRects()) if (r.width > 1 && r.height > 1) out.push(r);
-  }
-  for (const pic of el.querySelectorAll('img, canvas, svg:not(svg svg)')) {
-    if (pic.closest('.katex') || !seen(pic)) continue;
-    const r = pic.getBoundingClientRect();
-    if (r.width > 1 && r.height > 1) out.push(r);
-  }
-  return out;
-}
-
-/** The space something really takes on the board: its writing, not the column it stands in. */
-function inkBoxOf(el) {
-  const boxes = el.closest('svg') ? [] : inkRects(el);
-  if (!boxes.length) return rect(el);
-  const x = Math.min(...boxes.map((r) => r.left)), y = Math.min(...boxes.map((r) => r.top));
-  return { x, y, w: Math.max(...boxes.map((r) => r.right)) - x, h: Math.max(...boxes.map((r) => r.bottom)) - y };
-}
-
-/** Where words or a symbol stand on the board ("Q_enc", "half the radius"), or null. A single symbol has to stand alone. */
+const bare = (s) => s.replace(/[\s{}$_^*\\\u200b]/g, '');
+/** Where words or a symbol stand on the stage ("Q_enc", "half the radius"), or null. A single letter has to stand alone. */
 function wordsOn(targets, said) {
   const [, id, rest] = /^([\w.]+):(.+)$/.exec(said) || [], within = targets.get(id);
   let want = within ? rest : said;
   if (/\\[A-Za-z]/.test(want) && window.katex) { const el = h('span'); window.katex.render(want.replace(/^\$+|\$+$/g, ''), el, { throwOnError: false, output: 'html' }); want = el.textContent; }
-  const bare = (s) => s.replace(/[\s{}$_^*\\\u200b]/g, ''), query = bare(want);
+  const query = bare(want);
   if (!query) return null;
-  for (const t of within ? [within] : [...targets.values()].filter((x) => !x.parent)) {
-    const doc = t.el.ownerDocument, walk = doc.createTreeWalker(t.el, NodeFilter.SHOW_TEXT), chars = [];
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement.closest('annotation, .katex-mathml')) [...n.data].forEach((c, i) => { if (bare(c)) chars.push([c, n, i]); });
-    const flat = chars.map((c) => c[0]).join(''), letter = (c) => c && /\p{L}/u.test(c[0]);
+  for (const t of within ? [within] : targets.values()) {
+    const chars = t.words.flatMap((w) => [...bare(w.s)].map((c) => [c, w])), flat = chars.map((c) => c[0]).join(''), letter = (c) => c && /\p{L}/u.test(c[0]);
     for (let at = flat.indexOf(query); at >= 0; at = flat.indexOf(query, at + 1)) {
-      const first = chars[at], last = chars[at + query.length - 1];
-      // "E" is the symbol, not a letter of "Enclosed"
-      if (query.length < 3 && ((letter(first) && letter(chars[at - 1]) && chars[at - 1][1] === first[1]) || (letter(last) && letter(chars[at + query.length]) && chars[at + query.length][1] === last[1]))) continue;
-      if (!visible(first[1].parentElement)) continue;
-      const range = doc.createRange(), boxes = [];
-      for (const [, n, i] of chars.slice(at, at + query.length)) { range.setStart(n, i); range.setEnd(n, i + 1); const r = range.getBoundingClientRect(); if (r.width && r.height) boxes.push(r); }
-      if (!boxes.length) continue;
-      const x = Math.min(...boxes.map((r) => r.left)), y = Math.min(...boxes.map((r) => r.top));
-      return { x, y, w: Math.max(...boxes.map((r) => r.right)) - x, h: Math.max(...boxes.map((r) => r.bottom)) - y };
+      const hit = chars.slice(at, at + query.length), first = hit[0], last = hit.at(-1), before = chars[at - 1], after = chars[at + query.length];
+      if (query.length < 3 && ((letter(first) && letter(before) && before[1] === first[1]) || (letter(last) && letter(after) && after[1] === last[1]))) continue; // "E" is the symbol, not a letter of "Enclosed"
+      return around([...new Set(hit.map((c) => c[1].box))]);
     }
   }
   return null;
 }
 
+/** What a loop holds: each thing at least half inside it, or, of a big thing, the words of it that are. */
 function enclosed(targets, poly) {
-  const scored = [];
+  const mid = (b) => [b.x + b.w / 2, b.y + b.h / 2], out = [];
   for (const [id, t] of targets) {
-    let all = 0, inn = 0;
-    for (const r of inkRects(t.el)) { const a = r.width * r.height; all += a; if (inside([r.left + r.width / 2, r.top + r.height / 2], poly)) inn += a; }
-    if (inn) scored.push({ id, text: t.text, parent: t.parent, share: inn / all });
+    if (!t.words.length) { if (inside(mid(t.box), poly)) out.push({ id, text: t.text }); continue; }
+    const inn = t.words.filter((w) => inside(mid(w.box), poly));
+    if (inn.length) out.push({ id, text: inn.length > t.words.length / 2 ? t.text : inn.map((w) => w.s).join(t.kind === 'text' ? ' ' : ''), share: inn.length / t.words.length });
   }
-  let out = scored.filter((x) => x.share >= 0.5);
-  if (!out.length) out = scored.filter((x) => !x.parent);
-  const ids = new Set(out.map((x) => x.id));
-  return out.filter((x) => !x.parent || !ids.has(x.parent)).map(({ id, text, parent }) => ({ id, text, parent }));
+  return out.some((x) => x.share >= 0.5 || x.share === undefined) ? out.filter((x) => x.share >= 0.5 || x.share === undefined) : out;
 }
 
 const path = (pts) => `M${pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L')}`;
@@ -182,23 +101,32 @@ function arrowMark(a, b) {
   return [stroke(`M${p0[0]},${p0[1]} Q${mx},${my} ${p1[0]},${p1[1]}`, TUTOR, 5, 0.55), stroke(`M${head[0][0]},${head[0][1]} L${p1[0]},${p1[1]} L${head[1][0]},${head[1][1]}`, TUTOR, 5, 0.2, 0.5)];
 }
 
-export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pictureUrl, onOptionTap }) {
+/** `stage()`: the lesson's picture (engine/stage/player.js). `onTurn`: a finger turns something in space. */
+export function createBoard({ host, stage, onTap, onPinch, onTurn, onLoop, onInk }) {
   const layer = svg('svg', { class: 'board-layer', viewBox: '0 0 1920 1080', preserveAspectRatio: 'xMidYMid meet' });
-  const inkG = svg('g'), marksG = svg('g'), optPickG = svg('g'), liveG = svg('g');
-  layer.append(inkG, marksG, optPickG, liveG);
+  const inkG = svg('g'), marksG = svg('g'), liveG = svg('g');
+  layer.append(inkG, marksG, liveG);
   let boardId = null, ink = {}, tool = 'pen', color = getSetting('penColor') || INK[0], hlColor = getSetting('hlColor') || HIGHLIGHTER;
-  let writing = false, armed = false, exploring = false, precise = getSetting('eraserMode') === 'precise', pencilOnly = false, targetCache = null;
+  let writing = false, armed = false, precise = getSetting('eraserMode') === 'precise', pencilOnly = false;
   const undo = [], listeners = new Set(), fingers = new Map(), preHydrate = new Map();
   let cur = null, down = null, pinching = false, offerAnchor, hydrated = false;
 
-  const sceneEl = () => (boardId && getFrame()?.contentDocument?.getElementById(boardId)) || null;
-  const targets = ({ fresh = false } = {}) => {
-    const sc = sceneEl(), now = performance.now();
-    if (!fresh && targetCache && targetCache.boardId === boardId && targetCache.scene === sc && now - targetCache.at < 300) return targetCache.map;
-    const map = boardTargets(sc);
-    targetCache = { boardId, scene: sc, at: now, map };
-    return map;
-  };
+  /** A place of the page in the picture's own 1920×1080. */
+  function boxOn(el) {
+    const r = el.getBoundingClientRect(), inv = layer.getScreenCTM().inverse(), a = new DOMPoint(r.left, r.top).matrixTransform(inv), b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
+    return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+  }
+  /** What stands on the stage now: id → { el, kind, text, box, words: [{ s, box }] }. */
+  function targets() {
+    const out = new Map(), s = stage?.(), t = s?.t ?? 0;
+    for (const { thing, el } of s?.things() || []) {
+      if (thing.role === 'mark' || shows(el, s.svg) < 0.15) continue;
+      const words = [...(el.tagName === 'text' ? [el] : el.querySelectorAll('text'))].filter((x) => shows(x, s.svg) >= 0.15).map((x) => ({ s: x.textContent, box: boxOn(x) })), box = words.length && ['text', 'math'].includes(thing.kind) ? around(words.map((w) => w.box)) : boxOn(el);
+      if (box.w < 1 && box.h < 1) continue;
+      out.set(thing.id, { el, kind: thing.kind, text: valueAt(thing.said || '', thing.tr?.said || [], t).replace(/\s+/g, ' ').slice(0, 220), box, words });
+    }
+    return out;
+  }
   const strokes = () => ink[boardId] || [];
   const toBoardWith = (e, inv) => { const p = inv ? new DOMPoint(e.clientX, e.clientY).matrixTransform(inv) : { x: 0, y: 0 }; return [Math.round(p.x), Math.round(p.y)]; };
   const changed = () => listeners.forEach((f) => f());
@@ -212,7 +140,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   function setStrokes(list) {
     undo.push([boardId, strokes()]);
     if (undo.length > 50) undo.shift();
-    if (!hydrated && boardId) preHydrate.set(boardId, list);
+    if (!hydrated && boardId != null) preHydrate.set(boardId, list);
     ink[boardId] = list;
     drawInk();
     onInk?.(boardId, list);
@@ -227,42 +155,10 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   function discardStroke() { if (cur?.raf) cancelAnimationFrame(cur.raf); if (cur?.kind === 'eraser') drawInk(); cur = null; liveG.replaceChildren(); }
   const renderLive = (c) => c && c.el.setAttribute('d', c.kind === 'loop' ? path(c.pts) : strokePath(asStroke(c)));
 
-  const PICK_NEUTRAL = '#7cc3ee';
-  function highlightOption(box, status = 'neutral') {
-    if (!box) { optPickG.replaceChildren(); return; }
-    const col = status === 'good' ? GOOD : status === 'bad' ? BAD : PICK_NEUTRAL;
-    const g = svg('g', { class: 'opt-pick-ring' });
-    g.append(svg('rect', { x: box.x - 4, y: box.y - 4, width: box.w + 8, height: box.h + 8, rx: 14, fill: col, 'fill-opacity': 0.12, stroke: col, 'stroke-width': 5 }));
-    if (status === 'good' || status === 'bad') {
-      const cx = box.x + box.w - 22, cy = box.y + box.h / 2;
-      g.append(svg('circle', { cx, cy, r: 18, fill: col }));
-      g.append(svg('path', {
-        d: status === 'good' ? `M${cx - 8},${cy} L${cx - 2},${cy + 6} L${cx + 9},${cy - 7}` : `M${cx - 6},${cy - 6} L${cx + 6},${cy + 6} M${cx + 6},${cy - 6} L${cx - 6},${cy + 6}`,
-        fill: 'none', stroke: '#0b0c0f', 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-      }));
-    }
-    optPickG.replaceChildren(g);
-  }
-
-  function hitOption(clientX, clientY) {
-    const frame = getFrame(), fr = frame?.getBoundingClientRect();
-    if (!fr || fr.width < 1 || fr.height < 1) return null;
-    const fx = ((clientX - fr.left) * 1920) / fr.width, fy = ((clientY - fr.top) * 1080) / fr.height;
-    for (const [id, t] of targets()) {
-      if (t.kind !== 'option') continue;
-      const b = t.box;
-      if (fx >= b.x && fx <= b.x + b.w && fy >= b.y && fy <= b.y + b.h) {
-        const badge = t.el.querySelector?.('.opt-l')?.textContent?.trim();
-        const m = /[-.]([A-H])$/i.exec(id);
-        const letter = (badge && /^[A-H]$/i.test(badge) ? badge : m?.[1] || '').toUpperCase();
-        return { id, letter, text: t.text, box: b };
-      }
-    }
-    return null;
-  }
+  /** Something in space under this point: a finger turns it. */
+  const spaceAt = (e) => { const p = toBoardWith(e, layer.getScreenCTM()?.inverse()); return [...targets().values()].find((t) => t.kind === 'space' && p[0] > t.box.x && p[0] < t.box.x + t.box.w && p[1] > t.box.y && p[1] < t.box.y + t.box.h)?.el; };
 
   layer.addEventListener('pointerdown', (e) => {
-    if (exploring) return;
     if (e.pointerType === 'touch') {
       fingers.set(e.pointerId, e);
       if (fingers.size > 1) { pinching = true; down = null; if (cur && !cur.pen) discardStroke(); pinch(true); }
@@ -270,8 +166,8 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     }
     const pen = e.pointerType === 'pen';
     if (cur && (cur.pen || !pen)) return;
-    if (!boardId || !(pen || armed || (!pencilOnly && writing))) {
-      if (!pen && e.isPrimary) down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() };
+    if (boardId == null || !(pen || armed || (!pencilOnly && writing))) {
+      if (!pen && e.isPrimary) { down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), space: spaceAt(e) }; if (down.space) layer.setPointerCapture(e.pointerId); }
       return;
     }
     e.preventDefault();
@@ -292,6 +188,12 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
 
   layer.addEventListener('pointermove', (e) => {
     if (fingers.has(e.pointerId)) { fingers.set(e.pointerId, e); if (pinching) return pinch(false); }
+    if (down?.id === e.pointerId && down.space) {
+      if (!down.turning && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) return;
+      if (!down.turning) onTurn?.();
+      stage().turn(down.space, down.turning ? (down.lx - e.clientX) * 0.4 : 0, down.turning ? (e.clientY - down.ly) * 0.4 : 0);
+      return void Object.assign(down, { turning: true, lx: e.clientX, ly: e.clientY });
+    }
     if (cur?.id !== e.pointerId) return;
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [], start = cur.pts.length;
     for (const x of evs.length ? evs : [e]) cur.pts.push([...toBoardWith(x, cur.invCtm), cur.pen ? x.pressure || 0.5 : 0.5]);
@@ -304,18 +206,8 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     const c = cur;
     if (!c) {
       if (down?.id !== e.pointerId) return;
-      const { x, y, t } = down; down = null;
-      if (Math.hypot(e.clientX - x, e.clientY - y) < 12 && Date.now() - t < 500) {
-        if (onOptionTap && !exploring) {
-          const hit = hitOption(e.clientX, e.clientY);
-          if (hit) {
-            const status = onOptionTap(hit);
-            highlightOption(hit.box, status === 'good' || status === 'bad' ? status : 'neutral');
-            return;
-          }
-        }
-        onTap?.();
-      }
+      const { x, y, t, turning } = down; down = null;
+      if (!turning && Math.hypot(e.clientX - x, e.clientY - y) < 12 && Date.now() - t < 500) onTap?.();
       return;
     }
     if (c.id !== e.pointerId) return;
@@ -329,13 +221,13 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (c.kind === 'loop') {
       renderLive(c); c.el.classList.add('fade'); setTimeout(() => c.el.remove(), 2500);
       armed = false; layer.classList.remove('armed'); changed();
-      return onLoop?.(c.pts.length > 4 ? enclosed(targets({ fresh: true }), c.pts) : [], c.pts, false);
+      return onLoop?.(c.pts.length > 4 ? enclosed(targets(), c.pts) : [], c.pts, false);
     }
     liveG.replaceChildren();
     if (c.pts.length < 2) c.pts.push([c.pts[0][0] + 1, c.pts[0][1], c.pts[0][2]]);
     setStrokes([...strokes(), { ...asStroke(c), n: strokes().reduce((a, x) => Math.max(a, x.n), 0) + 1 }]);
     if (c.kind === 'pen' && isLoop(c.pts)) {
-      const items = enclosed(targets({ fresh: true }), c.pts);
+      const items = enclosed(targets(), c.pts);
       if (items.length) onLoop?.(items, c.pts, true);
     }
   });
@@ -379,31 +271,24 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (xy) return { x: +xy[1], y: +xy[2], w: 0, h: 0, point: true };
     const n = /^ink:(\d+)$/.exec(r);
     if (n) { const s = strokes().find((x) => x.n === +n[1]); return s ? bboxOf(s.pts) : null; }
-    const part = drawn && [...drawn.el.querySelectorAll('[data-part]')].find((g) => r === `${drawn.on}.${g.dataset.part}` || r === g.dataset.part);
-    if (part) return onLayer(part);
+    const part = drawn && [...drawn.el.querySelectorAll('[data-part]')].find((g) => r === g.dataset.part);
+    if (part) return boxOn(part);
     const t = !drawn && T.get(r);
-    return t ? inkBoxOf(t.el) : wordsOn(T, r);
+    return t ? t.box : wordsOn(T, r);
   }
 
-  /** Where something in this layer lies, in the board's own 1920×1080. */
-  function onLayer(el) {
-    const r = el.getBoundingClientRect(), inv = layer.getScreenCTM().inverse(), a = new DOMPoint(r.left, r.top).matrixTransform(inv), b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
-    return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
-  }
-
-  /** The tutor's drawing: over the one it adds to, else where the board has room, else over the picture that is there. */
+  /** The tutor's drawing: where the stage has room, else over a side of it. */
   let drawn = null;
-  function draw({ panels, fresh, attrs: { on } }) {
-    const T = [...targets({ fresh: true })].filter(([, t]) => !t.parent), old = T.find(([id]) => id === on)?.[1] || T.findLast(([, t]) => t.kind === 'drawing')?.[1];
-    const right = Math.max(0, ...T.map(([, t]) => Math.max(...inkRects(t.el).map((r) => r.right), 0))), low = Math.max(110, ...T.map(([, t]) => t.box.y + t.box.h));
-    const area = old ? { x: old.box.x - 20, y: 90, w: old.box.w + 40, h: 900 } : right < 1080 ? { x: Math.max(1000, right + 40), y: 90, w: 1890 - Math.max(1000, right + 40), h: 900 } : low < 560 ? { x: 60, y: low + 24, w: 1800, h: 990 - low } : { x: 980, y: 90, w: 910, h: 900 };
+  function draw({ panels }) {
+    const T = [...targets().values()], right = Math.max(0, ...T.map((t) => t.box.x + t.box.w)), low = Math.max(110, ...T.map((t) => t.box.y + t.box.h));
+    const area = right < 1080 ? { x: Math.max(1000, right + 40), y: 90, w: 1890 - Math.max(1000, right + 40), h: 860 } : low < 560 ? { x: 60, y: low + 24, w: 1800, h: 950 - low } : { x: 980, y: 90, w: 910, h: 860 };
     drawn?.g.remove();
-    const el = drawing({ panels, fresh }, { w: area.w - 60, h: area.h - 60 }), k = Math.min(1.25, (area.w - 60) / el.size.w, (area.h - 60) / el.size.h), w = el.size.w * k, hh = el.size.h * k;
+    const el = drawing({ panels }, { w: area.w - 60, h: area.h - 60 }), k = Math.min(1.25, (area.w - 60) / el.size.w, (area.h - 60) / el.size.h), w = el.size.w * k, hh = el.size.h * k;
     for (const [name, v] of Object.entries({ x: area.x + (area.w - w) / 2, y: area.y + (area.h - hh) / 2, width: w, height: hh })) el.setAttribute(name, v);
     const g = svg('g', { class: 'mark tutor-drawing' });
     g.append(svg('rect', { x: area.x, y: area.y, width: area.w, height: area.h, rx: 22 }), el);
     marksG.append(g);
-    drawn = { g, el, on: on || '' };
+    drawn = { g, el };
     return true;
   }
 
@@ -427,7 +312,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
   }
 
   function mark(tag) {
-    if (!boardId) return false;
+    if (boardId == null) return false;
     if (tag.name === 'clear') { clearMarks(); return true; }
     if (tag.name === 'draw') return draw(tag);
     const T = targets();
@@ -448,6 +333,20 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     return true;
   }
 
+  /** Paints the stage as it is now: the words and shapes themselves, so nothing has to be loaded. */
+  function paint(g, to) {
+    const { svg: film } = stage(), base = film.getScreenCTM().inverse();
+    for (const el of film.querySelectorAll('text, path:not(clipPath path)')) {
+      const o = shows(el, film); if (o < 0.03) continue;
+      g.setTransform(to.multiply(base.multiply(el.getScreenCTM()))); g.globalAlpha = o;
+      const fill = el.getAttribute('fill'), line = el.getAttribute('stroke');
+      if (el.tagName === 'text') { g.font = `${el.getAttribute('font-style') || ''} ${el.getAttribute('font-weight') || 400} ${el.getAttribute('font-size')}px ${JSON.stringify(el.getAttribute('font-family'))}`; g.fillStyle = fill; g.fillText(el.textContent, el.getAttribute('x'), el.getAttribute('y')); continue; }
+      const p = new Path2D(el.getAttribute('d'));
+      if (fill && fill !== 'none') { g.fillStyle = fill.startsWith('url(') ? `#${/ball-(\w+)/.exec(fill)?.[1] || '888888'}` : fill; g.fill(p); }
+      if (line && line !== 'none') { g.strokeStyle = line; g.lineWidth = Number(el.getAttribute('stroke-width')) || 1; g.lineCap = g.lineJoin = 'round'; g.stroke(p); }
+    }
+    g.globalAlpha = 1;
+  }
   async function picture(region, loop = null, max = 768) {
     const pad = 60;
     let x = Math.max(0, region.x - pad), y = Math.max(0, region.y - pad);
@@ -456,11 +355,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     if (hh < 270) { y = Math.max(0, Math.min(810, y - (270 - hh) / 2)); hh = 270; }
     const s = Math.min(1, max / Math.max(w, hh)), c = h('canvas', { width: Math.round(w * s), height: Math.round(hh * s) }), g = c.getContext('2d');
     g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
-    const src = pictureUrl?.(boardId);
-    if (src) {
-      const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
-      if (img) g.drawImage(img, x, y, w, hh, 0, 0, c.width, c.height);
-    }
+    paint(g, new DOMMatrix([s, 0, 0, s, -x * s, -y * s]));
     g.setTransform(s, 0, 0, s, -x * s, -y * s);
     for (const st of strokes()) { g.globalAlpha = strokeOpacity(st); g.fillStyle = st.color; g.fill(new Path2D(strokePath(st))); }
     if (loop) { g.globalAlpha = 1; g.strokeStyle = TUTOR; g.lineWidth = 5; g.setLineDash([14, 10]); g.stroke(new Path2D(path(loop))); }
@@ -489,7 +384,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setBoard(id) {
       if (id === boardId) return;
       if (cur?.kind === 'eraser') { finishErase(cur.erased); cur = null; }
-      boardId = id; targetCache = null; drawInk(); marksG.replaceChildren(); drawn = null; optPickG.replaceChildren(); liveG.replaceChildren();
+      boardId = id; drawInk(); marksG.replaceChildren(); drawn = null; liveG.replaceChildren();
     },
     setInk(all) {
       hydrated = true;
@@ -505,7 +400,7 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
       ink = merged;
       drawInk();
     },
-    get state() { return { tool, color, hlColor, writing, armed, exploring, precise }; },
+    get state() { return { tool, color, hlColor, writing, armed, precise }; },
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
     setTool(t) { tool = t; if (armed) this.arm(false); changed(); },
     setColor(c) { color = c; setSetting('penColor', c); changed(); },
@@ -513,18 +408,13 @@ export function createBoard({ host, getFrame, onTap, onPinch, onLoop, onInk, pic
     setPrecise(on) { precise = on; setSetting('eraserMode', on ? 'precise' : 'stroke'); changed(); },
     scale: () => layer.getScreenCTM()?.a || 0.5,
     setWriting(on) { writing = on; layer.classList.toggle('writing', on); changed(); },
-    setExploring(on) { exploring = !!on; if (exploring) { down = null; discardStroke(); } layer.classList.toggle('exploring', exploring); changed(); },
     setPencilOnly(on) { pencilOnly = on; },
     arm(on = true) { armed = on; layer.classList.toggle('armed', on); changed(); },
-    getSceneEl: () => sceneEl(),
-    getTargets: () => targets(),
-    highlightOption,
-    clearOptionPicks: () => optPickG.replaceChildren(),
     undo() {
       const i = undo.findLastIndex(([b]) => b === boardId);
       if (i < 0) return;
       const [[, before]] = undo.splice(i, 1);
-      if (!hydrated && boardId) preHydrate.set(boardId, before);
+      if (!hydrated && boardId != null) preHydrate.set(boardId, before);
       ink[boardId] = before; drawInk(); onInk?.(boardId, before);
     },
     inkBox: () => (strokes().length ? bboxOf(strokes().flatMap((s) => s.pts)) : null),

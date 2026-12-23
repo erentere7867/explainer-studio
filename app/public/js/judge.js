@@ -1,5 +1,4 @@
-// Checks a typed answer in the page, with no model call, and says what a wrong one looks like.
-import { diagnoseReply } from '../../../engine/shared/answer-check.mjs';
+// What to say about a wrong answer.
 
 const SAYS = {
   unit: (x) => `The number is right: check the unit${x.unit ? ` (${x.unit})` : ''}.`,
@@ -16,11 +15,4 @@ export function slipText({ why, mistake, unit = '' }) {
   if (mistake) return `That is what you get if you ${String(mistake).replace(/^(?:that is what you get )?(?:if )?(?:you )?/i, '').replace(/[.\s]+$/, '')}.`;
   const s = SAYS[why];
   return typeof s === 'function' ? s({ unit }) : s || '';
-}
-
-/** A typed answer against a lesson's checked one: { correct, why, mistake }, or null when it cannot be read. */
-export function judge(typed, solved) {
-  if (!solved) return null;
-  const d = diagnoseReply({ options: [], unit: solved.unit || '', mistakes: solved.mistakes || [], answer: { option: solved.option ?? null, value: solved.value ?? null, unit: solved.unit || '' } }, typed, { tol: 0.01 });
-  return d.why === 'unreadable' ? null : { correct: d.correct, why: d.why || null, mistake: d.mistake?.says || null };
 }

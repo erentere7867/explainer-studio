@@ -1,4 +1,4 @@
-import { SUP_REV } from './speech.mjs';
+import { SUP_REV } from './text.mjs';
 
 const PREFIX = { G: 1e9, M: 1e6, k: 1e3, h: 1e2, d: 1e-1, c: 1e-2, m: 1e-3, µ: 1e-6, μ: 1e-6, u: 1e-6, n: 1e-9, p: 1e-12 };
 const WORD_PRE = { giga: 'G', mega: 'M', kilo: 'k', hecto: 'h', deci: 'd', centi: 'c', milli: 'm', micro: 'µ', nano: 'n', pico: 'p' };
@@ -119,8 +119,6 @@ function unitFactors(u) {
 }
 
 const keyOf = (f) => f && Object.keys(f).sort().map((k) => `${k}^${f[k]}`).join(' ');
-export const unitKey = (u) => keyOf(unitFactors(u));
-export const sameUnit = (a, b) => { const ka = unitKey(a); return ka !== null && ka === unitKey(b); };
 
 /** True when a non-empty parsed unit string uses only recognised unit symbols (including cancelled units like m/m). */
 export function isKnownUnit(u) {

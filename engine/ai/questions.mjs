@@ -4,7 +4,7 @@
 // version of it after that is new, checked and free.
 import { createHash, randomBytes } from 'node:crypto';
 import { evalExpr, exprNames } from '../shared/expr.mjs';
-import { knownValues, matchNumber, numbersIn, workedNumbers } from '../plan/numbers.mjs';
+import { knownValues, matchNumber, numbersIn, workedNumbers } from '../shared/numbers.mjs';
 import { diagnoseReply, near } from '../shared/answer-check.mjs';
 import { choices, questionText } from '../shared/question.mjs';
 import { LETTERS, leaked } from '../shared/text.mjs';
@@ -142,7 +142,7 @@ function fillIn(template, givens, { facts, computed, shown, mistakes, answer }, 
   const plainFill = filler(givens, all), fill = (s, withUnit) => plainFill(s, withUnit).replace(/\$[^$]*\$/g, (m) => m.replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}'));
   const text = fill(template.text, true), raw = template.options || [], options = raw.map((o) => fill(o));
   if (/\{\{/.test([text, ...options].join(' '))) return { why: 'the question shows a value nothing computes' };
-  const known = [...knownValues({ facts: Object.fromEntries(Object.entries(all).filter(([, f]) => typeof f.value === 'number')), source: { text: [text, ...options].join(' ') } }).values,
+  const known = [...knownValues(Object.fromEntries(Object.entries(all).filter(([, f]) => typeof f.value === 'number')), [text, ...options].join(' ')),
     ...programConstants(template.python).map((value) => ({ name: 'constant', value }))];
   // A step that shows a value nothing computed is left out; the question stands without it.
   const worked = workedNumbers(template.steps.map((s) => fill(s)), known);
@@ -182,7 +182,7 @@ function fillIn(template, givens, { facts, computed, shown, mistakes, answer }, 
 export async function addCheck(template, { llm, signal, log = () => {} }) {
   const ranges = Object.entries(template.given).map(([k, [lo, hi]]) => `${k}: ${lo} to ${hi}`).join('; ');
   const content = `${template.text}${template.options?.length ? `\nChoices: ${template.options.map((o) => JSON.stringify(o)).join(', ')}` : ''}${ranges ? `\nVariables: ${ranges}` : ''}`;
-  const r = await stream(atEffort(llm, 'low'), { stage: 'check-question', system: CHECK_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 4096, signal, log });
+  const r = await stream(atEffort(llm, 'low'), { stage: 'check-question', system: CHECK_SYSTEM, messages: [{ role: 'user', content }], json: true, maxTokens: 16e3, signal, log }); // its reasoning counts too: a tight limit cuts the answer off
   let python = '';
   try { python = programOf(parseJsonAnswer(r.text)); } catch {}
   if (!python) return { ok: false, why: 'the check could not be read', usage: r.usage };
