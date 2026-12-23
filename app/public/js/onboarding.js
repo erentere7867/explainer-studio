@@ -197,7 +197,7 @@ export function welcomeView(root, params) {
   const single = params.get('at'), at = STEPS.find((s) => s.key === (single || params.get('step')) && (!s.on || s.on())) || STEPS[0];
   if (single || !session || at.key === 'welcome') session = { upload: null, found: 0, checked: false };
   let current = null, run = null, busy = false;
-  const bar = h('i'), track = h('div', { class: 'progress' }, bar), logo = h('div', { class: 'title' }, brand()), main = h('div', { class: 'onb-step' }), back = h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => move(-1) }, icon('left')), skip = h('button', { class: 'btn quiet sm', onclick: () => move(1) }, 'Skip');
+  const bar = h('i'), track = h('div', { class: 'progress' }, bar), logo = h('div', { class: 'title' }, brand()), main = h('div', { class: 'onb-step' }), back = h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => move(-1) }, icon('left')), skip = h('button', { class: 'btn quiet sm', onclick: () => (at.key === 'welcome' ? leave() : move(1)) }, at.key === 'welcome' ? 'Close' : 'Skip');
   const nextBtn = h('button', { class: 'btn primary block', onclick: press }), footer = h('div', { class: 'onb-foot' }, nextBtn);
   const shown = () => STEPS.filter((s) => !s.on || s.on());
   const leave = () => go('/', { replace: true });
@@ -217,7 +217,7 @@ export function welcomeView(root, params) {
     if (at.key === 'ready') await attempt(() => saveProfile({ onboarded: true })); // reaching the end counts, whatever is tapped there
     const list = shown(), i = list.indexOf(at), text = (x) => (typeof x === 'function' ? x() : x);
     bar.style.width = `${(100 * i) / (list.length - 1)}%`;
-    back.hidden = track.hidden = !i; logo.hidden = !!i; skip.hidden = ['welcome', 'ready'].includes(at.key);
+    back.hidden = track.hidden = !i; logo.hidden = !!i; skip.hidden = at.key === 'ready' || (at.key === 'welcome' && !profile().onboarded); // whoever redoes the setup can turn back
     foot({ next: 'Continue' });
     current = at.make({ foot, next: () => move(1), leave, session });
     fill(main, at.title ? [h('h1', { tabindex: -1 }, text(at.title)), h('p', { class: 'lead' }, text(at.lead))] : null, current.el);

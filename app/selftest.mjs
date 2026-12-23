@@ -652,6 +652,13 @@ try {
       // Turning back from what a lesson asks first leaves Home as it was: the button works again.
       const start = page.locator('.path-item.now .btn');
       if (/Start/.test(await start.innerText())) for (let i = 0; i < 2; i++) { await start.click(); await page.locator('.start-ask').waitFor(); await page.getByRole('button', { name: 'Close' }).click(); }
+      // The setup can be done again from Settings, and left without changing anything.
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByText('Redo the setup').click();
+      await page.locator('.onb-board svg').waitFor();
+      await page.getByRole('button', { name: 'Close' }).click();
+      await page.locator('.path-item.now').waitFor();
+      assert.equal((await get('/api/memory', 'fresh')).profile.minutes, 120);
     } finally { await browser.close(); }
   });
 

@@ -820,6 +820,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 
 .link { border: 0; background: none; padding: 0; min-height: var(--touch); color: var(--muted); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
 .link:hover { color: var(--ink); text-decoration-color: currentColor; }
+.set-row.link { text-decoration: none; }
 
 .courses { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: var(--s3); }
 .course { display: grid; grid-template-columns: minmax(0, 1fr) 20px; grid-template-rows: auto; align-content: start; gap: var(--s3); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); text-align: left; cursor: pointer; background: var(--surface); color: var(--ink); font: inherit; transition: background var(--fast), transform var(--fast) var(--spring); }

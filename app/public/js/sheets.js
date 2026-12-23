@@ -105,6 +105,7 @@ export function openSettings({ onPencilOnlyChange } = {}) {
       section('Reminders', h('div', { class: 'set-list' }, notificationRow())),
       section('Help', h('div', { class: 'set-list' },
         link('How it works', 'Pauses, writing, circling to ask, the study sheet', () => { close(); openHelp(); }),
+        link('Redo the setup', 'Your goal, subjects, exams and study time. Nothing is deleted.', () => { close(); go('/welcome'); }),
         link('Keyboard keys', 'For the lesson player', () => { close(); const done = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => done() }, 'Done') }); })))),
     foot: [h('span', { class: 'grow' }, h('button', { class: 'btn quiet sm', onclick: logout }, icon('logout'), 'Sign out')), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')],
   });
