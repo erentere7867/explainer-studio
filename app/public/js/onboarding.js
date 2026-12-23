@@ -1,5 +1,6 @@
 // The first run (#/welcome): what the app does, then a few short questions that end in the student's own first week.
-// One thing a screen, big targets for a thumb, and every question can be passed.
+// One thing a screen, big targets for a thumb, and every question can be passed. Each screen is its own address
+// (?step=…), so the phone's back button goes one question back.
 import { askBox } from './ask.js';
 import { ask as askAgent } from './agent.js';
 import { brand, fill, h, icon, plural } from './dom.js';
@@ -191,11 +192,13 @@ const STEPS = [
   { key: 'ready', title: () => (planned() ? 'Your first week is ready' : 'You’re all set'), lead: () => (planned() ? 'It changes with you as you learn.' : 'Ask your first question, or plan a course.'), make: ready },
 ];
 
+let session = null; // what this run has read and asked so far
 export function welcomeView(root, params) {
-  const session = { upload: null, found: 0, checked: false }, single = params.get('at');
-  let at = STEPS.find((s) => s.key === single) || STEPS[0], current = null, run = null, busy = false;
+  const single = params.get('at'), at = STEPS.find((s) => s.key === (single || params.get('step')) && (!s.on || s.on())) || STEPS[0];
+  if (single || !session || at.key === 'welcome') session = { upload: null, found: 0, checked: false };
+  let current = null, run = null, busy = false;
   const bar = h('i'), track = h('div', { class: 'progress' }, bar), logo = h('div', { class: 'title' }, brand()), main = h('div', { class: 'onb-step' }), back = h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => move(-1) }, icon('left')), skip = h('button', { class: 'btn quiet sm', onclick: () => move(1) }, 'Skip');
-  const nextBtn = h('button', { class: 'btn primary block', onclick: () => press() }), footer = h('div', { class: 'onb-foot' }, nextBtn);
+  const nextBtn = h('button', { class: 'btn primary block', onclick: press }), footer = h('div', { class: 'onb-foot' }, nextBtn);
   const shown = () => STEPS.filter((s) => !s.on || s.on());
   const leave = () => go('/', { replace: true });
   const foot = ({ next: label, off = false, run: f = null }) => { footer.hidden = !label; nextBtn.textContent = label || ''; nextBtn.disabled = off; run = f; };
@@ -203,23 +206,21 @@ export function welcomeView(root, params) {
     if (busy) return;
     busy = true; nextBtn.disabled = true;
     document.activeElement?.blur?.(); // a field being typed in saves itself when it is left
-    try { if (run) await run(); else if (await attempt(async () => { await current.save?.(); })) await move(1); } finally { busy = false; nextBtn.disabled = false; }
+    try { if (run) await run(); else if (await attempt(async () => { await current.save?.(); })) move(1); } finally { busy = false; nextBtn.disabled = false; }
   }
-  async function move(by) {
+  function move(by) {
     const list = shown(), to = list[list.indexOf(at) + by];
-    if (single && by > 0) return leave();
-    if (to) await show(to); else if (by < 0) leave();
+    if (single || !to) return leave();
+    go(`/welcome?step=${to.key}`, { replace: by < 0 });
   }
-  async function show(step) {
-    current?.stop?.();
-    at = step;
-    if (step.key === 'ready') await attempt(() => saveProfile({ onboarded: true })); // reaching the end counts, whatever is tapped there
-    const list = shown(), i = list.indexOf(step), text = (x) => (typeof x === 'function' ? x() : x);
+  async function show() {
+    if (at.key === 'ready') await attempt(() => saveProfile({ onboarded: true })); // reaching the end counts, whatever is tapped there
+    const list = shown(), i = list.indexOf(at), text = (x) => (typeof x === 'function' ? x() : x);
     bar.style.width = `${(100 * i) / (list.length - 1)}%`;
-    back.hidden = track.hidden = !i; logo.hidden = !!i; skip.hidden = ['welcome', 'ready'].includes(step.key);
+    back.hidden = track.hidden = !i; logo.hidden = !!i; skip.hidden = ['welcome', 'ready'].includes(at.key);
     foot({ next: 'Continue' });
-    current = step.make({ foot, next: () => move(1), leave, session });
-    fill(main, step.title ? [h('h1', { tabindex: -1 }, text(step.title)), h('p', { class: 'lead' }, text(step.lead))] : null, current.el);
+    current = at.make({ foot, next: () => move(1), leave, session });
+    fill(main, at.title ? [h('h1', { tabindex: -1 }, text(at.title)), h('p', { class: 'lead' }, text(at.lead))] : null, current.el);
     main.classList.remove('in'); void main.offsetWidth; main.classList.add('in');
     main.closest('.scroll')?.scrollTo(0, 0);
     main.querySelector('h1').focus({ preventScroll: true });
@@ -228,6 +229,6 @@ export function welcomeView(root, params) {
   // The tutor answers in the phone's language when the app speaks it; the student can change it later.
   const lang = (navigator.language || '').slice(0, 2);
   if (!profile().onboarded && lang !== profile().language && store.memory.choices.languages[lang]) saveProfile({ language: lang }).catch(() => {});
-  show(at);
+  show();
   return () => current?.stop?.();
 }

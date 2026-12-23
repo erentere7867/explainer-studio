@@ -45,7 +45,7 @@ export function timeFields() {
 }
 
 function fieldInput() {
-  const input = h('input', { class: 'input', id: 'mem-major', maxlength: 80, autocomplete: 'off', placeholder: 'Mechanical engineering', value: profile().major, onchange: () => attempt(() => saveProfile({ major: input.value })) });
+  const input = h('input', { class: 'input', id: 'mem-major', maxlength: 80, autocomplete: 'off', placeholder: 'For example Medicine', value: profile().major, onchange: () => attempt(() => saveProfile({ major: input.value })) });
   return h('label', { class: 'field', for: 'mem-major' }, h('span', {}, profile().level === 'high-school' ? 'Track or focus' : 'Major or field'), input);
 }
 
@@ -95,6 +95,7 @@ export function memoryView(root) {
     h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
       h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
+      section('Your goal', 'Your tutor keeps it in mind.', choices('Goal', 'goal', fromSet(store.memory.choices.goals), { clearable: true })),
       section('Study time', 'Your days are planned to fit it.', timeFields()),
       section('Courses and exams', 'Use the names your school uses.', courseAdder(courses.draw), courses.list),
       section('Language', 'What your tutor and practice speak. Lessons are narrated in English.', languageField()),
