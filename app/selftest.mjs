@@ -599,7 +599,10 @@ try {
       await next();
       await page.getByText('2 hours').click();
       await next();
-      await page.locator('.quiz-card').first().waitFor();
+      await page.getByText('5 questions. Two tries each.').waitFor(); // never one more than asked for
+      await page.goBack();
+      await page.getByText('How much can you study?').waitFor();
+      await next();
       await next();
       await page.locator('.onb-week li').first().waitFor();
       const { courses: [made], profile } = await get('/api/memory', 'fresh');

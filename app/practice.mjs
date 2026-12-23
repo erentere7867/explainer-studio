@@ -60,7 +60,8 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     const pick = (easy) => choices ?? (mode !== 'exam' && easy);
     const levelOf = (id) => { const m = mastery(states.get(id), now); return m < 0.4 ? 1 : m < 0.75 ? 2 : 3; };
     const before = recent(uid), askedTexts = before.flatMap((r) => r.questions.map((x) => x.text)), lately = new Map(before.slice(0, 4).flatMap((r) => r.questions.map((x) => [x.from, 1])));
-    const give = async (x) => { round.questions.push(x); save(uid, round); await onQuestion(shown(x), round); };
+    // Questions are written side by side, so several can be ready for the last place: only one gets it.
+    const give = async (x) => { if (round.questions.length >= count) return; round.questions.push(x); save(uid, round); await onQuestion(shown(x), round); };
 
     // One question an idea in turn, from the bank: the level the student is at, this lesson's own first, not one just seen.
     const shelf = new Map(about.map((id) => [id, st.of.all(id, language).filter((x) => (choices == null ? x.level <= levelOf(id) + 1 : x.lesson === own))
