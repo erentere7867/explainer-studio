@@ -79,8 +79,9 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/App.app Payload/
           zip -qry Grademaxx-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
+      # Unzipped, so the download is the .ipa itself: sideloading tools refuse an .ipa inside a .zip.
+      - uses: actions/upload-artifact@v7
         with:
-          name: grademaxx-unsigned-ipa
           path: mobile/Grademaxx-unsigned.ipa
+          archive: false
           retention-days: 7
