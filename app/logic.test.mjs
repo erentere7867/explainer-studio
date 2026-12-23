@@ -1,7 +1,7 @@
 // What the app works out by itself: knowing, planning, remembering, the conversation. No server and no paid model.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -213,5 +213,23 @@ test('a lesson made ahead waits out the hours the model costs double; one a stud
   t.mock.timers.setTime(new Date('2026-12-22T12:00:00Z').getTime());
   while (lessons.stats().running) await new Promise((ok) => setImmediate(ok));
   assert.deepEqual([made.includes(id), made.length], [true, 2]); // the next one starts by itself once the hours are over
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
+test('a course on another subject has its own lesson made, out of the one that is there', async () => {
+  const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'subjects-')), user = { id: 'owner', role: 'owner', plan: 'owner' };
+  const subjects = { grad: 'Calculus', flux: 'Electromagnetics', field: 'Electromagnetics' }, maths = { ideas: ['grad'] }, em = { ideas: ['flux', 'grad', 'field'] };
+  const ideas = { get: (id) => ({ id, subject: subjects[id] }), nameOf: (id) => id, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const runEngine = async ([folder], { onEvent }) => {
+    if (!existsSync(join(folder, 'parts'))) mkdirSync(join(folder, 'parts'));
+    writeFileSync(join(folder, 'parts', '01.js'), 'part'); writeFileSync(join(folder, 'about.json'), JSON.stringify({ dur: 60, parts: [], summary: 'slopes' }));
+    onEvent({ type: 'done' }); return { code: 0 };
+  };
+  const lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'stub', PARALLEL: 1 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine });
+  for (const subject of ['Calculus', 'Electromagnetics']) db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run(subject, 'notes');
+  const made = async (l) => { while (lessons.stats().running) await new Promise((ok) => setImmediate(ok)); return lessons.get(l.id); };
+  const first = await made(lessons.open(user, { idea: 'grad', course: maths })), own = await made(lessons.open(user, { idea: 'grad', course: em })), brief = JSON.parse(readFileSync(join(dir, 'lessons', own.id, 'brief.json')));
+  assert.deepEqual([first.subject, own.subject, own.status, brief.source], ['Calculus', 'Electromagnetics', 'ready', { id: first.id, subject: 'Calculus' }]);
+  assert.equal(lessons.topic(user.id, 'grad', maths).id, first.id);
   lessons.close(); rmSync(dir, { recursive: true });
 });
