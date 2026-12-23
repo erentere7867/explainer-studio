@@ -1,6 +1,6 @@
 # Test builds of the phone apps. Runs only when someone starts it by hand (Actions > Phone apps > Run workflow).
-# Android: an unsigned debug APK to install on a phone. iOS: a simulator build that checks the project compiles
-# (no signing, nothing uploaded). macOS minutes count ten times against a private repo's free allowance.
+# Android: a debug APK to install on a phone. iOS: an unsigned IPA for a sideloading tool (Sideloadly, AltStore) to sign with
+# your own Apple ID and install; the App Store does not take it. macOS minutes count ten times against a private repo's free allowance.
 name: Phone apps
 
 on:
@@ -10,7 +10,7 @@ on:
         description: The site the apps open (APP_PUBLIC_URL), e.g. https://your-domain
         required: true
       ios:
-        description: Also check the iOS build (macOS runner, uses more minutes)
+        description: Also build the iPhone and iPad app (macOS runner, uses more minutes)
         type: boolean
         default: true
 
@@ -72,6 +72,15 @@ jobs:
         env:
           APP_PUBLIC_URL: ${{ inputs.app_url }}
       - run: >
-          xcodebuild build -project ios/App/App.xcodeproj -scheme App
-          -destination 'generic/platform=iOS Simulator' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Release
+          -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Pack the app as an IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry Grademaxx-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grademaxx-unsigned-ipa
+          path: mobile/Grademaxx-unsigned.ipa
+          retention-days: 7
