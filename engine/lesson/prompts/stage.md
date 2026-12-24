@@ -39,6 +39,7 @@ Do not work out coordinates in your head: it takes long and comes out wrong. Giv
 const left = [80, 90, 940, 900], right = [1020, 90, 1840, 900];
 const names = column([text('what goes in'), text('what comes out')], { gap: 60, inside: left });
 ```
+The usual stage: the picture `inside` left; the matrix, the question or what is given at the top right; and under it the writing, with `working`. Keep these places from part to part.
 What is made later lies on top of what was made before it: words on a shape are made after the shape, or the shape gets `behind: true`.
 
 ## What things do

@@ -9,6 +9,6 @@ Go through it sentence by sentence with only what you know and what the lesson h
 
 Small things you got over by the next sentence are not worth a word. A good lesson can leave you with nothing to say.
 
-Then ask yourself: could I explain it to a friend tomorrow, and why it is true? What would I say, and what would I get stuck on?
+Then ask yourself: could I explain it to a friend tomorrow, and why it is true? What would I say, and what would I get stuck on? And could I solve an exam question on it alone, with this lesson and nothing else? If not, that is your first note: which step would stop me.
 
 Reply with one JSON object: {"understood": "in 3 sentences, the topic in your own words, as you now understand it", "stuck": "what you still could not explain, or empty", "notes": [{"part": 1, "at": "the words where it happens", "what": "what happened in your head there"}], "keep": "what worked best"}. At most 5 notes, the one that cost you most first. Say what you went through, not how to repair it: that is the teacher's work.

@@ -23,7 +23,7 @@ const system = (what, folder, files) => [
   `# AN EXAMPLE\n${what}, to see how the code reads. How yours looks and is told is up to you and your topic.`,
   `\`\`\`js\n${files.map((f) => `// parts/${f}.js\n${text(`./examples/${folder}/${f}.js`)}`).join('\n\n')}\n\`\`\``,
 ].join('\n\n');
-const TOPIC = system('Two parts and the shared file of a lesson on LU decomposition', 'lu-decomposition', ['shared', '02-keep-the-numbers', '03-why-it-gives-A-back']);
+const TOPIC = system('A whole lesson on LU decomposition', 'lu-decomposition', ['shared', '01-the-same-work', '02-keep-the-numbers', '03-why-it-gives-A-back', '04-two-easy-systems', '05-the-sign', '06-a-zero-pivot']);
 const PROBLEM = system('A whole lesson about one problem: two blocks tied together over a pulley, how fast they speed up and how hard the string pulls', 'two-blocks', ['shared', '01-who-wins', '02-straighten-it', '03-cut-the-string', '04-the-next-one']);
 /** Three ways to look for an explanation, so that the sketches are not three times the same. */
 const LENSES = [

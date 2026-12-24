@@ -7,4 +7,4 @@ Do not write the lesson. Write the idea for it, in 250 to 400 words, for the per
 - **The click.** What they see at that moment, and the sentence that is said.
 - **After it.** What it lets them do now, and the mistake to walk into on purpose.
 
-Be concrete enough that someone could draw it. The obvious textbook order is what everyone else already made: use it only if it really is the best. Know what the student already learned and do not teach that again.
+Simple beats clever: one flat picture, small whole numbers, nothing to impress. Be concrete enough that someone could draw it. The obvious textbook order is what everyone else already made: use it only if it really is the best. Know what the student already learned and do not teach that again.
