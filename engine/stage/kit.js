@@ -270,6 +270,25 @@ function code(src, { size = 34, name, color: c = 'ink', ...w } = {}) {
   Object.assign(t, { name, pace: Math.min(2, 0.4 + lines.length * 0.15), line: (n) => { if (!list[n - 1]) throw new Error(`line(${n}): there are ${lines.length} lines`); return list[n - 1]; } });
   return t.place(placed(w) ? w : home);
 }
+/** A calculation that grows downwards in its region. add(tex, why): the next line, the reason for it small underneath; the lines
+ *  before it step back, and the oldest leave when there is no more room. Returns the new line, a formula like any other. */
+function working({ inside: region, size = 64, gap = 44, ...w } = {}) {
+  only(w, 'working()', 'size, gap');
+  if (!Array.isArray(region)) throw new Error('working() needs its region: { inside: [left, top, right, bottom] }');
+  const [left, top, right, bottom] = region, there = [];
+  const add = (src, why = '', opts) => {
+    const f = written('math', src, { size, left, top }), said = why && written('text', why, { size: 38, color: 'grey', width: right - left, left, top }), piece = said ? group(f, said) : f;
+    f.shrinkInto({ left, right, top, bottom }); f.place({ left, top }); if (said) said.place({ left, top: f.bottom + 24 });
+    const last = there.at(-1), gone = [];
+    let y = last ? last.bottom + gap : top;
+    while (there.length && y + piece.height > bottom) { const x = there.shift(); y = there.length ? y - (there[0].top - x.top) : top; gone.push(x); }
+    together(() => { gone.forEach((x) => x.hide()); if (gone.length && there.length) group(there).move({ top }); last?.set({ opacity: 0.5 }); });
+    piece.place({ left, top: y }); there.push(piece);
+    f.show(opts); said?.show?.('fade');
+    return f;
+  };
+  return { add, get lines() { return [...there]; } };
+}
 const PARTS = {
   resistor: () => ['M -1.5 0 L -1.25 .55 L -.75 -.55 L -.25 .55 L .25 -.55 L .75 .55 L 1.25 -.55 L 1.5 0', 1.5],
   capacitor: () => ['M -.28 -.95 L -.28 .95 M .28 -.95 L .28 .95', 0.28],
@@ -292,4 +311,4 @@ function component(kind, a, b, { size = 34, label = null, color: c = 'ink', stro
   return group(t, l);
 }
 
-Object.assign(globalThis, { matrix, axes, space, table, code, component });
+Object.assign(globalThis, { matrix, axes, space, table, code, component, working });

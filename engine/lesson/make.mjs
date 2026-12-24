@@ -17,13 +17,14 @@ import { filesIn, openWorkshop } from './workshop.mjs';
 
 const text = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').trim();
 const PROMPTS = Object.fromEntries(['teacher', 'stage', 'sketch', 'choose', 'check', 'student'].map((n) => [n, text(`./prompts/${n}.md`)]));
-const SAMPLE = ['shared', '02-keep-the-numbers', '03-why-it-gives-A-back'].map((f) => `// parts/${f}.js\n${text(`./examples/lu-decomposition/${f}.js`)}`).join('\n\n');
-/** The same for every lesson, so the provider reads all of it from its cache. */
-const SYSTEM = [
+/** What the maker works by, the same for every lesson of a kind, so the provider reads all of it from its cache. */
+const system = (what, folder, files) => [
   PROMPTS.teacher, PROMPTS.stage,
-  '# A PIECE OF A LESSON\nTwo parts and the shared file of a lesson on LU decomposition, to see how the code reads. How yours looks and is told is up to you and your topic.',
-  `\`\`\`js\n${SAMPLE}\n\`\`\``,
+  `# AN EXAMPLE\n${what}, to see how the code reads. How yours looks and is told is up to you and your topic.`,
+  `\`\`\`js\n${files.map((f) => `// parts/${f}.js\n${text(`./examples/${folder}/${f}.js`)}`).join('\n\n')}\n\`\`\``,
 ].join('\n\n');
+const TOPIC = system('Two parts and the shared file of a lesson on LU decomposition', 'lu-decomposition', ['shared', '02-keep-the-numbers', '03-why-it-gives-A-back']);
+const PROBLEM = system('A whole lesson about one problem: two blocks tied together over a pulley, how fast they speed up and how hard the string pulls', 'two-blocks', ['shared', '01-who-wins', '02-straighten-it', '03-cut-the-string', '04-the-next-one']);
 /** Three ways to look for an explanation, so that the sketches are not three times the same. */
 const LENSES = [
   'Look for a problem the student can almost solve with what they know, and where exactly it stops working.',
@@ -85,7 +86,7 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
     say('writing', again ? 'Going on with the lesson' : 'Writing the lesson');
     // A lesson for everyone is worth long thought. One that a single student waits for has to be there soon, and cost less.
     const effort = brief.question || brief.request ? 'low' : 'high';
-    const { done } = await work({ model, effort, system: SYSTEM, messages, tools: shop.tools, stage: 'lesson', log,
+    const { done } = await work({ model, effort, system: brief.question ? PROBLEM : TOPIC, messages, tools: shop.tools, stage: 'lesson', log,
       goOn: 'The lesson is not handed in yet. Go on with it, and call finish when it is good.',
       save: (m) => writeAtomicSync(at('session.json'), JSON.stringify(m)),
       onStep({ n, usage, ms, calls: used, text: said }) {

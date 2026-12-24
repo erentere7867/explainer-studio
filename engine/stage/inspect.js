@@ -15,6 +15,28 @@ function inkOf(e) {
   return { s: e.textContent, left: m.e + m.a * box[0], top: m.f + m.d * box[1], right: m.e + m.a * box[2], bottom: m.f + m.d * box[3] };
 }
 
+/** How clearly something is seen, from 0 to 1. */
+function seen(e, svg) {
+  let o = 1;
+  for (let n = e; n !== svg; n = n.parentNode) o *= Number(n.getAttribute('opacity') ?? 1) * (n.getAttribute('visibility') === 'hidden' ? 0 : 1);
+  return o;
+}
+/** The points a line goes through on the page, too close together for a word to slip between them. */
+function trace(e, known) {
+  const m = e.getScreenCTM(), key = [e.getAttribute('d'), m.a, m.b, m.c, m.d, m.e, m.f].join();
+  if (!known.has(key)) {
+    const long = e.getTotalLength(), n = Math.ceil((long * Math.hypot(m.a, m.b)) / 8);
+    known.set(key, Array.from({ length: n + 1 }, (_, i) => { const p = e.getPointAtLength((long * i) / (n || 1)); return [m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f]; }));
+  }
+  return known.get(key);
+}
+/** A filled shape that lies over the middle of these words. */
+function coverOf({ g, boxes }) {
+  const b = boxes[boxes.length >> 1], stack = document.elementsFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+  return stack.slice(0, Math.max(0, stack.findIndex((e) => g.contains(e)))).some((e) => e.tagName === 'path' && ![null, 'none'].includes(e.getAttribute('fill')) && seen(e, e.ownerSVGElement) > 0.6);
+}
+const idsOf = (n) => [n.id, ...[...(n.k || []), ...(n.g || [])].flatMap(idsOf)];
+
 /** The problems of a lesson, each once, at the first moment it is seen: [{ t, what }]. Looked at when a sentence has brought all it brings.
  *  `roomy`: the parts that leave much of the stage empty from beginning to end: [{ part, across, from, to }]. */
 export function inspect(lesson) {
@@ -23,19 +45,21 @@ export function inspect(lesson) {
   const svg = svgOf(host); svg.setAttribute('width', 1920); svg.setAttribute('height', 1080);
   const stage = stageOf(svg, lesson), found = new Map(), note = (key, t, what) => { if (!found.has(key)) found.set(key, { t, what }); };
   const used = lesson.parts.map(() => []); // the boxes of all that stands in a part
+  const marks = new Set(lesson.things.filter((x) => x.role === 'mark').flatMap(idsOf)), traced = new Map();
   for (const { rest: t, part } of lesson.says) {
     stage.show(t);
     for (const { el, thing } of stage.things()) { const r = el.getBoundingClientRect(); if (thing.role !== 'mark' && r.width) used[part].push(r); }
     // Words are looked at in the pieces they were written in: a formula, a label, an entry of a matrix.
     const pieces = new Map();
     for (const e of svg.querySelectorAll('text')) {
-      let faint = 1; for (let n = e; n !== svg; n = n.parentNode) faint *= Number(n.getAttribute('opacity') ?? 1) * (n.getAttribute('visibility') === 'hidden' ? 0 : 1);
-      if (faint < 0.3) continue;
+      if (seen(e, svg) < 0.3) continue;
       const g = e.parentNode.closest('[data-id]') || e, quiet = Boolean(e.closest('[data-quiet]')), k = Number(e.getAttribute('font-size')), scale = e.getScreenCTM().a, b = inkOf(e), p = pieces.get(g);
       if (!p) pieces.set(g, { g, quiet, ...b, words: [e.textContent], size: k * scale, boxes: [b] });
       else { Object.assign(p, around([p, b]), { size: Math.max(p.size, k * scale) }); p.words.push(e.textContent); p.boxes.push(b); }
     }
     const list = [...pieces.values()].map((p) => ({ ...p, said: quote(p.words.join(p.words.every((w) => [...w].length === 1) ? '' : ' ')), top0: p.g.dataset.id }));
+    // (a hairline, like those of a grid, does not get in the way of words)
+    const lines = [...svg.querySelectorAll('path[stroke]:not([stroke="none"])')].filter((e) => !marks.has(e.closest('[data-id]').dataset.id) && seen(e, svg) * Math.min(1, Number(e.getAttribute('stroke-width')) / 3) > 0.35).map((e) => ({ e, r: e.getBoundingClientRect() }));
     list.forEach((p, i) => {
       if (p.left < 16 || p.right > 1904 || p.top < 16) note(`out ${p.said}`, t, `${p.said} runs off the stage (x ${Math.round(p.left)} to ${Math.round(p.right)}, y ${Math.round(p.top)} to ${Math.round(p.bottom)})`);
       else if (p.bottom > FLOOR) note(`low ${p.said}`, t, `${p.said} stands where the captions are (its bottom is at y ${Math.round(p.bottom)}; keep above 960)`);
@@ -47,15 +71,15 @@ export function inspect(lesson) {
         if (p.boxes.some((a) => q.boxes.some((b) => touch(a, b)))) note(`on ${p.said} ${q.said}`, t, `${p.said} and ${q.said} touch or lie on top of each other`);
       }
       if (p.quiet) return; // the numbers along an axis: graphs run over them
-      // A line through words: seen by touching the words at a few places and asking what else is there.
-      const hit = new Map();
-      for (const b of p.boxes.slice(0, 12)) for (const fy of [0.35, 0.65]) for (const fx of [0.2, 0.5, 0.8]) for (const e of document.elementsFromPoint(b.left + (b.right - b.left) * fx, b.top + (b.bottom - b.top) * fy)) {
-        if (e.tagName !== 'path' || e.getAttribute('pointer-events') !== 'stroke' || e.getAttribute('stroke') === 'none' || p.g.contains(e)) continue;
-        hit.set(e, (hit.get(e) || 0) + 1);
-      }
-      for (const [e, n] of hit) {
-        const id = e.closest('[data-id]').dataset.id, thing = lesson.things.find((x) => JSON.stringify(x).includes(`"id":"${id}"`));
-        if (n >= 2 && thing?.role !== 'mark' && Number(e.getAttribute('opacity') ?? 1) > 0.35) note(`line ${p.said}`, t, `a line runs through ${p.said}`);
+      const cover = coverOf(p);
+      if (cover) note(`under ${p.said}`, t, `${p.said} is hidden behind a shape that was made after it: make the words later, or the shape with behind: true`);
+      // (a line may brush the edge of a word: its middle is what counts)
+      const core = p.boxes.map((b) => { const h = (b.bottom - b.top) * 0.12; return { left: b.left + 3, right: b.right - 3, top: b.top + h, bottom: b.bottom - h }; });
+      for (const { e, r } of lines) {
+        const m = meet(p, r);
+        if (m.left > m.right || m.top > m.bottom || p.g.contains(e)) continue;
+        const at = trace(e, traced).find(([x, y]) => core.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom));
+        if (at) note(`line ${p.said}`, t, `a line runs through ${p.said}, at x ${Math.round(at[0])}, y ${Math.round(at[1])}`);
       }
     });
   }

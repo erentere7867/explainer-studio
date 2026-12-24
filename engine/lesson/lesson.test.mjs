@@ -1,14 +1,16 @@
 // How a lesson is made, with a model that answers from a script: the sketches, the work with its tools, the two readers, the handing in.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { call, startStubModel } from '../../app/stub-model.mjs';
 import { briefText } from './brief.mjs';
 import { makeLesson } from './make.mjs';
+import { closeBrowser, openStudio } from '../stage/studio.mjs';
+import { stills } from '../stage/timeline.mjs';
 import { plain } from './transcript.mjs';
-import { quizFault } from './workshop.mjs';
+import { filesIn, quizFault } from './workshop.mjs';
 
 process.env.OPENAI_API_KEY = 'x';
 const PART = `part('Doubling');\nconst f = math(tex\`\\blue{2} \\cdot 3 = 6\`, { at: [960, 400] });\nsay('Twice three is six.', { six: () => f.show() });`;
@@ -79,6 +81,18 @@ test('a student\'s own version starts from the lesson that is there, and a probl
   assert.equal(script.seen.sketch, 0);
   assert.match(readFileSync(join(dir, 'lesson.md'), 'utf8'), /Three and three/);
   assert.match(briefText({ topic: 'x', question: { text: 'What is 2 + 2?', options: ['4', '5'], key: 'A' } }), /What is 2 \+ 2\?\nOptions: A\) 4[\s\S]*key says: A/);
+});
+
+test('the examples the maker learns from are what is asked of it', async () => {
+  const studio = await openStudio();
+  try {
+    for (const name of ['lu-decomposition', 'two-blocks']) {
+      const dir = join(dirs.at(-1), name); cpSync(new URL(`./examples/${name}`, import.meta.url), join(dir, 'parts'), { recursive: true });
+      const { lesson, error } = await studio.run(filesIn(dir));
+      assert.equal(error, undefined, error?.message);
+      assert.deepEqual([(await studio.inspect(lesson)).problems, stills(lesson, 12.5)], [[], []], name);
+    }
+  } finally { await studio.close(); await closeBrowser(); }
 });
 
 test('a quiz that would not work says so; what is on the stage reads as plain TeX', () => {

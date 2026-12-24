@@ -86,8 +86,13 @@ export function layOut(raw, speech, { title = '' } = {}) {
     subs: raw.says.flatMap((s, i) => captions(speech[i], says[i].t0, says[i].t1)), things: things.filter((t) => Number.isFinite(t.b)).sort((a, b) => (a.deep || 0) - (b.deep || 0)) };
 }
 
-/** Whether anything on the stage changes between two moments. */
-export const movesIn = (lesson, a, b) => lesson.things.flatMap(nodesOf).some((n) => Object.values(n.tr || {}).some((keys) => keys.some((k) => k[1] > a && k[0] < b)));
+/** Where nothing on the stage changes for longer than this: [{ from, to }]. */
+export function stills(lesson, seconds) {
+  const moves = lesson.things.flatMap(nodesOf).flatMap((n) => Object.values(n.tr || {}).flat()).sort((a, b) => a[0] - b[0]), out = [];
+  let from = lesson.parts[0].t;
+  for (const [t0, t1] of [...moves, [lesson.dur, lesson.dur]]) { if (t0 - from > seconds) out.push({ from, to: t0 }); from = Math.max(from, t1); }
+  return out;
+}
 
 /** The moment with the most on the stage (of one part): what a lesson or a part looks like at a glance. */
 export function fullest(lesson, part = null) {
