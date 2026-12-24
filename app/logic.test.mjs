@@ -80,8 +80,8 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
     assert.equal(model.asked.length, 1); // three new names, one call
     assert.deepEqual(await ideas.resolve(['Skin depth of copper']), [skin]);
     assert.deepEqual([model.asked.length, spent], [1, ['ideas']]);
-    const alone = openIdeas(memoryDb(), { llm: 'openai:x@http://127.0.0.1:9/v1', log: quiet }), [own] = await alone.resolve(['Something new']);
-    assert.equal(alone.nameOf(own), 'Something new');
+    const alone = openIdeas(memoryDb(), { llm: 'openai:x@http://127.0.0.1:9/v1', log: quiet }), [own] = await alone.resolve(['Something new'], { subject: 'Linear Algebra' });
+    assert.deepEqual([alone.nameOf(own), alone.get(own).subject], ['Something new', 'Linear algebra']); // one subject, however it is typed
   } finally { model.close(); }
 });
 
