@@ -1,9 +1,11 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
-import { calm, fill, h, icon, rich, scaleImageToCanvas, skel, toast } from './dom.js';
+import { calm, fill, h, icon, item, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
-import { STATUS, api, choosePlan, deleteAccount, fetchMetrics, friendly, getSetting, appStore, ideaOf, inApp, loadAccount, loadStudy, logout, look, manageSubscription, restorePurchases, refresh, saveName, savePassword, setLook, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { planPart } from './plus.js';
+import { STATUS, api, colourOf, deleteAccount, dropIdea, fetchMetrics, friendly, getSetting, ideaOf, loadAccount, loadStudy, logout, refresh, saveName, savePassword, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { initial } from './top.js';
 
 const layer = () => document.getElementById('layer');
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -56,20 +58,9 @@ export function renamePrompt({ title, label, value, onSave }) {
 }
 
 // Settings: one row per choice (what it is, then its control), grouped by what it changes.
-const LOOK_INFO = [['studio', 'Studio', 'Calm and familiar. Light or dark.'], ['board', 'Board', 'Black, like your lesson boards.'], ['lab', 'Lab', 'Grid paper and numbers.']];
 const rowText = (label, hint) => h('span', { class: 'set-text' }, h('b', {}, label), hint ? h('small', {}, hint) : null);
 
 const toggleRow = (label, hint, on, onChange) => h('label', { class: 'set-row' }, rowText(label, hint), h('input', { type: 'checkbox', role: 'switch', class: 'toggle', checked: on, onchange: (e) => onChange(e.target.checked) }));
-
-function lookPicker(onPick) {
-  const box = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Style' });
-  const draw = () => fill(box, LOOK_INFO.map(([id, name, line]) => h('button', { class: `look ${id}`, role: 'radio', 'aria-checked': String(look() === id),
-    onclick: () => { setLook(id); draw(); onPick(); } },
-  h('span', { class: 'look-pic', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('b')),
-  h('span', { class: 'look-name' }, name, look() === id ? icon('check') : null), h('small', {}, line))));
-  draw();
-  return box;
-}
 
 // Study reminders as notifications on this device: the switch shows what the device really does.
 function notificationRow() {
@@ -84,28 +75,20 @@ function notificationRow() {
   return h('label', { class: 'set-row' }, h('span', { class: 'set-text' }, h('b', {}, 'Notifications on this device'), hint), input);
 }
 
+const link = (title, sub, onclick) => item({ title, sub, end: icon('chevron'), onclick });
 export function openSettings({ onPencilOnlyChange } = {}) {
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Brightness' });
   const drawTheme = () => fill(themeSeg, [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) =>
     h('button', { 'aria-pressed': String(theme() === k), onclick: () => { setTheme(k); drawTheme(); } }, label)));
   drawTheme();
-  const themeRow = h('div', { class: 'set-row' }, rowText('Brightness', 'Studio comes light or dark.'), themeSeg);
-  const darkNote = h('p', { class: 'set-note' }, 'Board and Lab are always dark. Lessons look the same in every style.');
-  const syncLook = () => { const studio = look() === 'studio'; themeRow.hidden = !studio; darkNote.hidden = studio; };
-  syncLook();
-  const section = (title, ...kids) => h('section', { class: 'set-sec' }, h('h3', {}, title), ...kids);
-  const link = (label, hint, onclick) => h('button', { class: 'set-row link', onclick }, rowText(label, hint), icon('chevron'));
   const close = sheet({
-    title: 'Settings', cls: 'wide',
-    body: h('div', { class: 'settings' },
-      section('Style', lookPicker(syncLook), h('div', { class: 'set-list' }, themeRow), darkNote),
-      section('Writing', h('div', { class: 'set-list' }, toggleRow('Write with Apple Pencil only', 'Fingers scroll and tap; only the Pencil writes.', !!getSetting('pencilOnly'), (on) => { setSetting('pencilOnly', on); onPencilOnlyChange?.(on); }))),
-      section('Reminders', h('div', { class: 'set-list' }, notificationRow())),
-      section('Help', h('div', { class: 'set-list' },
-        link('How it works', 'Writing, circling to ask, the quiz, the study sheet', () => { close(); openHelp(); }),
-        link('Redo the setup', 'Your goal, subjects, exams and study time. Nothing is deleted.', () => { close(); go('/welcome'); }),
-        link('Keyboard keys', 'For the lesson player', () => { close(); const done = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => done() }, 'Done') }); })))),
-    foot: [h('span', { class: 'grow' }, h('button', { class: 'btn quiet sm', onclick: logout }, icon('logout'), 'Sign out')), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')],
+    title: 'Settings',
+    body: h('div', { class: 'list' }, h('div', { class: 'set-row' }, rowText('Brightness', 'Lessons are always on black.'), themeSeg),
+      toggleRow('Write with Apple Pencil only', 'Fingers scroll and tap; only the Pencil writes.', !!getSetting('pencilOnly'), (on) => { setSetting('pencilOnly', on); onPencilOnlyChange?.(on); }),
+      notificationRow(),
+      link('How it works', 'Writing, circling to ask, the quiz, the study sheet', () => { close(); openHelp(); }),
+      link('Redo the setup', 'Your goal, subjects, exams and study time. Nothing is deleted.', () => { close(); go('/welcome'); })),
+    foot: h('button', { class: 'btn primary', onclick: () => close() }, 'Done'),
   });
 }
 
@@ -178,40 +161,6 @@ export function qLabel(qid, q = null) {
 }
 
 // Account
-// What the plan allows this month and how much of it is used, so a limit never comes as a surprise.
-const SOLD_BY = { apple: 'the App Store', google: 'Google Play', paddle: 'your account on the Grademaxx website' };
-// Who sells plans here: the phone's store inside the apps (the stores require it), Paddle on the web.
-function planActions({ plan, plans = [], checkout, subscription, storeKeys = {} }) {
-  const seller = inApp ? (storeKeys[appStore === 'apple' ? 'ios' : 'android'] ? appStore : null) : checkout;
-  const act = (label, fn, cls = 'btn primary sm') => h('button', { class: cls, onclick: async ({ currentTarget: btn }) => {
-    btn.disabled = true;
-    try { await fn(); } catch (err) { toast(friendly(err)); } finally { btn.disabled = false; }
-  } }, label);
-  const pick = (p) => act(`${plan.id === 'free' ? 'Get' : 'Switch to'} ${p.name}`, async () => {
-    const r = await choosePlan(p.id);
-    if (r === 'changed' || r === 'bought') toast(`You're on ${p.name} now. It shows here in a moment.`);
-  }, p.id === 'pro' || plan.id !== 'free' ? 'btn secondary sm' : 'btn primary sm');
-  if (subscription && subscription.provider !== seller) return h('p', { class: 'muted small' }, `Change or cancel this plan in ${SOLD_BY[subscription.provider] || 'the store where you subscribed'}.`);
-  if (!seller) return null;
-  const others = plans.filter((p) => p.id !== 'free' && p.id !== plan.id);
-  return h('div', { class: 'row-actions' }, others.map(pick),
-    subscription ? act('Manage subscription', manageSubscription, 'btn quiet sm') : null,
-    inApp ? act('Restore purchases', async () => { await restorePurchases(); toast('Purchases restored. Your plan shows here in a moment.'); }, 'btn quiet sm') : null);
-}
-
-function planCard(acc) {
-  const { plan, usage = {}, planUntil } = acc;
-  const row = (label, used, max) => h('div', { class: 'plan-use' },
-    h('span', {}, label), h('span', { class: 'muted small tabular' }, `${used} of ${max}`),
-    h('span', { class: 'meter' }, h('i', { style: { width: `${Math.min(100, Math.round((used / max) * 100))}%` } })));
-  const until = planUntil ? new Date(planUntil).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : '';
-  return h('div', { class: 'group' }, h('h3', {}, `${plan.name} plan`),
-    until ? h('p', { class: 'muted small', style: { margin: 0 } }, `Paid until ${until}`) : null,
-    row('Lessons made for you this month', usage.lessonsMonth || 0, plan.monthlyLessons),
-    row('Messages to your tutor today', usage.turnsDay || 0, plan.dailyTurns),
-    planActions(acc));
-}
-
 function passwordSheet({ hasPassword, onSaved }) {
   const cur = hasPassword ? h('input', { class: 'input', type: 'password', autocomplete: 'current-password', maxlength: 128, placeholder: 'Current password' }) : null;
   const next = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 8, maxlength: 128, placeholder: 'At least 8 characters' });
@@ -241,64 +190,52 @@ function passwordSheet({ hasPassword, onSaved }) {
 }
 
 export function openAccountSheet() {
-  const wrapBody = h('div', { class: 'account-sheet' });
+  const box = h('div', { class: 'list account' });
   let metrics = null;
+  const away = (f) => () => { close(); f(); };
+  const cost = (m) => h('details', { class: 'dev-disclosure' }, h('summary', {}, `What the AI cost in 30 days: $${m.usd.toFixed(2)}`), h('div', { class: 'dev-metrics' },
+    h('div', {}, `${m.lessons.made} lessons made${m.lessons.usd == null ? '' : `, usually $${m.lessons.usd.toFixed(3)} and ${Math.round(m.lessons.took)} min each`}.`),
+    h('div', {}, m.stages.map((s) => h('div', { class: 'dev-stage-row' }, h('span', { class: 'mono' }, s.kind), h('span', { class: 'muted tabular' }, `${s.calls} calls, ${s.cachedPct}% cached, ${(s.ms / 1000).toFixed(1)} s`), h('b', { class: 'mono' }, `$${s.usd.toFixed(4)}`))))));
   const draw = () => {
     const acc = store.account;
-    if (!acc) return fill(wrapBody, skel(72), skel(120));
-    const isOwner = (acc.plan?.id || '').toLowerCase() === 'owner' || acc.user?.role === 'owner';
-    const study = store.study, watched = store.lessons.filter((l) => l.done).length;
-    const stat = (val, label) => h('div', { class: 'stat-tile' }, h('b', { class: 'tabular' }, val), h('span', {}, label));
-    const devBox = isOwner && metrics ? h('details', { class: 'dev-disclosure' }, h('summary', {}, 'What the AI cost, last 30 days'), h('div', { class: 'dev-metrics' },
-      h('div', { class: 'dev-kpis' }, stat(`$${metrics.usd.toFixed(3)}`, 'spent'), stat(String(metrics.lessons.made), 'lessons made'), stat(metrics.lessons.usd == null ? '–' : `$${metrics.lessons.usd.toFixed(3)}`, 'a lesson, usually'), stat(metrics.lessons.took == null ? '–' : `${Math.round(metrics.lessons.took)} min`, 'to make one')),
-      h('div', { class: 'dev-stages' }, metrics.stages.map((s) => h('div', { class: 'dev-stage-row' }, h('span', { class: 'mono' }, s.kind), h('span', { class: 'muted small tabular' }, `${s.calls}× · ${s.cachedPct}% cached · ${(s.ms / 1000).toFixed(1)} s`), h('b', { class: 'mono small' }, `$${s.usd.toFixed(4)}`)))))) : null;
-    fill(wrapBody,
-      h('div', { class: 'account-head card' },
-        h('div', { class: 'account-id' },
-          h('b', {}, acc.user?.name || acc.user?.email || 'Student',
-            h('button', { class: 'icon-btn', 'aria-label': 'Change your name', onclick: () => renamePrompt({ title: 'Your name', label: 'What should the tutor call you?', value: acc.user?.name || '', onSave: async (v) => { await saveName(v); draw(); } }) }, icon('edit'))),
-          h('span', { class: 'muted small' }, acc.user?.email || 'Signed in')),
-        h('button', { class: 'btn secondary sm', onclick: () => { close(); go('/memory'); } }, 'What your tutor knows')),
-      isOwner ? null : planCard(acc),
-      h('div', { class: 'group' }, h('h3', {}, 'So far'),
-        h('div', { class: 'stats-grid' },
-          stat(String(study?.streak || 0), 'days in a row'),
-          stat(String(study?.ideas.filter((x) => x.status === 'secure').length || 0), 'ideas secure'),
-          stat(String(study?.ideas.reduce((n, x) => n + x.tries, 0) || 0), 'questions answered'),
-          stat(String(watched), 'lessons watched'))),
-      h('div', { class: 'group' }, h('h3', {}, 'Sign-in'),
-        h('p', { class: 'muted small', style: { margin: 0 } }, acc.user?.hasPassword ? 'Password set. You can also sign in with a one-time code.' : 'No password set yet. Add one to sign in without a one-time code.'),
-        h('div', { class: 'row-actions' },
-          h('button', { class: 'btn secondary sm', onclick: () => passwordSheet({ hasPassword: !!acc.user?.hasPassword, onSaved: draw }) }, acc.user?.hasPassword ? 'Change password' : 'Set password'))),
-      h('div', { class: 'group' }, h('h3', {}, 'Your data'),
-        h('div', { class: 'row-actions' },
-          h('a', { class: 'btn secondary sm', href: '/api/account/export', download: 'grademaxx-data.json' }, 'Download my data'),
-          isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => confirmSheet({
-            title: 'Delete your account?', confirm: 'Delete account', cancel: 'Keep it', onConfirm: deleteAccount,
-            message: 'This removes your lessons, notes, courses and progress for good. A paid plan is not cancelled by this, so cancel it first.' }) }, 'Delete account'))),
-      devBox);
+    if (!acc) return fill(box, skel(72), skel(120));
+    const isOwner = acc.plan.id === 'owner', study = store.study, stat = (n, label) => h('div', {}, h('b', { class: 'tabular' }, String(n || 0)), h('span', {}, label));
+    fill(box,
+      h('div', { class: 'who-row' }, initial(), h('div', {}, h('b', {}, acc.user.name || 'Student'), h('span', { class: 'muted small' }, acc.user.email)),
+        h('button', { class: 'btn quiet sm', onclick: () => renamePrompt({ title: 'Your name', label: '', value: acc.user.name || '', onSave: async (v) => { await saveName(v); draw(); } }) }, 'Edit')),
+      isOwner ? null : planPart(acc, () => close()),
+      h('div', { class: 'group' }, h('h3', {}, 'So far'), h('div', { class: 'stats' }, stat(study?.streak, 'days in a row'), stat(store.lessons.filter((l) => l.done).length, 'lessons watched'),
+        stat(study?.ideas.reduce((n, x) => n + x.tries, 0), 'questions answered'), stat(study?.ideas.filter((x) => x.status === 'secure').length, 'topics secure'))),
+      h('div', { class: 'list links' }, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
+        link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, onSaved: draw })),
+        h('a', { class: 'item', href: '/api/account/export', download: 'grademaxx-data.json' }, h('span', { class: 'what' }, h('b', {}, 'Download my data')))),
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn secondary sm', onclick: logout }, 'Sign out'), isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => {
+        const elsewhere = { apple: 'the App Store', google: 'Google Play' }[acc.subscription?.provider];
+        confirmSheet({ title: 'Delete your account?', confirm: 'Delete account', onConfirm: deleteAccount,
+          message: `This removes your lessons, notes, courses and progress for good.${elsewhere ? ` It does not cancel Plus: you pay for it in ${elsewhere}, so cancel it there first.` : acc.subscription ? ' Plus is cancelled with it, and you are not charged again.' : ''}` });
+      } }, 'Delete account')),
+      metrics ? cost(metrics) : null,
+      h('p', { class: 'muted small' }, h('a', { href: '/terms', target: '_blank' }, 'Terms'), ' · ', h('a', { href: '/privacy', target: '_blank' }, 'Privacy')));
   };
-  const close = sheet({ title: 'Your account', body: wrapBody,
-    foot: [h('button', { class: 'btn quiet sm grow', onclick: logout }, icon('logout'), 'Sign out'), h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] });
+  const close = sheet({ title: 'Your account', body: box });
   draw();
-  if (!store.account) loadAccount().then(() => { if (wrapBody.isConnected) draw(); });
-  loadStudy().then(() => { if (wrapBody.isConnected) draw(); }).catch(() => {});
-  if (store.account?.user?.role === 'owner' || store.account?.plan?.id === 'owner') {
-    fetchMetrics(30).then((m) => { metrics = m; if (wrapBody.isConnected) draw(); }).catch(() => {});
-  }
-  return close;
+  const again = () => { if (box.isConnected) draw(); };
+  loadAccount().then(again);
+  loadStudy().then(again).catch(() => {});
+  if (store.account?.plan.id === 'owner') fetchMetrics(30).then((m) => { metrics = m; again(); }).catch(() => {});
 }
 
 /** What the app knows about one idea: how well it is known, the slips made on it, its lessons, and the two things to do. */
 export function openIdea(id, courseId = null) {
-  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', mastery: 0, tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id);
-  const lessons = store.lessons.filter((l) => l.idea === id && l.status !== 'failed').slice(0, 5);
-  const pct = Math.round(x.mastery * 100), away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, 'btn secondary');
+  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id);
+  const lessons = store.lessons.filter((l) => l.idea === id && l.status !== 'failed').slice(0, 5), course = store.memory?.courses.find((c) => c.id === courseId && c.covers.some((k) => k.id === id));
+  const away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, 'btn secondary');
   teach.addEventListener('click', () => close());
-  const close = sheet({ title: x.name, body: h('div', { class: 'concept-sheet' },
-    h('div', { class: `concept-summary card ${x.status}` }, h('div', { class: 'concept-top' }, h('b', {}, STATUS[x.status]), x.tries ? h('span', { class: 'muted small tabular' }, `${x.right} of ${x.tries} right`) : null), h('div', { class: 'meter' }, h('i', { style: { width: `${pct}%` } })),
-      h('p', { class: 'muted small' }, x.due ? (x.due <= Date.now() ? 'Due for a review now.' : `Review it again on ${dayText(new Date(x.due).toISOString().slice(0, 10))}.`) : x.status === 'new' ? 'Not learned or practised here yet.' : 'Watched, not practised yet.')),
-    slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips'), h('ul', { class: 'concept-mistakes' }, slips.map((s) => h('li', {}, icon('help'), h('span', {}, `You ${s.says}`, s.count > 1 ? h('b', { class: 'muted' }, ` (${s.count} times)`) : null))))) : null,
-    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'concept-sources' }, lessons.map((l) => h('button', { class: 'concept-source', onclick: away(() => go(`/l/${l.id}`)) }, h('span', { class: 'grow' }, rich(l.title)), l.done ? h('span', { class: 'chip good' }, 'Watched') : null, icon('chevron'))))) : null),
-  foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, icon('quiz'), 'Practise it')] });
+  const close = sheet({ title: x.name, cls: colourOf(courseId), body: [
+    h('div', { class: 'course-facts' }, h('span', {}, h('i', { class: `st ${x.status}` }), STATUS[x.status]), h('span', { class: 'tabular muted' }, x.tries ? `${x.right} of ${x.tries} right` : x.status === 'new' ? 'Not opened yet' : 'Not practised yet'),
+      x.due ? h('span', {}, x.due <= Date.now() ? 'Review it now' : `Review on ${dayText(new Date(x.due).toISOString().slice(0, 10))}`) : null),
+    slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips you make'), h('ul', { class: 'guide-traps' }, slips.map((s) => h('li', {}, `You ${s.says}${s.count > 1 ? ` (${s.count} times)` : ''}`)))) : null,
+    lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'list' }, lessons.map((l) => item({ lead: 'play', title: rich(l.title), end: l.done ? 'Watched' : l.dur ? `${Math.max(1, Math.round(l.dur / 60))} min` : '', onclick: away(() => go(`/l/${l.id}`)) })))) : null,
+    course ? h('button', { class: 'linkish', onclick: async () => { try { await dropIdea(courseId, id); close(); } catch (e) { toast(friendly(e)); } } }, `Remove from ${course.name}`) : null],
+  foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, 'Practise it')] });
 }

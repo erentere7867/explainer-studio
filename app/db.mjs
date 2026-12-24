@@ -39,6 +39,10 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     // 3. Lessons are made once for everyone (lessons.mjs): the lessons, copies and records of the old writer go.
     `DROP TABLE IF EXISTS lesson_resume; DROP TABLE IF EXISTS shared_lessons; DROP TABLE IF EXISTS lesson_runs; DROP TABLE IF EXISTS start_questions;
      DELETE FROM jobs WHERE json_extract(data_json, '$.kind') = 'topic';`,
+    // 4. One paid plan, by the month or by the year; a subscription says whether it renews.
+    `ALTER TABLE subscriptions DROP COLUMN plan;
+     ALTER TABLE subscriptions ADD COLUMN period TEXT NOT NULL DEFAULT 'month';
+     ALTER TABLE subscriptions ADD COLUMN renews INTEGER NOT NULL DEFAULT 1;`,
   ];
   for (let v = q('PRAGMA user_version').get().user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version = ${v + 1}`); });
 
@@ -59,8 +63,11 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     getIdentity: q('SELECT u.* FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?'),
     addIdentity: q('INSERT OR IGNORE INTO identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)'),
     // A provider's events can arrive late or twice: an older one never overwrites a newer one.
-    upsertSubscription: q('INSERT INTO subscriptions (provider, ref, user_id, plan, status, period_end, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ref) DO UPDATE SET plan = excluded.plan, status = excluded.status, period_end = excluded.period_end, updated_at = excluded.updated_at WHERE excluded.updated_at >= subscriptions.updated_at'),
-    subscriptionsOf: q('SELECT provider, ref, plan, status, period_end AS periodEnd, updated_at AS updatedAt FROM subscriptions WHERE user_id = ?'),
+    putSubscription: q(`INSERT INTO subscriptions (provider, ref, user_id, period, status, renews, period_end, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(provider, ref) DO UPDATE SET user_id = excluded.user_id, period = excluded.period, status = excluded.status, renews = excluded.renews, period_end = excluded.period_end, updated_at = excluded.updated_at
+      WHERE excluded.updated_at >= subscriptions.updated_at`),
+    dropStoreSubscriptions: q("DELETE FROM subscriptions WHERE user_id = ? AND provider != 'paddle'"),
+    subscriptionsOf: q('SELECT provider, ref, period, status, renews, period_end AS periodEnd FROM subscriptions WHERE user_id = ?'),
     spentSince: q('SELECT COALESCE(SUM(usd), 0) AS usd FROM usage_events WHERE from_cache = 0 AND at >= ?'),
     pruneSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
     putJob: q("INSERT INTO jobs (id, user_id, title, name, subject, status, rev, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, name=excluded.name, subject=excluded.subject, status=excluded.status, rev=excluded.rev, updated_at=excluded.updated_at, data_json=excluded.data_json"),
@@ -94,7 +101,9 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     },
     userByIdentity: (provider, subject) => st.getIdentity.get(provider, subject) || null,
     addIdentity: (provider, subject, userId) => st.addIdentity.run(provider, subject, userId, Date.now()),
-    upsertSubscription: (e) => st.upsertSubscription.run(e.provider, e.ref, e.userId, e.plan, e.status, e.periodEnd, e.at),
+    putSubscription: (s) => st.putSubscription.run(s.provider, s.ref, s.userId, s.period, s.status, s.renews ? 1 : 0, s.periodEnd, s.at),
+    /** Replaces what a student has bought in the app stores. */
+    setStoreSubscriptions(userId, list) { tx(() => { st.dropStoreSubscriptions.run(userId); for (const s of list) this.putSubscription(s); }); },
     subscriptionsOf: (userId) => st.subscriptionsOf.all(userId),
     /** Has the whole server spent its daily AI budget (dollars, since UTC midnight)? */
     overDailyBudget() {

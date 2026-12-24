@@ -1,38 +1,40 @@
-// The one box for talking to the tutor, on every page: words, a photo, a file, and a switch that turns what is asked into
-// a narrated lesson. A photo goes to the tutor, who sees what it is; other files, and what a lesson is made from, are read first.
-import { autoGrow, h, icon, workPhoto } from './dom.js';
+// The one box for talking to the tutor, on every page: words, and behind the plus a photo, a file, and turning what is asked
+// into a narrated lesson. A photo goes to the tutor, who sees what it is; other files, and what a lesson is made from, are read first.
+import { autoGrow, h, icon, menu, workPhoto } from './dom.js';
 import { sendFile } from './sheets.js';
 import { friendly } from './store.js';
 
 const FILE = /^(image\/|application\/pdf$|text\/)/;
 
 /** `send({ message, lesson, picture })` hands it to the tutor; false means it was not taken, and the box keeps it. */
-export function askBox({ courseId = () => null, placeholder = 'Ask anything, or add a photo…', send, cls = '' }) {
+export function askBox({ courseId = () => null, placeholder = 'Ask anything', send }) {
   let file = null, lesson = false, busy = false;
   const text = h('textarea', { rows: 1, 'aria-label': 'Your message', oninput: () => { autoGrow(text, 220); sync(); } });
-  const picked = h('div', { class: 'ask-file', hidden: true }), err = h('p', { class: 'error small', role: 'alert', hidden: true });
+  const err = h('p', { class: 'error small', role: 'alert', hidden: true });
   const fail = (m) => { err.textContent = m; err.hidden = !m; };
+  const held = (what) => h('div', { class: 'ask-file', hidden: true }, what), drop = (label, onclick) => h('button', { class: 'icon-btn', 'aria-label': label, onclick }, icon('close'));
+  const picked = held(), asLesson = held([icon('play'), h('span', {}, 'As a lesson'), drop('Just answer it', () => setLesson(false))]);
+  const setLesson = (on) => { lesson = on; asLesson.hidden = !on; text.focus({ preventScroll: true }); sync(); };
   const choose = (f) => {
     if (f && !FILE.test(f.type) && !/\.(txt|md|heic)$/i.test(f.name)) return fail('Use a photo, a scan, a PDF or a text file.');
     file = f; fail(''); picked.hidden = !f;
-    if (f) picked.replaceChildren(f.type.startsWith('image/') ? h('img', { src: URL.createObjectURL(f), alt: '', onload: (e) => URL.revokeObjectURL(e.target.src) }) : icon('pdf'), h('span', {}, f.name),
-      h('button', { class: 'icon-btn', 'aria-label': 'Remove the file', onclick: () => { choose(null); text.focus(); } }, icon('close')));
+    if (f) picked.replaceChildren(f.type.startsWith('image/') ? h('img', { src: URL.createObjectURL(f), alt: '', onload: (e) => URL.revokeObjectURL(e.target.src) }) : icon('pdf'), h('span', {}, f.name), drop('Remove the file', () => { choose(null); text.focus(); }));
     sync();
   };
   const pick = (attrs) => h('input', { type: 'file', hidden: true, ...attrs, onchange: (e) => { if (e.target.files[0]) choose(e.target.files[0]); e.target.value = ''; } });
   const input = pick({ accept: 'image/*,application/pdf,.txt,.md' }), camera = pick({ accept: 'image/*', capture: 'environment' });
-
-  const toggle = h('button', { class: 'ask-tool ask-lesson', title: 'Make it a lesson', 'aria-label': 'Make it a lesson', onclick: () => { lesson = !lesson; text.focus({ preventScroll: true }); sync(); } }, icon('play'));
-  const go = h('button', { class: 'btn primary ask-send', type: 'submit' }, h('span'), icon('send'));
+  const add = h('button', { class: 'icon-btn', 'aria-label': 'Add a photo or a file, or make it a lesson', 'aria-haspopup': 'menu', onclick: () => menu(add, [
+    { icon: 'file', label: 'Photo or file', hint: 'Slides, a syllabus, a past exam', onclick: () => input.click() },
+    ...(matchMedia('(pointer: coarse)').matches ? [{ icon: 'camera', label: 'Take a photo', onclick: () => camera.click() }] : []),
+    { icon: 'play', label: 'Make it a lesson', hint: 'Drawn and narrated, about ten minutes', on: lesson, radio: true, onclick: () => setLesson(!lesson) }], { label: 'Add' }) }, icon('plus'));
+  const go = h('button', { class: 'icon-btn send', type: 'submit' }, icon('send'));
   function sync() {
-    const label = lesson ? 'Make lesson' : 'Ask';
     go.disabled = busy || (!file && !text.value.trim());
-    go.firstChild.textContent = label; go.setAttribute('aria-label', label);
-    text.placeholder = lesson ? 'What should the lesson teach? A topic or a whole problem…' : file ? 'What is it, or what do you want to know?' : placeholder;
-    toggle.setAttribute('aria-pressed', String(lesson));
+    go.setAttribute('aria-label', lesson ? 'Make the lesson' : 'Ask');
+    text.placeholder = lesson ? 'A topic, or a whole problem' : file ? 'What do you want to know about it?' : placeholder;
   }
 
-  const el = h('form', { class: `ask ${cls}`.trim(), onsubmit: async (e) => {
+  const el = h('form', { class: 'ask', onsubmit: async (e) => {
     e.preventDefault();
     const message = text.value.trim(), f = file;
     if (busy || (!f && !message)) return;
@@ -45,12 +47,7 @@ export function askBox({ courseId = () => null, placeholder = 'Ask anything, or 
         if (await send({ message, lesson, picture }) === false) { text.value = message; choose(f); autoGrow(text, 220); }
       }
     } catch (x) { fail(friendly(x)); } finally { lock(false); }
-  } }, text, picked,
-  h('div', { class: 'ask-tools' },
-    h('button', { class: 'ask-tool', 'aria-label': 'Add a photo, slides or an exam', onclick: () => input.click() }, icon('upload'), h('span', {}, 'Photo or file')),
-    h('button', { class: 'ask-tool cam', 'aria-label': 'Take a photo', onclick: () => camera.click() }, icon('camera')),
-    toggle, go),
-  input, camera, err);
+  } }, picked, asLesson, h('div', { class: 'ask-row' }, add, text, go), input, camera, err);
   const lock = (on) => { busy = on; sync(); };
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); el.requestSubmit(); } });
   text.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) { e.preventDefault(); choose(f); } });

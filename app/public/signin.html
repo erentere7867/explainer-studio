@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Grademaxx</title>
-<meta name="theme-color" content="#f5f6f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbfbf9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -17,6 +17,8 @@
 </head>
 <body class="signin">
 <main class="si">
+  <figure class="onb-board si-board" aria-hidden="true"></figure>
+  <div class="si-side">
   <header class="si-head">
     <h1><svg class="wm" role="img" aria-label="Grademaxx"><use href="/icons/wordmark.svg#wm"></use></svg></h1>
     <p>Any question, explained step by step on a board, with a tutor beside you.</p>
@@ -96,6 +98,8 @@
 
   <p class="si-note" id="si-note" role="status" hidden></p>
   <p class="si-err" id="si-err" role="alert" hidden></p>
+  <p class="si-legal"><a href="/terms">Terms</a><a href="/privacy">Privacy</a></p>
+  </div>
 </main>
 <script type="module" src="/signin.js"></script>
 </body>

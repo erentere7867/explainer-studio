@@ -1,7 +1,7 @@
 // The tutor's own page (#/a): the whole conversation.
 import { askBox } from './ask.js';
 import { createChat } from './chat.js';
-import { fill, h, icon, menu } from './dom.js';
+import { fill, h, icon, item, menu } from './dom.js';
 import { go } from './main.js';
 import { nextExam } from './plan.js';
 import { confirmSheet } from './sheets.js';
@@ -25,22 +25,21 @@ export function agentView(root) {
     onConfirm: async () => { await api('/api/agent', { method: 'DELETE' }); go('/a', { replace: true }); } }) }], { label: 'Conversation' }) }, icon('more'));
   const top = topBar({ title: 'Tutor', actions: [more] }), log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
   const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
-  const box = askBox({ cls: 'slim', courseId: () => course, send: say });
-  const scroll = h('div', { class: 'scroll agent-scroll' }, h('main', { class: 'page agent-page' }, log));
-  root.replaceChildren(top.bar, scroll, h('div', { class: 'agent-foot' }, box.el));
+  const box = askBox({ courseId: () => course, send: say });
+  const scroll = h('div', { class: 'scroll' }, h('main', { class: 'page agent-page' }, log));
+  root.replaceChildren(top, scroll, h('div', { class: 'agent-foot' }, box.el));
   // The account and the courses can arrive after the page.
-  const grid = h('div', { class: 'welcome-grid' });
+  const list = h('div', { class: 'list' });
   let shown = '';
   const draw = () => {
     const asks = starters();
-    top.sync();
+    
     if (shown === (shown = asks.join())) return;
-    fill(grid, asks.map((p) => h('button', { class: 'welcome-chip', onclick: () => say({ message: p }) }, h('span', {}, p), icon('chevron'))));
+    fill(list, asks.map((p) => item({ title: p, end: icon('chevron'), onclick: () => say({ message: p }) })));
   };
   draw();
-  const welcome = h('div', { class: 'agent-welcome' }, h('div', { class: 'avatar big' }, icon('sparkle')), h('h1', {}, 'Your tutor'),
-    h('p', { class: 'muted' }, 'Ask anything, get quizzed, or plan for an exam. It remembers what you tell it.'),
-    grid);
+  const welcome = h('div', { class: 'agent-welcome' }, h('h1', {}, 'Ask your tutor'),
+    h('p', { class: 'page-lead' }, 'It explains, quizzes you and plans for your exams, and it remembers what you tell it.'), list);
   const chat = createChat({ log, scroller: scroll, place: () => (course ? { course } : {}), onBusy: (on) => { busy = on; box.lock(on); if (!on && matchMedia('(pointer: fine)').matches) box.text.focus(); },
     onStart: () => welcome.remove(), onEmpty: () => { if (!first) log.append(welcome); } });
   chat.load().then(() => { if (first && !busy) { const it = first; first = null; say(it); } });

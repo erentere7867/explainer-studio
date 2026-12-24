@@ -309,9 +309,10 @@ step('the first run turns a syllabus into a course with its exam, topics and a p
     assert.deepEqual([made.name, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'Medicine', true]);
     await page.getByText('Look around first').click();
     await page.locator('.path-item.now').waitFor();
-    assert.match(await page.locator('.today-head h1').innerText(), /days to your\s+Physiology midterm/);
+    assert.match(await page.locator('.home-head').innerText(), /days\s+to your Physiology midterm/);
     // The setup can be done again from Settings, and left without changing anything.
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Your account and settings' }).click();
+    await page.getByRole('button', { name: 'Settings Brightness' }).click();
     await page.getByText('Redo the setup').click();
     await page.locator('.onb-board svg').waitFor();
     await page.getByRole('button', { name: 'Close' }).click();
@@ -330,7 +331,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       page.setDefaultTimeout(15000);
       await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
       page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
-      for (const [path, sign] of [['/', '.today-head h1'], ['/courses', '.course'], ['/study', '.week'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.cover-row'], ['/practice', '.review-intro'], [`/practice?mode=exam&course=${course.id}`, '.setup-grid'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
+      for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.pie'], ['/study', '.uploads'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
         await page.goto(`${base}/#${path}`); await page.reload();
         await shown(sign, `${path}: no ${sign}`);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);
@@ -339,7 +340,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       await page.locator('.poster-play').click();
       await shown('.film [data-id]', 'nothing on the stage');
       await page.locator('.chapter').last().click();
-      await page.waitForFunction(() => document.querySelector('.chapter:last-child.now'));
+      await page.waitForFunction(() => document.querySelector('.chapter:last-of-type.now'));
       const bar = await page.locator('.scrub').boundingBox();
       await page.mouse.click(bar.x + bar.width - 1, bar.y + bar.height / 2);
       await page.keyboard.press('ArrowRight');
@@ -355,16 +356,37 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       }
       await page.goto(`${base}/#/a`);
       await page.locator('.ask textarea').fill('hello there');
-      await page.locator('.ask-send').click();
+      await page.locator('.ask .send').click();
       await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].some((m) => m.textContent.includes('You said: hello there')));
       // A lesson from the box opens on its page and says it is being made, or plays.
-      await page.locator('.ask-lesson').click();
+      await page.getByRole('button', { name: /make it a lesson/ }).click();
+      await page.getByRole('menuitemradio').click();
       await page.locator('.ask textarea').fill(viewport.width > 500 ? 'Resonance' : 'Buoyancy');
-      await page.locator('.ask-send').click();
+      await page.locator('.ask .send').click();
       await page.waitForURL(/#\/l\//);
       await shown('.poster-play', 'the new lesson did not open');
       assert.deepEqual(problems, []);
       await ctx.close();
     }
   } finally { await browser.close(); }
+});
+
+step('a student who is out of credits sees what Plus is, and the terms are there for everyone', async () => {
+  const db = new DatabaseSync(join(data, 'app.sqlite')), { user, plan } = await get('/api/account', 'student');
+  for (let i = 0; i < plan.monthlyCredits; i++) db.prepare("INSERT INTO usage_events (user_id, kind, at) VALUES (?, 'lesson', ?)").run(user.id, Date.now());
+  db.prepare("DELETE FROM usage_events WHERE user_id = ? AND kind = 'agent'").run(user.id);
+  db.close();
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage();
+    page.setDefaultTimeout(10000);
+    await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
+    await page.goto(`${base}/#/a`);
+    await page.getByRole('button', { name: /make it a lesson/ }).click();
+    await page.getByRole('menuitemradio').click();
+    await page.locator('.ask textarea').fill('Something nobody asked for before');
+    await page.locator('.ask .send').click();
+    assert.match(await page.locator('.plus').innerText(), /all 5 of your credits[^]*Plus is not on sale yet/);
+  } finally { await browser.close(); }
+  for (const p of ['terms', 'privacy', 'refunds']) { const r = await fetch(`${base}/${p}`); assert.equal(r.status, 200); assert.doesNotMatch(await r.text(), /\{\{/); }
 });

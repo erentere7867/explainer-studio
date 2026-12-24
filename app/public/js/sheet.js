@@ -13,7 +13,7 @@ export function sheetView(root, id) {
   let all = false, data = null, alive = true;
   const allBtn = h('button', { class: 'btn secondary sm', 'aria-pressed': 'false', onclick: () => { all = !all; allBtn.setAttribute('aria-pressed', String(all)); draw(); } }, 'All parts');
   const printBtn = h('button', { class: 'btn primary sm', 'aria-label': 'Print or save as PDF', onclick: () => print() }, icon('print'), h('span', {}, 'Print or save as PDF'));
-  root.replaceChildren(topBar({ title: 'Study sheet', back: { to: `/l/${id}`, label: 'Back to the lesson' }, actions: [allBtn, printBtn] }).bar, h('div', { class: 'scroll' }, body));
+  root.replaceChildren(topBar({ title: 'Study sheet', back: { to: `/l/${id}`, label: 'Back to the lesson' }, actions: [allBtn, printBtn] }), h('div', { class: 'scroll' }, body));
   body.replaceChildren(skel(200));
   Promise.all([api(`/lesson/${id}/lesson.json`), api(`/api/lessons/${id}`), api(`/api/lessons/${id}/ink`).catch(() => ({})), api(`/api/agent?lesson=${id}`).catch(() => ({ items: [] }))])
     .then(async ([film, { lesson, takeaway, formulas = [] }, ink, { items }]) => { await loadFaces(film); if (alive) { data = { film, lesson, takeaway, formulas, ink, talk: talkOf(items, film) }; draw(); } })

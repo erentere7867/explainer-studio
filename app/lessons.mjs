@@ -113,6 +113,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     if (from && !existsSync(join(dir, 'parts'))) for (const f of ['parts', 'quiz.json']) await cp(join(dirOf(from), f), join(dir, f), { recursive: true }).catch(() => {});
     if (!existsSync(join(dir, 'brief.json'))) await writeFile(join(dir, 'brief.json'), JSON.stringify(await briefOf(l), null, 1));
     const out = createWriteStream(join(dir, 'log.txt'), { flags: 'a' }), payer = l.user || 'app';
+    out.on('error', (e) => log(`lesson ${l.id}: no log: ${e.message}`)); // a full disk must not take the server down
     let spent = 0, end = null;
     const r = await runEngine([dir], { log: out, onEvent(e) {
       if (e.type === 'stage' && e.label !== l.label) setState(l, 'making', e.label);
@@ -146,11 +147,12 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     if (l.status === 'waiting') { if (queue.some((x) => x.id === l.id)) hurry(l); else enqueue(l, true); }
     return public_(uid, l);
   }
-  /** A lesson that has to be made counts towards what the student's plan allows. */
+  /** A lesson that has to be made costs the student a credit, also when it is made ahead for their course. */
+  const spendCredit = (user) => appDb.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
   function mayMake(user) {
     const x = quotaCheck(appDb, user, 'lesson');
-    if (!x.ok) throw Object.assign(httpError(x.status, x.error), { upgrade: x.upgrade });
-    appDb.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
+    if (!x.ok) throw httpError(x.status, x.error);
+    spendCredit(user);
   }
   const forTopic = (idea, course) => { const subject = (course && subjectOf(course)) || ideas.get(idea)?.subject || ''; return { subject, lesson: st.topic.get(idea, subject) }; };
 
@@ -196,7 +198,9 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
       let n = 0;
       for (const { idea, course } of next.slice(0, AHEAD)) {
         const { subject, lesson } = forTopic(idea, course);
-        if (lesson || !quotaCheck(appDb, user, 'lesson').ok) continue;
+        if (lesson) continue;
+        if (!quotaCheck(appDb, user, 'lesson').ok) break;
+        spendCredit(user);
         enqueue(add({ idea, subject, plan: course?.ideas, title: ideas.nameOf(idea) })); n++;
       }
       return n;

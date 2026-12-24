@@ -1,4 +1,4 @@
-// Client router, persistent navigation rail/bar, keyboard "/" shortcut, and standalone iOS height fix.
+// Client router, the three places at the foot of the page (in the top bar on wide screens), and what is listened to everywhere.
 import { agentView } from './agent.js';
 import { calendarView } from './calendar.js';
 import { cheatView } from './cheat.js';
@@ -10,6 +10,7 @@ import { memoryView } from './memory.js';
 import { welcomeView } from './onboarding.js';
 import { practiceView } from './practice.js';
 import { sheetView } from './sheet.js';
+import { openPlus } from './plus.js';
 import { studyView } from './study.js';
 import { listen, loadAccount, loadMemory, loadStudy, store, subscribe } from './store.js';
 
@@ -22,18 +23,7 @@ const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
 const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
   onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
   h('span', { class: 'nav-glyph' }, icon(glyph), key === 'study' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
-// The highlight behind the current tab: one element that slides from tab to tab.
-const pill = h('i', { class: 'nav-pill', 'aria-hidden': 'true' }), wide = matchMedia('(min-width: 1024px)');
-nav.append(pill, ...Object.values(places));
-function movePill() {
-  const on = nav.querySelector('[aria-current]'), glyph = on?.firstChild;
-  if (!on?.offsetWidth) return;
-  const [x, y, box] = wide.matches ? [on.offsetLeft, on.offsetTop, on] : [on.offsetLeft + glyph.offsetLeft, on.offsetTop + glyph.offsetTop, glyph];
-  Object.assign(pill.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px`, transform: `translate(${x}px, ${y}px)` });
-  requestAnimationFrame(() => pill.classList.add('placed')); // the first time it is simply there
-}
-addEventListener('resize', movePill);
-document.fonts?.ready.then(movePill);
+nav.append(...Object.values(places));
 
 function syncDueBadge() {
   const n = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0;
@@ -48,7 +38,7 @@ function drawNav(view) {
   nav.hidden = !place;
   document.body.classList.toggle('has-nav', !!place);
   for (const [key, el] of Object.entries(places)) key === place ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
-  if (place) { movePill(); syncDueBadge(); loadStudy().catch(() => {}); }
+  if (place) { syncDueBadge(); loadStudy().catch(() => {}); }
 }
 
 export function go(path, { replace = false } = {}) {
@@ -83,6 +73,13 @@ function route() {
 }
 
 addEventListener('popstate', route);
+// Any page's scroll: the bar gets its line, and the page's large title once that has gone under it.
+app.addEventListener('scroll', ({ target }) => {
+  const bar = app.querySelector('.topbar'), h1 = target.classList.contains('scroll') && target.querySelector('h1');
+  if (!bar || !target.classList.contains('scroll')) return;
+  bar.classList.toggle('scrolled', target.scrollTop > 2);
+  bar.classList.toggle('past', !h1 || h1.getBoundingClientRect().bottom < bar.getBoundingClientRect().bottom);
+}, { capture: true, passive: true });
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"]')) return;
   const box = document.querySelector('.ask textarea');
@@ -113,3 +110,4 @@ loadMemory().then(() => {
 });
 window.addEventListener('reminder', ({ detail: r }) => toast(`Reminder: ${r.text}`, 0));
 window.addEventListener('lesson-ready', ({ detail: l }) => { if (location.hash !== `#/l/${l.id}`) toast(`Your lesson on ${l.title} is ready`, 10e3, { label: 'Watch', onclick: () => go(`/l/${l.id}`) }); });
+window.addEventListener('limit', ({ detail }) => openPlus(detail)); // a plan's limit was reached, wherever it was

@@ -114,79 +114,76 @@ Nothing in xtool's docs mentions App Store or TestFlight upload. Apple's App Sto
 resource (reserve, upload the parts, commit) that is plain HTTPS and works from Linux with an API key, so upload
 does not need a Mac either. Steps for the test are in section 9.
 
-## 8. Billing: Paddle on the web, the stores in the apps
+## 8. Plus: Free credits, and a subscription by the month or the year
 
-One plan per student, whatever they paid with. Each provider reports subscription changes to `/api/billing/<name>`;
-`app/billing.mjs` stores them in `subscriptions` and the best paid-up one sets the plan. A plan bought in one place
-is changed or cancelled there: the web refuses a second subscription for a student who pays through a store, and the
-account sheet tells them where to manage it.
+One paid plan, **Plus**, sold by the month and by the year (`app/entitlements.mjs`):
 
-### Paddle (built)
+| | Free | Plus |
+|---|---|---|
+| Credits a month (a credit is one new lesson; also one made ahead for a course) | 5 | 30 |
+| Lessons already there, practice, mock exams, the plan | yes | yes |
+| Messages to the tutor a day | 30 | 250 |
+| Largest upload | 25 MB | 100 MB |
 
-Env: `PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICES` (`pri_…:plus,pri_…:pro`),
-`PADDLE_ENV` (`sandbox` until launch, then `live`). Checkout turns on only when the three secrets are set.
+**Prices (Ali confirms):** suggested $9.99 a month or $69.99 a year, which is $5.83 a month, 42% less. Prices are never in
+the code: the page shows what Paddle, the App Store or Google Play says, in the student's own currency. What it has to
+cover: a new topic lesson costs about $0.21 and a lesson on a question $0.08; a tutor message is $0.0004. A student who
+uses all 30 credits on topics nobody opened before costs $6.30 that month, more than a yearly plan brings in after a
+store's 15%; that is rare, and rarer the more topics have a lesson. A free student costs at most about $1 to $2 a month.
+
+One subscription per student, whatever they paid with: it is changed and cancelled where it was bought, and the account
+sheet says where. The web refuses a second subscription to someone who pays through a store. Deleting an account cancels
+a web subscription at once; a store's can only be cancelled by the student, and the app says so before it deletes.
+
+`APP_CONTACT_EMAIL` is shown on `/terms`, `/privacy` and `/refunds`. Paddle and both stores want those pages and an
+address. **Ali reads the three pages before launch** (`app/public/*.html`): they promise a refund within 14 days, name
+DeepSeek and Modal as the companies that process data, and set the age at 13.
+
+### Paddle, on the web
+
+Env: `PADDLE_WEBHOOK_SECRET`, `PADDLE_API_KEY`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICES` (`pri_…:month,pri_…:year`),
+`PADDLE_ENV` (`sandbox` until launch, then `live`). Plus is on sale on the web only when the first four are set. When a
+price changes, add the new one before the old one: new checkouts use the first, and the old one stays known.
 
 Ali sets up, in the sandbox first (sandbox-login.paddle.com), then again in live:
-1. Products Plus and Pro, each with a monthly price (yearly too if wanted). Their `pri_` ids go in `PADDLE_PRICES`.
-2. A notification destination: URL `<APP_PUBLIC_URL>/api/billing/paddle`, events `subscription.created`,
-   `subscription.updated`, `subscription.canceled`, `subscription.past_due`, `subscription.paused`. Its secret key
-   is `PADDLE_WEBHOOK_SECRET`.
+1. One product, Plus, with a monthly and a yearly price. Their ids go in `PADDLE_PRICES`.
+2. A notification destination: URL `<APP_PUBLIC_URL>/api/billing/paddle`, every `subscription.` event. Its secret key is
+   `PADDLE_WEBHOOK_SECRET`.
 3. An API key with transaction write, subscription read and write, and customer portal session write.
 4. A client-side token (`PADDLE_CLIENT_TOKEN`).
-5. Live only: website approval (domain, terms, privacy and refund pages) and a default payment link.
+5. Live only: website approval (domain, `/terms`, `/privacy`, `/refunds`) and a default payment link.
 
-How it works: the server creates a Paddle transaction with the student's id in `custom_data` and the price from
-`PADDLE_PRICES`; the browser opens it with Paddle.js. The webhook signature (`Paddle-Signature`, HMAC-SHA256 over
-`ts:body`, 5-minute window, several `h1` allowed while a secret rotates) is checked before anything is read. Plan
-changes use proration now (`prorated_immediately`); Ali can pick another mode. The CSP allows `cdn.paddle.com`
-scripts and Paddle's checkout frames.
+How it works: the server creates a transaction with the student's id in `custom_data` and the price from
+`PADDLE_PRICES`; the browser opens it with Paddle.js. The webhook's signature is checked before anything is read. A monthly
+subscriber can move to yearly and pays the difference at once; from yearly to monthly, they cancel and start again when the
+year ends. Cancelling, the card and invoices are on Paddle's own portal.
 
-### App Store and Google Play: RevenueCat (Ali's choice; server side built)
+### App Store and Google Play, through RevenueCat (Ali's choice)
 
-Both stores make in-app purchase the only way to sell a digital subscription inside the app in Turkey. Fees at
-Ali's size:
-- **Apple:** 15% with the App Store Small Business Program (under $1M a year; you must enrol). Apple's page also
-  names 10% for some cases (EU alternative terms, subscriptions after their first year); not confirmed for Turkey.
-- **Google:** 15% on auto-renewing subscriptions in Turkey and most countries. In the US, UK, EEA, Australia and
-  Japan since mid 2026 it is 10% plus a 5% billing fee, the same 15% in total.
-- **Paddle on the web:** 5% + 50¢.
+Both stores make their own purchase the only way to sell a subscription inside the app in Turkey, for 15% at Ali's size
+(on Apple's side after enrolling in the Small Business Program). RevenueCat is one API for both, free up to $2,500 of
+tracked revenue a month, then 1%. The subscriptions stay Apple's and Google's, so leaving RevenueCat loses nobody.
 
-Two ways to check store purchases on the server:
+Env: `REVENUECAT_WEBHOOK_SECRET`, `REVENUECAT_API_KEY` (a secret API key, v1), and the public SDK keys
+`REVENUECAT_IOS_KEY` and `REVENUECAT_ANDROID_KEY`.
 
-| | Direct (StoreKit 2 and Play Billing) | RevenueCat |
-|---|---|---|
-| App side | A Capacitor purchase plugin per store, restore, upgrades, pending and deferred purchases | `@revenuecat/purchases-capacitor`, one API for both stores |
-| Server side | Apple: App Store Server Notifications v2 (signed JWS, verify the chain to Apple's root) plus the App Store Server API. Google: Real-time developer notifications through Google Cloud Pub/Sub, then `purchases.subscriptionsv2` with a service account; purchases must be acknowledged within 3 days | One webhook adapter (about 40 lines): HMAC-signed (`X-RevenueCat-Webhook-Signature`) or a shared Authorization header |
-| Linking to the student | `appAccountToken` (Apple) and `obfuscatedAccountId` (Google) | The app logs in with our user id (`app_user_id`) |
-| Cost | Free | Free up to $2,500 tracked revenue a month, then 1% |
-| Code to keep | Several hundred lines on two APIs that change | Small |
+How it works: the app logs in to RevenueCat with the student's id. A webhook only says whose purchases changed; the server
+then reads what that student has now (`GET /v1/subscribers/<id>`) and keeps that. So a purchase, a renewal, a refund, a
+failed payment with its grace period, a pause, and a purchase restored on another account are all the same case. After a
+purchase or Restore purchases the app asks the server to do this at once (`POST /api/account/purchases`).
 
-Ali chose RevenueCat for the two stores; Paddle goes straight to our server for the web and is not connected to
-RevenueCat, so RevenueCat tracks store revenue only. The store subscriptions stay Apple's and Google's, so moving to
-direct checks later loses no subscriber.
-
-How the adapter reads RevenueCat's events (`REVENUECAT_WEBHOOK_SECRET`, URL `<APP_PUBLIC_URL>/api/billing/revenuecat`):
-- The signature (`X-RevenueCat-Webhook-Signature: t=…,v1=…`, HMAC-SHA256 over `t.body`, 5-minute window) is checked first.
-- `app_user_id` is the student's id; anonymous RevenueCat ids are ignored.
-- Plan from entitlements: `pro` wins over `plus`. An event with neither is refused, so RevenueCat retries and shows it.
-- Purchase, renewal, plan change, extension and an auto-renew cancellation keep access until `expiration_at_ms`.
-  A billing issue keeps it until the grace period ends. Expiration ends it; a refund (cancel reason
-  `CUSTOMER_SUPPORT`) ends it at once.
-- Transfers are ignored, so set the project's restore behaviour to keep purchases with the original App User ID.
-
-What Ali sets up for the stores:
+What Ali sets up:
 - **App Store Connect:** Apple Developer Program ($99 a year); accept the Paid Apps agreement and add bank and tax
-  details; enrol in the Small Business Program; create the app and a subscription group with Plus and Pro (prices
-  per country, TRY for Turkey); an In-App Purchase key (.p8) and issuer id for server checks; the App Store Server
-  Notifications URL (v2), which is RevenueCat's if RevenueCat is used.
-- **Play Console:** developer account ($25 once) and identity check; a payments profile; the app with Plus and Pro
-  subscriptions and base plans; a Google Cloud Pub/Sub topic for real-time notifications; a service account with
-  financial access invited to Play Console. A personal account needs a closed test with 12 testers opted in for 14
-  days in a row before it can publish to production.
-- **RevenueCat:** a project with both apps, the keys above, entitlements `plus` and `pro`, and a webhook
-  to `<APP_PUBLIC_URL>/api/billing/revenuecat` with HMAC signing on (its secret is `REVENUECAT_WEBHOOK_SECRET`);
-  restore behaviour set to keep purchases with the original App User ID. Free up to $2,500 tracked revenue a month,
-  then 1%.
+  details; enrol in the Small Business Program; create the app and one subscription group with the products
+  `plus_monthly` and `plus_yearly` (prices per country); an In-App Purchase key (.p8) for RevenueCat; RevenueCat's URL as
+  the App Store Server Notifications URL (v2). Put the links to `/terms` and `/privacy` in the app's description.
+- **Play Console:** developer account ($25 once) and identity check; a payments profile; the app with one subscription,
+  `plus`, with the base plans `monthly` and `yearly`; for moving between them, charge the prorated price at once; a service
+  account and a Pub/Sub topic for RevenueCat. A personal account needs a closed test with 12 testers for 14 days in a
+  row before it can publish.
+- **RevenueCat:** a project with both apps; an offering marked current with the Monthly and Annual packages; a webhook to
+  `<APP_PUBLIC_URL>/api/billing/revenuecat` with HMAC signing on. Leave the restore behaviour at its default (transfer to
+  the new account). The product or base plan id has to contain "year" or "annual" for a yearly plan to be read as one.
 
 ## 9. Phone apps (`mobile/`)
 
@@ -208,13 +205,8 @@ checks the token and the nonce and starts the usual session. Apple sign-in shows
   backwards (`com.googleusercontent.apps.…`). `App.entitlements` already asks for Sign in with Apple; turn the
   capability on for the app id in the Apple Developer account.
 
-**Purchases in the apps.** RevenueCat's SDK logs in with the student's id, so its webhook updates the right
-account. Setup in RevenueCat, besides section 8: an offering marked current whose packages are named `plus` and
-`pro` (the app buys the package with the plan's id), and the public SDK keys as `REVENUECAT_IOS_KEY` and
-`REVENUECAT_ANDROID_KEY` on the server (they are meant to ship inside apps). The account sheet then shows Get or
-Switch, Manage subscription (the store's own page) and Restore purchases. A plan bought on the website is
-changed on the website, and a store plan in its store; the sheet says which. Without the keys the app shows no
-buy buttons.
+**Purchases in the apps.** See section 8. Without the keys the app says that Plus is not on sale yet. Prices shown are the
+store's own, with the full price of a period first and the price a month under it, as Apple asks.
 
 **Building (needs a machine with the tools; none can run in this cloud setup):**
 ```

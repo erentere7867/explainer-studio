@@ -23,6 +23,11 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+/** One row of a list: what leads it (an icon's name or a mark), its name, a line under it, and what stands at its end. With
+ * onclick the row is a button. */
+export const item = ({ lead, title, sub, end, onclick, cls = '', ...attrs }) => h(onclick ? 'button' : 'div', { class: `item ${cls}`.trim(), onclick, ...attrs },
+  typeof lead === 'string' ? icon(lead) : lead, h('span', { class: 'what' }, h('b', {}, title), sub ? h('small', {}, sub) : null), typeof end === 'string' ? h('span', { class: 'end tabular' }, end) : end);
+
 export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Plays an element's entrance once: the class starts it and goes when it is over, so a later redraw does not play it again. */
@@ -91,16 +96,13 @@ const P = {
   pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M8.5 15.5h7M8.5 12h4"/>',
   send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.7-2.45 2.3-2.45 3.6M12 17h.01"/>',
-  sparkle: '<path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9Z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   share: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
-  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>',
   spinner: '<path d="M12 3a9 9 0 1 0 9 9"/>',
   pen: '<path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.6 18.8Z"/><path d="M13.5 7l3.5 3.5"/>',
   marker: '<path d="m9 15 6.5-11 4.5 2.6-6.5 11Z"/><path d="m9 15-1 4 3.5-1.4"/><path d="M4 21h16"/>',
@@ -112,7 +114,7 @@ const P = {
   lasso: '<path d="M12 4c5 0 9 2.5 9 5.5S17 15 12 15s-9-2.5-9-5.5S7 4 12 4Z" stroke-dasharray="3 2.6"/><path d="M7.5 14.2c-.8 1.4-.6 3.3.8 4.3 1.3.9 2.2 2 1.7 3.5"/>',
 };
 
-// The Grademaxx wordmark (one sprite; "maxx" takes the theme's accent).
+// The Grademaxx wordmark (one sprite).
 export function brand() {
   const wm = svg('svg', { class: 'wm', role: 'img', 'aria-label': 'Grademaxx' });
   wm.append(svg('use', { href: '/icons/wordmark.svg#wm' }));
@@ -192,7 +194,7 @@ export function menu(anchor, items, { label = 'Menu' } = {}) {
   let close = () => {};
   const box = h('div', { class: 'menu', role: 'menu', 'aria-label': label },
     items.map((it) => (it.sep ? h('hr') : h('button', { class: it.on ? 'on' : '', role: it.radio ? 'menuitemradio' : 'menuitem', 'aria-checked': it.radio ? String(!!it.on) : null,
-      onclick: () => { close(); it.onclick?.(); } }, it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('small', {}, it.hint) : null))));
+      onclick: () => { close(); it.onclick?.(); } }, it.icon ? icon(it.icon) : null, h('span', {}, it.label, it.hint ? h('small', {}, it.hint) : null)))));
   close = mountFloat(anchor, box, { focusAnchorOnClose: true });
   box.querySelector('button')?.focus();
   return close;

@@ -17,19 +17,20 @@ export function loadConfig(env = process.env) {
     GOOGLE_CLIENT_IDS: (env.GOOGLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
     /** The iOS app's own Google client id; its reversed form is the URL scheme in the iOS app (docs/launch-plan.md, section 9). */
     GOOGLE_IOS_CLIENT_ID: (env.GOOGLE_IOS_CLIENT_ID || '').trim(),
-    /** RevenueCat's public SDK keys for the phone apps (appl_… and goog_…); safe to send to the app. */
-    REVENUECAT_KEYS: { ios: env.REVENUECAT_IOS_KEY || '', android: env.REVENUECAT_ANDROID_KEY || '' },
     APPLE_CLIENT_IDS: (env.APPLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    /** Where students write to; the terms, privacy and refund pages show it. The stores and Paddle require one. */
+    CONTACT_EMAIL: (env.APP_CONTACT_EMAIL || '').trim(),
     MAIL: env.APP_MAIL || 'outbox',
     MAIL_FROM: env.APP_MAIL_FROM || '',
     /** What the whole server may spend on AI calls in a day, in dollars; students are told to come back tomorrow past it. */
     DAILY_USD_CAP: env.APP_DAILY_USD_CAP != null ? Number(env.APP_DAILY_USD_CAP) : 20,
-    /** Paddle web checkout turns on when all three secrets are set; PADDLE_PRICES maps price ids to plans ("pri_a:plus,pri_b:pro"). */
-    PADDLE: env.PADDLE_WEBHOOK_SECRET && env.PADDLE_API_KEY && env.PADDLE_CLIENT_TOKEN ? {
+    /** Paddle sells Plus on the web once its secrets are set; PADDLE_PRICES says which price is which ("pri_a:month,pri_b:year"). */
+    PADDLE: env.PADDLE_WEBHOOK_SECRET && env.PADDLE_API_KEY && env.PADDLE_CLIENT_TOKEN && env.PADDLE_PRICES ? {
       secret: env.PADDLE_WEBHOOK_SECRET, apiKey: env.PADDLE_API_KEY, clientToken: env.PADDLE_CLIENT_TOKEN,
-      prices: env.PADDLE_PRICES || '', env: env.PADDLE_ENV === 'live' ? 'live' : 'sandbox' } : null,
-    /** App Store and Google Play subscriptions arrive through RevenueCat's signed webhook. */
-    REVENUECAT: env.REVENUECAT_WEBHOOK_SECRET ? { secret: env.REVENUECAT_WEBHOOK_SECRET } : null,
+      prices: env.PADDLE_PRICES, env: env.PADDLE_ENV === 'live' ? 'live' : 'sandbox' } : null,
+    /** RevenueCat sells it in the phone apps; keys are its public SDK keys (appl_… and goog_…), safe to send to the app. */
+    REVENUECAT: env.REVENUECAT_WEBHOOK_SECRET && env.REVENUECAT_API_KEY ? { secret: env.REVENUECAT_WEBHOOK_SECRET, apiKey: env.REVENUECAT_API_KEY,
+      keys: { ios: env.REVENUECAT_IOS_KEY || '', android: env.REVENUECAT_ANDROID_KEY || '' } } : null,
     TRUST_PROXY: env.TRUST_PROXY === '1',
     ENGINE: env.APP_ENGINE || 'engine/lesson/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,

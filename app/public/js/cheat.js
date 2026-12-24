@@ -18,18 +18,18 @@ function markdown(d) {
 }
 
 export function cheatView(root, id, { course = false } = {}) {
-  const body = h('main', { class: 'page cheat-page' }), home = course ? `/c/${id}` : `/u/${id}`;
+  const body = h('main', { class: 'page wide cheat-page' }), home = course ? `/c/${id}` : `/u/${id}`;
   let data = null, alive = true;
-  const copy = h('button', { class: 'btn secondary sm', onclick: async () => { try { await navigator.clipboard.writeText(markdown(data)); toast('Copied as text.'); } catch { toast('Could not copy it here.'); } } }, icon('notes'), h('span', {}, 'Copy'));
-  root.replaceChildren(topBar({ title: 'Cheat sheet', back: { to: home, label: 'Back' }, actions: [copy, h('button', { class: 'btn primary sm', onclick: () => print() }, icon('print'), h('span', {}, 'Print or PDF'))] }).bar, h('div', { class: 'scroll' }, body));
+  const copy = h('button', { class: 'btn quiet sm', onclick: async () => { try { await navigator.clipboard.writeText(markdown(data)); toast('Copied as text.'); } catch { toast('Could not copy it here.'); } } }, icon('notes'), h('span', {}, 'Copy'));
+  root.replaceChildren(topBar({ title: 'Cheat sheet', back: { to: home, label: 'Back' }, actions: [copy, h('button', { class: 'btn secondary sm', onclick: () => print() }, icon('print'), h('span', {}, 'Print or PDF'))] }), h('div', { class: 'scroll' }, body));
   fill(body, skel(84), skel(220));
 
   function draw(d) {
     data = d;
     const full = d.ideas.filter((x) => x.key || x.formulas.length || x.slips.length), empty = d.ideas.filter((x) => !full.includes(x)), days = daysTo(d.exam);
-    const card = (title, ...kids) => h('section', { class: 'card cheat-card' }, h('h2', {}, title), ...kids);
-    fill(body, h('header', {}, h('h1', {}, d.title), h('p', { class: 'byline' }, [d.subject !== d.title && d.subject, days >= 0 && days != null && `Exam ${dayText(d.exam)}, ${countdown(days)}`, d.ready != null && `about ${d.ready}% ready`].filter(Boolean).join(' · '))),
-      full.length || d.formulas.length || d.questions.length ? null : h('div', { class: 'empty' }, h('b', {}, 'Nothing to put on it yet'), course ? 'It fills up from the lessons, slides and practice of this course.' : 'Make a lesson on one of the questions first.', h('div', { class: 'go' }, h('button', { class: 'btn primary sm', onclick: () => go(home) }, 'Back'))),
+    const card = (title, ...kids) => h('section', { class: 'cheat-card' }, h('h2', {}, title), ...kids);
+    fill(body, h('header', {}, h('h1', {}, d.title), h('p', { class: 'page-lead' }, [d.subject !== d.title && d.subject, days >= 0 && days != null && `Exam ${dayText(d.exam)}, ${countdown(days)}`, d.ready != null && `about ${d.ready}% ready`].filter(Boolean).join(', '))),
+      full.length || d.formulas.length || d.questions.length ? null : h('div', { class: 'empty' }, h('b', {}, 'Nothing to put on it yet'), course ? 'It fills up from the lessons, slides and practice of this course.' : 'Make a lesson on one of the questions first.'),
       h('div', { class: 'cheat-grid' }, full.map((x) => card([h('span', {}, x.name), h('i', { class: `st ${x.status}`, title: STATUS[x.status] }), x.lesson ? h('button', { class: 'icon-btn cheat-jump', 'aria-label': `Lesson on ${x.name}`, onclick: () => go(`/l/${x.lesson}`) }, icon('play')) : null],
         x.key ? h('p', { class: 'msg-body' }, ...math(x.key)) : null, x.formulas.length ? list(x.formulas) : null, x.slips.length ? h('div', { class: 'cheat-trap' }, icon('help'), h('div', {}, x.slips.map((s) => h('div', {}, `You ${s}`)))) : null)),
       d.formulas.length ? card('More formulas', list(d.formulas)) : null, d.constants.length ? card('Constants', list(d.constants)) : null, d.traps.length ? card('Watch out for', list(d.traps)) : null,

@@ -1,10 +1,10 @@
 // Calendar (#/calendar): the month at a glance: exams, the steps planned for the days ahead (worked out again on every
 // visit) and the reminders the tutor set. Tapping a day lists it.
-import { fill, h, icon, localDay, plural, toast } from './dom.js';
+import { fill, h, icon, item, localDay, plural, toast } from './dom.js';
 import { ask as askAgent } from './agent.js';
 import { go } from './main.js';
-import { countdown, dayText, daysTo, examLabel, stepRow } from './plan.js';
-import { api, friendly, loadStudy, store, subscribe } from './store.js';
+import { countdown, dayText, daysTo, examLabel, pairs, stepRow } from './plan.js';
+import { api, colourOf, friendly, loadStudy, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
 const REPEAT = { daily: 'every day', weekdays: 'on weekdays', weekly: 'every week' };
@@ -28,15 +28,15 @@ function reminderDays(r, from, to) {
 }
 
 export function calendarView(root, params) {
-  const body = h('main', { class: 'page cal-page' });
+  const body = h('main', { class: 'page wide' });
   const acct = topBar({ title: 'Calendar', back: { to: '/study', label: 'Study' } });
-  root.replaceChildren(acct.bar, h('div', { class: 'scroll' }, body));
+  root.replaceChildren(acct, h('div', { class: 'scroll' }, body));
 
   const now = new Date(), asked = /^\d{4}-\d\d-\d\d$/.test(params.get('day')) ? params.get('day') : localDay();
   let year = Number(asked.slice(0, 4)), month = Number(asked.slice(5, 7)) - 1, picked = asked, reminders = [], remindersLoaded = false;
   const head = h('header', { class: 'cal-head' }), grid = h('div', { class: 'cal-grid', role: 'grid' }), agenda = h('section', { class: 'cal-day', 'aria-live': 'polite' });
   const legend = h('p', { class: 'cal-legend' },
-    h('span', {}, h('i', { class: 'mark m-exam' }), 'Exam'), h('span', {}, h('i', { class: 'mark m-step' }), 'Study plan'), h('span', {}, h('i', { class: 'mark m-rem' }), 'Reminder'));
+    h('span', {}, h('i', { class: 'mark m-exam' }), 'Exam'), h('span', {}, h('i', { class: 'mark' }), 'Study plan'), h('span', {}, h('i', { class: 'mark m-rem' }), 'Reminder'));
   const intro = h('div', { class: 'cal-intro', hidden: true });
   fill(body, head, intro, h('div', { class: 'cal-layout' }, h('div', { class: 'cal-month' }, grid, legend), agenda));
 
@@ -47,7 +47,7 @@ export function calendarView(root, params) {
     const by = new Map(), add = (d, item) => { if (d >= from && d <= to) (by.get(d) || by.set(d, []).get(d)).push(item); };
     const courses = store.memory?.courses || [];
     for (const course of courses) for (const exam of course.exams || []) if (exam.date) add(exam.date, { type: 'exam', course, exam });
-    for (const d of store.study?.days || []) for (const step of d.steps) add(d.date, { type: 'step', step });
+    for (const d of store.study?.days || []) for (const step of pairs(d.steps)) add(d.date, { type: 'step', step });
     for (const r of reminders) for (const d of reminderDays(r, from, to)) add(d, { type: 'reminder', reminder: r });
     return by;
   }
@@ -59,7 +59,7 @@ export function calendarView(root, params) {
   }
 
   function draw() {
-    acct.sync();
+    
     const first = new Date(year, month, 1), lead = (first.getDay() + 6) % 7, start = new Date(year, month, 1 - lead);
     const weeks = Math.ceil((lead + new Date(year, month + 1, 0).getDate()) / 7);
     const cells = Array.from({ length: weeks * 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
@@ -77,7 +77,7 @@ export function calendarView(root, params) {
     intro.hidden = !store.loaded || !remindersLoaded || !!anything;
     if (!intro.hidden) {
       fill(intro, h('p', {}, 'Nothing planned yet. Add a course and its exam date to get a plan for each day, or ask your tutor to set it up.'),
-        h('button', { class: 'btn primary', onclick: () => askAgent('Plan my days') }, icon('tutor'), 'Plan with your tutor'));
+        h('button', { class: 'btn primary', onclick: () => askAgent('Plan my days') }, 'Plan with your tutor'));
     }
 
     const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
@@ -85,15 +85,15 @@ export function calendarView(root, params) {
       h('div', { class: 'cal-row cal-weekdays', role: 'row' }, weekdays.map((w) => h('span', { role: 'columnheader' }, w))),
       Array.from({ length: weeks }, (_, row) => h('div', { class: 'cal-row', role: 'row' }, cells.slice(row * 7, row * 7 + 7).map((d) => {
         const iso = dayOf(d), list = by.get(iso) || [], out = d.getMonth() !== month;
-        const has = (t) => list.some((x) => x.type === t);
+        const has = (t) => list.some((x) => x.type === t), exam = list.find((x) => x.type === 'exam');
         const open = list.filter((x) => x.type === 'step').length;
         const label = [longDay(iso), has('exam') ? 'exam' : null, open ? plural(open, 'study step') : null, has('reminder') ? 'reminder' : null].filter(Boolean).join(', ');
         return h('button', { class: `cal-cell${out ? ' out' : ''}${iso === today ? ' today' : ''}${iso === picked ? ' picked' : ''}${iso < today ? ' past' : ''}`,
           role: 'gridcell', 'aria-label': label, 'aria-pressed': String(iso === picked), onclick: () => { picked = iso; if (out) { year = d.getFullYear(); month = d.getMonth(); } draw(); } },
         h('span', { class: 'n tabular' }, d.getDate()),
-        list.length ? h('span', { class: 'marks', 'aria-hidden': 'true' },
-          has('exam') ? h('i', { class: 'mark m-exam' }) : null,
-          open ? h('i', { class: 'mark m-step' }) : null,
+        list.length ? h('span', { class: `marks ${colourOf(exam?.course.id)}`, 'aria-hidden': 'true' },
+          exam ? h('i', { class: 'mark m-exam' }) : null,
+          open ? h('i', { class: 'mark' }) : null,
           has('reminder') ? h('i', { class: 'mark m-rem' }) : null) : null);
       }))));
 
@@ -102,26 +102,18 @@ export function calendarView(root, params) {
 
   function drawDay(list, today) {
     const exams = list.filter((x) => x.type === 'exam'), steps = list.filter((x) => x.type === 'step'), rems = list.filter((x) => x.type === 'reminder');
-    const title = picked === today ? `Today, ${longDay(picked)}` : longDay(picked);
+    const title = picked === today ? 'Today' : longDay(picked), dot = (course) => h('i', { class: `dot ${colourOf(course)}` });
     if (!list.length) {
       return fill(agenda, h('h2', {}, title), h('p', { class: 'muted cal-none' }, picked < today ? 'Nothing was planned for this day.' : 'Nothing planned for this day.'));
     }
     fill(agenda, h('h2', {}, title),
-      exams.map(({ course, exam }) => {
-        return h('button', { class: 'cal-item is-exam', onclick: () => go(`/c/${course.id}`) },
-          h('i', { class: 'mark m-exam', 'aria-hidden': 'true' }),
-          h('span', { class: 'what' }, h('b', {}, `${course.name}: ${examLabel(exam)}`), h('small', {}, countdown(daysTo(exam.date)))),
-          icon('chevron'));
-      }),
-      steps.length ? h('ol', { class: 'today-steps' }, steps.map(({ step }, i) => h('li', {}, stepRow(step, { next: picked === today && !i })))) : null,
-      rems.map(({ reminder: r }) => h('div', { class: 'cal-item is-rem' },
-        h('i', { class: 'mark m-rem', 'aria-hidden': 'true' }),
-        h('span', { class: 'what' }, h('b', {}, r.text), h('small', { class: 'tabular' }, [clock(r.at), REPEAT[r.repeat]].filter(Boolean).join(', '))),
-        h('button', { class: 'btn quiet sm', onclick: async (e) => {
+      h('div', { class: 'list' }, exams.map(({ course, exam }) => item({ lead: dot(course.id), title: `${course.name} ${examLabel(exam).toLowerCase()}`, sub: `Exam ${countdown(daysTo(exam.date))}`, end: icon('chevron'), onclick: () => go(`/c/${course.id}`) })),
+        steps.map(({ step }) => stepRow(step, { lead: dot(step.course) })),
+        rems.map(({ reminder: r }) => item({ lead: 'clock', title: r.text, sub: [clock(r.at), REPEAT[r.repeat]].filter(Boolean).join(', '), end: h('button', { class: 'btn quiet sm', onclick: async (e) => {
           e.currentTarget.disabled = true;
           try { await api(`/api/reminders/${r.id}`, { method: 'DELETE' }); reminders = reminders.filter((x) => x.id !== r.id); toast('Reminder cancelled.'); draw(); }
           catch (err) { e.currentTarget.disabled = false; toast(friendly(err)); }
-        } }, r.repeat ? 'Stop' : 'Cancel'))));
+        } }, r.repeat ? 'Stop' : 'Cancel') }))));
   }
 
   draw();

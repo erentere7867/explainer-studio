@@ -21,11 +21,15 @@ Sentence case, friendly and plain. No jargon, no exclamation marks. Say what hap
 
 ## UI
 
-- Dark Studio look by default; Studio-only rules use `:root:not([data-look])`. Use the tokens and components in
-  `app/public/css/app.css`; no one-off colours or sizes.
-- Touch first. Check 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways).
-- Fewer, larger elements. Filled cards without outlines or shadows, rounded pill buttons. No glows, pastel or
-  gamified styling, no tracked caps.
+- The page is the lesson board: black, with things drawn on it. A light theme exists; everything is built from the tokens and
+  components in `app/public/css/app.css`, with no one-off colours or sizes.
+- Colour means a course (`colourOf()`, classes `.c1` to `.c6`: the inks lessons are drawn with), or right and wrong.
+  Everything else is white and grey.
+- A list is rows on the page with a hairline between them (`.list`, `item()` in `dom.js`), never a stack of boxes. A filled
+  shape is something to press or to write in.
+- A screen has one large title, one white button, and nothing said twice. Show a lesson by its own picture.
+- No sparkle icons, gradients, glows, tags around words, tracked caps, slogans, or gamified styling.
+- Touch first. Check 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways), dark and light.
 
 ## Review verdicts
 
