@@ -27,12 +27,11 @@ export function createAccountRoutes({ db, jobs, auth, billing, storeKeys = {} })
     if (p === '/api/account' && req.method === 'DELETE') {
       if (isOwner(user)) return reply(res, 400, { error: 'the owner account cannot be deleted' });
       const userJobs = jobs.listForUser(user);
-      if (userJobs.some(isJobBusy)) return reply(res, 409, { error: 'A lesson is still being made. Delete your account once it is done.' });
+      if (userJobs.some(isJobBusy)) return reply(res, 409, { error: 'An upload is still being read. Delete your account in a moment.' });
       // Claim and unregister every job synchronously in one turn before awaiting disk cleanup, preventing TOCTOU.
       const results = await Promise.all(userJobs.map((job) => jobs.deleteJob(job)));
       const failed = results.find((r) => !r.ok);
-      if (failed) return reply(res, failed.status, { error: 'A lesson is still being made. Delete your account once it is done.' });
-      await jobs.dropPrivateShares(userJobs.map((j) => j.id));
+      if (failed) return reply(res, failed.status, { error: 'An upload is still being read. Delete your account in a moment.' });
       db.deleteUser(user.id);
       auth.endSession(req, res);
       return reply(res, 200, { ok: true });

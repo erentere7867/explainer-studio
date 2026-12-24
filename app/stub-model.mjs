@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-const call = (name, args, i = 0) => ({ index: i, id: `call-${Date.now()}-${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+export const call = (name, args, i = 0) => ({ index: i, id: `call-${Date.now()}-${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const QUESTION = (idea, k) => ({ text: `A crate of mass {{m}} kg is pushed with acceleration {{a}} m/s². What net force acts on it? (version ${k})`, given: { m: [2, 40, 1], a: [1, 9, 0.5] }, steps: ['Newton: $F = ma$.', '$F = {{m}} \\times {{a}} = {{F}}$ N.'],
   python: "F = m * a\nmistake('divided', m / a, 'divided the mass by the acceleration')\nmistake('added', m + a, 'added the two')\nmistake('weight', m * 9.8, 'used g instead of the acceleration')\nanswer(F, unit='N')", idea });
 
@@ -21,21 +21,20 @@ export function answer({ messages, tools }) {
     return { text: JSON.stringify({ is_study_question: true, material_type: 'notes', title: 'Physiology 201', subject: 'physiology', summary: 'How cells signal.', formulas: [], traps: [], exams: [{ kind: 'midterm', title: 'Midterm', date: '2999-01-21' }], syllabus: true,
       topics: ['Cell membranes', 'Nerve signals, muscle contraction'].map((title, i) => ({ id: `t0${i + 1}`, type: 'topic', title, summary: title, knows: '', concepts: [title.toLowerCase()], depth: 'short' })) }) };
   }
-  if (system.startsWith('A tutor is about to teach')) return { text: JSON.stringify({ question: `What does ${/IDEA: (.+?)(?: \(|\n|$)/.exec(said)[1]} say?`, right: 'The right one', wrong: ['A mix-up', 'Half of it'] }) };
+  if (system.startsWith('You are about to teach a whole subject')) return { text: 'Vectors are bold. Blue: vectors.' };
   if (system.startsWith('Read uploaded')) return { text: JSON.stringify({ is_study_question: true, material_type: 'questions', title: 'Midterm 2023', subject: 'Physics', paper: { how: 'Open-ended: one long problem in three parts, a symbolic result first.', minutes: 90 }, questions: [{ text: 'A sphere of radius $a$ holds a charge density $\\rho = kr$. Find $E$ inside and outside.', topic: "Gauss's law" }, { text: 'Find the work done by $F = (y, x)$ along $y = x^2$ from (0,0) to (1,1).', topic: 'Line integrals' }] }) };
   if (!tools) return { text: '{}' };
   if (said.startsWith('[The app, not the student]')) return { text: JSON.stringify({ summary: 'They tried the app.', changes: [{ action: 'add', text: 'Uses the Griffiths textbook.' }], knows: [], lacks: [] }) };
   if (last.role === 'tool') return { text: last.content.startsWith('Error') ? `That did not work: ${last.content.slice(7)}` : 'Done. Anything else?' };
   const message = said.replace(/^\[UPDATE\][\s\S]*?\n\n/, '').replace(/^(?:\[(?:On the page|The lesson switch|With a photo)[^\n]*(?:\n|$))+/, '').split('STUDENT: ').at(-1).trim(), m = (re) => re.exec(message)?.[1]?.trim();
+  const told = /^!(\w+) (\{.*\})$/s.exec(message); // "!exam {…}": that call, as written
+  if (told) return { tools: [{ ...call(told[1], {}), function: { name: told[1], arguments: told[2] } }] };
   if (said.includes('SCREEN')) {
     const id = /^- (\S+) \[/m.exec(said)?.[1];
     if (/Check my/.test(message)) return { text: 'The first line is right. The second drops a factor. <verdict status="wrong" mistake="forgot the factor 1/2"/>' };
-    if (/draw/i.test(message)) return { text: 'Look:\n<draw on="s">\narrow((0, 0), (0, V), "new")\n</draw>\nThe arrow is new. <draw>\nnothing_like_this()\n</draw>\nThat is all. <circle target="s.new"/>' };
-    if (/slower/i.test(message)) return { text: 'Here it is in smaller steps. <offer kind="slower" request="smaller steps" go="yes">Slower</offer>' };
-    return { text: `Look at ${id ? `<circle target="${id}"/>` : ''}this part first. With 12.01 L the numbers agree: <calc expr="V/n" unit="L/mol"/>. <seek board="1"/>` };
+    if (/draw/i.test(message)) return { text: 'Look:\n<draw>\narrow((0, 0), (0, 2), "new")\n</draw>\nThe arrow is new. <draw>\nnothing_like_this()\n</draw>\nThat is all. <circle target="new"/>' };
+    return { text: `Look at ${id ? `<circle target="${id}"/>` : ''}this part first. The numbers agree: <calc expr="12.01/0.5" unit="L/mol"/>. <seek part="1"/>` };
   }
-  const told = /^!(\w+) (\{.*\})$/s.exec(message); // "!exam {…}": that call, as written
-  if (told) return { tools: [{ ...call(told[1], {}), function: { name: told[1], arguments: told[2] } }] };
   if (m(/teach me (.+?)[.?!]*$/i)) return { tools: [call('lesson', { ideas: m(/teach me (.+?)[.?!]*$/i).split(/ and |, /) })] };
   if (/quiz me|practi[sc]e/i.test(message)) return { tools: [call('practise', { ideas: m(/on (.+?)[.?!]*$/i) ? [m(/on (.+?)[.?!]*$/i)] : [] })] };
   if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };
@@ -59,6 +58,7 @@ export function startStubModel({ port = 0, reply = () => null } = {}) {
     const a = reply(body) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
     if (a.status) { res.writeHead(a.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'stub' })); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (a.reasoning) send({ delta: { reasoning_content: a.reasoning } });
     for (const piece of a.text?.match(/[\s\S]{1,24}/g) || []) { send({ delta: { content: piece } }); if (a.delay) await new Promise((ok) => setTimeout(ok, a.delay)); }
     if (a.tools) send({ delta: { tool_calls: a.tools } });
     send({ delta: {}, finish_reason: a.tools ? 'tool_calls' : 'stop' });

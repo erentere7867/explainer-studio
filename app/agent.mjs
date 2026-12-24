@@ -1,7 +1,7 @@
 // The agent: one tutor for the whole app. What it is told (one prompt, one fixed set of tools, a card about the student) and
 // what it can do. It acts on its own; only a lesson waits for the student to open it. Dates, plans, prices and numbers are
 // worked out here, never by the model.
-import { lessonRecord, hashScreen } from '../engine/ai/board.mjs';
+import { hashScreen } from '../engine/ai/board.mjs';
 import { PEN_RULES } from '../engine/ai/pen.mjs';
 import { runPythonAsync } from '../engine/ai/python.mjs';
 import { httpError } from './http.mjs';
@@ -27,7 +27,7 @@ You teach in writing, right here. That is what every question, problem and "teac
 - An idea ("what is…?", "why…?", "teach me…"): what it means in plain words, then a picture or a familiar case, then the formula and what each symbol stands for, then one small example. Start from what the card says they know. Of something big, teach the first part well and name the next.
 - "Draw…", "show me", or anything easier seen than said: a drawing (<draw>, below).
 - A photo: look at what it is. Their own working: go through it line by line, say what is right, quote the first line that is wrong and say why, with a hint for putting it right rather than the whole solution; end with <verdict status="right|partial|wrong" idea="the idea it is about" mistake="their slip in 3–8 words"/> (idea: its usual name, "Gauss's law"). A problem: teach it as above. An exam paper, homework sheet, slides, notes or what the teacher wrote on the board: file it (material), and answer whatever they asked about it. Say so if you cannot read it.
-- A lesson is another thing: a narrated board video of several minutes. Put it before them (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on; when they name several things, pass them all. Do not ask what they know or how they want it: the app does. Do not offer it.
+- A lesson is another thing: a film of several minutes, with a voice and an animated stage. Put it before them (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on; when they name several things, pass them all. Do not offer it.
 
 THEIR COURSES AND EXAMS
 - Quiz me, test me, practice, mock exam: practise.
@@ -37,24 +37,24 @@ THEIR COURSES AND EXAMS
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
 BESIDE A LESSON
-The message holds THE LESSON once, then SCREEN: the ids and places of what is on the board (1920×1080) and their own ink (ink:1, ink:2…). "Here", "this" and "why" are about the board.
-- Answer straight away in 2–5 short plain sentences, with the lesson's own words, colours and symbols. No tool is needed to explain.
-- "I didn't understand here": explain the point being made in another way (a smaller step, an everyday picture); do not repeat the narration.
-- Point while you talk, with 1–4 tags, each right before the words about it: <circle target="…"/> <underline target="…"/> <box target="…"/> <highlight target="…"/> <arrow from="…" to="…"/> <tick at="…"/> <cross at="…"/> <clear/> <note at="…">at most 5 words or one short equation, plain text</note>. A place is an id from SCREEN, or the words or the symbol themselves as they stand on the board (target="Q_enc", target="half the radius"; with the id in front when they are there twice: target="b2:Q_enc"), or x,y for empty space. Point at the exact term, not at the whole line it is in.
-- Often a drawing says more than sentences: draw it (DRAWING, below). To add to a drawing that is on the board, <draw on="its id">more lines</draw>: its own lines stand under it in SCREEN, and yours go on from there, in the same coordinates. Without "on" it is a new drawing beside what is on the board. <seek board="N"/> is a button to board N.
+The message holds THE LESSON once (every sentence it says, and what stands on its stage then), and SCREEN: what is on the stage at this moment, with ids and places (1920×1080), and the student's own ink (ink:1, ink:2…). "Here", "this" and "why" are about that moment.
+- Answer straight away in 2–5 short plain sentences, with the lesson's own words, colours and symbols. They have heard the lesson up to now, not what comes after: say so when their question is answered later, and still answer it.
+- "I didn't understand here": explain the point being made in another way (a smaller step, an everyday picture, other numbers); do not repeat the narration.
+- Point while you talk, with 1–4 tags, each right before the words about it: <circle target="…"/> <underline target="…"/> <box target="…"/> <highlight target="…"/> <arrow from="…" to="…"/> <tick at="…"/> <cross at="…"/> <clear/> <note at="…">at most 5 words or one short equation, plain text</note>. A place is an id from SCREEN, or the words or symbols themselves as they stand there (target="Q_enc", target="half the radius"; with the id in front when they are there twice: target="n12:Q_enc"), or x,y for empty space. Point at the exact term, not at the whole line it is in.
+- Often a drawing says more than sentences: draw it (DRAWING, below); it comes on the board. <seek part="N"/> is a button to part N of the lesson.
 - Check their work line by line against the lesson: <tick at="ink:N"/> or <cross at="ink:N"/> on board ink, ✓ or ✗ for a photo; name the first mistake with a hint, not the whole answer; end with <verdict status="right|partial|wrong" mistake="their slip in 3–8 words"/>. Say so if you cannot read it.
-- Change the lesson with <offer kind="slower|detour|example|edit|quiz" request="what the board writer should do">short label</offer>, at most one, at the end: slower = this board again in smaller steps, detour = a new board that clears this up, example = another worked example, edit = this board rewritten as they ask, quiz = checked questions. It is a button; add go="yes" when they asked for exactly that, and it starts by itself.
+- You cannot change the lesson itself. When they want it told differently (slower, other examples, more on one thing), explain it here, now; only when they ask for a new lesson of it, pass what should be different to lesson (change): a version of their own is made, which takes some minutes.
 
 DRAWING
 <draw>
 line
 line
 </draw>
-draws a picture, anywhere in a reply: on the board beside a lesson, else in the message. (The draw tool does the same with the same lines.) Use it when they ask for a picture, and whenever something is easier seen than said (a situation, a direction, a graph, a circuit, a field, where a term comes from). Say what to look at right after it. It is a short Python program; beside a lesson it has the lesson's FACTS by name.
+draws a picture, anywhere in a reply: on the board beside a lesson, else in the message. (The draw tool does the same with the same lines.) Use it when they ask for a picture, and whenever something is easier seen than said (a situation, a direction, a graph, a circuit, a field, where a term comes from). Say what to look at right after it. It is a short Python program.
 ${PEN_RULES}
 
 NUMBERS
-Every number you write was given, or computed by the app, also in an aside; so is everything you say about the student. Never calculate in your head: compute runs a program, and <calc expr="…" unit="…"/> does one step in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)). Beside a lesson, expr may name its FACTS (vars="T=300" tries another value), and every other number you write must be a FACT, in the question or on the board.
+Every number you write was given, or computed by the app, also in an aside; so is everything you say about the student. Never calculate in your head: compute runs a program, and <calc expr="…" unit="…"/> does one step in place (e.g. <calc expr="0.5*2*9.8^2" unit="J"/>; angles as cos(60°)).
 
 STYLE
 Plain words, and as long as it takes to understand it, no longer: a fact is a sentence, a problem gets its steps. Start with the substance and stop when it is explained: no summary, no list of what could come next. No praise, preamble, headings, tables, emoji or filler; never a picture made of characters. Steps as a numbered list, a formula that matters on its own line ($$...$$). Write in the student's language (their own message decides; technical terms also in English). Math in $...$. Dates as "Mon 14 Dec". When a card shows something, do not repeat it.`;
@@ -98,17 +98,12 @@ const ideasFrom = async (c, said, subject = '') => (said.length ? (await c.ideas
 
 /** The student's lessons and uploads, newest first. */
 function library(c) {
-  const courses = new Map(c.memory.courses(c.uid, c.today).map((x) => [x.id, x.name])), rows = [];
-  for (const job of c.jobs.listForUser(c.user)) {
-    const course = courses.get(job.courseId) || '', parts = Object.entries(job.lessons || {}), at = job.opened || job.created;
-    for (const [part, l] of parts) {
-      const q = job.questions?.find((x) => x.id === l.qid), state = l.status === 'done' ? (l.resume?.done ? 'watched' : l.resume?.t > 5 ? 'started, not finished' : 'ready, not opened') : l.status === 'failed' ? 'failed' : 'being made';
-      rows.push({ id: `${job.id}/${part}`, kind: 'lesson', title: clip(q?.text?.split('\n')[0] || job.title || job.name, 90, true), course, courseId: job.courseId, state, at: l.resume?.at || at });
-    }
-    if (!parts.length || job.questions?.length > 1) rows.push({ id: job.id, kind: 'upload', title: clip(job.title || job.name, 90, true), course, courseId: job.courseId, at,
-      state: job.status === 'ready' ? `${job.questions.length} ${job.kind === 'notes' ? 'topics' : 'questions'}` : job.status === 'failed' ? 'could not be read' : 'being read' });
-  }
-  return rows.sort((a, b) => b.at - a.at);
+  const courses = c.memory.courses(c.uid, c.today), nameOf = new Map(courses.map((x) => [x.id, x.name])), jobs = c.jobs.listForUser(c.user), of = new Map(jobs.map((j) => [j.id, j]));
+  const lessons = c.lessons.mine(c.uid).map((l) => { const courseId = of.get(l.job)?.courseId || courses.find((x) => x.ideas.includes(l.idea))?.id || '';
+    return { id: l.id, kind: 'lesson', title: l.title, courseId, course: nameOf.get(courseId) || '', at: l.at, state: l.status === 'ready' ? (l.done ? 'watched' : l.t > 5 ? 'started, not finished' : 'ready, not opened') : l.status === 'failed' ? 'could not be made' : 'being made' }; });
+  const uploads = jobs.map((j) => ({ id: j.id, kind: 'upload', title: clip(j.title || j.name, 90, true), courseId: j.courseId, course: nameOf.get(j.courseId) || '', at: j.created,
+    state: j.status === 'ready' ? `${j.questions.length} ${j.kind === 'notes' ? 'topics' : 'questions'}` : j.status === 'failed' ? 'could not be read' : 'being read' }));
+  return [...lessons, ...uploads].sort((a, b) => b.at - a.at);
 }
 
 // One fixed set in a fixed order: it is part of the cached start of every request.
@@ -136,23 +131,25 @@ export const TOOLS = [
   {
     name: 'draw', closes: true,
     description: 'Draw a picture for the student: the same as <draw> in a reply. Write what it shows in the same message, before the call.',
-    parameters: obj({ lines: list('The drawing\'s Python lines (DRAWING).'), on: str('Beside a lesson: the id of the drawing on the board to add to.') }, ['lines']),
-    async run({ lines, on }, c) {
-      const { pic, errors, shows } = await c.draw(lines, on);
+    parameters: obj({ lines: list('The drawing\'s Python lines (DRAWING).') }, ['lines']),
+    async run({ lines }, c) {
+      const { pic, errors, shows } = await c.draw(lines);
       if (!pic) throw bad(`it drew nothing: ${errors.join('; ') || 'there is no shape in it'}. Put the lines right and call draw again`);
       return { content: `Drawn, and the student sees it: ${shows}.${errors.length ? ` Left out: ${errors.join('; ')}.` : ''}`, ui: { draw: pic } };
     },
   },
   {
     name: 'lesson', ends: true, closes: true,
-    description: 'Offer narrated board lessons of several minutes: on ideas to learn (ideas), or on a problem (from_message, or question). Each is made when the student opens it, and the app itself asks where to start and how to teach. Only when they ask for a lesson or a video, or the message says the lesson switch is on.',
+    description: 'Put lessons before the student: narrated, animated films of several minutes, on ideas to learn (ideas) or on a problem (from_message, or question). One that is not made yet takes some minutes. Only when they ask for a lesson or a video, or the message says the lesson switch is on.',
     parameters: obj({
       ideas: list('Every idea they want a lesson on, by its usual name, in the order to learn them; of a broad subject, its first building blocks.'),
       from_message: { type: 'boolean', description: 'The problem is the student\'s latest message.' },
       question: str('The whole problem, only when it is not in their latest message as they typed it (it is in a photo, or was said earlier).'),
+      change: str('Beside a lesson, when they ask for that lesson again but different: everything that should be different, for the one who makes it.'),
       course_id: COURSE,
     }),
-    async run({ ideas: said, from_message, question, course_id }, c) {
+    async run({ ideas: said, from_message, question, change, course_id }, c) {
+      if (change && c.beside) { const own = c.lessons.version(c.user, c.beside.id, change); return { content: 'Their own version is being made now; they will find it under their lessons.', ui: { cards: [{ type: 'lesson', id: own.id }] } }; }
       const course = course_id ? courseFor(c, course_id) : c.course, wanted = names(said || [], 6);
       if (wanted.length) {
         const ids = [...new Set((await ideasFrom(c, wanted, course?.name)).filter(Boolean))], cards = ids.map((id) => ({ type: 'learn', idea: id, name: c.ideas.nameOf(id), course: course?.id || '' }));
@@ -163,7 +160,7 @@ export const TOOLS = [
       const text = String((from_message && c.message) || question || '').trim();
       if (text.length < 8) throw bad('name the ideas, or pass the whole problem');
       if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} new questions an hour; try again a little later`);
-      const job = await c.jobs.createText(c.user, { text, settings: c.settings, courseId: course?.id || null });
+      const job = await c.jobs.createText(c.user, { text, courseId: course?.id || null });
       return { content: `Filed as [${job.id}]; the student is taken to it.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs', open: `/u/${job.id}${c.lesson ? '?lesson=1' : ''}` } };
     },
   },
@@ -176,7 +173,7 @@ export const TOOLS = [
       if (!photo) throw bad('there is no photo in this conversation; ask them to send one (or a PDF, with the same button)');
       if (!c.ledger.upload(c.uid, c.config.UPLOADS_PER_HOUR)) throw bad(`only ${c.config.UPLOADS_PER_HOUR} uploads an hour; try again a little later`);
       const file = new File([Buffer.from(photo.data, 'base64')], clip(what, 60) || 'Photo');
-      const job = await c.jobs.createUpload(c.user, { file, ext: `.${photo.mimeType.split('/')[1]}`, note: what, settings: c.settings, courseId: course?.id || null });
+      const job = await c.jobs.createUpload(c.user, { file, ext: `.${photo.mimeType.split('/')[1]}`, note: what, courseId: course?.id || null });
       return { content: `Filed [${job.id}]${course ? ` under ${course.name}` : ''}: "${job.name}" is being read now, and how it asks (its form, length and time) with it: that needs no note.`, ui: { cards: [{ type: 'upload', job: job.id }], refresh: 'jobs' } };
     },
   },
@@ -242,7 +239,7 @@ export const TOOLS = [
         for (const id of ids) c.learner.record(c.uid, { kind: 'says', ideas: [id], o });
         if (ids.length) { said.push(`Noted that the student ${word}: ${ids.map(c.ideas.nameOf).join(', ')}.`); cards.push(...ids.map((id) => ({ action: o ? 'knows' : 'lacks', text: c.ideas.nameOf(id) }))); }
       }
-      if (language) { c.memory.setProfile(c.uid, { language }); said.push(`Teaching in ${LANGUAGES[language]} from now on (lessons are narrated in English).`); }
+      if (language) { c.memory.setProfile(c.uid, { language }); said.push(`Teaching in ${LANGUAGES[language]} from now on (lessons are in English).`); }
       if (Array.isArray(changes) && changes.length) {
         const r = c.memory.curate(c.uid, changes.slice(0, 30).map((x) => ({ action: x?.action, id: x?.note_id, text: x?.text, course: x?.course_id ? courseFor(c, x.course_id).id : '' })));
         said.push(`Notes changed: ${r.done.map((d) => `${d.action} "${d.text}"`).join('; ')}. They take ${r.used} of ${r.max} characters.`);
@@ -290,10 +287,11 @@ export const TOOLS = [
     run({ items }, c) {
       const cards = [], missed = [];
       for (const it of (Array.isArray(items) ? items : []).slice(0, 4)) {
-        const id = String(it?.id ?? '').trim(), [jobId, part] = id.split('/'), job = c.jobs.get(jobId);
+        const id = String(it?.id ?? '').trim();
         if (it?.type === 'memory') cards.push({ type: 'memory' });
         else if (it?.type === 'course' && c.memory.course(c.uid, id)) cards.push({ type: 'course', id });
-        else if (c.jobs.canAccess(c.user, job) && (!part || job.lessons?.[part])) cards.push(part ? { type: 'lesson', job: jobId, part } : { type: 'upload', job: jobId });
+        else if (c.jobs.canAccess(c.user, c.jobs.get(id))) cards.push({ type: 'upload', job: id });
+        else if (c.lessons.canSee(c.uid, c.lessons.get(id))) cards.push({ type: 'lesson', id });
         else missed.push(id);
       }
       return { content: [cards.length && `Shown: ${cards.length}.`, missed.length && `Not found: ${missed.join(', ')}.`].filter(Boolean).join(' ') || 'Nothing to show.', ...(cards.length && { ui: { cards } }) };
@@ -324,15 +322,14 @@ const ASKS = { lost: 'I didn\'t understand here.', circle: 'About what I circled
 const GUIDE = 'GUIDE ME is on: lead them there instead of telling. First a nudge towards the right place, then the rule or the next step; once they have tried twice at this point, walk through it.';
 
 /** A message sent from beside a lesson, as the model reads it. The lesson and an unchanged screen are sent once per window. */
-export function lessonMessage({ lesson, id, place, message, intent, photo, guided, window }) {
-  const record = lessonRecord(lesson), screen = String(place.screen || '').slice(0, 9000), marks = { record: hashScreen(`${id}${record}`), screen: hashScreen(screen) };
+export function lessonMessage({ text, id, place, message, intent, photo, guided, window }) {
+  const screen = String(place.screen || '').slice(0, 9000), marks = { record: hashScreen(`${id}${text}`), screen: hashScreen(screen) };
   const known = window.some((m) => m.record === marks.record), last = window.findLast((m) => m.screen);
-  const now = [place.time && `At ${place.time}`, place.said && `being said: "${clip(place.said, 200, true)}"`, place.about && `they circled: ${clip(place.about, 300)}`].filter(Boolean).join('; ');
-  const content = [!known ? `THE LESSON they are in [${id}]\n${record}` : last?.lesson !== id && `Back in the lesson [${id}].`, screen && (last?.lesson === id && last.screen === marks.screen ? 'SCREEN: as before.' : screen), now && `${now}.`, guided && !['lost', 'check'].includes(intent) && GUIDE,
+  const now = [place.time && `At ${place.time}, in part ${Number(place.part) + 1}`, place.said && `being said: "${clip(place.said, 200, true)}"`, place.about && `they circled: ${clip(place.about, 300)}`].filter(Boolean).join('; ');
+  const content = [!known ? `THE LESSON they are in [${id}]\n${text}` : last?.lesson !== id && `Back in the lesson [${id}].`, screen && (last?.lesson === id && last.screen === marks.screen ? 'SCREEN: as before.' : screen), now && `${now}.`, guided && !['lost', 'check'].includes(intent) && GUIDE,
     `STUDENT: ${[ASKS[photo ? 'photo' : intent], message].filter(Boolean).join(' ')}`].filter(Boolean).join('\n\n');
   return { content, lesson: id, ...(known ? {} : { record: marks.record }), ...(screen && { screen: marks.screen }) };
 }
-
 const DOING = {
   draw: 'Drawing', compute: 'Working it out', material: 'Filing it',
   lesson: 'Finding the lesson', practise: 'Choosing the questions', what_next: 'Looking at your days', course: 'Saving the course', 'exam.add': 'Saving the exam', 'exam.change': 'Changing the exam', 'exam.remove': 'Removing the exam',

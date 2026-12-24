@@ -1,7 +1,7 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
 const listeners = new Set();
-export const store = { jobs: [], loaded: false, settings: [], styles: {}, expectedBoards: null, account: null, memory: null, study: null };
-export const LONG = { teach: 'Step by step', explain: 'Explain as we go', quick: 'Quick', topic: 'Lesson' };
+/** jobs: what they sent in; lessons: those they opened, the latest first. */
+export const store = { jobs: [], lessons: [], loaded: false, account: null, memory: null, study: null };
 /** Where a student stands on an idea, in words. */
 export const STATUS = { new: 'Not started', weak: 'Needs work', learning: 'Learning', fading: 'Fading', secure: 'Secure' };
 export const COUNTED = { new: 'not started', weak: 'to work on', learning: 'being learned', fading: 'fading', secure: 'secure' };
@@ -55,12 +55,7 @@ export async function streamJson(path, body, onEvent, { signal } = {}) {
   if (buf.trim()) flush(buf.split('\n'));
 }
 
-export const nounOf = (j) => (j?.kind === 'topic' ? 'lesson' : j?.kind === 'notes' ? 'study notes' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
-export function hrefOf(j) {
-  const part = j?.kind === 'topic' && Object.entries(j.lessons || {}).find(([, l]) => l.status !== 'failed')?.[0];
-  return part ? `/l/${j.id}/${part}` : `/u/${j.id}`;
-}
-
+export const nounOf = (j) => (j?.kind === 'notes' ? 'study notes' : (j?.questions?.length || 0) > 1 ? 'question set' : 'question');
 export function whyFailed(error) {
   const m = String(error || '');
   if (/server restart/i.test(m)) return 'It was interrupted. Start it again.';
@@ -89,13 +84,12 @@ export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 
 // SSE library stream with automatic polling fallback
 const newer = (mine, theirs) => (mine && (mine.rev || 0) > (theirs.rev || 0) ? mine : theirs);
 const jobsChanged = (prev, next) => prev.length !== next.length || next.some((j, i) => prev[i].id !== j.id || (prev[i].rev || 0) !== (j.rev || 0));
-const isBusy = () => store.jobs.some((j) => j.status === 'reading' || Object.values(j.lessons || {}).some((l) => ['queued', 'running'].includes(l.status)));
+const isBusy = () => store.jobs.some((j) => j.status === 'reading') || store.lessons.some((l) => ['waiting', 'making'].includes(l.status));
 
-function setLibrary(jobs) {
-  const mine = new Map(store.jobs.map((j) => [j.id, j]));
-  const next = jobs.map((j) => newer(mine.get(j.id), j));
-  const changed = !store.loaded || jobsChanged(store.jobs, next);
-  store.jobs = next;
+function setLibrary({ jobs, lessons = [] }) {
+  const mine = new Map(store.jobs.map((j) => [j.id, j])), next = jobs.map((j) => newer(mine.get(j.id), j));
+  const changed = !store.loaded || jobsChanged(store.jobs, next) || JSON.stringify(lessons) !== JSON.stringify(store.lessons);
+  Object.assign(store, { jobs: next, lessons });
   if (changed) { store.loaded = true; emit(); }
 }
 
@@ -110,7 +104,7 @@ function upsert(j) {
 function remove(id) { store.jobs = store.jobs.filter((j) => j.id !== id); emit(); }
 
 export async function refresh() {
-  try { setLibrary((await api('/api/jobs')).jobs); } catch (e) { console.warn(e); }
+  try { setLibrary(await api('/api/jobs')); } catch (e) { console.warn(e); }
   rearm();
 }
 
@@ -129,8 +123,9 @@ export function listen() {
     const seen = (msg = true) => { worked ||= msg; errors = 0; clearTimeout(alive); alive = setTimeout(poll, 45e3); };
     const on = (type, f) => es.addEventListener(type, (m) => { seen(); f(JSON.parse(m.data)); });
     seen(false);
-    on('library', (d) => setLibrary(d.jobs));
+    on('library', setLibrary);
     on('job', upsert);
+    on('lesson', keepLesson);
     on('removed', (d) => remove(d.id));
     on('reminder', (r) => window.dispatchEvent(new CustomEvent('reminder', { detail: r })));
     on('status', (d) => {
@@ -146,34 +141,37 @@ export function listen() {
 
 export const job = (id) => store.jobs.find((j) => j.id === id);
 
-export function recentLessons() {
-  const out = [];
-  for (const j of store.jobs) {
-    for (const [part, l] of Object.entries(j.lessons || {})) {
-      out.push({ job: j, part, lesson: l, question: j.questions?.find((x) => x.id === l.qid), at: l.resume?.at || l.started || j.created });
-    }
-  }
-  return out.sort((a, b) => b.at - a.at);
+// Lessons
+export const lessonOf = (id) => store.lessons.find((l) => l.id === id);
+/** The lessons made for the questions of an upload. */
+export const lessonsFor = (jobId, qid = null) => store.lessons.filter((l) => l.job === jobId && (!qid || l.qid === qid));
+export const courseOfLesson = (l) => (l && (store.memory?.courses.find((c) => c.covers.some((x) => x.id === l.idea)) || courseOf(job(l.job)))) || null;
+/** A lesson as the server just told it; how far the student got here is newer than what a message on its way says. */
+function keepLesson(l) {
+  const had = lessonOf(l.id);
+  store.lessons = [{ ...had, ...l, ...(had?.t > (l.t || 0) && { t: had.t }) }, ...store.lessons.filter((x) => x !== had)].sort((a, b) => (b.at || 0) - (a.at || 0));
+  emit(); rearm();
+  if (l.status !== 'ready' || !had || had.status === 'ready') return;
+  loadStudy({ force: true }).catch(() => {});
+  window.dispatchEvent(new CustomEvent('lesson-ready', { detail: l }));
+}
+/** Asks for a lesson: { idea } or { topic } with a courseId, or { job, qid }. It is there, or being made. */
+export async function askLesson(body) { const { lesson } = await apiJson('/api/lessons', 'POST', body); keepLesson(lesson); return lesson; }
+/** The same lesson, made again the way this student wants it. */
+export async function ownLesson(id, request) { const { lesson } = await apiJson(`/api/lessons/${id}/version`, 'POST', { request }); keepLesson(lesson); return lesson; }
+export async function removeLesson(id) { await api(`/api/lessons/${id}`, { method: 'DELETE' }); store.lessons = store.lessons.filter((l) => l.id !== id); emit(); }
+export function saveProgress(id, t) {
+  const body = JSON.stringify({ t }), url = `/api/lessons/${id}/progress`, l = lessonOf(id);
+  if (l) Object.assign(l, { t, at: Date.now(), done: l.done || t >= 0.85 * l.dur });
+  if (document.visibilityState === 'hidden' && navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
+  else fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
 }
 
 // Device settings & theme
 const KEY = 'es-settings';
 let values = pref(KEY, {});
-export const getSetting = (k) => {
-  const s = store.settings.find((x) => x.key === k), v = values[k];
-  if (v == null) return s?.default;
-  return s?.choices && !(v in s.choices) ? s.default : v;
-};
+export const getSetting = (k) => values[k];
 export const setSetting = (k, v) => { values[k] = v; setPref(KEY, values); };
-export const currentSettings = () => Object.fromEntries(store.settings.map((s) => [s.key, getSetting(s.key)]));
-
-export async function loadSettings() {
-  try {
-    const d = await api('/api/settings');
-    Object.assign(store, { settings: d.settings, styles: d.styles, expectedBoards: d.expectedBoards || null });
-    emit();
-  } catch (e) { console.warn(e); }
-}
 
 export async function loadAccount() {
   try {
@@ -272,13 +270,6 @@ export async function deleteAccount() { await api('/api/account', { method: 'DEL
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
 export const fetchMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
-/** A lesson on an idea (its id, or `topic`: its name in any words): { id, part }, or { ask } with what the student has to say first. */
-export async function startIdea(body) {
-  const r = await apiJson('/api/lessons', 'POST', { ...body, settings: currentSettings() });
-  if (r.job) upsert(r.job);
-  return r;
-}
-
 export const theme = () => { try { return localStorage.getItem('es-theme') || 'dark'; } catch { return 'dark'; } };
 export function setTheme(t) {
   try { localStorage.setItem('es-theme', t); } catch {}
@@ -296,19 +287,4 @@ export function setLook(l) {
   const root = document.documentElement;
   if (l === 'studio') delete root.dataset.look; else root.dataset.look = l;
   for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0b0c0f');
-}
-
-/** The same for a question of an upload. */
-export async function startLesson(jobId, qid, said) {
-  const r = await apiJson(`/api/jobs/${jobId}/lessons`, 'POST', { qid, ...said, settings: currentSettings() });
-  if (r.job) upsert(r.job);
-  return { ...r, id: jobId };
-}
-
-export function saveResume(jobId, part, t) {
-  const body = JSON.stringify({ t }), url = `/api/jobs/${jobId}/lessons/${part}/resume`;
-  if (document.visibilityState === 'hidden' && navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
-  else fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
-  const l = job(jobId)?.lessons?.[part];
-  if (l) l.resume = { t, at: Date.now(), done: Boolean(l.resume?.done || (l.status === 'done' && t >= 0.8 * l.seconds)) };
 }

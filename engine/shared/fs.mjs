@@ -1,15 +1,9 @@
-// Shared atomic file I/O, JSON reading, per-key serialization, ffmpeg piping, and bounded LRU cache.
+// Files written whole or not at all, JSON read without throwing, ffmpeg on a pipe, and a bounded cache.
 import { spawn } from 'node:child_process';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 
 let tmpSeq = 0;
-
-export async function writeAtomic(path, data) {
-  const tmp = `${path}.${process.pid}.${++tmpSeq}.tmp`;
-  try { await writeFile(tmp, data); await rename(tmp, path); }
-  catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw e; }
-}
 
 export function writeAtomicSync(path, data) {
   const tmp = `${path}.${process.pid}.${++tmpSeq}.tmp`;
@@ -19,17 +13,6 @@ export function writeAtomicSync(path, data) {
 
 export const readJsonSafe = async (path, fallback = null) => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return fallback; } };
 export const readJsonSafeSync = (path, fallback = null) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; } };
-
-export function serially() {
-  const tails = new Map();
-  return (key, fn) => {
-    const next = (tails.get(key) || Promise.resolve()).catch(() => {}).then(fn);
-    const tail = next.catch(() => {});
-    tails.set(key, tail);
-    tail.finally(() => { if (tails.get(key) === tail) tails.delete(key); });
-    return next;
-  };
-}
 
 export function createLruCache(max = 256) {
   const map = new Map();

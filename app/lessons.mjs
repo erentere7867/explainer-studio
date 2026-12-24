@@ -1,0 +1,232 @@
+// The library of lessons. A topic has one lesson in each subject that teaches it, made once by the lesson agent (engine/lesson)
+// and given to every student. A student's own problems and own versions of a lesson are made the same way and stay theirs.
+import { randomBytes } from 'node:crypto';
+import { createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDear } from '../engine/ai/prices.mjs';
+import { writeNotebook } from '../engine/lesson/notebook.mjs';
+import { questionMark } from '../engine/shared/question.mjs';
+import { safeJsonParse } from '../engine/shared/text.mjs';
+import { quotaCheck } from './entitlements.mjs';
+import { httpError } from './http.mjs';
+import { clip, openSqlite } from './sqlite.mjs';
+
+const AHEAD = 3, WATCHED = 0.85, DEAR = 0.5; // dollars: a lesson that costs more than this is worth a look
+const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
+
+export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, onReady = () => {}, log = console.log }) {
+  const DIR = join(config.DATA, 'lessons'), { db, q } = openSqlite(appDb.db);
+  db.exec(`CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, idea TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', user TEXT, job TEXT, qid TEXT, mark TEXT, of TEXT, request TEXT, plan TEXT,
+      status TEXT NOT NULL DEFAULT 'waiting', label TEXT NOT NULL DEFAULT '', error TEXT, title TEXT NOT NULL, about TEXT, usd REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, ready_at INTEGER);
+    CREATE UNIQUE INDEX IF NOT EXISTS lessons_one ON lessons (idea, subject) WHERE user IS NULL;
+    CREATE INDEX IF NOT EXISTS lessons_job ON lessons (job, qid); CREATE INDEX IF NOT EXISTS lessons_mark ON lessons (mark) WHERE mark IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS lesson_seen (user TEXT NOT NULL, lesson TEXT NOT NULL, t REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (user, lesson));
+    CREATE INDEX IF NOT EXISTS lesson_seen_lesson ON lesson_seen (lesson);
+    CREATE TABLE IF NOT EXISTS lesson_ink (user TEXT NOT NULL, lesson TEXT NOT NULL, part INTEGER NOT NULL, strokes TEXT NOT NULL, PRIMARY KEY (user, lesson, part));
+    CREATE TABLE IF NOT EXISTS notebooks (subject TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);`);
+  const st = {
+    get: q('SELECT * FROM lessons WHERE id = ?'), topic: q('SELECT * FROM lessons WHERE idea = ? AND subject = ? AND user IS NULL'), elsewhere: q("SELECT * FROM lessons WHERE idea = ? AND user IS NULL AND status = 'ready' ORDER BY subject = ? DESC LIMIT 1"),
+    asked: q('SELECT * FROM lessons WHERE job = ? AND qid = ? ORDER BY created_at DESC LIMIT 1'), marked: q("SELECT * FROM lessons WHERE mark = ? AND status = 'ready' LIMIT 1"),
+    add: q('INSERT INTO lessons (id, idea, subject, user, job, qid, mark, of, request, plan, label, title, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    state: q('UPDATE lessons SET status = ?, label = ?, error = ? WHERE id = ?'), spent: q('UPDATE lessons SET usd = usd + ? WHERE id = ?'), ready: q("UPDATE lessons SET status = 'ready', label = '', error = NULL, title = ?, about = ?, ready_at = ? WHERE id = ?"),
+    drop: q('DELETE FROM lessons WHERE id = ?'), open: q("SELECT * FROM lessons WHERE status IN ('waiting', 'making') ORDER BY user IS NULL, created_at"), ids: q('SELECT id FROM lessons'),
+    done: q("SELECT * FROM lessons WHERE status = 'ready'"), told: q('UPDATE lessons SET about = ? WHERE id = ?'),
+    see: q('INSERT INTO lesson_seen (user, lesson, at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at'), progress: q('UPDATE lesson_seen SET t = ?, done = MAX(done, ?), at = ? WHERE user = ? AND lesson = ?'),
+    seen: q('SELECT * FROM lesson_seen WHERE user = ? AND lesson = ?'), viewers: q('SELECT user FROM lesson_seen WHERE lesson = ?'), forget: q('DELETE FROM lesson_seen WHERE user = ? AND lesson = ?'),
+    mine: q('SELECT l.*, s.t, s.done, s.at FROM lesson_seen s JOIN lessons l ON l.id = s.lesson WHERE s.user = ? ORDER BY s.at DESC LIMIT 300'),
+    ink: q('SELECT part, strokes FROM lesson_ink WHERE user = ? AND lesson = ?'), putInk: q('INSERT OR REPLACE INTO lesson_ink (user, lesson, part, strokes) VALUES (?, ?, ?, ?)'), dropInk: q('DELETE FROM lesson_ink WHERE user = ? AND lesson = ? AND part = ?'),
+    notebook: q('SELECT body FROM notebooks WHERE subject = ?'), putNotebook: q('INSERT OR REPLACE INTO notebooks (subject, body, at) VALUES (?, ?, ?)'),
+  };
+  const textOf = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
+  const dirOf = (id) => join(DIR, id), aboutOf = (l) => safeJsonParse(l?.about, null) || {};
+
+  // ── What a student sees ───────────────────────────────────────────────────────────────────────
+  const canSee = (uid, l) => Boolean(l && (!l.user || l.user === uid || st.seen.get(uid, l.id)));
+  /** A lesson as pages know it. `s`: how far this student got (none: never opened). */
+  function shown(l, s = null) {
+    const a = aboutOf(l);
+    const making = { label: l.label, error: l.error || undefined, position: Math.max(0, queue.findIndex((x) => x.id === l.id)) };
+    return { id: l.id, idea: l.idea, subject: l.subject, title: l.title, status: l.status, ...(l.status === 'ready' ? { goal: a.goal, dur: a.dur, parts: a.parts } : making),
+      ...(l.job && { job: l.job, qid: l.qid }), ...(l.of && { of: l.of, request: l.request }), ...(s && { t: s.t, done: Boolean(s.done), at: s.at }) };
+  }
+  const public_ = (uid, l) => shown(l, st.seen.get(uid, l.id));
+  function tell(l) { for (const { user } of st.viewers.all(l.id)) if (sse.clientCount(user)) sse.pushToUser(user, 'lesson', public_(user, l)); }
+  const setState = (l, status, label = '', error = null) => { st.state.run(status, label, error, l.id); Object.assign(l, { status, label, error }); tell(l); };
+
+  // ── Making them ───────────────────────────────────────────────────────────────────────────────
+  const queue = [];
+  let running = 0, closing = false;
+  function enqueue(l, first = false) { if (queue.some((x) => x.id === l.id)) return; queue[first ? 'unshift' : 'push'](l); pump(); }
+  /** Someone is waiting for it now: it goes before those made ahead. */
+  function hurry(l) { const i = queue.findIndex((x) => x.id === l.id); if (i > 0) queue.unshift(...queue.splice(i, 1)); pump(); }
+  /** One made ahead, with nobody waiting for it, is not made in the hours the model costs double. */
+  const canWait = (l) => isDear(config.LESSON_MODEL) && !st.viewers.get(l.id);
+  function pump() {
+    while (!closing && running < config.PARALLEL) {
+      const i = queue.findIndex((l) => !canWait(l));
+      if (i < 0) return;
+      const [l] = queue.splice(i, 1);
+      running++;
+      make(l).catch((e) => { if (closing) return; log(`lesson ${l.id} (${l.title}): ${e.message}`); setState(l, 'failed', '', clip(e.message, 300)); }).finally(() => { running--; pump(); });
+    }
+  }
+
+  const clock = setInterval(pump, 10 * 60e3);
+  clock.unref();
+
+  /** The subject a course is about: the one most of its ideas belong to. */
+  function subjectOf(course) {
+    const count = new Map();
+    for (const id of course?.ideas || []) { const s = ideas.get(id)?.subject; if (s) count.set(s, (count.get(s) || 0) + 1); }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  }
+  async function notebookOf(subject, list) {
+    const had = st.notebook.get(subject)?.body;
+    if (had || !subject) return had || '';
+    const r = await writeNotebook({ model: config.LESSON_MODEL, subject, lessons: list, log });
+    appDb.recordUsage({ userId: 'app', kind: 'notebook', model: config.LESSON_MODEL, usage: r.usage, ms: r.ms });
+    st.putNotebook.run(subject, r.text, Date.now());
+    return r.text;
+  }
+  /** What the lesson agent is told: the topic, its place in the subject, and what it can build on. */
+  async function briefOf(l) {
+    const base = { model: config.LESSON_MODEL, voice: config.VOICE, library: DIR, topic: l.title, subject: l.subject };
+    if (l.request) return { ...base, request: l.request };
+    if (l.qid) return { ...base, question: safeJsonParse(textOf(join(dirOf(l.id), 'question.json')), null) };
+    const about = (id) => { const x = st.topic.get(id, l.subject) || st.elsewhere.get(id, l.subject); return { name: ideas.nameOf(id), ...(x?.status === 'ready' && { id: x.id, summary: aboutOf(x).summary }) }; };
+    // The course that asked for it first knows the order; without one, the subject's own list.
+    const order = safeJsonParse(l.plan, null) || ideas.all().filter((x) => x.subject === l.subject).map((x) => x.id), list = [...new Set([...order, l.idea])], source = st.elsewhere.get(l.idea, l.subject);
+    return { ...base, notebook: await notebookOf(l.subject, list.map(ideas.nameOf)), lessons: list.map((id) => ({ ...about(id), ...(id === l.idea && { here: true }) })), needs: ideas.needsOf(l.idea).map(about),
+      ...(source && source.id !== l.id && { source: { id: source.id, subject: source.subject } }) };
+  }
+  async function make(l) {
+    const dir = dirOf(l.id), t0 = Date.now();
+    await mkdir(dir, { recursive: true });
+    setState(l, 'making', 'Getting started');
+    const from = l.of || (!existsSync(join(dir, 'session.json')) && !l.qid && st.elsewhere.get(l.idea, l.subject)?.id);
+    if (from && !existsSync(join(dir, 'parts'))) for (const f of ['parts', 'quiz.json']) await cp(join(dirOf(from), f), join(dir, f), { recursive: true }).catch(() => {});
+    if (!existsSync(join(dir, 'brief.json'))) await writeFile(join(dir, 'brief.json'), JSON.stringify(await briefOf(l), null, 1));
+    const out = createWriteStream(join(dir, 'log.txt'), { flags: 'a' }), payer = l.user || 'app';
+    let spent = 0, end = null;
+    const r = await runEngine([dir], { log: out, onEvent(e) {
+      if (e.type === 'stage' && e.label !== l.label) setState(l, 'making', e.label);
+      else if (e.type === 'cost') {
+        spent += Number(e.usd) || 0; st.spent.run(Number(e.usd) || 0, l.id);
+        appDb.recordUsage({ userId: payer, kind: 'lesson-work', jobId: l.id, part: e.stage, model: e.model, usage: { ...e, cost: e.usd }, ms: e.ms });
+      }
+      else if (e.type === 'done' || e.type === 'failed') end = e;
+    } });
+    out.end();
+    if (closing) return;
+    const about = safeJsonParse(textOf(join(dir, 'about.json')), null);
+    if (end?.type !== 'done' || !about) throw new Error(r.stalled ? 'nothing happened for too long' : end?.error || r.lastError || `it stopped (exit ${r.code})`);
+    about.needIds = l.qid ? [] : (await ideas.resolve(about.needs || [], { subject: l.subject })).filter((id) => id && id !== l.idea);
+    st.ready.run(l.qid || l.of ? about.title : l.title, JSON.stringify(about), Date.now(), l.id);
+    Object.assign(l, st.get.get(l.id));
+    const mins = (seconds) => `${Math.round(seconds / 60)} min`;
+    log(`lesson ${l.id} (${l.title}, ${l.subject || 'a problem'}) is ready: ${mins(about.dur)} long, $${spent.toFixed(3)}, made in ${mins((Date.now() - t0) / 1000)}${spent > DEAR ? ' (DEAR: look at its log.txt)' : ''}`);
+    tell(l);
+    onReady(l, st.viewers.all(l.id).filter((v) => !st.seen.get(v.user, l.id).t).map((v) => v.user));
+  }
+  function add({ idea = '', subject = '', user = null, job = null, qid = null, mark = null, of = null, request = null, plan = null, title }) {
+    const id = randomBytes(6).toString('hex');
+    st.add.run(id, idea, subject, user, job, qid, mark, of, request, plan && JSON.stringify(plan), WAITING, clip(title, 120), Date.now());
+    return st.get.get(id);
+  }
+  /** A student asked for it: it is in their list, and if it has to be made, it is made next. */
+  function give(uid, l) {
+    st.see.run(uid, l.id, Date.now());
+    if (l.status === 'failed') setState(l, 'waiting', WAITING);
+    if (l.status === 'waiting') { if (queue.some((x) => x.id === l.id)) hurry(l); else enqueue(l, true); }
+    return public_(uid, l);
+  }
+  /** A lesson that has to be made counts towards what the student's plan allows. */
+  function mayMake(user) {
+    const x = quotaCheck(appDb, user, 'lesson');
+    if (!x.ok) throw Object.assign(httpError(x.status, x.error), { upgrade: x.upgrade });
+    appDb.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
+  }
+  const forTopic = (idea, course) => { const subject = (course && subjectOf(course)) || ideas.get(idea)?.subject || ''; return { subject, lesson: st.topic.get(idea, subject) }; };
+
+  // A lesson recorded again with another voice (engine/lesson/cli.mjs) is as long as that voice takes.
+  for (const l of st.done.all()) {
+    const { dur, parts } = safeJsonParse(textOf(join(dirOf(l.id), 'about.json')), {}), a = aboutOf(l);
+    if (dur && dur !== a.dur) st.told.run(JSON.stringify({ ...a, dur, parts }), l.id);
+  }
+  // Lessons that were being made when the server stopped go on where they were.
+  for (const l of st.open.all()) enqueue(l);
+
+  return {
+    dirOf, canSee, subjectOf, get: (id) => st.get.get(String(id ?? '')) || null, about: aboutOf,
+    shown: public_, mine: (uid) => st.mine.all(uid).map((r) => shown(r, r)),
+    /** The lesson on an idea as this course teaches it, or null while there is none. */
+    topic: (uid, idea, course = null) => { const { lesson } = forTopic(idea, course); return lesson ? public_(uid, lesson) : null; },
+    /** Opens the lesson on an idea; the first student to want it has it made. */
+    open(user, { idea, course = null }) {
+      const { subject, lesson } = forTopic(idea, course);
+      if (lesson) return give(user.id, lesson);
+      mayMake(user);
+      return give(user.id, add({ idea, subject, plan: course?.ideas, title: ideas.nameOf(idea) }));
+    },
+    /** The lesson on a question of an upload: the student's own, or one that was made for the same question before. */
+    async explain(user, job, question) {
+      const had = st.asked.get(job.id, question.id), mark = questionMark(question, job.constants), same = !had && st.marked.get(mark);
+      if (had || same) return give(user.id, had || same);
+      mayMake(user);
+      const l = add({ idea: question.ideas?.[0] || '', subject: job.subject || '', user: user.id, job: job.id, qid: question.id, mark, title: clip(question.text.split('\n')[0], 110) });
+      await mkdir(dirOf(l.id), { recursive: true });
+      await writeFile(join(dirOf(l.id), 'question.json'), JSON.stringify({ ...question, constants: job.constants || '', ...(job.file && { file: join(config.DATA, 'jobs', job.id, job.file) }) }));
+      return give(user.id, l);
+    },
+    /** A lesson changed the way one student asked for it. It is theirs; everyone else keeps the lesson as it is. */
+    version(user, id, request) {
+      const l = st.get.get(id);
+      if (!canSee(user.id, l) || l.status !== 'ready') throw httpError(409, 'That lesson is not finished yet.');
+      mayMake(user);
+      return give(user.id, add({ idea: l.idea, subject: l.subject, user: user.id, job: l.job, of: l.id, request: clip(request, 800), title: l.title }));
+    },
+    /** Keeps the next lessons of a plan ready: `next` is [{ idea, course }], what the student has not learned yet, in order. */
+    ahead(user, next) {
+      let n = 0;
+      for (const { idea, course } of next.slice(0, AHEAD)) {
+        const { subject, lesson } = forTopic(idea, course);
+        if (lesson || !quotaCheck(appDb, user, 'lesson').ok) continue;
+        enqueue(add({ idea, subject, plan: course?.ideas, title: ideas.nameOf(idea) })); n++;
+      }
+      return n;
+    },
+    progress(uid, id, t) {
+      const l = st.get.get(id), dur = aboutOf(l).dur, s = st.seen.get(uid, id), done = dur && t >= WATCHED * dur;
+      if (!l || !dur) return null;
+      if (!s) st.see.run(uid, id, Date.now());
+      st.progress.run(Math.min(t, dur), done ? 1 : 0, Date.now(), uid, id);
+      if (done && !s?.done && l.idea) learner.record(uid, { kind: 'watched', ideas: [l.idea], job: id, ref: `lesson/${id}` });
+      return { done: Boolean(done || s?.done) };
+    },
+    /** Out of the student's list; a lesson that is only theirs is deleted. */
+    async remove(uid, id) {
+      st.forget.run(uid, id);
+      const l = st.get.get(id);
+      if (l?.user !== uid || BUSY.includes(l.status)) return;
+      st.drop.run(id);
+      await rm(dirOf(id), { recursive: true, force: true });
+    },
+    ink: (uid, id) => Object.fromEntries(st.ink.all(uid, id).map((r) => [r.part, safeJsonParse(r.strokes, [])])),
+    setInk: (uid, id, part, strokes) => (strokes.length ? st.putInk.run(uid, id, part, JSON.stringify(strokes)) : st.dropInk.run(uid, id, part)),
+    /** All the lesson says and shows, for the tutor. */
+    text: (id) => textOf(join(dirOf(id), 'lesson.md')),
+    stats: () => ({ running, waiting: queue.length }),
+    /** Removes the folders of lessons that are gone. */
+    async prune() {
+      const have = new Set(st.ids.all().map((r) => r.id));
+      let n = 0;
+      for (const name of await readdir(DIR).catch(() => [])) {
+        const s = !have.has(name) && await stat(join(DIR, name)).catch(() => null);
+        if (s && Date.now() - s.mtimeMs > 2 * 3600e3) { await rm(join(DIR, name), { recursive: true, force: true }); n++; }
+      }
+      return n;
+    },
+    close() { closing = true; queue.length = 0; clearInterval(clock); },
+  };
+}

@@ -2,8 +2,7 @@
 # Installs and (re)starts Grademaxx on Debian/Ubuntu, on the first free port from 8788.
 # Put keys in .env or pass on the command line:
 #   APP_OWNER_EMAIL=... DEEPSEEK_API_KEY=... (and for a public https address: APP_PUBLIC_URL, APP_MAIL=cloudflare,
-#   CF_ACCOUNT_ID, CF_EMAIL_TOKEN, APP_MAIL_FROM; see README), (plus narration: TTS_PROVIDER=modal + TTS_WORKER_URL + TTS_WORKER_TOKEN,
-#   or APP_TTS_MODEL=kokoro + KOKORO_WORKER_TOKEN, or GEMINI_API_KEY).
+#   CF_ACCOUNT_ID, CF_EMAIL_TOKEN, APP_MAIL_FROM; see README), (plus the voice: KOKORO_WORKER_URL, KOKORO_WORKER_TOKEN).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -11,14 +10,7 @@ ROOT=$(pwd)
 : "${APP_OWNER_EMAIL:?set APP_OWNER_EMAIL (the owner signs in with a code sent to it)}"
 if [[ "${APP_PUBLIC_URL:-}" == https://* ]] && [ "${APP_MAIL:-outbox}" = "outbox" ]; then echo "set APP_MAIL=cloudflare with CF_ACCOUNT_ID, CF_EMAIL_TOKEN and APP_MAIL_FROM: sign-in codes must be mailed on a public address"; exit 1; fi
 if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_MODEL:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_MODEL)"; exit 1; fi
-if [ "${APP_TTS_MODEL:-}" = "kokoro" ]; then
-  : "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN}"
-elif [ "${TTS_PROVIDER:-}" = "modal" ] || [ "${APP_TTS_MODEL:-}" = "libra-tts" ]; then
-  : "${TTS_WORKER_URL:?set TTS_WORKER_URL}"
-  : "${TTS_WORKER_TOKEN:?set TTS_WORKER_TOKEN}"
-else
-  : "${GEMINI_API_KEY:?set GEMINI_API_KEY, TTS_PROVIDER=modal, or APP_TTS_MODEL=kokoro}"
-fi
+: "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN (and KOKORO_WORKER_URL when the voice runs on another machine)}"
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 need() { command -v "$1" >/dev/null 2>&1; }
 
@@ -45,7 +37,7 @@ if [ "${EXPLAINER_PYTHON_SANDBOX:-}" = "docker" ] || { need docker && docker inf
 fi
 
 echo "== self-test"
-npm test --silent | tail -2
+npm test --silent | grep -E '^\S+ (pass|fail) '
 EXPLAINER_PYTHON_SANDBOX="${EXPLAINER_PYTHON_SANDBOX:-1}" node --input-type=module -e "import { runPythonAsync } from './engine/ai/python.mjs'; const r = await runPythonAsync('import sympy; print(sympy.sqrt(9))'); if (!r.ok || r.stdout.trim() !== '3') { console.error('Python sandbox failed:', r.error); process.exit(1); }"
 
 echo "== starting the app"

@@ -5,21 +5,19 @@
   "type": "module",
   "description": "An all-in-one study app: narrated board lessons, checked practice and one agent that knows the student.",
   "scripts": {
-    "test": "node engine/plan/selftest.mjs && node engine/ai/selftest.mjs && node app/accounts.selftest.mjs && node app/selftest.mjs",
+    "test": "node --test \"engine/**/*.test.mjs\" \"app/**/*.test.mjs\"",
     "app": "node app/server.mjs",
-    "try": "node app/stub-model.mjs 8889 & OPENAI_API_KEY=x APP_MODEL=openai:stub@http://127.0.0.1:8889/v1 APP_ENGINE=app/stub-engine.mjs APP_LIVE_CHECK=0 APP_DATA=${APP_DATA:-/tmp/grademaxx-try} APP_OWNER_EMAIL=owner@example.com APP_MAIL=outbox PORT=${PORT:-8890} node app/server.mjs"
+    "try": "node app/stub-model.mjs 8889 & OPENAI_API_KEY=x APP_MODEL=openai:stub@http://127.0.0.1:8889/v1 APP_ENGINE=app/stub-engine.mjs APP_DATA=${APP_DATA:-/tmp/grademaxx-try} APP_OWNER_EMAIL=owner@example.com APP_MAIL=outbox PORT=${PORT:-8890} node app/server.mjs"
   },
   "dependencies": {
     "@fontsource/caveat": "5.1.0",
     "@fontsource/host-grotesk": "5.3.1",
     "@fontsource/inter": "5.1.0",
     "@fontsource/jetbrains-mono": "5.3.1",
-    "ajv": "^8.17.1",
     "jsonrepair": "^3.12.0",
     "katex": "0.16.11",
     "perfect-freehand": "^1.2.3",
     "playwright": "1.63.0",
-    "three": "0.170.0",
     "undici": "^6.21.3",
     "web-push": "^4.0.0"
   }

@@ -1,7 +1,7 @@
 // Extracts study questions OR structured lecture notes/slides/syllabi from one streamed JSON object (items arrive one by one).
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
-import { fitTo } from '../plan/fit.mjs';
+import { fitTo } from './args.mjs';
 import { normalizeQuestion, questionText } from '../shared/question.mjs';
 import { LETTERS } from '../shared/text.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -48,7 +48,7 @@ Question rules:
 
 const STR = { type: 'string' }, STRS = { type: 'array', items: STR };
 const HEADER = { properties: { syllabus: { type: 'boolean' }, is_study_question: { type: 'boolean' }, is_study_material: { type: 'boolean' }, reject_reason: STR, material_type: STR, kind: STR, title: STR, subject: STR, summary: STR, constants: STR, formulas: STRS, traps: STRS,
-  exams: { type: 'array', items: { type: 'object', properties: { kind: STR, title: STR, date: STR } } }, paper: { type: 'object', properties: { how: STR, minutes: { type: 'number' } } }, questions: { type: 'array', items: { type: 'object' } }, topics: { type: 'array', items: { type: 'object' } } } };
+  exams: { type: 'array', items: { type: 'object', properties: { kind: STR, title: STR, date: STR } } }, paper: { type: 'object', properties: { how: STR, minutes: { type: 'number' } } }, questions: { type: 'array' }, topics: { type: 'array' } } };
 /** A date as YYYY-MM-DD, also from "22 December 2026", "22.12.2026" (day first) or a date with a time; null when it is none. */
 function isoDate(v) {
   const s = String(v ?? '').trim(), dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s), at = Date.parse(dmy ? `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : /\d{4}/.test(s) ? `${s} UTC` : '');
@@ -108,9 +108,7 @@ function normalizeTopic(raw, index, subject = '') {
   const text = [title, summary && `Covers: ${summary}`, knows && `Starting point: ${knows}`].filter(Boolean).join('\n');
   return {
     id, title, summary, knows, depth, concepts,
-    // Compatible with startLesson() topic pipeline
     text, options: [], topic: title,
-    teach: { topic: title, course: String(subject || '').slice(0, 80), knows: knows || summary || 'standard prerequisites', depth },
   };
 }
 
@@ -306,8 +304,7 @@ export async function extractQuestions({ file, text, note = '', llm, log = () =>
 }
 
 // ── Typed questions without a model call ───────────────────────────────────────────────────────
-// A student who types or pastes one clearly-posed problem does not need a model to read it back: the lesson can start
-// at once (its question board is compiled from the text). Anything ambiguous — several questions, notes, options mixed
+// A student who types or pastes one clearly-posed problem does not need a model to read it back. Anything ambiguous — several questions, notes, options mixed
 // with prose, plain non-STEM questions — returns null and goes to the reader as before.
 
 const OPTION_LINE = /^\(?([A-Ha-h])\s*[).:]\s+(.+)$/;

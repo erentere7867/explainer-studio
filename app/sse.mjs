@@ -51,10 +51,6 @@ export function createSseHub({ heartbeatMs = 20e3, maxPerUser = 12, maxTotal = N
       const msg = formatEvent(event, data, id);
       for (const res of set) safeWrite(uid, res, msg);
     },
-    pushAll(event, data, id = null) {
-      const msg = formatEvent(event, data, id);
-      for (const [uid, set] of clients) for (const res of set) safeWrite(uid, res, msg);
-    },
     clientCount: (userId) => (userId != null ? clients.get(String(userId))?.size || 0 : countAll()),
     closeAll() {
       clearInterval(timer);

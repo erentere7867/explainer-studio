@@ -4,9 +4,9 @@
 
 /** monthlyUsd caps what one student's AI calls may cost in a month, whatever the lesson count says. */
 export const PLANS = {
-  free: { id: 'free', name: 'Free', rank: 0, monthlyLessons: 15, dailyTurns: 30, monthlyUsd: 0.75, maxUploadMb: 25, features: ['15 new lessons a month', 'Lessons others already made, without limit', '30 tutor messages a day', 'Practice and review'] },
-  plus: { id: 'plus', name: 'Plus', rank: 1, monthlyLessons: 120, dailyTurns: 250, monthlyUsd: 5, maxUploadMb: 50, features: ['120 new lessons a month', '250 tutor messages a day', '50 MB uploads'] },
-  pro: { id: 'pro', name: 'Pro', rank: 2, monthlyLessons: 500, dailyTurns: 1000, monthlyUsd: 12, maxUploadMb: 100, features: ['500 new lessons a month', '1,000 tutor messages a day', '100 MB uploads'] },
+  free: { id: 'free', name: 'Free', rank: 0, monthlyLessons: 15, dailyTurns: 30, monthlyUsd: 0.75, maxUploadMb: 25, features: ['15 lessons made for you a month', 'Every lesson that is already there, without limit', '30 tutor messages a day', 'Practice and review'] },
+  plus: { id: 'plus', name: 'Plus', rank: 1, monthlyLessons: 120, dailyTurns: 250, monthlyUsd: 5, maxUploadMb: 50, features: ['120 lessons made for you a month', '250 tutor messages a day', '50 MB uploads'] },
+  pro: { id: 'pro', name: 'Pro', rank: 2, monthlyLessons: 500, dailyTurns: 1000, monthlyUsd: 12, maxUploadMb: 100, features: ['500 lessons made for you a month', '1,000 tutor messages a day', '100 MB uploads'] },
   owner: { id: 'owner', name: 'Owner', rank: 9, monthlyLessons: Infinity, dailyTurns: Infinity, monthlyUsd: Infinity, maxUploadMb: 100, features: ['Unlimited'] },
 };
 export const PAID = ['plus', 'pro'];

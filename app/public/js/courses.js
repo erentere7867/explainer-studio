@@ -4,29 +4,31 @@ import { ask as askAgent } from './agent.js';
 import { askBox } from './ask.js';
 import { examSheet } from './exam-sheet.js';
 import { fill, h, icon, menu, plural, toast } from './dom.js';
-import { uploadCard } from './home.js';
+import { lessonCard, uploadCard } from './home.js';
 import { go } from './main.js';
 import { coursesEditor } from './memory.js';
 import { countdown, dayText, daysTo, examLabel, practicePath, stepRow } from './plan.js';
 import { slipList } from './practice.js';
 import { confirmSheet, openIdea, renamePrompt, sheet } from './sheets.js';
-import { STATUS, addIdeas, courseOf, dropCourse, dropIdea, friendly, ideaOf, loadStudy, removeExam, setCourse, store, subscribe } from './store.js';
+import { STATUS, addIdeas, courseOf, courseOfLesson, dropCourse, dropIdea, friendly, ideaOf, loadStudy, removeExam, setCourse, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
 const jobsIn = (id) => store.jobs.filter((j) => (id === 'none' ? !courseOf(j) : j.courseId === id));
+/** The student's lessons of a course; one on a problem stands with its upload. */
+const lessonsIn = (id) => store.lessons.filter((l) => !l.job && (courseOfLesson(l)?.id || 'none') === id);
 const attempt = async (f, said) => { try { await f(); if (said) toast(said); return true; } catch (e) { toast(friendly(e)); return false; } };
 
 export function editCourses() { const close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] }); }
 
 function courseCard(c) {
-  const ready = store.study?.ready[c.id], n = jobsIn(c.id).length, next = c.exams.find((e) => daysTo(e.date) >= 0), d = next && daysTo(next.date);
+  const ready = store.study?.ready[c.id], n = jobsIn(c.id).length + lessonsIn(c.id).length, next = c.exams.find((e) => daysTo(e.date) >= 0), d = next && daysTo(next.date);
   return h('button', { class: 'course', onclick: () => go(`/c/${c.id}`) }, h('span', { class: 'course-name' }, h('b', {}, c.name), h('span', { class: 'course-line' }, [c.covers.length && plural(c.covers.length, 'idea'), n && plural(n, 'item')].filter(Boolean).join(', ') || h('span', { class: 'course-start' }, 'Add what it covers'))),
     ready == null ? null : h('span', { class: 'course-ideas' }, h('span', { class: 'meter', role: 'img', 'aria-label': `${ready}% ready` }, h('i', { style: { width: `${ready}%` } })), h('span', {}, `About ${ready}% ready`)),
     next ? h('span', { class: `course-exam${d <= 7 ? ' soon' : ''}` }, h('b', { class: 'tabular' }, `${examLabel(next)} ${dayText(next.date)}`), h('small', {}, countdown(d))) : null, icon('chevron'));
 }
 export function courseGrid() {
   if (!store.memory) return null;
-  const { courses } = store.memory, loose = jobsIn('none').length;
+  const { courses } = store.memory, loose = jobsIn('none').length + lessonsIn('none').length;
   if (!courses.length) return h('button', { class: 'course add', onclick: editCourses }, h('span', { class: 'course-name' }, h('b', {}, 'Add your courses'), h('span', { class: 'course-line' }, 'Add an exam date and get a study plan for every day.')), icon('chevron'));
   return h('div', { class: 'courses' }, courses.map(courseCard), loose ? h('button', { class: 'course', onclick: () => go('/c/none') }, h('span', { class: 'course-name' }, h('b', {}, 'No course'), h('span', { class: 'course-line' }, plural(loose, 'item'))), icon('chevron')) : null);
 }
@@ -66,10 +68,10 @@ export function courseView(root, id) {
   const slot = h('div'), rest = h('div');
   const draw = () => {
     top.sync();
-    const c = own ? store.memory?.courses.find((x) => x.id === id) : { name: 'No course', exams: [], covers: [] }, jobs = jobsIn(id), s = store.study;
+    const c = own ? store.memory?.courses.find((x) => x.id === id) : { name: 'No course', exams: [], covers: [] }, jobs = jobsIn(id), lessons = lessonsIn(id), s = store.study;
     if (!c) return fill(body, store.memory ? h('div', { class: 'empty' }, h('b', {}, 'Course not found'), 'It may have been removed.') : null);
     const ready = s?.ready[id], days = (s?.days || []).map((d) => ({ ...d, steps: d.steps.filter((x) => x.course === id) })).filter((d) => d.steps.length).slice(0, 5), slips = (s?.slips || []).filter((x) => c.covers.some((k) => k.id === x.idea));
-    const key = JSON.stringify([c, days, slips, ready, s?.ideas.length, jobs.map((j) => [j.id, j.rev])]);
+    const key = JSON.stringify([c, days, slips, ready, s?.ideas.length, jobs.map((j) => [j.id, j.rev]), lessons]);
     if (key === drawn || rest.querySelector('input:focus')?.value) return;
     drawn = key;
     title.textContent = c.name;
@@ -81,7 +83,7 @@ export function courseView(root, id) {
     fill(rest, days.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'The days ahead'), h('button', { class: 'link', onclick: () => go('/calendar') }, 'Calendar')),
       days.map((d, i) => h('div', { class: 'card day-card' }, h('h3', {}, d.date === s.days[0].date ? 'Today' : dayText(d.date, { weekday: 'long', day: 'numeric', month: 'short' })), h('ol', { class: 'today-steps' }, d.steps.map((x, k) => h('li', {}, stepRow(x, { next: !i && !k }))))))) : null,
     own ? coversSection(c) : null, slips.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Slips you keep making')), slipList(slips)) : null,
-    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons and material')), jobs.length ? h('div', { class: 'uploads' }, jobs.map(uploadCard)) : h('div', { class: 'empty' }, own ? 'What you make or send in for this course is kept here.' : 'Everything is filed under a course.')));
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons and material')), jobs.length + lessons.length ? h('div', { class: 'uploads' }, lessons.map(lessonCard), jobs.map(uploadCard)) : h('div', { class: 'empty' }, own ? 'What you make or send in for this course is kept here.' : 'Everything is filed under a course.')));
   };
   draw();
   loadStudy().catch(() => {});

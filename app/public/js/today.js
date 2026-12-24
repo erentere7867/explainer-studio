@@ -1,10 +1,10 @@
 // Home (#/): how long until the exam, the week, and today as a path: what is done, what is next, what follows.
 // Everything shown comes from the student's own exams, courses and work.
 import { ask as askAgent } from './agent.js';
-import { cleanQText, enter, fill, h, icon, plural, rich, skel } from './dom.js';
+import { enter, fill, h, icon, plural, rich, skel } from './dom.js';
 import { go } from './main.js';
 import { nextExam, runStep, stepRow, weekStrip } from './plan.js';
-import { loadStudy, recentLessons, store, titleOf } from './store.js';
+import { loadStudy, store } from './store.js';
 
 const STARTERS = ['Why does demand push prices up?', 'What happens when a nerve fires?', 'Solve x² − 4x + 3 = 0 step by step'];
 const SHOWN = 4; // steps after the open one; the calendar has the rest
@@ -13,22 +13,23 @@ const DONE = { watched: (d) => [`Watched ${d.name}`, ''], answer: (d) => [`Pract
 
 /** The lesson to go on with: the latest one left part way. */
 function unfinished() {
-  const r = recentLessons().find((x) => x.lesson.status === 'done' && !x.lesson.resume?.done && x.lesson.resume?.t > 3);
-  if (!r) return null;
-  const { job, part, lesson: l, question: q } = r, boards = Array.isArray(l.boards) ? l.boards : [], { t } = l.resume, dur = l.seconds || 0;
-  const left = dur > t ? Math.max(1, Math.round((dur - t) / 60)) : 0, pic = boards[Math.max(0, boards.findLastIndex((b) => b.t <= t))]?.id;
-  return { idea: l.ideas?.[0], title: cleanQText(q?.teach?.topic || q?.text?.split('\n')[0] || titleOf(job)), min: left && `${left} min left`, label: 'Continue',
-    pic: pic && `/lesson/${job.id}/${part}/thumb/${pic}.jpg`, done: dur ? Math.min(100, (100 * t) / dur) : 0, run: () => go(`/l/${job.id}/${part}`) };
+  const l = store.lessons.find((x) => x.status === 'ready' && !x.done && x.t > 5);
+  return l ? { idea: l.idea, title: l.title, min: `${Math.max(1, Math.round((l.dur - l.t) / 60))} min left`, label: 'Continue', pic: `/lesson/${l.id}/cover.jpg`, done: Math.min(100, (100 * l.t) / l.dur), run: () => go(`/l/${l.id}`) } : null;
 }
-const fromStep = (s) => ({ title: s.title, why: s.why, min: `${s.minutes} min`, label: 'Start', run: () => runStep(s) });
+/** The next step; a lesson that is ready shows what it looks like and what it is good for. */
+function fromStep(s) {
+  const l = s.lesson, ready = l?.status === 'ready';
+  return { title: s.title, why: ready && l.goal ? `Afterwards you can ${l.goal.charAt(0).toLowerCase()}${l.goal.slice(1).replace(/\.$/, '')}` : l && !ready ? 'your lesson is being made now' : s.why, min: `${s.minutes} min`, label: 'Start', run: () => runStep(s), ...(ready && { pic: `/lesson/${l.id}/cover.jpg` }) };
+}
 
 function nowCard(x) {
-  const why = x.why && x.why !== 'not started' ? h('p', {}, sentence(x.why)) : null;
-  const start = h('button', { class: 'btn primary block', onclick: () => { start.disabled = true; Promise.resolve(x.run()).finally(() => { start.disabled = false; }); } }, icon('play'), x.label);
+  const why = x.why && x.why !== 'not started' ? h('p', {}, rich(sentence(x.why))) : null;
+  const run = (e) => { const b = e.currentTarget; b.disabled = true; Promise.resolve(x.run()).finally(() => { b.disabled = false; }); };
+  const start = x.pic ? h('button', { class: 'pic', 'aria-label': `${x.label}: ${x.title}`, onclick: run }, h('img', { src: x.pic, alt: '', onerror: (e) => e.target.remove() }), h('span', { class: 'go' }, icon('play'), x.label), x.done ? h('i', { style: { width: `${x.done}%` } }) : null)
+    : h('button', { class: 'btn primary block', onclick: run }, icon('play'), x.label);
   return h('li', { class: 'path-item now' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'path-body' },
     h('div', { class: 'path-line' }, h('b', {}, rich(x.title)), h('span', { class: 'tabular' }, x.min)),
-    !x.pic && !why ? start : h('div', { class: 'card path-card' }, x.pic ? h('button', { class: 'pic', 'aria-label': `${x.label} ${x.title}`, onclick: x.run }, h('img', { src: x.pic, alt: '', onerror: (e) => { e.target.closest('.path-card').classList.add('bare'); e.target.parentElement.remove(); } }), h('i', { style: { width: `${x.done}%` } })) : null,
-      h('div', { class: 'path-go' }, why, start))));
+    x.pic || why ? h('div', { class: 'card path-card' }, x.pic ? [start, why] : [why, start]) : start));
 }
 
 function path(steps) {
@@ -77,7 +78,7 @@ export function createToday() {
   if (!store.study) load();
   function draw() {
     if (!store.memory || !store.study || !store.loaded) return;
-    const lesson = recentLessons().find((x) => x.lesson.status === 'done')?.lesson, k = JSON.stringify([new Date().toDateString(), store.memory, store.study, store.jobs.length, lesson?.resume]);
+    const k = JSON.stringify([new Date().toDateString(), store.memory, store.study, store.jobs.length, store.lessons[0]]);
     if (k === key) return;
     key = k;
     const exam = nextExam(), steps = store.study.days[0]?.steps || [];

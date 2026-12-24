@@ -1,24 +1,20 @@
-// The student's uploads and lessons: the library and its live updates, sending something in, starting a lesson on an idea.
+// The student's uploads: the library and its live updates, and sending something in.
 import { extname } from 'node:path';
 import { MIME } from '../../engine/ai/extract.mjs';
-import { QUESTION_STYLES } from '../../engine/plan/schema.mjs';
-import { settingsFor } from '../../engine/settings.mjs';
 import { planOf, quotaCheck } from '../entitlements.mjs';
 import { httpError, parseMultipart, readJson, reply } from '../http.mjs';
 import { clip } from '../sqlite.mjs';
-import { EXPECTED } from '../state.mjs';
 
 const MB = 1024 * 1024;
 
-export function createJobsRoutes({ config, db, ledger, sse, jobs, ideas, memory, start }) {
+export function createJobsRoutes({ config, db, ledger, sse, jobs, lessons }) {
   const tooMany = () => httpError(429, `${config.UPLOADS_PER_HOUR} uploads an hour at most; try again a little later`);
   return async function handleJobsRoute(req, res, url, user) {
     const p = url.pathname, is = (method, path) => req.method === method && p === path;
-    if (is('GET', '/api/settings')) return reply(res, 200, { settings: settingsFor(config.NARRATOR), styles: QUESTION_STYLES, expectedBoards: EXPECTED });
-    if (is('GET', '/api/jobs')) return reply(res, 200, jobs.libraryPayload(user));
+    if (is('GET', '/api/jobs')) return reply(res, 200, { ...jobs.libraryPayload(user), lessons: lessons.mine(user.id) });
     if (is('GET', '/api/events')) {
       const { jobs: list, ...status } = jobs.libraryPayload(user);
-      sse.addClient(user.id, req, res, [{ event: 'library', data: { jobs: list } }, { event: 'status', data: status }]);
+      sse.addClient(user.id, req, res, [{ event: 'library', data: { jobs: list, lessons: lessons.mine(user.id) } }, { event: 'status', data: status }]);
       return true;
     }
     if (is('POST', '/api/jobs')) {
@@ -32,21 +28,9 @@ export function createJobsRoutes({ config, db, ledger, sse, jobs, ideas, memory,
       const ext = file?.size ? extname(file.name || '').toLowerCase() : null;
       if (ext !== null && !MIME[ext]) return reply(res, 400, { error: `unsupported file type "${ext}": use an image, a PDF or a text file` });
       if (!ledger.upload(user.id, config.UPLOADS_PER_HOUR)) throw tooMany();
-      let settings = {};
-      try { settings = JSON.parse(String(form.get('settings') || '{}')); } catch {}
       const courseId = form.has('course') ? String(form.get('course')) : null;
-      const job = ext === null ? await jobs.createText(user, { text, settings, courseId }) : await jobs.createUpload(user, { file, ext, note: clip(text, 300), settings, courseId });
+      const job = ext === null ? await jobs.createText(user, { text, courseId }) : await jobs.createUpload(user, { file, ext, note: clip(text, 300), courseId });
       return reply(res, 200, { id: job.id, job: jobs.publicJob(job) });
-    }
-    if (is('POST', '/api/lessons')) {
-      const body = await readJson(req, 32 * 1024), courseId = body.courseId ? String(body.courseId) : null;
-      const idea = ideas.get(body.idea)?.id || (await ideas.resolve([clip(body.topic, 160)], { userId: user.id, subject: memory.course(user.id, courseId || '')?.name || '' }))[0];
-      if (!idea) return reply(res, 400, { error: 'name what you want to learn' });
-      // One they have opens as it is; `style` asks for it in another way. Otherwise what is not known about them is asked first.
-      const had = !body.style && jobs.lessonOn(user, idea), first = had ? {} : await start.settle(user.id, idea, body);
-      if (first.ask) return reply(res, 200, { ask: first.ask, title: ideas.nameOf(idea), idea });
-      const r = had ? { ok: true, cached: true, ...had } : await jobs.createLesson(user, { idea, courseId, level: first.level, settings: { ...body.settings, explanation: first.style } });
-      return r.ok ? reply(res, 200, { id: r.job.id, part: r.part, cached: Boolean(r.cached), job: jobs.publicJob(r.job) }) : reply(res, r.status, { error: r.error, upgrade: r.upgrade });
     }
     const [, id] = /^\/api\/jobs\/([a-f0-9]{12})$/.exec(p) || [];
     if (!id || !['PATCH', 'DELETE'].includes(req.method)) return false;

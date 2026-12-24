@@ -1,172 +1,47 @@
+// The voice: text in, sound and the time of every word out, from the Kokoro worker (services/kokoro-worker, or the same on a
+// GPU). Every clip is kept, so the same sentence is spoken once.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ttsCostOf } from './ai/prices.mjs';
 import { withHeartbeat } from './events.mjs';
 import { ffmpegPipe, writeAtomicSync } from './shared/fs.mjs';
 
 export const RATE = 24000;
-const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url)), TRIES = 4, AT_ONCE = 4;
 
-export const LIBRA_VOICES = { nina: 'warm female (default)', sofia: 'clear female', aliya: 'expressive female', maya: 'bright female',
-  omar: 'steady male', jon: 'natural male', bob: 'deep male', sam: 'friendly male' };
-export const LIBRA_STYLES = { warm: 'warm, natural teacher (default)', documentary: 'clear, informative explainer', calm: 'calm, steady pace',
-  cheerful: 'bright, upbeat delivery', serious: 'focused, direct tone', excited: 'energetic, enthusiastic', tender: 'gentle, patient', wry: 'dry, conversational wit' };
-export const LIBRA_ALL_STYLES = { ...LIBRA_STYLES, dramatic: 'dramatic emphasis', whispering: 'soft, quiet delivery', sad: 'somber tone', frightened: 'tense tone' };
-
-const libraVoice = (name) => { const v = String(name || '').trim().toLowerCase(); return v in LIBRA_VOICES ? v : 'nina'; };
-
-const STYLE_RULES = [[/calm|steady|unhurried/, 'calm'], [/energetic|enthusiastic|excited/, 'excited'], [/lively|cheerful|upbeat/, 'cheerful'],
-  [/documentary|informative/, 'documentary'], [/serious|focused/, 'serious'], [/tender|gentle/, 'tender'], [/\bwry\b/, 'wry']];
-export function libraStyle(tone) {
-  const raw = String(tone || '').trim().toLowerCase();
-  if (raw in LIBRA_ALL_STYLES) return raw;
-  return STYLE_RULES.find(([re]) => re.test(raw))?.[1] || 'warm';
-}
-
-export const isLibraModel = (model) => /^libra/i.test(model || '');
-export const KOKORO_VOICES = { af_heart: 'warm American female (default)', af_bella: 'bright American female', af_nicole: 'soft American female',
-  am_michael: 'steady American male', am_fenrir: 'deep American male', am_puck: 'upbeat American male',
-  bf_emma: 'clear British female', bm_george: 'calm British male', bm_fable: 'storytelling British male' };
-const isKokoroModel = (model) => /^kokoro/i.test(model || '');
-const resolveLibra = (voice) => (isKokoroModel(voice.model)
-  ? { voice: voice.name in KOKORO_VOICES ? voice.name : 'af_heart', style: 'plain', lang: voice.lang || 'en' }
-  : { voice: libraVoice(process.env.LIBRA_VOICE || voice.name), style: libraStyle(voice.tone || voice.style), lang: voice.lang || 'en' });
-
-export const decodeToPcm = (buf, format = '') => ffmpegPipe(
-  ['-v', 'error', ...(format ? ['-f', String(format)] : []), '-i', 'pipe:0', '-f', 's16le', '-acodec', 'pcm_s16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'],
-  buf, { stdout: true });
-
-function workerBody(text, voice) {
-  const libra = resolveLibra(voice);
-  return { libra, body: { boardId: createHash('sha1').update(text).digest('hex').slice(0, 12),
-    beats: text.split(/\n\s*\n/).map((t, i) => ({ id: `b${i}`, text: t.trim() })).filter((b) => b.text),
-    voice: libra.voice, style: libra.style, lang: libra.lang, format: process.env.TTS_WORKER_FORMAT || 'ogg' } };
-}
-
-async function postWorker(endpoint, payload, { maxAttempts = 4, allowNotFound = false, label = endpoint, kokoro = false } = {}) {
-  const url = kokoro ? process.env.KOKORO_WORKER_URL || 'http://127.0.0.1:8791' : process.env.TTS_WORKER_URL;
-  const token = kokoro ? process.env.KOKORO_WORKER_TOKEN : process.env.TTS_WORKER_TOKEN;
-  if (!url || !token) throw new Error(kokoro ? 'Set KOKORO_WORKER_TOKEN to narrate with kokoro (services/kokoro-worker).' : 'Set TTS_WORKER_URL and TTS_WORKER_TOKEN to narrate with libra-tts (services/tts-worker).');
-  return withHeartbeat(async () => {
-    for (let attempt = 1; ; attempt++) {
-      let res, err;
-      try {
-        res = await fetch(`${url.replace(/\/$/, '')}${endpoint}`, {
-          method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300_000),
-        });
-        if (res.ok) return await res.json();
-        if (allowNotFound && (res.status === 404 || res.status === 405)) return null;
-        err = `HTTP ${res.status} ${(await res.text()).slice(0, 400)}`;
-      } catch (e) { err = e.message; }
-      if (attempt >= maxAttempts || (res && res.status < 500 && res.status !== 429)) throw new Error(`TTS worker failed (${label}): ${err}`);
-      await sleep(2000 * attempt);
-    }
-  }, { stage: 'tts' });
-}
-
-async function decodeWorkerResult(r, voiceModel, libra, log) {
-  const raw = Buffer.from(r.audioBase64, 'base64');
-  const fmt = r.audioFormat && r.audioFormat !== 'pcm' ? String(r.audioFormat).toLowerCase() : '';
-  const pcm = fmt ? await decodeToPcm(raw, fmt) : raw;
-  if (log && r.ms) {
-    const s = (k) => ((r.ms[k] || 0) / 1000).toFixed(2);
-    log(`TTS: ${voiceModel}/${libra.voice} (${libra.style}) -> ${(pcm.length / 2 / RATE).toFixed(1)}s in ${s('total')}s (synth ${s('synth')}s, align ${s('align')}s ${r.ms.aligner || '?'}, ${r.audioFormat || 'pcm'} ${Math.round(raw.length / 1024)}KB)`);
+async function speak(text, voice) {
+  const url = process.env.KOKORO_WORKER_URL || 'http://127.0.0.1:8791', token = process.env.KOKORO_WORKER_TOKEN;
+  if (!token) throw new Error('Set KOKORO_WORKER_TOKEN to record the voice (services/kokoro-worker).');
+  const body = JSON.stringify({ beats: [{ id: 'b0', text }], voice: voice.name, lang: 'en', format: 'ogg' });
+  for (let n = 1; ; n++) {
+    let why;
+    try {
+      const res = await fetch(`${url.replace(/\/$/, '')}/synth-board`, { method: 'POST', body, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300_000) });
+      if (res.ok) { const r = await res.json(), raw = Buffer.from(r.audioBase64, 'base64'); return { words: r.words, pcm: r.audioFormat && r.audioFormat !== 'pcm' ? await ffmpegPipe(['-v', 'error', '-f', r.audioFormat, '-i', 'pipe:0', '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], raw, { stdout: true }) : raw }; }
+      why = `HTTP ${res.status} ${(await res.text()).slice(0, 300)}`;
+      if (res.status < 500 && res.status !== 429) n = TRIES;
+    } catch (e) { why = e.message; }
+    if (n >= TRIES) throw new Error(`the voice worker failed on "${text.slice(0, 60)}": ${why}`);
+    await new Promise((r) => setTimeout(r, 2000 * n)); // a worker that sleeps needs a moment to wake
   }
-  return { pcm, words: r.words, gpuMs: r.ms?.total || 0 };
 }
 
-const KOKORO_CHUNK = 700, BEAT_GAP = 0.3;
-async function requestKokoro(text, voice, { log } = {}) {
-  const chunks = [];
-  for (const beat of text.split(/\n\s*\n/).filter((t) => t.trim())) {
-    if (chunks.length && chunks.at(-1).length + beat.length <= KOKORO_CHUNK) chunks[chunks.length - 1] += `\n\n${beat}`;
-    else chunks.push(beat);
-  }
-  const gap = Buffer.alloc(Math.round(BEAT_GAP * RATE) * 2), pcm = [], words = [];
-  let at = 0, gpuMs = 0;
-  for (const [i, chunk] of chunks.entries()) {
-    const { libra, body } = workerBody(chunk, voice);
-    const r = await decodeWorkerResult(await postWorker('/synth-board', body, { label: chunk.slice(0, 60), kokoro: true }), voice.model, libra, log);
-    if (i) { pcm.push(gap); at += gap.length / 2 / RATE; }
-    words.push(...r.words.map(([w, s, e]) => [w, +(s + at).toFixed(3), +(e + at).toFixed(3)]));
-    pcm.push(r.pcm); at += r.pcm.length / 2 / RATE; gpuMs += r.gpuMs;
-  }
-  return { pcm: Buffer.concat(pcm), words, gpuMs };
-}
-
-async function requestWorker(text, voice, { log } = {}) {
-  if (isKokoroModel(voice.model)) return requestKokoro(text, voice, { log });
-  const { libra, body } = workerBody(text, voice);
-  return decodeWorkerResult(await postWorker('/synth-board', body, { maxAttempts: 4, label: text.slice(0, 60) }), voice.model, libra, log);
-}
-
-async function requestWorkerBatch(texts, voice, { log, chunkSize = 6 } = {}) {
-  const out = [];
-  for (let off = 0; off < texts.length; off += chunkSize) {
-    const slice = texts.slice(off, off + chunkSize), prepared = slice.map((t) => workerBody(t, voice));
-    const batchRes = await postWorker('/synth-batch', { boards: prepared.map((p) => p.body) }, { maxAttempts: 3, allowNotFound: true, label: 'batch' });
-    if (!batchRes) { for (const t of slice) out.push(await requestWorker(t, voice, { log })); continue; }
-    const items = batchRes.boards || [];
-    if (items.length !== slice.length) throw new Error(`TTS worker batch returned ${items.length}/${slice.length} boards`);
-    out.push(...await Promise.all(items.map((item, i) => decodeWorkerResult(item, voice.model, prepared[i].libra, log))));
-  }
-  return out;
-}
-
-export const ttsUsage = { clips: 0, seconds: 0, chars: 0, gpuMs: 0, cost: 0 };
-function count(voice, text, pcm, gpuMs = 0) {
-  const seconds = pcm.length / 2 / RATE;
-  Object.assign(ttsUsage, { clips: ttsUsage.clips + 1, seconds: ttsUsage.seconds + seconds, chars: ttsUsage.chars + text.length, gpuMs: ttsUsage.gpuMs + gpuMs });
-  const usd = ttsCostOf(voice.model, { seconds, chars: text.length, gpuMs });
-  ttsUsage.cost = usd == null || ttsUsage.cost === null ? null : ttsUsage.cost + usd;
-}
-
-export async function synthAll(texts, voice, { parallel = 3, log = console.log } = {}) {
+/** Speaks each text. Resolves with a file of samples (16 bit, one channel, RATE) for each, beside it <file>.words.json: [[word, start, end], …]. */
+export async function synthAll(texts, voice, { log = console.log } = {}) {
   mkdirSync(CACHE, { recursive: true });
-  const libra = resolveLibra(voice);
-  const file = (t) => join(CACHE, createHash('sha1').update(JSON.stringify([voice.model, libra.voice, libra.style, libra.lang, t])).digest('hex') + '.pcm');
-  const unique = [...new Set(texts)], todo = unique.filter((t) => !existsSync(file(t))), now = new Date();
-  for (const t of unique) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) if (existsSync(f)) utimesSync(f, now, now);
-  if (todo.length) log(`TTS: generating ${todo.length} of ${unique.length} clips with ${voice.model}/${libra.voice} (${libra.style})`);
-  const saveClip = (t, { pcm, words, gpuMs = 0 }) => {
-    if (words) writeAtomicSync(`${file(t)}.words.json`, JSON.stringify(words));
-    writeAtomicSync(file(t), pcm);
-    count(voice, t, pcm, gpuMs);
-  };
-  if (todo.length > 1 && !isKokoroModel(voice.model)) {
-    (await requestWorkerBatch(todo, voice, { log })).forEach((r, i) => saveClip(todo[i], r));
-    return texts.map(file);
-  }
-  let next = 0, done = 0;
-  await Promise.all(Array.from({ length: parallel }, async () => {
-    while (next < todo.length) {
-      const t = todo[next++];
-      saveClip(t, await requestWorker(t, voice, { log }));
-      if (++done % 10 === 0) log(`TTS: ${done}/${todo.length}`);
-    }
-  }));
+  const file = (t) => join(CACHE, `${createHash('sha1').update(JSON.stringify([voice.model, voice.name, t])).digest('hex')}.pcm`), now = new Date(), todo = [];
+  for (const t of new Set(texts)) if (existsSync(file(t))) for (const f of [file(t), `${file(t)}.words.json`]) { if (existsSync(f)) utimesSync(f, now, now); } else todo.push(t);
+  if (todo.length) log(`voice: speaking ${todo.length} of ${texts.length} sentences`);
+  await withHeartbeat(() => Promise.all(Array.from({ length: AT_ONCE }, async () => { for (let t; (t = todo.shift());) { const { pcm, words } = await speak(t, voice); writeAtomicSync(`${file(t)}.words.json`, JSON.stringify(words)); writeAtomicSync(file(t), pcm); } })), { stage: 'voice' });
   return texts.map(file);
 }
 
-export function pruneTtsCache(days = 14, maxBytes = Infinity) {
+/** Deletes clips nobody used for `days`, and the oldest ones over `maxBytes`. Returns the bytes freed. */
+export function pruneTtsCache(days, maxBytes) {
   if (!existsSync(CACHE)) return 0;
-  const before = Date.now() - days * 86400e3, kept = new Map(), capBytes = Number.isFinite(maxBytes) && maxBytes > 0;
-  let freed = 0, total = 0;
-  for (const f of readdirSync(CACHE)) {
-    const file = join(CACHE, f);
-    let st;
-    try { st = statSync(file); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-    if (st.mtimeMs < before || f.includes('.pace-')) { freed += st.size; rmSync(file, { force: true }); }
-    else if (capBytes) { kept.set(f, { file, size: st.size, mtimeMs: st.mtimeMs }); total += st.size; }
-  }
-  if (capBytes && total > maxBytes) {
-    for (const [name, entry] of [...kept.entries()].filter(([n]) => n.endsWith('.pcm')).sort((a, b) => a[1].mtimeMs - b[1].mtimeMs)) {
-      if (total <= maxBytes) break;
-      for (const item of [entry, kept.get(`${name}.words.json`)]) if (item) { rmSync(item.file, { force: true }); freed += item.size; total -= item.size; }
-    }
-  }
+  const before = Date.now() - days * 86400e3, clips = readdirSync(CACHE).flatMap((f) => { try { const { size, mtimeMs } = statSync(join(CACHE, f)); return [{ f, size, mtimeMs }]; } catch { return []; } }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let kept = 0, freed = 0;
+  for (const { f, size, mtimeMs } of clips) if (mtimeMs < before || (kept += size) > maxBytes) { rmSync(join(CACHE, f), { force: true }); freed += size; }
   return freed;
 }

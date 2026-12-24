@@ -2,12 +2,11 @@
 // checked sentence by sentence as it streams. When the student goes quiet, or the window grows long, the conversation is
 // wrapped up: what should last goes to their notes, and the next window opens with a short summary.
 import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
-import { calcScope, linesOf, parseValidTargets, tagStream, turnValues, vetEvents } from '../../engine/ai/board.mjs';
+import { parseValidTargets, tagStream, vetEvents } from '../../engine/ai/board.mjs';
 import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
 import { createLruCache } from '../../engine/shared/fs.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
-import { cleanSettings } from '../../engine/settings.mjs';
 import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, studentCard } from '../agent.mjs';
 import { quotaCheck } from '../entitlements.mjs';
 import { clampTz, httpError, readJson, reply, startNdjson } from '../http.mjs';
@@ -58,13 +57,13 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
   return items;
 }
 
-export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat }) {
+export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat }) {
   const busy = new Set(), wrapping = new Map(), specs = toolSpecs(TOOLS);
   const pictures = createLruCache(60); // the last picture in a conversation, for the messages after it: student → { seq, file }
   const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
-  const contextFor = (user, { tz = 0, zone = '', settings = {}, course = null, message = '' } = {}) => ({
-    user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), settings: cleanSettings(settings, config.NARRATOR), course, message,
-    config, ledger, jobs, memory, learner, study, ideas, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
+  const contextFor = (user, { tz = 0, zone = '', course = null, beside = null, message = '' } = {}) => ({
+    user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), course, beside, message,
+    config, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
   });
 
   /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */
@@ -99,10 +98,9 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
   function placeOf(user, body, tz) {
     const p = body.place || {};
     if (p.lesson) {
-      const job = jobs.get(p.lesson.job), lesson = jobs.canAccess(user, job) ? jobs.lessonContext(job, String(p.lesson.part)) : null;
-      if (!lesson) throw httpError(404, 'The tutor joins once the first boards are written.');
-      const course = job.courseId ? memory.course(user.id, job.courseId) : null;
-      return { lesson, job, part: String(p.lesson.part), id: `${job.id}/${p.lesson.part}`, course, at: p.lesson };
+      const l = lessons.get(p.lesson.id);
+      if (!lessons.canSee(user.id, l) || l.status !== 'ready') throw httpError(404, 'The tutor joins once the lesson is ready.');
+      return { lesson: l, course: memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at: p.lesson };
     }
     return { course: typeof p.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === p.course) || null : null };
   }
@@ -119,7 +117,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
     res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     try {
       await wrapping.get(uid);
-      const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', settings: body.settings, course: place.course });
+      const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', course: place.course, beside: place.lesson });
       const w = chat.window(uid), open = w.messages.findLast((m) => m.pending);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
       const quota = quotaCheck(db, user, 'turn');
@@ -131,14 +129,14 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       if (first) chat.setWindow(uid, { card });
       const asking = Boolean(open?.ui?.ask) && !image, photo = Boolean(image && body.source === 'photo');
       c.lesson = !place.lesson && body.lesson === true; // the lesson switch is on
-      const read = place.lesson ? lessonMessage({ lesson: place.lesson, id: place.id, place: place.at, message, intent, photo, guided: body.guided === true, window: w.messages })
+      const read = place.lesson ? lessonMessage({ text: lessons.text(place.lesson.id), id: place.lesson.id, place: place.at, message, intent, photo, guided: body.guided === true, window: w.messages })
         : { content: [place.course && `[On the page of their course ${place.course.name} [${place.course.id}].]`, c.lesson && LESSON_ON, photo && '[With a photo.]', message].filter(Boolean).join('\n') };
       const note = update ? `[UPDATE]\n${update}\n\n` : '';
       if (!asking) c.message = message;
       // An open question is answered by this message, unless a picture came instead.
       const mine = asking ? { ...open, pending: undefined, said: message, content: `${note}The student answered: ${message}` }
         : { role: 'user', ...read, content: note + read.content, text: message || { lost: 'I didn’t understand here', check: photo ? 'Check my handwritten work' : 'Check my work' }[intent] || (place.lesson ? 'Explain this' : 'A photo'),
-          ...(place.at && { where: `board ${Number(place.at.board) + 1}`, ...(place.at.about && { about: clip(place.at.about, 300) }) }), ...(photo && { photo: true }) };
+          ...(place.at && { where: place.at.time, ...(place.at.about && { about: clip(place.at.about, 300) }) }), ...(photo && { photo: true }) };
       if (update) mine.card = card;
       const declined = open && !asking ? { ...open, pending: undefined, content: 'The student sent a picture instead of answering.' } : null;
       const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
@@ -148,20 +146,19 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       const talk = asking ? history : [...history, { ...mine, seq: at }], asked = forModel(talk), seen = pictures.get(uid), where = talk.findIndex((m) => m.seq === seen?.seq);
       if (where >= 0) asked[where].files = [seen.file];
 
-      const vet = place.lesson ? { scope: calcScope(place.lesson.plan), values: turnValues(place.lesson.plan, place.at.screen, message), boardCount: place.lesson.plan.boards.length, validTargets: place.at.screen ? parseValidTargets(place.at.screen) : null } : {};
+      const vet = place.lesson ? { screen: parseValidTargets(place.at.screen), parts: lessons.about(place.lesson).parts?.length || 0 } : {};
       let raw = '', tags = tagStream(), part = [], dropped = 0;
       // What the page gets goes out in order; a drawing is worked out first, and what follows it waits those 0.1 seconds.
       let line = Promise.resolve();
       const send = (e) => { line = line.then(() => emit(e)); };
-      /** A drawing from its lines, or from those of the one on the board and more: { pic, errors, shows }, no pic when it is empty. */
-      c.draw = async (lines, on) => {
-        const base = on ? linesOf(place.at?.screen, on) : null, about = { program: place.lesson?.plan.program, facts: vet.scope }, ids = (d) => d.panels.flatMap((p) => p.shapes.map((x) => x.id));
-        const [now, before] = await runPen([{ ...about, code: [...(base || []), ...[lines].flat()] }, { ...about, code: base || [] }]), had = new Set(ids(before)), fresh = ids(now).filter((id) => !had.has(id));
-        for (const x of now.errors) console.log(`agent ${uid}: drawing: ${x}`);
-        return { errors: now.errors, shows: fresh.join(', '), pic: fresh.length ? { panels: now.panels, attrs: base ? { on } : {}, ...(base && { fresh }) } : null };
+      /** A drawing from its lines: { pic, errors, shows }, no pic when nothing came of them. */
+      c.draw = async (lines) => {
+        const { panels, errors } = await runPen([lines].flat());
+        for (const x of errors) console.log(`agent ${uid}: drawing: ${x}`);
+        return { errors, shows: panels.flatMap((p) => p.shapes.map((x) => x.id)).join(', '), pic: panels.length ? { panels, attrs: {} } : null };
       };
       const draw = async (e) => {
-        const { pic, errors } = await c.draw(e.body, e.attrs.on);
+        const { pic, errors } = await c.draw(e.body);
         if (pic) Object.assign(e, pic);
         else { for (const k of ['name', 'attrs', 'body']) delete e[k]; Object.assign(e, { type: 'text', text: errors.length ? '(The drawing did not come out.)\n' : '' }); }
         emit(e);
@@ -173,7 +170,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       };
       const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal, messages: [...opening(first ? card : w.card), ...asked],
         // Only a photo or a student's own work is worth thinking about first: everything else should start at once.
-        effort: photo || intent === 'check' ? 'low' : undefined, maxTokens: photo || intent === 'check' ? 4000 : 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
+        effort: photo || intent === 'check' ? 'low' : undefined, maxTokens: photo || intent === 'check' ? 16e3 : 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);
@@ -192,7 +189,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
       // What the student saw is kept beside what was written, when the two differ (marks, worked-out numbers).
       r.added.filter((m) => m.role === 'assistant' && m.content?.trim()).forEach((m, i) => { if (parts[i]?.some((e) => e.type === 'tag' || e.flag)) m.shown = parts[i]; });
       if (added.length || !stopped) chat.save(uid, added); else if (asking) chat.save(uid, [open]); else chat.cut(uid, at);
-      if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.job && { jobId: place.job.id, part: place.part }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
+      if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.lesson && { jobId: place.lesson.id }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
       if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: FAILED, ...(!added.length && { unsent: true }) }); return; }
       if (r.stopped === 'aborted') return;
       if (!all.length && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
@@ -207,14 +204,13 @@ export function createAgentRoutes({ config, db, ledger, jobs, memory, learner, s
   }
 
   /** What a message says about the student: they are stuck at this board, or their own work was right or not. */
-  async function learned(user, { lesson, job, part, at }, intent, events) {
-    const verdict = events.find((e) => e.name === 'verdict')?.attrs;
-    const about = lesson ? { ideas: lesson.ideas.slice(0, 1), job: job.id, part, lesson: lesson.lesson.shared || '', board: Number(at.origin ?? at.board) || 0 } : { ideas: verdict?.idea ? (await ideas.resolve([verdict.idea], { userId: user.id })).filter(Boolean) : [] };
-    if (!about.ideas.length) return;
-    if (intent === 'lost') { learner.record(user.id, { kind: 'stuck', ...about, ...(at.said && { heard: clip(at.said, 160) }), ref: `${job.id}/${part}/${about.board}/${dayOf()}` }); jobs.improve(about.lesson, about.board); }
+  async function learned(user, { lesson, at }, intent, events) {
+    const verdict = events.find((e) => e.name === 'verdict')?.attrs, idea = lesson?.idea || (verdict?.idea && (await ideas.resolve([verdict.idea], { userId: user.id }))[0]);
+    if (!idea) return;
+    const about = { ideas: [idea], ...(lesson && { job: lesson.id }) };
+    if (intent === 'lost' && lesson) learner.record(user.id, { kind: 'stuck', ...about, t: Math.round(Number(at.t) || 0), ...(at.said && { heard: clip(at.said, 160) }), ref: `${lesson.id}/${at.part}/${dayOf()}` });
     if (verdict) learner.record(user.id, { kind: 'work', ...about, o: { right: 1, partial: 0.5, wrong: 0 }[verdict.status], ...(verdict.mistake && verdict.status !== 'right' && { says: verdict.mistake }) });
   }
-
   async function route(req, res, url, user) {
     if (url.pathname !== '/api/agent') return false;
     if (req.method === 'POST') { await turn(req, res, user); return true; }

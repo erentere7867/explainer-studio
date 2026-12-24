@@ -114,7 +114,7 @@ they fit.
 
 DeepSeek is strong, but it stays out of the feature loop: it doesn't build features, review them, or decide
 anything. Give it one job per task with the files to look at. Its rules:
-- It may edit only docs (`docs/agents/`, `README.md`) and tests (`*selftest.mjs`), and delete code that a report
+- It may edit only docs (`docs/agents/`, `README.md`) and tests (`*.test.mjs`), and delete code that a report
   has proven dead. Anything else becomes a report for you.
 - Every change goes on its own branch `janitor/<job>` and must pass `scripts/factory/gate.sh`. Then you read the diff.
   Docs and tests only: merge to `main` yourself; they don't need a deploy. Deleted code: put it in the next goal

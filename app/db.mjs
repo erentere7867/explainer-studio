@@ -1,13 +1,11 @@
-// The database file and what the server itself keeps in it: accounts, uploads and their lessons, shared lessons, and what
-// every model call cost. The student's memory, ideas, practice and conversation keep their own tables (their modules).
+// The database file and what the server itself keeps in it: accounts, uploads, and what every model call cost. Lessons, the
+// student's memory, ideas, practice and conversation keep their own tables (their modules).
 import { randomBytes } from 'node:crypto';
-import { sameQuestion } from '../engine/shared/question.mjs';
 import { safeJsonParse } from '../engine/shared/text.mjs';
 import { openSqlite } from './sqlite.mjs';
 
 const normEmail = (e) => String(e || '').trim().toLowerCase();
 const utcDay = (ms = Date.now()) => Date.parse(new Date(ms).toISOString().slice(0, 10));
-const pct = (xs, p, digits = 1) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? +v[Math.min(v.length - 1, Math.floor(v.length * p))].toFixed(digits) : null; };
 
 export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
   const { db, q, tx, checkpoint, close } = openSqlite(file, { cacheKb: 16000, mmapMb: 64, foreignKeys: true });
@@ -15,13 +13,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, password_hash TEXT, salt TEXT, plan TEXT NOT NULL DEFAULT 'free', role TEXT NOT NULL DEFAULT 'student', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, name TEXT, subject TEXT, status TEXT, rev INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC);
-    CREATE TABLE IF NOT EXISTS lesson_resume (job_id TEXT NOT NULL, part TEXT NOT NULL, t REAL NOT NULL, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (job_id, part));
-    CREATE TABLE IF NOT EXISTS shared_lessons (key TEXT PRIMARY KEY, exact TEXT NOT NULL, loose TEXT NOT NULL, words TEXT NOT NULL, style TEXT NOT NULL, voice TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '', private INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 1, used_at INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS idx_shared_exact ON shared_lessons(exact, style);
-    CREATE INDEX IF NOT EXISTS idx_shared_loose ON shared_lessons(loose, style);
     CREATE TABLE IF NOT EXISTS usage_events (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, kind TEXT NOT NULL, job_id TEXT, part TEXT, model TEXT, input_tokens INTEGER DEFAULT 0, cached_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, thinking_tokens INTEGER DEFAULT 0, usd REAL DEFAULT 0, from_cache INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_usage_user_at ON usage_events(user_id, at);
-    CREATE TABLE IF NOT EXISTS lesson_runs (job_id TEXT NOT NULL, part TEXT NOT NULL, user_id TEXT NOT NULL, style TEXT, first_board REAL, last_board REAL, stall REAL, boards INTEGER, held INTEGER, dropped INTEGER, fallbacks INTEGER, repairs INTEGER, checks INTEGER, unchecked INTEGER, usd REAL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS extract_cache (sha256 TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);`);
   // Numbered schema changes, each run once in order; PRAGMA user_version records how many have run.
   const MIGRATIONS = [
@@ -43,6 +36,9 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
      ALTER TABLE student_profile ADD COLUMN goal TEXT NOT NULL DEFAULT '';
      ALTER TABLE student_profile ADD COLUMN minutes INTEGER;
      ALTER TABLE student_profile ADD COLUMN rest TEXT NOT NULL DEFAULT '';`,
+    // 3. Lessons are made once for everyone (lessons.mjs): the lessons, copies and records of the old writer go.
+    `DROP TABLE IF EXISTS lesson_resume; DROP TABLE IF EXISTS shared_lessons; DROP TABLE IF EXISTS lesson_runs; DROP TABLE IF EXISTS start_questions;
+     DELETE FROM jobs WHERE json_extract(data_json, '$.kind') = 'topic';`,
   ];
   for (let v = q('PRAGMA user_version').get().user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version = ${v + 1}`); });
 
@@ -69,20 +65,12 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     pruneSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
     putJob: q("INSERT INTO jobs (id, user_id, title, name, subject, status, rev, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, name=excluded.name, subject=excluded.subject, status=excluded.status, rev=excluded.rev, updated_at=excluded.updated_at, data_json=excluded.data_json"),
     jobs: q('SELECT user_id, data_json FROM jobs ORDER BY created_at DESC'), dropJob: q('DELETE FROM jobs WHERE id = ?'),
-    putResume: q('INSERT INTO lesson_resume (job_id, part, t, at, done) VALUES (?, ?, ?, ?, ?) ON CONFLICT(job_id, part) DO UPDATE SET t=excluded.t, at=excluded.at, done=excluded.done'),
-    resumes: q('SELECT job_id, part, t, at, done FROM lesson_resume'), dropResumes: q('DELETE FROM lesson_resume WHERE job_id = ?'),
-    share: q('INSERT OR REPLACE INTO shared_lessons (key, exact, loose, words, style, voice, title, job, private, uses, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'),
-    sharedExact: q('SELECT * FROM shared_lessons WHERE exact = ? AND style = ? ORDER BY uses DESC'), sharedLoose: q("SELECT * FROM shared_lessons WHERE loose = ? AND loose != '' AND style = ? ORDER BY uses DESC"),
-    sharedUsed: q('UPDATE shared_lessons SET uses = uses + 1, used_at = ? WHERE key = ?'), sharedGet: q('SELECT * FROM shared_lessons WHERE key = ?'), sharedKeys: q('SELECT key FROM shared_lessons'), sharedDrop: q('DELETE FROM shared_lessons WHERE key = ?'),
-    sharedOld: q('SELECT key FROM shared_lessons ORDER BY used_at DESC LIMIT -1 OFFSET ?'), sharedPrivate: q('SELECT key FROM shared_lessons WHERE job = ? AND private = 1'),
     getRead: q('SELECT data_json FROM extract_cache WHERE sha256 = ?'), putRead: q('INSERT OR REPLACE INTO extract_cache (sha256, data_json, created_at) VALUES (?, ?, ?)'),
     pruneReads: q('DELETE FROM extract_cache WHERE created_at < ? OR sha256 NOT IN (SELECT sha256 FROM extract_cache ORDER BY created_at DESC LIMIT 500)'),
     use: q('INSERT INTO usage_events (user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, from_cache, ms, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-    month: q("SELECT COALESCE(SUM(usd), 0) AS usd, COALESCE(SUM(kind = 'lesson' AND from_cache = 0), 0) AS lessons, COALESCE(SUM(kind = 'lesson' AND from_cache = 1), 0) AS shared, COALESCE(SUM(kind = 'agent' AND at >= ?), 0) AS turns FROM usage_events WHERE user_id = ? AND at >= ?"),
+    month: q("SELECT COALESCE(SUM(usd), 0) AS usd, COALESCE(SUM(kind = 'lesson' AND from_cache = 0), 0) AS lessons, COALESCE(SUM(kind = 'agent' AND at >= ?), 0) AS turns FROM usage_events WHERE user_id = ? AND at >= ?"),
     unlinkUsage: q('UPDATE usage_events SET job_id = NULL, part = NULL WHERE job_id = ?'),
     usageOf: q('SELECT kind, model, input_tokens, cached_tokens, output_tokens, usd, from_cache, ms, at FROM usage_events WHERE user_id = ? ORDER BY id DESC LIMIT ?'),
-    run: q('INSERT INTO lesson_runs (job_id, part, user_id, style, first_board, last_board, stall, boards, held, dropped, fallbacks, repairs, checks, unchecked, usd, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-    runs: q('SELECT * FROM lesson_runs WHERE at >= ? ORDER BY at DESC LIMIT 5000'),
     stages: q('SELECT kind, COUNT(*) AS calls, SUM(input_tokens) AS input, SUM(cached_tokens) AS cached, SUM(output_tokens) AS output, SUM(usd) AS usd, AVG(ms) AS ms FROM usage_events WHERE at >= ? AND from_cache = 0 GROUP BY kind ORDER BY usd DESC'),
   };
 
@@ -158,28 +146,14 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       st.putJob.run(job.id, job.userId || 'owner', job.title ?? null, job.name ?? null, job.subject ?? null, job.status ?? null, Number(job.rev) || 1, Number(job.created) || now, now, JSON.stringify(job));
     },
     jobs: () => st.jobs.all().map((r) => ({ ...safeJsonParse(r.data_json, {}), userId: r.user_id })).filter((j) => j.id),
-    dropJob: (id) => tx(() => { st.dropJob.run(id); st.dropResumes.run(id); st.unlinkUsage.run(id); }),
-    putResume: (job, part, { t = 0, at = Date.now(), done = false }) => st.putResume.run(job, part, t, at, done ? 1 : 0),
-    resumes: () => st.resumes.all(),
+    dropJob: (id) => tx(() => { st.dropJob.run(id); st.unlinkUsage.run(id); }),
 
     /** What reading an upload gave, by the hash of its bytes. */
     readBefore: (sha) => safeJsonParse(st.getRead.get(sha)?.data_json, null),
     keepRead: (sha, data) => st.putRead.run(sha, JSON.stringify(data), Date.now()),
 
-    /** A finished lesson every student at its level can be given. `private`: made from an upload, dropped with it. */
-    share: ({ key, fp, style, voice, title = '', job = '', isPrivate = false }) => st.share.run(key, fp.exact, fp.loose || '', JSON.stringify(fp.words || []), style, voice, title, job, isPrivate ? 1 : 0, Date.now()),
-    /** Shared lessons for this question or idea at this style, the asked voice first. */
-    sharedFor({ fp, style, voice }) {
-      let rows = st.sharedExact.all(fp.exact, style);
-      if (!rows.length && fp.loose) rows = st.sharedLoose.all(fp.loose, style).filter((r) => sameQuestion(fp, { exact: r.exact, loose: r.loose, words: safeJsonParse(r.words, []) }));
-      return rows.sort((a, b) => (b.voice === voice) - (a.voice === voice));
-    },
-    shared: (key) => st.sharedGet.get(key),
-    sharedUsed: (key) => st.sharedUsed.run(Date.now(), key),
-    sharedKeys: () => new Set(st.sharedKeys.all().map((r) => r.key)),
-    dropPrivateShares(jobs) { const keys = jobs.flatMap((id) => st.sharedPrivate.all(id).map((r) => r.key)); for (const k of keys) st.sharedDrop.run(k); return keys; },
-    /** Keeps the shared lessons used most recently, and a month of reads. */
-    pruneCaches(maxLessons = 3000) { const old = st.sharedOld.all(maxLessons); for (const { key } of old) st.sharedDrop.run(key); st.pruneReads.run(Date.now() - 30 * 86400e3); },
+    /** Forgets readings older than a month. */
+    pruneReads: () => st.pruneReads.run(Date.now() - 30 * 86400e3),
 
     recordUsage({ userId, kind, jobId = null, part = null, model = null, usage = null, fromCache = 0, ms = 0, at = Date.now() }) {
       const u = usage || {}, usd = Number(u.cost ?? u.usd) || 0;
@@ -189,20 +163,15 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     /** This month's lessons, turns today and spend: what a plan's limits are checked against. */
     usageSummary(userId, { monthStart = 0, dayStart = 0 } = {}) {
       const r = st.month.get(dayStart, String(userId), monthStart);
-      return { lessonsMonth: r.lessons, sharedMonth: r.shared, turnsDay: r.turns, usdMonth: r.usd };
+      return { lessonsMonth: r.lessons, turnsDay: r.turns, usdMonth: r.usd };
     },
     listUsageEvents: (userId, limit = 50) => st.usageOf.all(String(userId), limit),
-    recordLessonRun({ jobId, part, userId, style, firstBoard = null, summary, at = Date.now() }) {
-      const boards = (summary.boards || []).filter(Boolean), stages = (summary.calls || []).map((c) => c.stage), n = (k) => (summary[k] || []).length;
-      st.run.run(jobId, part, userId, style || null, firstBoard, boards.at(-1)?.ready ?? null, summary.stall?.midLesson ?? null, boards.length, n('held'), n('dropped'), n('fallback'),
-        stages.filter((s) => /repair$/.test(s)).length, stages.filter((s) => s === 'check').length, n('unchecked'), summary.cost?.total ?? null, at);
-    },
-    /** For the owner: what each kind of call costs, how lessons went, and the boards where students get stuck. */
+    /** For the owner: what each kind of call costs, what lessons cost and how long they are, and where students get stuck in them. */
     metrics(since = 0) {
-      const stages = st.stages.all(since).map((r) => ({ ...r, cachedPct: r.input ? Math.round((100 * r.cached) / r.input) : 0, usd: +r.usd.toFixed(5), ms: Math.round(r.ms) })), runs = st.runs.all(since), sum = (k) => runs.reduce((a, r) => a + (r[k] || 0), 0);
-      return { usd: +stages.reduce((a, s) => a + s.usd, 0).toFixed(5), stages, shared: st.sharedKeys.all().length,
-        lessons: { made: runs.length, firstBoard: pct(runs.map((r) => r.first_board), 0.5), waited: runs.filter((r) => r.stall > 0.5).length, usd: pct(runs.map((r) => r.usd), 0.5, 5), repairs: sum('repairs'), dropped: sum('dropped') },
-        stuck: q("SELECT json_extract(data, '$.lesson') AS lesson, json_extract(data, '$.board') AS board, COUNT(DISTINCT user) AS students FROM events WHERE kind = 'stuck' AND at >= ? AND json_extract(data, '$.lesson') IS NOT NULL GROUP BY 1, 2 ORDER BY students DESC LIMIT 10").all(since) };
+      const stages = st.stages.all(since).map((r) => ({ ...r, cachedPct: r.input ? Math.round((100 * r.cached) / r.input) : 0, usd: +r.usd.toFixed(5), ms: Math.round(r.ms) }));
+      const made = q("SELECT usd, json_extract(about, '$.dur') AS dur, (ready_at - created_at) / 60000.0 AS took FROM lessons WHERE status = 'ready' AND ready_at >= ? ORDER BY usd").all(since), mid = (k) => made.map((x) => x[k]).sort((a, b) => a - b)[made.length >> 1] ?? null;
+      return { usd: +stages.reduce((a, x) => a + x.usd, 0).toFixed(5), stages, lessons: { made: made.length, usd: mid('usd'), minutes: mid('dur') && mid('dur') / 60, took: mid('took'), failed: q("SELECT COUNT(*) AS n FROM lessons WHERE status = 'failed'").get().n },
+        stuck: q("SELECT l.title, CAST(json_extract(e.data, '$.t') / 30 AS INTEGER) * 30 AS t, COUNT(DISTINCT e.user) AS students FROM events e JOIN lessons l ON l.id = e.job WHERE e.kind = 'stuck' AND e.at >= ? GROUP BY e.job, 2 ORDER BY students DESC LIMIT 10").all(since) };
     },
   };
 }

@@ -6,7 +6,29 @@
 // streams its items one by one. Every newline resets the character scanner, so one bad record cannot desynchronise
 // the rest of the stream.
 import { jsonrepair } from 'jsonrepair';
-import { closeLists } from '../plan/fix.mjs';
+
+/** A list left open before the next key, closed; null when that is not what is wrong. */
+function closeLists(s) {
+  const stack = [];
+  let out = '', changed = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') {
+      let j = i + 1;
+      for (; j < s.length && s[j] !== '"'; j++) if (s[j] === '\\') j++;
+      if (stack.at(-1) === '[' && /^\s*:/.test(s.slice(j + 1))) {
+        const k = out.search(/,\s*$/);
+        if (k < 0) return null;
+        out = `${out.slice(0, k)}]${out.slice(k)}`; stack.pop(); changed = true;
+      }
+      out += s.slice(i, j + 1); i = j; continue;
+    }
+    if (c === '{' || c === '[') stack.push(c);
+    else if (c === '}' || c === ']') { stack.pop(); if (!stack.length && changed && /^[\s\]}]*$/.test(s.slice(i + 1))) return out + c; }
+    out += c;
+  }
+  return changed ? out : null;
+}
 
 /** Net bracket depth of `text` outside strings (> 0: it opens more than it closes). */
 function depthOf(text) {

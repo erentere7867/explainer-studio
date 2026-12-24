@@ -1,12 +1,11 @@
 // The conversation with the tutor, wherever it shows: on its own page, or beside a lesson, where a reply also points at the
 // board. One conversation, one way of sending, one way of drawing what comes back.
-import { cleanQText, fill, h, icon, plural, rich, toast } from './dom.js';
+import { fill, h, icon, plural, rich } from './dom.js';
 import { drawing } from './drawing.js';
 import { go } from './main.js';
-import { countdown, dayText, daysTo, examLabel, practicePath } from './plan.js';
-import { learn } from './start.js';
+import { countdown, dayText, daysTo, examLabel, learn, practicePath } from './plan.js';
 import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
-import { LONG, api, currentSettings, friendly, job as jobOf, loadMemory, loadStudy, refresh, store, streamJson, subscribe, titleOf, whyFailed } from './store.js';
+import { api, friendly, job as jobOf, lessonOf, loadMemory, loadStudy, refresh, store, streamJson, subscribe, titleOf, whyFailed } from './store.js';
 
 const VERDICT = { right: ['check', 'Looks right'], partial: ['sparkle', 'Partly right'], wrong: ['sparkle', 'Needs a fix'] };
 const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'Forgot', knows: 'You already know', lacks: 'To learn first' };
@@ -27,22 +26,21 @@ function cardFor(c) {
     return first ? row('/memory', 'user', MEMO[first.action], `${first.text}${more.length ? `, and ${more.length} more` : ''}`, 'wraps') : row('/memory', 'user', 'What your tutor knows', plural(store.memory?.preferences.length || 0, 'note'));
   }
   if (c.type === 'learn') return h('button', { class: 'agent-card', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea: c.idea, courseId: c.course || null }).then(() => { b.disabled = false; }); } }, h('span', { class: 'glyph' }, icon('play')), h('span', { class: 'what' }, h('b', {}, c.name), h('small', {}, 'Lesson')), icon('chevron'));
+  if (c.type === 'lesson') {
+    const l = lessonOf(c.id), state = l && { ready: l.done ? 'Watched' : l.t > 5 ? 'Go on with it' : 'Ready', failed: `Could not be made. ${whyFailed(l.error)}` }[l.status];
+    return l ? row(`/l/${l.id}`, { ready: 'play', failed: 'help' }[l.status] || 'spinner', l.title, state || 'Being made. You’ll be told when it’s ready', state ? '' : 'working') : store.loaded ? null : h('div', { class: 'agent-card skeleton' });
+  }
   const j = jobOf(c.job);
   if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
-  const part = c.part || (j.questions?.length === 1 && Object.keys(j.lessons || {})[0]), l = part && j.lessons[part];
-  if (l) {
-    const q = j.questions.find((x) => x.id === l.qid), state = l.status === 'done' ? (l.resume?.done ? 'watched' : l.resume?.t > 5 ? 'continue' : 'ready') : l.status === 'failed' ? `could not be made. ${whyFailed(l.error)}` : 'being written';
-    return row(`/l/${j.id}/${part}`, l.status === 'done' ? 'play' : l.status === 'failed' ? 'help' : 'spinner', cleanQText((q?.text || titleOf(j)).split('\n')[0]), `${LONG[l.style || l.explanation]}, ${state}`, ['done', 'failed'].includes(l.status) ? '' : 'working');
-  }
   const n = j.questions?.length || 0;
   return row(`/u/${j.id}`, j.status === 'reading' ? 'spinner' : j.status === 'failed' ? 'help' : 'notes', titleOf(j), j.status === 'reading' ? 'Being read' : j.status === 'failed' ? 'Could not be read' : plural(n, j.kind === 'notes' ? 'topic' : 'question'), j.status === 'reading' ? 'working' : '');
 }
 
 /**
- * `lesson`: 'job/part' to show only what was said beside it. `place()` says where a message is sent from. `board` takes the
- * marks; `offer(attrs, label)` does what a button in a reply offers; `practise(card)` opens practice.
+ * `lesson`: a lesson's id, to show only what was said beside it. `place()` says where a message is sent from. `board` takes the
+ * marks; `seek(i)` goes to a part of the lesson; `practise(card)` opens practice.
  */
-export function createChat({ log, scroller = log, lesson = '', place = () => ({}), board = null, offer = null, seek = null, boardTitle = () => '', practise = (c) => go(practicePath(c)), onBusy = () => {}, onEmpty = () => {}, onStart = () => {} }) {
+export function createChat({ log, scroller = log, lesson = '', place = () => ({}), board = null, seek = null, partTitle = () => '', practise = (c) => go(practicePath(c)), onBusy = () => {}, onEmpty = () => {}, onStart = () => {} }) {
   let busy = false, alive = true, abort = null, asking = null, bubble = null, timer = 0, loaded = false, slots = [];
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   const down = (force = false) => { if (force || near()) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; }); };
@@ -52,9 +50,9 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
   const setBusy = (on) => { busy = on; onBusy(on); };
 
   function mine({ text, where, about, photo, lesson: from }) {
-    const j = !lesson && from && jobOf(from.split('/')[0]);
+    const l = !lesson && from && lessonOf(from);
     add(h('div', { class: 'msg me' }, h('div', { class: 'msg-body' }, typeof photo === 'string' ? h('img', { class: 'msg-photo', src: photo, alt: 'Your working' }) : null, text),
-      about || where ? h('div', { class: 'msg-ctx' }, j ? [h('button', { class: 'linkish', onclick: () => go(`/l/${from}`) }, titleOf(j)), ' · '] : null, ...(about ? inlineReply(about) : [where[0].toUpperCase() + where.slice(1)])) : null));
+      about || where ? h('div', { class: 'msg-ctx' }, l ? [h('button', { class: 'linkish', onclick: () => go(`/l/${from}`) }, l.title), ' · '] : null, ...(about ? inlineReply(about) : [where[0].toUpperCase() + where.slice(1)])) : null));
   }
 
   /** One reply: text as it streams, marks drawn on the board, and the buttons it offers. */
@@ -70,11 +68,8 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     return {
       add(e) {
         if (e.type === 'text') { pieces.push(e); if (live) draw(false); return; }
-        const { name, attrs, body: label } = e;
-        if (name === 'offer') {
-          if (attrs.go && live) offer?.(attrs, label);
-          else if (offer && !attrs.go) offers.append(h('button', { class: 'btn soft sm offer', onclick: (x) => { x.currentTarget.disabled = true; offer(attrs, label); } }, icon('sparkle'), label || 'Do it'));
-        } else if (name === 'seek') { if (seek) offers.append(h('button', { class: 'btn soft sm offer seek-btn', onclick: () => { if (!seek(attrs.board - 1)) toast(`Board ${attrs.board} is not ready yet.`); } }, icon('play'), `Board ${attrs.board}${boardTitle(attrs.board - 1) ? ` · ${boardTitle(attrs.board - 1)}` : ''}`)); }
+        const { name, attrs } = e;
+        if (name === 'seek') { if (seek) offers.append(h('button', { class: 'btn soft sm offer seek-btn', onclick: () => seek(attrs.part - 1) }, icon('play'), `Part ${attrs.part}${partTitle(attrs.part - 1) ? ` · ${partTitle(attrs.part - 1)}` : ''}`)); }
         else if (name === 'verdict') { verdict.hidden = false; fill(verdict, h('span', { class: `verdict-pill ${attrs.status}` }, icon(VERDICT[attrs.status][0]), VERDICT[attrs.status][1], attrs.mistake ? h('span', { class: 'verdict-note' }, ` · ${attrs.mistake}`) : null)); }
         else if (name === 'draw' && !board) { const stick = near(); draw(true); talk.append(h('figure', { class: 'msg-drawing' }, drawing(e, { w: 720, h: 460 }))); stretch(); if (live) down(stick); }
         else if (!board) return;
@@ -121,7 +116,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     let next = null, reached = false, failed = null;
     abort = new AbortController();
     try {
-      await streamJson('/api/agent', { message, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, settings: currentSettings() }, (e) => {
+      await streamJson('/api/agent', { message, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
         reached = true;
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
       }, { signal: abort.signal });

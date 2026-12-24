@@ -1,5 +1,5 @@
 // Safe Markdown + $TeX$ renderer for tutor, quiz, agent, and cheat sheet text (DOM elements only, never HTML).
-import { raised } from '../../../engine/shared/speech.mjs';
+import { raised } from '/engine/shared/text.mjs';
 import katex from './katex.js';
 import { h } from './dom.js';
 

@@ -40,9 +40,9 @@ PY=.venv/bin/python; [ -x "$PY" ] || PY=/home/ubuntu/explainer-studio/.venv/bin/
 [ -x "$PY" ] || bad "no Python with sympy found (.venv missing here and in the live checkout)"
 LOG=$(mktemp)
 if env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PYTHON="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")" timeout 900 npm test >"$LOG" 2>&1; then
-  grep -c '^ok' "$LOG" | xargs -I{} echo "{} checks ok"
+  grep -E '^\S+ (tests|pass|fail) ' "$LOG"
 else
-  tail -40 "$LOG"; bad "npm test failed"
+  awk '/failing tests/{f=1} f' "$LOG" | head -80; bad "npm test failed"
 fi
 rm -f "$LOG"
 

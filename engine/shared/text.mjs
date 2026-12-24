@@ -63,9 +63,6 @@ export function unmarked(text) {
 export const escapeHtml = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-export const escapeInlineJson = (value) => JSON.stringify(value)
-  .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
-  .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 export function safeJsonParse(raw, fallback = null) {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -83,3 +80,9 @@ export function leaked(text, { spoken = false } = {}) {
   const s = String(text ?? ''), m = SELF_CORRECTION.exec(s) || (!spoken && SECOND_THOUGHT.exec(s));
   return m ? m[0].replace(/^[\s.!?:;(]+/, '').slice(0, 40) : null;
 }
+
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+export const SUP_MAP = { ...Object.fromEntries([...SUP].map((c, i) => [i, c])), '+': '⁺', '-': '⁻', '−': '⁻' };
+export const SUP_REV = { ...Object.fromEntries([...SUP].map((c, i) => [c, String(i)])), '⁻': '-', '⁺': '+' };
+/** Powers typed in plain text, as they are read: 10^-9 → 10⁻⁹, x^2 → x². */
+export const raised = (s) => String(s).replace(/(?<=[\w)])\^\(?([-−+]?\d+)\)?/g, (_, p) => [...p].map((c) => SUP_MAP[c]).join(''));
