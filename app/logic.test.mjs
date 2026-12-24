@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
 import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
@@ -85,6 +86,18 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
   } finally { model.close(); }
 });
 
+test('a lesson that cannot be paid for waits instead of failing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lessons-')), db = memoryDb(), tried = [];
+  const open = () => openLessons({ db: { db, recordUsage() {} }, config: { DATA: dir, PARALLEL: 1, LESSON_MODEL: 'openai:x@http://127.0.0.1:9/v1' }, ideas: { all: () => [], needsOf: () => [], nameOf: String, resolve: async () => [] }, learner: {}, sse: { clientCount: () => 0 }, log: quiet,
+    runEngine: async ([d], { onEvent }) => { tried.push(d); onEvent({ type: 'failed', error: NO_CREDIT }); return { code: 1 }; } });
+  open().close();
+  db.exec("INSERT INTO lessons (id, title, created_at) VALUES ('abcabcabcabc', 'Entropy', 1)");
+  const lessons = open();
+  for (let i = 0; i < 100 && lessons.get('abcabcabcabc').label !== 'Waiting: the AI account is out of credit'; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([tried.length, lessons.get('abcabcabcabc').status, lessons.stats()], [1, 'waiting', { running: 0, waiting: 1 }]);
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
 test('knowing an idea moves only with evidence: watching is not knowing, waiting never helps, a slip stays until it is mended', () => {
   const at = Date.now() - 40 * DAY, watched = step(null, { kind: 'watched', at }), wrong = step(watched, { kind: 'answer', o: 0, at: at + 1, says: 'forgot the half' });
   assert.ok(watched.know < 0.4 && statusOf(watched, at) === 'learning');
@@ -128,6 +141,9 @@ test('what to do next: the whole course in its order, a lesson before its practi
   let known = step(null, { kind: 'watched', at: now - 30 * DAY });
   for (let i = 0; i < 3; i++) known = step(known, { kind: 'answer', o: 1, at: now - (20 - i) * DAY });
   assert.equal(plan({ states: new Map([['z', known]]) }).days.flatMap((d) => d.steps).filter((s) => s.kind === 'review').length, 1);
+  // The day before an exam is for that exam: what fades in another course is reviewed once it is over.
+  const eve = plan({ states: new Map([['z', known]]), courses: [{ id: 'k', name: 'K', exam: exam('2026-12-11'), ideas: ['a', 'b'] }, { id: 'o', name: 'O', ideas: ['z'] }] });
+  assert.deepEqual([eve.days[0].steps.some((s) => s.kind === 'review'), eve.days.find((d) => d.steps.some((s) => s.kind === 'review')).date], [false, '2026-12-12']);
   // Two hours a day, never on a Friday (2026-12-11) or Sunday: the time is used, never passed, and days off stay empty.
   const own = plan({ minutes: 120, rest: [5, 0], courses: [{ id: 'k', name: 'K', exam: exam('2026-12-20'), ideas: Array.from({ length: 12 }, (_, i) => `i${i}`) }] });
   assert.ok(own.days.every((d) => d.minutes <= 120 && ![5, 0].includes(new Date(`${d.date}T12:00Z`).getUTCDay())));

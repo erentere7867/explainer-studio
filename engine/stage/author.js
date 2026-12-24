@@ -19,7 +19,7 @@ function color(c) {
   return hex.toLowerCase();
 }
 const num = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${what} must be a number, not ${v}`); return v; };
-const flat = (list) => list.flat(Infinity).filter(Boolean);
+const flat = (list) => list.flat(Infinity).filter((x) => x || x === 0); // cascade() may count from 0
 
 // ── Time ──────────────────────────────────────────────────────────────────────────────────────
 // Nobody knows how long the voice takes until it has spoken, so a moment is an anchor (a word, the end of a sentence) and
@@ -119,7 +119,7 @@ function keep(things) {
 const lineOf = () => Number(/parts\/[^:]+:(\d+)/.exec(new Error().stack)?.[1]) || null;
 
 // ── Places ────────────────────────────────────────────────────────────────────────────────────
-const PLACE = ['at', 'left', 'right', 'top', 'bottom', 'cx', 'cy', 'below', 'above', 'rightOf', 'leftOf', 'inside', 'dx', 'dy', 'gap', 'align'];
+const PLACE = ['at', 'near', 'left', 'right', 'top', 'bottom', 'cx', 'cy', 'below', 'above', 'rightOf', 'leftOf', 'inside', 'dx', 'dy', 'gap', 'align'];
 /** What is left of the options once a maker took its own has to be a place. */
 function only(w, who, takes = '') {
   const odd = Object.keys(w).find((k) => !PLACE.includes(k) && !takes.split(', ').includes(k));
@@ -141,10 +141,31 @@ function offset(b, w) {
     if (w.below) { l = across; t = n.bottom + gap; } else if (w.above) { l = across; t = n.top - gap - bh; }
     else if (w.rightOf) { l = n.right + gap; t = along; } else if (w.leftOf) { l = n.left - gap - bw; t = along; } else { l = w.align ? across : mid.l; t = mid.t; }
   }
-  if (w.at) { const [x, y] = pointOf(w.at, 'at'); l = x - bw / 2; t = y - bh / 2; }
+  if (w.at || w.near) { const [x, y] = pointOf(w.at || w.near, 'at'); l = x - bw / 2; t = y - bh / 2; }
   if (w.left != null) l = num(w.left, 'left'); if (w.right != null) l = num(w.right, 'right') - bw; if (w.cx != null) l = num(w.cx, 'cx') - bw / 2;
   if (w.top != null) t = num(w.top, 'top'); if (w.bottom != null) t = num(w.bottom, 'bottom') - bh; if (w.cy != null) t = num(w.cy, 'cy') - bh / 2;
   return [l - b.left + (w.dx || 0), t - b.top + (w.dy || 0)];
+}
+/** Where the lines that are seen go, as points on the stage close enough together that no word fits between them. */
+const traces = new Map();
+function pointsOf(t) {
+  const d = t.type === 'a' ? pathOf(t.p.pts || t.attrs.pts) : t.p.d ?? t.attrs.d;
+  if (!traces.has(d)) traces.set(d, onPath(d, (p) => { const long = p.getTotalLength(), n = Math.ceil(long / 12) || 1; return Array.from({ length: n + 1 }, (_, i) => { const q = p.getPointAtLength((long * i) / n); return [q.x, q.y]; }); }));
+  return traces.get(d).map((q) => t.out(q));
+}
+const clearness = (t) => t.p.o * (t.parent ? clearness(t.parent) : 1);
+/** Puts words beside what they belong to where there is room: not on other words, not on a line, not off the stage. */
+function settleNear(t) {
+  const { near } = t, [x, y] = near.isThing ? [near.cx, near.cy] : near.at(), n = near.isThing ? near.box : { left: x, right: x, top: y, bottom: y }, w = t.width, h = t.height;
+  const there = all.filter((o) => o !== t && o.seen && clearness(o) > 0.3 && !(near.isThing && near.list.some((z) => z === o || z.kids.includes(o)))), words = there.filter((o) => o.source).map((o) => o.box);
+  const lines = there.filter((o) => (o.type === 'a' || (o.type === 'p' && !o.attrs.solid && o.p.c)) && o.p.c !== COLORS.faint && o.role !== 'mark' && !o.attrs.q3).flatMap(pointsOf);
+  let best = null;
+  for (const gap of [16, 30, 48]) for (const [i, [dx, dy]] of [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]].entries()) {
+    const k = dx && dy ? 0.6 : 1, l = dx > 0 ? n.right + gap * k : dx < 0 ? n.left - gap * k - w : (n.left + n.right - w) / 2, u = dy > 0 ? n.bottom + gap * k : dy < 0 ? n.top - gap * k - h : (n.top + n.bottom - h) / 2, b = { left: l - 8, right: l + w + 8, top: u - 6, bottom: u + h + 6 };
+    const cost = gap / 40 + i / 20 + (b.left < 16 || b.right > W - 16 || b.top < 16 || b.bottom > FLOOR ? 500 : 0) + 60 * words.filter((o) => o.left < b.right && o.right > b.left && o.top < b.bottom && o.bottom > b.top).length + 4 * lines.filter(([a, c]) => a > b.left && a < b.right && c > b.top && c < b.bottom).length;
+    if (!best || cost < best.cost) best = { cost, l, u };
+  }
+  t.near = null; t.place({ left: best.l, top: best.u });
 }
 function union(boxes) {
   if (!boxes.length) return { left: 0, top: 0, right: 0, bottom: 0 };
@@ -163,6 +184,7 @@ class Shown {
   /** Whether it was ever on the stage: until then it can be put anywhere without that being seen or taking time. */
   get born() { return this.list.some((t) => t.live || (t.part && t.root.live)); }
   place(w) {
+    if (w.near && !this.born && this.list.length === 1) this.list[0].near = w.near.isThing ? w.near : { at: () => pointOf(w.near, 'near') };
     if (w.inside) this.shrinkInto(regionOf(w.inside).box);
     const [dx, dy] = offset(this.box, w);
     if (w.at || w.cx != null || w.align === 'center') this.hold = 'center';
@@ -197,6 +219,7 @@ class Shown {
   show(opts) {
     const o = typeof opts === 'string' ? { how: opts } : { ...opts }, fresh = this.list.filter((t) => !t.p.v);
     if (!fresh.length) return this;
+    fresh.forEach((t) => t.near && settleNear(t));
     step(o.how === 'now' ? { ...o, dur: 0 } : o, Math.max(...fresh.map((t) => t.pace)), (x) => fresh.forEach((t) => t.enter(x, o.how)));
     return this;
   }
@@ -477,7 +500,11 @@ function written(kind, str, { size, color: c = 'ink', weight, bold, font, width,
   const t = new Thing('g', {}, { kind, said: String(str) });
   g.list.forEach((x) => t.add(leafOf(x)));
   Object.assign(t, { base: g.box, source, name, pace: Math.min(1.6, 0.3 + g.list.length * (kind === 'math' ? 0.03 : 0.05)) });
-  return t.place(placed(w) ? w : { at: [W / 2, FLOOR / 2] });
+  t.place(placed(w) ? w : { at: [W / 2, FLOOR / 2] });
+  // What would run off to the right is made a little smaller instead, as long as it can still be read.
+  const k = (W - 40 - t.left) / t.width;
+  if (k < 1 && t.left > 0 && size * k >= 34) { t.set({ scale: k }); t.place(w); }
+  return t;
 }
 const text = (str, o = {}) => written('text', str, { size: 42, ...o });
 const math = (str, o = {}) => written('math', str, { size: 60, ...o });
@@ -555,6 +582,16 @@ function arrow(a, b, { bend = 0, color: c = 'ink', stroke = 6, opacity = 1, both
 const rect = (w, h, { radius = 0, ...o } = {}) => shape(rounded({ left: 0, top: 0, right: num(w, 'width'), bottom: num(h, 'height') }, 0, radius), { ...o, ...(!placed(o) && { at: [W / 2, FLOOR / 2] }) });
 const circle = (r, o = {}) => shape(ellipsePath(0, 0, num(r, 'radius'), r), { ...o, ...(!placed(o) && { at: [W / 2, FLOOR / 2] }) });
 const ellipse = (rx, ry, o = {}) => shape(ellipsePath(0, 0, rx, ry), { ...o, ...(!placed(o) && { at: [W / 2, FLOOR / 2] }) });
+/** A number that counts: to(5) goes there, and inside over() set it with to(v) for every moment. */
+function counter(value, { size = 90, color: c = 'yellow', decimals = 0, name, ...w } = {}) {
+  only(w, 'counter()', 'size, color, decimals, name');
+  const say = (v) => { const s = num(v, 'counter()').toFixed(decimals); return Number(s) === 0 ? (0).toFixed(decimals) : s.replace('-', '−'); };
+  const widest = glyphs({ str: `−00${decimals ? `.${'0'.repeat(decimals)}` : ''}`, size, color: c, weight: 700, font: 'text' }), g = widest.list[0], x = (g.box.left + g.box.right) / 2;
+  const t = new Thing('t', { s: say(value), x: round(x), y: g.attrs.y, z: size, w: 700, f: g.attrs.f, dec: decimals }, { kind: 'text', said: say(value) });
+  Object.assign(t.p, { c: color(c), n: value }); t.start = { ...t.p }; t.base = g.box; t.name = name; t.how = 'fade'; t.pace = 0.4;
+  t.to = (v, opts) => { step(t.seen ? opts : { dur: 0 }, 1, (o) => { t.go('n', num(v, 'to()'), o); t.go('said', say(v), { ...o, dur: 0 }); }); t.opening ??= t.said; t.said = say(v); return t; };
+  return t.place(placed(w) ? w : { at: [W / 2, FLOOR / 2] });
+}
 const dot = (at, { r = 10, color: c = 'ink', ...o } = {}) => { const t = shape(ellipsePath(...pointOf(at), r, r), { fill: c, stroke: 0, kind: 'dot', ...o }); t.how = 'pop'; t.pace = 0.3; return t; };
 const polygon = (pts, o = {}) => shape(pathOf(pts.map((p) => pointOf(p)), true), o);
 const curve = (pts, o = {}) => shape(smoothPath(pts.map((p) => pointOf(p)), o.closed), o);
@@ -571,7 +608,7 @@ function brace(thing, side = 'below', label = null, { color: c = 'grey', gap = 1
   return group(t, l);
 }
 
-Object.assign(globalThis, { W, H, FLOOR, tex: String.raw, part, say, wait, together, over, cascade, clear, keep, focus, unfocus, group, row, column, text, math, shape, line, arrow, rect, circle, ellipse, dot, polygon, curve, brace });
+Object.assign(globalThis, { W, H, FLOOR, tex: String.raw, part, say, wait, together, over, cascade, clear, keep, focus, unfocus, group, row, column, text, math, shape, line, arrow, rect, circle, ellipse, dot, polygon, curve, brace, counter });
 /** For stage/kit.js, which builds matrices, axes and space out of these. */
 export const core = { only, Thing, step, together, color, num, round, placed, pointOf, union, boxOf, written, shape, arrow, dot, pathOf, ellipsePath, group, W, FLOOR };
 

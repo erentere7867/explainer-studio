@@ -38,6 +38,16 @@ test('a matrix computes its row steps exactly', async () => {
   assert.deepEqual(lesson.says.map((s) => said(lesson, s.rest)[0]), ['[2 1; 1 3]', '[2 1; 0 5/2]']);
 });
 
+test('covering an entry lights up its minor, a number counts, and words find a free place beside their point', async () => {
+  const { lesson } = await run(`part('A'); const M = matrix([[3, 2, 1], [0, 4, -1], [2, 1, 0]], { at: [400, 300] }), n = counter(5, { at: [1600, 200], decimals: 1 });
+say('One.', () => { M.show(); n.show(); if (M.cover(0, 1).pieces.length !== 4) throw new Error('the minor'); });
+say('Two.', () => { M.uncover(); over(1, (t) => n.to(5 - 5 * t)); });
+clear(); const seen = []; say('Three.', () => { cascade([0, 1, 2], (i) => { seen.push(i); dot([100 * i + 100, 900]).show(); }); if (seen.join() !== '0,1,2') throw new Error(seen.join());
+  const ax = axes({ x: [0, 4], y: [0, 4], at: [960, 480] }); ax.show(); ax.grid().show(); ax.line([0, 0], [4, 4]).show(); ax.line([0, 4], [4, 0]).show(); ax.label('crossing', [2, 2]).show(); });`), [one, two] = lesson.says, counts = (t) => valueAt(5, lesson.things.find((x) => x.dec === 1).tr.n || [], t);
+  assert.deepEqual([counts(one.rest), Math.round(counts(two.rest))], [5, 0]);
+  assert.deepEqual((await studio.inspect(lesson)).problems, []);
+});
+
 test('what cannot work is said with its file and line', async () => {
   const fault = async (code) => { const { error } = await studio.run([{ name: 'shared.js', code: 'const size = 60;\n' }, { name: '01-a.js', code }]); return `${error.file}:${error.line} ${error.message}`; };
   assert.match(await fault("part('A');\nmath('x', { sise: 3 });"), /^01-a\.js:2 math\(\) does not know the option "sise": it takes size, /);

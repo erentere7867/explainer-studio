@@ -29,7 +29,7 @@ class View {
     this.kids = (n.k || []).map((k) => new View(k, stage, this.space));
     this.guests = (n.g || []).map((k) => new View(k, stage, this.space));
     this.still = !this.tracks.length && n.t !== 's' && [...this.kids, ...this.guests].every((k) => k.still);
-    if (n.t === 't') { this.el = el('text', { x: n.x, y: n.y, 'font-size': n.z, 'font-family': n.f, 'font-weight': n.w, 'font-style': n.i ? 'italic' : null }); this.el.textContent = n.s; }
+    if (n.t === 't') { this.el = el('text', { x: n.x, y: n.y, 'font-size': n.z, 'font-family': n.f, 'font-weight': n.w, 'font-style': n.i ? 'italic' : null }); this.el.textContent = n.s; if (n.dec != null) this.el.setAttribute('text-anchor', 'middle'); }
     else if (n.t === 'a') {
       this.el = el('g');
       this.shaft = el('path', { fill: 'none', 'pointer-events': 'stroke', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
@@ -81,7 +81,10 @@ class View {
       if (this.sorting) this.sort();
       return;
     }
-    if (n.t === 't') { this.attr('fill', p.c); this.attr('opacity', num(ease(out) * p.o)); return; }
+    if (n.t === 't') {
+      if (n.dec != null) { const s = p.n.toFixed(n.dec), said = Number(s) === 0 ? (0).toFixed(n.dec) : s.replace('-', '−'); if (this.text !== said) this.el.textContent = this.text = said; }
+      this.attr('fill', p.c); this.attr('opacity', num(ease(out) * p.o)); return;
+    }
     const pts = (p.q3 || n.q3) && see ? (p.q3 || n.q3).map(see) : null;
     if (n.t === 'a') {
       const drawn = way ? 1 : ease(out), [shaft, head] = arrowPaths(pts || p.pts || n.pts, p.w, Math.max(0.001, drawn), n.both);

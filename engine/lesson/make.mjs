@@ -1,6 +1,6 @@
 // Makes one lesson, from a brief to what students play: three sketches of how to teach it, the best one chosen by someone else,
 // then one long session in which the maker writes, looks, corrects and hands in. A session cut short goes on where it stopped.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { work } from '../ai/agent.mjs';
 import { totals } from '../ai/prices.mjs';
@@ -23,13 +23,13 @@ const system = (what, folder, files) => [
   `# AN EXAMPLE\n${what}, to see how the code reads. How yours looks and is told is up to you and your topic.`,
   `\`\`\`js\n${files.map((f) => `// parts/${f}.js\n${text(`./examples/${folder}/${f}.js`)}`).join('\n\n')}\n\`\`\``,
 ].join('\n\n');
-const TOPIC = system('A whole lesson on LU decomposition', 'lu-decomposition', ['shared', '01-the-same-work', '02-keep-the-numbers', '03-why-it-gives-A-back', '04-two-easy-systems', '05-the-sign', '06-a-zero-pivot']);
+const TOPIC = system('A whole lesson on determinants, which students found plain and clear', 'determinants', ['shared', '01-one-number', '02-the-formula', '03-zero-and-minus', '04-row-steps', '05-three-by-three', '06-along-a-row', '07-exam']);
 const PROBLEM = system('A whole lesson about one problem: two blocks tied together over a pulley, how fast they speed up and how hard the string pulls', 'two-blocks', ['shared', '01-who-wins', '02-straighten-it', '03-cut-the-string', '04-the-next-one']);
 /** Three ways to look for an explanation, so that the sketches are not three times the same. */
 const LENSES = [
-  'Look for a problem the student can almost solve with what they know, and where exactly it stops working.',
-  'Look for the one picture in which it is obvious, and for what has to move in it.',
-  'Look for how someone could have discovered it: what they tried, what they noticed, what surprised them.',
+  'Build the reason on something the student can already work out by hand, one piece after the other.',
+  'Build the reason on one picture in which something moves, and on what changes and what stays the same while it does.',
+  'Build the reason on a problem the student can almost solve with what they know, and on the place where that stops working.',
 ];
 /** What a student who waits is told the maker is doing. */
 const DOING = {
@@ -84,8 +84,9 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
     const messages = readJsonSafeSync(at('session.json'), []), again = messages.length > 0;
     if (!again) messages.push(opening({ brief, told, idea, folder: shop.report() }));
     say('writing', again ? 'Going on with the lesson' : 'Writing the lesson');
-    // A lesson for everyone is worth long thought. One that a single student waits for has to be there soon, and cost less.
-    const effort = brief.question || brief.request ? 'low' : 'high';
+    // Planning and writing a lesson for everyone is worth long thought; correcting it is not, and neither is one that a single
+    // student waits for: that has to be there soon, and cost less.
+    const effort = () => (brief.question || brief.request || existsSync(at('quiz.json')) ? 'low' : 'high');
     const { done } = await work({ model, effort, system: brief.question ? PROBLEM : TOPIC, messages, tools: shop.tools, stage: 'lesson', log,
       goOn: 'The lesson is not handed in yet. Go on with it, and call finish when it is good.',
       save: (m) => writeAtomicSync(at('session.json'), JSON.stringify(m)),

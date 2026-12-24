@@ -306,7 +306,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .board-content { position: absolute; inset: 0; transform-origin: 0 0; }
 /* The lesson itself (engine/stage/player.js) on black; the bottom of it is kept free for the captions. */
 .film { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
-.captions { position: absolute; inset: auto 0 0; z-index: 2; height: 11.1cqh; display: grid; place-items: center; pointer-events: none; font: 500 clamp(12.5px, 3.3cqh, 34px)/1.3 Inter, sans-serif; color: #dcdcd6; text-align: center; }
+.captions { position: absolute; inset: auto 0 0; z-index: 2; min-height: 11.1cqh; padding-bottom: 2px; display: grid; place-items: center; pointer-events: none; font: 500 clamp(12.5px, 3.3cqh, 34px)/1.3 Inter, sans-serif; color: #dcdcd6; text-align: center; }
 .captions[hidden] { display: none; }
 .captions span { max-width: 96%; padding: 1px 10px; border-radius: 6px; background: rgb(0 0 0 / .72); }
 .stage.waiting .screen::after { content: ''; position: absolute; right: 16px; top: 16px; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .2); border-top-color: #fff; opacity: 0; animation: spin .9s linear infinite, late 0s .5s forwards; }
@@ -322,7 +322,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: var(--touc
 .builds-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: var(--fs-sm); color: #a9a9a4; }
 .builds-on .chip { min-height: 36px; border: 0; background: rgb(255 255 255 / .1); color: #e9e9e4; }
 .builds-on .chip:hover { background: rgb(255 255 255 / .18); color: #fff; }
-@container (max-height: 300px) { .poster .goal { font-size: 15px; } .poster-play { min-height: 44px; } .poster .builds-on { position: absolute; right: 14px; top: 12px; justify-content: flex-end; font-size: var(--fs-xs); max-width: 90%; } }
+@container (max-height: 300px) { .poster { gap: 8px; padding: 12px 14px; } .poster .goal { max-width: none; font-size: 14px; } .poster-play { min-height: 44px; } .poster .builds-on { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; font-size: var(--fs-xs); white-space: nowrap; } .poster .builds-on .chip { min-height: 32px; } }
 
 .building { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s6); color: #e9edf5; background: var(--board); }
 .building .inner { width: min(420px, 90%); display: grid; gap: var(--s3); text-align: center; }
@@ -1357,7 +1357,7 @@ button.set-row > svg { width: 18px; height: 18px; color: var(--faint); }
   .nav-item { display: flex; align-items: center; gap: 8px; padding: 0 18px 0 12px; border-radius: var(--r-full); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; }
   .nav-glyph, .nav-item[aria-current] .nav-glyph { width: 22px; height: 22px; border: 0; background: none; box-shadow: none; }
   .nav-glyph svg { width: 19px; height: 19px; }
-  .nav-badge { top: -6px; right: -9px; }
+  .nav-badge { top: -6px; right: auto; left: -9px; }
   .nav-item[aria-current] { background: var(--surface-3); }
   .has-nav .topbar .title { flex: 0 1 auto; max-width: calc(50% - 350px); margin-right: auto; }
   :root[data-look=board] .nav-item[aria-current] { background: none; box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }

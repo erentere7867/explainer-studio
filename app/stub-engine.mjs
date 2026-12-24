@@ -11,15 +11,15 @@ import { recordAgain } from '../engine/lesson/make.mjs';
 import { readJsonSafeSync } from '../engine/shared/fs.mjs';
 
 const dir = resolve(process.argv[2]), brief = readJsonSafeSync(join(dir, 'brief.json')), topic = brief.topic, step = Number(process.env.STUB_STEP_MS ?? 400);
-const QUIZ = [{ part: 1, question: 'What do $L$ and $U$ keep from the elimination?', options: ['The multipliers and the result', 'Only the result', 'The right-hand sides'], answer: 0, why: '$L$ holds the multipliers, $U$ what is left of the rows.' },
-  { part: 2, question: 'Why is a second right-hand side cheap?', options: ['It needs no rows at all', 'The elimination is already done', 'It is always zero'], answer: 1, why: 'Only two triangular systems are left to solve.' }];
+const QUIZ = [{ part: 1, question: 'What does a determinant measure?', options: ['How many times bigger areas become', 'How many rows there are', 'The largest entry'], answer: 0, why: 'The unit square has area $1$; afterwards its area is the determinant.' },
+  { part: 3, question: 'What does $\\det A = 0$ mean?', options: ['$A$ is the zero matrix', 'The plane is pressed flat, so there is no inverse', 'Every system has one answer'], answer: 1, why: 'Many points land on the same spot.' }];
 
 /** The example lesson, recorded once on this computer. */
 async function example() {
-  const made = join(tmpdir(), `grademaxx-stub-lesson-${userInfo().uid}`);
+  const made = join(tmpdir(), `grademaxx-stub-determinants-${userInfo().uid}`);
   if (existsSync(join(made, 'lesson.json'))) return made;
-  cpSync(fileURLToPath(new URL('../engine/lesson/examples/lu-decomposition', import.meta.url)), join(made, 'parts'), { recursive: true });
-  writeFileSync(join(made, 'about.json'), JSON.stringify({ title: 'LU decomposition', goal: 'Split a matrix into two triangular ones and use them for every new right-hand side', summary: 'A = LU: elimination, written down.', takeaway: 'Do the elimination once, and keep it.', formulas: ['$A = LU$'], needs: ['Gaussian elimination'], quiz: QUIZ }));
+  cpSync(fileURLToPath(new URL('../engine/lesson/examples/determinants', import.meta.url)), join(made, 'parts'), { recursive: true });
+  writeFileSync(join(made, 'about.json'), JSON.stringify({ title: 'Determinants', goal: 'Say what a determinant measures, and compute it', summary: 'Area, ad − bc, row steps, along a row.', takeaway: 'It is how many times bigger areas become.', formulas: ['$ad - bc$'], needs: ['Gaussian elimination'], quiz: QUIZ }));
   await recordAgain({ dir: made, voice: { model: 'fake' } });
   return made;
 }

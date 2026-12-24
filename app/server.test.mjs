@@ -84,7 +84,7 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   await lib.wait((e) => e.event === 'lesson' && e.data.label === 'Writing the lesson');
   const { data: made } = await lib.wait((e) => e.event === 'lesson' && e.data.status === 'ready');
   lib.close();
-  assert.deepEqual([made.id, made.title, made.parts.length, made.dur > 300], [gauss, "Gauss's law", 6, true]);
+  assert.deepEqual([made.id, made.title, made.parts.length, made.dur > 300], [gauss, "Gauss's law", 7, true]);
   const same = await post('/api/lessons', { topic: "gauss's law" }, 'other');
   assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
@@ -262,7 +262,7 @@ step('a mock exam is spread over the course, marked at the end, and turns into w
   const study = await get('/api/study', 'student');
   assert.ok(study.days[0].steps.length && study.days.flatMap((d) => d.steps).some((s) => s.kind === 'mock') && study.ready[course.id] < 40);
   const sheet = await get(`/api/cheat/course/${course.id}`, 'student');
-  assert.deepEqual([sheet.ideas.length, sheet.ideas.find((x) => x.name === "Gauss's law").formulas], [3, ['$A = LU$']]);
+  assert.deepEqual([sheet.ideas.length, sheet.ideas.find((x) => x.name === "Gauss's law").formulas], [3, ['$ad - bc$']]);
 });
 
 

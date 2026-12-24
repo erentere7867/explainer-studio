@@ -1,0 +1,12 @@
+part('The same one, along a row');
+const M = matrix([[0, 2, 1], [1, 1, 3], [2, 4, 1]], { size: 92, at: [500, 330] }), signs = matrix([['+', '-', '+'], ['-', '+', '-'], ['+', '-', '+']], { size: 56, color: 'grey', at: [500, 750] });
+say('There is a second way, handy when a row has zeros in it. Same matrix, so we know it must give 12.', { 'Same matrix': () => M.show() });
+say('Walk along one row. For each number, cover its own row and its own column. What is left is a 2 by 2, and that you can do. Multiply the two, and give them signs from this chessboard: plus, minus, plus.', { 'Walk along': () => M.row(0).pulse(), 'cover its own': () => M.cover(0, 1), 'give them signs': () => M.uncover(), 'chessboard': () => signs.show() });
+const w = working({ inside: [960, 110, 1860, 930], size: 56 });
+say('We take the first row, because it starts with a 0. 0 times anything is 0, so that one is free.', { 'starts with a 0': () => M.cover(0, 0), '0 times anything': () => w.add('+\\,0 \\cdot (\\ldots) = 0', 'free') });
+say('Next, the 2. Cover its row and its column. Left over are 1, 3, and 2, 1.', { 'Cover its row': () => M.cover(0, 1) });
+say('Their determinant is 1 times 1, minus 3 times 2: minus 5. The sign here is minus. So minus 2 times minus 5, which is plus 10.', { 'Their determinant': () => { w.add('1\\cdot 1 - 3\\cdot 2 = -5', 'what is left when the 2 is covered'); }, 'The sign here': () => signs.at(0, 1).pulse(), 'plus 10': () => w.add('-\\,2\\cdot(-5) = 10') });
+say('Last, the 1. Cover its row and column. Left over are 1, 1, and 2, 4.', { 'Cover its row': () => M.cover(0, 2) });
+say('1 times 4, minus 1 times 2, is 2. The sign is plus. So 1 times 2 is 2.', { '1 times 4': () => { w.add('1\\cdot 4 - 1\\cdot 2 = 2', 'what is left when the 1 is covered'); }, 'So 1 times': () => w.add('+\\,1\\cdot 2 = 2') });
+say('0 plus 10 plus 2 is 12. The same as before. In an exam, that is how you check yourself.', { '0 plus 10': () => { M.uncover(); w.add('0 + 10 + 2 = 12').frame('yellow'); } });
+say('Which way should you choose? Any row or column works, so look for one with zeros. If there are none, or the matrix is bigger than 3 by 3, use row steps.', { 'Any row': () => cascade([0, 1, 2], (i) => M.row(i).pulse(), 0.5), 'one with zeros': () => M.at(0, 0).mark('green', { opacity: 0.4 }) });

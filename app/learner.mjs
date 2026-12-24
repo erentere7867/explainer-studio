@@ -121,8 +121,11 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
   };
   const placed = new Set(), sorted = [...courses].sort((a, b) => (a.exam?.date || '9').localeCompare(b.exam?.date || '9'));
 
+  // An exam within two days has the time to itself: what belongs to other courses waits until it is over.
+  const daysTo = (c) => Math.round((Date.parse(c.exam.date) - Date.parse(today)) / DAY), close = courses.filter((c) => c.exam && daysTo(c) >= 0 && daysTo(c) <= 2);
+  const free = (id) => (!close.length || close.some((c) => c.ideas.includes(id)) ? 0 : Math.max(...close.map(daysTo)) + 1);
   // What is fading comes first, on the day it is due: a few minutes keeps what took hours.
-  const due = [...states].filter(([, s]) => s.tries && s.know >= 0.4).sort((a, b) => mastery(a[1], now) - mastery(b[1], now)).map(([id, s]) => ({ id, day: Math.max(0, Math.ceil((dueAt(s) - now) / DAY)) }));
+  const due = [...states].filter(([, s]) => s.tries && s.know >= 0.4).sort((a, b) => mastery(a[1], now) - mastery(b[1], now)).map(([id, s]) => ({ id, day: Math.max(free(id), Math.ceil((dueAt(s) - now) / DAY)) }));
   for (let i = 0; i < horizon; i++) {
     const on = due.filter((x) => x.day === i).map((x) => x.id).slice(0, 5);
     if (on.length) put(i, i + 6, { kind: 'review', ideas: on, minutes: Math.max(3, on.length * 2), title: `Review ${on.length === 1 ? nameOf(on[0]) : plural(on.length, 'idea')}`, why: 'before you forget' });
@@ -130,7 +133,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
   }
 
   for (const c of sorted) {
-    const until = c.exam ? Math.round((Date.parse(c.exam.date) - Date.parse(today)) / DAY) : horizon, last = Math.min(Math.max(0, until - 1), horizon - 1), order = c.ideas;
+    const until = c.exam ? daysTo(c) : horizon, last = Math.min(Math.max(0, until - 1), horizon - 1), order = c.ideas;
     ready[c.id] = order.length ? Math.round((100 * order.reduce((sum, id) => sum + (states.has(id) ? mastery(states.get(id), now) : 0), 0)) / order.length) : null;
     const mock = c.exam && until >= 3 && order.length >= 3 ? { kind: 'mock', course: c.id, ideas: order, minutes: MINUTES.mock, title: 'Timed mock exam', why: `like the real ${c.exam.label.toLowerCase()}` } : null;
     if (mock && until - 2 < horizon) put(until - 2, last, mock);

@@ -93,7 +93,7 @@ export async function work({ model, effort = 'high', system, messages, tools, ct
     let r;
     for (let tries = 1; ; tries++) {
       // The provider being busy or a line that drops is no reason to lose an hour's work: wait, and ask the same again.
-      try { r = await stream(model, { stage, system, messages, tools: specs, effort, log }); break; } catch (e) { if (tries >= 8 || /HTTP 4(?!29|08)/.test(e.message)) throw e; log(`${stage}: ${e.message.slice(0, 160)}; trying again`); await pause(Math.min(120, 5 * 2 ** tries)); }
+      try { r = await stream(model, { stage, system, messages, tools: specs, effort: typeof effort === 'function' ? effort() : effort, log }); break; } catch (e) { if (e.status || tries >= 8 || /HTTP 4(?!29|08)/.test(e.message)) throw e; log(`${stage}: ${e.message.slice(0, 160)}; trying again`); await pause(Math.min(120, 5 * 2 ** tries)); }
     }
     addUsage(usage, r.usage);
     messages.push(answerOf(r));

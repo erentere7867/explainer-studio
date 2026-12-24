@@ -84,6 +84,15 @@ class Matrix extends Thing {
     return this;
   }
   scaleRow(i, k, opts) { const q = fraction(k); return this.put(this.cells[i].map((t, j) => { const a = fraction(t.value); if (!a || !q) throw new Error('scaleRow() works out numbers'); return [i, j, exact(a.n * q.n, a.d * q.d)]; }), opts); }
+  /** Covers the row and the column of an entry. What is left over comes back as a group; uncover() brings the rest back. */
+  cover(i, j, { color: c = 'blue' } = {}) {
+    this.at(i, j); this.uncover({ dur: 0.2 });
+    const rest = this.cells.flatMap((r, a) => (a === i ? [] : r.filter((_, b) => b !== j))), gone = this.cells.flatMap((r, a) => r.filter((_, b) => (a === i) !== (b === j)));
+    this.covered = { gone, marks: null }; const marks = [];
+    together(() => { group(gone).set({ opacity: 0.16 }); marks.push(this.cells[i][j].mark('yellow', { opacity: 0.32 }), ...rest.map((t) => t.mark(c, { opacity: 0.32 }))); });
+    this.covered.marks = marks; return group(rest);
+  }
+  uncover(opts) { if (this.covered) { const { gone, marks } = this.covered; this.covered = null; together(() => { group(gone).set({ opacity: 1 }, opts); group(marks).hide(opts); }); } return this; }
   swapRows(i, j, opts) {
     this.at(i, 0); this.at(j, 0); [this.cells[i], this.cells[j]] = [this.cells[j], this.cells[i]];
     step(opts, 1, (o) => this.settleIn(o));
@@ -103,7 +112,7 @@ class Axes extends Thing {
     Object.assign(this, { x, y, w: width, h: height, pace: 0.9, how: 'write' });
     const px = this.px.bind(this), ox = Math.max(x[0], Math.min(x[1], 0)), oy = Math.max(y[0], Math.min(y[1], 0)), list = [], put = (t) => { list.push(t); return t; };
     put(arrow(px(x[0], oy), px(x[1], oy), { color: 'grey', stroke: 3, pad: 0 })); put(arrow(px(ox, y[0]), px(ox, y[1]), { color: 'grey', stroke: 3, pad: 0 }));
-    if (ticks) for (const [k, [a, b], n] of [[0, x, width / 110], [1, y, height / 90]]) for (const v of steps(a, b, typeof ticks === 'number' ? ticks : nice(b - a, n))) {
+    if (ticks) for (const [k, [a, b], n] of [[0, x, width / 110], [1, y, height / 90]]) for (const v of steps(a, b, typeof ticks === 'number' ? ticks : Math.max(nice(b - a, n), b - a >= 3 ? 1 : 0))) {
       if (Math.abs(v - (k ? oy : ox)) < 1e-9 || v > b - (b - a) * 0.04) continue;
       const q = k ? px(ox, v) : px(v, oy), d = k ? `M ${q[0] - 7} ${q[1]} L ${q[0] + 7} ${q[1]}` : `M ${q[0]} ${q[1] - 7} L ${q[0]} ${q[1] + 7}`;
       put(shape(d, { color: 'grey', stroke: 2.5 })); put(written('math', String(v), { size, color: 'grey', at: k ? [q[0] - 14 - String(v).length * size * 0.28, q[1]] : [q[0], q[1] + 12 + size * 0.5] }));
@@ -146,9 +155,11 @@ class Axes extends Thing {
   /** A vector [x, y] from the origin, or from a point. */
   vector(v, { from = [0, 0], ...o } = {}) { return this.arrow(from, [from[0] + v[0], from[1] + v[1]], o); }
   dot(x, y, { color: c = 'yellow', r = 11, ...o } = {}) { return lodge(this, dot(this.px(x, y), { color: c, r, ...o }), { data: [[x, y]] }); }
-  /** Words or TeX ($…$) beside a point of the graph. side: right, left, above, below or center. */
-  label(str, [x, y], { side = 'right', size = 36, gap = 16, color: c = 'ink', ...o } = {}) {
-    const [a, b] = this.px(x, y), p = { right: { left: a + gap, cy: b }, left: { right: a - gap, cy: b }, above: { cx: a, bottom: b - gap }, below: { cx: a, top: b + gap }, center: { at: [a, b] } }[side];
+  /** Words or TeX ($…$) beside a point of the graph, where there is room when it is shown; or always on one side: right, left, above, below, center. */
+  label(str, [x, y], { side = null, size = 36, gap = 16, color: c = 'ink', ...o } = {}) {
+    const [a, b] = this.px(x, y);
+    if (!side) { const t = lodge(this, written('text', str, { size, color: c, ...o, at: [a, b] }), { spot: [x, y] }); t.near = { at: () => this.pt(x, y) }; return t; }
+    const p = { right: { left: a + gap, cy: b }, left: { right: a - gap, cy: b }, above: { cx: a, bottom: b - gap }, below: { cx: a, top: b + gap }, center: { at: [a, b] } }[side];
     if (!p) throw new Error('label(): side is right, left, above, below or center');
     return lodge(this, written('text', str, { size, color: c, ...o, ...p }), { spot: [x, y] });
   }

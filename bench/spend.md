@@ -14,3 +14,5 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-23 | The lesson maker, built and tuned on whole lessons: eigenvectors $0.286, Gauss's law $0.239, linear independence $0.174, one problem $0.286 and again, the new way, $0.075; its two readers tried on planted mistakes at two efforts ($0.052); two subject notebooks and small checks | ≈ $1.12 |
 | 2026-12-24 | The teaching style of a hand-made lesson given to the lesson maker: determinants, 13:50 long, made in 24 minutes | ≈ $0.296 |
 | 2026-12-24 | The same model on its own in opencode, free choice of tools: a 15-minute video on determinants with practice and a cheat sheet, plus ≈ $0.41 on Modal for drawing it | ≈ $0.256 |
+| 2026-12-24 | Determinants again with all parts written in one turn and corrected at low effort: 9:29 long, 48 turns instead of 125, 17 minutes instead of 24 | ≈ $0.213 |
+| 2026-12-24 | Diagonalisation after a new example, plan and colours: stopped in its draft when the account was empty | ≈ $0.07 |

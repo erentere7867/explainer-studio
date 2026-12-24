@@ -133,11 +133,11 @@ of it. `engine/lesson/prompts/stage.md` is the whole guide to it (the maker read
 
 **Where:** `author.js` is what that code can call (things, places, motion, `say`), and `record()`, which runs the parts and returns
 everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D space, tables, code, circuits, a calculation
-that grows step by step. `voice.mjs` is when each word is
+that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
 said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached).
 `timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; `inspect.js` finds
-there what a student could not read (words on words, crossed by a line, behind a shape, too small, off the stage), and takes the
+there what a student could not read (words on words, crossed by a line, behind a shape, too small, off the stage, a graph the size of a stamp), and takes the
 pictures.
 
 **How:** a mistake in lesson code is refused with its file, line and what to write instead; nothing is guessed or repaired. A new
@@ -150,12 +150,13 @@ session with tools that lasts until the lesson is handed in. `workshop.mjs` has 
 finish) and what they answer. `review.mjs` has the two readers: a checker who recomputes everything and goes on from review to
 review seeing only what changed, and a student who watches it once. `notebook.mjs` writes a subject's page (notation, colours,
 recurring cases). `prompts/` holds what each is told. `examples/` has two lessons written by hand, which stand in the prompt:
-`lu-decomposition/` (parts of it) for a topic, and `two-blocks/` for a problem. They set the standard the maker copies, so a test holds
-them to what the workshop asks. The LU one is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice.
+`determinants/` for a topic, and `two-blocks/` for a problem. They set the standard the maker copies, so a test holds
+them to what the workshop asks. The first is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice.
 
 **How:** the prompts set a high bar and explain the tools; they do not prescribe a form. When a lesson is weak, look at its
 `log.txt` and `session.json` first: a tool that answers badly costs more than a sentence missing in a prompt. Nothing limits time
-or steps; `lessons.mjs` logs a lesson that cost more than $0.50. Making one costs about $0.17 and takes 15 minutes; one that a
+or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker plans, writes all parts in one turn at high effort, and corrects at low effort
+(`make.mjs`): one small step per turn took more than twice as many turns. Making one costs about $0.21 and takes 17 minutes; one that a
 single student waits for (a problem, their own version) is made at low effort: about $0.08 and 7 minutes.
 
 ## Models — `engine/ai/`

@@ -63,6 +63,9 @@ function openaiUsage(spec, u = {}) {
   return { ...usage, cost: costOf(spec, usage) };
 }
 
+/** The account at the provider is empty: trying again does not help, and it is said as it is. */
+export const NO_CREDIT = 'The AI account is out of credit, so nothing new can be made until it is topped up. Everything that is already here still works.';
+
 // Resolves once response headers arrive. Callers time the whole call themselves: DeepSeek's non-streaming endpoint
 // sends headers at once and holds the body open while it generates, so header time says nothing about latency.
 async function fetchWithRetry(url, headers, body, { retries = 3, delayMs = 10e3, signal, log } = {}) {
@@ -71,6 +74,7 @@ async function fetchWithRetry(url, headers, body, { retries = 3, delayMs = 10e3,
     if (res.ok) return { res };
     const text = await res.text();
     const transient = [429, 500, 502, 503, 504].includes(res.status) && !/FreeUsageLimit|insufficient|billing|credit/i.test(text);
+    if (res.status === 402) throw Object.assign(new Error(NO_CREDIT), { status: 503 });
     if (!transient || attempt > retries) throw new Error(`HTTP ${res.status} from ${new URL(url).host}: ${text.slice(0, 600)}`);
     log?.(`HTTP ${res.status}, retrying in ${(delayMs * attempt) / 1000} s`);
     await new Promise((r) => setTimeout(r, delayMs * attempt));

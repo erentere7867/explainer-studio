@@ -22,7 +22,7 @@ function scripted(steps, checks) {
   const seen = { lesson: [], check: [], student: [], sketch: 0 };
   const reply = ({ messages, tools }) => {
     const system = String(messages[0].content);
-    if (system.startsWith('You are a teacher known')) { seen.sketch++; return { text: `Idea ${seen.sketch}` }; }
+    if (system.startsWith('You are a private teacher')) { seen.sketch++; return { text: `Idea ${seen.sketch}` }; }
     if (/Choose the one you would learn most from/.test(system)) return { text: '{"best": 2, "why": "It shows why."}' };
     if (system.startsWith('You check a lesson')) { seen.check.push(messages); return { text: JSON.stringify({ wrong: checks.shift() || [] }) }; }
     if (!tools) { seen.student.push(messages); return { text: '{"understood": "Two times.", "stuck": "", "notes": [{"part": 1, "at": "six", "what": "too fast"}]}' }; }
@@ -86,11 +86,11 @@ test('a student\'s own version starts from the lesson that is there, and a probl
 test('the examples the maker learns from are what is asked of it', async () => {
   const studio = await openStudio();
   try {
-    for (const name of ['lu-decomposition', 'two-blocks']) {
+    for (const name of ['determinants', 'two-blocks']) {
       const dir = join(dirs.at(-1), name); cpSync(new URL(`./examples/${name}`, import.meta.url), join(dir, 'parts'), { recursive: true });
       const { lesson, error } = await studio.run(filesIn(dir));
       assert.equal(error, undefined, error?.message);
-      assert.deepEqual([(await studio.inspect(lesson)).problems, stills(lesson, 12.5)], [[], []], name);
+      assert.deepEqual([(await studio.inspect(lesson)).problems, stills(lesson, 13)], [[], []], name);
     }
   } finally { await studio.close(); await closeBrowser(); }
 });

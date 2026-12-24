@@ -1,7 +1,7 @@
 // Runs in the studio's page: finds what a student could not read, and lays moments of a lesson out as one picture.
 import { stageOf } from './player.js';
 
-const FLOOR = 965, SMALL = 33, ROOM = 0.6, svgOf = (host) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); host.append(s); return s; };
+const FLOOR = 965, SMALL = 33, ROOM = 0.6, SMALLEST = 400, svgOf = (host) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); host.append(s); return s; };
 const quote = (s, n = 34) => { const t = s.replace(/\s+/g, ' ').trim(); return `"${t.length > n ? `${t.slice(0, n)}…` : t}"`; };
 const around = (boxes) => ({ left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)), top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)) });
 const meet = (a, b) => ({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) });
@@ -11,10 +11,12 @@ const pen = document.createElement('canvas').getContext('2d');
 function inkOf(e) {
   const at = (k) => e.getAttribute(k), m = e.getScreenCTM(), x = Number(at('x')), y = Number(at('y'));
   pen.font = `${at('font-style') || ''} ${at('font-weight') || 400} ${at('font-size')}px ${at('font-family')}`;
-  const i = pen.measureText(e.textContent), box = [x - i.actualBoundingBoxLeft, y - i.actualBoundingBoxAscent, x + i.actualBoundingBoxRight, y + i.actualBoundingBoxDescent];
+  const i = pen.measureText(e.textContent), shift = at('text-anchor') === 'middle' ? i.width / 2 : 0, box = [x - shift - i.actualBoundingBoxLeft, y - i.actualBoundingBoxAscent, x - shift + i.actualBoundingBoxRight, y + i.actualBoundingBoxDescent];
   return { s: e.textContent, left: m.e + m.a * box[0], top: m.f + m.d * box[1], right: m.e + m.a * box[2], bottom: m.f + m.d * box[3] };
 }
 
+/** How much a line of this colour stands out on black: the faint ones of a grid do not get in the way of words. */
+const bright = (c) => { const m = /^#(..)(..)(..)$/.exec(c || ''); return m ? Math.min(1, (0.3 * parseInt(m[1], 16) + 0.59 * parseInt(m[2], 16) + 0.11 * parseInt(m[3], 16)) / 160) : 1; };
 /** How clearly something is seen, from 0 to 1. */
 function seen(e, svg) {
   let o = 1;
@@ -49,6 +51,7 @@ export function inspect(lesson) {
   for (const { rest: t, part } of lesson.says) {
     stage.show(t);
     for (const { el, thing } of stage.things()) { const r = el.getBoundingClientRect(); if (thing.role !== 'mark' && r.width) used[part].push(r); }
+    for (const e of svg.querySelectorAll('path')) { const r = e.getBoundingClientRect(); if ((r.right < 0 || r.left > 1920 || r.bottom < 0 || r.top > 1080) && (r.width || r.height) && seen(e, svg) > 0.05) note('away', t, `something is drawn outside the stage, at x ${Math.round(r.left)}, y ${Math.round(r.top)}, where nobody sees it (the functions of axes take numbers of the graph, not pixels)`); }
     // Words are looked at in the pieces they were written in: a formula, a label, an entry of a matrix.
     const pieces = new Map();
     for (const e of svg.querySelectorAll('text')) {
@@ -58,8 +61,7 @@ export function inspect(lesson) {
       else { Object.assign(p, around([p, b]), { size: Math.max(p.size, k * scale) }); p.words.push(e.textContent); p.boxes.push(b); }
     }
     const list = [...pieces.values()].map((p) => ({ ...p, said: quote(p.words.join(p.words.every((w) => [...w].length === 1) ? '' : ' ')), top0: p.g.dataset.id }));
-    // (a hairline, like those of a grid, does not get in the way of words)
-    const lines = [...svg.querySelectorAll('path[stroke]:not([stroke="none"])')].filter((e) => !marks.has(e.closest('[data-id]').dataset.id) && seen(e, svg) * Math.min(1, Number(e.getAttribute('stroke-width')) / 3) > 0.35).map((e) => ({ e, r: e.getBoundingClientRect() }));
+    const lines = [...svg.querySelectorAll('path[stroke]:not([stroke="none"])')].filter((e) => !marks.has(e.closest('[data-id]').dataset.id) && seen(e, svg) * bright(e.getAttribute('stroke')) * Math.min(1, Number(e.getAttribute('stroke-width')) / 3) > 0.35).map((e) => ({ e, r: e.getBoundingClientRect() }));
     list.forEach((p, i) => {
       if (p.left < 16 || p.right > 1904 || p.top < 16) note(`out ${p.said}`, t, `${p.said} runs off the stage (x ${Math.round(p.left)} to ${Math.round(p.right)}, y ${Math.round(p.top)} to ${Math.round(p.bottom)})`);
       else if (p.bottom > FLOOR) note(`low ${p.said}`, t, `${p.said} stands where the captions are (its bottom is at y ${Math.round(p.bottom)}; keep above 960)`);
@@ -83,6 +85,7 @@ export function inspect(lesson) {
       }
     });
   }
+  for (const x of lesson.things) if (x.kind === 'axes' && x.axes && (x.axes.w < SMALLEST || x.axes.h < SMALLEST)) note(`graph ${x.id}`, x.b + 0.1, `a graph is only ${Math.round(x.axes.w)} by ${Math.round(x.axes.h)} px, a stamp on a phone: give it at least ${SMALLEST} each way, and choose ranges that go no further than the drawing (with equal: true a long range on one side makes the other thin)`);
   host.remove();
   const roomy = used.flatMap((boxes, part) => {
     if (!boxes.length) return [];
