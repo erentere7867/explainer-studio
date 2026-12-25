@@ -198,8 +198,6 @@ export const saveProfile = async (patch) => remember(await inMemory('profile', '
 export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const savePassword = async (body) => { store.account = await apiJson('/api/account/password', 'POST', body); emit(); };
 export const addCourse = async (name) => { const { course } = await inMemory('courses', 'POST', { name }); remember({ courses: [...store.memory.courses, course] }); return course; };
-/** A course for someone who starts from nothing: its steps are planned from what they want, in their words. */
-export const startPath = async (want) => { const { course } = await inMemory('paths', 'POST', { want }); remember({ courses: [...store.memory.courses.filter((c) => c.id !== course.id), course] }); return setCourseTo(course); };
 export const setCourse = async (id, patch) => setCourseTo((await inMemory(`courses/${id}`, 'PATCH', patch)).course);
 export async function dropCourse(id) {
   await inMemory(`courses/${id}`, 'DELETE');
@@ -227,7 +225,6 @@ export const ideaOf = (id) => store.study?.ideas.find((x) => x.id === id) || nul
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
-export const fetchMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
 export const theme = () => { try { return localStorage.getItem('es-theme') || 'dark'; } catch { return 'dark'; } };
 export function setTheme(t) {
   try { localStorage.setItem('es-theme', t); } catch {}

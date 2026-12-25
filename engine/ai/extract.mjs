@@ -31,6 +31,7 @@ Write ONE JSON object on ONE line, nothing else (no fences, no line breaks):
 
 3) If the material is LECTURE SLIDES, NOTES, TEXTBOOK EXPLANATION, or a SYLLABUS (no printed problems to solve):
 {"is_study_question":true,"material_type":"notes","title":"short clear lecture or syllabus title","subject":"...","summary":"2-3 plain sentences summarizing the core scope","constants":"any given constants or empty","formulas":["$key = formula$"],"traps":["1-3 short common pitfalls mentioned or implied"],"exams":[{"kind":"midterm|final|quiz|exam","title":"Midterm 1","date":"YYYY-MM-DD"}],"topics":[2–8 objects, one per teachable topic/module, in order]}
+- A TIMETABLE, transcript, course list or exam calendar of SEVERAL courses: "courses":["Linear algebra", …] before "topics", each by its plain name (no code, section or teacher), "course" in each exam (the name as in "courses"), and "topics":[].
 - A SYLLABUS or course outline: also "syllabus":true before "topics", and then every topic it lists, in its own order, up to 40, each only {"id","type","title"}; split a line that names several.
 - Each topic:
   {"id":"t01","type":"topic","title":"concise topic name (≤65 chars)","summary":"1-2 plain sentences of what this module covers","knows":"prereq assumed in ≤15 words","concepts":["2-4 lower-case concept names"],"depth":"short|standard|deep"}
@@ -48,7 +49,7 @@ Question rules:
 
 const STR = { type: 'string' }, STRS = { type: 'array', items: STR };
 const HEADER = { properties: { syllabus: { type: 'boolean' }, is_study_question: { type: 'boolean' }, is_study_material: { type: 'boolean' }, reject_reason: STR, material_type: STR, kind: STR, title: STR, subject: STR, summary: STR, constants: STR, formulas: STRS, traps: STRS,
-  exams: { type: 'array', items: { type: 'object', properties: { kind: STR, title: STR, date: STR } } }, paper: { type: 'object', properties: { how: STR, minutes: { type: 'number' } } }, questions: { type: 'array' }, topics: { type: 'array' } } };
+  exams: { type: 'array', items: { type: 'object', properties: { kind: STR, title: STR, date: STR, course: STR } } }, courses: STRS, paper: { type: 'object', properties: { how: STR, minutes: { type: 'number' } } }, questions: { type: 'array' }, topics: { type: 'array' } } };
 /** A date as YYYY-MM-DD, also from "22 December 2026", "22.12.2026" (day first) or a date with a time; null when it is none. */
 function isoDate(v) {
   const s = String(v ?? '').trim(), dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s), at = Date.parse(dmy ? `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : /\d{4}/.test(s) ? `${s} UTC` : '');
@@ -119,7 +120,8 @@ function normalizeExams(list) {
     if (!date) continue;
     const kind = ['midterm', 'final', 'quiz'].find((k) => said.includes(k)) || 'exam';
     const title = String(e?.title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    out.push({ kind, title, date });
+    const course = String(e?.course || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    out.push({ kind, title, date, ...(course && { course }) });
   }
   return out.slice(0, 12);
 }
@@ -142,6 +144,7 @@ function createCollector() {
     if (Array.isArray(obj.formulas)) header.formulas = cleanList(obj.formulas, 12, 180);
     if (Array.isArray(obj.traps)) header.traps = cleanList(obj.traps, 8, 200);
     if (Array.isArray(obj.exams)) header.exams = normalizeExams(obj.exams);
+    if (Array.isArray(obj.courses)) header.courses = cleanList(obj.courses, 12, 80);
     if (obj.syllabus === true) header.syllabus = true;
     if (obj.paper?.how) header.paper = { how: String(obj.paper.how).replace(/\s+/g, ' ').trim().slice(0, 400), minutes: Math.round(obj.paper.minutes) || null };
   };
@@ -274,10 +277,10 @@ export async function extractQuestions({ file, text, note = '', llm, log = () =>
       }
     }
 
-    if (header.kind === 'notes' && topics.length) {
+    if (header.kind === 'notes' && (topics.length || header.courses?.length)) {
       return {
         kind: 'notes', title: header.title, subject: header.subject, summary: header.summary, constants: header.constants,
-        formulas: header.formulas, traps: header.traps, exams: header.exams, syllabus: header.syllabus,
+        formulas: header.formulas, traps: header.traps, exams: header.exams, courses: header.courses, syllabus: header.syllabus,
         topics, questions: topics, usage: r.usage, _response: r,
       };
     }

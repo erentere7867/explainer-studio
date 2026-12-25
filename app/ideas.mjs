@@ -83,7 +83,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     return list.map((n) => find(n) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
   }
 
-  // A path (app/paths.mjs) is the ideas of a subject of its own, in order: "Computer science from zero".
+  // A path (app/curriculum.mjs) is the ideas of a subject of its own, in order: "Computer science from zero".
   const path = (name) => st.steps.all().filter((x) => x.subject === name).map((x) => x.id);
   function addPath(name, titles) {
     const subject = `${clip(name, 30)} from zero`;

@@ -847,7 +847,7 @@ label.set-row { cursor: pointer; }
 .opt small { font-weight: 400; font-size: var(--fs-sm); color: var(--muted); }
 .opt:hover { background: var(--surface-2); }
 .opt:active { transform: scale(.98); }
-.opt[aria-pressed=true], .onb-row[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
+.opt[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
 .onb-step .field, .onb-step .group, .mem .field, .mem .group { margin-bottom: var(--s5); }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); align-items: center; min-height: 56px; padding: var(--s1) 0; }
 .row.dated { grid-template-columns: minmax(0, 1fr) auto auto; }
@@ -865,59 +865,94 @@ label.set-row { cursor: pointer; }
 .mem-body { min-width: 0; }
 .mem-body > .group:last-child, .mem-body > div > .field:last-child { margin-bottom: 0; }
 
-.page.onb { max-width: 600px; padding-top: clamp(var(--s4), 7vh, 80px); }
-.onb-step { min-width: 0; }
-.onb-step h1 { outline: none; }
-.onb-step .lead { margin: var(--s2) 0 var(--s6); color: var(--muted); max-width: 46ch; }
-.onb-foot { display: flex; justify-content: center; flex: none; padding: var(--s3) max(var(--s5), calc((100% - 600px) / 2 + var(--s5))) calc(var(--s4) + var(--safe-b)); background: var(--bg); }
-.onb-foot .btn { min-height: 54px; font-size: var(--fs-lg); }
-.onb-bar { gap: var(--s3); }
+/* The first run: the board on which the tutor writes what it learns and the plan draws itself, and the question under it (beside
+   it on an iPad). `--i` is a thing's turn to come, `--late` how many words the tutor says before the question. */
+.onb { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--bg); }
+.onb-bar { gap: var(--s2); }
 .onb-bar .progress { flex: 1; max-width: 560px; margin-inline: auto; }
-.onb-list, .onb-hero { display: grid; gap: var(--s2); }
-.onb-hero .lead { margin-top: 0; }
-.onb-hero h1 { margin-top: var(--s4); }
-.onb-row { display: flex; align-items: center; gap: var(--s4); width: 100%; min-height: 76px; padding: var(--s3) var(--s5); border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-.onb-row:hover { background: var(--surface-2); }
-.onb-row > svg { flex: none; width: 24px; height: 24px; }
-.onb-row > svg:last-child { width: 20px; height: 20px; color: var(--muted); }
-.onb-row > span:not(.date) { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.onb-row b { font-size: var(--fs-lg); font-weight: 600; }
-.onb-row small, .onb-row em { color: var(--muted); font-size: 15px; font-style: normal; }
-.onb-row .date { flex: none; display: grid; justify-items: center; width: 48px; }
-.onb-row .date b { font-size: var(--fs-xl); line-height: 1.1; }
-.onb-row .date small { font-size: var(--fs-xs); }
-.onb-big { min-height: 56px; font-size: 20px; font-weight: 500; }
-.onb-picks { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.onb-picks button { display: inline-flex; align-items: center; gap: var(--s2); min-height: 46px; padding: 0 var(--s4); border: 0; border-radius: var(--r-full); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
-.onb-picks button:hover { background: var(--surface-2); }
-.onb-picks button[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
-.onb-picks svg { display: none; }
-.onb-show { display: grid; gap: var(--s3); width: 100%; padding: var(--s5) var(--s4); border: 0; border-radius: var(--r-xl); background: var(--board); color: #cbcbc6; font: inherit; text-align: left; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
-.onb-show > b { color: #f4f4f1; font-weight: 600; }
-.onb-show p { margin: 0; min-height: 3em; }
-.onb-board svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
-.onb-board .math { font-family: 'KaTeX_Math', Georgia, serif; font-style: italic; }
-.onb-dots { display: flex; justify-content: center; gap: 6px; }
-.onb-dots i { width: 6px; height: 6px; border-radius: 50%; background: #4d4d49; transition: background var(--med); }
-.onb-dots .on { background: #f4f4f1; }
-.onb-found { display: grid; gap: var(--s1); padding: var(--s3) 0; }
-.onb-found > b { color: var(--good); font-weight: 600; }
-.onb-found > div { display: flex; align-items: center; gap: var(--s3); min-height: 38px; }
-.onb-found svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
-.onb-found span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.onb-found small { color: var(--muted); font-size: var(--fs-sm); }
-.onb-week { list-style: none; margin: 0 0 var(--s3); padding: 0; }
-.onb-week li { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: var(--s3); min-height: 62px; padding: var(--s2) 0; }
-.onb-week li + li { border-top: 1px solid var(--line); }
-.onb-week li > span, .onb-week small { color: var(--muted); font-size: var(--fs-sm); }
-.onb-week .now > span { color: var(--ink); font-weight: 600; }
-.onb-week div { display: grid; }
-.onb-week b { font-weight: 500; overflow-wrap: anywhere; }
-.onb-week.steps li { grid-template-columns: 24px minmax(0, 1fr) auto; min-height: 56px; }
-.onb-remind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line); }
-.onb-remind b { flex: 1 1 110px; font-weight: 500; }
-.onb-remind .input { width: 136px; }
-.onb-remind svg { width: 22px; height: 22px; color: var(--ink-2); }
+.onb-bar .progress > i { transition: width .6s var(--spring); }
+.onb-room { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden auto; }
+.onb-board { flex: 1 0 auto; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--gutter-r) var(--s4) var(--gutter); }
+.onb-ask { flex: none; display: flex; flex-direction: column; }
+.onb-q { padding: 0 var(--gutter-r) 0 var(--gutter); }
+.onb-foot { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: var(--s3) var(--gutter-r) calc(var(--s5) + var(--safe-b)) var(--gutter); background: var(--bg); }
+.onb-foot .btn { min-height: 54px; font-size: var(--fs-lg); white-space: normal; line-height: 1.2; }
+/* At the ends there is something to read from the top down, not a question to answer with the thumb. */
+.onb:is([data-at=look], [data-at=path], [data-at=plan]) .onb-board { flex: none; }
+.onb:is([data-at=look], [data-at=path], [data-at=plan]) :is(.onb-ask, .onb-q) { flex: 1; }
+.onb h1, .onb-ask-it { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; outline: none; }
+.onb h1.hello { margin-top: var(--s5); font-size: 34px; line-height: 1.2; }
+.onb-note { font-size: 19px; font-weight: 500; line-height: 1.45; }
+.onb-note p { margin: 6px 0 0; font-size: var(--fs-md); font-weight: 400; }
+.onb-note .lead { font-size: 20px; color: var(--ink-2); }
+.onb-part { display: inline-block; margin: 0 .27em 0 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: color .5s; }
+.onb-part:last-of-type { color: var(--ink); }
+.onb[data-at=courses] .onb-part, .onb[data-at=exams] .onb-part, .onb[data-at=pace] .onb-part:last-of-type { color: var(--muted); }
+.onb-part:hover { color: var(--ink); }
+.onb-drawing { max-width: 420px; margin: var(--s5) auto 0; }
+.onb-drawing svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
+
+.onb-line { display: grid; grid-template-columns: 122px minmax(0, 1fr); align-items: center; gap: var(--s3); height: 26px; }
+.onb-line .name { font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.onb-line .track { display: flex; align-items: center; padding-right: 58px; }
+.onb-line .stroke { flex: none; height: 4px; border-radius: 4px; background: var(--accent); opacity: .45; transition: width .7s var(--spring), opacity .5s; }
+.onb-line.dated .stroke { opacity: 1; }
+.onb-line .stroke:not([data-pace='']) { --on: 4px; --every: 14px; background: repeating-linear-gradient(90deg, var(--accent) 0 var(--on), transparent var(--on) var(--every)); }
+.onb-line .stroke[data-pace='60'] { --on: 7px; } .onb-line .stroke[data-pace='120'] { --on: 10px; } .onb-line .stroke[data-pace='180'] { --on: 12px; }
+.onb-line .dot { flex: none; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent); }
+.onb-line small { flex: none; width: 0; margin-left: 6px; white-space: nowrap; font-size: var(--fs-xs); }
+.onb-lines:not([data-more=''])::after { content: attr(data-more); display: block; font-size: var(--fs-xs); color: var(--muted); }
+
+.onb-say { margin: 0; }
+.onb-say span { display: inline-block; white-space: pre; }
+.onb-say.said { margin-bottom: 6px; font-size: 18px; line-height: 1.45; color: var(--ink-2); }
+.onb-say.lead { color: var(--ink-2); font-size: 18px; line-height: 1.45; }
+.onb-say.seen { margin-bottom: var(--s5); font-size: 20px; line-height: 1.45; color: var(--ink-2); }
+.onb-hint { margin: 4px 0 0; min-height: 0; font-size: 15px; color: var(--muted); }
+.onb-hint:empty { display: none; }
+.onb-opts { display: grid; gap: var(--s2); max-height: clamp(180px, 100dvh - 440px, 336px); margin-top: 18px; padding: 2px; margin-inline: -2px; overflow: hidden auto; overscroll-behavior: contain; }
+.onb-opt { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 52px; padding: 0 18px; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--ink); font: inherit; font-size: 18px; font-weight: 500; text-align: left; cursor: pointer; }
+.onb-opt small { font-size: 15px; font-weight: 400; color: var(--muted); }
+.onb-opt svg { flex: none; width: 22px; height: 22px; }
+.onb-opt[aria-pressed=true], .onb-opt.now { box-shadow: inset 0 0 0 2px var(--ink); }
+.onb-opt[aria-pressed=true] small { color: var(--ink); }
+.onb-opt.picked { background: var(--cta); color: var(--on-cta); }
+.onb-opts.chosen .onb-opt:not(.picked) { opacity: .35; }
+.onb-box { display: flex; gap: var(--s2); }
+.onb-box form { flex: 1; min-width: 0; display: flex; align-items: center; height: 54px; padding: 0 5px 0 20px; border-radius: var(--r-full); box-shadow: inset 0 0 0 1px var(--line-hi); transition: box-shadow .2s; }
+.onb-box form:focus-within { box-shadow: inset 0 0 0 2px var(--ink); }
+.onb-box input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; font-size: 17px; }
+.onb-box input::placeholder { color: var(--muted); }
+.onb-box .send { background: var(--surface-2); color: var(--ink); }
+
+.onb-cal { max-width: 420px; margin-top: var(--s3); }
+.onb-cal header { display: flex; align-items: center; justify-content: space-between; margin-inline: -10px; }
+.onb-cal header button:disabled { opacity: .25; }
+.onb-cal .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; }
+.onb-cal span { height: 26px; font-size: var(--fs-xs); color: var(--muted); }
+.onb-cal .grid button { position: relative; width: 46px; max-width: 100%; height: 46px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 17px; font-weight: 500; cursor: pointer; }
+.onb-cal .grid button:disabled { color: var(--faint); opacity: .5; cursor: default; }
+.onb-cal .grid [aria-current] { box-shadow: inset 0 0 0 1px var(--line-hi); }
+.onb-cal .grid [aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
+.onb-cal .taken::after { content: ''; position: absolute; left: calc(50% - 3px); bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+.onb-sheet { display: grid; gap: 13px; width: 200px; margin: var(--s7) auto; padding: 28px 24px; border-radius: var(--r-md); background: var(--surface); }
+.onb-sheet i { width: 90%; height: 8px; border-radius: 4px; background: var(--surface-3); }
+.onb-sheet i:nth-child(1) { width: 46%; background: var(--ink); } .onb-sheet i:nth-child(3) { width: 70%; background: var(--c-orange); } .onb-sheet i:nth-child(5) { width: 62%; background: var(--c-blue); } .onb-sheet i:nth-child(7) { width: 76%; background: var(--c-green); }
+.onb-wait { height: 160px; border-radius: var(--r-lg); }
+.onb-steps { display: grid; gap: 9px; margin-bottom: 18px; }
+.onb-steps h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--muted); }
+.onb-steps ol { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.onb-steps li { display: flex; gap: 14px; font-size: var(--fs-md); line-height: 1.35; color: var(--ink-2); }
+.onb-steps li::before { content: ''; flex: none; box-sizing: border-box; width: 12px; height: 12px; margin-top: 5px; border: 2px solid var(--faint); border-radius: 50%; }
+.onb-steps .now { color: var(--ink); font-weight: 600; }
+.onb-steps .now::before { border-color: var(--c-orange); background: var(--c-orange); }
+.onb-days { margin: 0; padding: 0; list-style: none; }
+.onb-days li { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--s3); min-height: 62px; padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.onb-days li > span { color: var(--muted); }
+.onb-days div { display: grid; }
+.onb-days b { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.onb-days small { font-size: var(--fs-sm); color: var(--accent); }
 .day-picks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .day-picks button { height: 46px; padding: 0; border: 0; border-radius: var(--r-full); background: var(--surface); color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .day-picks button[aria-pressed=true] { background: var(--cta); color: var(--on-cta); }
@@ -955,14 +990,28 @@ label.set-row { cursor: pointer; }
 /* Motion: slow to settle, never in the way. A page's own entrance plays once a visit (dom.js enter()); only a lesson being
    made keeps moving. None of it runs for someone who asked for less motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .onb-row, .week b { transition: background .25s var(--soft), box-shadow .2s, transform .25s var(--soft); }
-  .onb-row:active, .onb-picks button:active, .day-picks button:active, .upload:active, .trio button:active, .period:active { transform: scale(.98); }
-  .enter .page.home > *, .enter .page:not(.onb, .agent-page) > * { animation: rise .45s var(--soft) both; }
+  .week b { transition: background .25s var(--soft), box-shadow .2s, transform .25s var(--soft); }
+  .onb-opt:active, .day-picks button:active, .upload:active, .trio button:active, .period:active { transform: scale(.98); }
+  .enter .page.home > *, .enter .page:not(.agent-page) > * { animation: rise .45s var(--soft) both; }
   .enter .meter > i { animation: grow .9s .15s var(--soft) both; transform-origin: left; }
   @keyframes grow { from { transform: scaleX(0); } }
-  .onb-step.in, .onb-step.in-back { animation: glide .4s var(--soft) both; --from: 24px; }
-  .onb-step.in-back { --from: -24px; }
-  @keyframes glide { from { opacity: 0; transform: translateX(var(--from)); } }
+  .onb-opt { transition: background .18s, color .18s, opacity .22s, box-shadow .18s, transform .25s var(--soft); }
+  .onb-say span { animation: said .38s calc(var(--i) * 36ms) var(--soft) backwards; }
+  .hello span { animation-duration: .6s; animation-delay: calc(var(--i) * 80ms); }
+  .onb-ask-it, .onb-hint { animation: came .5s calc(var(--late) * 36ms) var(--spring) backwards; }
+  .onb-opts:not(.settled) > * { animation: came .5s calc(var(--late) * 36ms + 60ms + var(--i, 0) * 42ms) var(--spring) backwards; }
+  .onb-foot:not(.same) > * { animation: came .5s .2s var(--spring) backwards; }
+  .onb-line .name { animation: came .5s var(--spring) backwards; }
+  .onb-cal, .onb-steps, .onb-days li { animation: came .55s calc(var(--i, 0) * 45ms) var(--spring) backwards; }
+  .is { animation: came .7s calc(var(--i) * 36ms + 150ms) var(--spring) backwards; }
+  .onb-line .stroke { animation: grow .8s var(--spring) backwards; transform-origin: left; }
+  .onb-line .dot:not([hidden]) { animation: landed .5s .4s var(--spring) backwards; }
+  .onb-line.dated small { animation: fade .5s .55s backwards; }
+  .onb-sheet i { animation: grow .6s calc(var(--i) * 160ms) var(--spring) backwards, pulse 2.4s calc(1.6s + var(--i) * 160ms) ease-in-out infinite; transform-origin: left; }
+  .onb.still .onb-q *, .onb.still .onb-foot * { animation: none; }
+  @keyframes said { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes came { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes landed { from { transform: scale(0); } }
   .pen-line path { stroke-dasharray: 100; animation: pen-line 7s ease-in-out infinite; }
   @keyframes pen-line { 0% { stroke-dashoffset: 100; opacity: 1; } 55%, 72% { stroke-dashoffset: 0; opacity: 1; } 92% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: 100; opacity: 0; } }
   .sheet-wrap.closing .scrim { opacity: 0; transition: opacity .22s; }
@@ -1006,6 +1055,25 @@ label.set-row { cursor: pointer; }
   :root { --fs-sm: 15px; --fs-md: 17px; --fs-lg: 19px; --fs-xl: 23px; --fs-2xl: 38px; --bar: 56px; --side: 236px; --gutter: calc(var(--s7) + var(--safe-l)); --gutter-r: calc(var(--s7) + var(--safe-r)); }
   .on-ipad { display: revert; }
   .on-phone { display: none !important; }
+  /* The first run has two columns: what the tutor writes stays on the left, the question stands on the right. */
+  .onb-room { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; }
+  .onb-board { justify-content: center; gap: var(--s6); min-height: 0; padding: var(--s6) var(--s8); overflow: hidden auto; }
+  .onb-ask { min-height: 0; justify-content: center; border-left: 1px solid var(--line); overflow: hidden auto; }
+  .onb-q, .onb-foot { width: 100%; max-width: 560px; margin-inline: auto; padding-inline: var(--s7); }
+  .onb-foot { padding-block: var(--s5); }
+  .onb:is([data-at=look], [data-at=path], [data-at=plan]) :is(.onb-ask, .onb-q) { flex: none; }
+  .onb h1, .onb-ask-it { font-size: 32px; }
+  .onb h1.hello { margin: 0; font-size: 46px; }
+  .onb-note { font-size: 27px; line-height: 1.4; }
+  .onb-note .lead { font-size: 24px; }
+  .onb-line { grid-template-columns: minmax(110px, 38%) minmax(0, 1fr); height: 38px; }
+  .onb-line .name { font-size: 17px; }
+  .onb-line .stroke { height: 6px; } .onb-line .dot { width: 16px; height: 16px; margin-left: -8px; }
+  .onb-line small { font-size: 15px; } .onb-line .track { padding-right: 66px; }
+  .onb-drawing { max-width: none; width: 100%; }
+  .onb-opts { max-height: 400px; } .onb-opt { min-height: 58px; font-size: 19px; }
+  .onb-say.said { font-size: 20px; } .onb-say.seen { font-size: 24px; }
+  .onb-steps { gap: var(--s3); margin-bottom: var(--s6); } .onb-steps ol { gap: var(--s3); }
   .nav { inset: 0 auto 0 0; width: calc(var(--side) + var(--safe-l)); flex-direction: column; gap: 2px; padding: var(--safe-t) var(--s3) calc(var(--s3) + var(--safe-b)) calc(var(--s3) + var(--safe-l)); background: var(--side-bg); }
   .nav .side-brand { display: flex; align-items: center; height: var(--bar); margin-bottom: var(--s2); padding-left: var(--s2); }
   .nav-item { display: flex; align-items: center; justify-content: flex-start; gap: 13px; min-height: 46px; padding: 0 var(--s3); border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 var(--fs-md)/1.25 var(--sans); text-align: left; cursor: pointer; }

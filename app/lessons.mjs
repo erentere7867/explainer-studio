@@ -16,7 +16,7 @@ import { clip, openSqlite } from './sqlite.mjs';
 const AHEAD = 3, WATCHED = 0.85, DEAR = 0.5; // dollars: a lesson that costs more than this is worth a look
 const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
 
-export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, onReady = () => {}, log = console.log }) {
+export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, onReady = () => {}, log = console.log }) {
   const DIR = join(config.DATA, 'lessons'), { db, q } = openSqlite(appDb.db);
   db.exec(`CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, idea TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', user TEXT, job TEXT, qid TEXT, mark TEXT, of TEXT, request TEXT, plan TEXT,
       status TEXT NOT NULL DEFAULT 'waiting', label TEXT NOT NULL DEFAULT '', error TEXT, title TEXT NOT NULL, about TEXT, usd REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, ready_at INTEGER);
@@ -196,6 +196,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     /** Keeps the next lessons of a plan ready: `next` is [{ idea, course }], what the student has not learned yet, in order. */
     ahead(user, next) {
       let n = 0;
+      if (!aheadOn()) return n;
       for (const { idea, course } of next.slice(0, AHEAD)) {
         const { subject, lesson } = forTopic(idea, course);
         if (lesson) continue;

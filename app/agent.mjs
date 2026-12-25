@@ -216,7 +216,7 @@ export const TOOLS = [
       from_zero: str('What they want to learn from nothing and what for, in their words ("computer science, just curious"; "programming, to build a small game"). The app makes the course: its name, its steps and their lessons.') }),
     async run({ course_id, name, covers, replace, from_zero }, c) {
       if (from_zero) {
-        const path = await c.paths.begin(c.uid, from_zero, c.tz);
+        const path = await c.curriculum.begin(c.uid, from_zero, c.tz);
         return { content: `Added ${path.name} [${path.id}]. Its steps: ${path.ideas.map((id, i) => `${i + 1}. ${c.ideas.nameOf(id)}`).join('; ')}.\n${c.study.nextInWords(c.user, c.tz)}`, ui: { cards: [{ type: 'course', id: path.id }], refresh: 'memory' } };
       }
       let course = course_id ? courseFor(c, course_id) : c.memory.addCourse(c.uid, { name }, c.tz);

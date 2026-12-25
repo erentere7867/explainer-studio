@@ -13,7 +13,7 @@ import { openChat } from './chat.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
 import { openIdeas, wording } from './ideas.mjs';
-import { createPaths } from './paths.mjs';
+import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
@@ -91,7 +91,7 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
 test('a path from zero is made once, keeps its order, and no other name is filed under its steps', async () => {
   const model = await startStubModel();
   try {
-    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), paths = createPaths({ llm: model.model, ideas, memory });
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), paths = createCurriculum({ db, llm: model.model, ideas, memory });
     const mine = await paths.begin('u', 'Chess'), names = mine.ideas.map(ideas.nameOf);
     assert.deepEqual([mine.name, names[0], names[3], ideas.get(mine.ideas[0]).subject], ['Chess from zero', 'What chess is', 'Make it remember: variables', 'Chess from zero']);
     const theirs = await paths.begin('v', 'chess');
@@ -100,6 +100,19 @@ test('a path from zero is made once, keeps its order, and no other name is filed
     assert.ok(!model.asked.at(-1).messages[0].content.includes('Make it remember'));
     await assert.rejects(paths.begin('u', '???'), /other words/);
     assert.equal(memory.courses('u').length, 1);
+  } finally { model.close(); }
+});
+
+test('the usual courses and what a course covers are asked for once and kept for everybody', async () => {
+  const model = await startStubModel();
+  try {
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), c = createCurriculum({ db, llm: model.model, ideas, memory }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
+    const [a, b] = await Promise.all([c.usual('u', ee), c.usual('v', ee)]);
+    assert.deepEqual([a['1'][0], b, model.asked.length], ['Linear algebra', a, 1]);
+    for (const who of ['u', 'v']) { memory.setProfile(who, { level: 'university' }); memory.addCourse(who, { name: 'Linear algebra' }); await c.outline(who, 'Türkiye'); }
+    assert.equal(memory.courses('v')[0].ideas.map(ideas.nameOf)[1], 'Matrix multiplication');
+    assert.equal(model.asked.filter((x) => x.messages[0].content.startsWith('You plan what a course covers')).length, 1);
+    assert.equal(await c.match('u', { question: 'What brings you here?', options: ['Learn something new', 'Pass my exams'], text: 'exams next week' }), 'Pass my exams');
   } finally { model.close(); }
 });
 
