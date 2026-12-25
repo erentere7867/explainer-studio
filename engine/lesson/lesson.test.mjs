@@ -10,7 +10,7 @@ import { makeLesson } from './make.mjs';
 import { closeBrowser, openStudio } from '../stage/studio.mjs';
 import { stills } from '../stage/timeline.mjs';
 import { plain } from './transcript.mjs';
-import { filesIn, quizFault } from './workshop.mjs';
+import { filesIn, miswritten, quizFault } from './workshop.mjs';
 
 process.env.OPENAI_API_KEY = 'x';
 const PART = `part('Doubling');\nconst f = math(tex\`\\blue{2} \\cdot 3 = 6\`, { at: [960, 400] });\nsay('Twice three is six.', { six: () => f.show() });`;
@@ -100,6 +100,10 @@ test('the examples the maker learns from are what is asked of it', async () => {
 test('a quiz that would not work says so; what is on the stage reads as plain TeX', () => {
   const list = JSON.parse(quiz()), but = (x) => quizFault(JSON.stringify([{ ...list[0], ...x }, ...list.slice(1)]), 1);
   assert.equal(quizFault(quiz(), 1), '');
+  const long = list.map((q) => ({ ...q, options: q.options.map((o, i) => (i === q.answer ? `${o}, because that is what the lesson showed in its second part` : o)) }));
+  assert.match(quizFault(JSON.stringify(long), 1), /the right answer is far longer than the others/);
+  const wrote = (...said) => miswritten({ things: said.map((x, i) => ({ kind: 'text', said: x, b: i })) }).map((x) => x.t);
+  assert.deepEqual(wrote('3^{10} = 59049', '(-1)^3 = -1', 'lambda = 1, twice', 'two arrows, one line', 'f = lambda x: x', 'area $3^{10}$', '2 + 2 = 5'), [0, 1, 2, 6]);
   assert.match(quizFault('[', 1), /not JSON/); assert.match(quizFault(quiz(2), 1), /4 to 8/); assert.match(but({ answer: 5 }), /index of the right option/); assert.match(but({ part: 3 }), /"part"/); assert.match(but({ options: ['a', 'a'] }), /the same/);
   assert.equal(plain('\\orange{S}\\blue{\\mathbf{v}} =  \\green{\\lambda}\\orange{I}'), 'S\\mathbf{v} = \\lambda I');
 });
