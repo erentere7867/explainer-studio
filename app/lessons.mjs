@@ -16,7 +16,7 @@ import { clip, openSqlite } from './sqlite.mjs';
 const AHEAD = 3, WATCHED = 0.85, DEAR = 0.5; // dollars: a lesson that costs more than this is worth a look
 const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
 
-export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, onReady = () => {}, log = console.log }) {
+export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, titleFor = (uid, title) => title, onReady = () => {}, log = console.log }) {
   const DIR = join(config.DATA, 'lessons'), { db, q } = openSqlite(appDb.db);
   db.exec(`CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, idea TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', user TEXT, job TEXT, qid TEXT, mark TEXT, of TEXT, request TEXT, plan TEXT,
       status TEXT NOT NULL DEFAULT 'waiting', label TEXT NOT NULL DEFAULT '', error TEXT, title TEXT NOT NULL, about TEXT, usd REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, ready_at INTEGER);
@@ -51,7 +51,8 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     return { id: l.id, idea: l.idea, subject: l.subject, title: l.title, status: l.status, ...(l.status === 'ready' ? { goal: a.goal, dur: a.dur, parts: a.parts } : making),
       ...(l.job && { job: l.job, qid: l.qid }), ...(l.of && { of: l.of, request: l.request }), ...(s && { t: s.t, done: Boolean(s.done), at: s.at }) };
   }
-  const public_ = (uid, l) => shown(l, st.seen.get(uid, l.id));
+  /** A lesson on a topic is called what the topic is called in their language. */
+  const own = (uid, l, s) => ({ ...shown(l, s), ...(!l.job && !l.of && { title: titleFor(uid, l.title) }) }), public_ = (uid, l) => own(uid, l, st.seen.get(uid, l.id));
   function tell(l) { for (const { user } of st.viewers.all(l.id)) if (sse.clientCount(user)) sse.pushToUser(user, 'lesson', public_(user, l)); }
   const setState = (l, status, label = '', error = null) => { st.state.run(status, label, error, l.id); Object.assign(l, { status, label, error }); tell(l); };
 
@@ -166,7 +167,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
 
   return {
     dirOf, canSee, subjectOf, get: (id) => st.get.get(String(id ?? '')) || null, about: aboutOf,
-    shown: public_, mine: (uid) => st.mine.all(uid).map((r) => shown(r, r)),
+    shown: public_, mine: (uid) => st.mine.all(uid).map((r) => own(uid, r, r)),
     /** The lesson on an idea as this course teaches it, or null while there is none. */
     topic: (uid, idea, course = null) => { const { lesson } = forTopic(idea, course); return lesson ? public_(uid, lesson) : null; },
     /** Opens the lesson on an idea; the first student to want it has it made. */

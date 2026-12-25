@@ -301,6 +301,21 @@ step('the owner can look at the app as a new student and come back; nobody else 
   assert.equal((await call('/api/account', { who: 'tester' })).status, 401); // it is gone, and its session with it
 });
 
+step('a student sees their courses and topics in their language, and the tutor finds them by those names', async () => {
+  await call('/api/memory/courses', { method: 'POST', body: { name: 'Linear algebra' }, who: 'other' });
+  await post('/api/setup/outline', { country: 'Türkiye', lang: 'tr' }, 'other');
+  await call('/api/memory/profile', { method: 'PATCH', body: { language: 'tr' }, who: 'other' });
+  const { courses } = await get('/api/memory', 'other'), c = courses.find((x) => x.en === 'Linear algebra');
+  assert.deepEqual([c.name, c.covers.find((x) => x.en === 'Determinants').name], ['Lineer cebir', 'Determinantlar']);
+  assert.ok((await get('/api/study', 'other')).ideas.some((x) => x.name === 'Determinantlar'));
+  const from = model.asked.length;
+  assert.deepEqual((await post('/api/setup/search', { kind: 'course', text: 'LINEER ceb', lang: 'tr' }, 'other')).names, { 'Linear algebra': 'Lineer cebir' });
+  await post('/api/setup/search', { kind: 'course', text: 'lineer  ceb' }, 'student');
+  assert.equal(model.asked.length, from + 1); // the same words, however they are written, are looked up once
+  assert.equal((await post(`/api/memory/courses/${c.id}/met`, { ideas: c.covers.slice(0, 2).map((x) => x.id) }, 'other')).ok, true);
+  assert.deepEqual((await get('/api/study', 'other')).days[0].steps.slice(0, 1).map((x) => [x.check, x.ideas.length]), [[true, 2]]);
+});
+
 step('an account goes with everything in it', async () => {
   assert.equal((await call('/api/account', { method: 'DELETE', who: 'other' })).status, 200);
   assert.equal((await call('/api/jobs', { who: 'other' })).status, 401);
@@ -317,26 +332,31 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.goto(`${base}/#/`);
     await at('goal'); await page.getByRole('button', { name: 'Skip' }).click(); // it can be left out
     await page.locator('.home-head h1').waitFor();
-    await call('/api/memory/profile', { method: 'PATCH', body: { onboarded: true }, who: 'fresh' });
-    await page.goto(`${base}/#/welcome`);
+        await page.goto(`${base}/#/welcome`);
     // An answer can be typed: a choice in the student's own words, or anything where anything can be meant.
     await page.locator('.onb-box input').fill('my exams are close'); await page.keyboard.press('Enter'); await at('school');
     await tap('University', 'major');
-    await page.locator('.onb-box input').fill('medi'); await tap('Medicine', 'year');
-    await tap('2nd year', 'courses');
+    // One message can answer several questions: the next one asked is the first that is still open.
+    await page.locator('.onb-box input').fill('medicine, 2nd year'); await page.keyboard.press('Enter'); await at('courses');
+    await page.getByLabel('Understood: medicine, 2nd year.').waitFor();
     assert.match(await page.locator('.onb-note').innerText(), /You want to pass your exams\.\s*You’re at university,\s*in medicine,\s*2nd year\./);
     await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
     await page.locator('.onb-foot input[type=file]').setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
-    await page.getByLabel('I read Physiology and 1 exam date. It has 3 topics.').waitFor();
+    await page.getByLabel('I read Physiology: 3 topics, 1 exam date.').waitFor();
     await next('exams');
     assert.match(await page.locator('.onb-opt', { hasText: 'Physiology' }).innerText(), /January 21/);
     await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
     await page.locator('.onb-cal header button').last().click(); await page.locator('.onb-cal .grid button', { hasText: /^15$/ }).click();
     await page.locator('.onb-line.dated').nth(1).waitFor();
-    await next('pace');
+    await next('seen');
+    // Their class has covered the first two topics of physiology: those are checked, not taught from the start.
+    await page.locator('.onb-opt', { hasText: 'Physiology' }).click(); await page.locator('.onb-opt', { hasText: 'Nerve signals' }).click();
+    await page.getByRole('button', { name: 'I’ve covered these 2' }).click(); await page.locator('.onb-opt', { hasText: '2 of 3 topics' }).waitFor();
+    await next('minutes');
     await tap('2 hours', 'plan');
     await page.locator('.onb-days li').first().waitFor();
-    await page.goBack(); await at('pace');
+    assert.ok((await get('/api/study', 'fresh')).days.some((d) => d.steps.some((x) => x.check && x.ideas.length === 2)));
+    await page.goBack(); await at('minutes');
     const { courses, profile } = await get('/api/memory', 'fresh'), made = courses.find((c) => c.name === 'Physiology');
     assert.deepEqual([courses.length, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.level, profile.year, profile.major, profile.onboarded], [2, 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'university', 2, 'Medicine', true]);
     assert.ok(courses.find((c) => c.name === 'Calculus').covers.length > 2); // what it covers was worked out meanwhile
