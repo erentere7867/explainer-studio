@@ -26,7 +26,7 @@ export function openDevTools() {
   api('/api/dev').then(({ ahead, metrics }) => fill(box,
     link('Start the onboarding again', 'On your own account. Nothing is deleted.', () => { close(); go('/welcome'); }),
     link('Be a new student', 'A fresh account, from the first screen on. It is deleted when you come back, from its account menu.', () => leaveTo('student')),
-    toggleRow('Make lessons ahead', 'The next three of every plan, about $0.21 each. Off: a lesson is made when someone opens it.', ahead, (on) => apiJson('/api/dev', 'PATCH', { ahead: on }).catch((e) => toast(friendly(e)))),
+    toggleRow('Make lessons and questions ahead', 'The next three lessons of every plan, about $0.21 each, and practice questions for a lesson that is opened, about $0.003. Off: they are made when someone needs them.', ahead, (on) => apiJson('/api/dev', 'PATCH', { ahead: on }).catch((e) => toast(friendly(e)))),
     toggleRow('Slow motion', 'Every animation at a quarter of its speed, until you reload.', Boolean(slow), slowMotion),
     cost(metrics))).catch((e) => fill(box, h('p', { class: 'error' }, friendly(e))));
 }

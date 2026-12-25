@@ -19,3 +19,6 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | Planning a path from zero (app/curriculum.mjs): ten wishes over three wordings of its prompt | ≈ $0.024 |
 | 2026-12-25 | The questions of the first run (usual courses, course topics, first look at a field, matching an answer), twice each, and reading an exam timetable | ≈ $0.045 |
 | 2026-12-25 | The path planner again with a stricter prompt, five wishes | ≈ $0.012 |
+| 2026-12-25 | Diagonalisation, gone on with after the account was topped up: 11:40 long, 42 calls in all, under 9 minutes for the second half | ≈ $0.121 (≈ $0.189 with the first half) |
+| 2026-12-25 | The first lesson on a path from zero, "What computer science is": 7:25 long, made in under 9 minutes | ≈ $0.105 |
+| 2026-12-25 | Understanding what a student writes in the first run, search and Turkish names: five rounds of about twenty questions | ≈ $0.026 |

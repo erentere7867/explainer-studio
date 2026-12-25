@@ -214,8 +214,8 @@ export async function writeTemplates({ request, llm, n, signal, log = () => {}, 
     if (kept >= n) full();
   };
   for (let attempt = 0; attempt < 2 && kept < n && !signal?.aborted; attempt++) {
-    const want = n - kept + (attempt || n < 2 ? 0 : 1), reader = jsonLines({ arrayKey: 'questions', onSkip: (why) => refused.push(why), onObject: (x) => { if (questionText(x)) running.push(take(x)); return []; } });
-    running = [];
+    const want = n - kept + (attempt || n < 2 ? 0 : 1), reader = jsonLines({ arrayKey: 'questions', onSkip: (why) => refused.push(why), onObject: (x) => { if (questionText(x)) { const one = take(x); one.catch(() => {}); running.push(one); } return []; } });
+    running = []; // one that fails while the rest is still being written is dealt with below, not by Node
     const r = await stream(llm, { stage: 'questions', system: QUESTION_SYSTEM, maxTokens: 1200 + 900 * want, signal, log,
       messages: [{ role: 'user', content: `${request}\n\nWrite ${want} question${want === 1 ? '' : 's'}.${refused.length ? ` Earlier ones were refused: ${[...new Set(refused)].slice(-4).join('; ')}.` : ''}` }] },
     (d) => { reader.pushDelta(d); }).catch((e) => { if (!attempt) throw e; return null; });

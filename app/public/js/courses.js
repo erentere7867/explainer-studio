@@ -54,7 +54,7 @@ function coversSection(c) {
   // The whole course is planned: what is not learned yet says the day it is up.
   const today = store.study?.days[0]?.date, day = new Map((store.study?.days || []).toReversed().flatMap((d) => d.steps.filter((x) => x.kind === 'lesson' && x.course === c.id).map((x) => [x.ideas[0], d.date])));
   const when = (id, s) => (day.has(id) ? day.get(id) === today ? 'Today' : dayText(day.get(id), { weekday: 'short', day: 'numeric', month: 'short' }) : s?.tries ? `${s.right} of ${s.tries} right` : STATUS[s?.status || 'new']);
-  return h('section', { class: 'section course-topics' }, h('div', { class: 'section-head' }, h('h2', {}, c.path ? 'Your path' : 'Topics'), c.covers.length ? null : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
+  return h('section', { class: 'section course-topics' }, h('div', { class: 'section-head' }, h('h2', {}, c.path ? 'Your path' : 'Topics'), c.covers.length ? c.path ? null : h('button', { class: 'link', onclick: () => go('/welcome?step=seen') }, 'Say how far you are') : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
     c.covers.length ? h('div', { class: 'list topics' }, c.covers.map((x) => { const s = ideaOf(x.id); return item({ lead: h('i', { class: `st ${s?.status || 'new'}`, title: STATUS[s?.status || 'new'] }), title: x.name, end: when(x.id, s), onclick: () => openIdea(x.id, c.id) }); }))
       : h('p', { class: 'muted' }, 'List its topics in the order they are taught, or send your syllabus or slides below. Your days are planned from this.'), c.path ? null : form);
 }
