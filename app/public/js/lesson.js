@@ -188,7 +188,8 @@ export function lessonView(root, id) {
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.addEventListener(ev, stir, { passive: true });
   cleanups.push(() => { clearTimeout(calmTimer); root.classList.remove('calm', 'unmade'); for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.removeEventListener(ev, stir); });
   const caption = (said) => { captionBar.hidden = !(cc && said); if (cc && said) captionBar.firstChild.textContent = said; };
-  const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
+  // Rounded to about a pixel: a finer step shows nothing and costs a layout every frame.
+  const setScrub = (f) => { const pct = `${(Math.max(0, Math.min(1, f || 0)) * 100).toFixed(1)}%`; fill.style.width = pct; knob.style.left = pct; };
   function onState(s) {
     const was = st; st = s;
     if (s.playing && !was.playing) board.clearMarks(); // the lesson goes on: what the tutor drew was about this moment
@@ -208,7 +209,7 @@ export function lessonView(root, id) {
       there?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
       tutor.setContext(`Part ${s.part + 1}: ${part.title}`);
     }
-    if (there) there.style.setProperty('--seen', Math.min(1, (s.t - part.t) / Math.max(1, end - part.t)));
+    if (there) there.style.setProperty('--seen', Math.min(1, (s.t - part.t) / Math.max(1, end - part.t)).toFixed(2));
     if (s.ended && !s.playing) endCard(); else if (!s.ended) { ending?.remove(); ending = null; }
     const now = Date.now();
     if ((s.playing && now - lastSave > 5000) || (was.playing && !s.playing)) { lastSave = now; saveProgress(id, s.t); }
