@@ -5,7 +5,7 @@ import { dayOf } from './learner.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 export const LEVELS = { 'high-school': 'High school', university: 'University', self: 'On my own' };
-export const GOALS = { exam: 'Pass an exam', class: 'Keep up with class', homework: 'Help with homework', learn: 'Learn something new' };
+export const GOALS = { exam: 'Pass an exam', top: 'Be the top student', class: 'Keep up with class', homework: 'Help with homework', learn: 'Learn something new' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
 export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 export const NOTE_CHARS = 200, NOTES_CHARS = 1200;

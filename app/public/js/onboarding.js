@@ -11,12 +11,13 @@ import { canNotify, setNotifying } from './notify.js';
 import { countdown, dayText, daysTo, examLabel, pairs, runStep, stepName } from './plan.js';
 import { playRound } from './quiz.js';
 import { upload } from './sheets.js';
-import { addExam, addIdeas, apiJson, dropCourse, friendly, job as jobOf, loadMemory, loadStudy, moveJob, saveProfile, store, subscribe, titleOf } from './store.js';
+import { addExam, addIdeas, addPreference, apiJson, dropCourse, dropIdea, friendly, job as jobOf, loadMemory, loadStudy, moveJob, saveProfile, startPath, store, subscribe, titleOf } from './store.js';
 import { WELCOME_BOARDS, drawBoard } from './welcome-boards.js';
 
 const DEGREES = ['Medicine', 'Business', 'Economics', 'Computer science', 'Engineering', 'Psychology', 'Biology', 'Nursing', 'Maths'];
 const SUBJECTS = ['Maths', 'Biology', 'Chemistry', 'Physics', 'Economics', 'Computer science', 'Statistics', 'Geography'];
-const GOALS = { exam: ['clock', 'A plan that ends on exam day'], class: ['calendar', 'A little each week'], homework: ['pen', 'Step by step, when you are stuck'], learn: ['play', 'Pick a topic and go'] };
+const WISHES = ['Computer science', 'Programming', 'Maths from the beginning', 'How AI works', 'Physics', 'Electronics', 'Chemistry', 'Economics', 'Psychology'];
+const GOALS = { exam: ['clock', 'A plan that ends on exam day'], top: ['layers', 'Harder questions, every topic'], class: ['calendar', 'A little each week'], homework: ['pen', 'Step by step, when you are stuck'], learn: ['play', 'From zero, one step at a time'] };
 const courses = () => store.memory.courses;
 const TURN = 7000;
 const row = (glyph, title, sub, onclick) => h('button', { class: 'onb-row', onclick }, icon(glyph), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null), icon('chevron'));
@@ -78,6 +79,37 @@ function studying() {
   }
   draw();
   return { el: [levelFields(draw), what] };
+}
+
+/** Someone who comes to learn something new: what, and what for. The path is planned from their own words. */
+function wish({ foot, next }) {
+  const what = h('input', { class: 'input onb-big', id: 'onb-wish', maxlength: 80, autocomplete: 'off', placeholder: 'Anything at all', value: profile().major, oninput: () => sync() });
+  const aim = h('input', { class: 'input', id: 'onb-aim', maxlength: 160, autocomplete: 'off', placeholder: 'For example build a small game, or just understand it' });
+  const picks = h('div', { class: 'onb-picks' }, WISHES.map((x) => h('button', { onclick: () => { what.value = x; sync(); } }, x, icon('check'))));
+  const el = h('div', { class: 'group' }, h('label', { class: 'field', for: 'onb-wish' }, h('span', {}, 'What do you want to learn?'), what), picks, h('label', { class: 'field', for: 'onb-aim' }, h('span', {}, 'What would you like to be able to do? You can leave this empty.'), aim));
+  const plan = async () => {
+    const want = what.value.trim(), why = aim.value.trim();
+    foot({ next: 'Planning your path…', off: true });
+    fill(el, h('div', { class: 'reading', role: 'status' }, h('b', {}, `Finding the best way into ${want}`), h('p', { class: 'muted' }, 'What to learn first, what comes after it, and what you need for it. This takes up to half a minute.'), h('div', { class: 'progress busy' }, h('i'))));
+    const ok = await attempt(async () => {
+      await saveProfile({ level: 'self', major: want });
+      await startPath([want, why].filter(Boolean).join('. What for: '));
+      if (why) await addPreference(`Learns ${want} to: ${why}`).catch(() => {}); // the path stands without the note
+    });
+    if (ok) return next();
+    fill(el, ...form); sync();
+  };
+  const form = [...el.childNodes], sync = () => { [...picks.children].forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === what.value))); foot({ next: 'Plan my path', off: !what.value.trim(), run: plan }); };
+  sync();
+  return { el };
+}
+
+/** The whole way, before the first step: what they will learn, in order. What they know already they take out. */
+function path() {
+  const el = h('div'), course = () => courses().find((c) => c.path);
+  const draw = () => fill(el, h('ol', { class: 'onb-week steps' }, course().covers.map((x, i) => h('li', {}, h('span', { class: 'tabular' }, i + 1), h('b', {}, x.name), h('button', { class: 'icon-btn', 'aria-label': `Leave out: ${x.name}`, onclick: async () => { if (await attempt(() => dropIdea(course().id, x.id))) draw(); } }, icon('close'))))));
+  draw();
+  return { el };
 }
 
 function material({ foot, next, session }) {
@@ -195,16 +227,18 @@ function reminder() {
   return h('div', { class: 'onb-remind' }, icon('clock'), h('b', {}, 'Remind me at'), at, set, note);
 }
 
-const planned = () => courses().some((c) => c.covers.length);
+const planned = () => courses().some((c) => c.covers.length), fresh = () => profile().goal === 'learn', studies = () => !fresh();
 const STEPS = [
   { key: 'welcome', make: welcome },
   { key: 'goal', title: 'What do you need most?', lead: 'You can change this later.', make: goal },
-  { key: 'studying', title: 'What are you studying?', lead: 'Type anything. These are just quick picks.', make: studying },
-  { key: 'material', title: 'Got a syllabus or slides?', lead: 'We’ll find your topics and exam dates, so you don’t have to type them.', make: material },
-  { key: 'exams', title: 'Any exams coming up?', lead: 'Your plan counts down to them. A rough date is fine.', on: () => ['', 'exam', 'class'].includes(profile().goal), make: exams },
+  { key: 'studying', title: 'What are you studying?', lead: 'Type anything. These are just quick picks.', on: studies, make: studying },
+  { key: 'wish', title: 'Start from zero', lead: 'You don’t need to know anything yet. Say it in your own words.', on: fresh, make: wish },
+  { key: 'path', title: 'Your path', lead: 'Each step is a short lesson. Take out what you already know.', on: () => fresh() && courses().some((c) => c.path), make: path },
+  { key: 'material', title: 'Got a syllabus or slides?', lead: 'We’ll find your topics and exam dates, so you don’t have to type them.', on: studies, make: material },
+  { key: 'exams', title: 'Any exams coming up?', lead: 'Your plan counts down to them. A rough date is fine.', on: () => ['', 'exam', 'top', 'class'].includes(profile().goal), make: exams },
   { key: 'time', title: 'How much can you study?', lead: 'On a normal day. Your plan never goes over it.', make: time },
-  { key: 'check', title: 'Let’s find your starting point', lead: 'A few questions. Guessing is fine.', on: planned, make: check },
-  { key: 'ready', title: () => (planned() ? 'Your first week is ready' : 'You’re all set'), lead: () => (planned() ? 'It changes with you as you learn.' : 'Ask your first question, or plan a course.'), make: ready },
+  { key: 'check', title: 'Let’s find your starting point', lead: 'A few questions. Guessing is fine.', on: () => studies() && planned(), make: check },
+  { key: 'ready', title: () => (planned() ? (fresh() ? 'Your first steps are ready' : 'Your first week is ready') : 'You’re all set'), lead: () => (planned() ? 'It changes with you as you learn.' : 'Ask your first question, or plan a course.'), make: ready },
 ];
 
 let session = null; // what this run has read and asked so far

@@ -23,6 +23,7 @@ import { openLessons } from './lessons.mjs';
 import { openLedger } from './ledger.mjs';
 import { createMailer } from './mail.mjs';
 import { openMemory } from './memory.mjs';
+import { createPaths } from './paths.mjs';
 import { createPracticeRoutes, openPractice } from './practice.mjs';
 import { openPush } from './push.mjs';
 import { openReminders } from './reminders.mjs';
@@ -56,6 +57,7 @@ const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, pub
 
 const sse = createSseHub(), push = openPush(appDb.db), memory = openMemory(appDb.db), learner = openLearner(appDb.db);
 const ideas = openIdeas(appDb.db, { llm: config.AGENT_MODEL, onUsage: (u) => appDb.recordUsage(u) });
+const paths = createPaths({ llm: config.AGENT_MODEL, ideas, memory, onUsage: (u) => appDb.recordUsage(u) });
 const billing = createBilling({ db: appDb, web: config.PADDLE && createPaddle(config.PADDLE), stores: config.REVENUECAT && createRevenueCat(config.REVENUECAT),
   onChange: (u) => sse.pushToUser(u.id, 'status', { account: accountSummary(appDb, u) }) });
 // A reminder goes to the student's open pages and, as a notification, to their devices.
@@ -85,10 +87,10 @@ sessionTimer.unref();
 
 const handleAuth = createAuthRoutes({ auth });
 const handleMedia = createMediaRoutes({ config, jobs });
-const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat: openChat(appDb.db) });
+const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, lessons, memory, learner, study, ideas, paths, practice, reminders, chat: openChat(appDb.db) });
 const authedHandlers = [
   createAccountRoutes({ db: appDb, jobs, auth, billing }),
-  createStudyRoutes({ memory, study, ideas, jobs, lessons }),
+  createStudyRoutes({ memory, study, ideas, paths, jobs, lessons }),
   agent.route,
   createPracticeRoutes({ practice, ideas, learner, study, lessons }),
   createReminderRoutes({ reminders, push }),

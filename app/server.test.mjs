@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,6 +179,15 @@ step('the lesson switch makes the lesson; a photo is looked at, stays in view, a
   const told = async (line) => { await say3(line); return model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content; };
   await say3('!course {"name":"Kurul 2"}');
   assert.match(await told('!what_next {}'), /Kurul 2 \[\w+\] does not say what it covers.*Fill it in/);
+  // Someone new to a field gets a path from zero: its steps are found by the names they have there, and its lessons know who watches.
+  assert.match(await told('!course {"from_zero":"Chess"}'), /^Added Chess from zero \[\w+\]\. Its steps: 1\. What chess is; 2\. Give exact steps[\s\S]*Chess from zero: 0 of 7 steps done/);
+  const path = (await get('/api/memory', 'third')).courses.find((c) => c.path);
+  assert.deepEqual([path.name, path.covers.length], ['Chess from zero', 7]);
+  assert.match(await told('!lesson {"ideas":["What chess is"]}'), /What chess is/);
+  const { lesson: step1 } = await post('/api/lessons', { idea: path.covers[0].id, courseId: path.id }, 'third');
+  assert.equal(step1.subject, 'Chess from zero');
+  await until(() => existsSync(join(data, 'lessons', step1.id, 'brief.json')));
+  assert.equal(JSON.parse(readFileSync(join(data, 'lessons', step1.id, 'brief.json'))).zero, true);
   assert.equal(await told('!compute {"python":"print(\\"E =\\", sqrt(16) * 2)"}'), 'E = 8.0');
   assert.match(await told('!compute {"python":"print(nope)"}'), /^Error: the program stopped: .*nope/);
 });

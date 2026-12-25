@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { call, startStubModel } from '../../app/stub-model.mjs';
-import { briefText } from './brief.mjs';
+import { briefText, knownText } from './brief.mjs';
 import { makeLesson } from './make.mjs';
 import { closeBrowser, openStudio } from '../stage/studio.mjs';
 import { stills } from '../stage/timeline.mjs';
@@ -80,6 +80,8 @@ test('a student\'s own version starts from the lesson that is there, and a probl
   assert.match(start.content[0].text, /THEIR OWN VERSION[\s\S]*"slower"[\s\S]*It runs/);
   assert.equal(script.seen.sketch, 0);
   assert.match(readFileSync(join(dir, 'lesson.md'), 'utf8'), /Three and three/);
+  assert.match(briefText({ topic: 'x', zero: true }), /START FROM ZERO/);
+  assert.match(knownText({ zero: true, subject: 'Chess from zero', lessons: [{ name: 'x', here: true }] }), /^nothing at all/);
   assert.match(briefText({ topic: 'x', question: { text: 'What is 2 + 2?', options: ['4', '5'], key: 'A' } }), /What is 2 \+ 2\?\nOptions: A\) 4[\s\S]*key says: A/);
 });
 

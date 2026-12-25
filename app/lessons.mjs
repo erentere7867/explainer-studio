@@ -96,7 +96,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
   }
   /** What the lesson agent is told: the topic, its place in the subject, and what it can build on. */
   async function briefOf(l) {
-    const base = { model: config.LESSON_MODEL, voice: config.VOICE, library: DIR, topic: l.title, subject: l.subject };
+    const base = { model: config.LESSON_MODEL, voice: config.VOICE, library: DIR, topic: l.title, subject: l.subject, ...(ideas.path(l.subject).length && { zero: true }) };
     if (l.request) return { ...base, request: l.request };
     if (l.qid) return { ...base, question: safeJsonParse(textOf(join(dirOf(l.id), 'question.json')), null) };
     const about = (id) => { const x = st.topic.get(id, l.subject) || st.elsewhere.get(id, l.subject); return { name: ideas.nameOf(id), ...(x?.status === 'ready' && { id: x.id, summary: aboutOf(x).summary }) }; };

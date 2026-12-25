@@ -57,13 +57,13 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
   return items;
 }
 
-export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat }) {
+export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, learner, study, ideas, paths, practice, reminders, chat }) {
   const busy = new Set(), wrapping = new Map(), specs = toolSpecs(TOOLS);
   const pictures = createLruCache(60); // the last picture in a conversation, for the messages after it: student → { seq, file }
   const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
   const contextFor = (user, { tz = 0, zone = '', course = null, beside = null, message = '' } = {}) => ({
     user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), course, beside, message,
-    config, ledger, jobs, lessons, memory, learner, study, ideas, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
+    config, ledger, jobs, lessons, memory, learner, study, ideas, paths, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
   });
 
   /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */

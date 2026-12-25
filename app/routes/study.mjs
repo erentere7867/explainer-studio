@@ -7,7 +7,7 @@ import { clip } from '../sqlite.mjs';
 
 const CHOICES = { goals: GOALS, levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
 
-export function createStudyRoutes({ memory, study, ideas, jobs, lessons }) {
+export function createStudyRoutes({ memory, study, ideas, paths, jobs, lessons }) {
   return async function handleStudyRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id, tz = clampTz(url.searchParams.get('tz')), is = (method, path) => req.method === method && p === path;
     if (is('GET', '/api/study')) return reply(res, 200, study.overview(user, tz));
@@ -20,11 +20,12 @@ export function createStudyRoutes({ memory, study, ideas, jobs, lessons }) {
     if (!p.startsWith('/api/memory')) return false;
 
     const body = () => readJson(req, 32 * 1024), gone = () => reply(res, 404, { error: 'not found' });
-    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), named = (c) => c && { ...c, covers: c.ideas.map((id) => ({ id, name: ideas.nameOf(id) })) };
+    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), named = (c) => c && { ...c, covers: c.ideas.map((id) => ({ id, name: ideas.nameOf(id) })), path: Boolean(study.onPath(user, c)) };
     const all = () => { const m = memory.get(uid, tz); return { ...m, courses: m.courses.map(named) }; };
     if (is('GET', '/api/memory')) return reply(res, 200, { ...all(), choices: CHOICES });
     if (is('PATCH', '/api/memory/profile')) { memory.setProfile(uid, await body()); return reply(res, 200, all()); }
     if (is('POST', '/api/memory/courses')) return reply(res, 201, { course: named(memory.addCourse(uid, await body(), tz)) });
+    if (is('POST', '/api/memory/paths')) return reply(res, 201, { course: named(await paths.begin(uid, String((await body()).want || ''), tz)) });
     if (is('POST', '/api/memory/preferences')) return reply(res, 201, { preference: memory.addPreference(uid, (await body()).text) });
 
     const [, courseId, part, idea] = /^\/api\/memory\/courses\/([a-f0-9]{12})\/(exams|ideas)(?:\/([a-f0-9]{10}))?$/.exec(p) || [];
