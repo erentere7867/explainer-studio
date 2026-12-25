@@ -128,8 +128,11 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     const s = states.get(id), slip = slips.find((x) => x.idea === id);
     if (slip) return slip.count > 1 ? `${plural(slip.count, 'time')}: ${slip.says}` : `last slip: ${slip.says}`;
     if (s?.tries) return `${s.right} of ${s.tries} right so far`;
-    return s?.watched ? 'watched, not practised yet' : s?.met ? 'covered in class' : s?.lacks ? 'you said this is missing' : 'not started';
+    return s?.watched ? 'watched, not practised yet' : s?.lacks ? 'you said this is not clear yet' : s?.met ? 'covered in class' : 'not started';
   };
+  // A lesson that is made says how long it is; one to come is taken to be as long as most.
+  const lessonFor = (id, course) => { const made = lessonOf(id, course); return { made, takes: { ...MINUTES, ...(made?.dur && { lesson: Math.ceil(made.dur / 60) }) } }; };
+  const stepOn = (kind, id, course, takes, made) => ({ kind, course, ideas: [id], minutes: takes[kind], title: `${kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(id)}`, why: about(id), ...(kind === 'lesson' && made && { lesson: { id: made.id, status: made.status, goal: made.goal } }) });
   const placed = new Set(), sorted = [...courses].sort((a, b) => (a.exam?.date || '9').localeCompare(b.exam?.date || '9'));
 
   // An exam within two days has the time to itself: what belongs to other courses waits until it is over.
@@ -152,6 +155,12 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     const seen = (id) => Boolean(states.get(id)?.watched || states.get(id)?.tries || states.get(id)?.met), final = c.exam && until <= 1 && order.some(seen), examDay = final && until <= 0;
     const sheet = () => final && put(0, 0, { kind: 'sheet', course: c.id, ideas: [], minutes: MINUTES.sheet, title: 'Read the cheat sheet', why: 'what the course comes down to' }, Infinity);
     if (examDay) sheet();
+    // What they say they do not understand is taught before anything else, also when their class has had it.
+    for (const id of order.filter((x) => states.get(x)?.lacks && !placed.has(x))) {
+      const { made, takes } = lessonFor(id, c.id);
+      for (const kind of ['lesson', 'practice']) put(0, last, stepOn(kind, id, c.id, takes, made));
+      placed.add(id);
+    }
     // What their class has covered is not taught again before it is known what stuck: a few questions on all of it come first.
     const unchecked = order.filter((id) => { const s = states.get(id); return s?.met && !s.tries && !s.watched && !placed.has(id); });
     for (let i = 0; i < unchecked.length; i += CHECKED) {
@@ -163,8 +172,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
       const s = states.get(id), taught = seen(id), k = mastery(s, now), steps = [];
       if (!taught || (s.tries >= (s.met && !s.watched ? 1 : 2) && k < 0.25 && s.watched < 2)) steps.push({ kind: 'lesson', gain: 0.45 * (1 - k) });
       steps.push({ kind: 'practice', gain: 0.35 * (1 - k) });
-      // A lesson that is made says how long it is; one to come is taken to be as long as most.
-      const made = lessonOf(id, c.id), takes = { ...MINUTES, ...(made?.dur && { lesson: Math.ceil(made.dur / 60) }) }, minutes = steps.reduce((n, x) => n + takes[x.kind], 0);
+      const { made, takes } = lessonFor(id, c.id), minutes = steps.reduce((n, x) => n + takes[x.kind], 0);
       return { id, pos, steps, made, takes, minutes, worth: steps.reduce((n, x) => n + x.gain, 0) / minutes };
     });
     // More to do than time: what earns the most in the time left stays, in teaching order; the rest is named, not crammed.
@@ -182,7 +190,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     for (const w of work) {
       if (!kept.has(w)) { left.push({ idea: w.id, course: c.id }); continue; }
       for (const x of w.steps) {
-        const step = { kind: x.kind, course: c.id, ideas: [w.id], minutes: w.takes[x.kind], title: `${x.kind === 'lesson' ? 'Learn' : 'Practise'} ${nameOf(w.id)}`, why: about(w.id), ...(x.kind === 'lesson' && w.made && { lesson: { id: w.made.id, status: w.made.status, goal: w.made.goal } }) };
+        const step = stepOn(x.kind, w.id, c.id, w.takes, w.made);
         const paced = put(from, last, step, pace), at = paced < 0 ? put(from, last, step, most) : paced;
         if (at < 0) { left.push({ idea: w.id, course: c.id }); break; }
         if (x.kind === 'lesson') { from = Math.max(from, at); met.set(w.id, at); }

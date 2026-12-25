@@ -212,7 +212,7 @@ export async function dropCourse(id) {
 }
 export const addIdeas = async (courseId, names) => setCourseTo((await inMemory(`courses/${courseId}/ideas`, 'POST', { names })).course);
 /** Which topics of a course their class has covered: these, and no others. */
-export async function setMet(courseId, ideas) { await inMemory(`courses/${courseId}/met`, 'POST', { ideas }); await loadStudy({ force: true }).catch(() => {}); }
+export async function setMet(courseId, ideas, lost = null) { await inMemory(`courses/${courseId}/met`, 'POST', { ideas, lost }); await loadStudy({ force: true }).catch(() => {}); }
 export const dropIdea = async (courseId, idea) => setCourseTo((await inMemory(`courses/${courseId}/ideas/${idea}`, 'DELETE')).course);
 export const addExam = async (courseId, exam) => setCourseTo((await inMemory(`courses/${courseId}/exams`, 'POST', exam)).course);
 export const editExam = async (examId, exam) => setCourseTo((await inMemory(`exams/${examId}`, 'PATCH', exam)).course);

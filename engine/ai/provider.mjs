@@ -92,8 +92,10 @@ async function buildOpenaiMessages(m, system, messages, key, log) {
     return { type: 'image_url', image_url: { url: `data:${f.mimeType};base64,${f.data}` } };
   };
   const content = async (x) => (x.files?.length ? [...await Promise.all(x.files.map(part)), { type: 'text', text: x.content }] : x.content);
+  // While DeepSeek thinks, every earlier step of the turn has to say what it thought, also one that did not.
+  const thinks = m.provider === 'deepseek' && m.effort !== 'none';
   const msg = async (x) => (x.role === 'tool' ? { role: 'tool', tool_call_id: x.tool_call_id, content: x.content }
-    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...(x.reasoning_content && { reasoning_content: x.reasoning_content }), });
+    : { role: x.role, content: await content(x) ?? '', ...(x.tool_calls && { tool_calls: x.tool_calls }), ...((x.reasoning_content || (thinks && x.tool_calls)) && { reasoning_content: x.reasoning_content || '' }) });
   return { messages: [...(system ? [{ role: 'system', content: system }] : []), ...await Promise.all(messages.map(msg))], parsed };
 }
 
@@ -142,9 +144,16 @@ async function* watched(body, alive) { for await (const chunk of body) { alive()
 async function streamOnce(m, spec, req, emit) {
   const { url, headers, body, parsed } = await buildRequest(m, req, true);
   const stage = req.stage || 'llm', t0 = Date.now();
-  let firstMs = null, text = '', usage = {}, finish = null, reasoning = '', blocked = null;
+  let firstMs = null, text = '', usage = {}, finish = null, reasoning = '', blocked = null, held = '', spilled = false;
   const toolCalls = [];
-  const say = (d) => { if (!d) return; firstMs ??= Date.now() - t0; text += d; emit(d); };
+  // DeepSeek writes a tool call out as text ("<｜｜DSML｜｜ calls>") when it wants one and may not: that is no part of an answer.
+  const say = (d, end = false) => {
+    if (spilled) return;
+    held += d;
+    const at = held.indexOf('<｜'), ready = at >= 0 ? held.slice(0, at) : end ? held : held.replace(/<$/, '');
+    spilled = at >= 0; held = held.slice(ready.length);
+    if (ready) { firstMs ??= Date.now() - t0; text += ready; emit(ready); }
+  };
   const quiet = new AbortController(), signal = req.signal ? AbortSignal.any([req.signal, quiet.signal]) : quiet.signal;
   let timer;
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), stallMs()); };
@@ -162,6 +171,7 @@ async function streamOnce(m, spec, req, emit) {
     throw Object.assign(new Error(`${m.model} sent nothing for ${stallMs() / 1000} s: the call was stopped`),
       { stalled: true, text, ms: Date.now() - t0, usage: { ...guess, cost: costOf(spec, guess) } });
   } finally { clearTimeout(timer); }
+  say('', true);
   const calls = toolCalls.filter(Boolean);
   return { text, finish, blocked, usage: withParsingCost(usage, parsed), ms: Date.now() - t0, firstMs: firstMs ?? 0, reasoning: reasoning || null, ...(calls.length && { toolCalls: calls }) };
 

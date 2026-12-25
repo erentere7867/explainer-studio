@@ -1,5 +1,5 @@
-// Practice, reviews, mock exams and "quiz me": one engine. Questions come from checked templates first (free, new numbers
-// every time), then from the model, whose new templates are kept for every student. Grading is by code.
+// Practice, reviews, mock exams and "quiz me": one engine. Questions come from checked templates first (free, and with new
+// numbers every time where there are numbers), then from the model, whose new templates are kept for every student. Grading is by code.
 import { randomBytes } from 'node:crypto';
 import { isDear } from '../engine/ai/prices.mjs';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
@@ -13,10 +13,10 @@ import { clip, openSqlite } from './sqlite.mjs';
 const KEEP_ROUNDS = 60, ALIKE = 3, TRIED = 6, HOPELESS = 0.8;
 const READY = 4, FILLS = 2; // questions kept ready for an idea at a level (a round's worth), and how often they are written ahead, ever
 const inLanguage = (language) => (language === 'en' ? '' : ` Write the question and steps in ${language === 'tr' ? 'Turkish' : language}.`);
-const within = (taught) => taught && ` The student started from nothing and knows only what these lessons showed; ask nothing else: ${taught}`;
+const within = (taught) => taught && ` The student started from nothing and knows only what these lessons showed. Ask nothing else, and ask it in the everyday words and with the things they used, with no letter, sign, coordinate or term they did not use: ${taught}`;
 
 /** What a page may see of a question: never its steps, answer or mistakes. */
-const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)) });
+const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)), ...(!q.givens?.length && { once: true }) });
 /** The same for one they come back to: with the hints they had, and how it went. */
 const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done && { done: q.done }) });
 /** The questions of a round, without the extra goes at one with new numbers. */
@@ -220,7 +220,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     },
     /** The same question with new numbers; without choices when the last one had them. */
     async again(uid, { round: rid, id }) {
-      const round = load(uid, rid), x = questionOf(round, id), row = st.get.get(x.from || '');
+      const round = load(uid, rid), x = questionOf(round, id), row = x.givens?.length && st.get.get(x.from || '');
       if (!row) throw httpError(404, 'This question has only one version.');
       if (round.questions.filter((y) => y.from === x.from).length > ALIKE) throw httpError(429, 'You have done this one a few times now. Take a fresh round.');
       const y = await draw(row, { mc: !x.options.length && x.done?.correct === false });

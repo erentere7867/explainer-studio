@@ -58,7 +58,13 @@ export function renderReply(pieces) {
     }
     if (list && /^\s{2,}\S|^\$\$/.test(line)) { list.lastChild.append(' ', ...inline(line.trim())); continue; } // it belongs to the point above it
     list = null;
-    const last = blocks.at(-1);
+    const last = blocks.at(-1), row = /^\s*\|(.+)\|\s*$/.exec(line)?.[1].split('|');
+    if (row) { // a table: its first row is the head, the line under it only says so
+      const rule = row.every((c) => /^\s*:?-+:?\s*$/.test(c)), table = last?.className === 'table' ? last.firstChild : null;
+      if (!table) blocks.push(h('div', { class: 'table' }, h('table', {}, h('tr', {}, row.map((c) => h('th', {}, ...inline(c.trim())))))));
+      else if (!rule) table.append(h('tr', {}, row.map((c) => h('td', {}, ...inline(c.trim())))));
+      continue;
+    }
     if (!line.trim()) blocks.push(null);
     else if (last?.tagName === 'P') last.append(' ', ...inline(line));
     else blocks.push(h('p', {}, ...inline(line)));

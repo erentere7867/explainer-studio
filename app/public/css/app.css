@@ -290,7 +290,6 @@ a.item { text-decoration: none; }
 .captions span { max-width: 96%; padding: 1px 10px; border-radius: 6px; background: rgb(0 0 0 / .72); }
 .stage.waiting .screen::after { content: ''; position: absolute; right: 16px; top: 16px; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .2); border-top-color: #fff; opacity: 0; animation: spin .9s linear infinite, late 0s .5s forwards; }
 @keyframes late { to { opacity: 1; } }
-.screen:fullscreen { border-radius: 0; }
 .poster { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: clamp(8px, 3cqh, 22px); padding: clamp(14px, 6cqh, 52px); color: #f4f4f1; background: linear-gradient(180deg, rgb(0 0 0 / .1), rgb(0 0 0 / .3) 25%, rgb(0 0 0 / .95) 52%, #000); }
 .poster .goal { order: -1; margin: 0; max-width: 34ch; font-size: clamp(16px, 5cqh, 34px); font-weight: 600; line-height: 1.25; letter-spacing: -.015em; text-wrap: balance; }
 .poster-text { display: contents; }
@@ -366,7 +365,7 @@ a.item { text-decoration: none; }
 .pen .comes { animation: pen-comes .45s var(--ease) both; }
 @keyframes pen-comes { from { opacity: 0; } }
 .tutor-drawing > rect { fill: #000; stroke: #e08cff; stroke-width: 3; stroke-opacity: .55; }
-.msg-talk { display: grid; gap: var(--s3); }
+.msg-talk { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); }
 .msg-drawing { margin: 0; padding: var(--s4); border-radius: var(--r-lg); background: #000; }
 .msg-drawing svg { display: block; width: 100%; max-height: 420px; }
 @keyframes mark-draw { to { stroke-dashoffset: 0; } }
@@ -406,11 +405,13 @@ a.item { text-decoration: none; }
 .calm .topbar, .calm .chapters { opacity: .22; }
 .calm .topbar:hover, .calm .topbar:focus-within, .calm .chapters:hover, .calm .chapters:focus-within { opacity: 1; }
 
+/* full screen: the picture and its controls, in the middle of whatever screen there is */
+.focus .lesson-view .tutor { display: none; }
 .endcard { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: var(--s5); color: #f4f4f1; background: #000; animation: fade var(--slow) var(--ease); }
-.endcard .inner { display: grid; gap: var(--s3); justify-items: center; text-align: center; width: min(520px, 100%); }
+.endcard .inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); justify-items: center; text-align: center; width: min(520px, 100%); }
 .endcard h3 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.01em; }
 .endcard p { margin: 0; color: #979791; font-size: var(--fs-sm); }
-.endcard .row-actions { justify-content: center; }
+.endcard .row-actions { justify-content: center; max-width: 100%; }
 .endcard .scribble { width: 52px; height: 52px; color: #ffd84a; }
 .endcard .scribble path { stroke-width: 2.6; }
 .endcard .btn.secondary { background: rgba(255, 255, 255, .08); color: #f4f4f1; }
@@ -442,6 +443,7 @@ a.item { text-decoration: none; }
   .tutor-head { padding-top: var(--s4); }
   /* With the tutor closed there is room under the lesson: its parts become a list. */
   .no-tutor .lesson-main { grid-template-rows: auto auto minmax(0, 1fr); }
+  .focus .no-tutor .lesson-main { grid-template-rows: auto auto; align-content: center; }
   .no-tutor .chapters { flex-direction: column; gap: 0; overflow: hidden auto; }
   .no-tutor .chapter { flex: none; grid-template-columns: 1.6em minmax(0, 1fr) auto; place-content: center stretch; align-items: center; min-height: 52px; padding: var(--s2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-md); }
   .no-tutor .chapter .at { display: block; color: var(--muted); font-size: var(--fs-sm); }
@@ -483,7 +485,7 @@ a.item { text-decoration: none; }
 @media (max-width: 640px) {
   .building { padding: var(--s3); }
   .building .inner { width: 100%; justify-items: center; }
-  .building p:not(.hook, .builds-on) { display: none; }
+  .building .pen-line { display: none; }
   .controls { flex-wrap: wrap; gap: 0; }
   .controls .rate { min-width: 38px; padding: 0; }
   .controls .scrub { order: -2; flex: 1 1 60%; margin: 0; }
@@ -545,6 +547,8 @@ a.item { text-decoration: none; }
 .msg-body li::marker { color: var(--muted); }
 .msg-body .tex.display { display: block; overflow-x: auto; margin: .3em 0; }
 .msg-body .katex { font-size: 1.05em; }
+.msg-body .table { overflow-x: auto; margin: .3em 0 .6em; }
+.msg-body :is(th, td) { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .msg-body code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .num.unverified { border-bottom: 2px dotted var(--warn); cursor: help; }
 .msg-ctx { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
@@ -565,7 +569,7 @@ a.item { text-decoration: none; }
 .verdict-pill.right { color: var(--good); } .verdict-pill.partial { color: var(--warn); } .verdict-pill.wrong { color: var(--bad); }
 .verdict-note { font-weight: 400; }
 .page.agent-page { padding-top: var(--s4); padding-bottom: var(--s5); }
-.agent-log { display: grid; gap: var(--s5); align-content: start; }
+.agent-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-content: start; }
 .agent-log > * { animation: rise var(--fast) var(--ease) both; min-width: 0; }
 .agent-cards { width: 100%; max-width: 520px; border-radius: var(--r-lg); background: var(--surface); }
 .agent-cards .slot:empty { display: none; }

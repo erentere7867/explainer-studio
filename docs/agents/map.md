@@ -95,8 +95,8 @@ bar), `notify.js` (push).
 - The first run asks one question at a time; `order()` in `onboarding.js` says which ones an answer leads to. What the tutor says to an
   answer is written there, so it costs nothing; the usual courses, a course's topics, the first look at a field and a path are asked for
   while the student answers the next question (`/api/setup/*`). What is typed is searched on the page (`matches` in `i18n.js`), then by the
-  server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. The tutor
-  answers questions there too, and helps who cannot choose or does not know how far they are, with a small question of its own and answers to tap. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
+  server (`names.search`); a sentence goes to `first-run.mjs`: the tutor changes a draft of the plan with tools,
+  reads what that did and then speaks, and `tell()` does the changes on the page. A topic can be covered and still not understood (`lost`): that one is taught first. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
 - The tutor is on every page: `help.js` puts its box at the foot of a page that has none (`BOX`) and opens the conversation over it; `here()` sends
   what stands on the page, and a practice question goes as `place.question`, to which the server adds its solution (`forTutor` in `practice.mjs`).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
@@ -197,11 +197,13 @@ single student waits for (a problem, their own version) is made at low effort: a
 
 - `provider.mjs` is the only way to call a model: DeepSeek, any OpenAI-compatible server (`openai:<model>@<url>`) or
   recorded answers (`replay:<dir>`). It handles streaming, retries, usage and cost (`prices.mjs`). While a turn has open tool calls, its
-  `reasoning_content` must be sent back, or DeepSeek answers 400.
+  `reasoning_content` must be sent back, or DeepSeek answers 400. No effort stands in `AGENT_MODEL`: it would win over the call's own. A tool call
+  DeepSeek writes out as text is cut off here, and `runTurn` tells it on its last step to answer.
 - `agent.mjs` has both loops: `runTurn` (the tutor: short, streamed) and `work` (long jobs, saved after every step). `args.mjs` fits
   a call's arguments to its tool, and says what is missing.
 - `extract.mjs` reads an upload. `course.mjs` decides which course it belongs to.
-- `questions.mjs` writes practice questions as programs (one with parts is answered by its last), each with a separate program that
+- `questions.mjs` writes practice questions the way each subject tests: a choice between answers, kept when a second reader answers the same and finds
+  it sound, or, for what is calculated, a program (one with parts is answered by its last), each with a separate program that
   solves it from the question's words alone. A question whose two answers differ is dropped. A new version of a kept question costs nothing.
 - `program.mjs` runs what a model wrote in Python (`python.mjs` is the sandbox) and gives back its named values.
 - `board.mjs` takes the tutor's tags out of its text (marks on the stage, drawings, sums) and keeps only marks that land on something.

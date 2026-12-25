@@ -46,7 +46,7 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
     if (quizzing) return;
     quizzing = true; onOpen(); empty.remove();
     const into = chat.add(h('div', { class: 'quiz-round' }));
-    playRound({ into, scroll: () => chat.down(true), alive: () => body.isConnected, body: card.ideas?.length ? { ideas: card.ideas, count: card.count || 3 } : { lesson: id, count: 3 },
+    playRound({ into, scroll: (el, block) => el.scrollIntoView({ block, behavior: 'smooth' }), alive: () => body.isConnected, body: card.ideas?.length ? { ideas: card.ideas, count: card.count || 3 } : { lesson: id, count: 3 },
       tutor: ({ question, asks }) => ask({ message: asks[0], question }),
       offers: (q) => [
         h('button', { class: 'btn quiet sm', onclick: (e) => { e.currentTarget.disabled = true; ask({ message: `Why was my answer wrong? "${q.text.slice(0, 160)}"` }); } }, icon('help'), 'Why?')],

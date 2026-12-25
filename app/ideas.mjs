@@ -38,6 +38,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     steps: q("SELECT id, subject FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos"),
   };
   const isFiled = (row) => Boolean(row) && row.by !== 'student';
+  const inSubject = (subject, name) => `${wording(subject)}: ${wording(name)}`;
   const add = (name, { subject = '', needs = [], by = 'seed' } = {}) => {
     const known = st.find.get(wording(name)), id = known?.idea || idOf(name);
     if (!isFiled(known)) { st.add.run(id, clip(name, 60), clip(subject, 40)); st.name.run(wording(name), id, clip(name, 80), by, Date.now()); }
@@ -61,29 +62,35 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   const needsOf = (id) => { if (!graph) { graph = new Map(); for (const r of st.needs.all()) graph.set(r.idea, [...(graph.get(r.idea) || []), r.needs]); } return graph.get(id) || []; };
   const rows = new Map(); // an idea never changes once it is there
   const get = (id) => { const k = String(id ?? ''), had = rows.get(k) || st.get.get(k); if (had) rows.set(k, had); return had || null; };
-  // Ideas named together ("Line integrals and circulation") are the first of them.
-  const lookUp = (name) => st.find.get(wording(name)) || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]));
-  const find = (name) => lookUp(name)?.idea || null;
+  /** What a name stands for. A short name can mean one thing in one subject and another elsewhere ("Functions" in Python, in
+   *  mathematics), so a name a model filed under an idea called otherwise counts for that idea's subject only; for any other it is
+   *  asked about once more, and kept with its subject. Ideas named together ("Line integrals and circulation") are the first of them. */
+  function lookUp(name, subject = '') {
+    const own = subject && st.find.get(inSubject(subject, name)), row = own || anywhere(name), idea = row && get(row.idea);
+    return !own && subject && row?.by === 'model' && wording(idea.name) !== wording(name) && wording(idea.subject) !== wording(subject) ? { ...row, by: 'student' } : row;
+  }
+  const anywhere = (name) => st.find.get(wording(name)) || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]));
+  const find = (name, subject = '') => lookUp(name, subject)?.idea || null;
 
   /** "Gradient, divergence and curl" as its three ideas; a name that is one idea, or not known in parts, stays whole. */
-  const apart = (name) => { const parts = String(name).split(/\s+(?:and|&)\s+|[,;/]\s*/i).filter(find); return st.find.get(wording(name)) || parts.length < 2 ? [name] : parts; };
+  const apart = (name) => { const parts = String(name).split(/\s+(?:and|&)\s+|[,;/]\s*/i).filter((x) => find(x)); return st.find.get(wording(name)) || parts.length < 2 ? [name] : parts; };
 
   let last = Promise.resolve();
   /** The ideas behind these names, in order (null: nothing to study). Never fails: without a model, a new name is an idea of its own until one files it. */
   async function resolve(names, about = {}) {
     const list = names.map((n) => clip(n, 160));
-    if (!llm || !unfiled(list).length) return kept(list, about);
+    if (!llm || !unfiled(list, about.subject).length) return kept(list, about);
     // One call after another, so each sees the ideas the one before it made. A slow or dead call holds the next one up for TURN_MS at most.
     const mine = Promise.race([last, sleep(TURN_MS, null, { ref: false })]).then(() => file(list, about));
     last = mine.catch(() => {});
     return mine;
   }
-  const unfiled = (list) => [...new Set(list.filter((n) => wording(n) && !isFiled(lookUp(n))))];
-  const kept = (list, { subject = '' }) => list.map((n) => find(n) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
+  const unfiled = (list, subject) => [...new Set(list.filter((n) => wording(n) && !isFiled(lookUp(n, subject))))];
+  const kept = (list, { subject = '' }) => list.map((n) => find(n, subject) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
 
   async function file(list, { userId = 'owner', subject = '' }) {
-    const fresh = unfiled(list);
-    if (!fresh.length) return list.map(find);
+    const fresh = unfiled(list, subject), found = () => list.map((n) => find(n, subject));
+    if (!fresh.length) return found();
     try {
       // The list is sent whole and only ever grows at its end, so all but the names is read from the provider's prompt cache.
       // shortcut: 10,000 ideas are about 45k tokens, $0.007 a call when nothing is cached; past that, or if the model misses ideas in it, send a part.
@@ -93,12 +100,12 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
       onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
       const out = parseJsonAnswer(r.text);
       tx(() => fresh.forEach((name, i) => {
-        const a = out[i + 1], said = typeof a === 'string' ? a : a?.idea, had = lookUp(said);
-        const id = isFiled(had) ? had.idea : wording(said) ? add(said, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map(find).filter(Boolean), by: 'model' }) : null;
-        if (id) st.name.run(wording(name), id, name, 'model', Date.now());
+        const a = out[i + 1], said = typeof a === 'string' ? a : a?.idea, had = anywhere(said), other = anywhere(name)?.by === 'model'; // filed before, for another subject
+        const id = isFiled(had) ? had.idea : wording(said) ? add(said, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map((n) => find(n)).filter(Boolean), by: 'model' }) : null;
+        if (id) st.name.run(other ? inSubject(subject, name) : wording(name), id, name, 'model', Date.now());
       }));
       graph = null;
-      return list.map(find);
+      return found();
     } catch (e) { log(`ideas: the names could not be filed (${e.message.slice(0, 120)}); kept as they are until the next time they come up`); }
     return kept(list, { subject });
   }

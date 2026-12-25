@@ -49,9 +49,9 @@ export function createStudyRoutes({ db, auth, memory, study, ideas, names, curri
       return reply(res, 200, { course: named(memory.setIdeas(uid, courseId, [...new Set(found.filter(Boolean))])) });
     }
     if (part === 'met' && req.method === 'POST') {
-      const course = courseNow(courseId), covered = (await body()).ideas;
+      const course = courseNow(courseId), { ideas: covered, lost } = await body();
       if (!course) return gone();
-      study.met(user, course, Array.isArray(covered) ? covered : []);
+      study.met(user, course, Array.isArray(covered) ? covered : [], Array.isArray(lost) ? lost : null);
       return reply(res, 200, { ok: true });
     }
     if (part === 'ideas' && idea && req.method === 'DELETE') return memory.removeIdea(uid, courseId, idea) ? reply(res, 200, { course: named(courseNow(courseId)) }) : gone();

@@ -53,16 +53,20 @@ const addUsage = (sum, u = {}) => {
   return sum;
 };
 
-export async function runTurn({ model, system, messages, tools, ctx = {}, maxSteps = 6, maxTokens, stage = 'agent', effort, signal, onEvent = () => {}, log }) {
+// On its last step a model that still wants a tool writes the call into its answer, unless it is told where it stands.
+const LAST = { role: 'user', content: '[From the app, not the student: no tool can be used any more in this turn. Answer now, in words, with what is known so far, and say plainly what could not be checked.]' };
+
+/** `effort(added)`: how much to think on the next step, going by what this turn did so far (nothing: not at all). */
+export async function runTurn({ model, system, messages, tools, ctx = {}, maxSteps = 6, maxTokens, stage = 'agent', effort = () => undefined, signal, onEvent = () => {}, log }) {
   const specs = toolSpecs(tools), added = [], usage = { input: 0, output: 0, thinking: 0, cached: 0 }, t0 = Date.now();
   let steps = 0;
   const done = (stopped, text = '') => ({ added, text, steps, usage, ms: Date.now() - t0, stopped });
   for (;;) {
     if (signal?.aborted) return done('aborted');
-    const last = steps + 1 >= maxSteps;
+    const last = steps + 1 >= maxSteps, think = effort(added);
     let r;
     try {
-      r = await stream(model, { stage, system, messages: [...messages, ...added], tools: specs, ...(last && { toolChoice: 'none' }), maxTokens, effort, signal, log }, (delta) => onEvent({ type: 'text', delta }));
+      r = await stream(model, { stage, system, messages: [...messages, ...added, ...(last ? [LAST] : [])], tools: specs, ...(last && { toolChoice: 'none' }), maxTokens: think ? 16e3 : maxTokens, effort: think, signal, log }, (delta) => onEvent({ type: 'text', delta }));
     } catch (e) { return signal?.aborted ? done('aborted') : { ...done('error'), error: e }; }
     steps++;
     addUsage(usage, r.usage);
