@@ -63,7 +63,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     // A picture stands where it was drawn: the words after it start a new stretch of text.
     const stretch = () => { const body = h('div', { class: 'msg-body' }); talk.append(body); pieces = []; renderer = createStreamRenderer(body, renderReply); };
     stretch();
-    const draw = (now) => { const stick = live && near(); renderer[now ? 'flush' : 'update'](pieces, { live: live && !now, trailing: live && !now ? h('span', { class: 'caret' }) : null, onDraw: () => { if (stick) down(true); } }); };
+    const draw = (now) => { const stick = live && near(); renderer[now ? 'flush' : 'update'](pieces, { trailing: live && !now ? h('span', { class: 'caret' }) : null, onDraw: () => { if (stick) down(true); } }); };
     return {
       add(e) {
         if (e.type === 'text') { pieces.push(e); if (live) draw(false); return; }

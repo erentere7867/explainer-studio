@@ -5,6 +5,7 @@ import { cheatView } from './cheat.js';
 import { courseView, coursesView, editCourses, pie, readyOf } from './courses.js';
 import { brand, enter, fill, h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
+import { setLanguage } from './i18n.js';
 import { lessonView } from './lesson.js';
 import { memoryView } from './memory.js';
 import { welcomeView } from './onboarding.js';
@@ -122,9 +123,12 @@ for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev
 route();
 listen();
 loadAccount();
-loadMemory().then(() => {
+loadMemory().then(async () => {
   const path = (location.hash.slice(1) || '/').split('?')[0];
   if (!store.memory) return;
+  // In the student's language; whoever is new gets the phone's, when the app speaks it.
+  const { profile, choices } = store.memory, phone = (navigator.language || '').slice(0, 2);
+  await setLanguage(!profile.onboarded && choices.languages[phone] ? phone : profile.language).catch(() => {});
   // These wait for the student's memory: Home was shown in their place until now.
   if ((path === '/' && !store.memory.profile.onboarded) || (['/welcome', '/memory'].includes(path) && !document.querySelector('.mem, .onb'))) route();
 });

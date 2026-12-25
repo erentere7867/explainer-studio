@@ -1,9 +1,14 @@
 // The stage: lesson code run for real in its closed page, timed, looked at and drawn.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { closeBrowser, openStudio } from './studio.mjs';
 import { fullest, layOut, onStage, stills, valueAt } from './timeline.mjs';
-import { guessed } from './voice.mjs';
+import { RATE } from '../tts.mjs';
+import { guessed, soundtrack } from './voice.mjs';
 
 const studio = await openStudio();
 after(async () => { await studio.close(); await closeBrowser(); });
@@ -87,4 +92,21 @@ test('the lesson takes the voice\'s own time; a word is shown one way and read a
   assert.ok(born(late).every((b, i) => Math.abs(b - 2 * born(fast)[i]) < 0.15), JSON.stringify([born(fast), born(late)]));
   assert.ok(late.says[1].t0 - fast.says[1].t0 > speech.dur - 0.1);
   assert.equal(valueAt(0, [[1, 2, 10, 1]], 1.5), 5);
+});
+
+test('a recorded lesson is as loud as speech should be, whatever the voice, and in time with its picture', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loud-')), file = join(dir, 'voice.m4a'), dur = 3.5, t0s = [0.5, 4.5], lesson = { dur: 8.3, says: t0s.map((t0) => ({ t0 })) };
+  try {
+    for (const level of [0.55, 0.12]) { // syllables that start hard and fade, five a second: peaks far over their average, as speech has
+      const pcm = Buffer.alloc(dur * RATE * 2);
+      for (let i = 0; i < dur * RATE; i++) pcm.writeInt16LE(Math.round(32767 * level * Math.exp(-(i % (RATE / 5)) / (RATE / 16)) * Math.sin((2 * Math.PI * 400 * i) / RATE)), i * 2);
+      await soundtrack(lesson, t0s.map(() => ({ pcm })), file);
+      const [, length, lufs, peak] = /Duration: (\S+),[^]*Summary:[^]*I:\s+(\S+) LUFS[^]*Peak:\s+(\S+) dBFS/.exec(spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8' }).stderr);
+      assert.ok(lufs > -17 && lufs < -15 && peak < -1, `${lufs} LUFS, true peak ${peak}`);
+      const raw = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 's16le', 'pipe:1'], { maxBuffer: 1e7 }).stdout, sound = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
+      assert.equal(length, '00:00:08.30');
+      const peakAt = (t) => { const from = Math.round((t - 0.05) * RATE), part = sound.subarray(from, from + RATE / 10).map(Math.abs); return (from + part.indexOf(Math.max(...part))) / RATE; };
+      for (const t of t0s) assert.ok(Math.abs(peakAt(t) - t - 0.0006) < 0.0015, `${t}: ${peakAt(t)}`); // the first crest of 400 Hz comes 0.6 ms in
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

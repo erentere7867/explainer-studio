@@ -189,7 +189,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
 }
 
 /** /api/practice: start (streamed), answer, again, hand-in. */
-export function createPracticeRoutes({ practice, ideas, learner, study, lessons }) {
+export function createPracticeRoutes({ practice, ideas, names, memory, learner, study, lessons }) {
   return async function handlePracticeRoute(req, res, url, user) {
     const m = /^\/api\/practice(?:\/(answer|again|hand-in))?$/.exec(url.pathname);
     if (!m || req.method !== 'POST') return false;
@@ -210,7 +210,7 @@ export function createPracticeRoutes({ practice, ideas, learner, study, lessons 
       if (!about.length && course) about = study.weakestFirst(user, course.ideas);
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);
       const n = Math.max(1, Math.min(12, Number(body.count) || (mode === 'exam' ? 8 : Math.max(4, Math.min(6, about.length)))));
-      const title = clip(body.title, 80) || (about.length === 1 ? ideas.nameOf(about[0]) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
+      const title = clip(body.title, 80) || (about.length === 1 ? names.shown(ideas.nameOf(about[0]), memory.languageOf(user.id)) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
       const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(user.id, id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
       const like = course && !lesson ? study.examined(user, course.id, about) : null;
       write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,

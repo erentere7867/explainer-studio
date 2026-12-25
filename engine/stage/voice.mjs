@@ -6,6 +6,8 @@ import { RATE, synthAll } from '../tts.mjs';
 const TAIL = 0.12, PAUSE = 0.2;
 /** The voice speaks at 190 words a minute; someone who explains, at about 160. */
 const PACE = 0.87;
+/** How loud a lesson is, in LUFS: what speech on a phone or tablet usually is. The voices themselves are about 9 dB quieter. */
+const LOUDNESS = -16;
 const plain = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** What is read and what is shown, and for every word read the place in the shown text it belongs to. */
@@ -62,9 +64,12 @@ export async function spoken(texts, voice, { log } = {}) {
   return scripts.map((s, i) => timed(s, starts(s.words, clips[i].heard, clips[i].dur), clips[i].dur, pcm[i]));
 }
 
-/** The whole lesson's sound: every clip at its moment. */
+/** The whole lesson's sound: every clip at its moment, one gain for all of it, and only the peaks that gain would clip held down. */
 export async function soundtrack(lesson, speech, file) {
-  const out = Buffer.alloc(Math.ceil(lesson.dur * RATE) * 2);
+  const out = Buffer.alloc(Math.ceil(lesson.dur * RATE) * 2), input = ['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0'];
   lesson.says.forEach((s, i) => speech[i].pcm.copy(out, Math.round(s.t0 * RATE) * 2));
-  await ffmpegPipe(['-v', 'error', '-y', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', file], out);
+  const heard = await ffmpegPipe([...input, '-af', 'ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-', '-f', 'null', '-'], out, { stdout: true });
+  const gain = LOUDNESS - Number(heard.toString().trim().split('=').at(-1)); // the last line is the loudness of the whole
+  // latency=true: without it the limiter hands the sound on late, and the picture would run ahead of it.
+  await ffmpegPipe([...input, '-af', `volume=${gain}dB,alimiter=limit=0.75:level=false:latency=true`, '-c:a', 'aac', '-aac_coder', 'fast', '-b:a', '64k', '-movflags', '+faststart', file], out);
 }

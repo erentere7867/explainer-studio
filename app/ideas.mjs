@@ -34,6 +34,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     all: q('SELECT id, name, subject FROM ideas ORDER BY pos'), needs: q('SELECT idea, needs FROM idea_needs'),
     // (not the steps of a path, ideas only that path teaches, nor a name no model has filed: no other name is ever filed under one)
     filed: q("SELECT name FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by IN ('seed', 'model')) ORDER BY pos"),
+    isStep: q("SELECT 1 FROM idea_names WHERE idea = ? AND by = 'path'"),
     steps: q("SELECT id, subject FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos"),
   };
   const isFiled = (row) => Boolean(row) && row.by !== 'student';
@@ -58,6 +59,8 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
 
   let graph = null;
   const needsOf = (id) => { if (!graph) { graph = new Map(); for (const r of st.needs.all()) graph.set(r.idea, [...(graph.get(r.idea) || []), r.needs]); } return graph.get(id) || []; };
+  const rows = new Map(); // an idea never changes once it is there
+  const get = (id) => { const k = String(id ?? ''), had = rows.get(k) || st.get.get(k); if (had) rows.set(k, had); return had || null; };
   // Ideas named together ("Line integrals and circulation") are the first of them.
   const lookUp = (name) => st.find.get(wording(name)) || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]));
   const find = (name) => lookUp(name)?.idea || null;
@@ -109,7 +112,10 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   }
 
   return {
-    resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get: (id) => st.get.get(String(id ?? '')) || null,
-    nameOf: (id) => st.get.get(String(id ?? ''))?.name || '', all: () => st.all.all(),
+    /** Another name this idea is found by. */
+    alias: (id, name) => { if (wording(name)) st.name.run(wording(name), id, clip(name, 80), 'name', Date.now()); },
+    isStep: (id) => Boolean(st.isStep.get(id)),
+    resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get,
+    nameOf: (id) => get(id)?.name || '', all: () => st.all.all(),
   };
 }

@@ -14,11 +14,11 @@ function cleanStroke(s) {
   return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#ffffff', w: Math.min(80, Math.max(1, Number(s.w) || 3)), ...(s.pen && { pen: true }), pts };
 }
 
-export function createLessonsRoutes({ lessons, jobs, learner, ideas, memory }) {
+export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory }) {
   /** What the lesson page needs besides the lesson: what to know before it, its quiz, and what comes after it in the course. */
   function around(user, l) {
     const a = lessons.about(l), course = memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at = course ? course.ideas.indexOf(l.idea) : -1, next = at >= 0 ? course.ideas[at + 1] : null;
-    const named = (id) => ({ idea: id, name: ideas.nameOf(id), lesson: lessons.topic(user.id, id, course) });
+    const named = (id) => ({ idea: id, name: names.shown(ideas.nameOf(id), memory.languageOf(user.id)), lesson: lessons.topic(user.id, id, course) });
     return { needs: (a.needIds || []).map(named), quiz: l.status === 'ready' ? a.quiz || [] : [], takeaway: a.takeaway || '', formulas: a.formulas || [], course: course?.id || null, next: next ? named(next) : null };
   }
 
@@ -40,7 +40,7 @@ export function createLessonsRoutes({ lessons, jobs, learner, ideas, memory }) {
         if (job.status !== 'ready' || !question) return reply(res, 409, { error: 'It is not read yet.' });
         // A topic of a syllabus or of notes is a lesson like any other; a problem gets one of its own.
         if (question.topic && question.ideas?.[0]) return reply(res, 200, { lesson: lessons.open(user, { idea: question.ideas[0], course: job.courseId ? memory.course(uid, job.courseId) : null }) });
-        return reply(res, 200, { lesson: await lessons.explain(user, job, question) });
+        return reply(res, 200, { lesson: lessons.explain(user, job, question) });
       }
       const course = body.courseId ? memory.course(uid, String(body.courseId)) : null;
       const idea = ideas.get(body.idea)?.id || (await ideas.resolve([clip(body.topic, 160)], { userId: uid, subject: course?.name || '' }))[0];
