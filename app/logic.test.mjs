@@ -283,7 +283,7 @@ test('a lesson made ahead for a course costs a credit, and none is made once the
 
 test('a lesson is made once however many ask for it, and one that failed is made again twice at most, for one credit', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'once-')), file = join(dir, 'app.sqlite'), made = [], next = [{ idea: 'a', course: { ideas: ['a'] } }];
-  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], path: () => [], resolve: async () => [] };
   const runEngine = async ([folder], { onEvent }) => {
     const { topic, question } = JSON.parse(readFileSync(join(folder, 'brief.json')));
     made.push(question?.text || topic);
