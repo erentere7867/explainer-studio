@@ -105,7 +105,9 @@ bar), `notify.js` (push).
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
 - Lessons: `lessons.mjs` is the library. A topic has one lesson per subject; the first student to need it has it made, and the
-  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double). It writes the maker's brief
+  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double). One that
+  failed is made again ahead of time at most twice (`lesson_retries`), at no further credit. The same problem asked by two
+  students is one lesson, also while it is being made. `lessons.mjs` writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
   work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
