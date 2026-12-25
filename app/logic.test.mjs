@@ -88,6 +88,38 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
   } finally { model.close(); }
 });
 
+test('ideas: every idea is on the list, wordings of one moment share an idea, and a name kept while the model was down is filed later', async () => {
+  let hold = null, down = false;
+  const model = await startStubModel({ reply: async ({ messages }) => {
+    if (/dead call/.test(messages.at(-1).content)) await hold;
+    if (down) return { text: '' };
+    const names = [...messages.at(-1).content.matchAll(/^(\d+)\. (.+)$/gm)], list = messages[0].content.split('\nIDEAS\n')[1].split('\n');
+    return { text: JSON.stringify(Object.fromEntries(names.map(([, n, name]) => { const topic = /topic \d+/.exec(name)?.[0] || name; return [n, list.find((x) => x.startsWith(topic)) || { idea: `${topic} ${name.split(' ')[0]}`, subject: 'S', needs: [] }]; }))) };
+  } });
+  process.env.OPENAI_API_KEY = 'x';
+  try {
+    const ideas = openIdeas(memoryDb(), { llm: model.model, log: quiet }), seeds = ideas.all().length;
+    const made = await ideas.resolve(Array.from({ length: 300 }, (_, i) => `first topic ${1000 + i}`));
+    assert.deepEqual(await ideas.resolve(['later topic 1299']), [made[299]]); // far past the seeds, still found
+    assert.equal(new Set((await Promise.all(Array.from({ length: 8 }, (_, i) => ideas.resolve([`w${i} topic 5000`])))).flat()).size, 1);
+    assert.equal(ideas.all().length, seeds + 301);
+
+    down = true;
+    const [own] = await ideas.resolve(['other topic 1000']);
+    assert.equal(ideas.nameOf(own), 'other topic 1000');
+    down = false;
+    assert.deepEqual(await ideas.resolve(['other topic 1000', 'another topic 1000']), [made[0], made[0]]);
+    assert.equal(ideas.nameOf(own), 'other topic 1000'); // what already points at it still works
+    assert.ok(!model.asked.at(-1).messages[0].content.includes('other topic 1000'));
+
+    let release; hold = new Promise((ok) => { release = ok; });
+    const dead = ideas.resolve(['dead call']), t0 = Date.now();
+    assert.deepEqual(await ideas.resolve(['patient topic 1001']), [made[1]]);
+    assert.ok(Date.now() - t0 < 6000);
+    release(); await dead;
+  } finally { model.close(); }
+});
+
 test('a path from zero is made once, keeps its order, and no other name is filed under its steps', async () => {
   const model = await startStubModel();
   try {

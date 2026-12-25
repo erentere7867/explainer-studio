@@ -23,7 +23,8 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 **Five things carry the app.** Understand them before changing how it works:
 - **An idea** ("Gauss's law") is the one name for something to learn. Lessons, practice, courses, the plan and what a
   student knows all point at idea ids. `app/ideas.mjs` turns any wording into an idea: known wordings from the database, new
-  ones by one model call, whose answer is kept for every student.
+  ones by one model call that sees every idea, whose answer is kept for every student. These calls run one after another
+  (one waits 3 s at most). A name no model could file is kept as an idea of its own (`by = 'student'`) and filed the next time it comes up.
 - **A lesson** belongs to a topic (an idea in a subject), not to a student: it is made once, by an agent, and everyone gets the
   same one. Only a student's own problems and the versions they ask for are theirs. Its quiz comes after it.
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
