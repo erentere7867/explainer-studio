@@ -110,7 +110,7 @@ bar), `notify.js` (push).
   work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
   `jobs/media.mjs` makes covers of uploads, `ledger.mjs` keeps upload limits.
-- Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free and Plus allow, and whether a subscription is paid up), `billing.mjs`
+- Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free, Plus and an account granted Unlimited (`role`) allow, and whether a subscription is paid up), `billing.mjs`
   (one door to both sellers) + `billing-paddle.mjs` (web, a webhook carries the subscription) + `billing-revenuecat.mjs` (app stores, a
   webhook has the student's purchases read again), `db.mjs` (accounts, jobs, shared lessons, the cost of every model call).
 - Routes, one file per area in `routes/`: `account`, `auth`, `agent`, `jobs`, `lessons`, `media`, `reminders`, `study`.
