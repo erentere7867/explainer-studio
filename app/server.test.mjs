@@ -289,7 +289,7 @@ step('a mock exam is spread over the course, marked at the end, and turns into w
 
 
 step('limits: a used-up plan still opens what is made, and says so for the rest', async () => {
-  const id = (await get('/api/account', 'other')).user.id, db = new DatabaseSync(join(data, 'app.sqlite'));
+  const id = (await get('/api/account', 'other')).user.id, db = new DatabaseSync(join(data, 'app.sqlite'), { timeout: 5000 });
   for (let i = 0; i < 15; i++) db.prepare("INSERT INTO usage_events (user_id, kind, usd, at) VALUES (?, 'lesson', 0, ?)").run(id, Date.now());
   db.close();
   assert.equal((await post('/api/lessons', { topic: 'entropy' }, 'other')).status, 402);
@@ -485,7 +485,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
 });
 
 step('a student who is out of credits sees what Plus is, and the terms are there for everyone', async () => {
-  const db = new DatabaseSync(join(data, 'app.sqlite')), { user, plan } = await get('/api/account', 'student');
+  const db = new DatabaseSync(join(data, 'app.sqlite'), { timeout: 5000 }), { user, plan } = await get('/api/account', 'student');
   for (let i = 0; i < plan.monthlyCredits; i++) db.prepare("INSERT INTO usage_events (user_id, kind, at) VALUES (?, 'lesson', ?)").run(user.id, Date.now());
   db.prepare("DELETE FROM usage_events WHERE user_id = ? AND kind = 'agent'").run(user.id);
   db.close();
@@ -508,7 +508,7 @@ step('health check works signed out, and idea-resolving routes enforce budget ca
   const h = await fetch(`${base}/health`);
   assert.deepEqual([h.status, await h.json()], [200, { ok: true }]);
   const { course: c } = await post('/api/memory/courses', { name: 'Linear Algebra' }, 'third');
-  const db = new DatabaseSync(join(data, 'app.sqlite')), { user } = await get('/api/account', 'third');
+  const db = new DatabaseSync(join(data, 'app.sqlite'), { timeout: 5000 }), { user } = await get('/api/account', 'third');
   db.prepare("INSERT INTO usage_events (user_id, kind, usd, at) VALUES (?, 'agent', 10, ?)").run(user.id, Date.now());
   db.close();
   // Novel topic / course idea names require a model call and are blocked once monthly USD budget is exhausted.
