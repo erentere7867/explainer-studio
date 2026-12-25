@@ -411,6 +411,24 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
         await page.keyboard.press('Enter');
         await shown('.board-layer .mark', 'the tutor marked nothing');
       }
+      // Ink on the board: an edit redraws only what it changed, and what stands there is what a fresh board would draw.
+      assert.deepEqual(await page.evaluate(async () => {
+        const { createBoard } = await import('/js/board.js'), kept = [];
+        const open = (strokes) => {
+          const host = document.createElement('div'); host.style.cssText = 'position:fixed;inset:0;width:960px;height:540px'; document.body.append(host);
+          const board = createBoard({ host, stage: () => null, onInk: (_, list) => kept.push(list) }), { layer } = board;
+          host.append(layer); layer.setPointerCapture = () => {}; board.setBoard(0); board.setInk({ 0: strokes });
+          return { host, board, layer, ink: layer.firstChild };
+        };
+        const line = (n, y) => ({ n, tool: 'pen', color: '#ffffff', w: 3.2, pen: false, pts: [[200, y, 0.5], [400, y, 0.5], [600, y, 0.5]] });
+        const { host, board, layer, ink } = open([line(1, 200), line(2, 600)]), before = ink.innerHTML, [first, second] = ink.children, { left, top } = layer.getBoundingClientRect();
+        board.setTool('eraser'); board.setPrecise(true);
+        for (const [type, y] of [['pointerdown', 180], ['pointermove', 220], ['pointerup', 220]]) layer.dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: 'pen', clientX: left + 200, clientY: top + y / 2, bubbles: true }));
+        const fresh = open(kept.at(-1)), out = [ink.children.length, ink.contains(first), ink.lastChild === second, ink.innerHTML === fresh.ink.innerHTML];
+        board.undo(); out.push(ink.innerHTML === before);
+        host.remove(); fresh.host.remove();
+        return out;
+      }), [3, false, true, true, true]);
       await page.goto(`${base}/#/a`);
       await page.locator('.ask textarea').fill('hello there');
       await page.locator('.ask .send').click();
