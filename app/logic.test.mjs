@@ -116,6 +116,13 @@ test('the usual courses and what a course covers are asked for once and kept for
   } finally { model.close(); }
 });
 
+test('an account that goes takes what its courses covered along, and leaves everyone else’s', () => {
+  const db = openAppDb(':memory:'), memory = openMemory(db.db), left = () => db.db.prepare('SELECT COUNT(*) AS n FROM course_ideas').get().n;
+  for (const id of ['a', 'b']) { db.createUser({ id, email: `${id}@test.test` }); memory.setIdeas(id, memory.addCourse(id, { name: 'Physics' }).id, ['x', 'y']); }
+  db.deleteUser('a');
+  assert.deepEqual([left(), memory.courses('b')[0].ideas], [2, ['x', 'y']]);
+});
+
 test('a lesson that cannot be paid for waits instead of failing', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lessons-')), db = memoryDb(), tried = [];
   const open = () => openLessons({ db: { db, recordUsage() {} }, config: { DATA: dir, PARALLEL: 1, LESSON_MODEL: 'openai:x@http://127.0.0.1:9/v1' }, ideas: { all: () => [], path: () => [], needsOf: () => [], nameOf: String, resolve: async () => [] }, learner: {}, sse: { clientCount: () => 0 }, log: quiet,

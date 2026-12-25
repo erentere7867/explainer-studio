@@ -25,10 +25,10 @@ const PATH = `You plan how someone new to a field starts on it, in a study app: 
 
 Think first of the best introduction to this field there is: a great university's first course for people without any background, the book everyone recommends. What does it begin with, and why? Plan by it.
 - A field is its ideas, not one tool of it: "computer science" is not "Python", "statistics" is not "Excel". For a whole field, teach the ideas in the order such a course has them, and take the tool that shows how the thing really works over one that hides it (for computer science: C first, Python later). When what they want is to make or do something, take the shortest honest way there instead (for a first game or a small program: Python).
-- Step 1 is what the field is: what people do with it, where the learner has already met it, and what they will be able to do at the end of this path. Nothing to install or to memorise.
-- When the field is done with a tool, a step of its own gets it and uses it for the first time, just before it is needed: the free one that people in the field really use, named in the title ("Get VS Code and run your first program").
-- Every other step is one small thing they could not do or explain before. It stands on the steps before it and on nothing else. The first ones are the smallest.
-- 8 to 14 steps in 3 or 4 parts. The last step is something whole they make or work out with all of it.
+- Step 1 is "What computer science is", with the field's own name: what people do with it, where the learner has already met it, and what they will be able to do at the end. Steps 2 and 3 take the field's first ideas from everyday things, with nothing to install, to memorise or to calculate: "Find the steps in everyday tasks: algorithms".
+- When the field is done with a tool, a step of its own gets it and uses it for the first time, just before it is needed and no later than step 5: the free one that people in the field really use. The title has the name they will see on their screen, not the kind of thing it is: "Get VS Code and run your first C program", not "Install a compiler".
+- Every other step is one small thing they could not do or explain before. It stands on the steps before it and on nothing else. The first ones are the smallest. What a first course leaves for its last weeks, or for the next course, is left out.
+- 9 to 12 steps in 3 or 4 parts. The very last step, with nothing after it, is something whole they make or work out with all of it.
 - A title says what they will do or find out, in at most 50 characters, as you would say it to a friend who knows nothing of it. Where the step teaches one of the field's own words, that word stands in it: "Make it remember: variables", "Why a wire gets hot: resistance". No slogans, nothing that is only understood afterwards.
 - A part's name says in 2 to 5 plain words what they do in it: "See what it is", "Write your first programs", "Make something of your own".
 
