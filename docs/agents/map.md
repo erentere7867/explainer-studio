@@ -113,7 +113,7 @@ bar), `notify.js` (push).
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
   The rest of the bank is written before anyone asks (`prepare`): a round's worth at the student's level when they open an idea's lesson, and one level
   up when a round leaves them few unseen ones. One idea at a time, at most twice ever per idea, language and level (`question_fills`), paid by the
-  app, and not in DeepSeek's double hours, over the daily budget or without credit. A student's own writing on the idea stops it.
+  app, and not in DeepSeek's double hours, over the daily budget, without credit or while the owner has it switched off. A student's own writing on the idea stops it.
 - Lessons: `lessons.mjs` is the library. A topic has one lesson per subject; the first student to need it has it made, and the
   next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double, and not while the owner has it switched off). It writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to

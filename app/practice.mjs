@@ -17,7 +17,7 @@ const within = (taught) => taught && ` The student started from nothing and know
 /** What a page may see of a question: never its steps, answer or mistakes. */
 const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)) });
 
-export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = () => {}, allow = () => ({ ok: true }), overBudget = () => false, log = console.log }) {
+export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = () => {}, allow = () => ({ ok: true }), overBudget = () => false, aheadOn = () => true, log = console.log }) {
   const { db, q, tx } = openSqlite(dbArg);
   db.exec(`CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, idea TEXT NOT NULL, level INTEGER NOT NULL DEFAULT 2, language TEXT NOT NULL DEFAULT 'en', body TEXT NOT NULL, lesson TEXT NOT NULL DEFAULT '', uses INTEGER NOT NULL DEFAULT 0, wrong INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS questions_idea ON questions (idea, language);
@@ -73,7 +73,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
   }
   async function fill(x) {
     const { idea, language, level, lesson, taught = '' } = x, had = st.texts.all(idea, language), n = READY - had.filter((y) => y.level === level).length, fills = st.fills.get(idea, language, level)?.n || 0;
-    if (n <= 0 || fills >= FILLS || isDear(llm) || Date.now() < quiet || overBudget() || [...busy.values()].some((on) => on.includes(idea))) return;
+    if (!aheadOn() || n <= 0 || fills >= FILLS || isDear(llm) || Date.now() < quiet || overBudget() || [...busy.values()].some((on) => on.includes(idea))) return;
     st.filled.run(idea, language, level, fills + 1); // before the call, so that no crash or restart makes it endless
     x.stop = new AbortController();
     try {

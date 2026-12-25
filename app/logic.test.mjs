@@ -253,8 +253,8 @@ test('questions are written ahead once per idea and level, a limited number of t
   process.env.OPENAI_API_KEY ||= 'x';
   const stub = await startStubModel(), db = memoryDb(), used = [], ideas = { nameOf: (x) => x };
   t.after(() => stub.close());
-  let budget = false, goal = '';
-  const open = (llm = stub.model) => openPractice({ db, llm, ideas, learner: { states: () => new Map(), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: 'en', goal } }) }, usage: (u) => used.push(u), overBudget: () => budget, log: quiet });
+  let budget = false, on = true, goal = '';
+  const open = (llm = stub.model) => openPractice({ db, llm, ideas, learner: { states: () => new Map(), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: 'en', goal } }) }, usage: (u) => used.push(u), overBudget: () => budget, aheadOn: () => on, log: quiet });
   const lesson = { key: 'l1', idea: 'sums', method: 'Add them.' }, wrote = () => stub.asked.filter((x) => x.messages[0].content.startsWith('You write practice questions'));
   const counts = () => db.prepare('SELECT level, COUNT(*) AS n FROM questions GROUP BY level').all().map((r) => [r.level, r.n]), tick = () => new Promise((ok) => setTimeout(ok, 30));
   const settled = async (n) => { while (used.length < n) await tick(); await tick(); };
@@ -264,9 +264,12 @@ test('questions are written ahead once per idea and level, a limited number of t
   p = open(); budget = true;
   p.opened('u', lesson); // today's money is spent
   await tick();
+  budget = false; on = false;
+  p.opened('u', lesson); // the owner has switched it off
+  await tick();
   assert.deepEqual([wrote().length, db.prepare('SELECT COUNT(*) AS n FROM question_fills').get().n], [0, 0]);
 
-  budget = false;
+  on = true;
   for (const u of 'uvw') p.opened(u, lesson);
   await settled(1);
   assert.equal(wrote().length, 1);
