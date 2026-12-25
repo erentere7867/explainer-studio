@@ -19,7 +19,7 @@ export function lessonView(root, id) {
   const cleanups = [() => { alive = false; }], lesson = () => lessonOf(id), phone = matchMedia('(max-width: 640px), (max-height: 500px)').matches;
 
   // ── The page ──
-  const titleBox = h('div', { class: 'stack' }), tutorBtn = h('button', { class: 'btn quiet sm', 'aria-label': 'Tutor', onclick: () => setTutor(!tutorOpen) }, icon('sidebar'), h('span', {}, 'Tutor'));
+  const titleBox = h('div', { class: 'stack' }), tutorBtn = h('button', { class: 'btn quiet sm to-tutor', 'aria-label': 'Tutor', onclick: () => setTutor(!tutorOpen) }, icon('sidebar'), h('span', {}, 'Tutor'));
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', title: 'Back', onclick: () => { const c = courseOfLesson(lesson()); go(c ? `/c/${c.id}` : '/'); } }, icon('left')),
     h('button', { class: 'icon-btn', 'aria-label': 'Library', onclick: () => openLibrary({ lesson: id }) }, icon('library')),

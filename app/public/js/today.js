@@ -65,7 +65,7 @@ function headline(exam, steps) {
 }
 
 export function createToday() {
-  const head = h('header'), week = h('div'), plan = h('div'), el = h('section', { 'aria-label': 'Today' }, head, week, plan);
+  const head = h('header'), week = h('div', { class: 'home-week' }), plan = h('div', { class: 'home-plan' }), el = h('section', { 'aria-label': 'Today' }, head, week, plan);
   let key = '';
   const load = () => {
     fill(plan, skel(120));

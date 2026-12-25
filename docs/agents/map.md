@@ -81,9 +81,12 @@ bar), `notify.js` (push).
 - Talk to the server only through `store.js` (`api`, `streamJson`). Don't call `fetch` in a view.
 - Styles: `css/app.css` holds the design tokens (`:root`) and all component styles. What a lesson looks like is
   in the lesson; the player only draws it. Use the existing tokens and components; don't add one-off colours or sizes.
-- Navigation is a tab bar at the bottom below 1024 px, and three words in the top bar from there up. A page with its own large
-  title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules are in
-  `docs/agents/standards.md` (UI).
+- A phone and an iPad have their own layouts. From 744 px wide and 600 px high (the same query in `main.js` and `app.css`) the
+  navigation is a sidebar with every place, the courses and the account; below that, three tabs at the foot. `.on-phone` and
+  `.on-ipad` show something on one of them only. How many columns a page has follows from the room it has: container queries on
+  `.scroll` (named `page`), near the end of `app.css`. An upright iPad shows a lesson's parts and the tutor side by side.
+- A page with its own large title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules
+  are in `docs/agents/standards.md` (UI).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.

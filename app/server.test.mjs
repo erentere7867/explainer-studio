@@ -331,11 +331,15 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       page.setDefaultTimeout(15000);
       await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
       page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
-      for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.pie'], ['/study', '.uploads'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
+      for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.page .pie'], ['/study', '.uploads'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
         await page.goto(`${base}/#${path}`); await page.reload();
         await shown(sign, `${path}: no ${sign}`);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);
       }
+      // An iPad has the sidebar with the courses, a phone has the tabs.
+      await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor();
+      assert.deepEqual([await page.locator('.side-courses a').first().isVisible(), await page.locator('.nav .to-calendar').isVisible(), await page.locator('.topbar .account-btn').isVisible()], viewport.width > 500 ? [true, true, false] : [false, false, true]);
+      await page.goto(`${base}/#/l/${gauss}`);
       // The lesson: it plays, its last part leads to the questions, and they say why.
       await page.locator('.poster-play').click();
       await shown('.film [data-id]', 'nothing on the stage');

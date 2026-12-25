@@ -1,44 +1,64 @@
-// Client router, the three places at the foot of the page (in the top bar on wide screens), and what is listened to everywhere.
+// Client router, the way around the app (tabs or a sidebar), and what is listened to everywhere.
 import { agentView } from './agent.js';
 import { calendarView } from './calendar.js';
 import { cheatView } from './cheat.js';
-import { courseView, coursesView } from './courses.js';
-import { enter, h, icon, toast } from './dom.js';
+import { courseView, coursesView, editCourses, pie } from './courses.js';
+import { brand, enter, fill, h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
 import { memoryView } from './memory.js';
 import { welcomeView } from './onboarding.js';
 import { practiceView } from './practice.js';
 import { sheetView } from './sheet.js';
+import { countdown, daysTo, examLabel } from './plan.js';
 import { openPlus } from './plus.js';
+import { openAccountSheet } from './sheets.js';
 import { studyView } from './study.js';
-import { listen, loadAccount, loadMemory, loadStudy, store, subscribe } from './store.js';
+import { colourOf, listen, loadAccount, loadMemory, loadStudy, store, subscribe } from './store.js';
+import { initial } from './top.js';
 
 const app = document.getElementById('app'), nav = document.getElementById('nav');
 let leave = null;
 
-const PLACES = [['home', '/', 'home', 'Home'], ['study', '/study', 'layers', 'Study'], ['tutor', '/a', 'tutor', 'Tutor']];
-const PLACE_OF = { home: 'home', memory: 'home', study: 'study', u: 'study', cheat: 'study', courses: 'study', c: 'study', practice: 'study', calendar: 'study', a: 'tutor' };
-const dueBadge = h('i', { class: 'nav-badge tabular', hidden: true });
-const places = Object.fromEntries(PLACES.map(([key, path, glyph, label]) => [key, h('a', { class: 'nav-item', href: `#${path}`,
-  onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } },
-  h('span', { class: 'nav-glyph' }, icon(glyph), key === 'study' ? dueBadge : null), h('span', { class: 'nav-label' }, label))]));
-nav.append(...Object.values(places));
+// The places of the app. A phone shows three of them as tabs at its foot; an iPad or a computer has a sidebar with all of
+// them, the courses and the account. Both are this one element; css/app.css decides which it is, by the same query as here.
+const roomy = matchMedia('(min-width: 744px) and (min-height: 600px)');
+const PLACES = { home: ['/', 'home', 'Home'], tutor: ['/a', 'tutor', 'Tutor'], practice: ['/practice', 'quiz', 'Practice'], calendar: ['/calendar', 'calendar', 'Calendar'], study: ['/study', 'layers', [h('span', { class: 'on-phone' }, 'Study'), h('span', { class: 'on-ipad' }, 'Library')]] };
+const PLACE_OF = { home: 'home', memory: 'account', study: 'study', u: 'study', cheat: 'study', courses: 'study', c: 'study', practice: 'practice', calendar: 'calendar', a: 'tutor' };
+const link = (path, cls, ...kids) => h('a', { class: `nav-item ${cls}`, href: `#${path}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); } }, ...kids);
+const badge = () => h('i', { class: 'nav-badge tabular', hidden: true });
+const places = Object.fromEntries(Object.entries(PLACES).map(([key, [path, glyph, label]]) => [key, link(path, `to-${key}`, h('span', { class: 'nav-glyph' }, icon(glyph), ['practice', 'study'].includes(key) ? badge() : null), h('span', { class: 'nav-label' }, label))]));
+const courses = h('div', { class: 'side-courses' }), account = h('button', { class: 'nav-item side-account', onclick: openAccountSheet });
+nav.append(h('a', { class: 'side-brand', href: '#/', 'aria-label': 'Home' }, brand()), ...Object.values(places), courses, account);
 
-function syncDueBadge() {
-  const n = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0;
-  dueBadge.hidden = !n;
-  dueBadge.textContent = n > 9 ? '9+' : String(n);
-  places.study.setAttribute('aria-label', n ? `Study, ${n} due` : 'Study');
+let view = '', drawnCourses = '';
+function drawSide() {
+  const due = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0, list = store.memory?.courses || [], user = store.account?.user;
+  for (const el of nav.querySelectorAll('.nav-badge')) { el.hidden = !due; el.textContent = due > 9 ? '9+' : String(due); }
+  fill(account, initial(), h('span', { class: 'nav-label' }, user?.name || 'Your account'));
+  const key = JSON.stringify([list, store.study?.ready]);
+  if (key !== drawnCourses) {
+    drawnCourses = key;
+    fill(courses, h('div', { class: 'side-head' }, 'Courses', h('button', { class: 'icon-btn', 'aria-label': 'Add or edit courses', onclick: editCourses }, icon('plus'))), list.map((c) => {
+      const next = c.exams.find((e) => daysTo(e.date) >= 0);
+      return link(`/c/${c.id}`, `to-course ${colourOf(c.id)}`, pie(store.study?.ready[c.id]), h('span', { class: 'nav-label' }, c.name, next ? h('small', {}, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null));
+    }));
+  }
+  markPlace();
 }
-subscribe(syncDueBadge);
+/** Marks where we are. A tab stands for more than its own page: practice and the calendar are part of Study on a phone. */
+function markPlace() {
+  const place = PLACE_OF[view], on = roomy.matches ? places[place] : places[['practice', 'calendar'].includes(place) ? 'study' : place === 'account' ? 'home' : place], path = (location.hash.slice(1) || '/').split('?')[0], course = [...courses.querySelectorAll('a')].find((a) => a.hash === `#${path}`);
+  for (const el of nav.querySelectorAll('.nav-item')) (roomy.matches && course ? el === course : el === on) ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
+}
+subscribe(drawSide);
+roomy.addEventListener('change', markPlace);
 
-function drawNav(view) {
-  const place = PLACE_OF[view];
-  nav.hidden = !place;
-  document.body.classList.toggle('has-nav', !!place);
-  for (const [key, el] of Object.entries(places)) key === place ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current');
-  if (place) { syncDueBadge(); loadStudy().catch(() => {}); }
+function drawNav(to) {
+  view = to;
+  nav.hidden = !PLACE_OF[view];
+  document.body.classList.toggle('has-nav', !nav.hidden);
+  if (!nav.hidden) { drawSide(); loadStudy().catch(() => {}); }
 }
 
 export function go(path, { replace = false } = {}) {

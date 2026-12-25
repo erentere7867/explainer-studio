@@ -29,14 +29,15 @@ export function practiceView(root, params) {
     const words = h('input', { placeholder: 'Practise any topic', 'aria-label': 'Topic to practise', maxlength: 120 });
     const examCourse = exam?.course.covers.length ? exam.course : store.memory?.courses.find((c) => c.covers.length);
     const weakest = known.sort((a, b) => a.mastery - b.mastery), review = now?.kind === 'review';
+    body.className = 'page practice';
     fill(body,
       h('section', { class: 'practice-now' }, h('h1', {}, review ? `${plural(now.ideas.length, 'topic')} to review` : now ? stepName(now) : known.length ? 'Nothing is due today' : 'Practise what you learn'),
         h('p', {}, review ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}. A few minutes now, before you forget them.` : now ? `Next in your plan, about ${now.minutes} min.` : known.length ? 'You can still work on what you know least.' : 'Watch a lesson first, or type any topic.'),
         now ? h('button', { class: 'btn primary', onclick: () => runStep(now) }, 'Start') : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: weakest.slice(0, 4).map((x) => x.id) })) }, 'Practise the weakest') : null),
       h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'icon-btn send', type: 'submit', 'aria-label': 'Practise it' }, icon('send'))),
       examCourse ? h('div', { class: 'list' }, item({ lead: 'clock', title: `Mock exam, ${examCourse.name}`, sub: exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps', end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) })) : null,
-      s.slips.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(s.slips)) : null,
-      known.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'What you know')),
+      s.slips.length ? h('section', { class: 'section practice-slips' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(s.slips)) : null,
+      known.length ? h('section', { class: 'section practice-known' }, h('div', { class: 'section-head' }, h('h2', {}, 'What you know')),
         h('div', { class: 'two-up' }, weakest.map((x) => item({ lead: h('i', { class: `st ${x.status}` }), title: x.name, end: STATUS[x.status], onclick: () => openIdea(x.id) })))) : null);
   }
 

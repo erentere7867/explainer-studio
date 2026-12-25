@@ -91,6 +91,7 @@ export function calendarView(root, params) {
         return h('button', { class: `cal-cell${out ? ' out' : ''}${iso === today ? ' today' : ''}${iso === picked ? ' picked' : ''}${iso < today ? ' past' : ''}`,
           role: 'gridcell', 'aria-label': label, 'aria-pressed': String(iso === picked), onclick: () => { picked = iso; if (out) { year = d.getFullYear(); month = d.getMonth(); } draw(); } },
         h('span', { class: 'n tabular' }, d.getDate()),
+        exam || open ? h('span', { class: `says ${colourOf(exam?.course.id)}`, 'aria-hidden': 'true' }, exam ? h('b', {}, examLabel(exam.exam)) : null, open ? h('small', {}, `${open} to do`) : null) : null,
         list.length ? h('span', { class: `marks ${colourOf(exam?.course.id)}`, 'aria-hidden': 'true' },
           exam ? h('i', { class: 'mark m-exam' }) : null,
           open ? h('i', { class: 'mark' }) : null,

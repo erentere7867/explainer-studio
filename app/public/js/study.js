@@ -26,7 +26,7 @@ function library() {
   let tab = 'all', filter = '';
   const cards = new Map(), head = h('div', { class: 'section-head' }), tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Library filter' }), uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' }, h('b', {}, 'No matching items'), 'Try another tab or clear the search.');
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Search', 'aria-label': 'Search the library', oninput: () => { filter = find.value.toLowerCase(); draw(); } });
-  const el = h('section', { class: 'section' }, head, h('div', { class: 'lib-tools' }, find, tabs), uploads, empty);
+  const el = h('section', { class: 'section library' }, head, h('div', { class: 'lib-tools' }, find, tabs), uploads, empty);
   const card = (x) => {
     const rev = JSON.stringify(x), hit = cards.get(x.id);
     if (hit?.rev !== rev) cards.set(x.id, { rev, el: x.lesson ? lessonCard(x.lesson) : uploadCard(x.job) });
@@ -37,7 +37,7 @@ function library() {
     el.hidden = !all.length;
     find.hidden = tabs.hidden = all.length <= 8;
     const list = all.filter((x) => TABS[tab][1](x) && `${x.words} ${x.course}`.toLowerCase().includes(filter));
-    fill(head, h('h2', {}, 'Library'), list.length < all.length ? h('span', { class: 'muted tabular' }, `${list.length} of ${all.length}`) : null);
+    fill(head, h('h2', { class: 'on-phone' }, 'Library'), list.length < all.length ? h('span', { class: 'muted tabular' }, `${list.length} of ${all.length}`) : null);
     fill(tabs, Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { tab = k; draw(); } }, label)));
     empty.hidden = !!list.length;
     fill(uploads, list.map(card));
@@ -46,8 +46,8 @@ function library() {
 }
 
 export function studyView(root) {
-  const top = topBar({ title: 'Study', large: true }), first = h('div'), courses = h('section', { class: 'section' }), lib = library();
-  root.replaceChildren(top, h('div', { class: 'scroll' }, h('main', { class: 'page' }, h('h1', {}, 'Study'), first, courses, lib.el)));
+  const top = topBar({ title: h('b', {}, h('span', { class: 'on-phone' }, 'Study'), h('span', { class: 'on-ipad' }, 'Library')), large: true }), first = h('div', { class: 'on-phone' }), courses = h('section', { class: 'section on-phone' }), lib = library();
+  root.replaceChildren(top, h('div', { class: 'scroll' }, h('main', { class: 'page' }, h('h1', {}, h('span', { class: 'on-phone' }, 'Study'), h('span', { class: 'on-ipad' }, 'Library')), first, courses, lib.el)));
   let key = '';
   const draw = () => {
     lib.draw();
