@@ -211,7 +211,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
       }
       const r = reveal ? { correct: false } : checkReply(x, String(reply ?? '').slice(0, 60));
       if (r.why === 'unreadable') return { correct: false, why: 'unreadable', done: false };
-      if (!reveal) x.tries = (x.tries || 0) + 1;
+      if (!reveal) { x.tries = (x.tries || 0) + 1; x.last = String(reply ?? '').slice(0, 60); }
       if (r.mistake) x.slip = r.mistake.says;
       const over = r.correct || reveal || x.tries >= 2, out = { correct: r.correct, why: r.why || null, mistake: r.mistake?.says || null, done: Boolean(over) };
       if (over) Object.assign(out, settle(uid, round, x, { correct: r.correct, given: String(reply ?? ''), mistake: r.correct ? null : x.slip }));
@@ -245,6 +245,14 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
         ideas: [...by.values()].sort((a, b) => a.right / a.of - b.right / b.of), questions: round.questions.map((x) => ({ ...shown(x), ...x.done })) };
       save(uid, round);
       return round.report;
+    },
+    /** One question as the tutor gets it: with its solution, which was checked, and what the student did so far. */
+    forTutor(uid, { round: rid, id }) {
+      const round = load(uid, rid), x = questionOf(round, id), slip = x.done?.mistake || x.slip;
+      if (round.mode === 'exam' && !round.report) throw httpError(400, 'Hand in the exam first.');
+      const sofar = x.done?.correct ? 'they got it right' : x.done ? `it is over, and they did not get it${x.done.given ? `; they answered ${x.done.given}` : ''}` : x.tries ? `one wrong try, ${x.last}; one more is left` : 'no answer yet';
+      return [`THE QUESTION THEY ASK ABOUT (${ideas.nameOf(x.idea)}): ${x.text}`, x.options.map((o, i) => `${'ABCDEFGH'[i]}) ${o}`).join('  '), `ITS SOLUTION, checked, for you alone: ${x.steps.join(' ')} Answer: ${answerText(x)}.`,
+        `SO FAR: ${sofar}${slip ? `. Their slip: ${slip}` : ''}${x.hints ? `. Hints they had: ${x.hints}` : ''}.`].filter(Boolean).join('\n');
     },
     /** What went wrong lately, newest first, with the worked answer: for the agent and the mistakes list. */
     mistakes: (uid, n = 6) => recent(uid, 30).flatMap((r) => r.questions.filter((x) => x.done && !x.done.correct).map((x) => ({ ref: `${r.id}/${x.id}`, at: r.at, idea: x.idea, name: ideas.nameOf(x.idea), text: x.text, options: x.options, ...x.done }))).slice(0, n),

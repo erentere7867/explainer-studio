@@ -4,6 +4,7 @@ import { fill, fmt, h, icon, item, plural, scribble, skel, toast } from './dom.j
 import { go } from './main.js';
 import { countdown, learnButton, nextExam, practicePath, runStep, stepName } from './plan.js';
 import { practiceNow } from './study.js';
+import { openHelp } from './help.js';
 import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
@@ -45,7 +46,7 @@ export function practiceView(root, params) {
   function round() {
     const name = want.title || (ideas.length === 1 && ideaOf(ideas[0])?.name) || want.topic || course()?.name || 'Practice', cards = h('div', { class: 'review-cards' });
     fill(body, h('div', { class: 'review-head' }, h('h1', {}, name), back()), cards);
-    playRound({ into: cards, alive: () => alive, body: want, offers: (q) => [learnButton(q.idea, ideaOf(q.idea)?.name || 'this', want.course || null)],
+    playRound({ into: cards, alive: () => alive, body: want, tutor: openHelp, offers: (q) => [learnButton(q.idea, ideaOf(q.idea)?.name || 'this', want.course || null)],
       onEnd: ({ right, of, missed }) => {
         if (!alive) return;
         const end = h('div', { class: `review-end ${right === of ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${of} right`), right === of ? scribble('ring') : null),
@@ -114,7 +115,8 @@ export function practiceView(root, params) {
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Every answer')), h('div', { class: 'review-cards' }, r.questions.map((q, i) => h('article', { class: `quiz-card ${q.correct ? 'right' : ''}` },
       h('div', { class: 'quiz-n-row' }, h('span', { class: 'quiz-n' }, `Question ${i + 1}: ${ideaOf(q.idea)?.name || ''}`), h('span', { class: `chip ${q.correct ? 'good' : 'bad'}` }, q.correct ? 'Right' : q.given ? 'Wrong' : 'Left out')),
       h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])), q.given && !q.correct ? h('div', { class: 'muted small' }, 'You answered ', ...inlineReply(q.given)) : null,
-      q.mistake ? h('div', { class: 'quiz-why' }, icon('help'), h('span', {}, ...inlineReply(slipText(q)))) : null, h('div', { class: 'msg-body' }, ...renderReply([{ text: q.explain }])))))));
+      q.mistake ? h('div', { class: 'quiz-why' }, icon('help'), h('span', {}, ...inlineReply(slipText(q)))) : null, h('div', { class: 'msg-body' }, ...renderReply([{ text: q.explain }])),
+      q.correct ? null : h('button', { class: 'linkish', onclick: (e) => openHelp({ question: { round: r.id, id: q.id }, at: e.currentTarget.parentElement, asks: ['Why was I wrong?', 'Go through it step by step', 'Which part should I practise?'] }) }, 'Ask the tutor'))))));
     scroll.scrollTop = 0;
   }
 

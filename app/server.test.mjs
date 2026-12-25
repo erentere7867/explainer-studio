@@ -199,6 +199,14 @@ step('every tool works, also when its call is written loosely; one that cannot b
   const use = async (name, args) => { const from = model.asked.length, events = await say(`!${name} ${typeof args === 'string' ? args : JSON.stringify(args)}`); return { events, said: model.asked.slice(from).at(-1).messages.findLast((m) => m.role === 'tool')?.content || '' }; };
   assert.match((await use('course', { name: 'Waves', covers: ["Coulomb's law", 'Gradient, divergence and curl', "Gauss's law"] })).said, /^Added Waves \[\w+\]\.\nIt covers: Electric charge and Coulomb's law, Gradient, Divergence, Curl, Gauss's law/);
   const waves = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves');
+  // How much they study, and what their class has had, change the plan.
+  const other = async (name, args, extra) => { await say(name ? `!${name} ${JSON.stringify(args)}` : 'something else', extra, 'third'); return model.asked.at(-1).messages; };
+  assert.match((await other('remember', { minutes: 45, days_off: ['Sun'], covered: ['Divergence'] })).findLast((m) => m.role === 'tool').content, /^Covered in class: Divergence\..*They study 45 minutes a day, never on Sun;/);
+  const told = await get('/api/memory', 'third'), known = (await get('/api/study', 'third')).ideas.find((x) => x.name === 'Divergence');
+  assert.deepEqual([told.profile.minutes, told.profile.rest, known.met], [45, [0], true]);
+  // A question of the tutor's is answered by the next message only where it was there to be seen.
+  await other('ask_student', { question: 'Which exam?', options: ['Midterm', 'Final'] });
+  assert.ok((await other(null, null, { fresh: true })).some((m) => /went on with something else instead of answering/.test(m.content)));
   assert.match((await use('exam', { action: 'create', course: waves.id })).said, /^Error: "action" is one of add, /);
   assert.match((await use('exam', { action: 'add', course: `[${waves.id}]`, date: '2999-01-10T09:00', kind: 'Final' })).said, /^Saved for Waves: final.* 2999-01-10/);
   const exam = (await get('/api/memory', 'student')).courses.find((x) => x.name === 'Waves').exams[0];
@@ -279,6 +287,7 @@ step('a mock exam is spread over the course, marked at the end, and turns into w
   const exam = (await post('/api/practice', { course: course.id, mode: 'exam', count: 3 }, 'student')).at(-1);
   assert.equal(new Set(exam.questions.map((q) => q.idea)).size, 3);
   assert.equal((await post('/api/practice/answer', { round: exam.id, id: exam.questions[0].id, reply: '1' }, 'student')).status, 400);
+  assert.equal((await post('/api/agent', { message: 'help', place: { question: { round: exam.id, id: exam.questions[0].id } } }, 'student')).status, 400); // no help in an exam
   const report = await post('/api/practice/hand-in', { round: exam.id, answers: {}, seconds: 20 }, 'student');
   assert.deepEqual([report.score, report.of, report.ideas.length], [0, 3, 3]);
   const study = await get('/api/study', 'student');
@@ -383,9 +392,19 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     // The check they leave is the same one when they open it again.
     const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: 'Check what you know' }).click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
     const before = await check();
-    for (const _ of [1, 2]) await cards.first().locator('.linkish').click();
+    for (const _ of [1, 2]) await cards.first().locator('.quiz-help .linkish').first().click();
     await cards.first().locator('.quiz-steps').waitFor();
     assert.deepEqual([await check(), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
+    // The tutor opens over the page, and knows the page and the question.
+    await cards.first().getByRole('button', { name: 'Ask the tutor' }).click();
+    await page.locator('.help .item', { hasText: 'Why was I wrong?' }).click();
+    await page.locator('.help .msg.them', { hasText: 'You said: Why was I wrong?' }).waitFor();
+    assert.match(model.asked.at(-1).messages.at(-1).content, /THE QUESTION THEY ASK ABOUT \(.+\): A crate[\s\S]*ITS SOLUTION[\s\S]* N\.\nSO FAR: it is over, and they did not get it[\s\S]*THE PAGE THEY ARE ON, "Practice"[\s\S]*Check what you know[\s\S]*\[Ask the tutor\][\s\S]*STUDENT: Why was I wrong\?$/);
+    await page.locator('.help textarea').fill('and this?'); await page.locator('.help .send').click();
+    await page.locator('.help .msg.them', { hasText: 'You said: and this?' }).waitFor();
+    assert.match(model.asked.at(-1).messages.at(-1).content, /Still on the page "Practice", as before\.\]\nSTUDENT: and this\?$/);
+    assert.match(page.url(), /#\/practice/);
+    await page.locator('.help [aria-label=Close]').click();
     await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor();
     // The setup can be done again from Settings, and left without changing anything.
     await page.getByRole('button', { name: 'Your account and settings' }).click();
@@ -411,6 +430,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.page .pie'], ['/study', '.uploads'], ['/welcome', '.onb-opt'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
         await page.goto(`${base}/#${path}`); await page.reload();
         await shown(sign, `${path}: no ${sign}`);
+        if (!/^\/(l\/|welcome)/.test(path) && !await page.locator('.agent-foot textarea').isVisible()) problems.push(`${path}: nowhere to ask the tutor`);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);
       }
       // An iPad has the sidebar with the courses, a phone has the tabs.

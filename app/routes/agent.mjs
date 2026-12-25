@@ -7,7 +7,7 @@ import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
 import { createLruCache } from '../../engine/shared/fs.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
-import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, studentCard } from '../agent.mjs';
+import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, pageMessage, studentCard } from '../agent.mjs';
 import { quotaCheck } from '../entitlements.mjs';
 import { clampTz, httpError, readJson, reply, startNdjson } from '../http.mjs';
 import { dayOf } from '../learner.mjs';
@@ -94,15 +94,15 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
   const sweeper = setInterval(() => sweep().catch(() => {}), 5 * 60e3);
   sweeper.unref();
 
-  /** Where the message is sent from: a course page, or a lesson with its board (and maybe a picture of their work). */
+  /** Where the message is sent from: a page and what stands on it, a practice question on it, or a lesson with its board (and maybe a picture of their work). */
   function placeOf(user, body, tz) {
-    const p = body.place || {};
+    const p = body.place || {}, question = p.question ? practice.forTutor(user.id, p.question) : null;
     if (p.lesson) {
       const l = lessons.get(p.lesson.id);
       if (!lessons.canSee(user.id, l) || l.status !== 'ready') throw httpError(404, 'The tutor joins once the lesson is ready.');
-      return { lesson: l, course: memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at: p.lesson };
+      return { lesson: l, course: memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at: p.lesson, question };
     }
-    return { course: typeof p.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === p.course) || null : null };
+    return { course: typeof p.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === p.course) || null : null, page: clip(p.page, 80), screen: String(p.screen ?? '').slice(0, 3500), question };
   }
 
   async function turn(req, res, user) {
@@ -127,18 +127,18 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       // The card is frozen at the start of a window; what changed on it since is said once, in the message it changed by.
       const card = studentCard(c, w.summary), first = !w.card, sent = w.messages.findLast((m) => m.card)?.card || w.card || card, update = card === sent ? '' : cardUpdate(sent, card);
       if (first) chat.setWindow(uid, { card });
-      const asking = Boolean(open?.ui?.ask) && !image, photo = Boolean(image && body.source === 'photo');
+      const asking = Boolean(open?.ui?.ask) && !image && body.fresh !== true, photo = Boolean(image && body.source === 'photo');
       c.lesson = !place.lesson && body.lesson === true; // the lesson switch is on
       const read = place.lesson ? lessonMessage({ text: lessons.text(place.lesson.id), id: place.lesson.id, place: place.at, message, intent, photo, guided: body.guided === true, window: w.messages })
-        : { content: [place.course && `[On the page of their course ${place.course.name} [${place.course.id}].]`, c.lesson && LESSON_ON, photo && '[With a photo.]', message].filter(Boolean).join('\n') };
-      const note = update ? `[UPDATE]\n${update}\n\n` : '';
+        : pageMessage({ ...place, lines: [c.lesson && LESSON_ON, photo && '[With a photo.]'], message, window: w.messages });
+      const note = `${update ? `[UPDATE]\n${update}\n\n` : ''}${place.question ? `${place.question}\n\n` : ''}`;
       if (!asking) c.message = message;
-      // An open question is answered by this message, unless a picture came instead.
+      // An open question is answered by this message, unless a picture came instead or it was not there to be seen.
       const mine = asking ? { ...open, pending: undefined, said: message, content: `${note}The student answered: ${message}` }
         : { role: 'user', ...read, content: note + read.content, text: message || { lost: 'I didn’t understand here', check: photo ? 'Check my handwritten work' : 'Check my work' }[intent] || (place.lesson ? 'Explain this' : 'A photo'),
           ...(place.at && { where: place.at.time, ...(place.at.about && { about: clip(place.at.about, 300) }) }), ...(photo && { photo: true }) };
       if (update) mine.card = card;
-      const declined = open && !asking ? { ...open, pending: undefined, content: 'The student sent a picture instead of answering.' } : null;
+      const declined = open && !asking ? { ...open, pending: undefined, content: `The student ${image ? 'sent a picture' : 'went on with something else'} instead of answering.` } : null;
       const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
       const at = (chat.recent(uid, 1)[0]?.seq ?? -1) + 1;
       chat.save(uid, [...(swap ? [swap] : []), ...(asking ? [] : [{ ...mine, seq: at }])]);

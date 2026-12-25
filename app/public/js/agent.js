@@ -2,6 +2,7 @@
 import { askBox } from './ask.js';
 import { createChat } from './chat.js';
 import { fill, h, icon, item, menu } from './dom.js';
+import { here } from './help.js';
 import { go } from './main.js';
 import { nextExam } from './plan.js';
 import { confirmSheet } from './sheets.js';
@@ -9,8 +10,8 @@ import { api, store, subscribe } from './store.js';
 import { topBar } from './top.js';
 
 let first = null;
-/** Opens the conversation and sends this at once. `extra`: what an ask box adds, { lesson, picture }. */
-export function ask(message, course = null, extra = {}) { first = { message, course, ...extra }; go('/a'); }
+/** Opens the conversation and sends this at once, with the page it was asked on. `extra`: what an ask box adds, { lesson, picture }. */
+export function ask(message, course = null, extra = {}) { first = { message, course, from: here(), ...extra }; go('/a'); }
 
 function starters() {
   const exam = nextExam(), course = exam?.course || store.memory?.courses?.[0], field = store.memory?.profile.major;
@@ -20,7 +21,7 @@ function starters() {
 }
 
 export function agentView(root) {
-  let course = first?.course || null, busy = false;
+  let course = first?.course || null, from = null, busy = false;
   const more = h('button', { class: 'icon-btn', 'aria-label': 'Conversation', onclick: () => menu(more, [{ label: 'Clear the conversation', icon: 'trash', onclick: () => confirmSheet({
     title: 'Clear the conversation?', message: 'The messages are deleted. What your tutor knows about you, your courses, exams and lessons stay.', confirm: 'Clear it',
     onConfirm: async () => { await api('/api/agent', { method: 'DELETE' }); go('/a', { replace: true }); } }) }], { label: 'Conversation' }) }, icon('more'));
@@ -41,9 +42,9 @@ export function agentView(root) {
   draw();
   const welcome = h('div', { class: 'agent-welcome' }, h('h1', {}, 'Ask your tutor'),
     h('p', { class: 'page-lead' }, 'It explains, quizzes you and plans for your exams, and it remembers what you tell it.'), list);
-  const chat = createChat({ log, scroller: scroll, place: () => (course ? { course } : {}), onBusy: (on) => { busy = on; box.lock(on); if (!on && matchMedia('(pointer: fine)').matches) box.text.focus(); },
+  const chat = createChat({ log, scroller: scroll, place: () => ({ ...(course && { course }), ...from }), onBusy: (on) => { busy = on; box.lock(on); if (!on && matchMedia('(pointer: fine)').matches) box.text.focus(); },
     onStart: () => welcome.remove(), onEmpty: () => { if (!first) log.append(welcome); } });
-  chat.load().then(() => { if (first && !busy) { const it = first; first = null; say(it); } });
+  chat.load().then(() => { if (first && !busy) { const it = first; first = null; from = it.from; say(it); from = null; } });
   const off = subscribe(draw);
   return () => { off(); chat.stop(); };
 }

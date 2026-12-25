@@ -97,6 +97,8 @@ bar), `notify.js` (push).
   while the student answers the next question (`/api/setup/*`). What is typed is searched on the page (`matches` in `i18n.js`), then by the
   server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. The tutor
   answers questions there too, and helps who cannot choose or does not know how far they are, with a small question of its own and answers to tap. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
+- The tutor is on every page: `help.js` puts its box at the foot of a page that has none (`BOX`) and opens the conversation over it; `here()` sends
+  what stands on the page, and a practice question goes as `place.question`, to which the server adds its solution (`forTutor` in `practice.mjs`).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.

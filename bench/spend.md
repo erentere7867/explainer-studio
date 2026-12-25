@@ -24,3 +24,4 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | Understanding what a student writes in the first run, search and Turkish names: five rounds of about twenty questions | ≈ $0.026 |
 | 2026-12-25 | "Anatomical terminology", made because a test walk through the first run on the live app opened it; not noticed then | ≈ $0.142 |
 | 2026-12-25 | The tutor in the first run answering questions and finding out how far a student is: three rounds, about fifty messages | ≈ $0.015 |
+| 2026-12-25 | The tutor over the pages of the app and on practice questions: two rounds with the real model on a copy, 17 messages | ≈ $0.008 |

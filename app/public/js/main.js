@@ -9,6 +9,7 @@ import { setLanguage } from './i18n.js';
 import { lessonView } from './lesson.js';
 import { memoryView } from './memory.js';
 import { welcomeView } from './onboarding.js';
+import { helpFoot, leaveHelp } from './help.js';
 import { practiceView } from './practice.js';
 import { sheetView } from './sheet.js';
 import { countdown, daysTo, examLabel } from './plan.js';
@@ -69,7 +70,7 @@ export function go(path, { replace = false } = {}) {
 
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?'), params = new URLSearchParams(query);
-  leave?.(); leave = null;
+  leave?.(); leave = null; leaveHelp();
   document.getElementById('layer').replaceChildren();
   document.querySelectorAll('.toast, .menu').forEach((x) => x.remove());
   document.querySelectorAll('.popover').forEach((x) => x.close?.());
@@ -89,6 +90,7 @@ function route() {
   else if (store.memory && path === '/memory') leave = memoryView(app);
   else { leave = homeView(app); onHome = path !== '/welcome'; }
   app.dataset.view = path.split('/')[1] || 'home';
+  if (!welcome && !app.querySelector('.agent-foot')) app.append(helpFoot(app.dataset.view) || '');
   enter(app);
   drawNav(welcome ? 'welcome' : onHome ? 'home' : app.dataset.view);
 }
