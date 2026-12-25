@@ -92,6 +92,8 @@ function upTo(c, last) {
   const at = typeof last === 'number' ? last : c.covers.findIndex((x) => [x.name, x.en].some((n) => matches(last, n) != null || matches(n, last) != null)) + 1;
   return c.covers.slice(0, at).map((x) => x.id);
 }
+/** Writes down where they stand in a course: the topics up to one are covered, these numbers are not understood. */
+const stand = (c, { upto = null, lost = null }) => setMet(c.id, upto != null ? upTo(c, upto) : c.covers.map((x) => x.id).filter((x) => ideaOf(x)?.met), lost?.map((n) => c.covers[n - 1]?.id));
 /** Brings the student's courses to what is chosen: makes them, files what was read under them, and has their topics worked out
  *  while the student goes on. */
 async function makeCourses() {
@@ -107,7 +109,7 @@ async function makeCourses() {
     if (p.date != null) { await setExam(named(en), p.date); p.date = null; }
   }
   if (fresh) run.outlined = run.outlined.then(() => setup('outline')).catch(() => null).then(async () => { await loadMemory(); await loadStudy({ force: true }); }).catch(() => null);
-  run.outlined = run.outlined.then(async () => { for (const [en, p] of run.picked) { const c = named(en); if (p.upto != null && c?.covers.length) { await setMet(c.id, upTo(c, p.upto)); p.upto = null; } } }).catch(() => null);
+  run.outlined = run.outlined.then(async () => { for (const [en, p] of run.picked) { const c = named(en); if ((p.upto != null || p.lost) && c?.covers.length) { await stand(c, p); p.upto = p.lost = null; } } }).catch(() => null);
 }
 
 export function welcomeView(root, params) {
@@ -282,6 +284,8 @@ export function welcomeView(root, params) {
     if (best) return key === 'courses' ? toggle(best) : pick(key, best, foot.getBoundingClientRect());
     tell(text);
   }
+  /** A course as the tutor reads it: its exam, and where they stand in its topics. */
+  const drafted = (c) => ({ name: c.en, shown: c.name, exam: nextExam(c)?.date || '', before: !run.made.has(c.id), topics: c.covers.map((x) => ({ name: x.name, covered: covered(c).includes(x.id), lost: Boolean(ideaOf(x.id)?.lost) })) });
   async function tell(text) {
     const { a, at } = run, list = mine(), here = at === 'seen' && ticks && list.find((c) => c.id === ticks.course), dated = at === 'exams' && list.find((c) => c.id === open), path = at === 'path' && courses().find((c) => c.path), screen = [...asked.querySelectorAll('.onb-opt .grow')].map((x) => x.textContent).join('; ');
     busy = true; clearBox();
@@ -291,7 +295,7 @@ export function welcomeView(root, params) {
     if (here) await attempt(() => setMet(here.id, [...ticks.on])); // what they ticked before they wrote
     const about = [a.goal && `goal ${a.goal}`, a.school && `school ${a.school}`, a.major && `major ${a.major}`, a.year && `year ${a.year}`, a.grade && `grade ${a.grade}`, a.track && `track ${a.track}`, a.target && `target ${a.target}`, a.field && `field ${a.field}`, a.minutes && `minutes ${a.minutes}`].filter(Boolean).join('; ');
     const r = await setup('understand', { text, screen, earlier: run.talk.slice(-6).join('\n'), asking: `${at}: ${at === 'plan' ? 'the plan is on their screen' : here ? `How far are you in ${here.en}?` : dated ? `When is the exam in ${dated.en}?` : at === 'look' ? 'nothing; it shows what their field is about' : path ? 'nothing; the path is on their screen, and they may say which of its steps they know' : questionOf(at)}`, known: about, grades: where.years.map((x) => String(x[1])), keys: where.tracks,
-      courses: [...run.picked.keys()].map((en) => { const e = nextExam(named(en)); const shown = named(en)?.name || name(en); return `${en} (${[shown !== en && shown, e ? `exam ${e.date}` : 'no exam'].filter(Boolean).join(', ')})`; }).join('; '), topics: ['seen', 'plan', 'minutes', 'path'].includes(at) ? (path ? [path] : list).filter((c) => c.covers.length).map((c) => `${c.en}: ${c.covers.map((x, i) => `${i + 1} ${x.name}${covered(c).includes(x.id) ? ' (covered)' : ''}`).join('; ')}`).join('\n') : '' }).catch((e) => ({ error: friendly(e) }));
+      courses: path ? [drafted(path)] : [...run.picked.keys()].map((en) => (named(en) ? drafted(named(en)) : { name: en, shown: name(en), exam: run.picked.get(en).date || '' })) }).catch((e) => ({ error: friendly(e) }));
     if (!alive) return;
     busy = false;
     if (r.error || !r.say) { says(r.error || t`I didn’t get that. Could you say it another way?`); return show({ settled: true, speaks: true }); }
@@ -305,8 +309,8 @@ export function welcomeView(root, params) {
     for (const en of r.add) course(en);
     for (const en of r.remove) { const had = chosen(en); if (had && (!named(had) || run.made.has(named(had).id))) run.picked.delete(had); }
     for (const e of r.exams) course(e.course).date = e.date;
-    for (const s of r.seen) course(s.course).upto = s.upto;
-    if (path && r.seen.length) await attempt(() => setMet(path.id, upTo(path, r.seen[0].upto)));
+    for (const s of path ? [] : r.seen) Object.assign(course(s.course), { upto: s.upto, lost: s.lost });
+    if (path && r.seen.length) await attempt(() => stand(path, r.seen[0]));
     if (dated && nextExam(dated)?.date !== r.exams[0]?.date) open = r.exams.length ? null : open;
     if (r.skip) run.skipped.add(at);
     const past = !order().includes('courses') || order().indexOf(run.at) > order().indexOf('courses');
@@ -416,7 +420,7 @@ export function welcomeView(root, params) {
     const draw = (settled) => {
       opts.classList.toggle('settled', settled);
       const top = opts.scrollTop;
-      fill(opts, c.covers.map((x, i) => option(x.name, Math.min(i, 8), { on: on.has(x.id), onclick: () => { if (fixed.has(x.id)) return; if (on.has(x.id)) on.delete(x.id); else { if (ordered && !on.size) c.covers.slice(0, i).forEach((y) => on.add(y.id)); on.add(x.id); } draw(true); } })));
+      fill(opts, c.covers.map((x, i) => option(x.name, Math.min(i, 8), { on: on.has(x.id), end: ideaOf(x.id)?.lost ? h('small', {}, t`Not clear yet`) : null, onclick: () => { if (fixed.has(x.id)) return; if (on.has(x.id)) on.delete(x.id); else { if (ordered && !on.size) c.covers.slice(0, i).forEach((y) => on.add(y.id)); on.add(x.id); } draw(true); } })));
       opts.scrollTop = top;
       next.textContent = on.size ? (on.size === c.covers.length ? t`I’ve covered all of it` : on.size === 1 ? t`I’ve covered this one` : t`I’ve covered these ${on.size}`) : t`I start from zero`;
     };
@@ -474,7 +478,7 @@ export function welcomeView(root, params) {
     finish();
     if (!first) { fill(asked, spoken, h('p', { class: 'onb-hint' }, courses().length ? t`Your courses are saved. Tell your tutor what they cover, and your days are planned.` : t`Add a course whenever you like, and your days are planned from it.`)); return fill(foot, box(t(HINT.plan)), big(t`Go to Home`, () => go('/', { replace: true }))); }
     fill(asked, spoken, h('ol', { class: 'onb-days' }, days.map((d, i) => { const steps = pairs(d.steps), c = courses().find((x) => x.id === steps[0].course), more = steps.length - 1;
-      return h('li', { class: colourOf(c?.id), style: { '--i': i * 2 } }, h('span', {}, d.date === s.days[0].date ? t`Today` : dayText(d.date, { weekday: 'long' })), h('div', {}, h('b', {}, titleOf(steps[0])), h('small', {}, [c?.name, more > 0 && t`and ${more} more`].filter(Boolean).join(', ')))); })));
+      return h('li', { class: colourOf(c?.id), style: { '--i': i * 2 } }, h('span', {}, d.date === s.days[0].date ? t`Today` : dayText(d.date, { weekday: 'long' })), h('div', {}, h('b', {}, titleOf(steps[0])), h('small', {}, [c?.name, more > 0 && t`${steps.length} things to do`].filter(Boolean).join(', ')))); })));
     fill(foot, box(t(HINT.plan)), big(first.check ? t`Check what you know` : t`Start with ${low(titleOf(first))}`, () => runStep(first)));
   }
   const titleOf = (s) => { const text = stepName(s); return s.check || s.ideas.length > 1 || !s.ideas.length ? t(text) : text; };

@@ -381,7 +381,13 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await next('minutes');
     await tap('2 hours', 'plan');
     await page.locator('.onb-days li').first().waitFor();
-    assert.ok((await get('/api/study', 'fresh')).days.some((d) => d.steps.some((x) => x.check && x.ideas.length === 2)));
+    // What they say they do not understand is taught first, though it stays covered.
+    await page.locator('.onb-box input').fill('i got lost at nerve signals'); await page.keyboard.press('Enter');
+    await page.getByLabel('Understood: i got lost at nerve signals.').waitFor();
+    assert.match(model.asked.at(-1).messages.at(-1).content, /^Physiology, exam 2999-01-21\. Covered: Cell membranes, Nerve signals\. Not understood: Nerve signals\. The plan teaches what is not understood first/);
+    const lost = await get('/api/study', 'fresh'), nerve = lost.ideas.find((x) => x.name === 'Nerve signals');
+    assert.deepEqual([nerve.met, nerve.lost, lost.days[0].steps.find((x) => x.course === nerve.courses[0]).kind], [true, true, 'lesson']);
+    assert.ok((await get('/api/study', 'fresh')).days.some((d) => d.steps.some((x) => x.check && x.ideas.length === 1)));
     await page.goBack(); await at('minutes');
     const { courses, profile } = await get('/api/memory', 'fresh'), made = courses.find((c) => c.name === 'Physiology');
     assert.deepEqual([courses.length, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.level, profile.year, profile.major, profile.onboarded], [2, 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'university', 2, 'Medicine', true]);
@@ -390,7 +396,7 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.getByRole('button', { name: 'Home' }).click();
     await page.locator('.path-item.now').waitFor();
     // The check they leave is the same one when they open it again.
-    const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: 'Check what you know' }).click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
+    const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: /Check what you know|Cell membranes/ }).first().click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
     const before = await check();
     for (const _ of [1, 2]) await cards.first().locator('.quiz-help .linkish').first().click();
     await cards.first().locator('.quiz-steps').waitFor();
@@ -438,7 +444,8 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       assert.deepEqual([await page.locator('.side-courses a').first().isVisible(), await page.locator('.nav .to-calendar').isVisible(), await page.locator('.topbar .account-btn').isVisible()], viewport.width > 500 ? [true, true, false] : [false, false, true]);
       await page.goto(`${base}/#/l/${gauss}`);
       // The lesson: it plays, its last part leads to the questions, and they say why.
-      await page.locator('.poster-play').click();
+      await page.locator('.controls .play').click(); // the card over it goes, whatever starts the lesson
+      await page.locator('.poster').waitFor({ state: 'detached' });
       await shown('.film [data-id]', 'nothing on the stage');
       await page.locator('.chapter').last().click();
       await page.waitForFunction(() => document.querySelector('.chapter:last-of-type.now'));
@@ -474,9 +481,10 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
         return out;
       }), [3, false, true, true, true]);
       await page.goto(`${base}/#/a`);
-      await page.locator('.ask textarea').fill('hello there');
+      await page.locator('.ask textarea').fill('hello there $$\\det A = 2(4 \\cdot 1 - 1 \\cdot 2) - 1(0 \\cdot 1 - 1 \\cdot 5) + 3(0 \\cdot 2 - 4 \\cdot 5) = 4 + 5 - 60 = -51$$ and on');
       await page.locator('.ask .send').click();
       await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].some((m) => m.textContent.includes('You said: hello there')));
+      assert.ok(await page.evaluate(() => [...document.querySelectorAll('.msg.them .msg-body')].at(-1).getBoundingClientRect().right <= innerWidth), 'a long formula makes the reply wider than the page');
       // An answer that streams in looks at every step as if it were rendered at once, and what already stands stays the same element.
       assert.deepEqual(await page.evaluate(async () => {
         const { createStreamRenderer } = await import('/js/reply.js');

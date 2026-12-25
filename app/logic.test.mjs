@@ -1,4 +1,5 @@
 // What the app works out by itself: knowing, planning, remembering, the conversation. No server and no paid model.
+import { runTurn } from '../engine/ai/agent.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -164,6 +165,9 @@ test('what a class has covered is checked first, and only what did not stick is 
   const wrong = new Map([...states, ['a', step(states.get('a'), { kind: 'answer', o: 0, mc: true, at })], ['b', step(states.get('b'), { kind: 'answer', o: 1, at })]]);
   assert.deepEqual(plan(wrong).filter((s) => s.kind === 'lesson').map((s) => s.ideas[0])[0], 'a'); // and nothing on b
   assert.equal(statusOf(step(states.get('a'), { kind: 'met', on: false, at }), at), 'new'); // taken back
+  // What they say they do not understand is taught before anything else, also when their class has had it.
+  const lost = new Map([...states, ['b', step(states.get('b'), { kind: 'says', o: 0, at })]]);
+  assert.deepEqual(plan(lost).slice(0, 3).map((s) => [s.kind, s.ideas.join('')]), [['lesson', 'b'], ['practice', 'b'], ['practice', 'a']]);
 });
 
 test('typing finds a name in any language, shortened or with a slip, and every word of the first run is there in Turkish', () => {
@@ -380,11 +384,11 @@ test('questions are written ahead once per idea and level, a limited number of t
   goal = 'top'; // harder from the start, and no choices
   p.opened('u', { ...lesson, taught: 'Only sums.' });
   await settled(4);
-  assert.match(wrote()[3].messages[1].content, /ask nothing else: Only sums\.[\s\S]*level 2 of 3/);
+  assert.match(wrote()[3].messages[1].content, /they did not use: Only sums\.[\s\S]*level 2 of 3/);
   const top = await p.start({ id: 't' }, { ideas: ['sums'], count: 4, lesson, taught: 'Only sums.' });
   assert.deepEqual([top.questions.length, top.questions.some((x) => x.options.length)], [4, false]);
   await settled(5);
-  assert.match(wrote()[4].messages[1].content, /ask nothing else: Only sums\.[\s\S]*level 3 of 3/);
+  assert.match(wrote()[4].messages[1].content, /they did not use: Only sums\.[\s\S]*level 3 of 3/);
 });
 
 test('a course finds the questions written like its own exams, however many others there are', async () => {
@@ -481,4 +485,21 @@ test('a course on another subject has its own lesson made, out of the one that i
   assert.deepEqual([first.subject, own.subject, own.status, brief.source], ['Calculus', 'Electromagnetics', 'ready', { id: first.id, subject: 'Calculus' }]);
   assert.equal(lessons.topic(user.id, 'grad', maths).id, first.id);
   lessons.close(); rmSync(dir, { recursive: true });
+});
+
+test('a name that means one thing in one subject and another elsewhere is asked about once in each', async () => {
+  const replies = [{ 1: { idea: 'Functions in Python', subject: 'Python Programming', needs: [] } }, { 1: 'Functions and graphs' }], model = await startStubModel({ reply: () => ({ text: JSON.stringify(replies.shift()) }) });
+  try {
+    const ideas = openIdeas(memoryDb(), { llm: model.model }), named = async (subject) => ideas.nameOf((await ideas.resolve(['Functions'], { subject }))[0]);
+    assert.deepEqual([await named('Python Programming'), await named('Mathematics'), await named('Mathematics'), await named('Python Programming'), model.asked.length], ['Functions in Python', 'Functions and graphs', 'Functions and graphs', 'Functions in Python', 2]);
+  } finally { model.close(); }
+});
+
+test('a tool call that a model writes into its answer is not shown, and on its last step it is told to answer', async () => {
+  const model = await startStubModel({ reply: ({ tool_choice: choice }) => (choice === 'none' ? { text: 'It is 6, unchecked. <\uFF5C\uFF5CDSML\uFF5C\uFF5C calls> <\uFF5C\uFF5CDSML\uFF5C\uFF5C invoke name="compute">print(6)' } : { tools: [{ id: 'c', type: 'function', index: 0, function: { name: 'again', arguments: '{}' } }] }) }), seen = [];
+  try {
+    const r = await runTurn({ model: model.model, system: 's', tools: [{ name: 'again', run: () => 'no' }], messages: [{ role: 'user', content: '2 times 3?' }], maxSteps: 3, onEvent: (e) => { if (e.type === 'text') seen.push(e.delta); } });
+    assert.deepEqual([r.stopped, r.text, seen.join('').trim(), r.steps], ['done', 'It is 6, unchecked.', 'It is 6, unchecked.', 3]);
+    assert.match(model.asked.at(-1).messages.at(-1).content, /no tool can be used any more/);
+  } finally { model.close(); }
 });

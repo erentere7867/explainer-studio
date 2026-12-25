@@ -21,7 +21,7 @@ export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);
     const list = [...new Set([...inCourses.keys(), ...states.keys()])].map((id) => {
       const s = states.get(id);
-      return { id, name: nameOf(id), status: statusOf(s, now), mastery: +mastery(s, now).toFixed(2), due: s?.tries ? dueAt(s) : null, right: s?.right || 0, tries: s?.tries || 0, met: Boolean(s?.met), courses: inCourses.get(id) || [] };
+      return { id, name: nameOf(id), status: statusOf(s, now), mastery: +mastery(s, now).toFixed(2), due: s?.tries ? dueAt(s) : null, right: s?.right || 0, tries: s?.tries || 0, met: Boolean(s?.met), lost: Boolean(s?.lacks), courses: inCourses.get(id) || [] };
     }).filter((x) => x.name);
     return { today, now, states, slips, courses, plan, ideas: list, nameOf };
   }
@@ -70,11 +70,12 @@ export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
         ...plan.days.filter((d) => d.steps.length).slice(0, 7).map((d) => `${day(d)} (${d.minutes} min): ${d.steps.map((s) => `${s.title} [${s.kind}${s.ideas.length === 1 ? ` ${s.ideas[0]}` : ''}] (${s.why})`).join('; ')}.`),
         plan.left.length ? `Does not fit before the exam, left out on purpose: ${plan.left.slice(0, 8).map((x) => nameOf(x.idea)).join(', ')}.` : ''].filter(Boolean).join('\n') || 'Nothing is planned: there is no course yet and nothing was practised. Ask what they are studying and when its exam is, and set it up.';
     },
-    /** Says which topics of a course their class has covered: these, and no others. */
-    met(user, course, covered) {
+    /** Says which topics of a course their class has covered: these, and no others; and, when given, which they do not understand. */
+    met(user, course, covered, lost = null) {
       const uid = uidOf(user), states = learner.states(uid), on = course.ideas.filter((id) => covered.includes(id) && !states.get(id)?.met), off = course.ideas.filter((id) => !covered.includes(id) && states.get(id)?.met);
       if (on.length) learner.record(uid, { kind: 'met', ideas: on, on: true });
       if (off.length) learner.record(uid, { kind: 'met', ideas: off, on: false });
+      for (const id of lost ? course.ideas : []) if (lost.includes(id) !== Boolean(states.get(id)?.lacks)) learner.record(uid, { kind: 'says', ideas: [id], o: lost.includes(id) ? 0 : 1 });
     },
     /** How ready each course is, in percent (nothing for one that does not say what it covers). */
     ready: (user, tz = 0) => look(user, tz).plan.ready,

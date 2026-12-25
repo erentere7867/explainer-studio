@@ -31,7 +31,7 @@ function quizCard({ q, label, ask, tutor, onDone = () => {}, after = () => [], s
     if (busy) return;
     busy = true;
     try { show(await ask(body), body); } catch (e) { fill(feedback, friendly(e)); } finally { busy = false; }
-    scroll();
+    scroll(body.hint ? hints : feedback, 'nearest');
   };
   const help = h('button', { class: 'linkish', onclick: () => send(left ? { hint: true } : { reveal: true }) });
   const drawHelp = () => { help.textContent = left ? `Hint${shown ? ` ${shown + 1}` : ''}` : 'Show the answer'; };
@@ -79,14 +79,15 @@ export function playRound({ into, body, tutor, offers = () => [], onEnd = () => 
   const again = (q, el) => h('button', { class: 'btn secondary sm', onclick: async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
-    try { const { question } = await apiJson('/api/practice/again', 'POST', { round, id: q.id }); el.after(card(question, 'The same, with new numbers')); scroll(); } catch (x) { toast(friendly(x)); }
+    try { const { question } = await apiJson('/api/practice/again', 'POST', { round, id: q.id }); el.after(card(question, 'The same, with new numbers')); scroll(el.nextElementSibling, 'start'); } catch (x) { toast(friendly(x)); }
   } }, icon('replay'), 'Same, new numbers');
   const card = (q, label, onDone) => quizCard({ q, label, scroll, onDone, tutor: (asks, at) => tutor({ question: { round, id: q.id }, asks, at }), ask: (b) => apiJson('/api/practice/answer', 'POST', { round, id: q.id, ...b }),
-    after: (r, { el, hinted }) => [r.correct && !hinted ? null : again(q, el), ...(r.correct ? [] : offers(q, r))] });
-  const add = (q) => into.append(card(q, `Question ${++count}`, (r) => { answered++; if (r.correct) right++; else missed.add(q.idea); over(); }));
+    after: (r, { el, hinted }) => [q.once || (r.correct && !hinted) ? null : again(q, el), ...(r.correct ? [] : offers(q, r))] });
+  // It starts at its first question; the others come in under it.
+  const add = (q) => { into.append(card(q, `Question ${++count}`, (r) => { answered++; if (r.correct) right++; else missed.add(q.idea); over(); })); if (count === 1) scroll(into.lastElementChild, 'start'); };
   const done = streamJson('/api/practice', body, (e) => {
     if (!alive()) return;
-    if (e.type === 'question') { round = e.round; add(e.question); describe(); scroll(); }
+    if (e.type === 'question') { round = e.round; add(e.question); describe(); }
     else if (e.type === 'done') { closed = true; describe(); over(); }
     else if (e.type === 'error') { closed = true; describe(e.error); over(); }
   }).catch((e) => { closed = true; describe(friendly(e)); over(); });

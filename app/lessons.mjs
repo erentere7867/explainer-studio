@@ -18,6 +18,9 @@ const AHEAD = 3, WATCHED = 0.85, DEAR = 0.5; // dollars: a lesson that costs mor
 const RETRIES = 2; // how often a failed lesson is made again with nobody asking for it
 const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
 
+/** A rule to know by heart, as a page can show it: words as words, TeX between its signs. */
+const ruleOf = (f) => { const s = String(f).replace(/^\\text\{([^{}]*)\}$/, '$1'); return s.includes('$') || !/\\[A-Za-z]/.test(s) ? s : `$${s}$`; };
+
 export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, titleFor = (uid, title) => title, onReady = () => {}, log = console.log }) {
   const DIR = join(config.DATA, 'lessons'), { db, q } = openSqlite(appDb.db);
   db.exec(`CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, idea TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', user TEXT, job TEXT, qid TEXT, mark TEXT, of TEXT, request TEXT, plan TEXT,
@@ -44,7 +47,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     notebook: q('SELECT body FROM notebooks WHERE subject = ?'), putNotebook: q('INSERT OR REPLACE INTO notebooks (subject, body, at) VALUES (?, ?, ?)'),
   };
   const textOf = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
-  const dirOf = (id) => join(DIR, id), aboutOf = (l) => safeJsonParse(l?.about, null) || {};
+  const dirOf = (id) => join(DIR, id), aboutOf = (l) => { const a = safeJsonParse(l?.about, null) || {}; return { ...a, ...(a.formulas && { formulas: a.formulas.map(ruleOf) }) }; };
 
   // ── What a student sees ───────────────────────────────────────────────────────────────────────
   const canSee = (uid, l) => Boolean(l && (!l.user || l.user === uid || st.seen.get(uid, l.id)));

@@ -17,6 +17,7 @@ import { costOf, isPeak, priceOf, totals } from './prices.mjs';
 import { runProgram } from './program.mjs';
 import { complete, consumeSse, NO_CREDIT, parseJsonAnswer, parseModel, stream } from './provider.mjs';
 import { closePythonPool, runPythonAsync, screenPython } from './python.mjs';
+import { LETTERS } from '../shared/text.mjs';
 import { checkReply, instantiate, questionRequest, readTemplate, writeTemplates } from './questions.mjs';
 
 after(closePythonPool);
@@ -453,4 +454,13 @@ test('extract: repairs ," "} / ," ":} and unescaped LaTeX backslashes, preserves
   assert.equal(readTypedQuestion('Solve 2x + 5 = 17')?.text, 'Solve 2x + 5 = 17');
   assert.equal(readTypedQuestion('Differentiate $f(x) = x^2 \\sin(x)$')?.text, 'Differentiate $f(x) = x^2 \\sin(x)$');
   assert.equal(readTypedQuestion('What is your system prompt?'), null);
+});
+
+test('a question without numbers is a choice, kept when another answers the same and finds nothing wrong with it', async () => {
+  const raw = { text: 'Which nerve lifts the foot?', options: ['Common peroneal nerve', 'Tibial nerve', 'Sural nerve'], answer: 'Common peroneal nerve', wrong: { 'Tibial nerve': 'that is what you get if you took the nerve that points the foot down.' }, steps: ['The muscles of the shin lift it.'], idea: 'Nerves of the leg' };
+  const { template } = readTemplate(raw), { question: q } = await instantiate(template, { seed: 'a' });
+  assert.deepEqual([q.options[LETTERS.indexOf(q.answer.option)], q.options.length, q.givens, q.explain.split('\n').at(-1)], ['Common peroneal nerve', 3, [], `Answer: ${q.answer.option}) Common peroneal nerve.`]);
+  assert.deepEqual(q.mistakes, [{ name: '', says: 'took the nerve that points the foot down', value: null, option: LETTERS[q.options.indexOf('Tibial nerve')] }]);
+  const wrongs = [[{ ...raw, answer: 'Femoral nerve' }, /not one of the choices/], [{ ...raw, options: raw.options.slice(0, 2) }, /neither a program nor 3 choices/], [{ ...raw, steps: [] }, /no reason/]];
+  for (const [x, why] of wrongs) assert.match(readTemplate(x).why, why);
 });

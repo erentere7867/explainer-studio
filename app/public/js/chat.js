@@ -50,7 +50,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
 
   function mine({ text, where, about, photo, lesson: from }) {
     const l = !lesson && from && lessonOf(from);
-    add(h('div', { class: 'msg me' }, h('div', { class: 'msg-body' }, typeof photo === 'string' ? h('img', { class: 'msg-photo', src: photo, alt: 'Your working' }) : null, text),
+    add(h('div', { class: 'msg me' }, h('div', { class: 'msg-body' }, typeof photo === 'string' ? h('img', { class: 'msg-photo', src: photo, alt: 'Your working' }) : null, rich(text)),
       about || where ? h('div', { class: 'msg-ctx' }, l ? [h('button', { class: 'linkish', onclick: () => go(`/l/${from}`) }, l.title), ' · '] : null, ...(about ? inlineReply(about) : [where[0].toUpperCase() + where.slice(1)])) : null));
   }
 

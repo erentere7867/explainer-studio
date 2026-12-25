@@ -97,7 +97,7 @@ const authedHandlers = [
   createAccountRoutes({ db: appDb, jobs, auth, billing }),
   createDevRoutes({ db: appDb, jobs, auth }),
   createStudyRoutes({ db: appDb, auth, memory, study, ideas, names, curriculum, jobs, lessons }),
-  createSetupRoutes({ db: appDb, auth, kept, names, curriculum, memory }),
+  createSetupRoutes({ db: appDb, auth, tutor: { llm: config.AGENT_MODEL, onUsage: (u) => appDb.recordUsage(u) }, names, curriculum, memory }),
   agent.route,
   createPracticeRoutes({ db: appDb, auth, practice, ideas, names, memory, learner, study, lessons }),
   createReminderRoutes({ reminders, push }),

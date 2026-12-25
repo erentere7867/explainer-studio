@@ -40,9 +40,9 @@ export function loadConfig(env = process.env) {
     // One model for everything unless a variable says otherwise: the maker of lessons, the tutor (which also writes practice
     // and files ideas) and the reader of uploads.
     LESSON_MODEL: env.APP_LESSON || DEFAULT_LLM,
-    AGENT_MODEL: env.APP_AGENT || env.APP_MODEL || `${DEFAULT_LLM}#none`,
+    AGENT_MODEL: env.APP_AGENT || DEFAULT_LLM, // no effort written into it: that would win over what a call asks for
     EXTRACT_MODEL: env.APP_EXTRACT || DEFAULT_LLM,
-    AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 6),
+    AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 12),
     AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 90) * 60e3,
     /** The voice every lesson is recorded with. */
     VOICE: { model: env.APP_TTS_MODEL || 'kokoro', name: env.APP_VOICE || 'af_heart' },

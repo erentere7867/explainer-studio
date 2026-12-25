@@ -10,7 +10,7 @@ import { clip } from '../sqlite.mjs';
 
 const KINDS = ['course', 'major', 'field', 'target'];
 
-export function createSetupRoutes({ db, auth, kept, names, curriculum, memory }) {
+export function createSetupRoutes({ db, auth, tutor, names, curriculum, memory }) {
   const DO = {
     /** What the lists of the page are called in this language. */
     names: async (uid, b) => ({ names: await names.learn(uid, [...FIELDS, ...MORE_FIELDS, ...MAJORS, ...COURSES], b.lang) }),
@@ -21,7 +21,8 @@ export function createSetupRoutes({ db, auth, kept, names, curriculum, memory })
     path: async (uid, b) => { if (!b.text) throw httpError(400, 'Say what you want to learn.'); const course = await curriculum.begin(uid, b.text, b.tz); await curriculum.name(uid, b.lang); return { course: course.id }; },
     understand: async (uid, b, raw) => {
       if (!b.text) throw httpError(400, 'say something');
-      const r = await understand(kept, uid, { asking: clip(raw.asking, 300, true), screen: clip(raw.screen, 900, true), earlier: clip(raw.earlier, 3000), known: clip(raw.known, 800, true), courses: clip(raw.courses, 800, true), topics: clip(raw.topics, 6000), grades: b.grades, tracks: b.keys, today: dayOf(b.tz), language: b.lang, message: b.text });
+      const topic = (x) => ({ name: clip(x?.name, 80, true), covered: x?.covered === true, lost: x?.lost === true }), courses = (Array.isArray(raw.courses) ? raw.courses : []).slice(0, 12).map((x) => ({ name: clip(x?.name, 80, true), shown: clip(x?.shown, 80, true), exam: clip(x?.exam, 10), before: x?.before === true, topics: (Array.isArray(x?.topics) ? x.topics : []).slice(0, 60).map(topic) })).filter((x) => x.name);
+      const r = await understand(tutor, uid, { asking: clip(raw.asking, 300, true), screen: clip(raw.screen, 900, true), earlier: clip(raw.earlier, 3000), known: clip(raw.known, 800, true), courses, grades: b.grades, tracks: b.keys, today: dayOf(b.tz), language: b.lang, message: b.text });
       return { ...r, names: await names.learn(uid, [...r.add, r.set.major, r.set.field].filter(Boolean), b.lang) };
     },
   };

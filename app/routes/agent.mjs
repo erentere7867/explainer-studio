@@ -169,8 +169,8 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
         if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
       };
       const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal, messages: [...opening(first ? card : w.card), ...asked],
-        // Only a photo or a student's own work is worth thinking about first: everything else should start at once.
-        effort: photo || intent === 'check' ? 'low' : undefined, maxTokens: photo || intent === 'check' ? 16e3 : 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
+        // What is worked out is worth thinking about: a photo, a student's own work, and a problem from its first calculation on. All else starts at once.
+        effort: (added) => (photo || intent === 'check' || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);

@@ -96,10 +96,10 @@ export function lessonView(root, id) {
   setTutor(tutorOpen);
 
   // ── Its size, pinching, full screen ──
-  const isFull = () => [document.fullscreenElement, document.webkitFullscreenElement].includes(screen);
+  const isFull = () => document.body.classList.contains('focus');
   function fit() {
-    const full = isFull(), upright = getComputedStyle(stage).display === 'block', k = full ? 0 : upright ? stage.clientWidth / 1920 : Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
-    screen.style.width = full ? '' : `${Math.floor(1920 * k)}px`; screen.style.height = full ? '' : `${Math.floor(1080 * k)}px`;
+    const upright = getComputedStyle(stage).display === 'block', k = upright ? stage.clientWidth / 1920 : Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
+    screen.style.width = `${Math.floor(1920 * k)}px`; screen.style.height = `${Math.floor(1080 * k)}px`;
     applyZoom();
   }
   function applyZoom() {
@@ -117,20 +117,23 @@ export function lessonView(root, id) {
     applyZoom();
   }
   const ro = new ResizeObserver(fit); ro.observe(stage); cleanups.push(() => ro.disconnect());
-  function toggleFs() {
-    if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
-      if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (screen.requestFullscreen || screen.webkitRequestFullscreen).call(screen);
-      return;
-    }
-    const focus = !document.body.classList.contains('focus');
-    document.body.classList.toggle('focus', focus);
-    if (focus) { tutorBeforeFocus = tutorOpen; setTutor(false); } else setTutor(tutorBeforeFocus);
-    chapters.hidden = focus; top.hidden = focus; drawFs(focus); requestAnimationFrame(fit);
+  function setFull(on) {
+    if (on === isFull()) return;
+    document.body.classList.toggle('focus', on);
+    if (on) { tutorBeforeFocus = tutorOpen; setTutor(false); } else setTutor(tutorBeforeFocus);
+    chapters.hidden = on; top.hidden = on; drawFs(on); requestAnimationFrame(fit);
   }
-  const drawFs = (on = isFull()) => { fsBtn.replaceChildren(icon(on ? 'shrink' : 'expand')); fsBtn.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); fsBtn.title = on ? 'Leave full screen (F)' : 'Full screen (F)'; };
-  const onFs = () => { fit(); drawFs(); };
+  const whole = () => document.fullscreenElement || document.webkitFullscreenElement, page = document.documentElement;
+  async function toggleFs() {
+    const on = !isFull();
+    setFull(on);
+    if (!on) { if (whole()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    try { await (page.requestFullscreen || page.webkitRequestFullscreen)?.call(page); if (phone) await window.screen.orientation?.lock?.('landscape'); } catch {} // not every phone can; the lesson has the page to itself all the same
+  }
+  const drawFs = (on) => { fsBtn.replaceChildren(icon(on ? 'shrink' : 'expand')); fsBtn.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); fsBtn.title = on ? 'Leave full screen (F)' : 'Full screen (F)'; };
+  const onFs = () => { if (!whole()) setFull(false); }; // left with a key or a swipe
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, onFs);
-  cleanups.push(() => { for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.removeEventListener(ev, onFs); document.body.classList.remove('focus'); });
+  cleanups.push(() => { for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.removeEventListener(ev, onFs); document.body.classList.remove('focus'); if (whole()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); });
 
   // ── What is there: the film, or that it is being made ──
   const builtOn = () => (around.needs.length ? h('p', { class: 'builds-on' }, h('span', {}, 'Builds on'), around.needs.map((n) => h('button', { class: 'chip', onclick: () => learn({ idea: n.idea, courseId: around.course }) }, n.name))) : null);
@@ -167,11 +170,11 @@ export function lessonView(root, id) {
     const from = l.t > 5 && l.t < film.dur - 15 ? l.t : 0;
     P.seek(from);
     if (!from) P.stage.show(fullest(film)); // its cover
-    const start = () => { poster.remove(); if (!from) P.seek(0); P.play(); };
+    const start = () => { if (!from) P.seek(0); P.play(); };
     const play = h('button', { class: 'poster-play', 'aria-label': from ? `Go on at ${fmt(from)}` : 'Play the lesson', onclick: start }, icon('play'), h('span', {}, from ? `Go on at ${fmt(from)}` : 'Play'));
     const poster = h('div', { class: 'poster' }, play, h('div', { class: 'poster-text' }, goal(), builtOn()));
     screen.replaceChildren(content, captionBar, poster);
-    chapters.replaceChildren(...film.parts.map((p, i) => h('button', { class: 'chapter', onclick: () => { poster.remove(); jump(i); } },
+    chapters.replaceChildren(...film.parts.map((p, i) => h('button', { class: 'chapter', onclick: () => jump(i) },
       h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'name' }, rich(p.title)), h('span', { class: 'at tabular' }, fmt(p.t)), h('i', { class: 'seen' }))), builtOn() || ''); // upright, what it builds on stands under its parts
     ticks.replaceChildren(...film.parts.slice(1).map((p) => h('i', { class: 'tick', style: { left: `${(100 * p.t) / film.dur}%` } })));
     api(inkUrl).then((all) => { if (alive) board.setInk(all); }).catch(() => {});
@@ -191,7 +194,7 @@ export function lessonView(root, id) {
   const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
   function onState(s) {
     const was = st; st = s;
-    if (s.playing && !was.playing) board.clearMarks(); // the lesson goes on: what the tutor drew was about this moment
+    if (s.playing && !was.playing) { screen.querySelector('.poster')?.remove(); board.clearMarks(); } // the lesson goes on: what the tutor drew was about this moment
     if (s.playing !== was.playing) { playBtn.replaceChildren(icon(s.playing ? 'pause' : 'play')); playBtn.setAttribute('aria-label', s.playing ? 'Pause' : 'Play'); wake(s.playing); }
     if (!dragging) setScrub(s.t / s.dur);
     if (Math.round(s.t) !== Math.round(was.t) || s.dur !== was.dur) {
@@ -240,7 +243,7 @@ export function lessonView(root, id) {
   scrub.addEventListener('pointercancel', () => { dragging = false; tip.hidden = true; });
   scrub.addEventListener('keydown', (e) => { if (!P || !['ArrowRight', 'ArrowLeft'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); P.seek(st.t + (e.key === 'ArrowRight' ? 5 : -5)); });
   const showKeys = () => { const close = sheet({ title: 'Keyboard keys', body: keyList(), foot: h('button', { class: 'btn primary', onclick: () => close() }, 'Done') }); };
-  const keys = { ' ': () => { screen.querySelector('.poster')?.remove(); P.toggle(); }, k: () => P.toggle(), ArrowLeft: () => P.seek(st.t - 5), ArrowRight: () => P.seek(st.t + 5), j: () => P.seek(st.t - 10), l: () => P.seek(st.t + 10),
+  const keys = { ' ': () => P.toggle(), k: () => P.toggle(), ArrowLeft: () => P.seek(st.t - 5), ArrowRight: () => P.seek(st.t + 5), j: () => P.seek(st.t - 10), l: () => P.seek(st.t + 10),
     f: toggleFs, c: toggleCc, w: () => writeBtn.click(), t: () => setTutor(!tutorOpen), '?': showKeys };
   const onKey = (e) => {
     if (!P || e.metaKey || e.ctrlKey || e.altKey || /^(?:INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName) || document.querySelector('dialog[open], .sheet')) return;
