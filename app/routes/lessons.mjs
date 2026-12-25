@@ -40,7 +40,7 @@ export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memo
         if (job.status !== 'ready' || !question) return reply(res, 409, { error: 'It is not read yet.' });
         // A topic of a syllabus or of notes is a lesson like any other; a problem gets one of its own.
         if (question.topic && question.ideas?.[0]) return reply(res, 200, { lesson: lessons.open(user, { idea: question.ideas[0], course: job.courseId ? memory.course(uid, job.courseId) : null }) });
-        return reply(res, 200, { lesson: await lessons.explain(user, job, question) });
+        return reply(res, 200, { lesson: lessons.explain(user, job, question) });
       }
       const course = body.courseId ? memory.course(uid, String(body.courseId)) : null;
       const idea = ideas.get(body.idea)?.id || (await ideas.resolve([clip(body.topic, 160)], { userId: uid, subject: course?.name || '' }))[0];

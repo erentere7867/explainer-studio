@@ -310,6 +310,39 @@ test('a lesson made ahead for a course costs a credit, and none is made once the
   lessons.close(); rmSync(dir, { recursive: true });
 });
 
+test('a lesson is made once however many ask for it, and one that failed is made again twice at most, for one credit', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'once-')), file = join(dir, 'app.sqlite'), made = [], next = [{ idea: 'a', course: { ideas: ['a'] } }];
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], path: () => [], resolve: async () => [] };
+  const runEngine = async ([folder], { onEvent }) => {
+    const { topic, question } = JSON.parse(readFileSync(join(folder, 'brief.json')));
+    made.push(question?.text || topic);
+    if (topic === 'a') return { code: 1, lastError: 'stopped here' };
+    writeFileSync(join(folder, 'about.json'), JSON.stringify({ title: 't', dur: 60, parts: [] })); onEvent({ type: 'done' }); return { code: 0 };
+  };
+  let db, lessons;
+  const start = () => { db = openAppDb(file); lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'stub', PARALLEL: 3 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine }); };
+  const idle = async () => { while (lessons.stats().running) await new Promise((ok) => setImmediate(ok)); };
+  const credits = () => db.db.prepare("SELECT COUNT(*) n FROM usage_events WHERE kind = 'lesson'").get().n;
+  start();
+  db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run('Test', 'notes');
+  const [one, two] = ['one', 'two'].map((name) => db.createUser({ email: `${name}@x.test` }));
+  for (const user of [one, two]) lessons.open(user, { idea: 'b' });
+  const [mine, theirs] = [one, two].map((user) => lessons.explain(user, { id: `job-${user.id}` }, { id: 'q1', text: 'Find x.' }));
+  await idle();
+  assert.deepEqual([made.sort(), mine.id === theirs.id, credits()], [['Find x.', 'b'], true, 2]);
+  await lessons.remove(one.id, mine.id);
+  assert.ok(lessons.canSee(two.id, lessons.get(mine.id))); // the other student keeps it
+  await lessons.remove(two.id, mine.id);
+
+  const tries = async (n) => { for (let i = 0; i < n; i++) { lessons.ahead(one, next); await idle(); } return made.filter((x) => x === 'a').length; };
+  assert.equal(await tries(2), 2);
+  lessons.close(); start();
+  assert.deepEqual([await tries(5), credits()], [3, 3]); // the limit outlives a restart
+  lessons.open(one, { idea: 'a' }); await idle();
+  assert.deepEqual([made.filter((x) => x === 'a').length, credits()], [4, 3]);
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
 test('a course on another subject has its own lesson made, out of the one that is there', async () => {
   const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'subjects-')), user = { id: 'owner', role: 'owner', plan: 'owner' };
   const subjects = { grad: 'Calculus', flux: 'Electromagnetics', field: 'Electromagnetics' }, maths = { ideas: ['grad'] }, em = { ideas: ['flux', 'grad', 'field'] };

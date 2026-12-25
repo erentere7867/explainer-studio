@@ -1,7 +1,7 @@
 // The library of lessons. A topic has one lesson in each subject that teaches it, made once by the lesson agent (engine/lesson)
 // and given to every student. A student's own problems and own versions of a lesson are made the same way and stay theirs.
 import { randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDear } from '../engine/ai/prices.mjs';
@@ -14,6 +14,8 @@ import { httpError } from './http.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 const AHEAD = 3, WATCHED = 0.85, DEAR = 0.5; // dollars: a lesson that costs more than this is worth a look
+// shortcut: both retries can go within minutes, so a long outage uses them up; space them out when that is seen to happen.
+const RETRIES = 2; // how often a failed lesson is made again with nobody asking for it
 const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
 
 export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, titleFor = (uid, title) => title, onReady = () => {}, log = console.log }) {
@@ -22,15 +24,17 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
       status TEXT NOT NULL DEFAULT 'waiting', label TEXT NOT NULL DEFAULT '', error TEXT, title TEXT NOT NULL, about TEXT, usd REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, ready_at INTEGER);
     CREATE UNIQUE INDEX IF NOT EXISTS lessons_one ON lessons (idea, subject) WHERE user IS NULL;
     CREATE INDEX IF NOT EXISTS lessons_job ON lessons (job, qid); CREATE INDEX IF NOT EXISTS lessons_mark ON lessons (mark) WHERE mark IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS lesson_retries (lesson TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS lesson_seen (user TEXT NOT NULL, lesson TEXT NOT NULL, t REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (user, lesson));
     CREATE INDEX IF NOT EXISTS lesson_seen_lesson ON lesson_seen (lesson);
     CREATE TABLE IF NOT EXISTS lesson_ink (user TEXT NOT NULL, lesson TEXT NOT NULL, part INTEGER NOT NULL, strokes TEXT NOT NULL, PRIMARY KEY (user, lesson, part));
     CREATE TABLE IF NOT EXISTS notebooks (subject TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);`);
   const st = {
     get: q('SELECT * FROM lessons WHERE id = ?'), topic: q('SELECT * FROM lessons WHERE idea = ? AND subject = ? AND user IS NULL'), elsewhere: q("SELECT * FROM lessons WHERE idea = ? AND user IS NULL AND status = 'ready' ORDER BY subject = ? DESC LIMIT 1"),
-    asked: q('SELECT * FROM lessons WHERE job = ? AND qid = ? ORDER BY created_at DESC LIMIT 1'), marked: q("SELECT * FROM lessons WHERE mark = ? AND status = 'ready' LIMIT 1"),
+    asked: q('SELECT * FROM lessons WHERE job = ? AND qid = ? ORDER BY created_at DESC LIMIT 1'), marked: q("SELECT * FROM lessons WHERE mark = ? AND status <> 'failed' ORDER BY status = 'ready' DESC, created_at LIMIT 1"),
     add: q('INSERT INTO lessons (id, idea, subject, user, job, qid, mark, of, request, plan, label, title, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     state: q('UPDATE lessons SET status = ?, label = ?, error = ? WHERE id = ?'), spent: q('UPDATE lessons SET usd = usd + ? WHERE id = ?'), ready: q("UPDATE lessons SET status = 'ready', label = '', error = NULL, title = ?, about = ?, ready_at = ? WHERE id = ?"),
+    retry: q(`INSERT INTO lesson_retries (lesson) VALUES (?) ON CONFLICT DO UPDATE SET n = n + 1 WHERE n < ${RETRIES}`),
     drop: q('DELETE FROM lessons WHERE id = ?'), open: q("SELECT * FROM lessons WHERE status IN ('waiting', 'making') ORDER BY user IS NULL, created_at"), ids: q('SELECT id FROM lessons'),
     done: q("SELECT * FROM lessons WHERE status = 'ready'"), told: q('UPDATE lessons SET about = ? WHERE id = ?'),
     see: q('INSERT INTO lesson_seen (user, lesson, at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at'), progress: q('UPDATE lesson_seen SET t = ?, done = MAX(done, ?), at = ? WHERE user = ? AND lesson = ?'),
@@ -108,8 +112,8 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
   }
   async function make(l) {
     const dir = dirOf(l.id), t0 = Date.now();
+    setState(l, 'making', 'Getting started'); // before anything is awaited: one that is off the queue and still 'waiting' would be queued again
     await mkdir(dir, { recursive: true });
-    setState(l, 'making', 'Getting started');
     const from = l.of || (!existsSync(join(dir, 'session.json')) && !l.qid && st.elsewhere.get(l.idea, l.subject)?.id);
     if (from && !existsSync(join(dir, 'parts'))) for (const f of ['parts', 'quiz.json']) await cp(join(dirOf(from), f), join(dir, f), { recursive: true }).catch(() => {});
     if (!existsSync(join(dir, 'brief.json'))) await writeFile(join(dir, 'brief.json'), JSON.stringify(await briefOf(l), null, 1));
@@ -146,7 +150,7 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
     st.see.run(uid, l.id, Date.now());
     if (l.status === 'failed') setState(l, 'waiting', WAITING);
     if (l.status === 'waiting') { if (queue.some((x) => x.id === l.id)) hurry(l); else enqueue(l, true); }
-    return public_(uid, l);
+    return public_(uid, st.get.get(l.id));
   }
   /** A lesson that has to be made costs the student a credit, also when it is made ahead for their course. */
   const spendCredit = (user) => appDb.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
@@ -177,14 +181,15 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
       mayMake(user);
       return give(user.id, add({ idea, subject, plan: course?.ideas, title: ideas.nameOf(idea) }));
     },
-    /** The lesson on a question of an upload: the student's own, or one that was made for the same question before. */
-    async explain(user, job, question) {
+    /** The lesson on a question of an upload: the student's own, or the one another student had made for the same question,
+     *  finished or not. Nothing is awaited in here, so two who ask at once cannot both start one. */
+    explain(user, job, question) {
       const had = st.asked.get(job.id, question.id), mark = questionMark(question, job.constants), same = !had && st.marked.get(mark);
       if (had || same) return give(user.id, had || same);
       mayMake(user);
       const l = add({ idea: question.ideas?.[0] || '', subject: job.subject || '', user: user.id, job: job.id, qid: question.id, mark, title: clip(question.text.split('\n')[0], 110) });
-      await mkdir(dirOf(l.id), { recursive: true });
-      await writeFile(join(dirOf(l.id), 'question.json'), JSON.stringify({ ...question, constants: job.constants || '', ...(job.file && { file: join(config.DATA, 'jobs', job.id, job.file) }) }));
+      mkdirSync(dirOf(l.id), { recursive: true });
+      writeFileSync(join(dirOf(l.id), 'question.json'), JSON.stringify({ ...question, constants: job.constants || '', ...(job.file && { file: join(config.DATA, 'jobs', job.id, job.file) }) }));
       return give(user.id, l);
     },
     /** A lesson changed the way one student asked for it. It is theirs; everyone else keeps the lesson as it is. */
@@ -194,13 +199,17 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
       mayMake(user);
       return give(user.id, add({ idea: l.idea, subject: l.subject, user: user.id, job: l.job, of: l.id, request: clip(request, 800), title: l.title }));
     },
-    /** Keeps the next lessons of a plan ready: `next` is [{ idea, course }], what the student has not learned yet, in order. */
+    /** Keeps the next lessons of a plan ready: `next` is [{ idea, course }], what the student has not learned yet, in order.
+     *  One that failed is paid for already; it is made again RETRIES times, and after that when a student opens it. */
     ahead(user, next) {
       let n = 0;
       if (!aheadOn()) return n;
       for (const { idea, course } of next.slice(0, AHEAD)) {
         const { subject, lesson } = forTopic(idea, course);
-        if (lesson) continue;
+        if (lesson) {
+          if (lesson.status === 'failed' && st.retry.run(lesson.id).changes) { setState(lesson, 'waiting', WAITING); enqueue(lesson); n++; }
+          continue;
+        }
         if (!quotaCheck(appDb, user, 'lesson').ok) break;
         spendCredit(user);
         enqueue(add({ idea, subject, plan: course?.ideas, title: ideas.nameOf(idea) })); n++;
@@ -215,11 +224,11 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
       if (done && !s?.done && l.idea) learner.record(uid, { kind: 'watched', ideas: [l.idea], job: id, ref: `lesson/${id}` });
       return { done: Boolean(done || s?.done) };
     },
-    /** Out of the student's list; a lesson that is only theirs is deleted. */
+    /** Out of the student's list; a lesson that only they had is deleted. */
     async remove(uid, id) {
       st.forget.run(uid, id);
       const l = st.get.get(id);
-      if (l?.user !== uid || BUSY.includes(l.status)) return;
+      if (l?.user !== uid || BUSY.includes(l.status) || st.viewers.get(id)) return;
       st.drop.run(id);
       await rm(dirOf(id), { recursive: true, force: true });
     },
