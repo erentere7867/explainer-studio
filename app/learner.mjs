@@ -5,6 +5,7 @@ import { safeJsonParse } from '../engine/shared/text.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 export const DAY = 864e5;
+const HELD = 5e5; // events kept in memory over all students, about 120 MB
 const START = 0.2, WATCHED = 0.35, MET = 0.5, SLIP = 0.1, LEARN = 0.1, ACTIVE = new Set(['watched', 'answer', 'work']);
 
 /** One event on an idea: met (on: their class has covered it; nobody has checked what stuck), watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not),
@@ -45,34 +46,44 @@ export function openLearner(dbArg) {
     DROP INDEX IF EXISTS events_stuck;
     CREATE UNIQUE INDEX IF NOT EXISTS events_once ON events (user, kind, ref) WHERE ref IS NOT NULL;`);
   const st = {
-    add: q('INSERT INTO events (user, kind, at, job, part, idea, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING'),
+    add: q('INSERT INTO events (user, kind, at, job, part, idea, data, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING kind, at, job, part, idea, data, ref'),
     all: q('SELECT kind, at, job, part, idea, data, ref FROM events WHERE user = ? ORDER BY at, id'),
   };
-  const cache = new Map(); // user → { events, states }
+  const cache = new Map(); // user → { events, states }, the one read last at the end
+  let held = 0; // events in it
+  const drop = (user) => { held -= cache.get(user).events.length; cache.delete(user); };
+  const put = (c, { data, ...row }) => {
+    const e = { ...safeJsonParse(data, {}), ...row };
+    c.events.push(e); held++;
+    if (e.idea) c.states.set(e.idea, step(c.states.get(e.idea), e));
+  };
   const read = (user) => {
     let c = cache.get(user);
-    if (!c) {
-      c = { events: st.all.all(user).map(({ data, ...e }) => ({ ...safeJsonParse(data, {}), ...e })), states: new Map() };
-      for (const e of c.events) if (e.idea) c.states.set(e.idea, step(c.states.get(e.idea), e));
-      if (cache.size > 500) cache.delete(cache.keys().next().value);
-      cache.set(user, c);
-    }
+    cache.delete(user);
+    if (!c) { c = { events: [], states: new Map() }; for (const row of st.all.iterate(user)) put(c, row); }
+    cache.set(user, c);
+    for (const other of cache.keys()) { if (other === user || (held <= HELD && cache.size <= 500)) break; drop(other); }
     return c;
   };
   return {
     /** Records what happened to these ideas (the first is the one it was about). Returns the first's before and after, or null when `ref` was already counted. */
     record(user, { kind, ideas = [], at = Date.now(), job = null, part = null, ref = null, ...data }) {
-      const list = [...new Set(ideas.filter(Boolean))], before = read(user).states.get(list[0]);
-      const added = tx(() => (list.length ? list : [null]).map((idea, i) => st.add.run(user, kind, at, job, part, idea, Object.keys(data).length ? JSON.stringify(data) : null, ref && (i ? `${ref}#${i}` : ref)).changes));
+      const list = [...new Set(ideas.filter(Boolean))], log = read(user), before = log.states.get(list[0]);
+      const added = tx(() => (list.length ? list : [null]).map((idea, i) => st.add.get(user, kind, at, job, part, idea, Object.keys(data).length ? JSON.stringify(data) : null, ref && (i ? `${ref}#${i}` : ref))));
+      // Only an event dated before the last one needs the log read again: the order counts.
+      if (at < log.events.at(-1)?.at) drop(user); else for (const row of added) if (row) put(log, row);
       if (!added[0]) return null;
-      cache.delete(user);
       const after = read(user).states.get(list[0]);
       return list[0] ? { idea: list[0], before: mastery(before, at), after: mastery(after, at), status: statusOf(after, at) } : null;
     },
     states: (user) => read(user).states,
     events: (user) => read(user).events,
     /** The days with something learned. */
-    daysOf: (user, tz = 0) => new Set(read(user).events.filter((e) => ACTIVE.has(e.kind)).map((e) => dayOf(tz, e.at))),
+    daysOf(user, tz = 0) {
+      const off = (Number(tz) || 0) * 60e3, days = new Set(); // as numbers first: writing a date is slow, and there are far fewer days than events
+      for (const e of read(user).events) if (ACTIVE.has(e.kind)) days.add(Math.floor((e.at - off) / DAY));
+      return new Set([...days].map((d) => dayOf(0, d * DAY)));
+    },
     /** Days in a row with something learned, today or yesterday included. */
     streak(user, tz = 0, now = Date.now()) {
       const days = this.daysOf(user, tz);
@@ -83,15 +94,14 @@ export function openLearner(dbArg) {
     },
     /** The slips a student keeps making, in their own words ("forgot the 4π"), newest first, until answered right twice since. */
     slips(user, max = 5) {
-      const { events } = read(user), out = new Map();
-      events.forEach((e, i) => {
-        if (!e.says) return;
-        const since = events.slice(i + 1).filter((x) => x.idea === e.idea && x.kind === 'answer' && x.o >= 0.6).length;
-        const key = `${e.idea}:${e.says}`, s = out.get(key) || { idea: e.idea, says: e.says, count: 0 };
-        out.delete(key);
-        out.set(key, { ...s, count: s.count + 1, at: e.at, over: since >= 2 });
-      });
-      return [...out.values()].filter((s) => !s.over).reverse().slice(0, max).map(({ over, ...s }) => s);
+      const { events } = read(user), out = new Map(), right = new Map(); // idea → right answers since
+      for (let i = events.length - 1; i >= 0; i--) {
+        const e = events[i], since = right.get(e.idea) || 0, key = `${e.idea}:${e.says}`;
+        if (e.kind === 'answer' && e.o >= 0.6) right.set(e.idea, since + 1);
+        if (!e.says) continue;
+        if (out.has(key)) out.get(key).count++; else out.set(key, { idea: e.idea, says: e.says, count: 1, at: e.at, over: since >= 2 });
+      }
+      return [...out.values()].filter((s) => !s.over).slice(0, max).map(({ over, ...s }) => s);
     },
   };
 }

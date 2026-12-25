@@ -51,11 +51,11 @@ export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
     weakestFirst: (user, ids) => { const st = learner.states(uidOf(user)), t = Date.now(); return [...ids].filter((id) => ideas.get(id)).sort((a, b) => mastery(st.get(a), t) - mastery(st.get(b), t)); },
     /** What every screen draws from (GET /api/study). */
     overview(user, tz = 0) {
-      const { plan, slips, ideas: list, today, courses, nameOf } = look(user, tz, memory.languageOf(uidOf(user))), done = new Map();
+      const { plan, slips, ideas: list, today, now, courses, nameOf } = look(user, tz, memory.languageOf(uidOf(user))), done = new Map();
       // Every screen asks for this, so here the next lessons of the plan are kept ready.
       lessons.ahead(user, plan.days.flatMap((d) => d.steps).filter((s) => s.kind === 'lesson').map((s) => ({ idea: s.ideas[0], course: courses.find((c) => c.id === s.course) })));
       for (const e of learner.events(uidOf(user))) {
-        if (!e.idea || !['watched', 'answer'].includes(e.kind) || dayOf(tz, e.at) !== today) continue;
+        if (e.at < now - DAY || !e.idea || !['watched', 'answer'].includes(e.kind) || dayOf(tz, e.at) !== today) continue;
         const key = `${e.kind} ${e.idea}`, d = done.get(key) || { kind: e.kind, name: nameOf(e.idea), n: 0, right: 0 };
         d.n++; if (e.o >= 0.6) d.right++;
         done.set(key, d);

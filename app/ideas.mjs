@@ -56,6 +56,8 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
 
   let graph = null;
   const needsOf = (id) => { if (!graph) { graph = new Map(); for (const r of st.needs.all()) graph.set(r.idea, [...(graph.get(r.idea) || []), r.needs]); } return graph.get(id) || []; };
+  const rows = new Map(); // an idea never changes once it is there
+  const get = (id) => { const k = String(id ?? ''), had = rows.get(k) || st.get.get(k); if (had) rows.set(k, had); return had || null; };
   // Ideas named together ("Line integrals and circulation") are the first of them.
   const find = (name) => st.find.get(wording(name))?.idea || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]))?.idea || null;
 
@@ -96,7 +98,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     /** Another name this idea is found by. */
     alias: (id, name) => { if (wording(name)) st.name.run(wording(name), id, clip(name, 80), 'name', Date.now()); },
     isStep: (id) => Boolean(st.isStep.get(id)),
-    resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get: (id) => st.get.get(String(id ?? '')) || null,
-    nameOf: (id) => st.get.get(String(id ?? ''))?.name || '', all: () => st.all.all(),
+    resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get,
+    nameOf: (id) => get(id)?.name || '', all: () => st.all.all(),
   };
 }
