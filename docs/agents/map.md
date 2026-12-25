@@ -149,7 +149,8 @@ of it. `engine/lesson/prompts/stage.md` is the whole guide to it (the maker read
 **Where:** `author.js` is what that code can call (things, places, motion, `say`), and `record()`, which runs the parts and returns
 everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D space, tables, code, circuits, a calculation
 that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
-said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached).
+said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached). It also writes
+the lesson's sound, brought to -16 LUFS whatever the voice.
 `timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; `inspect.js` finds
 there what a student could not read (words on words, crossed by a line, behind a shape, too small, off the stage, a graph the size of a stamp), and takes the
