@@ -22,3 +22,5 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | Diagonalisation, gone on with after the account was topped up: 11:40 long, 42 calls in all, under 9 minutes for the second half | ≈ $0.121 (≈ $0.189 with the first half) |
 | 2026-12-25 | The first lesson on a path from zero, "What computer science is": 7:25 long, made in under 9 minutes | ≈ $0.105 |
 | 2026-12-25 | Understanding what a student writes in the first run, search and Turkish names: five rounds of about twenty questions | ≈ $0.026 |
+| 2026-12-25 | "Anatomical terminology", made because a test walk through the first run on the live app opened it; not noticed then | ≈ $0.142 |
+| 2026-12-25 | The tutor in the first run answering questions and finding out how far a student is: three rounds, about fifty messages | ≈ $0.015 |

@@ -21,7 +21,7 @@ export function createSetupRoutes({ db, auth, kept, names, curriculum, memory })
     path: async (uid, b) => { if (!b.text) throw httpError(400, 'Say what you want to learn.'); const course = await curriculum.begin(uid, b.text, b.tz); await curriculum.name(uid, b.lang); return { course: course.id }; },
     understand: async (uid, b, raw) => {
       if (!b.text) throw httpError(400, 'say something');
-      const r = await understand(kept, uid, { asking: clip(raw.asking, 300, true), known: clip(raw.known, 800, true), courses: clip(raw.courses, 800, true), topics: clip(raw.topics, 6000), grades: b.grades, tracks: b.keys, today: dayOf(b.tz), language: b.lang, message: b.text });
+      const r = await understand(kept, uid, { asking: clip(raw.asking, 300, true), screen: clip(raw.screen, 900, true), earlier: clip(raw.earlier, 3000), known: clip(raw.known, 800, true), courses: clip(raw.courses, 800, true), topics: clip(raw.topics, 6000), grades: b.grades, tracks: b.keys, today: dayOf(b.tz), language: b.lang, message: b.text });
       return { ...r, names: await names.learn(uid, [...r.add, r.set.major, r.set.field].filter(Boolean), b.lang) };
     },
   };

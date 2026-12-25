@@ -906,9 +906,11 @@ label.set-row { cursor: pointer; }
 
 .onb-say { margin: 0; }
 .onb-say span { display: inline-block; white-space: pre; }
-.onb-say.said { margin-bottom: 6px; font-size: 18px; line-height: 1.45; color: var(--ink-2); }
+.onb-say.said { margin-bottom: 10px; font-size: 18px; line-height: 1.45; color: var(--ink-2); }
 .onb-say.lead { color: var(--ink-2); font-size: 18px; line-height: 1.45; }
 .onb-say.seen { margin-bottom: var(--s5); font-size: 20px; line-height: 1.45; color: var(--ink-2); }
+.onb-answers { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 6px 0 var(--s4); }
+.onb-answers .btn { min-height: 44px; }
 .onb-hint { margin: 4px 0 0; min-height: 0; font-size: 15px; color: var(--muted); }
 .onb-hint:empty { display: none; }
 .onb-opts { display: grid; gap: var(--s2); max-height: clamp(180px, 100dvh - 440px, 336px); margin-top: 18px; padding: 2px; margin-inline: -2px; overflow: hidden auto; overscroll-behavior: contain; }
@@ -1003,7 +1005,7 @@ label.set-row { cursor: pointer; }
   .onb-opt { transition: background .18s, color .18s, opacity .22s, box-shadow .18s, transform .25s var(--soft); }
   .onb-say span { animation: said .38s calc(var(--i) * 36ms) var(--soft) backwards; }
   .hello span { animation-duration: .6s; animation-delay: calc(var(--i) * 80ms); }
-  .onb-ask-it, .onb-hint { animation: came .5s calc(var(--late) * 36ms) var(--spring) backwards; }
+  .onb-ask-it, .onb-hint, .onb-answers { animation: came .5s calc(var(--late) * 36ms) var(--spring) backwards; }
   .onb-opts:not(.settled) > * { animation: came .5s calc(var(--late) * 36ms + 60ms + var(--i, 0) * 42ms) var(--spring) backwards; }
   .onb-foot:not(.same) > * { animation: came .5s .2s var(--spring) backwards; }
   .onb-line .name { animation: came .5s var(--spring) backwards; }
@@ -1013,7 +1015,7 @@ label.set-row { cursor: pointer; }
   .onb-line .dot:not([hidden]) { animation: landed .5s .4s var(--spring) backwards; }
   .onb-line.dated small { animation: fade .5s .55s backwards; }
   .onb-sheet i { animation: grow .6s calc(var(--i) * 160ms) var(--spring) backwards, pulse 2.4s calc(1.6s + var(--i) * 160ms) ease-in-out infinite; transform-origin: left; }
-  .onb.still:not(.speaks) .onb-q *, .onb.still .onb-q > :not(.said), .onb.still .onb-opts *, .onb.still .onb-foot * { animation: none; }
+  .onb.still:not(.speaks) .onb-q *, .onb.still .onb-q > :not(.said, .onb-answers), .onb.still .onb-opts *, .onb.still .onb-foot * { animation: none; }
   .onb-think i { animation: bob 1s calc(var(--n, 0) * .16s) ease-in-out infinite !important; } .onb-think i:nth-child(2) { --n: 1; } .onb-think i:nth-child(3) { --n: 2; }
   @keyframes said { from { opacity: 0; transform: translateY(4px); } }
   @keyframes came { from { opacity: 0; transform: translateY(12px); } }
@@ -1064,9 +1066,9 @@ label.set-row { cursor: pointer; }
   /* The first run has two columns: what the tutor writes stays on the left, the question stands on the right. */
   .onb-room { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; }
   .onb-board { justify-content: center; gap: var(--s6); min-height: 0; padding: var(--s6) var(--s8); overflow: hidden auto; }
-  .onb-ask { min-height: 0; justify-content: center; border-left: 1px solid var(--line); overflow: hidden auto; }
+  .onb-ask { min-height: 0; border-left: 1px solid var(--line); overflow: hidden auto; }
   .onb-q, .onb-foot { width: 100%; max-width: 560px; margin-inline: auto; padding-inline: var(--s7); }
-  .onb-foot { padding-block: var(--s5); }
+  .onb-q { margin-top: auto; } .onb-foot { margin-bottom: auto; padding-block: var(--s5); }
   .onb:is([data-at=look], [data-at=path], [data-at=plan]) :is(.onb-ask, .onb-q) { flex: none; }
   .onb h1, .onb-ask-it { font-size: 32px; }
   .onb h1.hello { margin: 0; font-size: 46px; }

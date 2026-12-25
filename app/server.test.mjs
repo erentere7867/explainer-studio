@@ -176,6 +176,7 @@ step('the lesson switch makes the lesson; a photo is looked at, stays in view, a
   const one = await round();
   assert.match(one.wrote[0].messages[1].content, /LIKE THIS TEACHER'S EXAMS: Open-ended[\s\S]*\n- A sphere of radius/);
   assert.equal(one.r.questions[0].options.length, 0); // open-ended there, so open-ended here
+  await post('/api/practice/answer', { round: one.r.id, id: one.r.questions[0].id, reveal: true }, 'third');
   assert.equal((await round()).wrote.length, 0); // kept, with new numbers
   const told = async (line) => { await say3(line); return model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content; };
   await say3('!course {"name":"Kurul 2"}');
@@ -258,6 +259,17 @@ step('practice: a hint, a wrong try, new numbers, and what it says about the stu
   const { question } = await post('/api/practice/again', { round: one.id, id: q.id }, 'student'), [m, a] = question.text.match(/([\d.]+) (?=kg|m\/s)/g).map(Number);
   assert.equal((await answer({ reply: `${m * a} N` }, question.id)).correct, true);
   assert.equal((await post('/api/practice/answer', { round: one.id, id: q.id, reply: '1' }, 'other')).status, 404);
+  // A round they leave is there when they come back, as it was, and nothing is written again. Once it is over, the next one is new.
+  const practise = (more = {}) => post('/api/practice', { topic: 'Tidal force', count: 2, ...more }, 'student');
+  const first = (await practise()).at(-1), reveal = (x) => post('/api/practice/answer', { round: first.id, id: x.id, reveal: true }, 'student');
+  await post('/api/practice/answer', { round: first.id, id: first.questions[0].id, hint: true }, 'student'); await reveal(first.questions[0]);
+  await post('/api/practice/again', { round: first.id, id: first.questions[0].id }, 'student');
+  const written = () => model.asked.filter((x) => /level 1 of 3/.test(x.messages[1]?.content)).length, asked = written(), back = await practise(), [a1, b1] = back.map((e) => e.question);
+  assert.deepEqual([back.at(-1).id, back.length, a1.text, a1.told.length, a1.done.correct, b1.text, b1.done, written()], [first.id, 3, first.questions[0].text, 1, false, first.questions[1].text, undefined, asked]);
+  assert.ok(asked > 0);
+  assert.notEqual((await practise({ mode: 'exam' })).at(-1).id, first.id);
+  await reveal(first.questions[1]);
+  assert.notEqual((await practise()).at(-1).id, first.id);
 });
 
 step('a mock exam is spread over the course, marked at the end, and turns into what to study', async () => {
@@ -350,7 +362,12 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.locator('.onb-line.dated').nth(1).waitFor();
     await next('seen');
     // Their class has covered the first two topics of physiology: those are checked, not taught from the start.
-    await page.locator('.onb-opt', { hasText: 'Physiology' }).click(); await page.locator('.onb-opt', { hasText: 'Nerve signals' }).click();
+    await page.locator('.onb-opt', { hasText: 'Physiology' }).click();
+    // Who is not sure asks: the tutor finds out with a question of its own, and ticks what the answer shows.
+    await page.getByPlaceholder('Not sure? Ask me').fill('not sure if I had these'); await page.keyboard.press('Enter');
+    await page.getByLabel('Could you say why a nerve fires?').waitFor();
+    assert.match(model.asked.at(-1).messages[1].content, /ASKING: seen: How far are you in Physiology\?\nON THEIR SCREEN: Cell membranes; Nerve signals; /);
+    await page.locator('.onb-answers button', { hasText: 'Yes' }).click();
     await page.getByRole('button', { name: 'I’ve covered these 2' }).click(); await page.locator('.onb-opt', { hasText: '2 of 3 topics' }).waitFor();
     await next('minutes');
     await tap('2 hours', 'plan');
@@ -363,6 +380,13 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await tap('2 hours', 'plan');
     await page.getByRole('button', { name: 'Home' }).click();
     await page.locator('.path-item.now').waitFor();
+    // The check they leave is the same one when they open it again.
+    const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: 'Check what you know' }).click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
+    const before = await check();
+    for (const _ of [1, 2]) await cards.first().locator('.linkish').click();
+    await cards.first().locator('.quiz-steps').waitFor();
+    assert.deepEqual([await check(), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
+    await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor();
     // The setup can be done again from Settings, and left without changing anything.
     await page.getByRole('button', { name: 'Your account and settings' }).click();
     await page.getByRole('button', { name: 'Settings Brightness' }).click();

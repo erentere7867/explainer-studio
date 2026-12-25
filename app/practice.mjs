@@ -7,7 +7,7 @@ import { answerText, checkReply, instantiate, questionRequest, writeTemplates } 
 import { safeJsonParse } from '../engine/shared/text.mjs';
 import { quotaCheck } from './entitlements.mjs';
 import { httpError, readJson, reply, startNdjson } from './http.mjs';
-import { mastery, standing } from './learner.mjs';
+import { DAY, mastery, standing } from './learner.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 const KEEP_ROUNDS = 60, ALIKE = 3, TRIED = 6, HOPELESS = 0.8;
@@ -17,6 +17,17 @@ const within = (taught) => taught && ` The student started from nothing and know
 
 /** What a page may see of a question: never its steps, answer or mistakes. */
 const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)) });
+/** The same for one they come back to: with the hints they had, and how it went. */
+const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done && { done: q.done }) });
+/** The questions of a round, without the extra goes at one with new numbers. */
+const asked = (round) => round.questions.filter((x) => !x.again);
+/** Is this a round they left less than a day ago, on what they want now? The plan's own rounds (a check, a review) ask for less
+ *  with every answer, so there one topic in common is enough. An exam always starts anew. */
+function isLeft(r, { mode, lesson, course, about, now }) {
+  const open = asked(r).filter((x) => !x.done);
+  if (mode === 'exam' || r.mode !== mode || r.lesson !== lesson || r.course !== course || now - r.at > DAY) return false;
+  return mode === 'practice' ? open.length > 0 && open.every((x) => about.includes(x.idea)) && about.every((id) => r.ideas.includes(id)) : open.some((x) => about.includes(x.idea));
+}
 
 export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = () => {}, allow = () => ({ ok: true }), overBudget = () => false, aheadOn = () => true, log = console.log }) {
   const { db, q, tx } = openSqlite(dbArg);
@@ -91,28 +102,35 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
 
   /**
    * A round of `count` questions on `about` (ideas, most needed first). `onQuestion` sees each one as it is ready.
-   * mode: practice | review | exam (an exam gives no hints and is marked at the end). `like`: how their course is examined
+   * A round they left is gone on with: its questions come back as they were, and only what is missing is written.
+   * mode: practice | check | review | exam (an exam gives no hints and is marked at the end). `like`: how their course is examined
    * (study.examined); its questions are then written after the real ones, and only those are used.
    */
   async function start(user, { ideas: about = [], mode = 'practice', count = 4, title = '', lesson = null, course = '', taught = '', like = null, minutes = null, signal, onQuestion = () => {} }) {
     const uid = user.id, states = learner.states(uid), now = Date.now(), { language, goal } = memory.get(uid).profile, at = (id) => levelOf(states.get(id), goal, now);
     if (!about.length) throw httpError(400, 'Name an idea to practise.');
-    const round = { id: randomBytes(5).toString('hex'), at: now, mode, title, course, ideas: about, questions: [] };
     const ok = allow(user), own = lesson?.key || (ok.ok && like?.key) || '', choices = own === like?.key ? like.choices : null;
     const pick = (easy) => choices ?? (mode !== 'exam' && easy);
-    const before = recent(uid), askedTexts = before.flatMap((r) => r.questions.map((x) => x.text)), lately = new Map(before.slice(0, 4).flatMap((r) => r.questions.map((x) => [x.from, 1])));
+    const before = recent(uid), left = before.find((r) => isLeft(r, { mode, lesson: lesson?.key || '', course, about, now }));
+    const round = left || { id: randomBytes(5).toString('hex'), at: now, mode, title, course, lesson: lesson?.key || '', ideas: about, count, questions: [] };
+    ({ ideas: about, count } = round);
+    for (const x of asked(round)) await onQuestion(asLeft(x), round);
+    // They answer while the rest is still being written, so what is kept is read again before anything is added to it.
+    const current = () => { if (round.questions.length) round.questions = load(uid, round.id).questions; return round; };
+    const askedTexts = before.flatMap((r) => r.questions.map((x) => x.text)), lately = new Map(before.slice(0, 4).flatMap((r) => r.questions.map((x) => [x.from, 1])));
     // Questions are written side by side, so several can be ready for the last place: only one gets it.
-    const give = async (x) => { if (round.questions.length >= count) return; round.questions.push(x); save(uid, round); await onQuestion(shown(x), round); };
+    const give = async (x) => { if (asked(round).length >= count) return; current().questions.push(x); save(uid, round); await onQuestion(shown(x), round); };
 
     // One question an idea in turn, from the bank: the level the student is at, this lesson's own first, not one just seen.
     const shelf = new Map(about.map((id) => [id, (choices == null ? st.of.all(id, language, at(id) + 1, own || null) : st.ofExam.all(id, language, own))
       .sort((a, b) => (lately.has(a.id) ? 1 : 0) - (lately.has(b.id) ? 1 : 0) || (own && b.lesson === own ? 1 : 0) - (own && a.lesson === own ? 1 : 0) || Math.abs(a.level - at(id)) - Math.abs(b.level - at(id)))]));
     // Several ideas share a round evenly: one with a full shelf does not crowd out the others.
     const each = Math.ceil(count / Math.min(count, about.length));
-    for (let more = true, turn = 0; more && turn < each && round.questions.length < count; turn++) {
+    for (let more = true, turn = 0; more && turn < each && asked(round).length < count; turn++) {
       more = false;
       for (const id of about) {
-        if (round.questions.length >= count) break;
+        if (asked(round).length >= count) break;
+        if (asked(round).filter((x) => x.idea === id).length > turn) { more = true; continue; }
         // Weak ideas get choices to lean on; stronger ones answer from nothing. One without numbers is asked once.
         for (let row, given = false; !given && (row = shelf.get(id).shift());) {
           const x = await draw(row, { mc: pick(at(id) === 1) }).catch(() => null);
@@ -120,7 +138,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
         }
       }
     }
-    const missing = count - round.questions.length;
+    const missing = count - asked(round).length;
     if (missing > 0 && !signal?.aborted) {
       if (!ok.ok) { if (!round.questions.length) throw httpError(ok.status, ok.error); }
       else if (busy.has(uid)) { if (!round.questions.length) throw httpError(409, 'Questions are still being made; wait for them to finish.'); }
@@ -136,21 +154,22 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
             onTemplate: async (t) => {
               const id = wanted.find((x) => ideas.find(t.idea) === x || ideas.nameOf(x).toLowerCase() === t.idea.toLowerCase()) || wanted[0];
               const row = { id: keep(t, { idea: id, level: at(id), language, lesson: own }), idea: id, body: JSON.stringify(t) };
-              if (round.questions.length < count && round.questions.filter((x) => x.idea === id).length < each) await add(row); else spare.push(row); // it stays in the bank either way
+              if (asked(round).length < count && asked(round).filter((x) => x.idea === id).length < each) await add(row); else spare.push(row); // it stays in the bank either way
             } });
-          if (round.questions.length < count) await w.rest;
-          for (const row of spare) if (round.questions.length < count) await add(row);
+          if (asked(round).length < count) await w.rest;
+          for (const row of spare) if (asked(round).length < count) await add(row);
           usage({ userId: uid, kind: 'practice', model: llm, usage: w.usage, ms: w.ms });
         } finally { busy.delete(uid); }
       }
     }
     if (!round.questions.length) throw httpError(502, 'No question passed its check this time. Try again.');
+    if (!signal?.aborted) current().count = asked(round).length; // what could not be written is not tried again when they come back
     if (mode === 'exam') round.seconds = 60 * (minutes || Math.max(5, round.questions.length * 3));
     save(uid, round);
     st.prune.run(uid, uid, KEEP_ROUNDS);
     // Too few left that this student has not seen: a level up is written while they work on these.
-    if (choices == null) for (const id of new Set(round.questions.map((x) => x.idea))) if (shelf.get(id).filter((x) => !lately.has(x.id)).length < each) prepare({ idea: id, language, level: Math.min(3, at(id) + 1), lesson, taught });
-    return { id: round.id, mode, title, ...(round.seconds && { seconds: round.seconds }), questions: round.questions.map(shown) };
+    if (!left && choices == null) for (const id of new Set(round.questions.map((x) => x.idea))) if (shelf.get(id).filter((x) => !lately.has(x.id)).length < each) prepare({ idea: id, language, level: Math.min(3, at(id) + 1), lesson, taught });
+    return { id: round.id, mode, title: round.title, ...(round.seconds && { seconds: round.seconds }), questions: asked(round).map(shown) };
   }
 
   /** What answers say about a question: one that nearly everyone misses is moved up a level, and at the top it goes (a new
@@ -207,7 +226,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
       const y = await draw(row, { mc: !x.options.length && x.done?.correct === false });
       if (!y) throw httpError(404, 'No other version of this one right now.');
       const now = load(uid, rid);
-      now.questions.push(y);
+      now.questions.push({ ...y, again: true });
       save(uid, now);
       return shown(y);
     },
@@ -254,7 +273,7 @@ export function createPracticeRoutes({ db, auth, practice, ideas, names, memory,
     startNdjson(res);
     const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
     try {
-      const mode = ['review', 'exam'].includes(body.mode) ? body.mode : 'practice', course = body.course ? study.course(user, String(body.course)) : null;
+      const mode = ['check', 'review', 'exam'].includes(body.mode) ? body.mode : 'practice', course = body.course ? study.course(user, String(body.course)) : null;
       const l = body.lesson ? lessons.get(body.lesson) : null, lesson = l && lessons.canSee(user.id, l) ? { key: l.id, idea: l.idea, method: lessons.about(l).summary || '' } : null;
       if (topic) about = (await ideas.resolve([topic], { userId: user.id })).filter(Boolean);
       if (!about.length && lesson?.idea) about = [lesson.idea];

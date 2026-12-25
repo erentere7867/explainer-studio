@@ -47,7 +47,7 @@ export const solve = (job, qid) => open({ job, qid });
 export function runStep(s) {
   if (s.kind === 'lesson') return learn({ idea: s.ideas[0], courseId: s.course });
   if (s.kind === 'sheet') return go(`/cheat/course/${s.course}`);
-  return go(practicePath({ ideas: s.kind === 'mock' ? [] : s.ideas, course: s.course, mode: { mock: 'exam', review: 'review' }[s.kind], title: { review: 'Review' }[s.kind] || (s.ideas.length > 1 ? s.title : ''), count: s.check ? Math.max(4, s.ideas.length) : s.kind === 'practice' && s.minutes >= 20 ? 10 : 0 }));
+  return go(practicePath({ ideas: s.kind === 'mock' ? [] : s.ideas, course: s.course, mode: s.check ? 'check' : { mock: 'exam', review: 'review' }[s.kind], title: { review: 'Review' }[s.kind] || (s.check || s.ideas.length > 1 ? s.title : ''), count: s.check ? Math.max(4, s.ideas.length) : s.kind === 'practice' && s.minutes >= 20 ? 10 : 0 }));
 }
 
 /** Learning an idea and practising it right after is one thing to do: the two steps become one that names both. */

@@ -95,7 +95,8 @@ bar), `notify.js` (push).
 - The first run asks one question at a time; `order()` in `onboarding.js` says which ones an answer leads to. What the tutor says to an
   answer is written there, so it costs nothing; the usual courses, a course's topics, the first look at a field and a path are asked for
   while the student answers the next question (`/api/setup/*`). What is typed is searched on the page (`matches` in `i18n.js`), then by the
-  server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
+  server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. The tutor
+  answers questions there too, and helps who cannot choose or does not know how far they are, with a small question of its own and answers to tap. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
@@ -116,7 +117,8 @@ bar), `notify.js` (push).
   agent is given the English names. What a student's class has covered is a `met` event: the plan checks it before it teaches any of it again.
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
-- Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or
+- Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. A round left less than a day ago is gone on with
+  (`isLeft`): the same questions as they were, nothing written again. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
   The rest of the bank is written before anyone asks (`prepare`): a round's worth at the student's level when they open an idea's lesson, and one level
