@@ -225,7 +225,6 @@ export const ideaOf = (id) => store.study?.ideas.find((x) => x.id === id) || nul
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
-export const fetchMetrics = (days = 30) => api(`/api/dev/metrics?days=${days}`);
 export const theme = () => { try { return localStorage.getItem('es-theme') || 'dark'; } catch { return 'dark'; } };
 export function setTheme(t) {
   try { localStorage.setItem('es-theme', t); } catch {}

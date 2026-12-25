@@ -4,6 +4,8 @@ body.signin, body.legal { overflow: auto; height: auto; min-height: 100dvh; }
 .si { display: grid; align-content: center; justify-items: center; gap: var(--s7); min-height: 100dvh; padding: calc(var(--s6) + var(--safe-t)) calc(var(--s5) + var(--safe-r)) calc(var(--s5) + var(--safe-b)) calc(var(--s5) + var(--safe-l)); }
 .si-side { display: grid; gap: var(--s6); width: min(400px, 100%); }
 .si-board { width: min(400px, 100%); margin: 0; padding: var(--s3); border-radius: var(--r-lg); background: var(--board); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); }
+.si-board svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
+.si-board .math { font-family: 'KaTeX_Math', Georgia, serif; font-style: italic; }
 .si-head { display: grid; gap: var(--s3); }
 .si-head h1 { margin: 0; font-size: 0; }
 .si-head .wm { height: 40px; }

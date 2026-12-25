@@ -1,11 +1,12 @@
 // What the tutor knows about the student (#/memory), and the fields the first run shares with it.
+import { country } from './catalog.js';
 import { fill, h, icon, localDay, toast } from './dom.js';
 import { go } from './main.js';
 import { topBar } from './top.js';
 import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
-  'high-school': [[9, 'Grade 9'], [10, 'Grade 10'], [11, 'Grade 11'], [12, 'Grade 12']],
+  'high-school': country().years.map(([name, n]) => [n, name]),
   university: [[1, '1st year'], [2, '2nd year'], [3, '3rd year'], [4, '4th year +']],
 };
 const SUBS = { tr: 'Terms stay in English' };

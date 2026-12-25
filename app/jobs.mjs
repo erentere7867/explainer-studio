@@ -82,7 +82,7 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
     const t0 = Date.now();
     try {
       // One clearly posed typed problem needs no reader.
-      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v5:${hash}`);
+      const typed = text != null && readTypedQuestion(text), before = typed ? null : db.readBefore(`v6:${hash}`);
       const set = typed ? { questions: [typed] } : before || await extractQuestions({ file: path, text, note, llm: config.EXTRACT_MODEL, onQuestion: (x, h) => {
         if (h?.subject) job.subject ||= h.subject;
         if (h?.constants) job.constants ||= h.constants;
@@ -92,9 +92,9 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
       // A line of a syllabus ("Matrix algebra, inverses, LU decomposition") is a topic for each thing it names.
       const items = set.syllabus ? set.topics.flatMap((t) => t.title.split(/[,;]\s+(?![^(]*\))/)).filter((x) => x.length > 2).map((title, i) => ({ id: `t${String(i + 1).padStart(2, '0')}`, title, text: title, options: [] })) : set.kind === 'notes' ? set.topics : set.questions;
       Object.assign(job, { subject: set.subject || '', constants: set.constants || '', ...(set.title && !job.title && { title: set.title }), ...(set.paper && { paper: set.paper }), ...(set.syllabus && { syllabus: true }),
-        ...(set.kind === 'notes' && { kind: 'notes', notes: { summary: set.summary || '', formulas: set.formulas || [], traps: set.traps || [], exams: set.exams || [] } }) });
+        ...(set.kind === 'notes' && { kind: 'notes', notes: { summary: set.summary || '', formulas: set.formulas || [], traps: set.traps || [], exams: set.exams || [], ...(set.courses?.length && { courses: set.courses }) } }) });
       if (!typed) {
-        if (!before) { const { usage, ...keep } = set; db.keepRead(`v5:${hash}`, keep); }
+        if (!before) { const { usage, ...keep } = set; db.keepRead(`v6:${hash}`, keep); }
         db.recordUsage({ userId: job.userId, kind: 'extract', jobId: job.id, model: config.EXTRACT_MODEL, usage: before ? null : set.usage, fromCache: before ? 1 : 0, ms: Date.now() - t0 });
         // Every name in the upload is filed under its idea in one go.
         const names = items.map((x) => x.title || x.topic || x.concepts?.[0] || '').map(String), found = await ideas.resolve(names, { userId: job.userId, subject: job.subject });

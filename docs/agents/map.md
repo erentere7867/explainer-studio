@@ -63,15 +63,16 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | Practice, review and mock exams | `practice.js`, `quiz.js`, `judge.js` | `#/practice` |
 | Calendar | `calendar.js` | `#/calendar` |
 | Cheat sheets, the study sheet of a lesson | `cheat.js`, `sheet.js` | `#/cheat/...`, `#/s/<id>` |
-| Onboarding (`?at=material` opens one screen of it) | `onboarding.js`, `welcome-boards.js`, `exam-sheet.js` | `#/welcome` |
+| The first run: the tutor asks, a plan draws itself (`?step=courses` opens one question of it) | `onboarding.js`, `catalog.js`, `first-looks.js` | `#/welcome` |
 | Student memory | `memory.js` | `#/memory` |
 | Sheets (settings, account, an idea, help) and the library drawer | `sheets.js` | — |
 | Plus: what it gives, prices, buying, the plan in the account sheet | `plus.js` | — |
+| The owner's developer tools: the first run again, a new student to look as, lessons ahead, slow motion, costs | `dev.js` | — |
 | Outside the app: sign-in, and terms, privacy and refunds | `signin.html`, `signin.js`, `terms.html`, `privacy.html`, `refunds.html`, `css/signin.css` | `/`, `/terms`, … |
 
 Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch; words
 and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps, and opens the lesson on an idea or a problem: `learn`, `solve`),
-`dom.js` (`h()` builds elements, `item()` a row of a list, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
+`exam-sheet.js` (adding an exam), `welcome-boards.js` (the drawings of the sign-in page, and `drawBoard`, which draws any of them line by line), `dom.js` (`h()` builds elements, `item()` a row of a list, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
 bar), `notify.js` (push).
 
 **How:**
@@ -87,6 +88,9 @@ bar), `notify.js` (push).
   `.scroll` (named `page`), near the end of `app.css`. An upright iPad shows a lesson's parts and the tutor side by side.
 - A page with its own large title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules
   are in `docs/agents/standards.md` (UI).
+- The first run asks one question at a time; `order()` in `onboarding.js` says which ones an answer leads to. What the tutor says to an
+  answer is written there, so it costs nothing; the usual courses, a course's topics, the first look at a field and a path are asked for
+  while the student answers the next question (`/api/setup/*`). What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
@@ -99,13 +103,16 @@ bar), `notify.js` (push).
 - What a student is learning: `ideas.mjs` (with its starting list `ideas.txt`), `learner.mjs` (events → what they know →
   the plan), `memory.mjs` (profile with study time and goal, courses with their exams and ideas, notes the agent keeps), `study.mjs` (puts those
   together: a course's standing, the plan with its lessons, the plan in words), `cheat.mjs` (cheat sheets).
+- What there is to learn, for a student who has not said: `curriculum.mjs` (the usual courses of a degree or a school year, what a course
+  covers, what a field is, and a path into it from zero). Each is one model call, kept for everybody. A path is a subject of its own ("Computer
+  science from zero") whose ideas are its steps, in order; no other name is ever filed under them.
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
 - Lessons: `lessons.mjs` is the library. A topic has one lesson per subject; the first student to need it has it made, and the
-  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double). One that
+  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double, and not while the owner has it switched off). One that
   failed is made again ahead of time at most twice (`lesson_retries`), at no further credit. The same problem asked by two
   students is one lesson, also while it is being made. `lessons.mjs` writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
@@ -115,7 +122,7 @@ bar), `notify.js` (push).
 - Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free, Plus and an account granted Unlimited (`role`) allow, and whether a subscription is paid up), `billing.mjs`
   (one door to both sellers) + `billing-paddle.mjs` (web, a webhook carries the subscription) + `billing-revenuecat.mjs` (app stores, a
   webhook has the student's purchases read again), `db.mjs` (accounts, jobs, shared lessons, the cost of every model call).
-- Routes, one file per area in `routes/`: `account`, `auth`, `agent`, `jobs`, `lessons`, `media`, `reminders`, `study`.
+- Routes, one file per area in `routes/`: `account`, `auth`, `agent`, `dev` (the owner's tools), `jobs`, `lessons`, `media`, `reminders`, `setup` (the first run), `study`.
 - Helpers: `http.mjs`, `sse.mjs`, `sqlite.mjs`, `mail.mjs`, `push.mjs`, `reminders.mjs`.
 - For tests and trying things: `stub-engine.mjs` (hands out the example lesson, with no model and no voice), `stub-model.mjs` (a pretend model server).
 
@@ -163,7 +170,8 @@ recurring cases). `prompts/` holds what each is told. `examples/` has two lesson
 `determinants/` for a topic, and `two-blocks/` for a problem. They set the standard the maker copies, so a test holds
 them to what the workshop asks. The first is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice.
 
-**How:** the prompts set a high bar and explain the tools; they do not prescribe a form. When a lesson is weak, look at its
+**How:** the prompts set a high bar and explain the tools; they do not prescribe a form. A lesson on a path from zero (`zero` in its brief)
+is told that its students have no class, no exam and none of the field's words, and so are its readers (`brief.mjs`). When a lesson is weak, look at its
 `log.txt` and `session.json` first: a tool that answers badly costs more than a sentence missing in a prompt. Nothing limits time
 or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker plans, writes all parts in one turn at high effort, and corrects at low effort
 (`make.mjs`): one small step per turn took more than twice as many turns. Making one costs about $0.21 and takes 17 minutes; one that a

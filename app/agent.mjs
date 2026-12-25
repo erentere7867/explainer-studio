@@ -5,6 +5,7 @@ import { hashScreen } from '../engine/ai/board.mjs';
 import { PEN_RULES } from '../engine/ai/pen.mjs';
 import { runPythonAsync } from '../engine/ai/python.mjs';
 import { httpError } from './http.mjs';
+import { wording } from './ideas.mjs';
 import { DAY, dayOf } from './learner.mjs';
 import { GOALS, KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upcoming } from './memory.mjs';
 import { REPEATS, zoneOffset } from './reminders.mjs';
@@ -28,6 +29,14 @@ You teach in writing, right here. That is what every question, problem and "teac
 - "Draw…", "show me", or anything easier seen than said: a drawing (<draw>, below).
 - A photo: look at what it is. Their own working: go through it line by line, say what is right, quote the first line that is wrong and say why, with a hint for putting it right rather than the whole solution; end with <verdict status="right|partial|wrong" idea="the idea it is about" mistake="their slip in 3–8 words"/> (idea: its usual name, "Gauss's law"). A problem: teach it as above. An exam paper, homework sheet, slides, notes or what the teacher wrote on the board: file it (material), and answer whatever they asked about it. Say so if you cannot read it.
 - A lesson is another thing: a film of several minutes, with a voice and an animated stage. Put it before them (lesson) only when they ask for a lesson or a video, or the message says the lesson switch is on; when they name several things, pass them all. Do not offer it.
+
+SOMEONE NEW TO A FIELD
+Many come without a class or a syllabus, to learn something they know nothing about. They cannot know what to ask for, or what comes first: you lead.
+- Before you teach any of it, they have to know what it is, what people do with it, where it takes them and how one does it. Say that first, in everyday words, with something they already use.
+- Never have them choose between things they do not know yet ("algorithms, Python or logic gates?"). Ask at most one question, about themselves: what they would like to be able to do, or whether they have tried it before. Then decide for them, and say why in a sentence.
+- Then set it up: course with from_zero. The app gives them a path made for starting from nothing, in the right order and with its own lessons. A field is its ideas: do not shrink it to one tool of it.
+- Tell them what the path makes of them and what its first two or three steps are, what they need for it (a computer? nothing today?), and that the first step waits on their home page. Leave the rest of the path, dates and percentages out.
+- No code, formula, symbol or word of the field before you have said in plain words what it is. One new thing in a message. What needs a tool, you help them install, one click after the other; ask what computer they have.
 
 THEIR COURSES AND EXAMS
 - Quiz me, test me, practice, mock exam: practise.
@@ -94,7 +103,13 @@ function courseFor(c, ref) {
   return found;
 }
 const examLine = (e, today) => `${examName(e).toLowerCase()} ${e.date} (${inDays(daysBetween(today, e.date))}) [${e.id}]`;
-const ideasFrom = async (c, said, subject = '') => (said.length ? (await c.ideas.resolve(said.flatMap(c.ideas.apart), { userId: c.uid, subject })) : []);
+/** The ideas behind these names; a topic of their own courses is found by its name there, or its id. */
+async function ideasFrom(c, said, subject = '') {
+  const own = c.memory.courses(c.uid).flatMap((x) => x.ideas), theirs = (name) => own.find((id) => id === name || wording(c.ideas.nameOf(id)) === wording(name));
+  const all = said.flatMap((name) => (theirs(name) ? [{ id: theirs(name) }] : c.ideas.apart(name).map((x) => ({ name: x })))), fresh = all.filter((x) => !x.id);
+  const found = fresh.length ? await c.ideas.resolve(fresh.map((x) => x.name), { userId: c.uid, subject }) : [];
+  return all.map((x) => x.id || found.shift());
+}
 
 /** The student's lessons and uploads, newest first. */
 function library(c) {
@@ -196,9 +211,14 @@ export const TOOLS = [
   },
   {
     name: 'course',
-    description: 'Add a course (no course_id), rename one, or set what it covers. Setting what it covers plans its days.',
-    parameters: obj({ course_id: str('The course to change.'), name: str('Its name, as the student says it.'), covers: list('Everything it covers, as ideas by their usual names in syllabus order.'), replace: { type: 'boolean', description: 'covers replaces the old list instead of adding to it; also to put it in another order.' } }),
-    async run({ course_id, name, covers, replace }, c) {
+    description: 'Add a course (no course_id), rename one, or set what it covers. Setting what it covers plans its days. For someone new to a field: from_zero, and nothing else.',
+    parameters: obj({ course_id: str('The course to change.'), name: str('Its name, as the student says it.'), covers: list('Everything it covers, as ideas by their usual names in syllabus order.'), replace: { type: 'boolean', description: 'covers replaces the old list instead of adding to it; also to put it in another order.' },
+      from_zero: str('What they want to learn from nothing and what for, in their words ("computer science, just curious"; "programming, to build a small game"). The app makes the course: its name, its steps and their lessons.') }),
+    async run({ course_id, name, covers, replace, from_zero }, c) {
+      if (from_zero) {
+        const path = await c.curriculum.begin(c.uid, from_zero, c.tz);
+        return { content: `Added ${path.name} [${path.id}]. Its steps: ${path.ideas.map((id, i) => `${i + 1}. ${c.ideas.nameOf(id)}`).join('; ')}.\n${c.study.nextInWords(c.user, c.tz)}`, ui: { cards: [{ type: 'course', id: path.id }], refresh: 'memory' } };
+      }
       let course = course_id ? courseFor(c, course_id) : c.memory.addCourse(c.uid, { name }, c.tz);
       if (course_id && name) course = c.memory.updateCourse(c.uid, course.id, { name }, c.tz);
       const said = names(covers || [], 40), ids = [...new Set((await ideasFrom(c, said, course.name)).filter(Boolean))];
@@ -305,7 +325,7 @@ export function studentCard(c, summary = '') {
   const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major].filter(Boolean).join(', ');
   return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.${p.goal ? ` Here to: ${GOALS[p.goal].toLowerCase()}.` : ''}${p.minutes ? ` Studies ${p.minutes} min a day${p.rest.length ? `, never on ${p.rest.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}` : ''}.` : ''}`,
     courses.length ? 'Courses:' : 'No courses yet.',
-    ...courses.map((x) => `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set', c.study.papers(c.user, x.id).map((j) => `past exam "${j.title || j.name}"`).join(', ') || 'no past exam yet'].join('; ')}`),
+    ...courses.map((x) => { const path = c.study.onPath(c.user, x); return path ? `- ${x.name} [${x.id}]: a path for starting from nothing, ${path.done} of ${path.steps} steps done` : `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set', c.study.papers(c.user, x.id).map((j) => `past exam "${j.title || j.name}"`).join(', ') || 'no past exam yet'].join('; ')}`; }),
     `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters):${preferences.length ? '' : ' none yet.'}`,
     ...preferences.map((x) => `- ${x.text}${courses.find((k) => k.id === x.course) ? ` (${courses.find((k) => k.id === x.course).name})` : ''} [${x.id}]`),
     c.study.standing(c.user), ...(diary ? ['Lately:', diary] : []), summary && `Earlier in this conversation: ${summary}`, '</student>'].filter(Boolean).join('\n');

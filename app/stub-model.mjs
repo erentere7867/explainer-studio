@@ -12,6 +12,14 @@ const QUESTION = (idea, k) => ({ text: `A crate of mass {{m}} kg is pushed with 
 export function answer({ messages, tools }) {
   const system = messages[0].content, last = messages.at(-1), said = String(Array.isArray(last.content) ? last.content.find((x) => x.type === 'text')?.text : last.content);
   if (system.startsWith('You keep the list of ideas')) return { text: JSON.stringify(Object.fromEntries([...said.matchAll(/^(\d+)\. (.+)$/gm)].map(([, n, name]) => [n, { idea: name, subject: 'Test', needs: [] }]))) };
+  if (system.startsWith('You plan how someone new')) {
+    const want = said.split('LEARNER SAYS: ').at(-1).split('. What for')[0], had = said.split('\n').find((l) => l.toLowerCase().startsWith(`${want.toLowerCase()} from zero: `));
+    return { text: JSON.stringify(want === '???' ? {} : had ? { take: had.split(': ')[0] } : { name: want, parts: [{ name: 'See what it is', steps: [`What ${want.toLowerCase()} is`, 'Give exact steps: algorithms'] }, { name: 'Write your first programs', steps: ['Get VS Code and run your first program', 'Make it remember: variables', 'Make it choose: conditions', 'Repeat work: loops'] }, { name: 'Make something of your own', steps: ['Build a small program'] }] }) };
+  }
+  if (system.startsWith('You know what students take')) { const keys = /^KEYS[^:]*: (.+)$/m.exec(said)[1].split(', '); return { text: JSON.stringify(Object.fromEntries(keys.map((k) => [k, ['Linear algebra', 'Calculus', 'Physics', 'Circuit theory', 'Programming in C', 'General chemistry']]))) }; }
+  if (system.startsWith('You plan what a course covers')) { const name = /^COURSE: (.+)$/m.exec(said)[1]; return { text: JSON.stringify({ topics: name === 'Linear algebra' ? ['Systems of linear equations', 'Matrix multiplication', 'Determinants', 'Eigenvalues'] : [`Basics of ${name.toLowerCase()}`, `Methods of ${name.toLowerCase()}`, `Problems in ${name.toLowerCase()}`] }) }; }
+  if (system.startsWith('A student was asked a question')) { const text = said.split('THE STUDENT: ').at(-1); return { text: JSON.stringify({ option: said.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2)).find((x) => x.toLowerCase().split(' ').some((w) => w.length > 3 && text.toLowerCase().includes(w.replace(/s$/, '')))) || '' }) }; }
+  if (system.startsWith('Someone wants to learn a field')) { const f = said.split(': ').at(-1); return { text: JSON.stringify({ seen: `You have met ${f.toLowerCase()} more often than you think.`, is: `${f} is about seeing how it works.` }) }; }
   if (system.startsWith('You write practice questions')) {
     const n = Number(/Write (\d+) question/.exec(said)?.[1]) || 1, ideas = (/IDEAS[^:]*: (.+)/.exec(said)?.[1] || 'Forces').split('; ');
     return { text: Array.from({ length: n }, (_, k) => JSON.stringify(QUESTION(ideas[k % ideas.length], `${Date.now() % 1e6}${k}`))).join('\n') };

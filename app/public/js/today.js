@@ -43,7 +43,8 @@ function planStart(exam) {
   const course = exam?.course || store.memory?.courses[0];
   if (!course) {
     return h('div', { class: 'list' }, STARTERS.map((q) => item({ title: q, end: icon('chevron'), onclick: () => askAgent(q) })),
-      item({ title: 'Add your syllabus', sub: 'And get a plan up to your exam', end: icon('chevron'), onclick: () => go('/welcome?at=material') }));
+      store.memory?.profile.goal === 'learn' ? item({ title: 'Choose something to learn', sub: 'And get a path that starts from zero', end: icon('chevron'), onclick: () => go('/welcome?step=field') })
+        : item({ title: 'Add your syllabus', sub: 'And get a plan up to your exam', end: icon('chevron'), onclick: () => go('/welcome?step=courses') }));
   }
   if (course.covers.length) {
     const ahead = store.study.days.find((d) => d.steps.length)?.steps[0];
