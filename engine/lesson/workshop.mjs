@@ -31,13 +31,17 @@ export function quizFault(raw, parts = Infinity) {
     if (!Number.isInteger(q.answer) || !q.options[q.answer]) return `${at}"answer" is the index of the right option, from 0`;
     if (!Number.isInteger(q.part) || q.part < 1 || q.part > parts) return `${at}"part" is the number of the part that explains it, from 1`;
   }
-  return quiz.every((q) => q.answer === quiz[0].answer) ? 'the right answer is always in the same place: mix them' : '';
+  if (quiz.every((q) => q.answer === quiz[0].answer)) return 'the right answer is always in the same place: mix them';
+  const telling = quiz.flatMap((q, i) => (q.options[q.answer].length > 1.6 * Math.max(20, ...q.options.filter((_, k) => k !== q.answer).map((o) => o.length)) ? [i + 1] : []));
+  return telling.length > 1 ? `in questions ${telling.join(', ')} the right answer is far longer than the others, which gives it away: make them alike` : '';
 }
 
-/** Sums written on the stage that are false: [{ t, what }]. */
-function falseSums(lesson) {
+const CODE = /[\^_]\{|[\w)]\^[\w({-]|\\[A-Za-z]{2,}|\blambda\s*=/;
+/** What is written wrong on the stage, false sums and formulas left as code: [{ t, what }]. */
+export function miswritten(lesson) {
   const written = lesson.things.filter((x) => x.kind === 'math' || x.kind === 'text').flatMap((x) => [[x.b, x.said], ...(x.tr?.said || []).map(([t, , said]) => [t, said])]);
-  return written.flatMap(([t, said]) => wrongSums([said]).map((w) => ({ t, what: `this sum is false: ${w.find} (it is${w.replace.slice(w.replace.lastIndexOf(' '))})` })));
+  const code = lesson.things.filter((x) => x.kind === 'text' && !String(x.said).includes('$') && CODE.test(x.said)).map((x) => ({ t: x.b, what: `"${x.said.slice(0, 60)}" stands there as code: write it in $…$` }));
+  return [...code, ...written.flatMap(([t, said]) => wrongSums([said]).map((w) => ({ t, what: `this sum is false: ${w.find} (it is${w.replace.slice(w.replace.lastIndexOf(' '))})` })))];
 }
 
 /** The code of a lesson, in the order it runs. */
@@ -66,7 +70,7 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish })
     const r = await studio.run(files());
     if (r.error) return (now = r);
     const { problems, roomy } = await studio.inspect(r.lesson);
-    return (now = { ...r, problems: [...falseSums(r.lesson), ...problems], roomy });
+    return (now = { ...r, problems: [...miswritten(r.lesson), ...problems], roomy });
   }
   const played = () => { if (!now?.lesson) throw no(report()); return now.lesson; };
   const partAt = (t) => now.lesson.parts.findLastIndex((p) => t >= p.t - 0.01), where = (t) => `part ${partAt(t) + 1}, ${clock(t)}`;
