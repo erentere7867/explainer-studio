@@ -12,7 +12,7 @@ const ASSET_FILE = /^\/node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat
 const ENGINE = ['stage/player.js', 'stage/timeline.mjs', 'stage/space.mjs', 'shared/pen.mjs', 'shared/text.mjs'].map((f) => `/engine/${f}`); // the engine's modules that the app runs too
 const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js', '/js/plus.js'];
 
-export function createMediaRoutes({ config, jobs }) {
+export function createMediaRoutes({ config, jobs, auth }) {
   const { ROOT, DATA } = config;
 
   // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, while
@@ -96,7 +96,7 @@ export function createMediaRoutes({ config, jobs }) {
     if (pub) {
       const file = join(PUBLIC, pub[1]);
       // The service worker is checked on every visit, so a deploy reaches it at once.
-      await serveFile(req, res, file, pub[1].startsWith('css/') ? { cacheControl: await appCache(url, file) } : pub[1] === 'sw.js' ? { cacheControl: 'no-cache' } : {});
+      await serveFile(req, res, file, /^(css|js)\//.test(pub[1]) ? { cacheControl: await appCache(url, file) } : pub[1] === 'sw.js' ? { cacheControl: 'no-cache' } : {});
       return true;
     }
     const font = FONT.exec(url.pathname);
@@ -106,7 +106,8 @@ export function createMediaRoutes({ config, jobs }) {
 
   async function route(req, res, url, user) {
     const p = url.pathname;
-    if (p === '/') { sendHtml(res, 200, await appShell(), { 'Cache-Control': 'no-store' }); return true; }
+    // X-Shell tells sw.js this is the app and not the sign-in page, which has the same address.
+    if (p === '/') { auth.tellPage(req, res, user); sendHtml(res, 200, await appShell(), { 'Cache-Control': 'no-store', 'X-Shell': '1' }); return true; }
     const app = APP_FILE.exec(p);
     if (app) { const file = join(PUBLIC, app[1]); await serveFile(req, res, file, { cacheControl: await appCache(url, file) }); return true; }
     const asset = ASSET_FILE.test(p) && !p.includes('..');

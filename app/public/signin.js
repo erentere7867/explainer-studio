@@ -7,6 +7,8 @@ const err = $('si-err'), note = $('si-note');
 let email = '', hasPassword = false, resendAt = 0, timer = 0;
 let signupPassword = '';  // held only between "create account" and its email code
 
+try { localStorage.removeItem('es-home'); } catch {} // what Home kept for whoever was signed in here before (js/store.js)
+
 // What the app does, drawn: another subject every day.
 const board = document.querySelector('.si-board');
 board.innerHTML = WELCOME_BOARDS[new Date().getDate() % WELCOME_BOARDS.length][2];

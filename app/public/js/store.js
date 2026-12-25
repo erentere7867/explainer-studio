@@ -1,4 +1,6 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
+import { localDay } from './dom.js';
+
 const listeners = new Set();
 /** jobs: what they sent in; lessons: those they opened, the latest first. */
 export const store = { jobs: [], lessons: [], loaded: false, account: null, memory: null, study: null };
@@ -6,7 +8,7 @@ export const store = { jobs: [], lessons: [], loaded: false, account: null, memo
 export const STATUS = { new: 'Not started', weak: 'Needs work', learning: 'Learning', fading: 'Fading', secure: 'Secure' };
 
 export function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
-const emit = () => listeners.forEach((f) => f(store));
+const emit = () => { listeners.forEach((f) => f(store)); clearTimeout(keeping); keeping = setTimeout(keepHome, 1000); };
 
 export const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 export const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -23,7 +25,7 @@ export function friendly(e) {
 
 export async function apiFetch(path, opts = {}) {
   const r = await fetch(path, opts);
-  if (r.status === 401) { location.reload(); throw new Error('signed out'); }
+  if (r.status === 401) { signedOut(); throw new Error('signed out'); }
   return r;
 }
 
@@ -97,6 +99,7 @@ function setLibrary({ jobs, lessons = [] }) {
   const mine = new Map(store.jobs.map((j) => [j.id, j])), next = jobs.map((j) => newer(mine.get(j.id), j));
   const changed = !store.loaded || jobsChanged(store.jobs, next) || JSON.stringify(lessons) !== JSON.stringify(store.lessons);
   Object.assign(store, { jobs: next, lessons });
+  fresh.library = true;
   if (changed) { store.loaded = true; emit(); }
 }
 
@@ -192,8 +195,9 @@ export async function loadAccount() {
 // What the student told the app, and what it worked out from their work.
 const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit(); };
 const setCourseTo = (course) => { remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) }); loadStudy({ force: true }).catch(() => {}); return course; };
-const inMemory = (path, method, body) => apiJson(`/api/memory/${path}?tz=${tz()}`, method, body);
-export async function loadMemory() { try { store.memory = await api(`/api/memory?tz=${tz()}`); emit(); } catch (e) { console.warn(e); } }
+const inMemory = async (path, method, body) => { await memoryFlight; return apiJson(`/api/memory/${path}?tz=${tz()}`, method, body); }; // after the answer on its way, which would undo the change on screen
+let memoryFlight = null;
+export const loadMemory = () => (memoryFlight = api(`/api/memory?tz=${tz()}`).then((d) => { store.memory = d; fresh.memory = true; emit(); }).catch((e) => console.warn(e)));
 export const saveProfile = async (patch) => remember(await inMemory('profile', 'PATCH', patch));
 export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const savePassword = async (body) => { store.account = await apiJson('/api/account/password', 'POST', body); emit(); };
@@ -212,18 +216,69 @@ export const removeExam = async (examId) => setCourseTo((await inMemory(`exams/$
 export const addPreference = async (text) => remember({ preferences: [...store.memory.preferences, (await inMemory('preferences', 'POST', { text })).preference] });
 export async function dropPreference(id) { await inMemory(`preferences/${id}`, 'DELETE'); remember({ preferences: store.memory.preferences.filter((x) => x.id !== id) }); }
 
-// The days ahead, the ideas and where they stand: worked out by the server on every visit, never kept here.
+// The days ahead, the ideas and where they stand: worked out by the server on every visit.
 let studyAt = 0, studyFlight = null;
 export function loadStudy({ force = false } = {}) {
   if (!force && store.study && Date.now() - studyAt < 60e3) return Promise.resolve(store.study);
   if (!force && studyFlight) return studyFlight;
-  const flight = studyFlight = api(`/api/study?tz=${tz()}`).then((d) => { if (studyFlight === flight) { store.study = d; studyAt = Date.now(); emit(); } return d; }).finally(() => { if (studyFlight === flight) studyFlight = null; });
+  const flight = studyFlight = api(`/api/study?tz=${tz()}`).then((d) => { if (studyFlight === flight) { store.study = d; studyAt = Date.now(); fresh.study = true; emit(); } return d; }).finally(() => { if (studyFlight === flight) studyFlight = null; });
   return flight;
 }
 export const ideaOf = (id) => store.study?.ideas.find((x) => x.id === id) || null;
 
-export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
-export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
+// What Home shows, kept on this device: opening the app again draws it at once, and the server's answers then replace it.
+// Only Home draws it; a page that needs more waits for the server. It is the student's own, so it goes when they sign out,
+// and is drawn only while the server's `uid` cookie names the student it was kept for.
+const HOME = 'es-home', fresh = { memory: false, study: false, library: false };
+let keeping = 0, drawn = null;
+const signedInAs = () => /(?:^|; )uid=([^;]+)/.exec(document.cookie)?.[1];
+/** The part of the state Home draws, and nothing else. */
+export function homePart() {
+  const { memory, study, jobs, lessons } = store, ready = lessons.filter((l) => l.status === 'ready');
+  const days = study.days.slice(0, Math.max(7, 1 + study.days.findIndex((d) => d.steps.length))); // the week, and the next day with work
+  const shown = new Set([...days.flatMap((d) => d.steps.flatMap((s) => s.ideas)), ...memory.courses.filter((c) => c.path).flatMap((c) => c.covers.map((x) => x.id))]);
+  return { memory: { profile: { onboarded: memory.profile.onboarded, rest: memory.profile.rest, goal: memory.profile.goal }, courses: memory.courses, preferences: [] },
+    study: { days, done: study.done, studied: study.studied, ready: study.ready, ideas: study.ideas.filter((x) => shown.has(x.id)).map(({ id, name, status }) => ({ id, name, status })) },
+    jobs: jobs.slice(0, 1).map(({ id }) => ({ id })), lessons: ready.filter((l, i) => i < 3 || l === unfinished()) };
+}
+/** The lesson to go on with: the latest one left part way. */
+export const unfinished = () => store.lessons.find((l) => l.status === 'ready' && !l.done && l.t > 5);
+function keepHome() {
+  const user = signedInAs();
+  if (user && store.account?.user.id === user && Object.values(fresh).every(Boolean) && store.memory.profile.onboarded) setPref(HOME, { user, on: localDay(), ...homePart() });
+}
+/** Before a page is drawn: Home gets what was kept in place of what the server has not said yet, any other page does not. */
+export function useKept(home) {
+  let kept = home ? pref(HOME, null) : null;
+  if (kept && kept.user !== signedInAs()) { localStorage.removeItem(HOME); kept = null; }
+  const today = localDay(), days = kept?.study.days.filter((d) => d.date >= today) || [];
+  if (days[0]?.date !== today) kept = null; // no plan for today in it
+  else Object.assign(kept.study, { days, done: kept.on === today ? kept.study.done : [] });
+  if (!fresh.memory) store.memory = kept?.memory || null;
+  if (!fresh.study) store.study = kept?.study || null;
+  if (!fresh.library) {
+    for (const part of ['jobs', 'lessons']) {
+      const own = store[part].filter((x) => !drawn?.[part].includes(x)); // sent in or asked for since the app was opened
+      store[part] = [...own, ...(kept?.[part] || []).filter((x) => !own.some((o) => o.id === x.id))];
+    }
+    store.loaded = Boolean(kept);
+  }
+  drawn = kept;
+}
+/** For when what was kept cannot be drawn, say because an older version kept it. Whether there was anything to drop. */
+export function dropKept() {
+  const had = pref(HOME, null);
+  if (had) localStorage.removeItem(HOME);
+  return Boolean(had);
+}
+/** To the sign-in page, at an address sw.js always asks the server for, with nothing of the student left on this device. */
+async function signedOut() {
+  document.cookie = 'uid=; Path=/; Max-Age=0'; // no other tab keeps anything either
+  try { localStorage.removeItem(HOME); await caches.delete('shell'); } catch {}
+  location.replace('/?out');
+}
+export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); await signedOut(); }
+export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} await signedOut(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
 export const theme = () => { try { return localStorage.getItem('es-theme') || 'dark'; } catch { return 'dark'; } };
 export function setTheme(t) {

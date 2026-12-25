@@ -73,7 +73,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch; words
 and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps, and opens the lesson on an idea or a problem: `learn`, `solve`),
 `exam-sheet.js` (adding an exam), `welcome-boards.js` (the drawings of the sign-in page, and `drawBoard`, which draws any of them line by line), `dom.js` (`h()` builds elements, `item()` a row of a list, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
-bar), `notify.js` (push).
+bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the device, shows pushed reminders).
 
 **How:**
 - A view is `export function xView(root, ...args)`. It renders into `root` and returns a cleanup function that removes
@@ -94,6 +94,12 @@ bar), `notify.js` (push).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
+- Opening the app again does not wait for the network. `sw.js` keeps the app's page with the files it names (never an API
+  answer) and answers `/` with it while it fetches the server's page for the next time. So the first open after a deploy
+  still runs the version before it: an API change must work with the last version's client. `store.js` keeps what Home shows
+  (`homePart`, in localStorage); `route()` calls `useKept`, so only Home draws it, until the server answers. Something new on
+  Home must be added to `homePart`, or Home won't notice when it changes. The `uid` cookie (`auth.mjs`) says whose it is;
+  signing out, a 401 and the sign-in page remove it.
 
 ## Server — `app/`
 

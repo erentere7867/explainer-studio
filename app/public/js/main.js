@@ -14,7 +14,7 @@ import { countdown, daysTo, examLabel } from './plan.js';
 import { openPlus } from './plus.js';
 import { openAccountSheet } from './sheets.js';
 import { studyView } from './study.js';
-import { colourOf, listen, loadAccount, loadMemory, loadStudy, store, subscribe } from './store.js';
+import { colourOf, dropKept, listen, loadAccount, loadMemory, loadStudy, store, subscribe, useKept } from './store.js';
 import { initial } from './top.js';
 
 const app = document.getElementById('app'), nav = document.getElementById('nav');
@@ -36,7 +36,7 @@ function drawSide() {
   const due = store.study?.days[0]?.steps.find((s) => s.kind === 'review')?.ideas.length || 0, list = store.memory?.courses || [], user = store.account?.user;
   for (const el of nav.querySelectorAll('.nav-badge')) { el.hidden = !due; el.textContent = due > 9 ? '9+' : String(due); }
   fill(account, initial(), h('span', { class: 'nav-label' }, user?.name || 'Your account'));
-  const key = JSON.stringify([list, store.study?.ready]);
+  const key = JSON.stringify([list, list.map(readyOf)]);
   if (key !== drawnCourses) {
     drawnCourses = key;
     fill(courses, h('div', { class: 'side-head' }, 'Courses', h('button', { class: 'icon-btn', 'aria-label': 'Add or edit courses', onclick: editCourses }, icon('plus'))), list.map((c) => {
@@ -67,12 +67,16 @@ export function go(path, { replace = false } = {}) {
 }
 
 function route() {
+  try { show(); } catch (e) { if (!dropKept()) throw e; show(); }
+}
+function show() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?'), params = new URLSearchParams(query);
   leave?.(); leave = null;
   document.getElementById('layer').replaceChildren();
   document.querySelectorAll('.toast, .menu').forEach((x) => x.remove());
   document.querySelectorAll('.popover').forEach((x) => x.close?.());
   let m, welcome = false, onHome = false;
+  useKept(path === '/');
   if ((m = /^\/l\/([a-f0-9]{12})$/.exec(path))) leave = lessonView(app, m[1]);
   else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
   else if ((m = /^\/s\/([a-f0-9]{12})$/.exec(path))) leave = sheetView(app, m[1]);
@@ -118,6 +122,7 @@ function fitHomeScreenApp() {
 }
 fitHomeScreenApp();
 addEventListener('resize', fitHomeScreenApp);
+addEventListener('load', () => navigator.serviceWorker?.register('/sw.js').catch(() => {})); // opens the app from this device next time
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 route();
 listen();
