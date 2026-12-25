@@ -362,6 +362,20 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       await page.locator('.ask textarea').fill('hello there');
       await page.locator('.ask .send').click();
       await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].some((m) => m.textContent.includes('You said: hello there')));
+      // An answer that streams in looks at every step as if it were rendered at once, and what already stands stays the same element.
+      assert.deepEqual(await page.evaluate(async () => {
+        const { createStreamRenderer } = await import('/js/reply.js');
+        const text = 'So $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
+        let formula;
+        for (let i = 1; i <= text.length; i++) {
+          const whole = document.createElement('div');
+          stream.flush([{ text: text.slice(0, i) }]);
+          createStreamRenderer(whole).flush([{ text: text.slice(0, i) }]);
+          if (!el.isEqualNode(whole)) wrong.push(i);
+          formula ||= el.querySelector('li .tex');
+        }
+        return { wrong, kept: el.contains(formula) };
+      }), { wrong: [], kept: true });
       // A lesson from the box opens on its page and says it is being made, or plays.
       await page.getByRole('button', { name: /make it a lesson/ }).click();
       await page.getByRole('menuitemradio').click();
