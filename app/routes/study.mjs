@@ -7,7 +7,7 @@ import { clip } from '../sqlite.mjs';
 
 const CHOICES = { goals: GOALS, levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
 
-export function createStudyRoutes({ memory, study, ideas, jobs, lessons }) {
+export function createStudyRoutes({ memory, study, ideas, curriculum, jobs, lessons }) {
   return async function handleStudyRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id, tz = clampTz(url.searchParams.get('tz')), is = (method, path) => req.method === method && p === path;
     if (is('GET', '/api/study')) return reply(res, 200, study.overview(user, tz));
@@ -20,7 +20,7 @@ export function createStudyRoutes({ memory, study, ideas, jobs, lessons }) {
     if (!p.startsWith('/api/memory')) return false;
 
     const body = () => readJson(req, 32 * 1024), gone = () => reply(res, 404, { error: 'not found' });
-    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), named = (c) => c && { ...c, covers: c.ideas.map((id) => ({ id, name: ideas.nameOf(id) })) };
+    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), named = (c) => c && { ...c, covers: c.ideas.map((id) => ({ id, name: ideas.nameOf(id) })), path: study.onPath(user, c) ? curriculum.parts(lessons.subjectOf(c)) : null };
     const all = () => { const m = memory.get(uid, tz); return { ...m, courses: m.courses.map(named) }; };
     if (is('GET', '/api/memory')) return reply(res, 200, { ...all(), choices: CHOICES });
     if (is('PATCH', '/api/memory/profile')) { memory.setProfile(uid, await body()); return reply(res, 200, all()); }

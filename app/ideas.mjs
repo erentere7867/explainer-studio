@@ -30,6 +30,9 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     need: q('INSERT OR IGNORE INTO idea_needs (idea, needs) VALUES (?, ?)'),
     find: q('SELECT idea FROM idea_names WHERE name = ?'), get: q('SELECT id, name, subject FROM ideas WHERE id = ?'),
     all: q('SELECT id, name, subject FROM ideas ORDER BY pos'), needs: q('SELECT idea, needs FROM idea_needs'),
+    // (the steps of a path are ideas only that path teaches: no other name is ever filed under one)
+    filed: q("SELECT name FROM ideas WHERE id NOT IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos LIMIT ?"),
+    steps: q("SELECT id, subject FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos"),
   };
   const add = (name, { subject = '', needs = [], by = 'seed' } = {}) => {
     const known = st.find.get(wording(name))?.idea, id = known || idOf(name);
@@ -64,7 +67,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     if (fresh.length && llm) {
       try {
         // The list is sent whole and in a fixed order, so all but the names is read from the provider's prompt cache.
-        const ideas = st.all.all().slice(0, LISTED), known = ideas.map((x) => x.name).join('\n');
+        const known = st.filed.all(LISTED).map((x) => x.name).join('\n');
         const r = await complete(llm, { stage: 'ideas', system: `${FILE_SYSTEM}\n\nIDEAS\n${known}`, json: true, maxTokens: 200 + 80 * fresh.length, effort: 'none',
           messages: [{ role: 'user', content: `${subject ? `SUBJECT: ${clip(subject, 60)}\n` : ''}NAMES\n${fresh.map((n, i) => `${i + 1}. ${n}`).join('\n')}` }] });
         onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
@@ -80,8 +83,16 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     return list.map((n) => find(n) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
   }
 
+  // A path (app/curriculum.mjs) is the ideas of a subject of its own, in order: "Computer science from zero".
+  const path = (name) => st.steps.all().filter((x) => x.subject === name).map((x) => x.id);
+  function addPath(name, titles) {
+    const subject = `${clip(name, 30)} from zero`;
+    if (!path(subject).length) tx(() => { for (const title of titles.map((x) => clip(x, 60)).filter(Boolean)) { const own = `${subject} ${title}`; st.add.run(idOf(own), title, subject); st.name.run(wording(own), idOf(own), title, 'path', Date.now()); } });
+    return subject;
+  }
+
   return {
-    resolve, find, apart, needsOf, get: (id) => st.get.get(String(id ?? '')) || null,
+    resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get: (id) => st.get.get(String(id ?? '')) || null,
     nameOf: (id) => st.get.get(String(id ?? ''))?.name || '', all: () => st.all.all(),
   };
 }

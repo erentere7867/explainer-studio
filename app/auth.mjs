@@ -94,6 +94,21 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     db.createSession({ tokenHash: sha(token), userId: user.id, expiresAt: now() + SESSION_DAYS * 864e5 });
     setCookie(req, res, `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
   }
+  const BACK = 'back'; // the owner's own session, while they look at the app as a new student
+  /** Signs this browser in as `user`, and keeps the session it had for `comeBack`. */
+  function lookAs(req, res, user) {
+    setCookie(req, res, `${BACK}=${encodeURIComponent(readCookie(req, 'sid'))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+    startSession(req, res, user);
+  }
+  /** Ends that, and returns whose session this browser is in again (null: there is none to go back to). */
+  function comeBack(req, res) {
+    const sid = readCookie(req, BACK), own = sid && db.sessionUser(sha(sid));
+    if (!own) return null;
+    endSession(req, res);
+    setCookie(req, res, `${BACK}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    setCookie(req, res, `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
+    return own;
+  }
   function endSession(req, res) {
     const sid = readCookie(req, 'sid');
     if (sid) db.deleteSession(sha(sid));
@@ -284,5 +299,5 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return userForIdentity(provider, who);
   }
 
-  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, startEmail, verifyEmail, continueEmail, registerPassword, loginPassword, setPassword, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
+  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, lookAs, comeBack, startEmail, verifyEmail, continueEmail, registerPassword, loginPassword, setPassword, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
 }

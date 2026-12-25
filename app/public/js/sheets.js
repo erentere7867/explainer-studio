@@ -1,10 +1,11 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
+import { comeBack, openDevTools } from './dev.js';
 import { calm, fill, h, icon, item, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
 import { planPart } from './plus.js';
-import { STATUS, api, colourOf, deleteAccount, dropIdea, fetchMetrics, friendly, getSetting, ideaOf, loadAccount, loadStudy, logout, refresh, saveName, savePassword, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { STATUS, api, colourOf, deleteAccount, dropIdea, friendly, getSetting, ideaOf, loadAccount, loadStudy, logout, refresh, saveName, savePassword, setSetting, setTheme, store, theme, titleOf } from './store.js';
 import { initial } from './top.js';
 
 const layer = () => document.getElementById('layer');
@@ -60,7 +61,7 @@ export function renamePrompt({ title, label, value, onSave }) {
 // Settings: one row per choice (what it is, then its control), grouped by what it changes.
 const rowText = (label, hint) => h('span', { class: 'set-text' }, h('b', {}, label), hint ? h('small', {}, hint) : null);
 
-const toggleRow = (label, hint, on, onChange) => h('label', { class: 'set-row' }, rowText(label, hint), h('input', { type: 'checkbox', role: 'switch', class: 'toggle', checked: on, onchange: (e) => onChange(e.target.checked) }));
+export const toggleRow = (label, hint, on, onChange) => h('label', { class: 'set-row' }, rowText(label, hint), h('input', { type: 'checkbox', role: 'switch', class: 'toggle', checked: on, onchange: (e) => onChange(e.target.checked) }));
 
 // Study reminders as notifications on this device: the switch shows what the device really does.
 function notificationRow() {
@@ -191,11 +192,7 @@ function passwordSheet({ hasPassword, onSaved }) {
 
 export function openAccountSheet() {
   const box = h('div', { class: 'list account' });
-  let metrics = null;
   const away = (f) => () => { close(); f(); };
-  const cost = (m) => h('details', { class: 'dev-disclosure' }, h('summary', {}, `What the AI cost in 30 days: $${m.usd.toFixed(2)}`), h('div', { class: 'dev-metrics' },
-    h('div', {}, `${m.lessons.made} lessons made${m.lessons.usd == null ? '' : `, usually $${m.lessons.usd.toFixed(3)} and ${Math.round(m.lessons.took)} min each`}.`),
-    h('div', {}, m.stages.map((s) => h('div', { class: 'dev-stage-row' }, h('span', { class: 'mono' }, s.kind), h('span', { class: 'muted tabular' }, `${s.calls} calls, ${s.cachedPct}% cached, ${(s.ms / 1000).toFixed(1)} s`), h('b', { class: 'mono' }, `$${s.usd.toFixed(4)}`))))));
   const draw = () => {
     const acc = store.account;
     if (!acc) return fill(box, skel(72), skel(120));
@@ -206,7 +203,7 @@ export function openAccountSheet() {
       isOwner ? null : planPart(acc, () => close()),
       h('div', { class: 'group' }, h('h3', {}, 'So far'), h('div', { class: 'stats' }, stat(study?.streak, 'days in a row'), stat(store.lessons.filter((l) => l.done).length, 'lessons watched'),
         stat(study?.ideas.reduce((n, x) => n + x.tries, 0), 'questions answered'), stat(study?.ideas.filter((x) => x.status === 'secure').length, 'topics secure'))),
-      h('div', { class: 'list links' }, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
+      h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(openDevTools)) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', comeBack) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
         link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, onSaved: draw })),
         h('a', { class: 'item', href: '/api/account/export', download: 'grademaxx-data.json' }, h('span', { class: 'what' }, h('b', {}, 'Download my data')))),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn secondary sm', onclick: logout }, 'Sign out'), isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => {
@@ -214,7 +211,6 @@ export function openAccountSheet() {
         confirmSheet({ title: 'Delete your account?', confirm: 'Delete account', onConfirm: deleteAccount,
           message: `This removes your lessons, notes, courses and progress for good.${elsewhere ? ` It does not cancel Plus: you pay for it in ${elsewhere}, so cancel it there first.` : acc.subscription ? ' Plus is cancelled with it, and you are not charged again.' : ''}` });
       } }, 'Delete account')),
-      metrics ? cost(metrics) : null,
       h('p', { class: 'muted small' }, h('a', { href: '/terms', target: '_blank' }, 'Terms'), ' · ', h('a', { href: '/privacy', target: '_blank' }, 'Privacy')));
   };
   const close = sheet({ title: 'Your account', body: box });
@@ -222,7 +218,6 @@ export function openAccountSheet() {
   const again = () => { if (box.isConnected) draw(); };
   loadAccount().then(again);
   loadStudy().then(again).catch(() => {});
-  if (store.account?.plan.id === 'owner') fetchMetrics(30).then((m) => { metrics = m; again(); }).catch(() => {});
 }
 
 /** What the app knows about one idea: how well it is known, the slips made on it, its lessons, and the two things to do. */

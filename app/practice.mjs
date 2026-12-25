@@ -12,6 +12,7 @@ import { clip, openSqlite } from './sqlite.mjs';
 const KEEP_ROUNDS = 60, ALIKE = 3, TRIED = 6, HOPELESS = 0.8;
 const READY = 4, FILLS = 2; // questions kept ready for an idea at a level (a round's worth), and how often they are written ahead, ever
 const inLanguage = (language) => (language === 'en' ? '' : ` Write the question and steps in ${language === 'tr' ? 'Turkish' : language}.`);
+const within = (taught) => taught && ` The student started from nothing and knows only what these lessons showed; ask nothing else: ${taught}`;
 
 /** What a page may see of a question: never its steps, answer or mistakes. */
 const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)) });
@@ -57,7 +58,8 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
   }
 
   // ── Questions written ahead, for every student ────────────────────────────────────────────────
-  const levelOf = (s, now) => { const m = mastery(s, now); return m < 0.4 ? 1 : m < 0.75 ? 2 : 3; };
+  /** Who wants to be the top student gets harder questions (and, from the bank, no choices to lean on). */
+  const levelOf = (s, goal, now) => { const m = mastery(s, now); return Math.min(3, (m < 0.4 ? 1 : m < 0.75 ? 2 : 3) + (goal === 'top' ? 1 : 0)); };
   const ahead = [];
   let filling = null, quiet = 0; // until when nothing is tried, because there is no credit
   /** Has an idea's questions at a level written before anyone asks, one idea at a time. What may not be written now is
@@ -70,13 +72,13 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     while ((filling = ahead.shift() || null)) await fill(filling).catch((e) => log(`questions ahead: ${e.message}`));
   }
   async function fill(x) {
-    const { idea, language, level, lesson } = x, had = st.texts.all(idea, language), n = READY - had.filter((y) => y.level === level).length, fills = st.fills.get(idea, language, level)?.n || 0;
+    const { idea, language, level, lesson, taught = '' } = x, had = st.texts.all(idea, language), n = READY - had.filter((y) => y.level === level).length, fills = st.fills.get(idea, language, level)?.n || 0;
     if (n <= 0 || fills >= FILLS || isDear(llm) || Date.now() < quiet || overBudget() || [...busy.values()].some((on) => on.includes(idea))) return;
     st.filled.run(idea, language, level, fills + 1); // before the call, so that no crash or restart makes it endless
     x.stop = new AbortController();
     try {
       const name = ideas.nameOf(idea), w = await writeTemplates({ llm, n, signal: x.stop.signal, log,
-        request: questionRequest({ ideas: [name], level, asked: had.map((y) => y.text), about: `${name}.${inLanguage(language)}`, method: lesson?.method }),
+        request: questionRequest({ ideas: [name], level, asked: had.map((y) => y.text), about: `${name}.${inLanguage(language)}${within(taught)}`, method: lesson?.method }),
         onTemplate: (t) => { keep(t, { idea, level, language, lesson: lesson?.key }); } });
       await w.rest;
       usage({ userId: 'app', kind: 'practice', model: llm, usage: w.usage, ms: w.ms });
@@ -91,8 +93,8 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
    * mode: practice | review | exam (an exam gives no hints and is marked at the end). `like`: how their course is examined
    * (study.examined); its questions are then written after the real ones, and only those are used.
    */
-  async function start(user, { ideas: about = [], mode = 'practice', count = 4, title = '', lesson = null, course = '', like = null, minutes = null, signal, onQuestion = () => {} }) {
-    const uid = user.id, states = learner.states(uid), now = Date.now(), language = memory.get(uid).profile.language, at = (id) => levelOf(states.get(id), now);
+  async function start(user, { ideas: about = [], mode = 'practice', count = 4, title = '', lesson = null, course = '', taught = '', like = null, minutes = null, signal, onQuestion = () => {} }) {
+    const uid = user.id, states = learner.states(uid), now = Date.now(), { language, goal } = memory.get(uid).profile, at = (id) => levelOf(states.get(id), goal, now);
     if (!about.length) throw httpError(400, 'Name an idea to practise.');
     const round = { id: randomBytes(5).toString('hex'), at: now, mode, title, course, ideas: about, questions: [] };
     const ok = allow(user), own = lesson?.key || (ok.ok && like?.key) || '', choices = own === like?.key ? like.choices : null;
@@ -129,7 +131,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
           const spare = [], add = async (row) => { const x = await draw(row, { mc: pick(round.questions.length % 2 === 0) }); if (x) await give(x); };
           const w = await writeTemplates({ llm, n: missing, signal, log,
             request: questionRequest({ ideas: wanted.map(ideas.nameOf), level: at(wanted[0]), asked: askedTexts, learner: standing({ states, slips: learner.slips(uid), nameOf: ideas.nameOf, now }),
-              about: `${title}${course ? ` (${course})` : ''}.${inLanguage(language)}`, ...(lesson ? { method: lesson.method } : choices != null && { like }) }),
+              about: `${title}${course ? ` (${course})` : ''}.${inLanguage(language)}${within(taught)}`, ...(lesson ? { method: lesson.method } : choices != null && { like }) }),
             onTemplate: async (t) => {
               const id = wanted.find((x) => ideas.find(t.idea) === x || ideas.nameOf(x).toLowerCase() === t.idea.toLowerCase()) || wanted[0];
               const row = { id: keep(t, { idea: id, level: at(id), language, lesson: own }), idea: id, body: JSON.stringify(t) };
@@ -146,7 +148,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     save(uid, round);
     st.prune.run(uid, uid, KEEP_ROUNDS);
     // Too few left that this student has not seen: a level up is written while they work on these.
-    if (choices == null) for (const id of new Set(round.questions.map((x) => x.idea))) if (shelf.get(id).filter((x) => !lately.has(x.id)).length < each) prepare({ idea: id, language, level: Math.min(3, at(id) + 1), lesson });
+    if (choices == null) for (const id of new Set(round.questions.map((x) => x.idea))) if (shelf.get(id).filter((x) => !lately.has(x.id)).length < each) prepare({ idea: id, language, level: Math.min(3, at(id) + 1), lesson, taught });
     return { id: round.id, mode, title, ...(round.seconds && { seconds: round.seconds }), questions: round.questions.map(shown) };
   }
 
@@ -172,7 +174,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     keep, start,
     /** A student opened the lesson every student has on an idea: its first round of questions is written while they watch. */
     opened(uid, { key, idea, method }) {
-      const language = memory.get(uid).profile.language, level = levelOf(learner.states(uid).get(idea), Date.now());
+      const { language, goal } = memory.get(uid).profile, level = levelOf(learner.states(uid).get(idea), goal, Date.now());
       if (st.of.all(idea, language, level + 1, key).length < READY) prepare({ idea, language, level, lesson: { key, method } });
     },
     /** A reply, a hint or giving up. Two tries; the slip behind a wrong value is named when the question knows it. */
@@ -253,8 +255,9 @@ export function createPracticeRoutes({ practice, ideas, learner, study, lessons 
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);
       const n = Math.max(1, Math.min(12, Number(body.count) || (mode === 'exam' ? 8 : Math.max(4, Math.min(6, about.length)))));
       const title = clip(body.title, 80) || (about.length === 1 ? ideas.nameOf(about[0]) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
+      const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(user.id, id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
       const like = course && !lesson ? study.examined(user, course.id, about) : null;
-      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
+      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
         onQuestion: (question, round) => write({ type: 'question', round: round.id, question }) }) });
     } catch (e) {
       if (!e.status && !abort.signal.aborted) console.error(`practice: ${e.stack || e.message}`);

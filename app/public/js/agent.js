@@ -14,6 +14,7 @@ export function ask(message, course = null, extra = {}) { first = { message, cou
 
 function starters() {
   const exam = nextExam(), course = exam?.course || store.memory?.courses?.[0], field = store.memory?.profile.major;
+  if (course?.path) return ['What should I do today?', `What will I be able to do after ${course.name}?`, 'Explain my next step in simple words', 'Help me set up what I need'];
   return course ? [`Plan my days for ${course.name}`, 'What should I do today?', `Quiz me on ${course.name}`, 'Explain what I got wrong last time']
     : [...(field ? [`What should I learn first in ${field}?`, `Quiz me on ${field}`] : ['Why does demand push prices up?', 'Quiz me on the human heart']), 'Add my courses and exam dates', 'Help me with my homework'];
 }

@@ -1,5 +1,5 @@
-// What the maker, the sketchers and the readers are told about a lesson. A brief: { topic, subject, level, notebook, lessons, needs },
-// and for a lesson made out of another `source`, about one problem `question`, for one student's wish `request`.
+// What the maker, the sketchers and the readers are told about a lesson. A brief: { topic, subject, notebook, lessons, needs },
+// `zero` for the lessons of someone who starts from nothing, and for a lesson made out of another `source`, about one problem `question`, for one student's wish `request`.
 import { formatOptions } from '../shared/text.mjs';
 
 const oneLine = (s) => s.replace(/\s+/g, ' ');
@@ -14,10 +14,18 @@ const problemText = (q) => [
   q.key && `The answer key says: ${q.key}`,
 ].filter(Boolean).join('\n');
 
+const ZERO = `THE STUDENTS START FROM ZERO, on their own: no class, no teacher, no exam. They have never seen this field from the inside. They do not know its words or signs, nor why anyone does it, and nobody but you will tell them. This goes before anything else you are told about lessons:
+- Begin with what the thing is and what it is good for, in everyday words, with something they have used or seen themselves. The first lesson of all says what the field is, what they will be able to do, and by which steps.
+- Nothing stands on the stage before it was said in plain words what it is and why it is there: not a word of the field, a sign, a line of code, a quotation mark. Read a new line aloud as a sentence, then go through it piece by piece, once.
+- One new thing at a time, each a smaller step than you would think. A thing they do not need today is not mentioned, also when it is true, interesting or a common mistake of people who are further.
+- When it takes a tool, show what it is, where to get it for free, what its window looks like (draw it, simple and big) and the first thing to do in it, one click after the other. Say that the tutor beside the lesson helps when it looks different on their computer.
+- There is no exam: where your instructions ask for exam questions, take something they do themselves right after the lesson instead, with the exact steps and what they should then see. The quiz asks what they understood, and nothing the lesson did not show.
+- 5 to 8 minutes, in four to six parts.`;
+
 export function briefText(b) {
   const lessons = (b.lessons || []).map((l) => (l.here ? `→ ${l.name} (this lesson)` : `- ${l.name}${summary(l)}`));
   return [
-    `TOPIC: ${b.topic}`, b.subject && `SUBJECT: ${b.subject}`, b.level && `STUDENTS: ${b.level}`,
+    `TOPIC: ${b.topic}`, b.subject && `SUBJECT: ${b.subject}`, b.zero && ZERO,
     b.notebook && `THE SUBJECT'S NOTEBOOK (what all its lessons share)\n${b.notebook}`,
     lessons.length && `THE LESSONS OF THE SUBJECT, in order. Before this one the student has seen those above it; what comes below is not known yet. You can read the ones with an address; the others are not made yet.\n${lessons.join('\n')}`,
     b.needs?.length && `WHAT IT BUILDS ON\n${b.needs.map((n) => `- ${n.name}${summary(n)}`).join('\n')}`,
@@ -29,7 +37,7 @@ export function briefText(b) {
 
 /** For the readers: what the lesson is about, and what its students know before it. */
 export const aboutText = (b) => (b.question ? `a problem, solved and explained. Solve it yourself before you read how the lesson does.\n${problemText(b.question)}` : b.topic);
-export function knownText({ needs = [], lessons = [] }) {
-  const before = lessons.slice(0, Math.max(0, lessons.findIndex((l) => l.here)));
-  return [...new Set([...needs, ...before].map((l) => l.name))].join(', ');
+export function knownText({ needs = [], lessons = [], zero, subject }) {
+  const before = lessons.slice(0, Math.max(0, lessons.findIndex((l) => l.here))), names = [...new Set([...needs, ...before].map((l) => l.name))].join(', ');
+  return zero ? `${names ? `only the lessons of "${subject}" before this one (${names})` : 'nothing at all'}. You never met this field before and are on your own with it: a word, a sign or a piece of code nobody explained means nothing to you, and there is no exam` : names;
 }

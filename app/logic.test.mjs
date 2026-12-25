@@ -13,6 +13,7 @@ import { openChat } from './chat.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
 import { openIdeas, wording } from './ideas.mjs';
+import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
@@ -87,9 +88,37 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
   } finally { model.close(); }
 });
 
+test('a path from zero is made once, keeps its order, and no other name is filed under its steps', async () => {
+  const model = await startStubModel();
+  try {
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), paths = createCurriculum({ db, llm: model.model, ideas, memory });
+    const mine = await paths.begin('u', 'Chess'), names = mine.ideas.map(ideas.nameOf);
+    assert.deepEqual([mine.name, names[0], names[3], ideas.get(mine.ideas[0]).subject], ['Chess from zero', 'What chess is', 'Make it remember: variables', 'Chess from zero']);
+    const theirs = await paths.begin('v', 'chess');
+    assert.deepEqual([theirs.ideas, ideas.paths()], [mine.ideas, ['Chess from zero']]);
+    await ideas.resolve(['Skin depth']);
+    assert.ok(!model.asked.at(-1).messages[0].content.includes('Make it remember'));
+    await assert.rejects(paths.begin('u', '???'), /other words/);
+    assert.equal(memory.courses('u').length, 1);
+  } finally { model.close(); }
+});
+
+test('the usual courses and what a course covers are asked for once and kept for everybody', async () => {
+  const model = await startStubModel();
+  try {
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), c = createCurriculum({ db, llm: model.model, ideas, memory }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
+    const [a, b] = await Promise.all([c.usual('u', ee), c.usual('v', ee)]);
+    assert.deepEqual([a['1'][0], b, model.asked.length], ['Linear algebra', a, 1]);
+    for (const who of ['u', 'v']) { memory.setProfile(who, { level: 'university' }); memory.addCourse(who, { name: 'Linear algebra' }); await c.outline(who, 'Türkiye'); }
+    assert.equal(memory.courses('v')[0].ideas.map(ideas.nameOf)[1], 'Matrix multiplication');
+    assert.equal(model.asked.filter((x) => x.messages[0].content.startsWith('You plan what a course covers')).length, 1);
+    assert.equal(await c.match('u', { question: 'What brings you here?', options: ['Learn something new', 'Pass my exams'], text: 'exams next week' }), 'Pass my exams');
+  } finally { model.close(); }
+});
+
 test('a lesson that cannot be paid for waits instead of failing', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lessons-')), db = memoryDb(), tried = [];
-  const open = () => openLessons({ db: { db, recordUsage() {} }, config: { DATA: dir, PARALLEL: 1, LESSON_MODEL: 'openai:x@http://127.0.0.1:9/v1' }, ideas: { all: () => [], needsOf: () => [], nameOf: String, resolve: async () => [] }, learner: {}, sse: { clientCount: () => 0 }, log: quiet,
+  const open = () => openLessons({ db: { db, recordUsage() {} }, config: { DATA: dir, PARALLEL: 1, LESSON_MODEL: 'openai:x@http://127.0.0.1:9/v1' }, ideas: { all: () => [], path: () => [], needsOf: () => [], nameOf: String, resolve: async () => [] }, learner: {}, sse: { clientCount: () => 0 }, log: quiet,
     runEngine: async ([d], { onEvent }) => { tried.push(d); onEvent({ type: 'failed', error: NO_CREDIT }); return { code: 1 }; } });
   open().close();
   db.exec("INSERT INTO lessons (id, title, created_at) VALUES ('abcabcabcabc', 'Entropy', 1)");
@@ -217,8 +246,8 @@ test('questions are written ahead once per idea and level, a limited number of t
   process.env.OPENAI_API_KEY ||= 'x';
   const stub = await startStubModel(), db = memoryDb(), used = [], ideas = { nameOf: (x) => x };
   t.after(() => stub.close());
-  let budget = false, know = 0, lang = 'en';
-  const open = (llm = stub.model) => openPractice({ db, llm, ideas, learner: { states: () => new Map(know ? [['sums', { know, tries: 1, at: Date.now() }]] : []), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: lang } }) }, usage: (u) => used.push(u), overBudget: () => budget, log: quiet });
+  let budget = false, goal = '';
+  const open = (llm = stub.model) => openPractice({ db, llm, ideas, learner: { states: () => new Map(), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: 'en', goal } }) }, usage: (u) => used.push(u), overBudget: () => budget, log: quiet });
   const lesson = { key: 'l1', idea: 'sums', method: 'Add them.' }, wrote = () => stub.asked.filter((x) => x.messages[0].content.startsWith('You write practice questions'));
   const counts = () => db.prepare('SELECT level, COUNT(*) AS n FROM questions GROUP BY level').all().map((r) => [r.level, r.n]), tick = () => new Promise((ok) => setTimeout(ok, 30));
   const settled = async (n) => { while (used.length < n) await tick(); await tick(); };
@@ -247,6 +276,16 @@ test('questions are written ahead once per idea and level, a limited number of t
   for (let i = 0; i < 4; i++) { db.exec('DELETE FROM questions'); p = open(); p.opened('u', lesson); await tick(); while (counts().length === 0 && i === 0) await tick(); } // questions that keep going, and restarts
   await settled(3);
   assert.equal(wrote().length, 3);
+
+  db.exec('DELETE FROM questions; DELETE FROM question_fills');
+  goal = 'top'; // harder from the start, and no choices
+  p.opened('u', lesson);
+  await settled(4);
+  assert.match(wrote()[3].messages[1].content, /level 2 of 3/);
+  const top = await p.start({ id: 't' }, { ideas: ['sums'], count: 4, lesson, taught: 'Only sums.' });
+  assert.deepEqual([top.questions.length, top.questions.some((x) => x.options.length)], [4, false]);
+  await settled(5);
+  assert.match(wrote()[4].messages[1].content, /ask nothing else: Only sums\.[\s\S]*level 3 of 3/);
 });
 
 test('a course finds the questions written like its own exams, however many others there are', async () => {
@@ -269,7 +308,7 @@ test('what was written for a board reads as plain text elsewhere', () => {
 test('a lesson made ahead waits out the hours the model costs double; one a student opened does not', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T07:00:00Z') });
   const db = openAppDb(':memory:'), made = [], dir = mkdtempSync(join(tmpdir(), 'ahead-')), user = { id: 'owner', role: 'owner', plan: 'owner' }, course = { ideas: ['a', 'b'] };
-  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => `Idea ${id}`, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => `Idea ${id}`, path: () => [], needsOf: () => [], all: () => [], resolve: async () => [] };
   const lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'deepseek:deepseek-flash', PARALLEL: 2 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine: async ([folder]) => { made.push(folder.split('/').at(-1)); return { code: 1, lastError: 'stopped here' }; } });
   db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run('Test', 'notes');
   assert.equal(lessons.ahead(user, course.ideas.map((idea) => ({ idea, course }))), 2);
@@ -284,7 +323,7 @@ test('a lesson made ahead waits out the hours the model costs double; one a stud
 
 test('a lesson made ahead for a course costs a credit, and none is made once they are gone', () => {
   const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'credits-')), user = db.createUser({ email: 'c@x.test' }), course = { ideas: ['a', 'b', 'c'] };
-  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, path: () => [], needsOf: () => [], all: () => [], resolve: async () => [] };
   const lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'x', PARALLEL: 0 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine: null });
   for (let i = 0; i < 3; i++) db.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
   assert.equal(lessons.ahead(user, course.ideas.map((idea) => ({ idea, course }))), 2);
@@ -297,7 +336,7 @@ test('a lesson made ahead for a course costs a credit, and none is made once the
 test('a course on another subject has its own lesson made, out of the one that is there', async () => {
   const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'subjects-')), user = { id: 'owner', role: 'owner', plan: 'owner' };
   const subjects = { grad: 'Calculus', flux: 'Electromagnetics', field: 'Electromagnetics' }, maths = { ideas: ['grad'] }, em = { ideas: ['flux', 'grad', 'field'] };
-  const ideas = { get: (id) => ({ id, subject: subjects[id] }), nameOf: (id) => id, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const ideas = { get: (id) => ({ id, subject: subjects[id] }), nameOf: (id) => id, path: () => [], needsOf: () => [], all: () => [], resolve: async () => [] };
   const runEngine = async ([folder], { onEvent }) => {
     if (!existsSync(join(folder, 'parts'))) mkdirSync(join(folder, 'parts'));
     writeFileSync(join(folder, 'parts', '01.js'), 'part'); writeFileSync(join(folder, 'about.json'), JSON.stringify({ dur: 60, parts: [], summary: 'slopes' }));

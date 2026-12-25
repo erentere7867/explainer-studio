@@ -19,12 +19,17 @@ const lessonsIn = (id) => store.lessons.filter((l) => !l.job && (courseOfLesson(
 const attempt = async (f, said) => { try { await f(); if (said) toast(said); return true; } catch (e) { toast(friendly(e)); return false; } };
 export const pie = (ready) => h('i', { class: 'pie', 'aria-hidden': 'true', style: { '--p': ready || 0 } });
 
+const stepsDone = (c) => c.covers.filter((x) => (ideaOf(x.id)?.status || 'new') !== 'new').length;
+const stepsText = (c) => `${stepsDone(c)} of ${plural(c.covers.length, 'step')} done`;
+/** How far a course is, in percent: ready for its exam, or along its path from zero. */
+export const readyOf = (c) => (c.path ? Math.round((100 * stepsDone(c)) / c.covers.length) : store.study?.ready[c.id]);
+
 export function editCourses() { const close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] }); }
 
 function courseRow(c) {
-  const ready = store.study?.ready[c.id], next = c.exams.find((e) => daysTo(e.date) >= 0);
-  return item({ lead: pie(ready), cls: colourOf(c.id), title: c.name, sub: [next && `${examLabel(next)} ${countdown(daysTo(next.date))}`, c.covers.length ? plural(c.covers.length, 'topic') : 'Add what it covers'].filter(Boolean).join(', '),
-    end: ready == null ? icon('chevron') : h('span', { class: 'end tabular', 'aria-label': `about ${ready}% ready` }, `${ready}%`), onclick: () => go(`/c/${c.id}`) });
+  const ready = readyOf(c), next = c.exams.find((e) => daysTo(e.date) >= 0);
+  return item({ lead: pie(ready), cls: colourOf(c.id), title: c.name, sub: [next && `${examLabel(next)} ${countdown(daysTo(next.date))}`, c.path ? stepsText(c) : c.covers.length ? plural(c.covers.length, 'topic') : 'Add what it covers'].filter(Boolean).join(', '),
+    end: ready == null || c.path ? icon('chevron') : h('span', { class: 'end tabular', 'aria-label': `about ${ready}% ready` }, `${ready}%`), onclick: () => go(`/c/${c.id}`) });
 }
 export function courseList() {
   if (!store.memory) return null;
@@ -49,9 +54,9 @@ function coversSection(c) {
   // The whole course is planned: what is not learned yet says the day it is up.
   const today = store.study?.days[0]?.date, day = new Map((store.study?.days || []).toReversed().flatMap((d) => d.steps.filter((x) => x.kind === 'lesson' && x.course === c.id).map((x) => [x.ideas[0], d.date])));
   const when = (id, s) => (day.has(id) ? day.get(id) === today ? 'Today' : dayText(day.get(id), { weekday: 'short', day: 'numeric', month: 'short' }) : s?.tries ? `${s.right} of ${s.tries} right` : STATUS[s?.status || 'new']);
-  return h('section', { class: 'section course-topics' }, h('div', { class: 'section-head' }, h('h2', {}, 'Topics'), c.covers.length ? null : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
+  return h('section', { class: 'section course-topics' }, h('div', { class: 'section-head' }, h('h2', {}, c.path ? 'Your path' : 'Topics'), c.covers.length ? null : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
     c.covers.length ? h('div', { class: 'list topics' }, c.covers.map((x) => { const s = ideaOf(x.id); return item({ lead: h('i', { class: `st ${s?.status || 'new'}`, title: STATUS[s?.status || 'new'] }), title: x.name, end: when(x.id, s), onclick: () => openIdea(x.id, c.id) }); }))
-      : h('p', { class: 'muted' }, 'List its topics in the order they are taught, or send your syllabus or slides below. Your days are planned from this.'), form);
+      : h('p', { class: 'muted' }, 'List its topics in the order they are taught, or send your syllabus or slides below. Your days are planned from this.'), c.path ? null : form);
 }
 
 export function courseView(root, id) {
@@ -70,17 +75,17 @@ export function courseView(root, id) {
   const draw = () => {
     const c = found(), jobs = jobsIn(id), lessons = lessonsIn(id), s = store.study;
     if (!c) return fill(body, store.memory ? h('div', { class: 'empty' }, h('b', {}, 'Course not found'), 'It may have been removed.') : null);
-    const ready = s?.ready[id], next = c.exams.find((e) => daysTo(e.date) >= 0), slips = (s?.slips || []).filter((x) => c.covers.some((k) => k.id === x.idea));
+    const ready = readyOf(c), next = c.exams.find((e) => daysTo(e.date) >= 0), slips = (s?.slips || []).filter((x) => c.covers.some((k) => k.id === x.idea));
     const key = JSON.stringify([c, slips, ready, s?.ideas.length, s?.days[0], jobs.map((j) => [j.id, j.rev]), lessons]);
     if (key === drawn || body.querySelector('input:focus')?.value) return;
     drawn = key;
     title.textContent = c.name;
     body.className = `page course ${colourOf(id)}`;
-    fill(body, h('header', { class: 'course-head' }, h('h1', {}, c.name), ready == null && !next ? null : h('p', { class: 'course-facts' }, ready == null ? null : h('span', {}, pie(ready), `About ${ready}% ready`), next ? h('span', { class: 'soon' }, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null)),
-      own && c.covers.length ? h('div', { class: 'trio' }, door('quiz', 'Practise', practicePath({ course: id })), door('clock', 'Mock exam', practicePath({ course: id, mode: 'exam' })), door('notes', 'Cheat sheet', `/cheat/course/${id}`)) : null,
+    fill(body, h('header', { class: 'course-head' }, h('h1', {}, c.name), ready == null && !next ? null : h('p', { class: 'course-facts' }, ready == null ? null : h('span', {}, pie(ready), c.path ? stepsText(c) : `About ${ready}% ready`), next ? h('span', { class: 'soon' }, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null)),
+      own && c.covers.length ? h('div', { class: 'trio' }, door('quiz', 'Practise', practicePath({ course: id })), c.path ? null : door('clock', 'Mock exam', practicePath({ course: id, mode: 'exam' })), door('notes', 'Cheat sheet', `/cheat/course/${id}`)) : null,
       own ? coversSection(c) : null,
       slips.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(slips)) : null,
-      own ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Exams'), h('button', { class: 'link', onclick: () => examSheet({ course: c }) }, 'Add an exam')), c.exams.length ? h('div', { class: 'list' }, c.exams.map((e) => examRow(c, e))) : h('p', { class: 'muted' }, 'With a date, your days are planned up to it.')) : null,
+      own && !c.path ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Exams'), h('button', { class: 'link', onclick: () => examSheet({ course: c }) }, 'Add an exam')), c.exams.length ? h('div', { class: 'list' }, c.exams.map((e) => examRow(c, e))) : h('p', { class: 'muted' }, 'With a date, your days are planned up to it.')) : null,
       jobs.length + lessons.length ? h('section', { class: 'section course-lessons' }, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons and material')), h('div', { class: 'uploads' }, lessons.map(lessonCard), jobs.map(uploadCard))) : null);
   };
   draw();
