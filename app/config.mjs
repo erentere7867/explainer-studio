@@ -45,8 +45,8 @@ export function loadConfig(env = process.env) {
     /** The voice every lesson is recorded with. */
     VOICE: { model: env.APP_TTS_MODEL || 'kokoro', name: env.APP_VOICE || 'af_heart' },
 
-    /** Lessons made at the same time. */
-    PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),
+    /** Lessons made at the same time, if the machine has the memory (app/lessons.mjs). Nearly all of a lesson's time is waiting for the model. */
+    PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 12),
     UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 12),
     TTS_CACHE_DAYS: Number(env.APP_TTS_CACHE_DAYS || 14),
     TTS_CACHE_MB: Number(env.APP_TTS_CACHE_MB || 500),
