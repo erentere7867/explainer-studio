@@ -1,7 +1,7 @@
 // The tutor beside a lesson: the conversation, plus what only makes sense there: circling a part of the picture, a photo of
 // your working, and questions with other numbers.
 import { createChat } from './chat.js';
-import { autoGrow, h, icon, menu, scribble, toast, workPhoto } from './dom.js';
+import { autoGrow, h, icon, item, menu, scribble, toast, workPhoto } from './dom.js';
 import { bboxOf } from './ink.js';
 import { playRound } from './quiz.js';
 import { inlineReply } from './reply.js';
@@ -15,7 +15,7 @@ const circledText = (items) => { let t = ''; for (const a of items) { const next
 
 export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSeek, partTitle }) {
   let busy = false, circled = null, photo = null, loaded = false, quizzing = false;
-  const sees = h('span'), body = h('div', { class: 'tutor-body', 'aria-live': 'polite' }), suggest = h('div', { class: 'suggest' }, ASKS.map((x) => h('button', { onclick: () => ask({ message: x }) }, x)));
+  const sees = h('div', { class: 'sees', hidden: true }), body = h('div', { class: 'tutor-body', 'aria-live': 'polite' }), suggest = h('div', { class: 'list' }, ASKS.map((x) => item({ title: x, end: icon('chevron'), onclick: () => ask({ message: x }) })));
   const empty = h('div', { class: 'tutor-empty' }, h('h3', {}, 'Ask about anything on the board'), h('p', {}, 'Your tutor sees the board, what you write on it, and photos of your working.'), suggest);
   body.append(empty);
   const guided = () => pref('es-guided', false);
@@ -50,7 +50,7 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
       offers: (q) => [
         h('button', { class: 'btn quiet sm', onclick: (e) => { e.currentTarget.disabled = true; ask({ message: `Why was my answer wrong? "${q.text.slice(0, 160)}"` }); } }, icon('help'), 'Why?')],
       onEnd: ({ right, of }) => { into.append(h('div', { class: `quiz-end ${right === of ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${of} right`), right === of ? scribble('ring') : null),
-        h('button', { class: 'btn soft sm', onclick: (e) => { e.currentTarget.disabled = true; quiz(card); } }, icon('quiz'), 'More questions'))); chat.down(true); } }).done.finally(() => { quizzing = false; });
+        h('button', { class: 'btn secondary sm', onclick: (e) => { e.currentTarget.disabled = true; quiz(card); } }, 'More questions'))); chat.down(true); } }).done.finally(() => { quizzing = false; });
   }
 
   // What the next message is about: a circled part of the picture, or a photo.
@@ -82,12 +82,12 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
   }
   const more = h('button', { 'aria-haspopup': 'menu', onclick: () => menu(more, [
     { icon: 'camera', label: 'Check my work', hint: 'From a photo', onclick: () => camera.click() },
-    { icon: 'sparkle', label: 'My own version of this lesson', hint: 'Made again the way you want it', onclick: ownVersion },
+    { icon: 'replay', label: 'My own version of this lesson', hint: 'Made again the way you want it', onclick: ownVersion },
     { icon: guided() ? 'check' : 'tutor', label: 'Guide me instead of telling', on: guided(), radio: true, onclick: () => setPref('es-guided', !guided()) },
   ], { label: 'More the tutor can do' }) }, icon('more'), 'More');
   const el = h('aside', { class: 'tutor', 'aria-label': 'Tutor' },
-    h('div', { class: 'tutor-head', onclick: (e) => { if (!e.target.closest('button')) onOpen(); } }, h('span', { class: 'grab', onclick: () => el.classList.toggle('full') }), h('span', { class: 'avatar' }, icon('sparkle')),
-      h('div', { class: 'who' }, h('b', {}, 'Tutor'), h('div', { class: 'sees', hidden: true }, icon('eye'), sees)), h('button', { class: 'icon-btn', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
+    h('div', { class: 'tutor-head', onclick: (e) => { if (!e.target.closest('button')) onOpen(); } }, h('span', { class: 'grab', onclick: () => el.classList.toggle('full') }), icon('tutor'),
+      h('div', { class: 'who' }, h('b', {}, 'Tutor'), sees), h('button', { class: 'icon-btn', 'aria-label': 'Hide the tutor', onclick: () => onClose() }, icon('close'))),
     body,
     h('div', { class: 'tutor-foot' }, camera, h('div', { class: 'chips', role: 'toolbar', 'aria-label': 'Ask the tutor to' }, lost, h('button', { onclick: () => quiz() }, icon('quiz'), 'Quiz me'), more), chip,
       h('div', { class: 'composer' }, h('button', { class: 'icon-btn', 'aria-label': 'Circle something on the board to ask about it', title: 'Circle to ask', onclick: () => { board.arm(); toast('Draw a loop around what you want to ask about.'); } }, icon('lasso')),
@@ -104,6 +104,6 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
       hold(icon('lasso'), inlineReply(circledText(items)), 'Ask about it…', now('Explain this', () => ask({ message: 'Explain this.' })));
     },
     check() { if (board.inkBox()) ask({ intent: 'check' }); else toast('Write your working on the board first, with the Pencil (or turn on writing).'); },
-    setContext(title) { sees.textContent = `Sees ${title.charAt(0).toLowerCase()}${title.slice(1)}`; sees.parentElement.hidden = !title; },
+    setContext(title) { sees.textContent = `Sees ${title.charAt(0).toLowerCase()}${title.slice(1)}`; sees.hidden = !title; },
   };
 }

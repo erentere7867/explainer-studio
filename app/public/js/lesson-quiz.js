@@ -31,7 +31,7 @@ export function lessonQuiz({ id, quiz, next, partTitle, onSee, onClose, practise
     fill(el, h('h3', {}, right === quiz.length ? 'You understood it' : `${right} of ${quiz.length} right`),
       h('p', {}, right === quiz.length ? 'All of it, the traps too. Solving a few makes it stay.' : `${plural(parts.length, 'part')} worth another look:`),
       parts.length ? h('div', { class: 'row-actions' }, parts.map((p, i) => h('button', { class: `btn ${i ? 'secondary' : 'primary'}`, onclick: () => onSee(p) }, icon('replay'), partTitle(p)))) : null,
-      h('div', { class: 'row-actions' }, practise ? h('button', { class: `btn ${missed.length ? 'secondary' : 'primary'}`, onclick: practise }, 'Practise it') : null, onNext ? h('button', { class: 'btn secondary next', onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('right')) : null, h('button', { class: 'btn quiet', onclick: onClose }, 'Close')));
+      h('div', { class: 'row-actions' }, practise ? h('button', { class: `btn ${missed.length ? 'secondary' : 'primary'}`, onclick: practise }, 'Practise it') : null, onNext ? h('button', { class: 'btn secondary next', onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null, h('button', { class: 'btn quiet', onclick: onClose }, 'Close')));
   }
   ask();
   return el;

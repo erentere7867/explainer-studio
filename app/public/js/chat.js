@@ -1,37 +1,36 @@
 // The conversation with the tutor, wherever it shows: on its own page, or beside a lesson, where a reply also points at the
 // board. One conversation, one way of sending, one way of drawing what comes back.
-import { fill, h, icon, plural, rich } from './dom.js';
+import { fill, h, icon, item, plural, rich } from './dom.js';
 import { drawing } from './drawing.js';
 import { go } from './main.js';
 import { countdown, dayText, daysTo, examLabel, learn, practicePath } from './plan.js';
 import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
 import { api, friendly, job as jobOf, lessonOf, loadMemory, loadStudy, refresh, store, streamJson, subscribe, titleOf, whyFailed } from './store.js';
 
-const VERDICT = { right: ['check', 'Looks right'], partial: ['sparkle', 'Partly right'], wrong: ['sparkle', 'Needs a fix'] };
+const VERDICT = { right: ['check', 'Looks right'], partial: ['help', 'Partly right'], wrong: ['close', 'Needs a fix'] };
 const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'Forgot', knows: 'You already know', lacks: 'To learn first' };
 const dots = () => [h('i'), h('i'), h('i')];
 
 /** Something of the student's as a card that opens it (null when it is gone). */
 function cardFor(c) {
-  const row = (path, glyph, title, sub, cls = '') => h('button', { class: `agent-card ${cls}`, onclick: () => go(path) },
-    h('span', { class: 'glyph' }, icon(glyph)), h('span', { class: 'what' }, h('b', {}, rich(title)), sub ? h('small', {}, sub) : null), icon('chevron'));
+  const row = (path, lead, title, sub, cls = '') => item({ lead, title: rich(title), sub, cls, end: icon('chevron'), onclick: () => go(path) });
   if (c.type === 'course') {
     const x = store.memory?.courses.find((k) => k.id === c.id), next = x?.exams.find((e) => daysTo(e.date) >= 0);
-    return x && row(`/c/${x.id}`, 'layers', x.name, [next && `${examLabel(next)} ${dayText(next.date)}, ${countdown(daysTo(next.date))}`, x.covers.length && `covers ${plural(x.covers.length, 'idea')}`].filter(Boolean).join(', ') || 'Open the course');
+    return x && row(`/c/${x.id}`, 'layers', x.name, [next && `${examLabel(next)} ${dayText(next.date)}, ${countdown(daysTo(next.date))}`, x.covers.length && plural(x.covers.length, 'topic')].filter(Boolean).join(', ') || 'Open the course');
   }
   if (c.type === 'practice') return row(practicePath(c), 'quiz', c.mode === 'exam' ? `Mock exam: ${c.courseName || c.names.join(', ')}` : `Practise ${c.names.join(', ') || c.courseName || 'what you need most'}`, c.mode === 'exam' ? 'Timed, then your score and gaps' : 'Answers marked as you go');
-  if (c.type === 'reminder') return h('div', { class: 'agent-card' }, h('span', { class: 'glyph' }, icon('clock')), h('span', { class: 'what' }, h('b', {}, c.text), h('small', {}, c.when)));
+  if (c.type === 'reminder') return item({ lead: 'clock', title: c.text, sub: c.when });
   if (c.type === 'memory') {
     const [first, ...more] = c.changes || [];
-    return first ? row('/memory', 'user', MEMO[first.action], `${first.text}${more.length ? `, and ${more.length} more` : ''}`, 'wraps') : row('/memory', 'user', 'What your tutor knows', plural(store.memory?.preferences.length || 0, 'note'));
+    return first ? row('/memory', 'user', MEMO[first.action], `${first.text}${more.length ? `, and ${more.length} more` : ''}`) : row('/memory', 'user', 'What your tutor knows', plural(store.memory?.preferences.length || 0, 'note'));
   }
-  if (c.type === 'learn') return h('button', { class: 'agent-card', onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea: c.idea, courseId: c.course || null }).then(() => { b.disabled = false; }); } }, h('span', { class: 'glyph' }, icon('play')), h('span', { class: 'what' }, h('b', {}, c.name), h('small', {}, 'Lesson')), icon('chevron'));
+  if (c.type === 'learn') return item({ lead: 'play', title: c.name, sub: 'Lesson', end: icon('chevron'), onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea: c.idea, courseId: c.course || null }).then(() => { b.disabled = false; }); } });
   if (c.type === 'lesson') {
     const l = lessonOf(c.id), state = l && { ready: l.done ? 'Watched' : l.t > 5 ? 'Go on with it' : 'Ready', failed: `Could not be made. ${whyFailed(l.error)}` }[l.status];
-    return l ? row(`/l/${l.id}`, { ready: 'play', failed: 'help' }[l.status] || 'spinner', l.title, state || 'Being made. You’ll be told when it’s ready', state ? '' : 'working') : store.loaded ? null : h('div', { class: 'agent-card skeleton' });
+    return l ? row(`/l/${l.id}`, { ready: 'play', failed: 'help' }[l.status] || 'spinner', l.title, state || 'Being made. You’ll be told when it’s ready', state ? '' : 'working') : store.loaded ? null : h('div', { class: 'item skeleton' });
   }
   const j = jobOf(c.job);
-  if (!j) return store.loaded ? null : h('div', { class: 'agent-card skeleton' });
+  if (!j) return store.loaded ? null : h('div', { class: 'item skeleton' });
   const n = j.questions?.length || 0;
   return row(`/u/${j.id}`, j.status === 'reading' ? 'spinner' : j.status === 'failed' ? 'help' : 'notes', titleOf(j), j.status === 'reading' ? 'Being read' : j.status === 'failed' ? 'Could not be read' : plural(n, j.kind === 'notes' ? 'topic' : 'question'), j.status === 'reading' ? 'working' : '');
 }
@@ -69,7 +68,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
       add(e) {
         if (e.type === 'text') { pieces.push(e); if (live) draw(false); return; }
         const { name, attrs } = e;
-        if (name === 'seek') { if (seek) offers.append(h('button', { class: 'btn soft sm offer seek-btn', onclick: () => seek(attrs.part - 1) }, icon('play'), `Part ${attrs.part}${partTitle(attrs.part - 1) ? ` · ${partTitle(attrs.part - 1)}` : ''}`)); }
+        if (name === 'seek') { if (seek) offers.append(h('button', { class: 'btn secondary sm offer seek-btn', onclick: () => seek(attrs.part - 1) }, icon('play'), `Part ${attrs.part}${partTitle(attrs.part - 1) ? ` · ${partTitle(attrs.part - 1)}` : ''}`)); }
         else if (name === 'verdict') { verdict.hidden = false; fill(verdict, h('span', { class: `verdict-pill ${attrs.status}` }, icon(VERDICT[attrs.status][0]), VERDICT[attrs.status][1], attrs.mistake ? h('span', { class: 'verdict-note' }, ` · ${attrs.mistake}`) : null)); }
         else if (name === 'draw' && !board) { const stick = near(); draw(true); talk.append(h('figure', { class: 'msg-drawing' }, drawing(e, { w: 720, h: 460 }))); stretch(); if (live) down(stick); }
         else if (!board) return;
@@ -124,7 +123,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     if (!alive) return true;
     endBubble(); doing(null);
     if (failed?.lost) { wait(); return true; } // the connection went, not the answer: it is picked up when it is done
-    if (failed) { if (failed.unsent) [...log.children].slice(before).forEach((x) => x.remove()); add(h('p', { class: 'agent-error', role: 'alert' }, failed.error)); }
+    if (failed) { if (failed.unsent) [...log.children].slice(before).forEach((x) => x.remove()); if (failed.error) add(h('p', { class: 'agent-error', role: 'alert' }, failed.error)); }
     setBusy(false);
     if (next) next();
     return !failed?.unsent;

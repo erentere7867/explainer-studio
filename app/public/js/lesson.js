@@ -7,7 +7,7 @@ import { lessonQuiz } from './lesson-quiz.js';
 import { go } from './main.js';
 import { learn } from './plan.js';
 import { keyList, openLibrary, openSettings, sheet } from './sheets.js';
-import { api, apiFetch, askLesson, courseOfLesson, friendly, getSetting, lessonOf, pref, saveProgress, setPref, store, subscribe, whyFailed } from './store.js';
+import { api, apiFetch, askLesson, colourOf, courseOfLesson, friendly, getSetting, lessonOf, pref, saveProgress, setPref, store, subscribe, whyFailed } from './store.js';
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -90,7 +90,7 @@ export function lessonView(root, id) {
   function setTutor(open) {
     tutorOpen = open;
     if (!phone) setPref('es-tutor', open);
-    view.classList.toggle('no-tutor', !open); tutorBtn.classList.toggle('soft', open); tutorBtn.classList.toggle('quiet', !open); tutorBtn.setAttribute('aria-pressed', String(open));
+    view.classList.toggle('no-tutor', !open); tutorBtn.classList.toggle('secondary', open); tutorBtn.classList.toggle('quiet', !open); tutorBtn.setAttribute('aria-pressed', String(open));
     if (!open) tutor.el.classList.remove('full');
   }
   setTutor(tutorOpen);
@@ -139,7 +139,7 @@ export function lessonView(root, id) {
     if (!l) { if (store.loaded) { root.classList.add('unmade'); titleBox.replaceChildren(h('b', {}, 'Lesson not found')); screen.replaceChildren(card('This lesson is not in your library')); } return; }
     const course = courseOfLesson(l);
     titleBox.replaceChildren(h('b', {}, rich(l.title)), h('span', { class: 'sub' }, [l.dur ? `${Math.max(1, Math.round(l.dur / 60))} min` : null, course?.name || l.subject].filter(Boolean).join(', ')));
-    root.classList.toggle('unmade', l.status !== 'ready');
+    root.classList.toggle('unmade', l.status !== 'ready'); view.className = `lesson-view${tutorOpen ? '' : ' no-tutor'} ${colourOf(course?.id)}`;
     if (l.status === 'ready') { if (shown !== 'film') { shown = 'film'; load(l); } return; }
     shown = l.status;
     const again = () => askLesson(l.job ? { job: l.job, qid: l.qid } : { idea: l.idea, courseId: course?.id }).catch((e) => toast(friendly(e)));
@@ -172,7 +172,7 @@ export function lessonView(root, id) {
     const poster = h('div', { class: 'poster' }, play, h('div', { class: 'poster-text' }, goal(), builtOn()));
     screen.replaceChildren(content, captionBar, poster);
     chapters.replaceChildren(...film.parts.map((p, i) => h('button', { class: 'chapter', onclick: () => { poster.remove(); jump(i); } },
-      h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'name' }, rich(p.title)), h('span', { class: 'at tabular' }, fmt(p.t)), h('i', { class: 'seen' }))));
+      h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'name' }, rich(p.title)), h('span', { class: 'at tabular' }, fmt(p.t)), h('i', { class: 'seen' }))), builtOn() || ''); // upright, what it builds on stands under its parts
     ticks.replaceChildren(...film.parts.slice(1).map((p) => h('i', { class: 'tick', style: { left: `${(100 * p.t) / film.dur}%` } })));
     api(inkUrl).then((all) => { if (alive) board.setInk(all); }).catch(() => {});
     fit(); tutor.load();
@@ -225,7 +225,7 @@ export function lessonView(root, id) {
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' }, scribble('tick', { cls: 'done' }), h('h3', {}, 'Did it click?'),
       h('p', {}, quiz.length ? `${quiz.length} short questions show you whether it did, and where to look again if not.` : 'Tell someone in your own words what it was about: that is the best test there is.'),
       h('div', { class: 'row-actions' }, quiz.length ? h('button', { class: 'btn primary', onclick: quizMe }, icon('quiz'), 'Check yourself') : null,
-        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('right')) : null),
+        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${id}`) }, icon('notes'), 'Study sheet'), h('button', { class: 'btn quiet sm', onclick: () => { drop(); P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));
     screen.append(ending);
   }

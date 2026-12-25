@@ -71,7 +71,7 @@ export function playRound({ into, body, offers = () => [], onEnd = () => {}, scr
   into.append(note);
   const over = () => { if (closed && count && answered === count) { loadStudy({ force: true }).catch(() => {}); onEnd({ right, of: count, missed: [...missed] }); } };
   const describe = (problem = '') => fill(note, closed ? null : typing(), problem ? `${problem} ` : closed ? `${plural(count, 'question')}. Two tries each.` : ` ${count ? 'Next one coming up…' : 'Creating your questions…'}`);
-  const again = (q, el) => h('button', { class: 'btn soft sm', onclick: async (e) => {
+  const again = (q, el) => h('button', { class: 'btn secondary sm', onclick: async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
     try { const { question } = await apiJson('/api/practice/again', 'POST', { round, id: q.id }); el.after(card(question, 'The same, with new numbers')); scroll(); } catch (x) { toast(friendly(x)); }

@@ -1,57 +1,55 @@
 // Practice (#/practice): what needs a few minutes now, any topic by name, and a timed mock exam with a report. A link with
 // ideas, a course, a lesson's upload or a topic goes straight to its questions.
-import { fill, fmt, h, icon, plural, scribble, skel, toast } from './dom.js';
+import { fill, fmt, h, icon, item, plural, scribble, skel, toast } from './dom.js';
 import { go } from './main.js';
-import { countdown, ideaChip, learnButton, nextExam, practicePath, runStep } from './plan.js';
+import { countdown, learnButton, nextExam, practicePath, runStep, stepName } from './plan.js';
 import { practiceNow } from './study.js';
 import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
 import { openIdea } from './sheets.js';
-import { COUNTED, apiJson, friendly, ideaOf, loadMemory, loadStudy, store, streamJson, subscribe, titleOf } from './store.js';
+import { STATUS, apiJson, friendly, ideaOf, loadMemory, loadStudy, store, streamJson, subscribe, titleOf } from './store.js';
 import { topBar } from './top.js';
 
-const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/practice') }, icon('left'), 'All practice');
+const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/practice') }, 'All practice');
 
 export function practiceView(root, params) {
   const get = (k) => params.get(k) || '', ideas = get('ideas').split(',').filter(Boolean), want = { ideas, topic: get('topic'), course: get('course'), mode: get('mode') || 'practice', count: Number(get('count')) || 0, minutes: Number(get('minutes')) || 0, title: get('title') };
-  const body = h('main', { class: 'page review-page' }), top = topBar({ title: 'Practice', back: { to: '/study', label: 'Study' } }), scroll = h('div', { class: 'scroll' }, body);
+  const body = h('main', { class: 'page' }), top = topBar({ title: 'Practice', back: { to: '/study', label: 'Study' } }), scroll = h('div', { class: 'scroll' }, body);
   let alive = true, timer = 0;
-  root.replaceChildren(top.bar, scroll);
+  root.replaceChildren(top, scroll);
   const course = () => store.memory?.courses.find((c) => c.id === want.course);
 
   // ── The hub ─────────────────────────────────────────────────────────────────────────────────
   function hub() {
     const s = store.study;
-    top.sync();
+    
     if (!s) return fill(body, skel(140), skel(220));
     const now = practiceNow(), known = s.ideas.filter((x) => x.status !== 'new'), exam = nextExam();
-    const words = h('input', { class: 'input', placeholder: 'Any topic', 'aria-label': 'Topic to practise', maxlength: 120 });
+    const words = h('input', { placeholder: 'Practise any topic', 'aria-label': 'Topic to practise', maxlength: 120 });
     const examCourse = exam?.course.covers.length ? exam.course : store.memory?.courses.find((c) => c.covers.length);
+    const weakest = known.sort((a, b) => a.mastery - b.mastery), review = now?.kind === 'review';
     fill(body,
-      h('section', { class: 'card review-intro' },
-        h('h1', {}, now?.kind === 'review' ? `${plural(now.ideas.length, 'idea')} to review` : now ? now.title : known.length ? 'Nothing is due today' : 'Practise what you learn'),
-        h('p', { class: 'muted' }, now?.kind === 'review' ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}: a few minutes now keeps what took hours to learn.` : 'New questions every time, and you see exactly where you went wrong.'),
-        h('div', { class: 'go' }, now ? h('button', { class: 'btn primary', onclick: () => runStep(now) }, icon('play'), `Start (${now.minutes} min)`)
-          : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: known.sort((a, b) => a.mastery - b.mastery).slice(0, 4).map((x) => x.id) })) }, icon('play'), 'Practise the weakest') : null)),
-      h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'btn secondary', type: 'submit' }, 'Practise it')),
-      examCourse ? h('button', { class: 'agent-card', onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) }, h('span', { class: 'glyph' }, icon('clock')),
-        h('span', { class: 'what' }, h('b', {}, `Mock exam: ${examCourse.name}`), h('small', {}, exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps')), icon('chevron')) : null,
+      h('section', { class: 'practice-now' }, h('h1', {}, review ? `${plural(now.ideas.length, 'topic')} to review` : now ? stepName(now) : known.length ? 'Nothing is due today' : 'Practise what you learn'),
+        h('p', {}, review ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}. A few minutes now, before you forget them.` : now ? `Next in your plan, about ${now.minutes} min.` : known.length ? 'You can still work on what you know least.' : 'Watch a lesson first, or type any topic.'),
+        now ? h('button', { class: 'btn primary', onclick: () => runStep(now) }, 'Start') : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: weakest.slice(0, 4).map((x) => x.id) })) }, 'Practise the weakest') : null),
+      h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'icon-btn send', type: 'submit', 'aria-label': 'Practise it' }, icon('send'))),
+      examCourse ? h('div', { class: 'list' }, item({ lead: 'clock', title: `Mock exam, ${examCourse.name}`, sub: exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps', end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) })) : null,
       s.slips.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(s.slips)) : null,
-      known.length ? h('section', { class: 'section' }, h('div', { class: 'section-head wrap' }, h('h2', {}, 'What you know'), h('span', { class: 'muted small' }, ['weak', 'learning', 'fading', 'secure'].map((k) => [known.filter((x) => x.status === k).length, COUNTED[k]]).filter(([n]) => n).map(([n, k]) => `${n} ${k}`).join(', '))),
-        h('div', { class: 'concepts' }, known.sort((a, b) => a.mastery - b.mastery).map((x) => ideaChip(x, () => openIdea(x.id))))) : null);
+      known.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'What you know')),
+        h('div', { class: 'two-up' }, weakest.map((x) => item({ lead: h('i', { class: `st ${x.status}` }), title: x.name, end: STATUS[x.status], onclick: () => openIdea(x.id) })))) : null);
   }
 
   // ── A round ─────────────────────────────────────────────────────────────────────────────────
   function round() {
     const name = want.title || (ideas.length === 1 && ideaOf(ideas[0])?.name) || want.topic || course()?.name || 'Practice', cards = h('div', { class: 'review-cards' });
-    fill(body, h('div', { class: 'review-head' }, h('div', { class: 'review-head-row' }, h('h1', {}, name), back())), cards);
+    fill(body, h('div', { class: 'review-head' }, h('h1', {}, name), back()), cards);
     playRound({ into: cards, alive: () => alive, body: want, offers: (q) => [learnButton(q.idea, ideaOf(q.idea)?.name || 'this', want.course || null)],
       onEnd: ({ right, of, missed }) => {
         if (!alive) return;
-        const end = h('div', { class: `card review-end ${right === of ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${of} right`), right === of ? scribble('ring') : null),
-          h('p', { class: 'muted' }, missed.length ? 'A lesson on what went wrong usually pays more than another round.' : 'These come back in a few days, just before you would forget them.'),
-          h('div', { class: 'go' }, missed.length ? learnButton(missed[0], ideaOf(missed[0])?.name || 'this', want.course || null, 'btn primary') : null, h('button', { class: 'btn secondary', onclick: round }, icon('quiz'), 'Another round'), h('button', { class: 'btn quiet', onclick: () => go('/') }, 'Done')));
+        const end = h('div', { class: `review-end ${right === of ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${of} right`), right === of ? scribble('ring') : null),
+          h('p', {}, missed.length ? 'A lesson on what went wrong usually pays more than another round.' : 'These come back in a few days, just before you would forget them.'),
+          h('div', { class: 'row-actions' }, missed.length ? learnButton(missed[0], ideaOf(missed[0])?.name || 'this', want.course || null, 'btn primary') : null, h('button', { class: 'btn secondary', onclick: round }, 'Another round'), h('button', { class: 'btn quiet', onclick: () => go('/') }, 'Done')));
         cards.append(end);
         end.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       } });
@@ -76,12 +74,12 @@ export function practiceView(root, params) {
       try { await streamJson('/api/practice', { ...want, mode: 'exam', count, minutes: want.minutes || count * each() }, (e) => { if (e.type === 'done') made = e; if (e.type === 'error') problem = e.error; }); } catch (e) { problem = friendly(e); }
       if (!alive) return;
       if (made) exam(made); else { toast(problem || 'The exam could not be made just now.'); start.disabled = false; start.lastChild.textContent = 'Start the exam'; }
-    } }, icon('play'), h('span', {}, 'Start the exam'));
+    } }, h('span', {}, 'Start the exam'));
     const ready = ideas.length || courses.length;
-    fill(body, h('section', { class: 'card review-intro' }, h('div', { class: 'review-head-row' }, h('h1', {}, 'Mock exam'), back()),
-      h('p', { class: 'muted' }, ready ? 'Like the real one: a clock, no hints, and nothing marked until you hand in. Then your score, and what to do about each gap.' : 'A mock exam needs to know what the course covers. Add its topics on the course page, or ask your tutor to.'),
-      ready ? h('div', { class: 'setup-grid' }, ideas.length || courses.length < 2 ? null : h('label', { class: 'field' }, h('span', {}, 'Course'), pick), h('div', { class: 'group' }, h('span', { class: 'group-label' }, 'Length'), seg)) : null, courses.length ? like : null,
-      h('div', { class: 'go' }, ready ? start : h('button', { class: 'btn primary', onclick: () => go('/courses') }, 'Open your courses'))));
+    fill(body, h('section', { class: 'review-setup' }, h('h1', {}, 'Mock exam'),
+      h('p', {}, ready ? 'Like the real one: a clock, no hints, and nothing marked until you hand in. Then your score, and what to do about each gap.' : 'A mock exam needs to know what the course covers. Add its topics on the course page, or ask your tutor to.'),
+      ready && !ideas.length && courses.length > 1 ? h('label', { class: 'field' }, h('span', {}, 'Course'), pick) : null, ready ? h('div', { class: 'group' }, h('span', { class: 'group-label' }, 'Length'), seg) : null, courses.length ? like : null,
+      h('div', { class: 'row-actions' }, ready ? start : h('button', { class: 'btn primary', onclick: () => go('/courses') }, 'Open your courses'), back())));
   }
 
   function exam(r) {
@@ -97,7 +95,7 @@ export function practiceView(root, params) {
     const tick = () => { const left = Math.max(0, r.seconds - Math.floor((Date.now() - t0) / 1000)); clock.textContent = fmt(left); clock.className = `exam-timer mono${left <= 30 ? ' bad' : left <= 120 ? ' warn' : ''}`; if (!left) { toast('Time is up.'); handIn(); } };
     timer = setInterval(tick, 1000);
     tick(); count();
-    fill(body, h('div', { class: 'exam-bar card' }, h('div', { class: 'exam-bar-left' }, h('b', {}, r.title), done), h('div', { class: 'exam-bar-right' }, clock, h('button', { class: 'btn primary sm', onclick: handIn }, 'Hand in'))),
+    fill(body, h('div', { class: 'exam-bar' }, h('div', { class: 'exam-bar-left' }, h('b', {}, r.title), done), h('div', { class: 'exam-bar-right' }, clock, h('button', { class: 'btn primary sm', onclick: handIn }, 'Hand in'))),
       h('div', { class: 'review-cards' }, r.questions.map((q, i) => {
         const opts = choices(q, (letter, k) => { answers[q.id] = letter; opts.forEach((b, j) => b.classList.toggle('selected', j === k)); count(); });
         return h('article', { class: 'quiz-card' }, h('div', { class: 'quiz-n' }, `Question ${i + 1}`), h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
@@ -107,11 +105,11 @@ export function practiceView(root, params) {
   }
 
   function showReport(r) {
-    const pct = Math.round((100 * r.score) / r.of), tone = pct >= 80 ? 'good' : pct >= 50 ? 'accent' : 'warn', gaps = r.ideas.filter((x) => x.right < x.of);
-    fill(body, h('section', { class: `card report-hero ${tone}` }, h('div', { class: 'report-score' }, h('b', { class: 'mono' }, `${pct}%`), h('span', {}, `${r.score} of ${r.of} right`)),
-      h('div', { class: 'report-meta' }, h('h1', {}, pct >= 80 ? 'You are ready for this' : gaps.length ? `Start with ${gaps[0].name}` : 'Keep going'), h('p', { class: 'muted small' }, `${r.title}, handed in after ${fmt(r.seconds)}`), back())),
-    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Idea by idea')),
-      h('div', { class: 'gap-list' }, r.ideas.map((x) => h('div', { class: 'gap-row card' }, h('div', {}, h('b', {}, x.name), h('span', { class: 'muted small' }, `${x.right} of ${x.of} right`)), x.right < x.of ? h('div', { class: 'row-actions' }, learnButton(x.idea, 'this', want.course || null, 'btn primary sm'), h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [x.idea] })) }, 'Practise')) : h('span', { class: 'chip good' }, icon('check'), 'Solid'))))),
+    const pct = Math.round((100 * r.score) / r.of), tone = pct >= 80 ? 'good' : pct >= 50 ? '' : 'warn', gaps = r.ideas.filter((x) => x.right < x.of);
+    fill(body, h('header', { class: `report-head ${tone}` }, h('b', { class: 'pct tabular' }, `${pct}%`), h('h1', {}, pct >= 80 ? 'You are ready for this' : gaps.length ? `Start with ${gaps[0].name}` : 'Keep going'),
+      h('p', {}, `${r.title}: ${r.score} of ${r.of} right in ${fmt(r.seconds)}`)),
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Topic by topic')),
+      h('div', { class: 'list' }, r.ideas.map((x) => item({ title: x.name, sub: x.right < x.of ? `${x.right} of ${x.of} right` : h('span', { class: 'chip good' }, icon('check'), 'All right'), end: icon('chevron'), onclick: () => openIdea(x.idea, want.course || null) })))),
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Every answer')), h('div', { class: 'review-cards' }, r.questions.map((q, i) => h('article', { class: `quiz-card ${q.correct ? 'right' : ''}` },
       h('div', { class: 'quiz-n-row' }, h('span', { class: 'quiz-n' }, `Question ${i + 1}: ${ideaOf(q.idea)?.name || ''}`), h('span', { class: `chip ${q.correct ? 'good' : 'bad'}` }, q.correct ? 'Right' : q.given ? 'Wrong' : 'Left out')),
       h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])), q.given && !q.correct ? h('div', { class: 'muted small' }, 'You answered ', ...inlineReply(q.given)) : null,
@@ -120,12 +118,11 @@ export function practiceView(root, params) {
   }
 
   const view = want.mode === 'exam' ? examSetup : ideas.length || want.topic || want.course || want.mode === 'review' ? round : hub;
-  const off = subscribe(() => { top.sync(); if (view === hub && !body.contains(document.activeElement)) hub(); });
+  const off = subscribe(() => { if (view === hub && !body.contains(document.activeElement)) hub(); });
   Promise.allSettled([loadStudy(), store.memory || loadMemory()]).then(() => { if (alive) view(); });
   if (!store.study) fill(body, skel(140));
   return () => { alive = false; clearInterval(timer); off(); };
 }
 
 /** Slips in the student's own words, with practice on the idea behind each. */
-export const slipList = (slips) => h('div', { class: 'radar-list' }, slips.map((s) => h('div', { class: 'radar-item card' }, h('div', { class: 'radar-info' }, h('div', { class: 'radar-cat' }, h('b', {}, `You ${s.says}`), s.count > 1 ? h('span', { class: 'chip warn' }, `${s.count} times`) : null), h('span', { class: 'muted small' }, s.name)),
-  h('button', { class: 'btn soft sm', onclick: () => go(practicePath({ ideas: [s.idea] })) }, 'Practise'))));
+export const slipList = (slips) => h('div', { class: 'list' }, slips.map((s) => item({ title: `You ${s.says}`, sub: `${s.name}${s.count > 1 ? `, ${s.count} times` : ''}`, end: h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [s.idea] })) }, 'Practise') })));

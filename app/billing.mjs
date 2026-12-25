@@ -1,53 +1,63 @@
-// Subscriptions from any billing provider. An adapter checks that a webhook really came from its provider and turns it
-// into normalized events; this module stores them and recomputes the student's plan. A student's plan is the best
-// paid-up subscription from any provider: Paddle on the web today, the app stores later. An adapter with checkout(),
-// changePlan() and portal() is the web checkout; a provider without one only reports.
-import { PAID, grantOf, isOwner, normalizeEvent } from './entitlements.mjs';
+// Plus, wherever it was bought: Paddle on the web, the App Store and Google Play in the phone apps (through RevenueCat).
+// An adapter checks that a webhook really came from its provider; this module keeps the subscriptions and works out who
+// has Plus. A subscription is changed and cancelled where it was bought.
+import { currentOf, isOwner, paidUntil } from './entitlements.mjs';
 import { httpError, reply } from './http.mjs';
 
-export function createBilling({ db, adapters = {}, onChange = () => {} }) {
-  const [webName, web] = Object.entries(adapters).find(([, a]) => a.checkout) || [];
-  /** Stores one event (an older one never overwrites a newer one) and caches the plan it leaves the student on. */
-  function applyEvent(raw) {
-    const e = normalizeEvent(raw);
-    if (!db.getUserById(e.userId)) return { ignored: 'no such student' };
-    db.upsertSubscription(e);
-    const { plan, until } = current(e.userId);
-    const user = db.setUserPlan(e.userId, plan, until);
-    onChange(user);
-    return { plan, until };
+export function createBilling({ db, web = null, stores = null, onChange = () => {} }) {
+  const current = (userId) => currentOf(db.subscriptionsOf(userId));
+  function settle(userId) {
+    const sub = current(userId);
+    onChange(db.setUserPlan(userId, sub ? 'plus' : 'free', sub && paidUntil(sub)));
+  }
+
+  /** Paddle reports one subscription at a time; an older report never overwrites a newer one. */
+  function apply(sub) {
+    if (!db.getUserById(sub.userId)) return;
+    db.putSubscription(sub);
+    settle(sub.userId);
+  }
+  /** What a student has bought in the stores, asked again: the answer replaces what was kept. */
+  async function sync(userId) {
+    if (!stores) throw httpError(404, 'Plus is not on sale in the app yet');
+    db.setStoreSubscriptions(userId, await stores.subscriptionsOf(userId));
+    settle(userId);
   }
 
   async function route(req, res, url) {
-    const m = /^\/api\/billing\/([a-z0-9_-]+)$/.exec(url.pathname);
-    if (!m || req.method !== 'POST') return false;
-    const adapter = adapters[m[1]];
-    if (!adapter) return reply(res, 404, { error: 'not found' });
-    const events = await adapter.parseWebhook(req);  // throws a 400/401 for a webhook it cannot verify
-    for (const e of events) applyEvent({ provider: m[1], ...e });  // an adapter may name the store, as RevenueCat does
+    if (req.method !== 'POST' || !url.pathname.startsWith('/api/billing/')) return false;
+    const name = url.pathname.slice('/api/billing/'.length);  // parseWebhook throws a 400 or 401 for one it cannot verify
+    if (name === 'paddle' && web) { const sub = await web.parseWebhook(req); if (sub) apply(sub); }
+    else if (name === 'revenuecat' && stores) { for (const id of await stores.parseWebhook(req)) if (db.getUserById(id)) await sync(id); }
+    else return reply(res, 404, { error: 'not found' });
     return reply(res, 200, { ok: true });
   }
 
-  const current = (userId) => grantOf(db.subscriptionsOf(userId));
-
-  /** Starts a web checkout, or moves a web subscription to another plan. A plan bought in an app store is changed there. */
-  async function checkout(user, plan) {
-    if (!web) throw httpError(404, 'checkout is not set up');
-    if (isOwner(user) || !PAID.includes(plan)) throw httpError(400, 'pick a paid plan');
-    const cur = current(user.id);
-    if (cur.plan === plan) throw httpError(409, 'you are already on this plan');
-    if (cur.plan === 'free') return { provider: webName, ...(await web.checkout(user, plan)) };
-    if (cur.provider !== webName) throw httpError(409, 'change your plan in the store where you subscribed');
-    await web.changePlan(cur.ref, plan);
+  /** Starts a web checkout for a period ('month' or 'year'), or moves a monthly web subscription to yearly. */
+  async function checkout(user, period) {
+    if (!web) throw httpError(404, 'Plus is not on sale here yet');
+    if (isOwner(user) || !['month', 'year'].includes(period)) throw httpError(400, 'pick monthly or yearly');
+    const sub = current(user.id);
+    if (!sub) return web.checkout(user, period);
+    if (sub.provider !== 'paddle') throw httpError(409, 'change your plan in the store where you subscribed');
+    if (sub.period === 'year' || sub.period === period) throw httpError(409, 'you are already on this plan');
+    if (!sub.renews || sub.status !== 'active') throw httpError(409, 'your plan is ending or its last payment failed: open Manage first');
+    await web.changePeriod(sub.ref, period);
     return { changed: true };
   }
 
-  /** A link to the provider's page for cancelling or changing the card. */
+  /** A link to Paddle's page for cancelling, changing the card and reading invoices. */
   async function manage(user) {
-    const cur = current(user.id);
-    if (!web || cur.provider !== webName) throw httpError(409, cur.provider ? 'manage this plan in the store where you subscribed' : 'there is no subscription to manage');
-    return { url: await web.portal(cur.ref) };
+    const sub = current(user.id);
+    if (!web || sub?.provider !== 'paddle') throw httpError(409, sub ? 'manage your plan in the store where you subscribed' : 'there is no subscription to manage');
+    return { url: await web.portal(sub.ref) };
   }
 
-  return { applyEvent, route, checkout, manage, web: webName || null };
+  /** Before an account is deleted: nobody keeps paying on the web for an account that is gone. A store's subscription can
+   * only be cancelled by the student, in the store. */
+  async function close(user) {
+    for (const s of db.subscriptionsOf(user.id)) if (web && s.provider === 'paddle' && paidUntil(s) > Date.now()) await web.cancel(s.ref);
+  }
+
+  return { apply, sync, route, checkout, manage, close, shop: { paddle: web?.shop || null, stores: stores?.keys || null } };
 }

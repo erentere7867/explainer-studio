@@ -10,7 +10,7 @@ import { createPaddle, verifyPaddleSignature } from './billing-paddle.mjs';
 import { createRevenueCat, verifyRevenueCatSignature } from './billing-revenuecat.mjs';
 import { createBilling } from './billing.mjs';
 import { openAppDb } from './db.mjs';
-import { PLANS, accountSummary, allows, grantOf, normalizeEvent, planOf, quotaCheck } from './entitlements.mjs';
+import { PLANS, accountSummary, allows, currentOf, planOf, quotaCheck } from './entitlements.mjs';
 import { createMailer } from './mail.mjs';
 import { openPush } from './push.mjs';
 import { nextFire, openReminders, zoneOffset } from './reminders.mjs';
@@ -19,7 +19,7 @@ const day = 864e5, t0 = Date.now(), authDb = openAppDb(':memory:'), mailed = [];
 const fakeReq = (fwd, ip = '127.0.0.1') => ({ headers: { 'x-forwarded-for': fwd }, socket: { remoteAddress: ip } });
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 }), jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
 const auth = createAuth({ db: authDb, ownerEmail: 'boss@x.test', mailer: { sendCode: (to, code) => mailed.push({ to, code }) }, publicUrl: 'https://app.test', clientIds: { google: ['web-id'] }, jwks: async () => [jwk] });
-let s1, shop, s3;
+let s1;
 
 test('sign-in codes: limited per address, spent by wrong tries, sessions kept hashed; Google tokens checked before an identity is linked', async () => {
   assert.deepEqual(auth.enabled, ['google']);
@@ -133,18 +133,22 @@ test('passwords: the email is proven first, hashes never leave, logins are limit
   await assert.rejects(auth.loginPassword(pwReq('10.7.0.99'), 'fresh@x.test', 'pass1234'), { status: 429 });
 });
 
-test('a late event never undoes a newer one, and unknown students are ignored', () => {
-  // Billing: events from any provider set the plan; an older event never undoes a newer one
+const planNow = (id) => planOf(authDb.getUserById(id)).id;
+const signed = (event, header, sign) => { const body = JSON.stringify(event); return Object.assign(Readable.from([Buffer.from(body)]), { method: 'POST', headers: { [header]: sign(body) } }); };
+const deliver = async (billing, name, req) => { const res = { writeHead: (code) => { res.code = code; return res; }, setHeader() {}, end() {} }; await billing.route(req, res, new URL(`https://app.test/api/billing/${name}`)); return res.code; };
+
+test('a late report never undoes a newer one, and unknown students are ignored', () => {
   const billing = createBilling({ db: authDb });
-  const ev = (status, at, periodEnd = t0 + 30 * day) => ({ provider: 'paddle', ref: 'sub_1', userId: s1.id, plan: 'plus', status, periodEnd, at });
-  assert.deepEqual(billing.applyEvent(ev('active', t0)), { plan: 'plus', until: t0 + 30 * day });
-  billing.applyEvent(ev('expired', t0 + 2000, t0 - 1));
-  assert.equal(billing.applyEvent(ev('active', t0 + 1000)).plan, 'free');  // late duplicate of an older event
-  assert.equal(authDb.getUserById(s1.id).plan, 'free');
-  assert.deepEqual(billing.applyEvent({ ...ev('active', t0), userId: 'nobody' }), { ignored: 'no such student' });
+  const sub = (status, at, periodEnd = t0 + 30 * day) => ({ provider: 'paddle', ref: 'sub_1', userId: s1.id, period: 'month', status, renews: true, periodEnd, at });
+  billing.apply(sub('active', t0));
+  assert.equal(planNow(s1.id), 'plus');
+  billing.apply(sub('ended', t0 + 2000));
+  billing.apply(sub('active', t0 + 1000));  // an older report, delivered late
+  assert.equal(planNow(s1.id), 'free');
+  billing.apply({ ...sub('active', t0), userId: 'nobody' });
 });
 
-test('Paddle: signed webhooks only; the server opens checkouts, changes plans and links to the portal', async () => {
+test('Paddle: signed webhooks only; the server opens checkouts, moves a month to a year and stops paying for a deleted account', async () => {
   const paddleSign = (body, ts = Math.floor(Date.now() / 1000), key = 'whsec') => `ts=${ts};h1=${createHmac('sha256', key).update(`${ts}:${body}`).digest('hex')}`;
   assert.ok(verifyPaddleSignature(Buffer.from('{}'), paddleSign('{}'), 'whsec'));
   assert.ok(verifyPaddleSignature(Buffer.from('{}'), `${paddleSign('{}', undefined, 'old')};${paddleSign('{}').split(';')[1]}`, 'whsec'));  // secret rotation
@@ -157,98 +161,108 @@ test('Paddle: signed webhooks only; the server opens checkouts, changes plans an
     const data = u.endsWith('/transactions') ? { id: 'txn_1' } : o.method === 'GET' ? { customer_id: 'ctm_1' } : { urls: { general: { overview: 'https://portal.test/x' } } };
     return { ok: true, json: async () => ({ data }) };
   };
-  const paddle = createPaddle({ secret: 'whsec', apiKey: 'k', clientToken: 'ct', prices: 'pri_p:plus,pri_q:pro', fetch: paddleFetch });
-  const s2 = authDb.createUser({ id: 'u-paddle', email: 'pay@x.test', name: 'Pay' });
-  const hook = (event_type, status, price = 'pri_p', userId = s2.id, at = new Date().toISOString()) => {
-    const body = JSON.stringify({ event_type, occurred_at: at, data: { id: 'sub_9', status, custom_data: { userId }, items: [{ price: { id: price } }], current_billing_period: { ends_at: new Date(t0 + 30 * day).toISOString() } } });
-    return Object.assign(Readable.from([Buffer.from(body)]), { headers: { 'paddle-signature': paddleSign(body) } });
-  };
-  const at = '2026-12-01T10:00:00.000Z';
-  assert.deepEqual(await paddle.parseWebhook(hook('subscription.created', 'active', 'pri_p', s2.id, at)),
-    [{ ref: 'sub_9', userId: s2.id, plan: 'plus', status: 'active', periodEnd: new Date(new Date(t0 + 30 * day).toISOString()).getTime(), at: Date.parse(at) }]);
-  assert.equal((await paddle.parseWebhook(hook('subscription.paused', 'paused', 'pri_q')))[0].status, 'expired');
-  assert.deepEqual(await paddle.parseWebhook(hook('transaction.completed', 'completed')), []);
-  await assert.rejects(paddle.parseWebhook(hook('subscription.updated', 'active', 'pri_unknown')), /no known price/);
-  const forged = hook('subscription.created', 'active'); forged.headers['paddle-signature'] = paddleSign('{}');
-  await assert.rejects(paddle.parseWebhook(forged), (e) => e.status === 401);
+  assert.throws(() => createPaddle({ prices: 'pri_m:month' }), /monthly and a yearly/);
+  const paddle = createPaddle({ secret: 'whsec', apiKey: 'k', clientToken: 'ct', prices: 'pri_m:month,pri_y:year,pri_old:month', fetch: paddleFetch });
+  assert.deepEqual(paddle.shop, { clientToken: 'ct', env: 'sandbox', prices: { month: 'pri_m', year: 'pri_y' } });
+  const student = authDb.createUser({ id: 'u-paddle', email: 'pay@x.test', name: 'Pay' }), ends = new Date(t0 + 30 * day).toISOString();
+  let minute = 0;
+  const hook = (status, { price = 'pri_m', type = 'subscription.updated', ...data } = {}) => signed({ event_type: type, occurred_at: new Date(t0 + 60e3 * minute++).toISOString(),
+    data: { id: 'sub_9', status, custom_data: { userId: student.id }, items: [{ price: { id: price } }], current_billing_period: { ends_at: ends }, ...data } }, 'paddle-signature', paddleSign);
+  assert.equal(await paddle.parseWebhook(hook('completed', { type: 'transaction.completed' })), null);
+  await assert.rejects(paddle.parseWebhook(hook('active', { price: 'pri_unknown' })), /no known price/);
+  const forged = hook('active'); forged.headers['paddle-signature'] = paddleSign('{}');
+  await assert.rejects(paddle.parseWebhook(forged), { status: 401 });
 
-  shop = createBilling({ db: authDb, adapters: { paddle } });
-  assert.equal(shop.web, 'paddle');
-  const opened = await shop.checkout(s2, 'plus');
-  assert.equal(opened.transactionId, 'txn_1');
-  assert.deepEqual(calls.at(-1), ['POST', '/transactions', { items: [{ price_id: 'pri_p', quantity: 1 }], custom_data: { userId: s2.id } }]);
-  for (const e of await paddle.parseWebhook(hook('subscription.created', 'active'))) shop.applyEvent({ ...e, provider: 'paddle' });
-  assert.equal(authDb.getUserById(s2.id).plan, 'plus');
-  await assert.rejects(shop.checkout(s2, 'plus'), (e) => e.status === 409);
-  assert.deepEqual(await shop.checkout(s2, 'pro'), { changed: true });
-  assert.deepEqual(calls.at(-1), ['PATCH', '/subscriptions/sub_9', { items: [{ price_id: 'pri_q', quantity: 1 }], proration_billing_mode: 'prorated_immediately' }]);
-  assert.deepEqual(await shop.manage(s2), { url: 'https://portal.test/x' });
-  assert.deepEqual(calls.at(-1), ['POST', '/customers/ctm_1/portal-sessions', { subscription_ids: ['sub_9'] }]);
-  await assert.rejects(shop.checkout(s2, 'free'), (e) => e.status === 400);
-  // a plan bought in an app store is changed there, never doubled on the web
-  s3 = authDb.createUser({ id: 'u-store', email: 'store@x.test', name: 'Store' });
-  shop.applyEvent({ provider: 'apple', ref: 'otx_1', userId: s3.id, plan: 'pro', status: 'active', periodEnd: t0 + 30 * day, at: t0 });
-  await assert.rejects(shop.checkout(s3, 'plus'), /store where you subscribed/);
-  await assert.rejects(shop.manage(s3), /store where you subscribed/);
+  const billing = createBilling({ db: authDb, web: paddle }), send = (...a) => deliver(billing, 'paddle', hook(...a));
+  assert.deepEqual(await billing.checkout(student, 'year'), { transactionId: 'txn_1', email: 'pay@x.test' });
+  assert.deepEqual(calls.at(-1), ['POST', '/transactions', { items: [{ price_id: 'pri_y', quantity: 1 }], custom_data: { userId: student.id } }]);
+  await assert.rejects(billing.checkout(student, 'week'), { status: 400 });
+  assert.equal(await send('active', { price: 'pri_old' }), 200);  // someone on an earlier price
+  assert.deepEqual(accountSummary(authDb, authDb.getUserById(student.id)).subscription, { provider: 'paddle', status: 'active', period: 'month', periodEnd: Date.parse(ends), renews: true });
+  await assert.rejects(billing.checkout(student, 'month'), { status: 409 });
+  assert.deepEqual(await billing.checkout(student, 'year'), { changed: true });
+  assert.deepEqual(calls.at(-1), ['PATCH', '/subscriptions/sub_9', { items: [{ price_id: 'pri_y', quantity: 1 }], proration_billing_mode: 'prorated_immediately' }]);
+  assert.deepEqual(await billing.manage(student), { url: 'https://portal.test/x' });
+  await send('active', { scheduled_change: { action: 'cancel' } });
+  assert.equal(accountSummary(authDb, authDb.getUserById(student.id)).subscription.renews, false);
+  assert.equal(planNow(student.id), 'plus');  // cancelled, but paid until the end of the month
+  await billing.close(student);
+  assert.deepEqual(calls.at(-1), ['POST', '/subscriptions/sub_9/cancel', { effective_from: 'immediately' }]);
+  await send('canceled');
+  assert.equal(planNow(student.id), 'free');
+  const asked = calls.length; await billing.close(student);
+  assert.equal(calls.length, asked);  // nothing left to cancel
 });
 
-test('RevenueCat: store subscriptions, signed, under the store\'s own name', async () => {
+test('App Store and Google Play: a signed webhook has the student\'s purchases read again, whatever happened to them', async () => {
   const rcSign = (body, t = Math.floor(Date.now() / 1000), key = 'rcsec') => `t=${t},v1=${createHmac('sha256', key).update(`${t}.${body}`).digest('hex')}`;
   assert.ok(verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}'), 'rcsec'));
   assert.ok(!verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}', undefined, 'x'), 'rcsec'));
   assert.ok(!verifyRevenueCatSignature(Buffer.from('{}'), rcSign('{}', Math.floor(Date.now() / 1000) - 3600), 'rcsec'));
-  const rc = createRevenueCat({ secret: 'rcsec' });
-  const rcHook = (event) => { const body = JSON.stringify({ api_version: '1.0', event });
-    return Object.assign(Readable.from([Buffer.from(body)]), { headers: { 'x-revenuecat-webhook-signature': rcSign(body) } }); };
-  const s4 = authDb.createUser({ id: 'u-rc', email: 'rc@x.test', name: 'Rc' });
-  const rcEv = (type, extra = {}) => ({ type, app_user_id: s4.id, store: 'PLAY_STORE', entitlement_ids: ['pro'], original_transaction_id: 'GPA.1',
-    expiration_at_ms: t0 + 30 * day, event_timestamp_ms: t0, period_type: 'NORMAL', ...extra });
-  const rcApply = async (ev) => { for (const e of await rc.parseWebhook(rcHook(ev))) shop.applyEvent({ provider: 'revenuecat', ...e }); return authDb.getUserById(s4.id).plan; };
-  assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE'))),
-    [{ provider: 'google', ref: 'GPA.1', userId: s4.id, plan: 'pro', status: 'active', periodEnd: t0 + 30 * day, at: t0 }]);
-  assert.equal(await rcApply(rcEv('INITIAL_PURCHASE')), 'pro');
-  assert.equal(await rcApply(rcEv('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: t0 + 1 })), 'pro');  // kept until it expires
-  assert.equal((await rc.parseWebhook(rcHook(rcEv('BILLING_ISSUE', { grace_period_expiration_at_ms: t0 + 3 * day }))))[0].periodEnd, t0 + 3 * day);
-  assert.equal((await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE', { period_type: 'TRIAL', store: 'APP_STORE' }))))[0].provider, 'apple');
-  assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('TEST'))), []);
-  assert.deepEqual(await rc.parseWebhook(rcHook(rcEv('INITIAL_PURCHASE', { app_user_id: '$RCAnonymousID:abc' }))), []);
-  await assert.rejects(rc.parseWebhook(rcHook(rcEv('RENEWAL', { entitlement_ids: null }))), /entitlement/);
-  await assert.rejects(shop.checkout(authDb.getUserById(s4.id), 'plus'), /store where you subscribed/);  // no second plan on the web
-  assert.equal(await rcApply(rcEv('CANCELLATION', { cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: t0 + 2 })), 'free');  // refunded
-  const forgedRc = rcHook(rcEv('INITIAL_PURCHASE')); forgedRc.headers['x-revenuecat-webhook-signature'] = rcSign('{}');
-  await assert.rejects(rc.parseWebhook(forgedRc), (e) => e.status === 401);
-  assert.deepEqual(accountSummary(authDb, authDb.getUserById(s3.id), { checkout: 'paddle' }).subscription, { provider: 'apple', status: 'active' });
-  assert.deepEqual(accountSummary(authDb, authDb.getUserById(s3.id), { storeKeys: { ios: 'appl_pub' } }).storeKeys, { ios: 'appl_pub' });  // public RevenueCat keys reach the app
+  const bought = {}, asked = [];
+  const stores = createRevenueCat({ secret: 'rcsec', apiKey: 'sk_1', keys: { ios: 'appl_1', android: 'goog_1' }, fetch: async (u, o) => {
+    const id = decodeURIComponent(u.split('/').pop()); asked.push([id, o.headers.Authorization]);
+    return { ok: true, json: async () => ({ request_date_ms: Date.now(), subscriber: { subscriptions: bought[id] || {} } }) };
+  } });
+  const billing = createBilling({ db: authDb, stores }), a = authDb.createUser({ id: 'u-a', email: 'a@x.test', name: 'A' }), b = authDb.createUser({ id: 'u-b', email: 'b@x.test', name: 'B' });
+  const tell = (event) => deliver(billing, 'revenuecat', signed({ api_version: '1.0', event }, 'x-revenuecat-webhook-signature', rcSign));
+  const sub = (extra = {}) => ({ store: 'app_store', expires_date: new Date(t0 + 30 * day).toISOString(), store_transaction_id: 1000001, refunded_at: null, billing_issues_detected_at: null, unsubscribe_detected_at: null, ...extra });
+  const on = (id) => accountSummary(authDb, authDb.getUserById(id)).subscription;
+
+  bought[a.id] = { plus_monthly: sub() };
+  assert.equal(await tell({ type: 'INITIAL_PURCHASE', app_user_id: a.id }), 200);
+  assert.deepEqual(asked, [[a.id, 'Bearer sk_1']]);
+  assert.deepEqual(on(a.id), { provider: 'apple', status: 'active', period: 'month', periodEnd: Date.parse(new Date(t0 + 30 * day).toISOString()), renews: true });
+  bought[a.id] = { plus_monthly: sub({ unsubscribe_detected_at: '2026-12-01T00:00:00Z' }) };
+  await tell({ type: 'CANCELLATION', app_user_id: a.id });
+  assert.deepEqual([planNow(a.id), on(a.id).renews], ['plus', false]);  // it only stops renewing
+  bought[a.id] = { plus_monthly: sub({ expires_date: new Date(t0 - day).toISOString(), grace_period_expires_date: new Date(t0 + 3 * day).toISOString(), billing_issues_detected_at: '2026-12-01T00:00:00Z' }) };
+  await tell({ type: 'BILLING_ISSUE', app_user_id: a.id });
+  assert.deepEqual([planNow(a.id), on(a.id).status], ['plus', 'past_due']);  // kept through the store's grace period
+  bought[a.id] = { plus_monthly: sub({ refunded_at: '2026-12-02T00:00:00Z' }) };
+  await tell({ type: 'CANCELLATION', cancel_reason: 'CUSTOMER_SUPPORT', app_user_id: a.id });
+  assert.equal(planNow(a.id), 'free');
+
+  // Google Play names the period in the base plan. A purchase restored on another account leaves the first one.
+  bought[a.id] = { plus: sub({ store: 'play_store', product_plan_identifier: 'yearly', store_transaction_id: 'GPA.1', expires_date: new Date(t0 + 365 * day).toISOString() }) };
+  await billing.sync(a.id);
+  assert.deepEqual([on(a.id).provider, on(a.id).period], ['google', 'year']);
+  bought[b.id] = bought[a.id]; bought[a.id] = {};
+  await tell({ type: 'TRANSFER', transferred_from: [a.id], transferred_to: [b.id, '$RCAnonymousID:x'] });
+  assert.deepEqual([planNow(a.id), planNow(b.id)], ['free', 'plus']);
+  assert.equal(await tell({ type: 'TEST', app_user_id: 'someone-else' }), 200);
+  const forged = signed({ event: { app_user_id: a.id } }, 'x-revenuecat-webhook-signature', () => rcSign('{}'));
+  await assert.rejects(deliver(billing, 'revenuecat', forged), { status: 401 });
+
+  // A plan bought in a store is changed there, never doubled on the web.
+  const both = createBilling({ db: authDb, stores, web: { checkout: () => assert.fail('a second subscription'), shop: {} } });
+  await assert.rejects(both.checkout(authDb.getUserById(b.id), 'month'), /store where you subscribed/);
+  await assert.rejects(both.manage(authDb.getUserById(b.id)), /store where you subscribed/);
+  assert.deepEqual(accountSummary(authDb, b, both.shop).shop, { paddle: {}, stores: { ios: 'appl_1', android: 'goog_1' } });
+  await assert.rejects(createBilling({ db: authDb }).sync(a.id), { status: 404 });
+  assert.equal(await deliver(createBilling({ db: authDb }), 'paddle', signed({}, 'x', () => '')), 404);
 });
 
-test('plans: paid until the period ends, the best paid-up subscription wins, a dollar cap backs the counts', () => {
-  const now = Date.now();
-  assert.equal(planOf({ id: 'u', plan: 'pro', plan_until: now + day }).id, 'pro');
-  assert.equal(planOf({ id: 'u', plan: 'pro', plan_until: now - 1 }).id, 'free');
-  assert.equal(planOf({ id: 'u', plan: 'pro' }).id, 'free');
-  assert.equal(planOf({ id: 'u', plan: 'owner' }).id, 'free');
+test('plans: Plus until the paid time ends, a day more while a renewal is on its way; credits, messages and a dollar cap', () => {
+  const now = Date.now(), sub = (days, extra = {}) => ({ status: 'active', renews: 1, periodEnd: now + days * day, ...extra });
+  assert.equal(planOf({ id: 'u', plan: 'plus', plan_until: now + day }).id, 'plus');
+  assert.equal(planOf({ id: 'u', plan: 'plus', plan_until: now - 1 }).id, 'free');
+  assert.equal(planOf({ id: 'u', plan: 'owner', plan_until: now + day }).id, 'free');
   assert.equal(planOf({ id: 'owner', role: 'owner' }).id, 'owner');
-  assert.deepEqual(grantOf([
-    { plan: 'plus', status: 'active', periodEnd: now + 30 * day },
-    { plan: 'pro', status: 'canceled', periodEnd: now + 30 * day },
-    { plan: 'pro', status: 'past_due', periodEnd: now + 3 * day, provider: 'paddle', ref: 'sub_2' },
-    { plan: 'pro', status: 'active', periodEnd: now - day },
-  ], now), { plan: 'pro', until: now + 3 * day, provider: 'paddle', ref: 'sub_2', status: 'past_due' });
-  assert.deepEqual(grantOf([], now), { plan: 'free', until: null });
-  assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'owner', status: 'active' }), /unknown plan/);
-  assert.throws(() => normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'pro', status: 'paid' }), /unknown status/);
-  assert.equal(normalizeEvent({ provider: 'paddle', ref: 's1', userId: 'u', plan: 'pro', status: 'active', periodEnd: '5' }).periodEnd, 5);
+  assert.equal(currentOf([sub(30, { status: 'ended' }), sub(-2)], now), null);
+  assert.ok(currentOf([sub(-0.5)], now));
+  assert.equal(currentOf([sub(-0.5, { renews: 0 })], now), null);
+  assert.equal(currentOf([sub(10), sub(300, { ref: 'long' }), sub(400, { status: 'ended' })], now).ref, 'long');
   const quiet = { lessonsMonth: 0, turnsDay: 0, usdMonth: 0 };
   assert.equal(allows(PLANS.free, quiet, 'lesson').ok, true);
-  const spent = allows(PLANS.free, { ...quiet, usdMonth: PLANS.free.monthlyUsd }, 'turn');
-  assert.equal(spent.status, 402);
-  assert.equal(spent.upgrade, true);
+  assert.match(allows(PLANS.free, { ...quiet, lessonsMonth: 5 }, 'lesson').error, /all 5 of your credits/);
+  assert.equal(allows(PLANS.plus, { ...quiet, lessonsMonth: 5 }, 'lesson').ok, true);
   assert.equal(allows(PLANS.free, { ...quiet, usdMonth: PLANS.free.monthlyUsd }, 'practice').status, 402);
+  assert.equal(allows(PLANS.free, { ...quiet, turnsDay: PLANS.free.dailyTurns }, 'turn').status, 402);
   assert.equal(allows(PLANS.free, { ...quiet, turnsDay: PLANS.free.dailyTurns }, 'practice').ok, true);
-  assert.equal(allows(PLANS.pro, { ...quiet, lessonsMonth: PLANS.pro.monthlyLessons }, 'lesson').upgrade, false);
   const capDb = openAppDb(':memory:', { dailyUsdCap: 0.01 });
   capDb.recordUsage({ userId: 'u0', kind: 'lesson', usage: { cost: 0.02 } });
-  for (const kind of ['lesson', 'turn', 'practice']) assert.equal(quotaCheck(capDb, { id: 'u1', role: 'student', plan: 'pro' }, kind).status, 503);
+  for (const kind of ['lesson', 'turn', 'practice']) assert.equal(quotaCheck(capDb, { id: 'u1', role: 'student', plan: 'plus' }, kind).status, 503);
   assert.equal(quotaCheck(capDb, { id: 'owner', role: 'owner' }, 'lesson').ok, true);
   capDb.close();
 });

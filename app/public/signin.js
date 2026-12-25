@@ -1,9 +1,16 @@
 // Sign-in: Google or Apple in one tap, email + password, or an emailed 6-digit code.
+import { WELCOME_BOARDS, drawBoard } from '/js/welcome-boards.js';
+
 const $ = (id) => document.getElementById(id);
 const steps = Object.fromEntries([...document.querySelectorAll('[data-step]')].map((el) => [el.dataset.step, el]));
 const err = $('si-err'), note = $('si-note');
 let email = '', hasPassword = false, resendAt = 0, timer = 0;
 let signupPassword = '';  // held only between "create account" and its email code
+
+// What the app does, drawn: another subject every day.
+const board = document.querySelector('.si-board');
+board.innerHTML = WELCOME_BOARDS[new Date().getDate() % WELCOME_BOARDS.length][2];
+drawBoard(board);
 
 const say = (text) => { err.textContent = text || ''; err.hidden = !text; if (text) note.hidden = true; };
 const inform = (text) => { note.textContent = text || ''; note.hidden = !text; if (text) err.hidden = true; };

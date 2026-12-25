@@ -11,6 +11,7 @@ import { unmarked } from '../engine/shared/text.mjs';
 import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
 import { openAppDb } from './db.mjs';
+import { accountSummary } from './entitlements.mjs';
 import { openIdeas, wording } from './ideas.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
@@ -229,6 +230,18 @@ test('a lesson made ahead waits out the hours the model costs double; one a stud
   t.mock.timers.setTime(new Date('2026-12-22T12:00:00Z').getTime());
   while (lessons.stats().running) await new Promise((ok) => setImmediate(ok));
   assert.deepEqual([made.includes(id), made.length], [true, 2]); // the next one starts by itself once the hours are over
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
+test('a lesson made ahead for a course costs a credit, and none is made once they are gone', () => {
+  const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'credits-')), user = db.createUser({ email: 'c@x.test' }), course = { ideas: ['a', 'b', 'c'] };
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], resolve: async () => [] };
+  const lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'x', PARALLEL: 0 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine: null });
+  for (let i = 0; i < 3; i++) db.recordUsage({ userId: user.id, kind: 'lesson', model: 'made' });
+  assert.equal(lessons.ahead(user, course.ideas.map((idea) => ({ idea, course }))), 2);
+  assert.equal(accountSummary(db, user).credits, 0);
+  assert.throws(() => lessons.open(user, { idea: 'c', course }), { status: 402 });
+  assert.ok(lessons.open(user, { idea: 'a', course }).id);  // one that is there costs nothing
   lessons.close(); rmSync(dir, { recursive: true });
 });
 

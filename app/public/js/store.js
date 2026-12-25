@@ -4,7 +4,6 @@ const listeners = new Set();
 export const store = { jobs: [], lessons: [], loaded: false, account: null, memory: null, study: null };
 /** Where a student stands on an idea, in words. */
 export const STATUS = { new: 'Not started', weak: 'Needs work', learning: 'Learning', fading: 'Fading', secure: 'Secure' };
-export const COUNTED = { new: 'not started', weak: 'to work on', learning: 'being learned', fading: 'fading', secure: 'secure' };
 
 export function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 const emit = () => listeners.forEach((f) => f(store));
@@ -12,7 +11,9 @@ const emit = () => listeners.forEach((f) => f(store));
 export const pref = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 export const setPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
+/** What to tell the student. A plan's limit says nothing here: the sheet with the plans is already open. */
 export function friendly(e) {
+  if (e?.limit) return '';
   const m = String(e?.message || '');
   if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(m)) return 'No connection. Check your internet and try again.';
   if (/^request failed \(5/.test(m)) return 'Something went wrong on our side. Try again in a moment.';
@@ -26,10 +27,14 @@ export async function apiFetch(path, opts = {}) {
   return r;
 }
 
+function refusal(r, { error }) {
+  if (r.status === 402) window.dispatchEvent(new CustomEvent('limit', { detail: error }));
+  return Object.assign(new Error(error || `request failed (${r.status})`), { refused: true, limit: r.status === 402 });
+}
 export async function api(path, opts = {}) {
   const r = await apiFetch(path, opts);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `request failed (${r.status})`);
+  if (!r.ok) throw refusal(r, j);
   return j;
 }
 
@@ -40,7 +45,7 @@ const tz = () => new Date().getTimezoneOffset();
 /** Posts and reads the answer as it comes, one event a line. Throws before the first event when it was refused. */
 export async function streamJson(path, body, onEvent, { signal } = {}) {
   const res = await apiFetch(path, { ...json('POST', body), signal });
-  if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => ({}))).error || `request failed (${res.status})`), { refused: true });
+  if (!res.ok) throw refusal(res, await res.json().catch(() => ({})));
   const reader = res.body.getReader(), dec = new TextDecoder();
   let buf = '';
   const flush = (lines) => { for (const l of lines) if (l.trim()) onEvent(JSON.parse(l)); };
@@ -78,6 +83,8 @@ export function titleOf(j) {
 
 export const renameJob = async (id, title) => upsert((await apiJson(`/api/jobs/${id}`, 'PATCH', { title })).job);
 export const moveJob = async (id, courseId) => upsert((await apiJson(`/api/jobs/${id}`, 'PATCH', { courseId })).job);
+/** The colour a course keeps everywhere, as a class (css/app.css, .c1 to .c6); '' for no course. */
+export const colourOf = (id) => { const i = (store.memory?.courses || []).findIndex((c) => c.id === id); return i < 0 ? '' : `c${(i % 6) + 1}`; };
 export const courseOf = (j) => (j?.courseId && store.memory?.courses.find((c) => c.id === j.courseId)) || null;
 export const removeJob = async (id) => { await api(`/api/jobs/${id}`, { method: 'DELETE' }); remove(id); };
 
@@ -130,7 +137,7 @@ export function listen() {
     on('reminder', (r) => window.dispatchEvent(new CustomEvent('reminder', { detail: r })));
     on('status', (d) => {
       if (!d) return;
-      if (d.account) { store.account = { ...store.account, ...d.account, checkout: d.account.checkout ?? store.account?.checkout, storeKeys: d.account.storeKeys ?? store.account?.storeKeys }; emit(); }
+      if (d.account) { store.account = { ...store.account, ...d.account }; emit(); }
     });
     on('ping', () => {});
     es.onerror = () => { if (es.readyState === EventSource.CLOSED || !worked || ++errors >= 3) poll(); };
@@ -215,57 +222,6 @@ export function loadStudy({ force = false } = {}) {
 }
 export const ideaOf = (id) => store.study?.ideas.find((x) => x.id === id) || null;
 
-// Paid plans. On the web the server opens each Paddle checkout, so the browser never picks the price or whose plan it
-// is. In the phone apps the App Store and Google Play require their own purchase sheet, reached through RevenueCat.
-// Either way the provider's webhook updates the account, which arrives here as a status event.
-const cap = window.Capacitor;
-export const inApp = !!cap?.isNativePlatform?.();
-export const appStore = inApp ? (cap.getPlatform() === 'ios' ? 'apple' : 'google') : null;
-const rc = (method, options = {}) => cap.nativePromise('Purchases', method, options);
-let rcUser = null;
-async function storeReady() {
-  const { user, storeKeys = {} } = store.account || {}, apiKey = storeKeys[cap.getPlatform()];
-  if (!apiKey || !user) throw new Error('Plans are not on sale in the app yet.');
-  if (!rcUser) await rc('configure', { apiKey, appUserID: user.id });
-  else if (rcUser !== user.id) await rc('logIn', { appUserID: user.id });
-  rcUser = user.id;
-}
-const customerInfo = async () => { const r = await rc('getCustomerInfo'); return r.customerInfo || r; };
-async function storePurchase(plan) {
-  await storeReady();
-  const aPackage = (await rc('getOfferings')).current?.availablePackages?.find((p) => p.identifier === plan);
-  if (!aPackage) throw new Error('That plan is not on sale in the app yet.');
-  const options = { aPackage };
-  const old = appStore === 'google' && (await customerInfo()).activeSubscriptions?.[0];
-  if (old) options.googleProductChangeInfo = { oldProductIdentifier: old.split(':')[0] };  // replace the Play subscription, not add one
-  try { await rc('purchasePackage', options); return 'bought'; }
-  catch (e) { if (e?.data?.userCancelled || String(e?.code) === '1') return 'cancelled'; throw e; }
-}
-
-let paddle = null;
-function loadPaddle({ clientToken, env }) {
-  return paddle ||= new Promise((resolve, reject) => {
-    const s = Object.assign(document.createElement('script'), { src: 'https://cdn.paddle.com/paddle/v2/paddle.js', async: true });
-    s.onload = () => { if (env !== 'live') window.Paddle.Environment.set('sandbox'); window.Paddle.Initialize({ token: clientToken }); resolve(window.Paddle); };
-    s.onerror = () => { paddle = null; reject(new Error('The checkout did not load. Try again.')); };
-    document.head.append(s);
-  });
-}
-/** Opens the purchase sheet for a plan, or moves a current web subscription to it. */
-export async function choosePlan(plan) {
-  if (inApp) return storePurchase(plan);
-  const r = await apiJson('/api/account/checkout', 'POST', { plan });
-  if (r.changed) return 'changed';
-  (await loadPaddle(r)).Checkout.open({ transactionId: r.transactionId, customer: r.email ? { email: r.email } : undefined });
-  return 'opened';
-}
-export async function manageSubscription() {
-  if (!inApp) return location.assign((await apiJson('/api/account/manage', 'POST', {})).url);
-  await storeReady();
-  window.open((await customerInfo()).managementURL || (appStore === 'apple' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions'), '_blank');
-}
-export async function restorePurchases() { await storeReady(); await rc('restorePurchases'); }
-
 export async function deleteAccount() { await api('/api/account', { method: 'DELETE' }); location.replace('/'); }
 export async function logout() { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {} location.reload(); }
 export const fetchCheat = (id, course) => api(`/api/cheat/${course ? 'course/' : ''}${id}?tz=${tz()}`);
@@ -275,16 +231,4 @@ export function setTheme(t) {
   try { localStorage.setItem('es-theme', t); } catch {}
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
-}
-
-// The look (Settings › Style) is kept per device like the theme; index.html applies it before the first paint.
-// Board and Lab are dark only, so the browser chrome takes their ground colour.
-const LOOKS = ['studio', 'board', 'lab'];
-const LOOK_CHROME = { board: '#000000', lab: '#0d0d0c' };
-export const look = () => { try { const v = localStorage.getItem('es-look'); return LOOKS.includes(v) ? v : 'studio'; } catch { return 'studio'; } };
-export function setLook(l) {
-  try { localStorage.setItem('es-look', l); } catch {}
-  const root = document.documentElement;
-  if (l === 'studio') delete root.dataset.look; else root.dataset.look = l;
-  for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = LOOK_CHROME[l] || (m.media.includes('light') ? '#f5f6f9' : '#0b0c0f');
 }

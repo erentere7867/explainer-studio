@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { reply, sendHtml, serveFile, warmFiles } from '../http.mjs';
 
 const exists = (file) => access(file).then(() => true, () => false);
-const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
+const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|js\/welcome-boards\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|perfect-freehand\/dist\/esm)\/[\w./@-]+$/;
 const ENGINE = ['stage/player.js', 'stage/timeline.mjs', 'stage/space.mjs', 'shared/pen.mjs', 'shared/text.mjs'].map((f) => `/engine/${f}`); // the engine's modules that the app runs too
-const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js'];
+const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js', '/js/plus.js'];
 
 export function createMediaRoutes({ config, jobs }) {
   const { ROOT, DATA } = config;
@@ -86,6 +86,12 @@ export function createMediaRoutes({ config, jobs }) {
   };
 
   async function publicRoute(req, res, url) {
+    const legal = /^\/(terms|privacy|refunds)$/.exec(url.pathname);
+    if (legal && req.method === 'GET') {
+      const page = await readFile(join(PUBLIC, `${legal[1]}.html`), 'utf8'), to = config.CONTACT_EMAIL;
+      sendHtml(res, 200, page.replaceAll('{{contact}}', to ? `<a href="mailto:${to}">${to}</a>` : 'us'), { 'Cache-Control': 'no-cache' });
+      return true;
+    }
     const pub = PUBLIC_FILE.exec(url.pathname);
     if (pub) {
       const file = join(PUBLIC, pub[1]);

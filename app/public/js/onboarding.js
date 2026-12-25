@@ -8,31 +8,20 @@ import { courseNamed, examSheet } from './exam-sheet.js';
 import { go } from './main.js';
 import { attempt, levelFields, profile, timeFields } from './memory.js';
 import { canNotify, setNotifying } from './notify.js';
-import { countdown, dayText, daysTo, examLabel, runStep } from './plan.js';
+import { countdown, dayText, daysTo, examLabel, pairs, runStep, stepName } from './plan.js';
 import { playRound } from './quiz.js';
 import { upload } from './sheets.js';
 import { addExam, addIdeas, apiJson, dropCourse, friendly, job as jobOf, loadMemory, loadStudy, moveJob, saveProfile, store, subscribe, titleOf } from './store.js';
-import { WELCOME_BOARDS } from './welcome-boards.js';
+import { WELCOME_BOARDS, drawBoard } from './welcome-boards.js';
 
 const DEGREES = ['Medicine', 'Business', 'Economics', 'Computer science', 'Engineering', 'Psychology', 'Biology', 'Nursing', 'Maths'];
 const SUBJECTS = ['Maths', 'Biology', 'Chemistry', 'Physics', 'Economics', 'Computer science', 'Statistics', 'Geography'];
-const GOALS = { exam: ['clock', 'A plan that ends on exam day'], class: ['calendar', 'A little each week'], homework: ['pen', 'Step by step, when you are stuck'], learn: ['sparkle', 'Pick a topic and go'] };
+const GOALS = { exam: ['clock', 'A plan that ends on exam day'], class: ['calendar', 'A little each week'], homework: ['pen', 'Step by step, when you are stuck'], learn: ['play', 'Pick a topic and go'] };
 const courses = () => store.memory.courses;
 const TURN = 7000;
 const row = (glyph, title, sub, onclick) => h('button', { class: 'onb-row', onclick }, icon(glyph), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null), icon('chevron'));
 
 // ── The screens. Each returns { el, save?, stop? } and may change the foot through `foot({ next, off, run })`. ──────────
-
-/** Draws a board the way the tutor does: each line is drawn in turn, and words and shapes come as the pen reaches them. */
-function drawBoard(board) {
-  if (calm()) return;
-  const parts = [...board.querySelectorAll('path, text, circle, rect')], step = 2200 / parts.length;
-  parts.forEach((el, i) => {
-    const line = el.tagName === 'path' && !el.hasAttribute('stroke-dasharray') && el.getTotalLength(), dash = `${line} ${line}`;
-    el.animate(line ? [{ strokeDasharray: dash, strokeDashoffset: line, opacity: 0 }, { opacity: 1, offset: 0.05 }, { strokeDasharray: dash, strokeDashoffset: 0, opacity: 1 }] : [{ opacity: 0 }, { opacity: 1 }],
-      { duration: line ? Math.min(1400, 500 + line * 1.4) : 600, delay: 150 + i * step, easing: 'cubic-bezier(.4, 0, .3, 1)', fill: 'backwards' });
-  });
-}
 
 function welcome({ foot }) {
   let i = -1;
@@ -57,7 +46,7 @@ function welcome({ foot }) {
   show(0); wait();
   foot({ next: 'Get started' });
   return { el: h('div', { class: 'onb-hero' }, h('button', { class: 'onb-show', 'aria-label': 'Show another subject', onclick: turn }, field, board, said, dots),
-    h('h1', { tabindex: -1 }, 'Whatever you’re studying, watch it click.'), h('p', { class: 'lead' }, 'Ask anything. A lesson draws itself on the board, and your tutor stays beside you.')), stop: () => clearTimeout(timer) };
+    h('h1', { tabindex: -1 }, 'Lessons drawn for what you study'), h('p', { class: 'lead' }, 'Open a topic or ask a question. It is explained and drawn step by step, and your tutor stays for the rest.')), stop: () => clearTimeout(timer) };
 }
 
 function goal({ next }) {
@@ -118,11 +107,11 @@ function material({ foot, next, session }) {
     const j = jobOf(session.upload), exams = (j?.notes?.exams || []).filter((e) => daysTo(e.date) >= 0), items = j?.questions || [];
     if (!j || ['reading', 'queued'].includes(j.status)) {
       foot({ next: 'Continue', off: true });
-      return fill(el, h('div', { class: 'card reading', role: 'status' }, h('b', {}, 'Reading it…'), h('p', { class: 'muted' }, 'Looking for topics and exam dates.'), h('div', { class: 'progress busy' }, h('i'))));
+      return fill(el, h('div', { class: 'reading', role: 'status' }, h('b', {}, 'Reading it…'), h('p', { class: 'muted' }, 'Looking for topics and exam dates.'), h('div', { class: 'progress busy' }, h('i'))));
     }
     if (j.status === 'failed' || !items.length) {
       foot({ next: 'Go on without it' });
-      return fill(el, h('div', { class: 'card reading' }, h('b', {}, 'We couldn’t read this one'), h('p', { class: 'muted' }, 'Try a clearer photo, or type your topics instead.')), h('button', { class: 'btn secondary', onclick: again }, 'Try another'));
+      return fill(el, h('div', { class: 'reading' }, h('b', {}, 'We couldn’t read this one'), h('p', { class: 'muted' }, 'Try a clearer photo, or type your topics instead.')), h('button', { class: 'btn secondary', onclick: again }, 'Try another'));
     }
     const notes = j.kind === 'notes', name = h('input', { class: 'input', maxlength: 80, autocomplete: 'off', value: courses().length === 1 ? courses()[0].name : j.subject ? j.subject.charAt(0).toUpperCase() + j.subject.slice(1) : titleOf(j) });
     foot({ next: 'Looks right', run: async () => {
@@ -135,7 +124,7 @@ function material({ foot, next, session }) {
       });
       if (ok) { session.found = exams.length; session.upload = null; next(); }
     } });
-    fill(el, field('Course', name), h('div', { class: 'card onb-found' }, h('b', { class: 'good' }, [plural(items.length, notes ? 'topic' : 'question'), exams.length && plural(exams.length, 'exam')].filter(Boolean).join(' and '), ' found'),
+    fill(el, field('Course', name), h('div', { class: 'onb-found' }, h('b', {}, [plural(items.length, notes ? 'topic' : 'question'), exams.length && plural(exams.length, 'exam')].filter(Boolean).join(' and '), ' found'),
       exams.map((e) => h('div', {}, icon('calendar'), h('span', {}, examLabel(e)), h('small', {}, dayText(e.date, { day: 'numeric', month: 'long' })))),
       notes ? items.slice(0, 6).map((t) => h('div', {}, icon('notes'), h('span', {}, t.title || t.topic))) : null, items.length > 6 && notes ? h('small', {}, `and ${items.length - 6} more`) : null),
     h('button', { class: 'btn quiet', onclick: again }, 'Use another file'));
@@ -158,7 +147,7 @@ function exams({ foot, session }) {
     foot({ next: all.length ? 'Continue' : 'No exams right now' });
     fill(el, session.found ? h('p', { class: 'muted' }, 'We found these in what you added.') : null, all.map(({ course, exam, days }) => h('button', { class: 'onb-row exam', 'aria-label': `Change ${examLabel(exam)}, ${course.name}`, onclick: () => examSheet({ course, exam, saved: draw }) },
       h('span', { class: 'date' }, h('b', { class: 'tabular' }, Number(exam.date.slice(8))), h('small', {}, dayText(exam.date, { month: 'short' }))), h('span', {}, h('b', {}, examLabel(exam)), h('small', {}, course.name), h('em', {}, countdown(days))), icon('pen'))),
-    h('button', { class: 'btn secondary block onb-add', onclick: () => examSheet({ saved: draw }) }, icon('plus'), 'Add an exam'));
+    h('button', { class: 'btn secondary block', onclick: () => examSheet({ saved: draw }) }, icon('plus'), 'Add an exam'));
   };
   draw();
   return { el };
@@ -183,7 +172,7 @@ function ready({ foot, leave }) {
       const open = courses()[0];
       return fill(el, askBox({ send: ({ message, ...extra }) => askAgent(message, null, extra) }).el, open ? row('calendar', `Plan ${open.name} with your tutor`, 'It asks what the course covers', () => askAgent(`Plan my days for ${open.name}`, open.id)) : null, h('button', { class: 'btn quiet', onclick: leave }, 'Look around first'));
     }
-    fill(el, h('ol', { class: 'card onb-week' }, days.map((d, i) => h('li', { class: i ? null : 'now' }, h('span', {}, d.date === s.days[0].date ? 'Today' : dayText(d.date, { weekday: 'short' })), h('div', {}, h('b', {}, d.steps[0].title), h('small', {}, [d.steps.length > 1 && `and ${d.steps.length - 1} more`, `${d.minutes} min`].filter(Boolean).join(', ')))))),
+    fill(el, h('ol', { class: 'onb-week' }, days.map((d, i) => h('li', { class: i ? null : 'now' }, h('span', {}, d.date === s.days[0].date ? 'Today' : dayText(d.date, { weekday: 'short' })), h('div', {}, h('b', {}, stepName(d.steps[0])), h('small', {}, [pairs(d.steps).length > 1 && `and ${pairs(d.steps).length - 1} more`, `${d.minutes} min`].filter(Boolean).join(', ')))))),
       canNotify() ? reminder() : null, h('button', { class: 'btn quiet', onclick: leave }, 'Look around first'));
     foot({ next: 'Start studying', run: () => { leave(); return runStep(first); } });
   });
@@ -203,7 +192,7 @@ function reminder() {
     note.hidden = !problem; note.textContent = problem || '';
     if (problem) set.disabled = false; else { set.textContent = 'On'; at.disabled = true; }
   } }, 'Turn on');
-  return h('div', { class: 'card onb-remind' }, icon('clock'), h('b', {}, 'Remind me at'), at, set, note);
+  return h('div', { class: 'onb-remind' }, icon('clock'), h('b', {}, 'Remind me at'), at, set, note);
 }
 
 const planned = () => courses().some((c) => c.covers.length);

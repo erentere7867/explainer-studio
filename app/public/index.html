@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Grademaxx</title>
-<meta name="theme-color" content="#f5f6f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbfbf9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Explainer">
+<meta name="apple-mobile-web-app-title" content="Grademaxx">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -18,17 +18,7 @@
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/jetbrains-mono/500.css">
-<script>
-  // Zero-flash appearance: the saved look (Studio, Board or Lab; see setLook in store.js) and Studio's Light / Dark / System.
-  try {
-    const d = document.documentElement, t = localStorage.getItem('es-theme'), l = localStorage.getItem('es-look');
-    if (t !== 'system') d.dataset.theme = t === 'light' ? 'light' : 'dark';
-    if (l === 'board' || l === 'lab') {
-      d.dataset.look = l;
-      for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = l === 'board' ? '#000000' : '#0d0d0c';
-    }
-  } catch { document.documentElement.dataset.theme = 'dark'; }
-</script>
+<script>try { const t = localStorage.getItem('es-theme'); if (t !== 'system') document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }</script>
 </head>
 <body>
 <nav id="nav" class="nav" aria-label="Main" hidden></nav>

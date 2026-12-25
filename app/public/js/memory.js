@@ -64,7 +64,7 @@ function addRow({ label, placeholder, button, max, add }) {
 const removeBtn = (what, onclick) => h('button', { class: 'icon-btn', 'aria-label': `Remove ${what}`, onclick }, icon('close'));
 
 function courseList({ dates = false, empty, changed }) {
-  const list = h('div', { class: 'rows' });
+  const list = h('div', { class: 'list' });
   const draw = () => fill(list, store.memory.courses.length ? store.memory.courses.map((c) => h('div', { class: `row${dates ? ' dated' : ''}` },
     h('input', { class: 'row-name', value: c.name, maxlength: 80, autocomplete: 'off', 'aria-label': `Name of ${c.name}`,
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } },
@@ -83,7 +83,7 @@ export function coursesEditor() { const c = courseList({ dates: true, empty: 'No
 
 export function memoryView(root) {
   const section = (title, note, ...body) => h('section', { class: 'mem-sec' }, h('div', { class: 'mem-head' }, h('h2', {}, title), h('p', {}, note)), h('div', { class: 'mem-body' }, body));
-  const prefs = h('div', { class: 'rows' }), courses = courseList({ dates: true, empty: 'No courses yet.', changed: () => drawPrefs() });
+  const prefs = h('div', { class: 'list' }), courses = courseList({ dates: true, empty: 'No courses yet.', changed: () => drawPrefs() });
   const drawPrefs = () => fill(prefs, store.memory.preferences.length
     ? store.memory.preferences.map((p) => {
       const course = p.course && store.memory.courses.find((c) => c.id === p.course);
@@ -93,9 +93,9 @@ export function memoryView(root) {
   drawPrefs();
   const about = h('div', {}, levelFields(), fieldInput());
   root.replaceChildren(
-    topBar({ title: 'What your tutor knows', back: { to: '/', label: 'Home' } }).bar,
-    h('div', { class: 'scroll' }, h('main', { class: 'page mem' },
-      h('div', { class: 'hello' }, h('h1', {}, 'What your tutor knows'), h('p', {}, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
+    topBar({ title: 'What your tutor knows', large: true, back: { to: '/', label: 'Home' } }),
+    h('div', { class: 'scroll' }, h('main', { class: 'page wide mem' },
+      h('header', {}, h('h1', {}, 'What your tutor knows'), h('p', { class: 'page-lead' }, 'Everything here is used to teach you. Change or remove any of it; it is saved as you go.')),
       section('About you', 'Sets the depth of explanations and where examples come from.', about),
       section('Your goal', 'Your tutor keeps it in mind.', choices('Goal', 'goal', fromSet(store.memory.choices.goals), { clearable: true })),
       section('Study time', 'Your days are planned to fit it.', timeFields()),
@@ -104,6 +104,6 @@ export function memoryView(root) {
       section('What it remembers', 'Notes from your conversation, and anything you want it to always keep in mind. Remove what is wrong.',
         addRow({ label: 'A request for your tutor', placeholder: 'Something your tutor should always do', button: 'Add', max: 200, add: async (t) => { await addPreference(t); drawPrefs(); } }), prefs),
       section('What it learned from your work', 'What you know and the slips you make come from your answers, lessons and checked work.',
-        h('button', { class: 'btn secondary', onclick: () => go('/practice') }, 'See what you know', icon('chevron'))))));
+        h('button', { class: 'btn secondary', onclick: () => go('/practice') }, 'See what you know')))));
   return null;
 }

@@ -19,7 +19,7 @@ export function createJobsRoutes({ config, db, ledger, sse, jobs, lessons }) {
     }
     if (is('POST', '/api/jobs')) {
       const quota = quotaCheck(db, user, 'upload');
-      if (!quota.ok) return reply(res, quota.status, { error: quota.error, upgrade: quota.upgrade });
+      if (!quota.ok) return reply(res, quota.status, { error: quota.error });
       const length = Number(req.headers['content-length']), max = planOf(user).maxUploadMb * MB;
       if (!Number.isFinite(length)) return reply(res, 411, { error: 'the upload needs a Content-Length' });
       if (length > max + 64 * 1024) return reply(res, 413, { error: `the file is larger than ${max / MB} MB` });

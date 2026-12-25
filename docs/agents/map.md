@@ -56,7 +56,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | Screen | File | Route |
 |---|---|---|
 | Home (exam countdown, the week, today's steps, ask box) | `home.js`, `today.js`, `ask.js` | `#/` |
-| Study (the week, practice, courses, library) | `study.js` | `#/study` |
+| Study (practice, mock exam, calendar, courses, library) | `study.js` | `#/study` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
 | A lesson: the film, its parts, writing on it, its quiz | `lesson.js`, `lesson-quiz.js`, `board.js`, `ink.js`, `ink-erase.js` | `#/l/<id>` |
 | The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js`; its drawings `drawing.js` | `#/a`, inside the lesson |
@@ -65,11 +65,13 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | Cheat sheets, the study sheet of a lesson | `cheat.js`, `sheet.js` | `#/cheat/...`, `#/s/<id>` |
 | Onboarding (`?at=material` opens one screen of it) | `onboarding.js`, `welcome-boards.js`, `exam-sheet.js` | `#/welcome` |
 | Student memory | `memory.js` | `#/memory` |
-| Modal sheets (settings, account, help, library) | `sheets.js` | — |
+| Sheets (settings, account, an idea, help) and the library drawer | `sheets.js` | — |
+| Plus: what it gives, prices, buying, the plan in the account sheet | `plus.js` | — |
+| Outside the app: sign-in, and terms, privacy and refunds | `signin.html`, `signin.js`, `terms.html`, `privacy.html`, `refunds.html`, `css/signin.css` | `/`, `/terms`, … |
 
 Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch; words
 and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps, and opens the lesson on an idea or a problem: `learn`, `solve`),
-`dom.js` (`h()` builds elements, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
+`dom.js` (`h()` builds elements, `item()` a row of a list, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
 bar), `notify.js` (push).
 
 **How:**
@@ -79,8 +81,10 @@ bar), `notify.js` (push).
 - Talk to the server only through `store.js` (`api`, `streamJson`). Don't call `fetch` in a view.
 - Styles: `css/app.css` holds the design tokens (`:root`) and all component styles. What a lesson looks like is
   in the lesson; the player only draws it. Use the existing tokens and components; don't add one-off colours or sizes.
-- Look: Host Grotesk, chalk-blue accent; looks are chosen in Settings. Navigation is a floating tab bar: at the bottom
-  below 1024 px, in the top bar from 1024 px up. The visual rules are in `docs/agents/standards.md` (UI).
+- Navigation is a tab bar at the bottom below 1024 px, and three words in the top bar from there up. A page with its own large
+  title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules are in
+  `docs/agents/standards.md` (UI).
+- A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
 
@@ -98,13 +102,14 @@ bar), `notify.js` (push).
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
 - Lessons: `lessons.mjs` is the library. A topic has one lesson per subject; the first student to need it has it made, and the
-  next three of everyone's plan are made ahead (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double). It writes the maker's brief
+  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double). It writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
   work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
   `jobs/media.mjs` makes covers of uploads, `ledger.mjs` keeps upload limits.
-- Accounts and money: `auth.mjs`, `entitlements.mjs` (what a plan allows), `billing.mjs` + `billing-paddle.mjs` (web) +
-  `billing-revenuecat.mjs` (app stores), `db.mjs` (accounts, jobs, shared lessons, the cost of every model call).
+- Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free and Plus allow, and whether a subscription is paid up), `billing.mjs`
+  (one door to both sellers) + `billing-paddle.mjs` (web, a webhook carries the subscription) + `billing-revenuecat.mjs` (app stores, a
+  webhook has the student's purchases read again), `db.mjs` (accounts, jobs, shared lessons, the cost of every model call).
 - Routes, one file per area in `routes/`: `account`, `auth`, `agent`, `jobs`, `lessons`, `media`, `reminders`, `study`.
 - Helpers: `http.mjs`, `sse.mjs`, `sqlite.mjs`, `mail.mjs`, `push.mjs`, `reminders.mjs`.
 - For tests and trying things: `stub-engine.mjs` (hands out the example lesson, with no model and no voice), `stub-model.mjs` (a pretend model server).

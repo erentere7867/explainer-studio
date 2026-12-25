@@ -27,7 +27,7 @@ Home with today's plan (`#/`), courses (`#/courses`, `#/c/<id>`), practice, revi
 - Client is plain ES modules with no framework (`app/public/js/`, design tokens in `app/public/css/app.css`); engine and server are Node.js with one SQLite database.
 - Pen input via Pointer Events with pressure (`perfect-freehand`, stroke and precise eraser); finger or mouse writes only when writing mode is on, otherwise taps play or pause and two fingers pinch-zoom.
 - Cheap to run by design: DeepSeek Flash for every stage, one lesson per topic for all students, practice questions shared between them, new versions of a question without a model call, and one agent whose start is always read from the provider's cache.
-- Students sign in with an emailed code, Google or Apple; plans set monthly lessons and daily messages.
+- Students sign in with an emailed code, Google or Apple; Free gives 5 new lessons a month, and Plus, by the month or the year, gives 30.
 
 ## Evidence on Hand
 Offline test suites (`npm test`) and measured runs with the real model (`bench/`). No external customer testimonials or ratings exist; future work must not invent any.
