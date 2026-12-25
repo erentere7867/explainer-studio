@@ -212,6 +212,55 @@ test('a question nearly everyone misses moves up a level, and at the top it goes
   assert.equal(row().level, 3);
 });
 
+test('questions are written ahead once per idea and level, a limited number of times, and never when they should not be', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T07:00:00Z') }); // a peak hour
+  process.env.OPENAI_API_KEY ||= 'x';
+  const stub = await startStubModel(), db = memoryDb(), used = [], ideas = { nameOf: (x) => x };
+  t.after(() => stub.close());
+  let budget = false, know = 0, lang = 'en';
+  const open = (llm = stub.model) => openPractice({ db, llm, ideas, learner: { states: () => new Map(know ? [['sums', { know, tries: 1, at: Date.now() }]] : []), slips: () => [], record: () => null }, memory: { get: () => ({ profile: { language: lang } }) }, usage: (u) => used.push(u), overBudget: () => budget, log: quiet });
+  const lesson = { key: 'l1', idea: 'sums', method: 'Add them.' }, wrote = () => stub.asked.filter((x) => x.messages[0].content.startsWith('You write practice questions'));
+  const counts = () => db.prepare('SELECT level, COUNT(*) AS n FROM questions GROUP BY level').all().map((r) => [r.level, r.n]), tick = () => new Promise((ok) => setTimeout(ok, 30));
+  const settled = async (n) => { while (used.length < n) await tick(); await tick(); };
+
+  let p = open('deepseek:deepseek-flash');
+  p.opened('u', lesson); // costs double now
+  p = open(); budget = true;
+  p.opened('u', lesson); // today's money is spent
+  await tick();
+  assert.deepEqual([wrote().length, db.prepare('SELECT COUNT(*) AS n FROM question_fills').get().n], [0, 0]);
+
+  budget = false;
+  for (const u of 'uvw') p.opened(u, lesson);
+  await settled(1);
+  assert.equal(wrote().length, 1);
+  assert.match(wrote()[0].messages[1].content, /IDEAS[^\n]*: sums\n[\s\S]*Add them\.[\s\S]*level 1 of 3/);
+  assert.deepEqual([used[0].userId, counts()[0][0], counts()[0][1] >= 4], ['app', 1, true]);
+
+  t.mock.timers.setTime(Date.now() + 5000); // the stub names its questions by the time
+  const round = await p.start({ id: 'u' }, { ideas: ['sums'], count: 4, lesson }); // all from the bank; the next level is written behind it
+  assert.equal(round.questions.length, 4);
+  await settled(2);
+  assert.deepEqual([wrote().length, counts().map(([level]) => level)], [2, [1, 2]]);
+  assert.match(wrote()[1].messages[1].content, /level 2 of 3/);
+
+  for (let i = 0; i < 4; i++) { db.exec('DELETE FROM questions'); p = open(); p.opened('u', lesson); await tick(); while (counts().length === 0 && i === 0) await tick(); } // questions that keep going, and restarts
+  await settled(3);
+  assert.equal(wrote().length, 3);
+});
+
+test('a course finds the questions written like its own exams, however many others there are', async () => {
+  const db = memoryDb(), p = openPractice({ db, llm: '', ideas: { nameOf: (x) => x }, learner: { states: () => new Map(), slips: () => [] }, memory: { get: () => ({ profile: { language: 'en' } }) } });
+  const add = (n, lesson, level = 1) => p.keep({ text: `What is {{a}} + ${n}?`, given: { a: [2, 900, 1] }, python: `answer(a + ${n})`, steps: [], options: [], idea: 'sums' }, { idea: 'sums', level, lesson });
+  const own = add(1000, 'like:mine', 2);
+  db.prepare('UPDATE questions SET uses = 9').run();
+  for (let n = 0; n < 60; n++) add(n, 'like:other');
+  assert.equal(add(1000, 'like:mine', 2), own); // the same question is found again
+  const from = (id) => JSON.parse(db.prepare('SELECT body FROM practice WHERE id = ?').get(id).body).questions[0].from;
+  assert.equal(from((await p.start({ id: 'u' }, { ideas: ['sums'], count: 1, like: { key: 'like:mine', choices: false } })).id), own);
+  assert.equal(from((await p.start({ id: 'v' }, { ideas: ['sums'], count: 1, lesson: { key: 'like:mine' } })).id), own);
+});
+
 test('what was written for a board reads as plain text elsewhere', () => {
   assert.equal(unmarked('E = \\blue{\\frac{Q}{\\orange{4\\pi r^2}}}'), 'E = \\frac{Q}{4\\pi r^2}');
   assert.equal(unmarked('{green#w|$\\dfrac{\\partial h}{\\partial x}$} is **the** ==slope==, $\\frac{|x|}{2}$'), '$\\dfrac{\\partial h}{\\partial x}$ is the slope, $\\frac{|x|}{2}$');
