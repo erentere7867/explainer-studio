@@ -9,8 +9,8 @@ export const initial = () => { const { name, email } = store.account?.user || {}
 
 /** `large`: the page shows this title itself, so the bar only takes it over once that has scrolled away. */
 export const topBar = ({ title, back = null, actions = [], large = false }) => h('header', { class: `topbar${large ? ' large' : ''}` },
-  back ? h('button', { class: 'icon-btn', 'aria-label': back.label, title: back.label, onclick: () => go(back.to) }, icon('left')) : null,
+  back ? h('button', { class: `icon-btn${['/', '/study'].includes(back.to) ? ' on-phone' : ''}`, 'aria-label': back.label, title: back.label, onclick: () => go(back.to) }, icon('left')) : null,
   h('div', { class: 'title' }, typeof title === 'string' ? h('b', {}, title) : title), ...actions,
-  h('button', { class: 'icon-btn account-btn', 'aria-label': 'Your account and settings', onclick: openAccountSheet }, initial()));
+  h('button', { class: 'icon-btn account-btn on-phone', 'aria-label': 'Your account and settings', onclick: openAccountSheet }, initial()));
 // The account can arrive after the page.
 subscribe(() => { const b = document.querySelector('.account-btn'); if (b) fill(b, initial()); });

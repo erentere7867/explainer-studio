@@ -17,7 +17,7 @@ const jobsIn = (id) => store.jobs.filter((j) => (id === 'none' ? !courseOf(j) : 
 /** The student's lessons of a course; one on a problem stands with its upload. */
 const lessonsIn = (id) => store.lessons.filter((l) => !l.job && (courseOfLesson(l)?.id || 'none') === id);
 const attempt = async (f, said) => { try { await f(); if (said) toast(said); return true; } catch (e) { toast(friendly(e)); return false; } };
-const pie = (ready) => h('i', { class: 'pie', 'aria-hidden': 'true', style: { '--p': ready || 0 } });
+export const pie = (ready) => h('i', { class: 'pie', 'aria-hidden': 'true', style: { '--p': ready || 0 } });
 
 export function editCourses() { const close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] }); }
 
@@ -49,7 +49,7 @@ function coversSection(c) {
   // The whole course is planned: what is not learned yet says the day it is up.
   const today = store.study?.days[0]?.date, day = new Map((store.study?.days || []).toReversed().flatMap((d) => d.steps.filter((x) => x.kind === 'lesson' && x.course === c.id).map((x) => [x.ideas[0], d.date])));
   const when = (id, s) => (day.has(id) ? day.get(id) === today ? 'Today' : dayText(day.get(id), { weekday: 'short', day: 'numeric', month: 'short' }) : s?.tries ? `${s.right} of ${s.tries} right` : STATUS[s?.status || 'new']);
-  return h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Topics'), c.covers.length ? null : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
+  return h('section', { class: 'section course-topics' }, h('div', { class: 'section-head' }, h('h2', {}, 'Topics'), c.covers.length ? null : h('button', { class: 'link', onclick: () => askAgent(`List what ${c.name} usually covers and plan my days for it`, c.id) }, 'Ask your tutor to list them')),
     c.covers.length ? h('div', { class: 'list topics' }, c.covers.map((x) => { const s = ideaOf(x.id); return item({ lead: h('i', { class: `st ${s?.status || 'new'}`, title: STATUS[s?.status || 'new'] }), title: x.name, end: when(x.id, s), onclick: () => openIdea(x.id, c.id) }); }))
       : h('p', { class: 'muted' }, 'List its topics in the order they are taught, or send your syllabus or slides below. Your days are planned from this.'), form);
 }
@@ -75,13 +75,13 @@ export function courseView(root, id) {
     if (key === drawn || body.querySelector('input:focus')?.value) return;
     drawn = key;
     title.textContent = c.name;
-    body.className = `page ${colourOf(id)}`;
+    body.className = `page course ${colourOf(id)}`;
     fill(body, h('header', { class: 'course-head' }, h('h1', {}, c.name), ready == null && !next ? null : h('p', { class: 'course-facts' }, ready == null ? null : h('span', {}, pie(ready), `About ${ready}% ready`), next ? h('span', { class: 'soon' }, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null)),
       own && c.covers.length ? h('div', { class: 'trio' }, door('quiz', 'Practise', practicePath({ course: id })), door('clock', 'Mock exam', practicePath({ course: id, mode: 'exam' })), door('notes', 'Cheat sheet', `/cheat/course/${id}`)) : null,
       own ? coversSection(c) : null,
       slips.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(slips)) : null,
       own ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Exams'), h('button', { class: 'link', onclick: () => examSheet({ course: c }) }, 'Add an exam')), c.exams.length ? h('div', { class: 'list' }, c.exams.map((e) => examRow(c, e))) : h('p', { class: 'muted' }, 'With a date, your days are planned up to it.')) : null,
-      jobs.length + lessons.length ? h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons and material')), h('div', { class: 'uploads' }, lessons.map(lessonCard), jobs.map(uploadCard))) : null);
+      jobs.length + lessons.length ? h('section', { class: 'section course-lessons' }, h('div', { class: 'section-head' }, h('h2', {}, 'Lessons and material')), h('div', { class: 'uploads' }, lessons.map(lessonCard), jobs.map(uploadCard))) : null);
   };
   draw();
   loadStudy().catch(() => {});

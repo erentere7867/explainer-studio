@@ -29,7 +29,8 @@ Sentence case, friendly and plain. No jargon, no exclamation marks. Say what hap
   shape is something to press or to write in.
 - A screen has one large title, one white button, and nothing said twice. Show a lesson by its own picture.
 - No sparkle icons, gradients, glows, tags around words, tracked caps, slogans, or gamified styling.
-- Touch first. Check 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways), dark and light.
+- Touch first. Check 390 px (phone), 820 px (iPad upright) and 1180 px (iPad sideways), dark and light. An iPad is not a wide
+  phone: use its width (a second column, larger type, bigger pictures), and never leave a value far from its label.
 
 ## Review verdicts
 

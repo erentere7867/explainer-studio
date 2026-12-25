@@ -32,8 +32,16 @@ function installHint() {
 
 export function homeView(root) {
   const top = topBar({ title: brand() }), today = createToday(), { el: ask, text } = askBox({ send: ({ message, ...extra }) => askAgent(message, null, extra) });
-  root.replaceChildren(top, h('div', { class: 'scroll' }, h('main', { class: 'page home' }, today.el, installHint())), h('div', { class: 'agent-foot' }, ask));
-  const draw = () => { today.draw(); };
+  const recent = h('section', { class: 'home-lessons on-ipad' });
+  root.replaceChildren(top, h('div', { class: 'scroll' }, h('main', { class: 'page home' }, today.el, recent, installHint())), h('div', { class: 'agent-foot' }, ask));
+  let shown = '';
+  const draw = () => {
+    today.draw();
+    const lessons = store.lessons.filter((l) => l.status === 'ready').slice(0, 3), key = JSON.stringify([lessons, store.memory?.courses]);
+    if (key === shown) return;
+    shown = key;
+    fill(recent, lessons.length ? h('h2', {}, 'Your lessons') : null, h('div', { class: 'uploads' }, lessons.map(lessonCard)));
+  };
   draw();
   loadStudy().catch(() => {});
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) text.focus({ preventScroll: true });
@@ -93,7 +101,7 @@ function renderNotesGuide(j) {
     const idea = t.ideas[0], s = ideaOf(idea), l = store.lessons.find((x) => x.idea === idea && !x.job && !x.of);
     const watch = h('button', { class: 'btn secondary sm', onclick: async () => { watch.disabled = true; await learn({ idea, courseId: j.courseId || null }); watch.disabled = false; } }, icon('play'), 'Lesson');
     return h('article', { class: 'module' }, h('div', {}, h('b', {}, rich(t.title || t.text || t.topic)), t.summary ? h('p', {}, rich(t.summary)) : null),
-      h('div', { class: 'module-actions' }, h('button', { class: 'linkish', onclick: () => openIdea(idea, j.courseId || null) }, h('i', { class: `st ${s?.status || 'new'}` }), t.topic), l ? statusChip(l) : null, h('button', { class: 'btn quiet sm', onclick: () => go(practicePath({ ideas: [idea], course: j.courseId || '' })) }, 'Practise'), watch));
+      h('div', { class: 'module-actions' }, h('button', { class: 'linkish', onclick: () => openIdea(idea, j.courseId || null) }, h('i', { class: `st ${s?.status || 'new'}` }), h('span', {}, rich(t.topic))), l ? statusChip(l) : null, h('button', { class: 'btn quiet sm', onclick: () => go(practicePath({ ideas: [idea], course: j.courseId || '' })) }, 'Practise'), watch));
   };
   return [h('header', { class: 'guide-head' }, h('h1', {}, rich(titleOf(j))), n.summary ? h('p', {}, rich(n.summary)) : null,
     h('div', { class: 'row-actions' }, h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: topics.slice(0, 6).map((t) => t.ideas[0]), title: titleOf(j) })) }, 'Quiz me on this'), h('button', { class: 'btn secondary', onclick: () => go(`/cheat/${j.id}`) }, 'Cheat sheet'))),
