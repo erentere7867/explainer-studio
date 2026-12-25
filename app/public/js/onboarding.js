@@ -284,7 +284,7 @@ export function welcomeView(root, params) {
     hint.textContent = '';
     const about = [a.goal && `goal ${a.goal}`, a.school && `school ${a.school}`, a.major && `major ${a.major}`, a.year && `year ${a.year}`, a.grade && `grade ${a.grade}`, a.track && `track ${a.track}`, a.target && `target ${a.target}`, a.field && `field ${a.field}`, a.minutes && `minutes ${a.minutes}`].filter(Boolean).join('; ');
     const r = await setup('understand', { text, asking: `${at}: ${at === 'plan' ? 'the plan is on their screen' : questionOf(at)}`, known: about, grades: where.years.map((x) => String(x[1])), keys: where.tracks,
-      courses: [...run.picked.keys()].map((en) => { const e = nextExam(named(en)); return `${en}${e ? ` (exam ${e.date})` : ''}`; }).join('; '), topics: ['seen', 'plan', 'minutes'].includes(at) ? list.filter((c) => c.covers.length).map((c) => `${c.en}: ${c.covers.map((x, i) => `${i + 1} ${x.name}`).join('; ')}`).join('\n') : '' }).catch((e) => ({ error: friendly(e) }));
+      courses: [...run.picked.keys()].map((en) => { const e = nextExam(named(en)); const shown = named(en)?.name || name(en); return `${en} (${[shown !== en && shown, e ? `exam ${e.date}` : 'no exam'].filter(Boolean).join(', ')})`; }).join('; '), topics: ['seen', 'plan', 'minutes'].includes(at) ? list.filter((c) => c.covers.length).map((c) => `${c.en}: ${c.covers.map((x, i) => `${i + 1} ${x.name}`).join('; ')}`).join('\n') : '' }).catch((e) => ({ error: friendly(e) }));
     if (!alive) return;
     busy = false;
     if (r.error || !r.say) { run.say = r.error || t`I didn’t get that. Could you say it another way?`; return show({ settled: true, speaks: true }); }
