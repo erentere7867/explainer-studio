@@ -107,6 +107,7 @@ export function openPlus(why = '') {
 /** The student's plan in the account sheet: what it is, what is left of it, and where it is changed. */
 export function planPart({ plan, usage, credits, subscription: sub }, leave) {
   const use = (label, left, of, note) => h('div', { class: 'plan-use' }, h('span', {}, h('span', {}, label), h('span', { class: 'muted tabular' }, `${left} of ${of} left`)), h('span', { class: 'meter' }, h('i', { style: { width: `${(100 * left) / of}%` } })), note ? h('small', { class: 'muted small' }, note) : null);
+  if (plan.id === 'unlimited') return h('div', { class: 'group' }, h('h3', {}, 'Plan'), h('div', {}, h('b', {}, plan.name), h('p', { class: 'muted small' }, 'New lessons and tutor messages have no limit on your account.')));
   const line = !sub ? null : sub.status === 'past_due' ? 'The last payment did not go through. Update how you pay to keep Plus.' : `${sub.period === 'year' ? 'Yearly' : 'Monthly'}. ${sub.renews ? 'Renews' : 'Ends'} on ${longDate(sub.periodEnd)}.`, here = sub?.provider === HERE, more = () => { leave(); openPlus(); };
   return h('div', { class: 'group' }, h('h3', {}, 'Plan'), h('div', {}, h('b', {}, plan.name), line ? h('p', { class: 'muted small' }, line) : null),
     use('Credits this month', credits, plan.monthlyCredits, `One credit is one new lesson. New ones come on ${nextCredits()}.`), use('Messages to your tutor today', Math.max(0, plan.dailyTurns - usage.turnsDay), plan.dailyTurns),

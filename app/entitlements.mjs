@@ -7,6 +7,7 @@
 export const PLANS = {
   free: { id: 'free', name: 'Free', monthlyCredits: 5, dailyTurns: 30, monthlyUsd: 1, maxUploadMb: 25 },
   plus: { id: 'plus', name: 'Plus', monthlyCredits: 30, dailyTurns: 250, monthlyUsd: 6, maxUploadMb: 100 },
+  unlimited: { id: 'unlimited', name: 'Unlimited', monthlyCredits: Infinity, dailyTurns: Infinity, monthlyUsd: Infinity, maxUploadMb: 100 },
   owner: { id: 'owner', name: 'Owner', monthlyCredits: Infinity, dailyTurns: Infinity, monthlyUsd: Infinity, maxUploadMb: 100 },
 };
 /** A renewal is reported a little after the period it extends has ended; nobody loses Plus in between. */
@@ -19,9 +20,10 @@ function periodBounds(now = Date.now()) {
 
 export const isOwner = (user) => user?.role === 'owner' || user?.id === 'owner';
 
-/** The plan in force: Plus until its paid time ends (plan_until), then Free. */
+/** The plan in force: Unlimited for an account granted it (its role, which billing never writes), else Plus until its paid time ends (plan_until), then Free. */
 export function planOf(user, now = Date.now()) {
   if (isOwner(user)) return PLANS.owner;
+  if (user?.role === 'unlimited') return PLANS.unlimited;
   return user?.plan === 'plus' && Number(user.plan_until) > now ? PLANS.plus : PLANS.free;
 }
 
@@ -60,6 +62,6 @@ export function accountSummary(db, user, shop) {
     user: { id: user.id, email: user.email, name: user.name, plan: plan.id, role: user.role, hasPassword: Boolean(user.has_password || user.password_hash) },
     plan: shown(plan), usage, plans: { free: shown(PLANS.free), plus: shown(PLANS.plus) },
     subscription: sub && { provider: sub.provider, status: sub.status, period: sub.period, periodEnd: sub.periodEnd, renews: Boolean(sub.renews) },
-    credits: plan.id === 'owner' ? null : Math.max(0, plan.monthlyCredits - usage.lessonsMonth),  // left this month
+    credits: plan.monthlyCredits === Infinity ? null : Math.max(0, plan.monthlyCredits - usage.lessonsMonth),  // left this month
   };
 }

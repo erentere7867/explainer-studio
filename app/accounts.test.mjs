@@ -247,6 +247,8 @@ test('plans: Plus until the paid time ends, a day more while a renewal is on its
   const now = Date.now(), sub = (days, extra = {}) => ({ status: 'active', renews: 1, periodEnd: now + days * day, ...extra });
   assert.equal(planOf({ id: 'u', plan: 'plus', plan_until: now + day }).id, 'plus');
   assert.equal(planOf({ id: 'u', plan: 'plus', plan_until: now - 1 }).id, 'free');
+  assert.equal(planOf({ id: 'u', plan: 'free', role: 'unlimited' }).id, 'unlimited');
+  assert.ok(allows(PLANS.unlimited, { lessonsMonth: 1e6, turnsDay: 1e6, usdMonth: 1e6 }, 'lesson').ok);
   assert.equal(planOf({ id: 'u', plan: 'owner', plan_until: now + day }).id, 'free');
   assert.equal(planOf({ id: 'owner', role: 'owner' }).id, 'owner');
   assert.equal(currentOf([sub(30, { status: 'ended' }), sub(-2)], now), null);
