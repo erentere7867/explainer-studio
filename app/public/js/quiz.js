@@ -58,11 +58,15 @@ function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll =
       h('div', { class: 'offers' }, after(r, { el, hinted: shown > 0 })));
     onDone(r);
   }
+  // One they come back to is as they left it.
+  for (const hint of q.told || []) show({ hint, hints: q.hints }, {});
+  if (q.done) { input.value = q.done.given; show({ ...q.done, done: true }, { reply: q.done.given }); }
   return el;
 }
 
 /**
- * Starts a round (POST /api/practice) and plays it into `into`: each question is there as soon as it is ready. `offers` are
+ * Starts a round (POST /api/practice) and plays it into `into`: each question is there as soon as it is ready, and a
+ * round they left is gone on with. `offers` are
  * extra buttons after a wrong answer; `onEnd({ right, of, missed })` comes when all are answered.
  */
 export function playRound({ into, body, offers = () => [], onEnd = () => {}, scroll = () => {}, alive = () => true }) {

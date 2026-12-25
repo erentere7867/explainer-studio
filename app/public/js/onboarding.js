@@ -41,7 +41,7 @@ const HINT = { exams: 'Or write: physics is on 12 January', seen: 'Or write: we�
 
 // ── This run: the answers, and what is being worked out while the student goes on. ─────────────────────────────────────
 let run = null;
-const start = () => ({ a: {}, at: 'goal', skipped: new Set(), picked: new Map(), made: new Set(), say: '', usual: null, outlined: Promise.resolve(), path: null, look: null, saved: Promise.resolve() });
+const start = () => ({ a: {}, at: 'goal', skipped: new Set(), picked: new Map(), made: new Set(), say: '', answers: [], talk: [], usual: null, outlined: Promise.resolve(), path: null, look: null, saved: Promise.resolve() });
 /** The questions this person gets, in order. */
 function order() {
   const { a, skipped, picked } = run;
@@ -118,7 +118,7 @@ export function welcomeView(root, params) {
   if (namesIn !== language()) { names = {}; namesIn = language(); }
 
   const redo = store.memory.profile.onboarded;
-  let busy = false, alive = true, typed = '', asking = 0, open = null, stopReading = () => {};
+  let busy = false, alive = true, typed = '', asking = 0, open = null, ticks = null, stopReading = () => {};
   const line = h('i'), back = h('button', { class: 'icon-btn', 'aria-label': t`Back`, onclick: () => { if (busy) return; if (open) { open = null; return show(); } const list = order(); move(list[list.indexOf(run.at) - 1], { back: true }); } }, icon('left'));
   const tongue = h('button', { class: 'btn quiet sm', onclick: () => menu(tongue, Object.keys(store.memory.choices.languages).map((code) => ({ label: endonym(code), on: code === language(), radio: true, onclick: () => speakIn(code) })), { label: 'Language' }) });
   const note = h('div', { class: 'onb-note' }), rows = h('div', { class: 'onb-lines' }), board = h('section', { class: 'onb-board', 'aria-label': t`What your tutor knows so far` }, note, rows);
@@ -141,6 +141,10 @@ export function welcomeView(root, params) {
     el.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 560, easing: SPRING });
   }
   const speak = (text, cls, from = 0, tag = 'p') => h(tag, { class: `onb-say ${cls}`, 'aria-label': text }, text.split(' ').flatMap((w, i) => [h('span', { 'aria-hidden': 'true', style: { '--i': from + i } }, w), ' ']));
+
+  /** What the tutor says to them now, and what can be tapped in reply. */
+  const says = (text, answers = []) => Object.assign(run, { say: text, answers });
+  const talk = (words) => [speak(words, 'said'), run.answers.length ? h('div', { class: 'onb-answers', style: { '--late': words.split(' ').length } }, run.answers.map((x) => h('button', { class: 'btn secondary sm', onclick: () => { typed = x; send(); } }, x))) : null];
 
   /** What the tutor has understood, in parts that can be tapped to change them. */
   function sentences() {
@@ -219,6 +223,8 @@ export function welcomeView(root, params) {
   const option = (text, i, { on = null, end = null, onclick, cls = '' }) => h('button', { class: `onb-opt ${cls}`, style: { '--i': i }, 'aria-pressed': on == null ? null : String(on), onclick }, h('span', { class: 'grow' }, text), end, on && !end ? icon('check') : null);
   const list = h('div', { class: 'onb-opts' }), hint = h('p', { class: 'onb-hint', role: 'status' });
   const refill = (kids, settled) => { list.classList.toggle('settled', Boolean(settled)); fill(list, kids); };
+  /** Down to the options, but never past what the tutor says. */
+  const toEnd = () => { room.scrollTop = room.scrollHeight; asked.querySelector('.said')?.scrollIntoView({ block: 'nearest' }); };
   const big = (text, onclick) => h('button', { class: 'btn primary block', onclick }, text);
 
   /** One answer: it lights up, the others step back, and it goes to the board while the next question comes. */
@@ -277,17 +283,19 @@ export function welcomeView(root, params) {
     tell(text);
   }
   async function tell(text) {
-    const { a, at } = run, list = mine();
+    const { a, at } = run, list = mine(), here = at === 'seen' && ticks && list.find((c) => c.id === ticks.course), screen = [...asked.querySelectorAll('.onb-opt .grow')].map((x) => x.textContent).join('; ');
     busy = true; clearBox();
     const line = asked.querySelector('.said'), dots = h('p', { class: 'onb-say said onb-think', role: 'status', 'aria-label': t`One moment` }, h('i'), h('i'), h('i'));
     line ? line.replaceWith(dots) : asked.prepend(dots);
-    hint.textContent = '';
+    asked.querySelector('.onb-answers')?.remove(); hint.textContent = '';
+    if (here) await attempt(() => setMet(here.id, [...ticks.on])); // what they ticked before they wrote
     const about = [a.goal && `goal ${a.goal}`, a.school && `school ${a.school}`, a.major && `major ${a.major}`, a.year && `year ${a.year}`, a.grade && `grade ${a.grade}`, a.track && `track ${a.track}`, a.target && `target ${a.target}`, a.field && `field ${a.field}`, a.minutes && `minutes ${a.minutes}`].filter(Boolean).join('; ');
-    const r = await setup('understand', { text, asking: `${at}: ${at === 'plan' ? 'the plan is on their screen' : questionOf(at)}`, known: about, grades: where.years.map((x) => String(x[1])), keys: where.tracks,
-      courses: [...run.picked.keys()].map((en) => { const e = nextExam(named(en)); const shown = named(en)?.name || name(en); return `${en} (${[shown !== en && shown, e ? `exam ${e.date}` : 'no exam'].filter(Boolean).join(', ')})`; }).join('; '), topics: ['seen', 'plan', 'minutes'].includes(at) ? list.filter((c) => c.covers.length).map((c) => `${c.en}: ${c.covers.map((x, i) => `${i + 1} ${x.name}`).join('; ')}`).join('\n') : '' }).catch((e) => ({ error: friendly(e) }));
+    const r = await setup('understand', { text, screen, earlier: run.talk.slice(-6).join('\n'), asking: `${at}: ${at === 'plan' ? 'the plan is on their screen' : here ? `How far are you in ${here.en}?` : questionOf(at)}`, known: about, grades: where.years.map((x) => String(x[1])), keys: where.tracks,
+      courses: [...run.picked.keys()].map((en) => { const e = nextExam(named(en)); const shown = named(en)?.name || name(en); return `${en} (${[shown !== en && shown, e ? `exam ${e.date}` : 'no exam'].filter(Boolean).join(', ')})`; }).join('; '), topics: ['seen', 'plan', 'minutes'].includes(at) ? list.filter((c) => c.covers.length).map((c) => `${c.en}: ${c.covers.map((x, i) => `${i + 1} ${x.name}${covered(c).includes(x.id) ? ' (covered)' : ''}`).join('; ')}`).join('\n') : '' }).catch((e) => ({ error: friendly(e) }));
     if (!alive) return;
     busy = false;
-    if (r.error || !r.say) { run.say = r.error || t`I didn’t get that. Could you say it another way?`; return show({ settled: true, speaks: true }); }
+    if (r.error || !r.say) { says(r.error || t`I didn’t get that. Could you say it another way?`); return show({ settled: true, speaks: true }); }
+    run.talk.push(`STUDENT: ${text}`, `TUTOR: ${r.say}`);
     const set = { ...r.set };
     if (!set.school && !a.school) { const s = set.grade ? 'high-school' : set.major || set.year ? 'university' : set.target ? 'self' : null; if (s) set.school = s; }
     for (const key of ['goal', 'school', 'major', 'year', 'grade', 'track', 'target', 'field', 'why', 'minutes']) if (set[key] != null) put(key, set[key]);
@@ -303,7 +311,7 @@ export function welcomeView(root, params) {
     if (past && a.goal !== 'learn' && run.picked.size && (await attempt(makeCourses)) && r.seen.length) await run.outlined;
     if (!alive) return;
     const done = set[at] != null || r.skip, to = done ? after(at) : at;
-    run.say = r.say;
+    says(r.say, r.answers);
     if (to === at || !order().includes(at)) return show({ settled: true, speaks: true });
     move(to, { from: foot.getBoundingClientRect(), say: r.say });
   }
@@ -330,7 +338,7 @@ export function welcomeView(root, params) {
     const picked = [...run.picked.keys()], n = picked.length, school = run.a.school === 'high-school', list = typed.trim() ? hits() : [...picked.filter((x) => !usual?.some((u) => same(u, x))), ...(usual || [])], has = (en) => picked.some((x) => same(x, en));
     refill([list.map((en, i) => option(named(en)?.name || name(en), i, { on: has(en), onclick: () => toggle(en) })), usual || typed.trim() ? null : [0, 1, 2, 3].map((i) => h('div', { class: 'onb-opt skeleton', style: { '--i': i } }))], settled);
     onward.textContent = !n ? t`Choose at least one` : school ? (n === 1 ? t`Go on with 1 subject` : t`Go on with ${n} subjects`) : n === 1 ? t`Go on with 1 course` : t`Go on with ${n} courses`; onward.disabled = !n;
-    room.scrollTop = room.scrollHeight;
+    toEnd();
   }
   function toggle(en) {
     if (busy) return;
@@ -360,7 +368,7 @@ export function welcomeView(root, params) {
     const n = done.notes, list = done.status === 'ready' && n ? (n.courses?.length ? n.courses : [capital(done.subject || done.title || '')]).filter(Boolean) : [], coming = (n?.exams || []).filter((e) => daysTo(e.date) >= 0), topics = list.length === 1 ? done.questions.length : 0;
     const dates = coming.length === 1 ? t`1 exam date` : coming.length ? t`${coming.length} exam dates` : '';
     for (const en of list) run.picked.set([...run.picked.keys()].find((x) => same(x, en)) || en, { ...(list.length === 1 && { job: id }), exams: coming.filter((e) => (e.course ? same(e.course, en) : list.length === 1)) });
-    run.say = !list.length ? t`I couldn’t find a course in it. Try a clearer photo, or pick them here.` : list.length === 1 ? t('I read {0}: {1}.', name(list[0]), [topics && (topics === 1 ? t`1 topic` : t`${topics} topics`), dates].filter(Boolean).join(', ')) : dates ? t`I read ${list.length} courses in it: ${dates}.` : t`I read ${list.length} courses in it.`;
+    says(!list.length ? t`I couldn’t find a course in it. Try a clearer photo, or pick them here.` : list.length === 1 ? t('I read {0}: {1}.', name(list[0]), [topics && (topics === 1 ? t`1 topic` : t`${topics} topics`), dates].filter(Boolean).join(', ')) : dates ? t`I read ${list.length} courses in it: ${dates}.` : t`I read ${list.length} courses in it.`);
     show();
   }
   const chosenFile = (f) => (e) => { const x = e.target.files[0]; e.target.value = ''; if (x) f(x); };
@@ -387,19 +395,21 @@ export function welcomeView(root, params) {
 
   // ── How far they are: a course, and the last topic their class has covered ──
   function drawSeen(settled) {
-    const list = mine(), any = list.some((c) => covered(c).length);
-    if (list.length === 1 && !settled) return topics(list[0]);
+    const list = mine(), any = list.some((c) => covered(c).length), here = list.length === 1 ? list[0] : list.find((c) => c.id === open);
+    if (here) return topics(here, settled);
+    ticks = null;
     refill(list.map((c, i) => { const n = covered(c).length; return option(c.name, i, { on: n > 0, end: h('small', {}, !n ? t`From the start` : n === c.covers.length ? t`All of it` : t`${n} of ${c.covers.length} topics`), onclick: () => topics(c) }); }), settled);
     hint.textContent = t`Tap a course to say what you have covered.`;
     fill(foot, box(t(HINT.seen)), big(any ? t`That’s where I am` : t`I start from zero`, () => move(after('seen'))));
   }
-  async function topics(c) {
-    open = c.id;
-    const said = speak(run.say || t`You don’t have to begin at the beginning.`, 'said'), head = h('h1', { tabindex: -1 }, t`How far are you in ${low(c.name)}?`), alone = mine().length === 1;
+  async function topics(c, settled = false) {
+    const said = talk(run.say || t`You don’t have to begin at the beginning.`), head = h('h1', { tabindex: -1 }, t`How far are you in ${low(c.name)}?`), alone = mine().length === 1;
+    open = alone ? null : c.id;
     const opts = h('div', { class: 'onb-opts' }, [0, 1, 2, 3, 4].map((i) => h('div', { class: 'onb-opt skeleton', style: { '--i': i } })));
     fill(asked, said, head, h('p', { class: 'onb-hint' }, t`Tap the last topic you covered. What comes before it is ticked too.`), opts); fill(foot);
-    if (!c.covers.length) { await run.outlined; c = named(c.en); if (!alive || run.at !== 'seen' || open !== c?.id) return; }
+    if (!c.covers.length) { await run.outlined; c = named(c.en); if (!alive || !c || !opts.isConnected) return; }
     const ordered = run.a.school !== 'self', on = new Set(covered(c)), fixed = new Set(c.covers.filter((x) => { const s = ideaOf(x.id); return s && !s.met && s.status !== 'new'; }).map((x) => x.id)), next = big('', async () => { if (busy) return; busy = true; await attempt(() => setMet(c.id, [...on])); busy = false; if (!alive) return; open = null; alone ? move(after('seen')) : show({ settled: true }); });
+    ticks = { course: c.id, on };
     const draw = (settled) => {
       opts.classList.toggle('settled', settled);
       const top = opts.scrollTop;
@@ -407,9 +417,10 @@ export function welcomeView(root, params) {
       opts.scrollTop = top;
       next.textContent = on.size ? (on.size === c.covers.length ? t`I’ve covered all of it` : on.size === 1 ? t`I’ve covered this one` : t`I’ve covered these ${on.size}`) : t`I start from zero`;
     };
-    draw(false);
-    fill(foot, alone ? box(t(HINT.seen)) : null, c.covers.length ? next : big(t`I start from zero`, () => { open = null; move(after('seen')); }));
-    room.scrollTop = room.scrollHeight;
+    draw(settled);
+    if (settled) [...opts.children].findLast((x) => x.ariaPressed === 'true')?.scrollIntoView({ block: 'nearest' });
+    fill(foot, box(t`Not sure? Ask me`), c.covers.length ? next : big(t`I start from zero`, () => move(after('seen'))));
+    toEnd();
   }
 
   // ── Homework: straight to it ──
@@ -456,7 +467,7 @@ export function welcomeView(root, params) {
     there();
     if (!alive || run.at !== 'plan') return;
     drawNote(); drawLines();
-    const days = (s?.days || []).filter((d) => d.steps.length).slice(0, 4), first = days[0] && pairs(days[0].steps)[0], spoken = speaks && run.say ? speak(run.say, 'said') : null;
+    const days = (s?.days || []).filter((d) => d.steps.length).slice(0, 4), first = days[0] && pairs(days[0].steps)[0], spoken = speaks && run.say ? talk(run.say) : null;
     finish();
     if (!first) { fill(asked, spoken, h('p', { class: 'onb-hint' }, courses().length ? t`Your courses are saved. Tell your tutor what they cover, and your days are planned.` : t`Add a course whenever you like, and your days are planned from it.`)); return fill(foot, box(t(HINT.plan)), big(t`Go to Home`, () => go('/', { replace: true }))); }
     fill(asked, spoken, h('ol', { class: 'onb-days' }, days.map((d, i) => { const steps = pairs(d.steps), c = courses().find((x) => x.id === steps[0].course), more = steps.length - 1;
@@ -482,23 +493,23 @@ export function welcomeView(root, params) {
       const words = said(), late = at === 'goal' && !run.say && !run.a.goal ? 22 : Math.min(9, words.split(' ').length);
       asked.style.setProperty('--late', late);
       hint.textContent = { courses: t`The usual ones. Or send me your syllabus.`, exams: run.a.school === 'high-school' ? t`Tap a subject to add its date.` : t`Tap a course to add its date.` }[at] || '';
-      fill(asked, words ? speak(words, 'said') : null, h(at === 'goal' && !run.a.goal ? 'h2' : 'h1', { class: 'onb-ask-it', tabindex: -1 }, questionOf(at)), hint, list);
+      fill(asked, words ? talk(words) : null, h(at === 'goal' && !run.a.goal ? 'h2' : 'h1', { class: 'onb-ask-it', tabindex: -1 }, questionOf(at)), hint, list);
       list.classList.remove('chosen');
       if (at === 'courses') {
         fill(foot, box(t(OPEN.courses[0]), h('button', { class: 'btn secondary', onclick: () => syllabus.click() }, icon('camera'), t`Syllabus`)), onward, syllabus);
         if (!settled) { usual = null; suggested().then((x) => { if (!alive || run.at !== 'courses') return; usual = x; if (view.dataset.at === 'courses') drawCourses(typed !== ''); }); }
         drawCourses(settled);
-      } else { fill(foot, at === 'homework' ? null : box(OPEN[at] ? t(OPEN[at][0]) : t`Or say it in your own words`)); drawOptions(settled); }
+      } else { fill(foot, at === 'homework' ? null : box(OPEN[at] ? t(OPEN[at][0]) : t`Or say it, or ask me anything`)); drawOptions(settled); }
       if (at === 'exams' && [...run.picked.keys()].some((n) => !named(n))) attempt(makeCourses).then(() => { if (alive && run.at === 'exams' && !open) { drawExams(true); drawLines(); } });
     }
-    room.scrollTop = room.scrollHeight;
+    toEnd();
     if (!settled) view.querySelector('[tabindex="-1"]')?.focus({ preventScroll: true });
   }
   async function move(to, { from = null, back: backwards = false, say = '' } = {}) {
     if (!to) return;
     if (!calm()) { busy = true; await asked.animate([{ opacity: 1 }, { opacity: 0, transform: `translateY(${backwards ? 6 : -6}px)` }], { duration: 130, easing: 'ease-in' }).finished.catch(() => {}); busy = false; }
     if (!alive) return;
-    run.at = to; run.say = say; open = null;
+    run.at = to; says(say); open = ticks = null;
     // Each question is its own address, so the phone's back button goes one question back.
     history[backwards ? 'replaceState' : 'pushState'](null, '', `#/welcome?step=${to}`);
     show({ from });
