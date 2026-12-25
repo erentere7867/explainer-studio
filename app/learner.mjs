@@ -6,14 +6,15 @@ import { clip, openSqlite } from './sqlite.mjs';
 
 export const DAY = 864e5;
 const HELD = 5e5; // events kept in memory over all students, about 120 MB
-const START = 0.2, WATCHED = 0.35, SLIP = 0.1, LEARN = 0.1, ACTIVE = new Set(['watched', 'answer', 'work']);
+const START = 0.2, WATCHED = 0.35, MET = 0.5, SLIP = 0.1, LEARN = 0.1, ACTIVE = new Set(['watched', 'answer', 'work']);
 
-/** One event on an idea: watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not),
+/** One event on an idea: met (on: their class has covered it; nobody has checked what stuck), watched a lesson, answer (o: 0..1, mc), work (checked handwriting), stuck, says (o: knows or not),
  *  level (zero, basics or solid: asked before a lesson until every topic had one lesson; still in the log). */
 export function step(s0, e) {
   const s = s0 || { know: START, stability: 0, last: 0, tries: 0, right: 0, watched: 0, stuck: 0, slips: [], seen: 0 };
   const n = { ...s, seen: e.at };
   if (e.kind === 'watched') return { ...n, watched: s.watched + 1, know: Math.max(s.know, WATCHED), lacks: false, last: s.last || e.at, stability: s.stability || 1 };
+  if (e.kind === 'met') return { ...n, met: Boolean(e.on), know: e.on ? Math.max(s.know, MET) : s.watched || s.tries ? s.know : START, lacks: false };
   if (e.kind === 'stuck') return { ...n, stuck: s.stuck + 1, know: s.know * 0.85 };
   if (e.kind === 'level') return { ...n, level: e.level, know: e.level === 'solid' ? Math.max(s.know, 0.7) : e.level === 'zero' ? Math.min(s.know, 0.1) : s.know, lacks: e.level === 'zero' };
   if (e.kind === 'says') return { ...n, know: e.o ? Math.max(s.know, 0.7) : Math.min(s.know, 0.1), lacks: !e.o };
@@ -30,7 +31,7 @@ export const recall = (s, t) => (s?.last && s.stability ? 1 / (1 + Math.max(0, t
 export const mastery = (s, t) => (s ? s.know * recall(s, t) : START);
 export const dueAt = (s) => (s?.last && (s.tries || s.watched) ? s.last + s.stability * DAY : null);
 export function statusOf(s, t) {
-  if (!s || (!s.tries && !s.watched && !s.lacks)) return 'new';
+  if (!s || (!s.tries && !s.watched && !s.lacks && !s.met)) return 'new';
   if (s.know >= 0.85 && s.right >= 2) return recall(s, t) < 0.8 ? 'fading' : 'secure';
   return s.lacks || (s.tries && s.know < 0.4) ? 'weak' : 'learning';
 }
@@ -106,7 +107,7 @@ export function openLearner(dbArg) {
 }
 
 // ── What to do next ─────────────────────────────────────────────────────────────────────────────
-const NEAR = 14, MINUTES = { mixed: 20, lesson: 10, practice: 5, mock: 20, sheet: 5 };
+const NEAR = 14, CHECKED = 6, MINUTES = { mixed: 20, lesson: 10, practice: 5, mock: 20, sheet: 5 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
@@ -127,7 +128,7 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     const s = states.get(id), slip = slips.find((x) => x.idea === id);
     if (slip) return slip.count > 1 ? `${plural(slip.count, 'time')}: ${slip.says}` : `last slip: ${slip.says}`;
     if (s?.tries) return `${s.right} of ${s.tries} right so far`;
-    return s?.watched ? 'watched, not practised yet' : s?.lacks ? 'you said this is missing' : 'not started';
+    return s?.watched ? 'watched, not practised yet' : s?.met ? 'covered in class' : s?.lacks ? 'you said this is missing' : 'not started';
   };
   const placed = new Set(), sorted = [...courses].sort((a, b) => (a.exam?.date || '9').localeCompare(b.exam?.date || '9'));
 
@@ -148,12 +149,19 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     const mock = c.exam && until >= 3 && order.length >= 3 ? { kind: 'mock', course: c.id, ideas: order, minutes: MINUTES.mock, title: 'Timed mock exam', why: `like the real ${c.exam.label.toLowerCase()}` } : null;
     if (mock && until - 2 < horizon) put(until - 2, last, mock);
     // The day of the exam is for what was already learned, starting from its sheet; the evening before ends with it.
-    const seen = (id) => Boolean(states.get(id)?.watched || states.get(id)?.tries), final = c.exam && until <= 1 && order.some(seen), examDay = final && until <= 0;
+    const seen = (id) => Boolean(states.get(id)?.watched || states.get(id)?.tries || states.get(id)?.met), final = c.exam && until <= 1 && order.some(seen), examDay = final && until <= 0;
     const sheet = () => final && put(0, 0, { kind: 'sheet', course: c.id, ideas: [], minutes: MINUTES.sheet, title: 'Read the cheat sheet', why: 'what the course comes down to' }, Infinity);
     if (examDay) sheet();
+    // What their class has covered is not taught again before it is known what stuck: a few questions on all of it come first.
+    const unchecked = order.filter((id) => { const s = states.get(id); return s?.met && !s.tries && !s.watched && !placed.has(id); });
+    for (let i = 0; i < unchecked.length; i += CHECKED) {
+      const ids = unchecked.slice(i, i + CHECKED);
+      put(0, last, { kind: 'practice', check: true, course: c.id, ideas: ids, minutes: Math.max(MINUTES.practice, 2 * ids.length), title: 'Check what you know', why: `what your class has covered: ${ids.map(nameOf).join(', ')}` });
+      ids.forEach((id) => placed.add(id));
+    }
     const work = order.filter((id) => !placed.has(id) && !['secure'].includes(statusOf(states.get(id), now))).map((id, pos) => {
       const s = states.get(id), taught = seen(id), k = mastery(s, now), steps = [];
-      if (!taught || (s.tries >= 2 && k < 0.25 && s.watched < 2)) steps.push({ kind: 'lesson', gain: 0.45 * (1 - k) });
+      if (!taught || (s.tries >= (s.met && !s.watched ? 1 : 2) && k < 0.25 && s.watched < 2)) steps.push({ kind: 'lesson', gain: 0.45 * (1 - k) });
       steps.push({ kind: 'practice', gain: 0.35 * (1 - k) });
       // A lesson that is made says how long it is; one to come is taken to be as long as most.
       const made = lessonOf(id, c.id), takes = { ...MINUTES, ...(made?.dur && { lesson: Math.ceil(made.dur / 60) }) }, minutes = steps.reduce((n, x) => n + takes[x.kind], 0);

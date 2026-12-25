@@ -6,6 +6,7 @@ import { readJson, reply } from '../http.mjs';
 export function createDevRoutes({ db, jobs, auth }) {
   async function forget(user) {
     await Promise.all(jobs.listForUser(user).map((job) => jobs.deleteJob(job)));
+    db.keepUsage(user.id); // what it cost was still spent
     db.deleteUser(user.id);
   }
   return async function handleDevRoute(req, res, url, user) {

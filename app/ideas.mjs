@@ -32,6 +32,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     all: q('SELECT id, name, subject FROM ideas ORDER BY pos'), needs: q('SELECT idea, needs FROM idea_needs'),
     // (the steps of a path are ideas only that path teaches: no other name is ever filed under one)
     filed: q("SELECT name FROM ideas WHERE id NOT IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos LIMIT ?"),
+    isStep: q("SELECT 1 FROM idea_names WHERE idea = ? AND by = 'path'"),
     steps: q("SELECT id, subject FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos"),
   };
   const add = (name, { subject = '', needs = [], by = 'seed' } = {}) => {
@@ -94,6 +95,9 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   }
 
   return {
+    /** Another name this idea is found by. */
+    alias: (id, name) => { if (wording(name)) st.name.run(wording(name), id, clip(name, 80), 'name', Date.now()); },
+    isStep: (id) => Boolean(st.isStep.get(id)),
     resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get,
     nameOf: (id) => get(id)?.name || '', all: () => st.all.all(),
   };

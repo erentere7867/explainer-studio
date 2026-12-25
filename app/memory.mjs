@@ -98,7 +98,7 @@ export function openMemory(dbArg) {
   };
 
   return {
-    get, courses, course, addExam,
+    get, courses, course, addExam, languageOf: (uid) => profile(uid).language,
     setProfile(uid, patch = {}) {
       const p = profile(uid), r = st.profile.get(uid), has = (k) => Object.hasOwn(patch, k), before = p.level;
       if (has('level')) p.level = oneOf(patch.level, LEVELS, 'level');

@@ -9,26 +9,27 @@ import { clip } from './sqlite.mjs';
 
 const examLabel = (e) => e.title || KINDS[e.kind] || 'Exam';
 
-export function createStudy({ learner, memory, ideas, jobs, lessons }) {
+export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
   const { nameOf } = ideas, uidOf = (user) => (typeof user === 'string' ? user : user.id);
 
-  function look(user, tz = 0) {
-    const uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
+  /** `lang`: names in this language, for the student's own screens; the agent is given the English ones. */
+  function look(user, tz = 0, lang = 'en') {
+    const nameOf = (id) => names.shown(ideas.nameOf(id), lang), uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
     const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id, course) => lessons.topic(uid, id, courses.find((c) => c.id === course)),
       courses: courses.map((c) => { const e = upcoming(c.exams, today)[0]; return { id: c.id, name: c.name, ideas: c.ideas, exam: e && { date: e.date, label: examLabel(e) } }; }) });
     const inCourses = new Map();
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);
     const list = [...new Set([...inCourses.keys(), ...states.keys()])].map((id) => {
       const s = states.get(id);
-      return { id, name: nameOf(id), status: statusOf(s, now), mastery: +mastery(s, now).toFixed(2), due: s?.tries ? dueAt(s) : null, right: s?.right || 0, tries: s?.tries || 0, courses: inCourses.get(id) || [] };
+      return { id, name: nameOf(id), status: statusOf(s, now), mastery: +mastery(s, now).toFixed(2), due: s?.tries ? dueAt(s) : null, right: s?.right || 0, tries: s?.tries || 0, met: Boolean(s?.met), courses: inCourses.get(id) || [] };
     }).filter((x) => x.name);
-    return { today, now, states, slips, courses, plan, ideas: list };
+    return { today, now, states, slips, courses, plan, ideas: list, nameOf };
   }
 
   /** How far they are on a path from zero, or null for any other course. */
   function onPath(c, states) {
     if (!ideas.path(lessons.subjectOf(c)).length) return null;
-    return { steps: c.ideas.length, done: c.ideas.filter((id) => states.get(id)?.watched || states.get(id)?.tries).length };
+    return { steps: c.ideas.length, done: c.ideas.filter((id) => { const s = states.get(id); return s?.watched || s?.tries || s?.met; }).length };
   }
 
   return {
@@ -50,7 +51,7 @@ export function createStudy({ learner, memory, ideas, jobs, lessons }) {
     weakestFirst: (user, ids) => { const st = learner.states(uidOf(user)), t = Date.now(); return [...ids].filter((id) => ideas.get(id)).sort((a, b) => mastery(st.get(a), t) - mastery(st.get(b), t)); },
     /** What every screen draws from (GET /api/study). */
     overview(user, tz = 0) {
-      const { plan, slips, ideas: list, today, now, courses } = look(user, tz), done = new Map();
+      const { plan, slips, ideas: list, today, now, courses, nameOf } = look(user, tz, memory.languageOf(uidOf(user))), done = new Map();
       // Every screen asks for this, so here the next lessons of the plan are kept ready.
       lessons.ahead(user, plan.days.flatMap((d) => d.steps).filter((s) => s.kind === 'lesson').map((s) => ({ idea: s.ideas[0], course: courses.find((c) => c.id === s.course) })));
       for (const e of learner.events(uidOf(user))) {
@@ -69,6 +70,12 @@ export function createStudy({ learner, memory, ideas, jobs, lessons }) {
         ...plan.days.filter((d) => d.steps.length).slice(0, 7).map((d) => `${day(d)} (${d.minutes} min): ${d.steps.map((s) => `${s.title} [${s.kind}${s.ideas.length === 1 ? ` ${s.ideas[0]}` : ''}] (${s.why})`).join('; ')}.`),
         plan.left.length ? `Does not fit before the exam, left out on purpose: ${plan.left.slice(0, 8).map((x) => nameOf(x.idea)).join(', ')}.` : ''].filter(Boolean).join('\n') || 'Nothing is planned: there is no course yet and nothing was practised. Ask what they are studying and when its exam is, and set it up.';
     },
+    /** Says which topics of a course their class has covered: these, and no others. */
+    met(user, course, covered) {
+      const uid = uidOf(user), states = learner.states(uid), on = course.ideas.filter((id) => covered.includes(id) && !states.get(id)?.met), off = course.ideas.filter((id) => !covered.includes(id) && states.get(id)?.met);
+      if (on.length) learner.record(uid, { kind: 'met', ideas: on, on: true });
+      if (off.length) learner.record(uid, { kind: 'met', ideas: off, on: false });
+    },
     /** How ready each course is, in percent (nothing for one that does not say what it covers). */
     ready: (user, tz = 0) => look(user, tz).plan.ready,
     standing: (user) => { const uid = uidOf(user); return standing({ states: learner.states(uid), slips: learner.slips(uid), nameOf }); },
@@ -76,12 +83,12 @@ export function createStudy({ learner, memory, ideas, jobs, lessons }) {
     diary(user, tz = 0, days = 3) {
       const uid = uidOf(user), from = Date.now() - days * DAY, lines = new Map();
       for (const e of learner.events(uid)) {
-        if (e.at < from || !e.idea) continue;
+        if (e.at < from || !e.idea || (e.kind === 'met' && !e.on)) continue;
         const day = dayOf(tz, e.at), name = nameOf(e.idea), key = `${day}|${e.kind}|${name}`, l = lines.get(key) || { day, kind: e.kind, name, n: 0, right: 0, says: new Set() };
         l.n++; if (e.o >= 0.6) l.right++; if (e.says) l.says.add(e.says);
         lines.set(key, l);
       }
-      const word = { watched: () => 'watched the lesson on', answer: (l) => `${l.right} of ${l.n} right on`, work: (l) => `${l.right} of ${l.n} pieces of handwritten work right on`, stuck: () => 'got stuck in the lesson on', says: () => 'said what they know of', level: () => 'said where to start with' };
+      const word = { watched: () => 'watched the lesson on', answer: (l) => `${l.right} of ${l.n} right on`, work: (l) => `${l.right} of ${l.n} pieces of handwritten work right on`, stuck: () => 'got stuck in the lesson on', says: () => 'said what they know of', met: () => 'said their class has covered', level: () => 'said where to start with' };
       return [...lines.values()].slice(-14).map((l) => `${l.day}: ${word[l.kind]?.(l) || l.kind} ${l.name}${l.says.size ? ` (${clip([...l.says].join('; '), 120, true)})` : ''}`).join('\n');
     },
   };

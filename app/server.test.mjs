@@ -12,6 +12,7 @@ import test, { after, before } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { browserOptions } from '../engine/stage/studio.mjs';
 import { DAY } from './learner.mjs';
 import { startStubModel } from './stub-model.mjs';
 import { signIn } from './test-signin.mjs';
@@ -300,6 +301,21 @@ step('the owner can look at the app as a new student and come back; nobody else 
   assert.equal((await call('/api/account', { who: 'tester' })).status, 401); // it is gone, and its session with it
 });
 
+step('a student sees their courses and topics in their language, and the tutor finds them by those names', async () => {
+  await call('/api/memory/courses', { method: 'POST', body: { name: 'Linear algebra' }, who: 'other' });
+  await post('/api/setup/outline', { country: 'Türkiye', lang: 'tr' }, 'other');
+  await call('/api/memory/profile', { method: 'PATCH', body: { language: 'tr' }, who: 'other' });
+  const { courses } = await get('/api/memory', 'other'), c = courses.find((x) => x.en === 'Linear algebra');
+  assert.deepEqual([c.name, c.covers.find((x) => x.en === 'Determinants').name], ['Lineer cebir', 'Determinantlar']);
+  assert.ok((await get('/api/study', 'other')).ideas.some((x) => x.name === 'Determinantlar'));
+  const from = model.asked.length;
+  assert.deepEqual((await post('/api/setup/search', { kind: 'course', text: 'LINEER ceb', lang: 'tr' }, 'other')).names, { 'Linear algebra': 'Lineer cebir' });
+  await post('/api/setup/search', { kind: 'course', text: 'lineer  ceb' }, 'student');
+  assert.equal(model.asked.length, from + 1); // the same words, however they are written, are looked up once
+  assert.equal((await post(`/api/memory/courses/${c.id}/met`, { ideas: c.covers.slice(0, 2).map((x) => x.id) }, 'other')).ok, true);
+  assert.deepEqual((await get('/api/study', 'other')).days[0].steps.slice(0, 1).map((x) => [x.check, x.ideas.length]), [[true, 2]]);
+});
+
 step('an account goes with everything in it', async () => {
   assert.equal((await call('/api/account', { method: 'DELETE', who: 'other' })).status, 200);
   assert.equal((await call('/api/jobs', { who: 'other' })).status, 401);
@@ -307,7 +323,7 @@ step('an account goes with everything in it', async () => {
 });
 
 step('the first run asks who the student is, reads their syllabus and ends in a plan', async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(browserOptions());
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce', timezoneId: 'Europe/Istanbul' }), page = await ctx.newPage();
     const at = (step) => page.locator(`.onb[data-at=${step}]`).waitFor(), tap = async (text, to) => { await page.locator('.onb-opt', { hasText: text }).first().click(); await at(to); }, next = async (to) => { await page.locator('.onb-foot .btn.primary').click(); await at(to); };
@@ -316,26 +332,31 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.goto(`${base}/#/`);
     await at('goal'); await page.getByRole('button', { name: 'Skip' }).click(); // it can be left out
     await page.locator('.home-head h1').waitFor();
-    await call('/api/memory/profile', { method: 'PATCH', body: { onboarded: true }, who: 'fresh' });
-    await page.goto(`${base}/#/welcome`);
+        await page.goto(`${base}/#/welcome`);
     // An answer can be typed: a choice in the student's own words, or anything where anything can be meant.
     await page.locator('.onb-box input').fill('my exams are close'); await page.keyboard.press('Enter'); await at('school');
     await tap('University', 'major');
-    await page.locator('.onb-box input').fill('medi'); await tap('Medicine', 'year');
-    await tap('2nd year', 'courses');
+    // One message can answer several questions: the next one asked is the first that is still open.
+    await page.locator('.onb-box input').fill('medicine, 2nd year'); await page.keyboard.press('Enter'); await at('courses');
+    await page.getByLabel('Understood: medicine, 2nd year.').waitFor();
     assert.match(await page.locator('.onb-note').innerText(), /You want to pass your exams\.\s*You’re at university,\s*in medicine,\s*2nd year\./);
     await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
     await page.locator('.onb-foot input[type=file]').setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
-    await page.getByLabel('I read Physiology and 1 exam date. It has 3 topics.').waitFor();
+    await page.getByLabel('I read Physiology: 3 topics, 1 exam date.').waitFor();
     await next('exams');
     assert.match(await page.locator('.onb-opt', { hasText: 'Physiology' }).innerText(), /January 21/);
     await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
     await page.locator('.onb-cal header button').last().click(); await page.locator('.onb-cal .grid button', { hasText: /^15$/ }).click();
     await page.locator('.onb-line.dated').nth(1).waitFor();
-    await next('pace');
+    await next('seen');
+    // Their class has covered the first two topics of physiology: those are checked, not taught from the start.
+    await page.locator('.onb-opt', { hasText: 'Physiology' }).click(); await page.locator('.onb-opt', { hasText: 'Nerve signals' }).click();
+    await page.getByRole('button', { name: 'I’ve covered these 2' }).click(); await page.locator('.onb-opt', { hasText: '2 of 3 topics' }).waitFor();
+    await next('minutes');
     await tap('2 hours', 'plan');
     await page.locator('.onb-days li').first().waitFor();
-    await page.goBack(); await at('pace');
+    assert.ok((await get('/api/study', 'fresh')).days.some((d) => d.steps.some((x) => x.check && x.ideas.length === 2)));
+    await page.goBack(); await at('minutes');
     const { courses, profile } = await get('/api/memory', 'fresh'), made = courses.find((c) => c.name === 'Physiology');
     assert.deepEqual([courses.length, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.level, profile.year, profile.major, profile.onboarded], [2, 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'university', 2, 'Medicine', true]);
     assert.ok(courses.find((c) => c.name === 'Calculus').covers.length > 2); // what it covers was worked out meanwhile
@@ -356,7 +377,7 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
 
 step('every page opens on an iPad and a phone without an error, and a lesson plays, asks and lets the tutor answer', async () => {
   await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), job = (await get('/api/jobs', 'student')).jobs[0].id;
+  const browser = await chromium.launch({ ...browserOptions(), args: ['--autoplay-policy=no-user-gesture-required'] }), job = (await get('/api/jobs', 'student')).jobs[0].id;
   try {
     for (const viewport of [{ width: 1180, height: 820 }, { width: 390, height: 844 }]) {
       const ctx = await browser.newContext({ viewport, hasTouch: true }), page = await ctx.newPage(), problems = [], shown = (sign, what) => page.waitForSelector(sign, { timeout: 15000 }).catch(() => problems.push(what || `no ${sign}`));
@@ -390,10 +411,42 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
         await page.keyboard.press('Enter');
         await shown('.board-layer .mark', 'the tutor marked nothing');
       }
+      // Ink on the board: an edit redraws only what it changed, and what stands there is what a fresh board would draw.
+      assert.deepEqual(await page.evaluate(async () => {
+        const { createBoard } = await import('/js/board.js'), kept = [];
+        const open = (strokes) => {
+          const host = document.createElement('div'); host.style.cssText = 'position:fixed;inset:0;width:960px;height:540px'; document.body.append(host);
+          const board = createBoard({ host, stage: () => null, onInk: (_, list) => kept.push(list) }), { layer } = board;
+          host.append(layer); layer.setPointerCapture = () => {}; board.setBoard(0); board.setInk({ 0: strokes });
+          return { host, board, layer, ink: layer.firstChild };
+        };
+        const line = (n, y) => ({ n, tool: 'pen', color: '#ffffff', w: 3.2, pen: false, pts: [[200, y, 0.5], [400, y, 0.5], [600, y, 0.5]] });
+        const { host, board, layer, ink } = open([line(1, 200), line(2, 600)]), before = ink.innerHTML, [first, second] = ink.children, { left, top } = layer.getBoundingClientRect();
+        board.setTool('eraser'); board.setPrecise(true);
+        for (const [type, y] of [['pointerdown', 180], ['pointermove', 220], ['pointerup', 220]]) layer.dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: 'pen', clientX: left + 200, clientY: top + y / 2, bubbles: true }));
+        const fresh = open(kept.at(-1)), out = [ink.children.length, ink.contains(first), ink.lastChild === second, ink.innerHTML === fresh.ink.innerHTML];
+        board.undo(); out.push(ink.innerHTML === before);
+        host.remove(); fresh.host.remove();
+        return out;
+      }), [3, false, true, true, true]);
       await page.goto(`${base}/#/a`);
       await page.locator('.ask textarea').fill('hello there');
       await page.locator('.ask .send').click();
       await page.waitForFunction(() => [...document.querySelectorAll('.msg.them')].some((m) => m.textContent.includes('You said: hello there')));
+      // An answer that streams in looks at every step as if it were rendered at once, and what already stands stays the same element.
+      assert.deepEqual(await page.evaluate(async () => {
+        const { createStreamRenderer } = await import('/js/reply.js');
+        const text = 'So $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
+        let formula;
+        for (let i = 1; i <= text.length; i++) {
+          const whole = document.createElement('div');
+          stream.flush([{ text: text.slice(0, i) }]);
+          createStreamRenderer(whole).flush([{ text: text.slice(0, i) }]);
+          if (!el.isEqualNode(whole)) wrong.push(i);
+          formula ||= el.querySelector('li .tex');
+        }
+        return { wrong, kept: el.contains(formula) };
+      }), { wrong: [], kept: true });
       // A lesson from the box opens on its page and says it is being made, or plays.
       await page.getByRole('button', { name: /make it a lesson/ }).click();
       await page.getByRole('menuitemradio').click();
@@ -412,7 +465,7 @@ step('a student who is out of credits sees what Plus is, and the terms are there
   for (let i = 0; i < plan.monthlyCredits; i++) db.prepare("INSERT INTO usage_events (user_id, kind, at) VALUES (?, 'lesson', ?)").run(user.id, Date.now());
   db.prepare("DELETE FROM usage_events WHERE user_id = ? AND kind = 'agent'").run(user.id);
   db.close();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(browserOptions());
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage();
     page.setDefaultTimeout(10000);

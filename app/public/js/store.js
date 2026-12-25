@@ -1,4 +1,6 @@
 // App state: SSE-synced library (with polling fallback), device settings, theme, account, and student memory.
+import { setLanguage } from './i18n.js';
+
 const listeners = new Set();
 /** jobs: what they sent in; lessons: those they opened, the latest first. */
 export const store = { jobs: [], lessons: [], loaded: false, account: null, memory: null, study: null };
@@ -194,7 +196,10 @@ const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit
 const setCourseTo = (course) => { remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) }); loadStudy({ force: true }).catch(() => {}); return course; };
 const inMemory = (path, method, body) => apiJson(`/api/memory/${path}?tz=${tz()}`, method, body);
 export async function loadMemory() { try { store.memory = await api(`/api/memory?tz=${tz()}`); emit(); } catch (e) { console.warn(e); } }
-export const saveProfile = async (patch) => remember(await inMemory('profile', 'PATCH', patch));
+export async function saveProfile(patch) {
+  remember(await inMemory('profile', 'PATCH', patch));
+  if (patch.language) { await setLanguage(patch.language).catch(() => {}); loadStudy({ force: true }).catch(() => {}); } // what things are called changes with it
+}
 export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const savePassword = async (body) => { store.account = await apiJson('/api/account/password', 'POST', body); emit(); };
 export const addCourse = async (name) => { const { course } = await inMemory('courses', 'POST', { name }); remember({ courses: [...store.memory.courses, course] }); return course; };
@@ -205,6 +210,8 @@ export async function dropCourse(id) {
   loadStudy({ force: true }).catch(() => {});
 }
 export const addIdeas = async (courseId, names) => setCourseTo((await inMemory(`courses/${courseId}/ideas`, 'POST', { names })).course);
+/** Which topics of a course their class has covered: these, and no others. */
+export async function setMet(courseId, ideas) { await inMemory(`courses/${courseId}/met`, 'POST', { ideas }); await loadStudy({ force: true }).catch(() => {}); }
 export const dropIdea = async (courseId, idea) => setCourseTo((await inMemory(`courses/${courseId}/ideas/${idea}`, 'DELETE')).course);
 export const addExam = async (courseId, exam) => setCourseTo((await inMemory(`courses/${courseId}/exams`, 'POST', exam)).course);
 export const editExam = async (examId, exam) => setCourseTo((await inMemory(`exams/${examId}`, 'PATCH', exam)).course);

@@ -137,6 +137,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       const tables = this.userTables();
       tx(() => {
         for (const t of tables) q(`DELETE FROM ${t.name} WHERE ${t.col} = ?`).run(userId);
+        if (tables.some((t) => t.name === 'courses')) q('DELETE FROM course_ideas WHERE course NOT IN (SELECT id FROM courses)').run(); // what their courses covered
         q('DELETE FROM users WHERE id = ?').run(userId);
       });
     },
@@ -182,6 +183,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       const r = st.month.get(dayStart, String(userId), monthStart);
       return { lessonsMonth: r.lessons, turnsDay: r.turns, usdMonth: r.usd };
     },
+    /** What an account cost stays in the books when the account goes. */
+    keepUsage: (userId) => q("UPDATE usage_events SET user_id = 'app' WHERE user_id = ?").run(userId),
     listUsageEvents: (userId, limit = 50) => st.usageOf.all(String(userId), limit),
     /** For the owner: what each kind of call costs, what lessons cost and how long they are, and where students get stuck in them. */
     metrics(since = 0) {

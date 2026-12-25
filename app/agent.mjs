@@ -98,14 +98,14 @@ const repeatText = (r) => ({ daily: 'every day', weekdays: 'every weekday', week
 
 function courseFor(c, ref) {
   const all = c.memory.courses(c.uid, c.today), key = String(ref ?? '').trim().toLowerCase();
-  const found = all.find((x) => x.id === key) || all.find((x) => x.name.toLowerCase() === key);
+  const found = all.find((x) => x.id === key) || all.find((x) => [x.name, c.names.shown(x.name, c.memory.languageOf(c.uid))].some((n) => wording(n) === wording(key)));
   if (!found) throw bad(`no course "${clip(ref, 40, true)}"; the student's courses are: ${all.map((x) => `${x.name} [${x.id}]`).join(', ') || 'none yet'}`);
   return found;
 }
 const examLine = (e, today) => `${examName(e).toLowerCase()} ${e.date} (${inDays(daysBetween(today, e.date))}) [${e.id}]`;
 /** The ideas behind these names; a topic of their own courses is found by its name there, or its id. */
 async function ideasFrom(c, said, subject = '') {
-  const own = c.memory.courses(c.uid).flatMap((x) => x.ideas), theirs = (name) => own.find((id) => id === name || wording(c.ideas.nameOf(id)) === wording(name));
+  const own = c.memory.courses(c.uid).flatMap((x) => x.ideas), theirs = (name) => own.find((id) => id === name || [c.ideas.nameOf(id), c.names.shown(c.ideas.nameOf(id), c.memory.languageOf(c.uid))].some((x) => wording(x) === wording(name)));
   const all = said.flatMap((name) => (theirs(name) ? [{ id: theirs(name) }] : c.ideas.apart(name).map((x) => ({ name: x })))), fresh = all.filter((x) => !x.id);
   const found = fresh.length ? await c.ideas.resolve(fresh.map((x) => x.name), { userId: c.uid, subject }) : [];
   return all.map((x) => x.id || found.shift());
