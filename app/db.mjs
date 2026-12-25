@@ -75,7 +75,10 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     spentSince: q('SELECT COALESCE(SUM(usd), 0) AS usd FROM usage_events WHERE from_cache = 0 AND at >= ?'),
     pruneSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
     putJob: q("INSERT INTO jobs (id, user_id, title, name, subject, status, rev, created_at, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, name=excluded.name, subject=excluded.subject, status=excluded.status, rev=excluded.rev, updated_at=excluded.updated_at, data_json=excluded.data_json"),
-    jobs: q('SELECT user_id, data_json FROM jobs ORDER BY created_at DESC'), dropJob: q('DELETE FROM jobs WHERE id = ?'),
+    getJob: q('SELECT user_id, data_json FROM jobs WHERE id = ?'),
+    jobsOf: q('SELECT user_id, data_json FROM jobs WHERE user_id = ? ORDER BY created_at DESC'),
+    readingJobs: q("SELECT user_id, data_json FROM jobs WHERE status = 'reading'"),
+    jobIds: q('SELECT id FROM jobs'), dropJob: q('DELETE FROM jobs WHERE id = ?'),
     getRead: q('SELECT data_json FROM extract_cache WHERE sha256 = ?'), putRead: q('INSERT OR REPLACE INTO extract_cache (sha256, data_json, created_at) VALUES (?, ?, ?)'),
     pruneReads: q('DELETE FROM extract_cache WHERE created_at < ? OR sha256 NOT IN (SELECT sha256 FROM extract_cache ORDER BY created_at DESC LIMIT 500)'),
     use: q('INSERT INTO usage_events (user_id, kind, job_id, part, model, input_tokens, cached_tokens, output_tokens, thinking_tokens, usd, from_cache, ms, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -163,7 +166,14 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       const now = Date.now();
       st.putJob.run(job.id, job.userId || 'owner', job.title ?? null, job.name ?? null, job.subject ?? null, job.status ?? null, Number(job.rev) || 1, Number(job.created) || now, now, JSON.stringify(job));
     },
-    jobs: () => st.jobs.all().map((r) => ({ ...safeJsonParse(r.data_json, {}), userId: r.user_id })).filter((j) => j.id),
+    getJob(id) {
+      const r = st.getJob.get(String(id || ''));
+      const j = r && { ...safeJsonParse(r.data_json, {}), userId: r.user_id };
+      return j?.id ? j : null;
+    },
+    jobsOf: (userId) => st.jobsOf.all(String(userId || '')).map((r) => ({ ...safeJsonParse(r.data_json, {}), userId: r.user_id })).filter((j) => j.id),
+    readingJobs: () => st.readingJobs.all().map((r) => ({ ...safeJsonParse(r.data_json, {}), userId: r.user_id })).filter((j) => j.id),
+    jobIds: () => st.jobIds.all().map((r) => r.id),
     dropJob: (id) => tx(() => { st.dropJob.run(id); st.unlinkUsage.run(id); }),
 
     /** What reading an upload gave, by the hash of its bytes. */

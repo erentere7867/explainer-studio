@@ -10,7 +10,7 @@ import { clip } from '../sqlite.mjs';
 
 const KINDS = ['course', 'major', 'field', 'target'];
 
-export function createSetupRoutes({ db, kept, names, curriculum, memory }) {
+export function createSetupRoutes({ db, auth, kept, names, curriculum, memory }) {
   const DO = {
     /** What the lists of the page are called in this language. */
     names: async (uid, b) => ({ names: await names.learn(uid, [...FIELDS, ...MORE_FIELDS, ...MAJORS, ...COURSES], b.lang) }),
@@ -30,6 +30,7 @@ export function createSetupRoutes({ db, kept, names, curriculum, memory }) {
     if (!Object.hasOwn(DO, what ?? '') || req.method !== 'POST') return false;
     const quota = quotaCheck(db, user, 'practice'), raw = await readJson(req, 32 * 1024), list = (v) => (Array.isArray(v) ? v : []).map((x) => clip(x, 60, true)).filter(Boolean).slice(0, 8);
     if (!quota.ok) throw httpError(quota.status, quota.error);
+    if (auth && !auth.allow(`setup:${user.id}`, 80, 3600e3)) throw httpError(429, 'Too many requests. Wait a little and try again.');
     const b = { country: clip(raw.country, 40, true) || 'any country', school: raw.school === true, of: clip(raw.of, 80, true), kind: raw.kind, keys: list(raw.keys), grades: list(raw.grades), text: clip(raw.text, 600, true), tz: clampTz(raw.tz), lang: Object.hasOwn(LANGUAGES, raw.lang) ? raw.lang : memory.languageOf(user.id) };
     return reply(res, 200, await DO[what](user.id, b, raw));
   };

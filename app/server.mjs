@@ -59,7 +59,8 @@ const ledger = openLedger(appDb.db);
 const auth = createAuth({ db: appDb, ownerEmail: config.OWNER_EMAIL, mailer, publicUrl: config.PUBLIC_URL, trustProxy: config.TRUST_PROXY,
   clientIds: { google: config.GOOGLE_CLIENT_IDS, apple: config.APPLE_CLIENT_IDS }, googleIosClientId: config.GOOGLE_IOS_CLIENT_ID });
 
-const sse = createSseHub(), push = openPush(appDb.db), memory = openMemory(appDb.db), learner = openLearner(appDb.db);
+const sse = createSseHub(), push = openPush(appDb.db, { vapid: config.VAPID, subject: config.PUSH_SUBJECT }), memory = openMemory(appDb.db), learner = openLearner(appDb.db);
+if (config.PUBLIC_URL.startsWith('https://') && !config.VAPID) console.warn('warning: VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not set; push keys are stored in SQLite (generate with: npx web-push generate-vapid-keys)');
 const ideas = openIdeas(appDb.db, { llm: config.AGENT_MODEL, onUsage: (u) => appDb.recordUsage(u) });
 const kept = openKept(appDb.db, { llm: config.AGENT_MODEL, onUsage: (u) => appDb.recordUsage(u) }), names = openNames(appDb.db, { kept, ideas }), curriculum = createCurriculum({ kept, ideas, names, memory });
 const billing = createBilling({ db: appDb, web: config.PADDLE && createPaddle(config.PADDLE), stores: config.REVENUECAT && createRevenueCat(config.REVENUECAT),
@@ -95,20 +96,25 @@ const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, lessons, memo
 const authedHandlers = [
   createAccountRoutes({ db: appDb, jobs, auth, billing }),
   createDevRoutes({ db: appDb, jobs, auth }),
-  createStudyRoutes({ memory, study, ideas, names, curriculum, jobs, lessons }),
-  createSetupRoutes({ db: appDb, kept, names, curriculum, memory }),
+  createStudyRoutes({ db: appDb, auth, memory, study, ideas, names, curriculum, jobs, lessons }),
+  createSetupRoutes({ db: appDb, auth, kept, names, curriculum, memory }),
   agent.route,
-  createPracticeRoutes({ practice, ideas, names, memory, learner, study, lessons }),
+  createPracticeRoutes({ db: appDb, auth, practice, ideas, names, memory, learner, study, lessons }),
   createReminderRoutes({ reminders, push }),
   createJobsRoutes({ config, db: appDb, ledger, sse, jobs, lessons }),
-  createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory, practice }),
+  createLessonsRoutes({ db: appDb, auth, lessons, jobs, learner, ideas, names, memory, practice }),
   handleMedia.route,
 ];
 
+const hsts = config.PUBLIC_URL.startsWith('https://');
 const server = createServer(async (req, res) => {
   try {
-    securityHeaders(req, res);
+    securityHeaders(req, res, { hsts });
     const url = new URL(req.url, 'http://local');
+    if (url.pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+      try { appDb.db.prepare('SELECT 1').get(); return send(res, 200, { ok: true }); }
+      catch { return send(res, 503, { ok: false }); }
+    }
     if (await handleMedia.publicRoute(req, res, url) || await handleAuth(req, res, url) || await billing.route(req, res, url)) return;
     const user = auth.userOf(req);
     if (!user) {
@@ -141,7 +147,7 @@ async function shutdown() {
   agent.close();
   reminders.stop();
   try { server.close(); } catch {}
-  const forceExit = setTimeout(() => process.exit(0), 1500);
+  const forceExit = setTimeout(() => process.exit(0), 5000);
   forceExit.unref?.();
   lessons.close(); jobs.close();
   await closePythonPool().catch(() => {});

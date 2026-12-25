@@ -1,5 +1,6 @@
 // What the student knows, has and should do: /api/study, /api/memory (profile, courses, exams, notes) and /api/cheat.
 import { cheatSheet } from '../cheat.mjs';
+import { quotaCheck } from '../entitlements.mjs';
 import { clampTz, readJson, reply } from '../http.mjs';
 import { dayOf } from '../learner.mjs';
 import { GOALS, KINDS, LANGUAGES, LEVELS } from '../memory.mjs';
@@ -7,7 +8,7 @@ import { clip } from '../sqlite.mjs';
 
 const CHOICES = { goals: GOALS, levels: LEVELS, languages: LANGUAGES, kinds: KINDS };
 
-export function createStudyRoutes({ memory, study, ideas, names, curriculum, jobs, lessons }) {
+export function createStudyRoutes({ db, auth, memory, study, ideas, names, curriculum, jobs, lessons }) {
   return async function handleStudyRoute(req, res, url, user) {
     const p = url.pathname, uid = user.id, tz = clampTz(url.searchParams.get('tz')), is = (method, path) => req.method === method && p === path;
     if (is('GET', '/api/study')) return reply(res, 200, study.overview(user, tz));
@@ -38,7 +39,13 @@ export function createStudyRoutes({ memory, study, ideas, names, curriculum, job
       // What a course covers, typed as a list: one name a line, or separated by commas.
       const course = courseNow(courseId), names = String((await body()).names || '').split(/[\n,;]+/).map((x) => clip(x, 100)).filter((x) => x.length > 1).slice(0, 40);
       if (!course) return gone();
-      const found = await ideas.resolve(names.flatMap(ideas.apart), { userId: uid, subject: course.name });
+      const raw = names.flatMap(ideas.apart);
+      if (raw.some((n) => !ideas.isFiled(n))) {
+        const quota = db && quotaCheck(db, user, 'practice');
+        if (quota && !quota.ok) return reply(res, quota.status, { error: quota.error });
+        if (auth && !auth.allow(`ideas:${uid}`, 20, 3600e3)) return reply(res, 429, { error: 'Too many requests. Wait a little and try again.' });
+      }
+      const found = await ideas.resolve(raw, { userId: uid, subject: course.name });
       return reply(res, 200, { course: named(memory.setIdeas(uid, courseId, [...new Set(found.filter(Boolean))])) });
     }
     if (part === 'met' && req.method === 'POST') {

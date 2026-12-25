@@ -1,5 +1,6 @@
 // Lessons: opening one, how far the student got, their writing on it, its quiz, and a version of their own.
 import { join } from 'node:path';
+import { quotaCheck } from '../entitlements.mjs';
 import { readJson, reply, serveFile } from '../http.mjs';
 import { clip } from '../sqlite.mjs';
 
@@ -14,7 +15,7 @@ function cleanStroke(s) {
   return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#ffffff', w: Math.min(80, Math.max(1, Number(s.w) || 3)), ...(s.pen && { pen: true }), pts };
 }
 
-export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory, practice }) {
+export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, names, memory, practice }) {
   /** What the lesson page needs besides the lesson: what to know before it, its quiz, and what comes after it in the course. */
   function around(user, l) {
     const a = lessons.about(l), course = memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at = course ? course.ideas.indexOf(l.idea) : -1, next = at >= 0 ? course.ideas[at + 1] : null;
@@ -43,7 +44,14 @@ export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memo
         return reply(res, 200, { lesson: lessons.explain(user, job, question) });
       }
       const course = body.courseId ? memory.course(uid, String(body.courseId)) : null;
-      const idea = ideas.get(body.idea)?.id || (await ideas.resolve([clip(body.topic, 160)], { userId: uid, subject: course?.name || '' }))[0];
+      const topic = clip(body.topic, 160);
+      let idea = ideas.get(body.idea)?.id || (topic && ideas.isFiled(topic) && ideas.find(topic));
+      if (!idea && topic) {
+        const quota = db && quotaCheck(db, user, 'practice');
+        if (quota && !quota.ok) return reply(res, quota.status, { error: quota.error });
+        if (auth && !auth.allow(`ideas:${uid}`, 20, 3600e3)) return reply(res, 429, { error: 'Too many requests. Wait a little and try again.' });
+        idea = (await ideas.resolve([topic], { userId: uid, subject: course?.name || '' }))[0];
+      }
       if (!idea) return reply(res, 400, { error: 'Name what you want to learn.' });
       return reply(res, 200, { lesson: lessons.open(user, { idea, course }) });
     }

@@ -44,7 +44,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | `engine/lesson/` | The lesson maker: its prompts, its tools, its readers |
 | `engine/ai/` | Models: the provider, the loops, reading an upload, practice questions, the tutor's tags and pen, sandboxed Python |
 | `bench/` | `run.mjs` measures the real model (below); `cases.json` holds its cases |
-| `services/` | Python sandbox image, narration worker (Kokoro) |
+| `services/` | Python sandbox image |
 | `mobile/` | Capacitor shells that load the live site. Rarely touched |
 | `deploy/` | `vps.sh` (full install), litestream backup |
 | `scripts/factory/` | `gate.sh` (the check every change passes), `deploy.sh` (put main live), `guard.mjs` (hook that blocks forbidden commands) |

@@ -5,6 +5,7 @@ import { isDear } from '../engine/ai/prices.mjs';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { answerText, checkReply, instantiate, questionRequest, writeTemplates } from '../engine/ai/questions.mjs';
 import { safeJsonParse } from '../engine/shared/text.mjs';
+import { quotaCheck } from './entitlements.mjs';
 import { httpError, readJson, reply, startNdjson } from './http.mjs';
 import { mastery, standing } from './learner.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
@@ -233,7 +234,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
 }
 
 /** /api/practice: start (streamed), answer, again, hand-in. */
-export function createPracticeRoutes({ practice, ideas, names, memory, learner, study, lessons }) {
+export function createPracticeRoutes({ db, auth, practice, ideas, names, memory, learner, study, lessons }) {
   return async function handlePracticeRoute(req, res, url, user) {
     const m = /^\/api\/practice(?:\/(answer|again|hand-in))?$/.exec(url.pathname);
     if (!m || req.method !== 'POST') return false;
@@ -241,6 +242,13 @@ export function createPracticeRoutes({ practice, ideas, names, memory, learner, 
     if (m[1] === 'answer') return reply(res, 200, practice.answer(user.id, body));
     if (m[1] === 'again') return reply(res, 200, { question: await practice.again(user.id, body) });
     if (m[1] === 'hand-in') return reply(res, 200, practice.handIn(user.id, body));
+    let about = (Array.isArray(body.ideas) ? body.ideas : []).map(String).filter((id) => ideas.get(id));
+    const topic = !about.length && body.topic ? clip(body.topic, 160) : '';
+    if (topic && !ideas.isFiled(topic)) {
+      const quota = db && quotaCheck(db, user, 'practice');
+      if (quota && !quota.ok) return reply(res, quota.status, { error: quota.error });
+      if (auth && !auth.allow(`ideas:${user.id}`, 20, 3600e3)) return reply(res, 429, { error: 'Too many requests. Wait a little and try again.' });
+    }
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     startNdjson(res);
@@ -248,8 +256,7 @@ export function createPracticeRoutes({ practice, ideas, names, memory, learner, 
     try {
       const mode = ['review', 'exam'].includes(body.mode) ? body.mode : 'practice', course = body.course ? study.course(user, String(body.course)) : null;
       const l = body.lesson ? lessons.get(body.lesson) : null, lesson = l && lessons.canSee(user.id, l) ? { key: l.id, idea: l.idea, method: lessons.about(l).summary || '' } : null;
-      let about = (Array.isArray(body.ideas) ? body.ideas : []).map(String).filter((id) => ideas.get(id));
-      if (!about.length && body.topic) about = (await ideas.resolve([clip(body.topic, 160)], { userId: user.id })).filter(Boolean);
+      if (topic) about = (await ideas.resolve([topic], { userId: user.id })).filter(Boolean);
       if (!about.length && lesson?.idea) about = [lesson.idea];
       if (!about.length && course) about = study.weakestFirst(user, course.ideas);
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);

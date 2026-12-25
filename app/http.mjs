@@ -77,7 +77,7 @@ const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.p
 export const httpError = (status, message) => Object.assign(new Error(message), { status });
 export const clampTz = (v) => Math.max(-840, Math.min(840, Number(v) || 0));
 
-export function securityHeaders(_req, res) {
+export function securityHeaders(_req, res, { hsts = false } = {}) {
   if (typeof res?.setHeader !== 'function') return;
   if (typeof res.hasHeader === 'function' && res.hasHeader('x-content-type-options')) return;
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -85,6 +85,7 @@ export function securityHeaders(_req, res) {
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', CSP);
+  if (hsts) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
 
 function sendPayload(res, code, contentType, data, headers = {}) {

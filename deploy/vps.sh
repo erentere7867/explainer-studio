@@ -10,7 +10,8 @@ ROOT=$(pwd)
 : "${APP_OWNER_EMAIL:?set APP_OWNER_EMAIL (the owner signs in with a code sent to it)}"
 if [[ "${APP_PUBLIC_URL:-}" == https://* ]] && [ "${APP_MAIL:-outbox}" = "outbox" ]; then echo "set APP_MAIL=cloudflare with CF_ACCOUNT_ID, CF_EMAIL_TOKEN and APP_MAIL_FROM: sign-in codes must be mailed on a public address"; exit 1; fi
 if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_MODEL:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_MODEL)"; exit 1; fi
-: "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN (and KOKORO_WORKER_URL when the voice runs on another machine)}"
+: "${KOKORO_WORKER_URL:?set KOKORO_WORKER_URL}"
+: "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN}"
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 need() { command -v "$1" >/dev/null 2>&1; }
 

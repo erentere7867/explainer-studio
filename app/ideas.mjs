@@ -114,6 +114,7 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   return {
     /** Another name this idea is found by. */
     alias: (id, name) => { if (wording(name)) st.name.run(wording(name), id, clip(name, 80), 'name', Date.now()); },
+    isFiled: (name) => isFiled(lookUp(name)),
     isStep: (id) => Boolean(st.isStep.get(id)),
     resolve, find, apart, needsOf, path, addPath, paths: () => [...new Set(st.steps.all().map((x) => x.subject))], get,
     nameOf: (id) => get(id)?.name || '', all: () => st.all.all(),

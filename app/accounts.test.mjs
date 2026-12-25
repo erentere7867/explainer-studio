@@ -131,6 +131,17 @@ test('passwords: the email is proven first, hashes never leave, logins are limit
   assert.equal('salt' in expPw.user, false);
   for (let i = 0; i < 10; i++) await assert.rejects(auth.loginPassword(pwReq(`10.7.0.${i}`), 'fresh@x.test', 'wrong123'), { status: 401 });
   await assert.rejects(auth.loginPassword(pwReq('10.7.0.99'), 'fresh@x.test', 'pass1234'), { status: 429 });
+  // Forgot password: a fresh emailed 6-digit code resets an existing password and signs out other sessions.
+  const otherHeaders = {}, otherRes = { appendHeader: (k, v) => { (otherHeaders[k] ||= []).push(v); } };
+  auth.startSession({ headers: {}, socket: {} }, otherRes, pwUser);
+  const otherSid = otherHeaders['Set-Cookie'][0].match(/^sid=([^;]+)/)[1];
+  await auth.startEmail(pwReq('10.8.8.9'), 'fresh@x.test');
+  const resetCode = mailed.at(-1).code;
+  await assert.rejects(auth.setPassword({ headers: { cookie: `sid=${pwSid}` }, socket: {} }, pwUser.id, { code: '000000', newPassword: 'newpass99' }), { status: 400 });
+  await auth.setPassword({ headers: { cookie: `sid=${pwSid}` }, socket: {} }, pwUser.id, { code: resetCode, newPassword: 'newpass99' });
+  assert.ok(auth.userOf({ headers: { cookie: `sid=${pwSid}` } }));
+  assert.equal(auth.userOf({ headers: { cookie: `sid=${otherSid}` } }), null);
+  assert.equal((await auth.loginPassword(pwReq('10.7.0.99'), 'fresh@x.test', 'newpass99')).id, pwUser.id);
 });
 
 const planNow = (id) => planOf(authDb.getUserById(id)).id;
@@ -353,4 +364,12 @@ test('reminders reach the student\'s devices; one the push service forgot is dro
   assert.deepEqual([push.unsubscribe('s2', b.endpoint), push.unsubscribe('s1', b.endpoint), await push.notify('s1', {})], [false, true, 0]);
   for (let i = 0; i < 12; i++) push.subscribe('s3', device(`d${i}`));
   assert.equal(await push.notify('s3', {}), 10); // the oldest devices go past the limit
+  // Production VAPID keys from env stay out of SQLite (and clear any old key stored there).
+  const envKeys = webpush.generateVAPIDKeys(), envSent = [];
+  const envPush = openPush(db, { vapid: envKeys, subject: 'mailto:support@grademaxx.app', send: (sub, body, opts) => { envSent.push(opts); return Promise.resolve(); }, log: () => {} });
+  assert.equal(envPush.publicKey, envKeys.publicKey);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_keys').get().n, 0);
+  envPush.subscribe('s4', device('env'));
+  assert.equal(await envPush.notify('s4', { title: 'Hi', body: 'There' }), 1);
+  assert.equal(envSent[0].vapidDetails.subject, 'mailto:support@grademaxx.app');
 });

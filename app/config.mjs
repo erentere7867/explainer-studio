@@ -20,6 +20,8 @@ export function loadConfig(env = process.env) {
     APPLE_CLIENT_IDS: (env.APPLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
     /** Where students write to; the terms, privacy and refund pages show it. The stores and Paddle require one. */
     CONTACT_EMAIL: (env.APP_CONTACT_EMAIL || '').trim(),
+    PUSH_SUBJECT: (env.APP_PUSH_SUBJECT || (env.APP_CONTACT_EMAIL ? `mailto:${env.APP_CONTACT_EMAIL.trim()}` : '')).trim(),
+    VAPID: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.VAPID_PUBLIC_KEY.trim(), privateKey: env.VAPID_PRIVATE_KEY.trim() } : null,
     MAIL: env.APP_MAIL || 'outbox',
     MAIL_FROM: env.APP_MAIL_FROM || '',
     /** What the whole server may spend on AI calls in a day, in dollars; students are told to come back tomorrow past it. */

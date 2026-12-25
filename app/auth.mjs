@@ -203,15 +203,17 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return user;
   }
 
-  /** Sets a first password on a signed-in account, or changes it after checking the current password. */
-  async function setPassword(req, userId, { currentPassword, newPassword } = {}) {
+  /** Sets a first password on a signed-in account, or changes it after checking the current password or a fresh email code. */
+  async function setPassword(req, userId, { currentPassword, newPassword, code } = {}) {
     checkPassword(newPassword);
     const user = db.getUserById(userId);
     if (!user) throw fail(401, 'sign in first');
     if (user.password_hash) {
       if (!allow(`pwchg:${userId}`, 10, 900e3)) throw fail(429, 'Too many tries. Wait a few minutes and try again.');
-      if (!(await verifyPassword(currentPassword, user.password_hash, user.salt))) throw fail(400, 'Current password is not right.');
+      if (code != null && String(code).trim() !== '') verifyEmail(user.email, code);
+      else if (!(await verifyPassword(currentPassword, user.password_hash, user.salt))) throw fail(400, 'Current password is not right.');
       hits.delete(`pwchg:${userId}`);
+      hits.delete(`pw:${user.email}`);
     }
     const { passwordHash, salt } = await hashPassword(newPassword);
     const updated = db.setUserPassword(userId, passwordHash, salt);
