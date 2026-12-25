@@ -21,17 +21,17 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
   const guided = () => pref('es-guided', false);
 
   const chat = createChat({ log: body, lesson: id, board, seek: onSeek, partTitle, practise: (c) => quiz(c), onStart: () => empty.remove(), onBusy: (on) => { busy = on; sync(); },
-    place: () => { const now = info(); return { lesson: { id, part: now?.part ?? 0, t: now?.t, time: now?.time, said: now?.said, screen: sent.screen, about: sent.about } }; } });
+    place: () => { const now = info(); return { question: sent.question, lesson: { id, part: now?.part ?? 0, t: now?.t, time: now?.time, said: now?.said, screen: sent.screen, about: sent.about } }; } });
   let sent = { screen: '', about: '' };
 
   /** Sends a message about the board as it is right now. */
-  async function ask({ message = '', intent = null, picture = null } = {}) {
+  async function ask({ message = '', intent = null, picture = null, question = null } = {}) {
     if (busy) return;
     const now = info();
     if (!now) return toast('The tutor joins once the lesson is there.');
     onOpen(); pause(); board.clearMarks();
     const c = circled, about = c ? circledText(c.items) : '', source = picture ? 'photo' : null;
-    sent = { screen: board.describe(now), about: c ? `${c.items.map((a) => a.id).join(', ')} (${about})` : '' };
+    sent = { question, screen: board.describe(now), about: c ? `${c.items.map((a) => a.id).join(', ')} (${about})` : '' };
     if (c) intent = 'circle';
     const typed = box.value;
     drop(); box.value = ''; autoGrow(box, 140);
@@ -47,6 +47,7 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
     quizzing = true; onOpen(); empty.remove();
     const into = chat.add(h('div', { class: 'quiz-round' }));
     playRound({ into, scroll: () => chat.down(true), alive: () => body.isConnected, body: card.ideas?.length ? { ideas: card.ideas, count: card.count || 3 } : { lesson: id, count: 3 },
+      tutor: ({ question, asks }) => ask({ message: asks[0], question }),
       offers: (q) => [
         h('button', { class: 'btn quiet sm', onclick: (e) => { e.currentTarget.disabled = true; ask({ message: `Why was my answer wrong? "${q.text.slice(0, 160)}"` }); } }, icon('help'), 'Why?')],
       onEnd: ({ right, of }) => { into.append(h('div', { class: `quiz-end ${right === of ? 'all' : ''}` }, h('b', { class: 'score' }, h('span', {}, `${right} of ${of} right`), right === of ? scribble('ring') : null),

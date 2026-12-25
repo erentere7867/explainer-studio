@@ -23,10 +23,10 @@ function moved(m, name) {
     h('span', { class: `chip ${TONE[m.status]}` }, STATUS[m.status]));
 }
 
-/** `ask(body)` sends to the server; `after(result, { el, hinted })` gives the buttons shown once a question is over. */
-function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll = () => {} }) {
+/** `ask(body)` sends to the server; `tutor(asks, el)` opens the tutor on it; `after(result, { el, hinted })` gives the buttons shown once a question is over. */
+function quizCard({ q, label, ask, tutor, onDone = () => {}, after = () => [], scroll = () => {} }) {
   const feedback = h('div', { class: 'quiz-feedback', 'aria-live': 'polite' }), hints = h('div', { class: 'quiz-hints' });
-  let left = q.hints, shown = 0, busy = false;
+  let left = q.hints, shown = 0, busy = false, asks = ['Where do I start?', 'What is it asking for?', 'What do I need to know for this?'];
   const send = async (body) => {
     if (busy) return;
     busy = true;
@@ -40,7 +40,7 @@ function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll =
   const input = h('input', { class: 'input', autocomplete: 'off', placeholder: answerIn(q), 'aria-label': 'Your answer', onkeydown: (e) => { if (e.key === 'Enter') reply(); } });
   const options = choices(q, (letter) => send({ reply: letter }));
   const el = h('article', { class: 'quiz-card' }, h('div', { class: 'quiz-n' }, label), h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
-    options.length ? h('div', { class: 'quiz-opts' }, options) : h('div', { class: 'quiz-input' }, input, h('button', { class: 'btn primary sm', onclick: reply }, 'Check')), hints, feedback, help);
+    options.length ? h('div', { class: 'quiz-opts' }, options) : h('div', { class: 'quiz-input' }, input, h('button', { class: 'btn primary sm', onclick: reply }, 'Check')), hints, feedback, h('div', { class: 'quiz-help' }, help, h('button', { class: 'linkish', onclick: () => tutor(asks, el) }, 'Ask the tutor')));
 
   function show(r, { reply: given }) {
     if (r.hint) { shown++; hints.append(h('div', { class: 'quiz-why' }, icon('help'), h('span', {}, ...inlineReply(r.hint)))); }
@@ -54,6 +54,7 @@ function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll =
     el.querySelectorAll('button.opt, .quiz-input input, .quiz-input button').forEach((b) => { b.disabled = true; });
     options[L.indexOf(r.answer[0])]?.classList.add('correct');
     help.remove();
+    asks = [r.correct ? 'Is there a shorter way?' : 'Why was I wrong?', 'Go through it step by step', 'When would I use this?'];
     feedback.append(h('div', { class: 'msg-body quiz-steps' }, ...renderReply([{ text: r.explain }])), r.mastery ? moved(r.mastery, ideaOf(r.mastery.idea)?.name || q.ideaName || '') : '',
       h('div', { class: 'offers' }, after(r, { el, hinted: shown > 0 })));
     onDone(r);
@@ -67,9 +68,9 @@ function quizCard({ q, label, ask, onDone = () => {}, after = () => [], scroll =
 /**
  * Starts a round (POST /api/practice) and plays it into `into`: each question is there as soon as it is ready, and a
  * round they left is gone on with. `offers` are
- * extra buttons after a wrong answer; `onEnd({ right, of, missed })` comes when all are answered.
+ * extra buttons after a wrong answer; `tutor({ question, asks, at })` opens the tutor on a question; `onEnd({ right, of, missed })` comes when all are answered.
  */
-export function playRound({ into, body, offers = () => [], onEnd = () => {}, scroll = () => {}, alive = () => true }) {
+export function playRound({ into, body, tutor, offers = () => [], onEnd = () => {}, scroll = () => {}, alive = () => true }) {
   const note = h('p', { class: 'muted small quiz-note', role: 'status' }, typing(), ' Choosing the questions…'), missed = new Set();
   let round = null, count = 0, answered = 0, right = 0, closed = false;
   into.append(note);
@@ -80,7 +81,7 @@ export function playRound({ into, body, offers = () => [], onEnd = () => {}, scr
     b.disabled = true;
     try { const { question } = await apiJson('/api/practice/again', 'POST', { round, id: q.id }); el.after(card(question, 'The same, with new numbers')); scroll(); } catch (x) { toast(friendly(x)); }
   } }, icon('replay'), 'Same, new numbers');
-  const card = (q, label, onDone) => quizCard({ q, label, scroll, onDone, ask: (b) => apiJson('/api/practice/answer', 'POST', { round, id: q.id, ...b }),
+  const card = (q, label, onDone) => quizCard({ q, label, scroll, onDone, tutor: (asks, at) => tutor({ question: { round, id: q.id }, asks, at }), ask: (b) => apiJson('/api/practice/answer', 'POST', { round, id: q.id, ...b }),
     after: (r, { el, hinted }) => [r.correct && !hinted ? null : again(q, el), ...(r.correct ? [] : offers(q, r))] });
   const add = (q) => into.append(card(q, `Question ${++count}`, (r) => { answered++; if (r.correct) right++; else missed.add(q.idea); over(); }));
   const done = streamJson('/api/practice', body, (e) => {

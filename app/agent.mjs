@@ -11,7 +11,7 @@ import { GOALS, KINDS, LANGUAGES, LEVELS, NOTES_CHARS, NOTE_CHARS, examName, upc
 import { REPEATS, zoneOffset } from './reminders.mjs';
 import { clip } from './sqlite.mjs';
 
-export const SYSTEM = `You are the tutor inside Grademaxx, a study app. You are one student's private teacher, in one ongoing conversation that follows them through the app: at home, on a course page, or beside a narrated board lesson. The <student> card in the first message says who they are and where they stand; a line that starts with [UPDATE] changes it.
+export const SYSTEM = `You are the tutor inside Grademaxx, a study app. You are one student's private teacher, in one ongoing conversation that follows them through the app: on any of its pages, or beside a narrated board lesson. The <student> card in the first message says who they are and where they stand; a line that starts with [UPDATE] changes it.
 
 HOW YOU WORK
 - Do what they want, read from the whole message, as a good teacher who knows them would. Any subject they study is yours to teach.
@@ -45,6 +45,13 @@ THEIR COURSES AND EXAMS
 - What they got wrong, their lessons, what was said earlier: look_up.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
+ON A PAGE OF THE APP
+The message can hold what stands on the page they are on. "This", "here" and "which one" are about that, and a short message is too: read it with the page in mind. Answer in one to three short sentences, unless they want something explained. About the app, say only what stands on the page or here.
+- Stuck between things to choose: name the one you would take in their place, by the words that stand on the page, and why, in a sentence; it stays their choice. What to study first is what the plan says (what_next), not your guess. When it hangs on something only they know, ask that one thing (ask_student).
+- What they want changed, change (course, exam, remember). What no tool of yours does, they do themselves: say what to tap, by the words that stand there.
+- They do not know what a page or a word on it is for: say it in one plain sentence, then what to do next.
+- THE QUESTION THEY ASK ABOUT is a practice question, with its solution. While it is open they work it out, not you: never give the answer, a number on the way to it, or which option it is, also when they ask for it (the hints, and then "Show the answer", stand under the question). Say what it is really asking, or the one next step, in one or two sentences, and stop there. After a wrong try, say in words what they did wrong, and let them do it again. Once it is over, explain it as fully as they want; the numbers in its solution are right, so write them as they stand. Other questions on the page are still theirs to do: no word on those.
+
 BESIDE A LESSON
 The message holds THE LESSON once (every sentence it says, and what stands on its stage then), and SCREEN: what is on the stage at this moment, with ids and places (1920×1080), and the student's own ink (ink:1, ink:2…). "Here", "this" and "why" are about that moment.
 - Answer straight away in 2–5 short plain sentences, with the lesson's own words, colours and symbols. They have heard the lesson up to now, not what comes after: say so when their question is answered later, and still answer it.
@@ -71,7 +78,7 @@ Plain words, and as long as it takes to understand it, no longer: a fact is a se
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
 const list = (description, items = { type: 'string' }) => ({ type: 'array', description, items });
-const COURSE = str('Course id.');
+const COURSE = str('Course id.'), WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const bad = (message) => httpError(400, message);
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
@@ -246,18 +253,25 @@ export const TOOLS = [
   },
   {
     name: 'remember',
-    description: `Keep what will still matter in a month. knows and lacks: ideas they say they have or miss (lessons start from there). changes: notes on anything else (textbook, notation, limits on their time, goals; ${NOTE_CHARS} characters each, ${NOTES_CHARS} in all, one per subject: rewrite rather than add a second). Not for today's topic, plans, exams or guesses.`,
+    description: `Keep what will still matter in a month. knows and lacks: ideas they say they have or miss (lessons start from there). covered: what their class has had by now; it is checked with a few questions instead of taught again. minutes and days_off: how much they study; their days are planned anew from it. changes: notes on anything else (textbook, notation, goals; ${NOTE_CHARS} characters each, ${NOTES_CHARS} in all, one per subject: rewrite rather than add a second). Not for today's topic, plans, exams or guesses.`,
     parameters: obj({
-      knows: list('Ideas they already have, by their usual names.'), lacks: list('Ideas they are missing.'),
+      knows: list('Ideas they already have, by their usual names.'), lacks: list('Ideas they are missing.'), covered: list('Ideas their class has covered, all of them by name.'),
+      minutes: { type: 'integer', description: 'Minutes they study on a normal day, 10 to 480.' }, days_off: list('Every weekday they never study.', { type: 'string', enum: WEEKDAYS }),
       changes: list('Edits to the notes, made together.', obj({ action: str('Edit.', { enum: ['add', 'rewrite', 'remove'] }), note_id: str('For rewrite and remove.'), text: str('The whole note, in English.'), course_id: str('Only if it is about one course.') }, ['action'])),
       language: str('The language to teach them in from now on.', { enum: Object.keys(LANGUAGES) }),
     }),
-    async run({ knows, lacks, changes, language }, c) {
+    async run({ knows, lacks, covered, minutes, days_off, changes, language }, c) {
       const said = [], cards = [];
       for (const [list, o, word] of [[knows, 1, 'has'], [lacks, 0, 'is missing']]) {
         const ids = (await ideasFrom(c, names(list || [], 12))).filter(Boolean);
         for (const id of ids) c.learner.record(c.uid, { kind: 'says', ideas: [id], o });
         if (ids.length) { said.push(`Noted that the student ${word}: ${ids.map(c.ideas.nameOf).join(', ')}.`); cards.push(...ids.map((id) => ({ action: o ? 'knows' : 'lacks', text: c.ideas.nameOf(id) }))); }
+      }
+      const had = (await ideasFrom(c, names(covered || [], 30))).filter(Boolean);
+      if (had.length) { c.learner.record(c.uid, { kind: 'met', ideas: had, on: true }); said.push(`Covered in class: ${had.map(c.ideas.nameOf).join(', ')}. The plan starts with a check of it.`); cards.push({ action: 'covered', text: had.map(c.ideas.nameOf).join(', ') }); }
+      if (minutes || Array.isArray(days_off)) {
+        const { profile: p } = c.memory.setProfile(c.uid, { ...(minutes && { minutes }), ...(Array.isArray(days_off) && { rest: days_off.map((d) => WEEKDAYS.indexOf(d)) }) }), now = [p.minutes && `${p.minutes} minutes a day`, p.rest.length && `never on ${p.rest.map((d) => WEEKDAYS[d]).join(', ')}`].filter(Boolean).join(', ') || 'no fixed time';
+        said.push(`They study ${now}; the days are planned anew.`); cards.push({ action: 'add', text: now });
       }
       if (language) { c.memory.setProfile(c.uid, { language }); said.push(`Teaching in ${LANGUAGES[language]} from now on (lessons are in English).`); }
       if (Array.isArray(changes) && changes.length) {
@@ -265,7 +279,7 @@ export const TOOLS = [
         said.push(`Notes changed: ${r.done.map((d) => `${d.action} "${d.text}"`).join('; ')}. They take ${r.used} of ${r.max} characters.`);
         cards.push(...r.done);
       }
-      if (!said.length) throw bad('nothing to keep: pass knows, lacks, changes or language');
+      if (!said.length) throw bad('nothing to keep: pass knows, lacks, covered, minutes, days_off, changes or language');
       return { content: said.join(' '), ui: { cards: [{ type: 'memory', changes: cards }], refresh: 'memory' } };
     },
   },
@@ -323,7 +337,7 @@ export const TOOLS = [
 export function studentCard(c, summary = '') {
   const { profile: p, courses, preferences } = c.memory.get(c.uid, c.tz), ready = c.study.ready(c.user, c.tz), diary = c.study.diary(c.user, c.tz);
   const who = [LEVELS[p.level] && `${LEVELS[p.level]}${p.year ? `, year ${p.year}` : ''}`, p.major].filter(Boolean).join(', ');
-  return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.${p.goal ? ` Here to: ${GOALS[p.goal].toLowerCase()}.` : ''}${p.minutes ? ` Studies ${p.minutes} min a day${p.rest.length ? `, never on ${p.rest.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}` : ''}.` : ''}`,
+  return ['<student>', `Today: ${shortDay(c.today)} ${c.today}.`, `${who || 'Level not given'}. Teach in ${LANGUAGES[p.language] || 'English'}.${p.goal ? ` Here to: ${GOALS[p.goal].toLowerCase()}.` : ''}${p.minutes ? ` Studies ${p.minutes} min a day${p.rest.length ? `, never on ${p.rest.map((d) => WEEKDAYS[d]).join(', ')}` : ''}.` : ''}`,
     courses.length ? 'Courses:' : 'No courses yet.',
     ...courses.map((x) => { const path = c.study.onPath(c.user, x); return path ? `- ${x.name} [${x.id}]: a path for starting from nothing, ${path.done} of ${path.steps} steps done` : `- ${x.name} [${x.id}]: ${[...upcoming(x.exams, c.today).map((e) => examLine(e, c.today)), x.ideas.length ? `covers ${x.ideas.length} ideas, ${ready[x.id] ?? 0}% ready` : 'what it covers is not set', c.study.papers(c.user, x.id).map((j) => `past exam "${j.title || j.name}"`).join(', ') || 'no past exam yet'].join('; ')}`; }),
     `Notes (${preferences.reduce((n, x) => n + x.text.length, 0)} of ${NOTES_CHARS} characters):${preferences.length ? '' : ' none yet.'}`,
@@ -341,6 +355,11 @@ export function cardUpdate(before, now) {
 const ASKS = { lost: 'I didn\'t understand here.', circle: 'About what I circled:', check: 'Check my work: what I wrote on the board.', photo: 'Check my handwritten work in the photo.' };
 const GUIDE = 'GUIDE ME is on: lead them there instead of telling. First a nudge towards the right place, then the rule or the next step; once they have tried twice at this point, walk through it.';
 
+/** A message sent from a page of the app. What stands on the page goes with it, once as long as it stays the same. */
+export function pageMessage({ course, page, screen, question, lines, message, window }) {
+  const mark = screen ? hashScreen(`${page}${screen}`) : null, same = mark && window.findLast((m) => m.page)?.page === mark;
+  return { content: [course && `[On the page of their course ${course.name} [${course.id}].]`, mark && (same ? `[Still on the page "${page}", as before.]` : `THE PAGE THEY ARE ON, "${page}", with what can be tapped in brackets:\n${screen}\n`), ...lines, mark || question ? `STUDENT: ${message}` : message].filter(Boolean).join('\n'), ...(mark && { page: mark }) };
+}
 /** A message sent from beside a lesson, as the model reads it. The lesson and an unchanged screen are sent once per window. */
 export function lessonMessage({ text, id, place, message, intent, photo, guided, window }) {
   const screen = String(place.screen || '').slice(0, 9000), marks = { record: hashScreen(`${id}${text}`), screen: hashScreen(screen) };

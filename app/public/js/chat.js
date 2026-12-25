@@ -8,7 +8,7 @@ import { createStreamRenderer, inlineReply, renderReply } from './reply.js';
 import { api, friendly, job as jobOf, lessonOf, loadMemory, loadStudy, refresh, store, streamJson, subscribe, titleOf, whyFailed } from './store.js';
 
 const VERDICT = { right: ['check', 'Looks right'], partial: ['help', 'Partly right'], wrong: ['close', 'Needs a fix'] };
-const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'Forgot', knows: 'You already know', lacks: 'To learn first' };
+const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'Forgot', knows: 'You already know', lacks: 'To learn first', covered: 'Covered in class' };
 const dots = () => [h('i'), h('i'), h('i')];
 
 /** Something of the student's as a card that opens it (null when it is gone). */
@@ -108,14 +108,14 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
   async function say(message, extra = {}, shown = {}) {
     if (busy) return false;
     setBusy(true);
+    const before = log.childElementCount, fresh = !asking; // no question of the tutor's stands here, so this does not answer one
     asking?.classList.add('closed'); asking?.querySelectorAll('.opts, .own').forEach((x) => x.remove()); asking = null;
-    const before = log.childElementCount;
     mine({ text: message, ...shown });
     down(true); doing('');
     let next = null, reached = false, failed = null;
     abort = new AbortController();
     try {
-      await streamJson('/api/agent', { message, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
+      await streamJson('/api/agent', { message, fresh, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
         reached = true;
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
       }, { signal: abort.signal });

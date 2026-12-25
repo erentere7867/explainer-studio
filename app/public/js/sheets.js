@@ -11,7 +11,7 @@ import { initial } from './top.js';
 const layer = () => document.getElementById('layer');
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function sheet({ title, body, foot, label, cls = '', onClose = () => {} }) {
+export function sheet({ title, body, foot, label, cls = '', modal = true, onClose = () => {} }) {
   const prev = document.activeElement;
   const close = () => {
     if (wrap.inert) return;
@@ -19,7 +19,7 @@ export function sheet({ title, body, foot, label, cls = '', onClose = () => {} }
     document.removeEventListener('keydown', onKey); prev?.focus?.(); onClose(); };
   const onKey = (e) => {
     if (e.key === 'Escape') return close();
-    if (e.key !== 'Tab') return;
+    if (e.key !== 'Tab' || !modal) return;
     const dialog = wrap.querySelector('.sheet');
     const items = [...(dialog?.querySelectorAll(FOCUSABLE) || [])].filter((el) => el.offsetParent !== null);
     if (!items.length) { e.preventDefault(); dialog?.focus?.(); return; }
@@ -29,7 +29,7 @@ export function sheet({ title, body, foot, label, cls = '', onClose = () => {} }
   };
   const wrap = h('div', { class: 'sheet-wrap' },
     h('div', { class: 'scrim', onclick: close }),
-    h('section', { class: `sheet ${cls}`.trim(), tabindex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': label || title },
+    h('section', { class: `sheet ${cls}`.trim(), tabindex: -1, role: 'dialog', 'aria-modal': String(modal), 'aria-label': label || title },
       h('header', { class: 'sheet-head' }, h('h2', {}, title), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('close'))),
       h('div', { class: 'sheet-body' }, body),
       foot ? h('footer', { class: 'sheet-foot' }, foot) : null));
