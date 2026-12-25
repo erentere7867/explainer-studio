@@ -20,7 +20,9 @@ const PAGE = `<!doctype html><meta charset="utf-8">${FONT_CSS.map((f) => `<link 
 await Promise.all(${JSON.stringify(FACES)}.map((f) => document.fonts.load(f))); window.ready = true;</script>`;
 
 let browser = null;
-const launch = () => (browser ||= chromium.launch({ ...(process.env.CHROMIUM_PATH && { executablePath: process.env.CHROMIUM_PATH }) }).catch((e) => { browser = null; throw e; }));
+/** Which browser to start: the one that is named, Playwright's own, or, when that was cleaned away, the Chrome on this machine. */
+export const browserOptions = () => (process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+const launch = () => (browser ||= chromium.launch(browserOptions()).catch((e) => { browser = null; throw e; }));
 
 async function newPage() {
   const context = await (await launch()).newContext({ viewport: { width: 1920, height: 1080 } }), page = await context.newPage();
