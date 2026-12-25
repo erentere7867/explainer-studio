@@ -19,19 +19,38 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 export const isJobBusy = (job) => Boolean(job?.deleting || job?.status === 'reading');
 
 export function createJobManager({ config, db, sse, memory, ideas, stats = () => ({}) }) {
-  const { ROOT, DATA } = config, jobs = new Map(), byUser = new Map(), pubs = createLruCache(500);
-  const tellStatus = new Map(), changedJobs = new Set(), removed = new Map(), saves = new Map();
+  const { ROOT, DATA } = config, live = new Map(), deleting = new Set(), cache = createLruCache(500), pubs = createLruCache(500);
+  const tellStatus = createLruCache(500), changedJobs = new Set(), removed = new Map(), saves = new Map();
   let clock = 0, announcing = null;
   mkdirSync(join(DATA, 'jobs'), { recursive: true });
   const { enqueue, runEngine, runCmd, killAll } = createRunner({ root: ROOT, engine: config.ENGINE, watchdogMs: config.WATCHDOG_MS });
 
-  const save = (job, now) => { clearTimeout(saves.get(job.id)); saves.delete(job.id); if (now) db.putJob(job); else saves.set(job.id, setTimeout(() => save(job, true), SAVE_MS)); };
-  const index = (job) => { jobs.set(job.id, job); (byUser.get(job.userId) || byUser.set(job.userId, new Set()).get(job.userId)).add(job.id); return job; };
-  for (const job of db.jobs()) { index(job); if (job.status === 'reading') { Object.assign(job, { status: 'failed', error: RESTARTED }); db.putJob(job); } }
+  const save = (job, now) => {
+    clearTimeout(saves.get(job.id)); saves.delete(job.id);
+    if (now) { db.putJob(job); if (job.status !== 'reading') live.delete(job.id); }
+    else { live.set(job.id, job); saves.set(job.id, setTimeout(() => save(job, true), SAVE_MS)); }
+  };
+  for (const job of db.readingJobs()) { Object.assign(job, { status: 'failed', error: RESTARTED }); db.putJob(job); }
 
   // ── What pages see ──────────────────────────────────────────────────────────────────────────
+  const get = (id) => {
+    const k = String(id || '');
+    if (!k || deleting.has(k)) return null;
+    const active = live.get(k);
+    if (active) return active;
+    const hit = cache.get(k);
+    if (hit) return hit;
+    const row = db.getJob(k);
+    return row ? cache.set(k, row) : null;
+  };
   const publicJob = (job) => pubs.getOrSet(job.id, () => ({ ...job }));
-  const listForUser = (user) => [...byUser.get(user?.id) || []].map((id) => jobs.get(id)).filter(Boolean).sort((a, b) => b.created - a.created);
+  const listForUser = (user) => {
+    if (!user?.id) return [];
+    const seen = new Map();
+    for (const r of db.jobsOf(user.id)) if (!deleting.has(r.id)) seen.set(r.id, live.get(r.id) || cache.getOrSet(r.id, () => r));
+    for (const j of live.values()) if (j.userId === user.id && !deleting.has(j.id)) seen.set(j.id, j);
+    return [...seen.values()].sort((a, b) => b.created - a.created);
+  };
   const statusFor = (user) => { const account = accountSummary(db, user); return { ...stats(), credits: account.credits, account }; };
   const libraryPayload = (user) => ({ jobs: listForUser(user).map(publicJob), ...statusFor(user) });
   function announce(id, gone = null) {
@@ -41,7 +60,7 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
       announcing = null;
       const touched = new Set();
       for (const x of changedJobs) {
-        const job = jobs.get(x), uid = job?.userId || removed.get(x);
+        const job = get(x), uid = job?.userId || removed.get(x);
         removed.delete(x);
         if (!uid) continue;
         touched.add(uid);
@@ -55,11 +74,17 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
     }, 50);
     announcing.unref?.();
   }
-  function changed(job, { now = false } = {}) { job.rev = clock = Math.max(clock + 1, Date.now()); announce(job.id); save(job, now); }
+  function changed(job, { now = false } = {}) {
+    job.rev = clock = Math.max(clock + 1, Date.now());
+    if (job.status === 'reading' || !now) live.set(job.id, job);
+    cache.set(job.id, job);
+    announce(job.id);
+    save(job, now);
+  }
 
   // ── Reading them ────────────────────────────────────────────────────────────────────────────
   const blank = (user, fields) => { const id = randomBytes(6).toString('hex'); return { id, userId: user.id, created: Date.now(), status: 'reading', questions: [], ...fields }; };
-  const create = async (job, courseId) => { if (courseId && memory.course(job.userId, courseId)) job.courseId = courseId; await mkdir(join(DATA, 'jobs', job.id), { recursive: true }); index(job); changed(job, { now: true }); return job; };
+  const create = async (job, courseId) => { if (courseId && memory.course(job.userId, courseId)) job.courseId = courseId; await mkdir(join(DATA, 'jobs', job.id), { recursive: true }); live.set(job.id, job); changed(job, { now: true }); return job; };
 
   /** A typed problem. */
   async function createText(user, { text, courseId = null }) {
@@ -129,22 +154,25 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
   }
 
   async function deleteJob(job) {
-    if (isJobBusy(job)) return { ok: false, status: 409, error: 'It is still being read. Remove it in a moment.' };
-    job.deleting = true;
-    jobs.delete(job.id); byUser.get(job.userId)?.delete(job.id);
-    clearTimeout(saves.get(job.id)); saves.delete(job.id);
-    db.dropJob(job.id);
-    announce(job.id, job.userId);
-    await rm(join(DATA, 'jobs', job.id), { recursive: true, force: true, maxRetries: 3 });
+    const cur = live.get(job?.id) || job;
+    if (!cur || deleting.has(cur.id) || isJobBusy(cur)) return { ok: false, status: 409, error: 'It is still being read. Remove it in a moment.' };
+    cur.deleting = true;
+    deleting.add(cur.id);
+    live.delete(cur.id); cache.delete(cur.id); pubs.delete(cur.id);
+    clearTimeout(saves.get(cur.id)); saves.delete(cur.id);
+    db.dropJob(cur.id);
+    announce(cur.id, cur.userId);
+    try { await rm(join(DATA, 'jobs', cur.id), { recursive: true, force: true, maxRetries: 3 }); }
+    finally { deleting.delete(cur.id); }
     return { ok: true };
   }
-  const canAccess = (user, job) => Boolean(job && user && job.userId === user.id && !job.deleting);
+  const canAccess = (user, job) => Boolean(job && user && job.userId === user.id && !job.deleting && !deleting.has(job.id));
 
   return {
-    get: (id) => jobs.get(id) || null, canAccess, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, deleteJob, runCmd, runEngine,
+    get, canAccess, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, deleteJob, runCmd, runEngine,
     makeCover: (src, out) => makeCover(src, out, runCmd),
-    requireJob(user, id, res, msg = 'not found') { const job = jobs.get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; },
-    prune: () => { db.pruneReads(); return pruneOrphans(join(DATA, 'jobs'), (id) => jobs.has(id)); },
-    close() { clearTimeout(announcing); for (const [id, timer] of saves) { clearTimeout(timer); if (jobs.has(id)) db.putJob(jobs.get(id)); } killAll(); sse.closeAll(); },
+    requireJob(user, id, res, msg = 'not found') { const job = get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; },
+    prune: () => { db.pruneReads(); const have = new Set(db.jobIds()); return pruneOrphans(join(DATA, 'jobs'), (id) => live.has(id) || deleting.has(id) || have.has(id)); },
+    close() { clearTimeout(announcing); for (const [id, timer] of saves) { clearTimeout(timer); const j = live.get(id); if (j) db.putJob(j); } killAll(); sse.closeAll(); },
   };
 }

@@ -426,3 +426,17 @@ step('a student who is out of credits sees what Plus is, and the terms are there
   } finally { await browser.close(); }
   for (const p of ['terms', 'privacy', 'refunds']) { const r = await fetch(`${base}/${p}`); assert.equal(r.status, 200); assert.doesNotMatch(await r.text(), /\{\{/); }
 });
+
+step('health check works signed out, and idea-resolving routes enforce budget caps', async () => {
+  const h = await fetch(`${base}/health`);
+  assert.deepEqual([h.status, await h.json()], [200, { ok: true }]);
+  const { course: c } = await post('/api/memory/courses', { name: 'Linear Algebra' }, 'third');
+  const db = new DatabaseSync(join(data, 'app.sqlite')), { user } = await get('/api/account', 'third');
+  db.prepare("INSERT INTO usage_events (user_id, kind, usd, at) VALUES (?, 'agent', 10, ?)").run(user.id, Date.now());
+  db.close();
+  // Novel topic / course idea names require a model call and are blocked once monthly USD budget is exhausted.
+  assert.equal((await post(`/api/memory/courses/${c.id}/ideas`, { names: 'Completely novel topic xyz123' }, 'third')).status, 402);
+  assert.equal((await post('/api/lessons', { topic: 'Completely novel lesson xyz456' }, 'third')).status, 402);
+  // Already-known topics (no model call) still resolve and open existing lessons for free.
+  assert.equal((await post('/api/lessons', { topic: "Gauss's law" }, 'third')).lesson.id, gauss);
+});

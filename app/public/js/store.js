@@ -197,6 +197,7 @@ export async function loadMemory() { try { store.memory = await api(`/api/memory
 export const saveProfile = async (patch) => remember(await inMemory('profile', 'PATCH', patch));
 export const saveName = async (name) => { store.account = await apiJson('/api/account', 'PATCH', { name }); emit(); };
 export const savePassword = async (body) => { store.account = await apiJson('/api/account/password', 'POST', body); emit(); };
+export const sendPasswordCode = (email) => apiJson('/api/auth/email/start', 'POST', { email });
 export const addCourse = async (name) => { const { course } = await inMemory('courses', 'POST', { name }); remember({ courses: [...store.memory.courses, course] }); return course; };
 export const setCourse = async (id, patch) => setCourseTo((await inMemory(`courses/${id}`, 'PATCH', patch)).course);
 export async function dropCourse(id) {

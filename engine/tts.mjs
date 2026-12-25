@@ -1,5 +1,5 @@
-// The voice: text in, sound and the time of every word out, from the Kokoro worker (services/kokoro-worker, or the same on a
-// GPU). Every clip is kept, so the same sentence is spoken once.
+// The voice: text in, sound and the time of every word out, from the remote Kokoro worker. Every clip is kept, so the
+// same sentence is spoken once.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,8 +11,8 @@ export const RATE = 24000;
 const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url)), TRIES = 4, AT_ONCE = 4;
 
 async function speak(text, voice) {
-  const url = process.env.KOKORO_WORKER_URL || 'http://127.0.0.1:8791', token = process.env.KOKORO_WORKER_TOKEN;
-  if (!token) throw new Error('Set KOKORO_WORKER_TOKEN to record the voice (services/kokoro-worker).');
+  const url = process.env.KOKORO_WORKER_URL, token = process.env.KOKORO_WORKER_TOKEN;
+  if (!url || !token) throw new Error('Set KOKORO_WORKER_URL and KOKORO_WORKER_TOKEN to record the voice.');
   const body = JSON.stringify({ beats: [{ id: 'b0', text }], voice: voice.name, lang: 'en', format: 'ogg' });
   for (let n = 1; ; n++) {
     let why;

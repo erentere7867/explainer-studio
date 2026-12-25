@@ -5,7 +5,7 @@ import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
 import { dayText, learnButton, practicePath } from './plan.js';
 import { planPart } from './plus.js';
-import { STATUS, api, colourOf, deleteAccount, dropIdea, friendly, getSetting, ideaOf, loadAccount, loadStudy, logout, refresh, saveName, savePassword, setSetting, setTheme, store, theme, titleOf } from './store.js';
+import { STATUS, api, colourOf, deleteAccount, dropIdea, friendly, getSetting, ideaOf, loadAccount, loadStudy, logout, refresh, saveName, savePassword, sendPasswordCode, setSetting, setTheme, store, theme, titleOf } from './store.js';
 import { initial } from './top.js';
 
 const layer = () => document.getElementById('layer');
@@ -162,29 +162,42 @@ export function qLabel(qid, q = null) {
 }
 
 // Account
-function passwordSheet({ hasPassword, onSaved }) {
+function passwordSheet({ hasPassword, email, onSaved }) {
+  let usingCode = false;
   const cur = hasPassword ? h('input', { class: 'input', type: 'password', autocomplete: 'current-password', maxlength: 128, placeholder: 'Current password' }) : null;
+  const code = hasPassword ? h('input', { class: 'input tabular', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '6-digit code' }) : null;
   const next = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 8, maxlength: 128, placeholder: 'At least 8 characters' });
+  const curField = cur ? h('label', { class: 'field' }, h('span', {}, 'Current password'), cur) : null;
+  const codeField = code ? h('label', { class: 'field', hidden: true }, h('span', {}, `Code sent to ${email}`), code) : null;
   const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
+  const forgotBtn = hasPassword && email ? h('button', { class: 'linkish', type: 'button', onclick: async () => {
+    err.hidden = true;
+    forgotBtn.disabled = true;
+    try {
+      await sendPasswordCode(email);
+      usingCode = true;
+      curField.hidden = true;
+      codeField.hidden = false;
+      forgotBtn.textContent = 'Send a new code';
+      code.focus();
+    } catch (e) { err.textContent = friendly(e); err.hidden = false; }
+    forgotBtn.disabled = false;
+  } }, 'Forgot current password? Email a code') : null;
   const saveBtn = h('button', { class: 'btn primary', onclick: save }, hasPassword ? 'Change password' : 'Set password');
   async function save() {
     err.hidden = true;
     saveBtn.disabled = true;
     try {
-      await savePassword({ ...(cur && { currentPassword: cur.value }), newPassword: next.value });
+      await savePassword({ ...(hasPassword && (usingCode ? { code: code.value.trim() } : { currentPassword: cur.value })), newPassword: next.value });
       close();
       toast('Password saved.');
       onSaved?.();
     } catch (e) { err.textContent = friendly(e); err.hidden = false; saveBtn.disabled = false; }
   }
-  for (const el of [cur, next].filter(Boolean)) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  for (const el of [cur, code, next].filter(Boolean)) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
   const close = sheet({
     title: hasPassword ? 'Change password' : 'Set a password',
-    body: [
-      cur ? h('label', { class: 'field' }, h('span', {}, 'Current password'), cur) : null,
-      h('label', { class: 'field' }, h('span', {}, 'New password'), next),
-      err,
-    ],
+    body: [curField, codeField, h('label', { class: 'field' }, h('span', {}, 'New password'), next), forgotBtn, err],
     foot: [h('button', { class: 'btn quiet', onclick: () => close() }, 'Cancel'), saveBtn],
   });
   setTimeout(() => (cur || next).focus(), 80);
@@ -204,7 +217,7 @@ export function openAccountSheet() {
       h('div', { class: 'group' }, h('h3', {}, 'So far'), h('div', { class: 'stats' }, stat(study?.streak, 'days in a row'), stat(store.lessons.filter((l) => l.done).length, 'lessons watched'),
         stat(study?.ideas.reduce((n, x) => n + x.tries, 0), 'questions answered'), stat(study?.ideas.filter((x) => x.status === 'secure').length, 'topics secure'))),
       h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(openDevTools)) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', comeBack) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
-        link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, onSaved: draw })),
+        link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, email: acc.user.email, onSaved: draw })),
         h('a', { class: 'item', href: '/api/account/export', download: 'grademaxx-data.json' }, h('span', { class: 'what' }, h('b', {}, 'Download my data')))),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn secondary sm', onclick: logout }, 'Sign out'), isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => {
         const elsewhere = { apple: 'the App Store', google: 'Google Play' }[acc.subscription?.provider];

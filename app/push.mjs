@@ -1,24 +1,30 @@
 // Web Push: a study reminder reaches the student's devices even when no page is open (the iPad Home Screen app
-// included). The VAPID key pair is made once and kept in app.sqlite; a subscription the push service no longer knows
-// (404 or 410) is dropped. Delivery never throws: a reminder that cannot be pushed still reached any open page.
+// included). Production passes the VAPID key pair from env so database backups never carry the private key; without env
+// keys (dev/tests), a pair is made once and kept in app.sqlite. A subscription the push service no longer knows (404 or
+// 410) is dropped. Delivery never throws: a reminder that cannot be pushed still reached any open page.
 import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { httpError } from './http.mjs';
 import { openSqlite } from './sqlite.mjs';
 
-const SUBJECT = process.env.APP_PUSH_SUBJECT || 'https://github.com/erentere7867/explainer-studio';
 const MAX_PER_USER = 10;
 
-export function openPush(dbArg, { send = sendNotification, log = console.log } = {}) {
+export function openPush(dbArg, { send = sendNotification, log = console.log, vapid = null, subject = '' } = {}) {
   const { db, q } = openSqlite(dbArg);
   db.exec(`CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, keys_json TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id, created_at);`);
-  let keys = q('SELECT public_key AS publicKey, private_key AS privateKey FROM push_keys WHERE id = 1').get();
-  if (!keys) {
-    keys = generateVAPIDKeys();
-    q('INSERT INTO push_keys (id, public_key, private_key) VALUES (1, ?, ?)').run(keys.publicKey, keys.privateKey);
+  let keys;
+  if (vapid?.publicKey && vapid?.privateKey) {
+    keys = { publicKey: vapid.publicKey, privateKey: vapid.privateKey };
+    q('DELETE FROM push_keys').run();
+  } else {
+    keys = q('SELECT public_key AS publicKey, private_key AS privateKey FROM push_keys WHERE id = 1').get();
+    if (!keys) {
+      keys = generateVAPIDKeys();
+      q('INSERT INTO push_keys (id, public_key, private_key) VALUES (1, ?, ?)').run(keys.publicKey, keys.privateKey);
+    }
   }
-  const vapidDetails = { subject: SUBJECT, publicKey: keys.publicKey, privateKey: keys.privateKey };
+  const vapidDetails = { subject: subject || process.env.APP_PUSH_SUBJECT || 'mailto:noreply@grademaxx.app', publicKey: keys.publicKey, privateKey: keys.privateKey };
   const st = {
     put: q('INSERT INTO push_subscriptions (endpoint, user_id, keys_json, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, keys_json = excluded.keys_json'),
     of: q('SELECT endpoint, keys_json FROM push_subscriptions WHERE user_id = ? ORDER BY created_at'),
