@@ -93,6 +93,11 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     const token = randomBytes(32).toString('base64url');
     db.createSession({ tokenHash: sha(token), userId: user.id, expiresAt: now() + SESSION_DAYS * 864e5 });
     setCookie(req, res, `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
+    tellPage(req, res, user);
+  }
+  /** Says in a cookie the page can read whose session this is, so it draws what it kept on the device only for them. */
+  function tellPage(req, res, user) {
+    if (readCookie(req, 'uid') !== user.id) setCookie(req, res, `uid=${user.id}; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
   }
   const BACK = 'back'; // the owner's own session, while they look at the app as a new student
   /** Signs this browser in as `user`, and keeps the session it had for `comeBack`. */
@@ -107,12 +112,14 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     endSession(req, res);
     setCookie(req, res, `${BACK}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
     setCookie(req, res, `sid=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
+    tellPage(req, res, own);
     return own;
   }
   function endSession(req, res) {
     const sid = readCookie(req, 'sid');
     if (sid) db.deleteSession(sha(sid));
     setCookie(req, res, 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    setCookie(req, res, 'uid=; SameSite=Lax; Path=/; Max-Age=0');
   }
   const userOf = (req) => { const sid = readCookie(req, 'sid'); return sid ? db.sessionUser(sha(sid)) : null; };
 
@@ -299,5 +306,5 @@ export function createAuth({ db, ownerEmail = '', mailer, clientIds = {}, google
     return userForIdentity(provider, who);
   }
 
-  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, endSession, lookAs, comeBack, startEmail, verifyEmail, continueEmail, registerPassword, loginPassword, setPassword, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
+  return { enabled, native, nativeNonce, nativeSignIn, userOf, startSession, tellPage, endSession, lookAs, comeBack, startEmail, verifyEmail, continueEmail, registerPassword, loginPassword, setPassword, verifyIdToken, userForIdentity, providerRedirect, providerCallback, allow, clientIp };
 }

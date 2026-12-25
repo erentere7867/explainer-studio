@@ -353,6 +353,53 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
   } finally { await browser.close(); }
 });
 
+step('the app opens again from this device, and only for the student who is signed in', async () => {
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(), plan = page.locator('.home-head', { hasText: 'Calculus' });
+    page.setDefaultTimeout(10000);
+    const as_ = (who) => ctx.addCookies([{ name: 'sid', value: as[who].slice(4), url: base }]), kept = () => page.evaluate(() => localStorage.getItem('es-home'));
+    const shell = () => page.evaluate(async () => (await (await caches.open('shell')).keys()).map((r) => r.url.slice(location.origin.length)));
+    const openKept = async () => { await page.goto(`${base}/`); await plan.waitFor(); await until(async () => await kept() && (await shell()).includes('/')); };
+    await as_('fresh');
+    await openKept();
+    // On the device: the page and its own files, and what Home shows; no answer of the API, no email.
+    assert.deepEqual((await shell()).filter((u) => u !== '/' && !/^\/(js|css|engine)\/[\w./-]+\?v=[0-9a-f]{10}$/.test(u)), []);
+    assert.doesNotMatch(await kept(), /test\.test/);
+    // Without a connection it still opens, on Home; a page that needs more than was kept shows none of it.
+    await ctx.setOffline(true);
+    await page.goto(`${base}/`);
+    await plan.waitFor();
+    await page.getByRole('link', { name: 'Study' }).click();
+    assert.equal(await page.evaluate(async () => { const { store } = await import('/js/store.js'); return store.memory || store.study || store.loaded; }), false);
+    await ctx.setOffline(false);
+    // Another student signed in: nothing of the first is ever drawn, and what was kept is gone.
+    const { user } = await get('/api/account', 'third');
+    await call('/api/memory/profile', { method: 'PATCH', body: { onboarded: true }, who: 'third' });
+    await as_('third'); await ctx.addCookies([{ name: 'uid', value: user.id, url: base }]);
+    await page.addInitScript(() => new MutationObserver(() => { window.leaked ||= /Calculus/.test(document.querySelector('.home-head, .side-courses')?.textContent); }).observe(document, { subtree: true, childList: true }));
+    await page.goto(`${base}/`);
+    await page.locator('.home-plan :is(.path-item, .list, .rest-day)').first().waitFor();
+    assert.deepEqual([await page.evaluate(() => window.leaked), (await kept())?.includes('Calculus') || false], [false, false]);
+    // A session that ended: one step to the sign-in page, and the device is empty.
+    await as_('fresh'); await page.goto(`${base}/?in`); // the page itself says whose session it is
+    await openKept();
+    await ctx.clearCookies({ name: 'sid' });
+    let opened = 0;
+    page.on('framenavigated', () => { opened++; });
+    await page.goto(`${base}/`);
+    await page.locator('[data-step=start]').waitFor();
+    assert.deepEqual([opened, await kept(), await shell()], [2, null, []]);
+    // Signing out leaves nothing behind either.
+    await as_('fresh');
+    await openKept();
+    await page.getByRole('button', { name: 'Your account and settings' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('[data-step=start]').waitFor();
+    assert.deepEqual([await kept(), await shell(), await page.evaluate(() => document.cookie)], [null, [], '']);
+    as.fresh = await signIn(base, 'fresh@test.test', data);
+  } finally { await browser.close(); }
+});
 
 step('every page opens on an iPad and a phone without an error, and a lesson plays, asks and lets the tutor answer', async () => {
   await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });

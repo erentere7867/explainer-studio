@@ -88,7 +88,7 @@ const sessionTimer = setInterval(() => { try { appDb.pruneSessions(); } catch {}
 sessionTimer.unref();
 
 const handleAuth = createAuthRoutes({ auth });
-const handleMedia = createMediaRoutes({ config, jobs });
+const handleMedia = createMediaRoutes({ config, jobs, auth });
 const agent = createAgentRoutes({ config, db: appDb, ledger, jobs, lessons, memory, learner, study, ideas, curriculum, practice, reminders, chat: openChat(appDb.db) });
 const authedHandlers = [
   createAccountRoutes({ db: appDb, jobs, auth, billing }),
