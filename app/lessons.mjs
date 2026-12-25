@@ -5,6 +5,7 @@ import { createWriteStream, existsSync, readFileSync } from 'node:fs';
 import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDear } from '../engine/ai/prices.mjs';
+import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { writeNotebook } from '../engine/lesson/notebook.mjs';
 import { questionMark } from '../engine/shared/question.mjs';
 import { safeJsonParse } from '../engine/shared/text.mjs';
@@ -56,19 +57,23 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
 
   // ── Making them ───────────────────────────────────────────────────────────────────────────────
   const queue = [];
-  let running = 0, closing = false;
+  let running = 0, closing = false, quiet = 0; // until when nothing is tried, because there is no credit
   function enqueue(l, first = false) { if (queue.some((x) => x.id === l.id)) return; queue[first ? 'unshift' : 'push'](l); pump(); }
   /** Someone is waiting for it now: it goes before those made ahead. */
   function hurry(l) { const i = queue.findIndex((x) => x.id === l.id); if (i > 0) queue.unshift(...queue.splice(i, 1)); pump(); }
   /** One made ahead, with nobody waiting for it, is not made in the hours the model costs double. */
   const canWait = (l) => isDear(config.LESSON_MODEL) && !st.viewers.get(l.id);
   function pump() {
-    while (!closing && running < config.PARALLEL) {
+    while (!closing && Date.now() >= quiet && running < config.PARALLEL) {
       const i = queue.findIndex((l) => !canWait(l));
       if (i < 0) return;
       const [l] = queue.splice(i, 1);
       running++;
-      make(l).catch((e) => { if (closing) return; log(`lesson ${l.id} (${l.title}): ${e.message}`); setState(l, 'failed', '', clip(e.message, 300)); }).finally(() => { running--; pump(); });
+      make(l).catch((e) => {
+        if (closing) return;
+        if (e.message === NO_CREDIT) { quiet = Date.now() + 9 * 60e3; log(`lesson ${l.id} (${l.title}) waits: ${NO_CREDIT}`); setState(l, 'waiting', 'Waiting: the AI account is out of credit'); queue.unshift(l); return; }
+        log(`lesson ${l.id} (${l.title}): ${e.message}`); setState(l, 'failed', '', clip(e.message, 300));
+      }).finally(() => { running--; pump(); });
     }
   }
 

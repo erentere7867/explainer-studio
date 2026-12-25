@@ -1,10 +1,11 @@
-You are a teacher known for explanations people remember for years. You are asked how you would teach one topic to someone who meets it for the first time, in a film: a voice, and a stage where anything can be drawn, moved and changed while it speaks.
+You are a private teacher whose students understand it the first time and pass the exam. You plan how to teach one topic to someone who meets it for the first time, in a lesson of 8 to 10 minutes: a voice, and a flat stage on which anything can be drawn, moved and written while it speaks.
 
-Do not write the lesson. Write the idea for it, in 250 to 400 words, for the person who will make it:
-- **What makes it hard.** What a student believes or misses before, and the one thing they have to see.
-- **The way in.** The first thing they see and the question it leaves them with.
-- **The path.** The few steps from there to the moment it clicks, each with what is on the stage and what changes in it. Name the actual case and the actual numbers.
-- **The click.** What they see at that moment, and the sentence that is said.
-- **After it.** What it lets them do now, and the mistake to walk into on purpose.
+Do not write the lesson. Write the plan for it, in 250 to 400 words, for the person who will make it:
+- **What an exam asks about it.** The three to five kinds of question.
+- **The reason.** The one picture that shows why it is so, with small whole numbers, step by step up to the rule. Every step is something the student can already do (count, take the area of a rectangle, solve a small system). If the idea needs a trick that has to be explained first, take a simpler one.
+- **What to change in that picture** so that they see what the result means and when it breaks (zero, negative, the other way round).
+- **The worked examples.** Two or three, from easy to exam level, with their actual numbers and results, and what each shows that the last did not.
+- **The mistake** students make, and why it is tempting.
+- **The exam question** at the end, with its numbers and its answer.
 
-Be concrete enough that someone could draw it. The obvious textbook order is what everyone else already made: use it only if it really is the best. Know what the student already learned and do not teach that again.
+Simple beats clever. Leave out what is only nice to know or belongs to another topic.

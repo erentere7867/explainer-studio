@@ -1,0 +1,15 @@
+part('An exam question');
+const q = text('For which k does this matrix have no inverse?', { size: 54, at: [960, 100] }), M = matrix([[1, 2, 1], [2, 'k', 3], [1, 3, 2]], { size: 92, at: [480, 480] }), w = working({ inside: [900, 210, 1860, 930], size: 54 });
+say('Here is how this comes up in an exam. For which k does this matrix have no inverse?', { 'For which k': () => { q.show(); M.show(); } });
+say('Translate it first. No inverse means the determinant is zero. So: compute the determinant with the k in it, and set it to zero. Stop here if you want to try it alone.', { 'the k in it': () => M.at(1, 1).mark('yellow', { opacity: 0.32 }), 'the determinant is zero': () => w.add('\\det = 0', 'this is what "no inverse" means') });
+wait(3);
+say('I go along the first row. The 1: what is left is k times 2, minus 3 times 3. That is 2 k minus 9.', { 'The 1': () => M.cover(0, 0), 'That is': () => w.add('+1\\,(2k - 9)') });
+say('The 2, with a minus. Left over: 2 times 2, minus 3 times 1, which is 1.', { 'The 2': () => M.cover(0, 1), 'which is 1': () => w.add('-2\\,(4 - 3)') });
+say('The last 1, with a plus. Left over: 2 times 3, minus k times 1. That is 6 minus k.', { 'The last 1': () => M.cover(0, 2), 'That is 6': () => w.add('+1\\,(6 - k)') });
+say('Together: 2 k minus 9, minus 2, plus 6, minus k. That is k minus 5. And it is zero when k is 5.', { 'Together': () => { M.uncover(); w.add('2k - 9 - 2 + 6 - k = k - 5'); }, 'when k is 5': () => w.add('k - 5 = 0 \\;\\Rightarrow\\; k = 5').frame('yellow') });
+say('Put the 5 in and look at the rows. Row 1 plus row 3: 1 plus 1 is 2. 2 plus 3 is 5. 1 plus 2 is 3. That is exactly row 2. So one row brings nothing new, and that is why the matrix cannot be undone.', { 'Put the 5': () => M.put(1, 1, 5), 'Row 1 plus': () => { M.row(0).mark('blue'); M.row(2).mark('blue'); }, 'exactly row 2': () => M.row(1).mark('yellow') });
+clear();
+const end = column(['It measures how many times bigger areas become.', 'Zero means pressed flat: no inverse.', 'Swap: sign flips. Row times 2: doubles. Adding rows: nothing.', 'Compute it with row steps, or along a row with zeros.'].map((s) => text(s, { size: 50 })), { gap: 60, at: [960, 470] });
+say('So, what to take with you. The determinant is how many times bigger areas become. Zero means everything was pressed flat, and there is no inverse.', { 'how many times': () => end.pieces[0].show(), 'Zero means': () => end.pieces[1].show() });
+say('A swap flips the sign, multiplying a row multiplies the result, and adding rows changes nothing. And you compute it with row steps, or along a row that has zeros.', { 'A swap': () => end.pieces[2].show(), 'you compute it': () => end.pieces[3].show() });
+wait(1);

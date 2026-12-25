@@ -1,0 +1,16 @@
+part('What the number measures');
+const sys = math(tex`A\,x = b`, { size: 130, at: [960, 300] });
+const ends = column([text('exactly one answer', { size: 54 }), text('no answer, or endlessly many', { size: 54 })], { gap: 40, align: 'center', at: [960, 580] });
+say('You have a system to solve, A x equals b. Sometimes it has exactly one answer. Sometimes it has none, or endlessly many.', { 'A x': () => sys.show(), 'exactly one': () => ends.pieces[0].show(), 'none': () => ends.pieces[1].show() });
+say('It would be good to know which, before doing all the work. One number, made from A alone, tells you. It is called the determinant. Let us first see what it is, and then learn to compute it.', { 'made from A': () => sys.find('A').pulse(), 'the determinant': () => ends.hide() });
+clear();
+const ax = plane([0, 5], [0, 4], 850, 680), M = matrix([[3, 1], [1, 2]], { size: 90, at: [1450, 230] });
+const u = ax.vector([1, 0], { color: 'orange', stroke: 9 }), v = ax.vector([0, 1], { color: 'blue', stroke: 9 }), sq = shapeOf(ax, [1, 0], [0, 1]);
+M.col(0).set({ color: 'orange' }); M.col(1).set({ color: 'blue' });
+say('Take this matrix. A matrix moves every point of the plane somewhere else, and its columns say where. Here are the two unit arrows, and the little square between them. Its area is 1.', { 'this matrix': () => M.show(), 'Here are': () => ax.show(), 'two unit arrows': () => { u.show(); v.show(); }, 'little square': () => sq.show() });
+say('The first column is 3, 1. That is where the orange arrow goes: 3 to the right, 1 up.', { 'first column': () => M.col(0).pulse(), 'the orange arrow goes': () => together(() => { u.become(ax.vector([3, 1], { color: 'orange', stroke: 9 }), { dur: 1.6 }); sq.become(shapeOf(ax, [3, 1], [0, 1]), { dur: 1.6 }); }) });
+say('The second column is 1, 2. The blue arrow goes there. And the square is stretched along with them, into this leaning shape.', { 'second column': () => M.col(1).pulse(), 'goes there': () => together(() => { v.become(ax.vector([1, 2], { color: 'blue', stroke: 9 }), { dur: 1.6 }); sq.become(shapeOf(ax, [3, 1], [1, 2]), { dur: 1.6 }); }), 'leaning shape': () => sq.pulse() });
+const def = text('determinant = how many times\nbigger the area becomes', { size: 50, at: [1450, 560], textAlign: 'center' });
+say('The square had area 1. The question is: how big is it now? That number is the determinant of the matrix. It says how many times bigger areas become.', { 'how big': () => sq.pulse(), 'It says': () => def.show() });
+say('And it is the same for every shape, not just this square, because any shape can be filled with tiny squares, and every one of them is stretched in the same way.', { 'tiny squares': () => cascade([0.25, 0.5, 0.75].flatMap((t) => [ax.line([3 * t, t], [3 * t + 1, t + 2], { color: 'ink', stroke: 3 }), ax.line([t, 2 * t], [t + 3, 2 * t + 1], { color: 'ink', stroke: 3 })]), (l) => l.show(), 0.15) });
+keep({ ax, u, v, sq });

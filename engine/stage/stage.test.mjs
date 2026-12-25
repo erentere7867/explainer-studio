@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { closeBrowser, openStudio } from './studio.mjs';
-import { fullest, layOut, onStage, valueAt } from './timeline.mjs';
+import { fullest, layOut, onStage, stills, valueAt } from './timeline.mjs';
 import { guessed } from './voice.mjs';
 
 const studio = await openStudio();
@@ -38,6 +38,16 @@ test('a matrix computes its row steps exactly', async () => {
   assert.deepEqual(lesson.says.map((s) => said(lesson, s.rest)[0]), ['[2 1; 1 3]', '[2 1; 0 5/2]']);
 });
 
+test('covering an entry lights up its minor, a number counts, and words find a free place beside their point', async () => {
+  const { lesson } = await run(`part('A'); const M = matrix([[3, 2, 1], [0, 4, -1], [2, 1, 0]], { at: [400, 300] }), n = counter(5, { at: [1600, 200], decimals: 1 });
+say('One.', () => { M.show(); n.show(); if (M.cover(0, 1).pieces.length !== 4) throw new Error('the minor'); });
+say('Two.', () => { M.uncover(); over(1, (t) => n.to(5 - 5 * t)); });
+clear(); const seen = []; say('Three.', () => { cascade([0, 1, 2], (i) => { seen.push(i); dot([100 * i + 100, 900]).show(); }); if (seen.join() !== '0,1,2') throw new Error(seen.join());
+  const ax = axes({ x: [0, 4], y: [0, 4], at: [960, 480] }); ax.show(); ax.grid().show(); ax.line([0, 0], [4, 4]).show(); ax.line([0, 4], [4, 0]).show(); ax.label('crossing', [2, 2]).show(); });`), [one, two] = lesson.says, counts = (t) => valueAt(5, lesson.things.find((x) => x.dec === 1).tr.n || [], t);
+  assert.deepEqual([counts(one.rest), Math.round(counts(two.rest))], [5, 0]);
+  assert.deepEqual((await studio.inspect(lesson)).problems, []);
+});
+
 test('what cannot work is said with its file and line', async () => {
   const fault = async (code) => { const { error } = await studio.run([{ name: 'shared.js', code: 'const size = 60;\n' }, { name: '01-a.js', code }]); return `${error.file}:${error.line} ${error.message}`; };
   assert.match(await fault("part('A');\nmath('x', { sise: 3 });"), /^01-a\.js:2 math\(\) does not know the option "sise": it takes size, /);
@@ -46,13 +56,27 @@ test('what cannot work is said with its file and line', async () => {
   assert.match(await fault("say('No part yet.');"), /begin the file with part/);
 });
 
-test('what a student could not read is found: on top of each other, off the stage, too small', async () => {
+test('a calculation grows downwards, each step with its reason, and makes room for the next', async () => {
+  const { lesson } = await run(`part('A'); const w = working({ inside: [100, 100, 900, 460] });
+say('One.', () => w.add('a = 1', 'given')); say('Two.', () => w.add('b = 2', 'twice as much')); say('Three.', () => { const f = w.add('c = 3'); if (f.bottom > 460 || w.lines.length !== 2) throw new Error([f.bottom, w.lines.length].join()); });`);
+  assert.deepEqual(lesson.says.map((s) => said(lesson, s.rest)), [['a = 1', 'given'], ['a = 1', 'given', 'b = 2', 'twice as much'], ['b = 2', 'twice as much', 'c = 3']]);
+});
+
+test('what a student could not read is found: on top of each other, off the stage, too small, crossed by a line, behind a shape', async () => {
   const { lesson } = await run(`part('A'); say('Look.', () => { text('one two three', { at: [900, 400] }).show(); text('four five six', { at: [920, 410] }).show(); text('off the edge', { at: [1900, 700] }).show(); text('tiny', { at: [300, 200], size: 14 }).show(); text('fine', { at: [300, 800] }).show(); });`);
   const { problems, roomy } = await studio.inspect(lesson), found = problems.map((p) => p.what).join('\n');
   assert.match(found, /one two three.*four five six.*lie on top of each other/); assert.match(found, /off the edge.*runs off the stage/); assert.match(found, /tiny.*too small/); assert.doesNotMatch(found, /fine/);
+  const lines = `arrow([100, 100], [900, 700]).show(); text('crossed', { at: [500, 400] }).show(); text('clear', { at: [300, 700] }).show(); text('buried', { at: [1400, 400] }).show(); rect(400, 200, { fill: 'blue', at: [1400, 400] }).show(); text('on it', { at: [1400, 450] }).show();`;
+  const drawn = (await studio.inspect((await run(`part('A'); say('Look.', () => { ${lines} });`)).lesson)).problems.map((p) => p.what);
+  assert.equal(drawn.length, 2, drawn.join('\n')); assert.match(drawn[0], /a line runs through "crossed"/); assert.match(drawn[1], /"buried" is hidden behind a shape/);
   assert.deepEqual([roomy, (await studio.inspect((await run("part('A'); say('Look.', () => circle(200, { at: [400, 300] }).show());")).lesson)).roomy.map((r) => r.across)], [[], [true, false]]);
   const [picture] = await studio.pictures(lesson, [{ t: lesson.says[0].rest, label: 'Look.' }], { across: 1, down: 1, width: 640 });
   assert.equal(picture.subarray(0, 3).toString('hex'), 'ffd8ff');
+});
+
+test('a long stretch in which nothing happens on the stage is found', async () => {
+  const { lesson } = await run(`part('A'); const a = dot([300, 300]); say('Here.', () => a.show()); wait(20); say('There.', () => a.pulse());`), found = stills(lesson, 12);
+  assert.deepEqual([found.length, Math.round(found[0].to - found[0].from), stills(lesson, 30)], [1, 20, []]);
 });
 
 test('the lesson takes the voice\'s own time; a word is shown one way and read another', async () => {

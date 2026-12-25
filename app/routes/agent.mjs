@@ -190,7 +190,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       r.added.filter((m) => m.role === 'assistant' && m.content?.trim()).forEach((m, i) => { if (parts[i]?.some((e) => e.type === 'tag' || e.flag)) m.shown = parts[i]; });
       if (added.length || !stopped) chat.save(uid, added); else if (asking) chat.save(uid, [open]); else chat.cut(uid, at);
       if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.lesson && { jobId: place.lesson.id }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
-      if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: FAILED, ...(!added.length && { unsent: true }) }); return; }
+      if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: r.error?.status ? r.error.message : FAILED, ...(!added.length && { unsent: true }) }); return; }
       if (r.stopped === 'aborted') return;
       if (!all.length && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
       learned(user, place, intent, all).catch((e) => console.error(`agent ${uid}: ${e.message}`));

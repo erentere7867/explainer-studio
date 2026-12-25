@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join, normalize } from 'node:path';
 import { runPythonAsync } from '../ai/python.mjs';
 import { wrongSums } from '../shared/numbers.mjs';
-import { movesIn } from '../stage/timeline.mjs';
+import { stills } from '../stage/timeline.mjs';
 import { clock, transcript } from './transcript.mjs';
 
+const STILL = 12; // seconds a student looks at a stage on which nothing happens before their eyes leave
 const OWN = /^(?:parts\/[\w-]+\.js|quiz\.json|notes\.md)$/, SHARED = 'shared.js';
 /** What the maker can put right itself: told to it, not to our log. */
 const no = (message) => Object.assign(new Error(message), { status: 400 });
@@ -77,14 +78,15 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish })
     const { lesson, raw, problems, roomy } = now, here = (part) => only == null || part === only;
     const words = (i) => lesson.says.filter((s) => s.part === i).reduce((n, s) => n + s.text.split(/\s+/).length, 0);
     const length = (i) => clock((lesson.parts[i + 1]?.t ?? lesson.dur) - lesson.parts[i].t);
-    const seen = problems.filter((p) => here(partAt(p.t))), still = lesson.says.filter((s) => here(s.part) && s.t1 - s.t0 > 9 && !movesIn(lesson, s.t0, s.t1));
+    const seen = problems.filter((p) => here(partAt(p.t))), still = stills(lesson, STILL).filter((x) => here(partAt(x.from)));
+    const during = ({ from, to }) => `${Math.round(to - from)} s from ${clock(from)}, "${lesson.subs.filter(([a]) => a >= from - 1 && a < to).map(([, , s]) => s).join(' ').slice(0, 90)}…"`;
     return [
       `It runs: ${clock(lesson.dur)} in all. ${lesson.parts.map((p, i) => `${i + 1} "${p.title}" ${length(i)}, ${words(i)} words`).join('; ')}.`,
       seen.length && `Put this right:\n${seen.slice(0, 14).map((p) => `- ${where(p.t)}: ${p.what}`).join('\n')}${seen.length > 14 ? `\n- and ${seen.length - 14} more` : ''}`,
       problems.length > seen.length && `(${problems.length - seen.length} such places in other parts.)`,
       ...roomy.filter((r) => here(r.part)).map((r) => `Part ${r.part + 1} never leaves ${r.across ? 'x' : 'y'} ${r.from} to ${r.to}: the rest of the stage stays black all the time. On a phone, bigger is clearer.`),
       raw.never.length && `Made but never shown: ${raw.never.slice(0, 6).join(', ')}.`,
-      still.length && `Nothing moves on the stage during: ${still.slice(0, 5).map((s) => `"${s.text.slice(0, 50)}…" (${where(s.t0)})`).join('; ')}.`,
+      still.length && `The voice goes on while nothing happens on the stage. Let the picture show what is said there, or say less:\n${still.slice(0, 6).map((x) => `- ${during(x)}`).join('\n')}`,
     ].filter(Boolean).join('\n');
   }
 

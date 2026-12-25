@@ -15,12 +15,19 @@ import { jsonLines } from './jsonl.mjs';
 import { runPen } from './pen.mjs';
 import { costOf, isPeak, priceOf, totals } from './prices.mjs';
 import { runProgram } from './program.mjs';
-import { complete, consumeSse, parseJsonAnswer, parseModel, stream } from './provider.mjs';
+import { complete, consumeSse, NO_CREDIT, parseJsonAnswer, parseModel, stream } from './provider.mjs';
 import { closePythonPool, runPythonAsync, screenPython } from './python.mjs';
 import { checkReply, instantiate, questionRequest, readTemplate, writeTemplates } from './questions.mjs';
 
 after(closePythonPool);
 const labelsOf = (r) => r.panels.flatMap((p) => p.shapes.map((s) => s.label)).filter(Boolean);
+
+test('an empty account is said as it is, at once', async () => {
+  const server = createServer((req, res) => { res.writeHead(402); res.end('{"error":{"message":"Insufficient Balance"}}'); }); await new Promise((ok) => server.listen(0, ok));
+  process.env.OPENAI_API_KEY ||= 'x';
+  await assert.rejects(complete(`openai:m@http://127.0.0.1:${server.address().port}/v1`, { system: 's', messages: [{ role: 'user', content: 'x' }] }), { message: NO_CREDIT, status: 503 });
+  server.close();
+});
 
 test('JSON slips are repaired: a stray or swapped closing bracket, fences, text around, leaked think markers', () => {
   assert.deepEqual(parseJsonAnswer('{"b":[{"items":["{blue|x}"}],"side":"right"}]}'), { b: [{ items: ['{blue|x}'], side: 'right' }] }); // stray }

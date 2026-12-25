@@ -24,7 +24,8 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
     CREATE TABLE IF NOT EXISTS idea_names (name TEXT PRIMARY KEY, idea TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT 'seed', at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS idea_needs (idea TEXT NOT NULL, needs TEXT NOT NULL, PRIMARY KEY (idea, needs));`);
   const st = {
-    add: q('INSERT OR IGNORE INTO ideas (id, name, subject, pos) VALUES (?, ?, ?, (SELECT COALESCE(MAX(pos), 0) + 1 FROM ideas))'),
+    // (a subject is spelled the way it already is here: a lesson is found by its topic and subject)
+    add: q('INSERT OR IGNORE INTO ideas (id, name, subject, pos) SELECT ?, ?, COALESCE((SELECT subject FROM ideas WHERE subject = ?3 COLLATE NOCASE LIMIT 1), ?3), (SELECT COALESCE(MAX(pos), 0) + 1 FROM ideas)'),
     name: q('INSERT OR IGNORE INTO idea_names (name, idea, said, by, at) VALUES (?, ?, ?, ?, ?)'),
     need: q('INSERT OR IGNORE INTO idea_needs (idea, needs) VALUES (?, ?)'),
     find: q('SELECT idea FROM idea_names WHERE name = ?'), get: q('SELECT id, name, subject FROM ideas WHERE id = ?'),
