@@ -12,6 +12,7 @@ import test, { after, before } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { browserOptions } from '../engine/stage/studio.mjs';
 import { DAY } from './learner.mjs';
 import { startStubModel } from './stub-model.mjs';
 import { signIn } from './test-signin.mjs';
@@ -307,7 +308,7 @@ step('an account goes with everything in it', async () => {
 });
 
 step('the first run asks who the student is, reads their syllabus and ends in a plan', async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(browserOptions());
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce', timezoneId: 'Europe/Istanbul' }), page = await ctx.newPage();
     const at = (step) => page.locator(`.onb[data-at=${step}]`).waitFor(), tap = async (text, to) => { await page.locator('.onb-opt', { hasText: text }).first().click(); await at(to); }, next = async (to) => { await page.locator('.onb-foot .btn.primary').click(); await at(to); };
@@ -356,7 +357,7 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
 
 step('every page opens on an iPad and a phone without an error, and a lesson plays, asks and lets the tutor answer', async () => {
   await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), job = (await get('/api/jobs', 'student')).jobs[0].id;
+  const browser = await chromium.launch({ ...browserOptions(), args: ['--autoplay-policy=no-user-gesture-required'] }), job = (await get('/api/jobs', 'student')).jobs[0].id;
   try {
     for (const viewport of [{ width: 1180, height: 820 }, { width: 390, height: 844 }]) {
       const ctx = await browser.newContext({ viewport, hasTouch: true }), page = await ctx.newPage(), problems = [], shown = (sign, what) => page.waitForSelector(sign, { timeout: 15000 }).catch(() => problems.push(what || `no ${sign}`));
@@ -412,7 +413,7 @@ step('a student who is out of credits sees what Plus is, and the terms are there
   for (let i = 0; i < plan.monthlyCredits; i++) db.prepare("INSERT INTO usage_events (user_id, kind, at) VALUES (?, 'lesson', ?)").run(user.id, Date.now());
   db.prepare("DELETE FROM usage_events WHERE user_id = ? AND kind = 'agent'").run(user.id);
   db.close();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(browserOptions());
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage();
     page.setDefaultTimeout(10000);
