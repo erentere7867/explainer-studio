@@ -2,7 +2,7 @@
 import { agentView } from './agent.js';
 import { calendarView } from './calendar.js';
 import { cheatView } from './cheat.js';
-import { courseView, coursesView, editCourses, pie } from './courses.js';
+import { courseView, coursesView, editCourses, pie, readyOf } from './courses.js';
 import { brand, enter, fill, h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { lessonView } from './lesson.js';
@@ -41,7 +41,7 @@ function drawSide() {
     drawnCourses = key;
     fill(courses, h('div', { class: 'side-head' }, 'Courses', h('button', { class: 'icon-btn', 'aria-label': 'Add or edit courses', onclick: editCourses }, icon('plus'))), list.map((c) => {
       const next = c.exams.find((e) => daysTo(e.date) >= 0);
-      return link(`/c/${c.id}`, `to-course ${colourOf(c.id)}`, pie(store.study?.ready[c.id]), h('span', { class: 'nav-label' }, c.name, next ? h('small', {}, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null));
+      return link(`/c/${c.id}`, `to-course ${colourOf(c.id)}`, pie(readyOf(c)), h('span', { class: 'nav-label' }, c.name, next ? h('small', {}, `${examLabel(next)} ${countdown(daysTo(next.date))}`) : null));
     }));
   }
   markPlace();

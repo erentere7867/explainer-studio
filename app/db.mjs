@@ -15,6 +15,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS usage_events (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, kind TEXT NOT NULL, job_id TEXT, part TEXT, model TEXT, input_tokens INTEGER DEFAULT 0, cached_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, thinking_tokens INTEGER DEFAULT 0, usd REAL DEFAULT 0, from_cache INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_usage_user_at ON usage_events(user_id, at);
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extract_cache (sha256 TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);`);
   // Numbered schema changes, each run once in order; PRAGMA user_version records how many have run.
   const MIGRATIONS = [
@@ -43,6 +44,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
     `ALTER TABLE subscriptions DROP COLUMN plan;
      ALTER TABLE subscriptions ADD COLUMN period TEXT NOT NULL DEFAULT 'month';
      ALTER TABLE subscriptions ADD COLUMN renews INTEGER NOT NULL DEFAULT 1;`,
+    // 5. "Keep up with class" is no goal of its own any more.
+    `UPDATE student_profile SET goal = 'exam' WHERE goal = 'class';`,
   ];
   for (let v = q('PRAGMA user_version').get().user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version = ${v + 1}`); });
 
@@ -50,6 +53,7 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
   const st = {
     upsertOwner: q("INSERT INTO users (id, email, name, plan, role, created_at, updated_at) VALUES ('owner', ?1, 'Owner', 'owner', 'owner', ?2, ?2) ON CONFLICT(id) DO UPDATE SET email = ?1, plan = 'owner', role = 'owner', updated_at = ?2"),
     endOwnerSessions: q("DELETE FROM sessions WHERE user_id = 'owner'"),
+    setting: q('SELECT value FROM settings WHERE key = ?'), putSetting: q('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'),
     getUserById: q('SELECT * FROM users WHERE id = ?'),
     getUserByEmail: q('SELECT * FROM users WHERE email = ?'),
     insertUser: q('INSERT INTO users (id, email, name, password_hash, salt, plan, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -83,6 +87,8 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
 
   return {
     db, checkpoint, close,
+    /** What the owner has set for the whole server ('' when it was never set). */
+    setting: (key) => st.setting.get(key)?.value ?? '', setSetting: (key, value) => st.putSetting.run(key, String(value)),
     /** The owner account belongs to whoever signs in with ownerEmail; with none set, nobody can sign in as the owner. */
     ensureOwner(ownerEmail = '') {
       const email = normEmail(ownerEmail) || null, before = st.getUserById.get('owner');
@@ -93,10 +99,12 @@ export function openAppDb(file, { dailyUsdCap = Infinity } = {}) {
       return st.getUserById.get('owner');
     },
     getUserById: (id) => st.getUserById.get(String(id || '')) || null,
+    /** Accounts the owner made to look at the app as a new student. */
+    testers: () => q("SELECT * FROM users WHERE role = 'tester'").all(),
     getUserByEmail: (email) => { const c = normEmail(email); return c ? st.getUserByEmail.get(c) || null : null; },
-    createUser({ id = randomBytes(8).toString('hex'), email, name }) {
+    createUser({ id = randomBytes(8).toString('hex'), email, name, role = 'student' }) {
       const now = Date.now(), clean = normEmail(email);
-      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], null, null, 'free', 'student', now, now);
+      st.insertUser.run(id, clean, String(name || '').trim().slice(0, 60) || clean.split('@')[0], null, null, 'free', role, now, now);
       return st.getUserById.get(id);
     },
     userByIdentity: (provider, subject) => st.getIdentity.get(provider, subject) || null,

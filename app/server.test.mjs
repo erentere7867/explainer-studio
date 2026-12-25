@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,6 +179,15 @@ step('the lesson switch makes the lesson; a photo is looked at, stays in view, a
   const told = async (line) => { await say3(line); return model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content; };
   await say3('!course {"name":"Kurul 2"}');
   assert.match(await told('!what_next {}'), /Kurul 2 \[\w+\] does not say what it covers.*Fill it in/);
+  // Someone new to a field gets a path from zero: its steps are found by the names they have there, and its lessons know who watches.
+  assert.match(await told('!course {"from_zero":"Chess"}'), /^Added Chess from zero \[\w+\]\. Its steps: 1\. What chess is; 2\. Give exact steps[\s\S]*Chess from zero: 0 of 7 steps done/);
+  const path = (await get('/api/memory', 'third')).courses.find((c) => c.path);
+  assert.deepEqual([path.name, path.covers.length], ['Chess from zero', 7]);
+  assert.match(await told('!lesson {"ideas":["What chess is"]}'), /What chess is/);
+  const { lesson: step1 } = await post('/api/lessons', { idea: path.covers[0].id, courseId: path.id }, 'third');
+  assert.equal(step1.subject, 'Chess from zero');
+  await until(() => existsSync(join(data, 'lessons', step1.id, 'brief.json')));
+  assert.equal(JSON.parse(readFileSync(join(data, 'lessons', step1.id, 'brief.json'))).zero, true);
   assert.equal(await told('!compute {"python":"print(\\"E =\\", sqrt(16) * 2)"}'), 'E = 8.0');
   assert.match(await told('!compute {"python":"print(nope)"}'), /^Error: the program stopped: .*nope/);
 });
@@ -274,47 +283,70 @@ step('limits: a used-up plan still opens what is made, and says so for the rest'
   assert.equal((await post('/api/lessons', { topic: 'Gauss law' }, 'other')).status, 200);
 });
 
+step('the owner can look at the app as a new student and come back; nobody else has developer tools', async () => {
+  assert.equal((await call('/api/dev', { who: 'student' })).status, 403);
+  assert.equal((await call('/api/dev/student', { method: 'POST', body: {}, who: 'student' })).status, 403);
+  assert.equal((await call('/api/dev/back', { method: 'POST', body: {}, who: 'student' })).status, 403);
+  await call('/api/dev', { method: 'PATCH', body: { ahead: false } });
+  assert.equal((await get('/api/dev')).ahead, false);
+  await call('/api/dev', { method: 'PATCH', body: { ahead: true } });
+  const cookies = (r) => r.headers.getSetCookie().map((c) => c.split(';')[0]).filter((c) => !c.endsWith('='));
+  as.tester = cookies(await call('/api/dev/student', { method: 'POST', body: {} })).join('; ');
+  const { user } = await get('/api/account', 'tester');
+  assert.equal(user.role, 'tester');
+  assert.equal((await call('/api/dev', { who: 'tester' })).status, 403);
+  as.returned = cookies(await call('/api/dev/back', { method: 'POST', body: {}, who: 'tester' })).join('; ');
+  assert.equal((await get('/api/account', 'returned')).user.id, 'owner');
+  assert.equal((await call('/api/account', { who: 'tester' })).status, 401); // it is gone, and its session with it
+});
+
 step('an account goes with everything in it', async () => {
   assert.equal((await call('/api/account', { method: 'DELETE', who: 'other' })).status, 200);
   assert.equal((await call('/api/jobs', { who: 'other' })).status, 401);
   assert.equal((await call('/api/account', { method: 'DELETE' })).status, 400); // the owner stays
 });
 
-step('the first run turns a syllabus into a course with its exam, topics and a plan', async () => {
+step('the first run asks who the student is, reads their syllabus and ends in a plan', async () => {
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), page = await ctx.newPage(), next = () => page.locator('.onb-foot .btn').click();
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce', timezoneId: 'Europe/Istanbul' }), page = await ctx.newPage();
+    const at = (step) => page.locator(`.onb[data-at=${step}]`).waitFor(), tap = async (text, to) => { await page.locator('.onb-opt', { hasText: text }).first().click(); await at(to); }, next = async (to) => { await page.locator('.onb-foot .btn.primary').click(); await at(to); };
     page.setDefaultTimeout(10000);
     await ctx.addCookies([{ name: 'sid', value: as.fresh.slice(4), url: base }]);
     await page.goto(`${base}/#/`);
-    await next();
-    await page.getByText('Pass an exam').click();
-    await page.getByText('University').click();
-    await page.getByText('Medicine').click();
-    await next();
-    await page.locator('input[type=file]').first().setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
-    await page.getByText('3 topics and 1 exam found').waitFor();
-    await next();
-    await page.getByText('We found these').waitFor();
-    await next();
-    await page.getByText('2 hours').click();
-    await next();
-    await page.getByText('5 questions. Two tries each.').waitFor(); // never one more than asked for
-    await page.goBack();
-    await page.getByText('How much can you study?').waitFor();
-    await next();
-    await next();
-    await page.locator('.onb-week li').first().waitFor();
-    const { courses: [made], profile } = await get('/api/memory', 'fresh');
-    assert.deepEqual([made.name, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.major, profile.onboarded], ['Physiology', 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'Medicine', true]);
-    await page.getByText('Look around first').click();
+    await at('goal'); await page.getByRole('button', { name: 'Skip' }).click(); // it can be left out
+    await page.locator('.home-head h1').waitFor();
+    await call('/api/memory/profile', { method: 'PATCH', body: { onboarded: true }, who: 'fresh' });
+    await page.goto(`${base}/#/welcome`);
+    // An answer can be typed: a choice in the student's own words, or anything where anything can be meant.
+    await page.locator('.onb-box input').fill('my exams are close'); await page.keyboard.press('Enter'); await at('school');
+    await tap('University', 'major');
+    await page.locator('.onb-box input').fill('medi'); await tap('Medicine', 'year');
+    await tap('2nd year', 'courses');
+    assert.match(await page.locator('.onb-note').innerText(), /You want to pass your exams\.\s*You’re at university,\s*in medicine,\s*2nd year\./);
+    await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
+    await page.locator('.onb-foot input[type=file]').setInputFiles({ name: 'syllabus.txt', mimeType: 'text/plain', buffer: Buffer.from('PHYSIOLOGY 201\nMidterm 21 January\nWeek 1 Cell membranes\nWeek 2 Nerve signals\nWeek 3 Muscle contraction') });
+    await page.getByLabel('I read Physiology and 1 exam date. It has 3 topics.').waitFor();
+    await next('exams');
+    assert.match(await page.locator('.onb-opt', { hasText: 'Physiology' }).innerText(), /January 21/);
+    await page.locator('.onb-opt', { hasText: 'Calculus' }).click();
+    await page.locator('.onb-cal header button').last().click(); await page.locator('.onb-cal .grid button', { hasText: /^15$/ }).click();
+    await page.locator('.onb-line.dated').nth(1).waitFor();
+    await next('pace');
+    await tap('2 hours', 'plan');
+    await page.locator('.onb-days li').first().waitFor();
+    await page.goBack(); await at('pace');
+    const { courses, profile } = await get('/api/memory', 'fresh'), made = courses.find((c) => c.name === 'Physiology');
+    assert.deepEqual([courses.length, made.covers.map((x) => x.name).join(), made.exams.map((e) => e.date), profile.minutes, profile.goal, profile.level, profile.year, profile.major, profile.onboarded], [2, 'Cell membranes,Nerve signals,muscle contraction', ['2999-01-21'], 120, 'exam', 'university', 2, 'Medicine', true]);
+    assert.ok(courses.find((c) => c.name === 'Calculus').covers.length > 2); // what it covers was worked out meanwhile
+    await tap('2 hours', 'plan');
+    await page.getByRole('button', { name: 'Home' }).click();
     await page.locator('.path-item.now').waitFor();
-    assert.match(await page.locator('.home-head').innerText(), /days\s+to your Physiology midterm/);
     // The setup can be done again from Settings, and left without changing anything.
     await page.getByRole('button', { name: 'Your account and settings' }).click();
     await page.getByRole('button', { name: 'Settings Brightness' }).click();
     await page.getByText('Redo the setup').click();
-    await page.locator('.onb-board svg').waitFor();
+    await at('goal');
     await page.getByRole('button', { name: 'Close' }).click();
     await page.locator('.path-item.now').waitFor();
     assert.equal((await get('/api/memory', 'fresh')).profile.minutes, 120);
@@ -331,7 +363,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       page.setDefaultTimeout(15000);
       await ctx.addCookies([{ name: 'sid', value: as.student.slice(4), url: base }]);
       page.on('pageerror', (e) => problems.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
-      for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.page .pie'], ['/study', '.uploads'], ['/welcome', '.onb-board svg'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
+      for (const [path, sign] of [['/', '.home-head h1'], ['/courses', '.page .pie'], ['/study', '.uploads'], ['/welcome', '.onb-opt'], [`/c/${course.id}`, '.topics .item'], ['/practice', '.practice-now'], [`/practice?mode=exam&course=${course.id}`, '.review-setup .opt'], ['/calendar', '.cal-cell'], ['/a', '.msg.them'], ['/memory', '.mem-sec'], [`/cheat/course/${course.id}`, '.cheat-card'], [`/u/${job}`, '.q'], [`/s/${gauss}`, '.study-card'], [`/l/${gauss}`, '.poster-play']]) {
         await page.goto(`${base}/#${path}`); await page.reload();
         await shown(sign, `${path}: no ${sign}`);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push(`${path} is wider than the screen (${viewport.width})`);
