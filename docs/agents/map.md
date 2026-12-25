@@ -27,7 +27,8 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 - **A lesson** belongs to a topic (an idea in a subject), not to a student: it is made once, by an agent, and everyone gets the
   same one. Only a student's own problems and the versions they ask for are theirs. Its quiz comes after it.
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
-  student knows and what is fading. Nothing else stores mastery.
+  student knows and what is fading. Nothing else stores mastery. The logs of the students seen last stay in memory (`HELD`), so only
+  its `record` may write events.
 - **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order, from its ideas,
   the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one

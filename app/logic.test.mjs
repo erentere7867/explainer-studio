@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import test from 'node:test';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
@@ -117,6 +117,34 @@ test('knowing an idea moves only with evidence: watching is not knowing, waiting
   assert.deepEqual(l.slips('u'), []);
   assert.equal(l.streak('u'), 1);
   assert.match(standing({ states: l.states('u'), slips: [{ idea: 'i1', says: 'forgot the half', count: 2 }], nameOf: () => 'Gauss' }), /Gauss.*forgot the half \(Gauss, 2 times\)/);
+});
+
+test('slips: newest first, counted over all their wordings, gone after two right answers; what is kept in memory is what the log says', () => {
+  const db = memoryDb(), l = openLearner(db), now = Date.now(), did = (idea, o, at, extra = {}) => l.record('u', { kind: 'answer', ideas: [idea].flat(), o, at: now + at, ...extra });
+  did('a', 0, 1, { says: 'sign' }); did('b', 0, 2, { says: 'unit' }); did('a', 1, 3); did('a', 0, 4, { says: 'sign' }); did('a', 0, 5, { says: 'half' }); did('b', 1, 6);
+  const slips = () => l.slips('u').map((s) => [s.idea, s.says, s.count, s.at - now]);
+  assert.deepEqual(slips(), [['a', 'half', 1, 5], ['a', 'sign', 2, 4], ['b', 'unit', 1, 2]]);
+  did('b', 0.6, 7); did('a', 1, 8);
+  assert.deepEqual(slips(), [['a', 'half', 1, 5], ['a', 'sign', 2, 4]]);
+  did('a', 1, 2); // dated before the slips: it mends nothing
+  assert.equal(slips().length, 2);
+  did('c', 1, 9, { ref: 'r', job: 7 }); did(['c', 'd'], 1, 10, { ref: 'r' }); // the first was counted already, the second was not
+  const again = openLearner(db);
+  assert.deepEqual([l.events('u'), [...l.states('u')]], [again.events('u'), [...again.states('u')]]);
+});
+
+test('the study overview asks the database a few things per idea, however long the history', (t) => {
+  const appDb = openAppDb(':memory:'), { db } = appDb, memory = openMemory(db), learner = openLearner(db), ideas = openIdeas(db), all = ideas.all().slice(0, 40).map((x) => x.id);
+  const lessons = openLessons({ db: appDb, config: { DATA: '/nonexistent', PARALLEL: 0, LESSON_MODEL: '' }, ideas, learner, sse: { clientCount: () => 0 }, log: quiet });
+  const study = createStudy({ learner, memory, ideas, lessons, jobs: { listForUser: () => [] } }), user = { id: 'u', plan: 'free' };
+  memory.setIdeas('u', memory.addCourse('u', { name: 'EM' }).id, all);
+  for (let i = 0; i < 400; i++) learner.record('u', { kind: 'answer', ideas: [all[i % 40]], o: i % 2, says: 'sign' });
+  study.overview(user);
+  const calls = ['get', 'all', 'run'].map((k) => t.mock.method(StatementSync.prototype, k).mock);
+  assert.equal(study.overview(user).ideas.length, 40);
+  const asked = calls.reduce((n, c) => n + c.callCount(), 0);
+  assert.ok(asked > 0 && asked <= 40 * 3 + 20, `${asked} statements`);
+  lessons.close(); appDb.close();
 });
 
 test('what to do next: the whole course in its order, a lesson before its practice, and what cannot fit is named', () => {
