@@ -68,7 +68,7 @@ export function startStubModel({ port = 0, reply = () => null } = {}) {
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     asked.push(body);
-    const a = reply(body) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
+    const a = (await reply(body)) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
     if (a.status) { res.writeHead(a.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'stub' })); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     if (a.reasoning) send({ delta: { reasoning_content: a.reasoning } });

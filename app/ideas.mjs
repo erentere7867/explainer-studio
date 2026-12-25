@@ -1,12 +1,13 @@
 // The one list of what can be taught. Lessons, questions, mastery, plans and mistakes all point to an idea by its id.
 // A wording is looked up first; one never seen before goes to one small model call, with every other new wording of the
-// moment, and is remembered for every student. So the cost follows how many wordings exist, not how many students.
+// request, and is remembered for every student. So the cost follows how many wordings exist, not how many students.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { complete, parseJsonAnswer } from '../engine/ai/provider.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
-const SEED = new URL('./ideas.txt', import.meta.url), LISTED = 240;
+const SEED = new URL('./ideas.txt', import.meta.url), TURN_MS = 3000;
 
 /** A wording without what does not change its meaning: case, accents, punctuation, plurals, "the". */
 export const wording = (name) => String(name ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’‘]s?\b/g, '').replace(/ı/g, 'i').replace(/[^\p{L}\p{N}=+]+/gu, ' ').replace(/\s*([=+])\s*/g, '$1').trim()
@@ -26,18 +27,20 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   const st = {
     // (a subject is spelled the way it already is here: a lesson is found by its topic and subject)
     add: q('INSERT OR IGNORE INTO ideas (id, name, subject, pos) SELECT ?, ?, COALESCE((SELECT subject FROM ideas WHERE subject = ?3 COLLATE NOCASE LIMIT 1), ?3), (SELECT COALESCE(MAX(pos), 0) + 1 FROM ideas)'),
-    name: q('INSERT OR IGNORE INTO idea_names (name, idea, said, by, at) VALUES (?, ?, ?, ?, ?)'),
+    // (by 'student': no model has filed it yet, so whoever files it later wins)
+    name: q("INSERT INTO idea_names (name, idea, said, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET idea = excluded.idea, by = excluded.by WHERE by = 'student'"),
     need: q('INSERT OR IGNORE INTO idea_needs (idea, needs) VALUES (?, ?)'),
-    find: q('SELECT idea FROM idea_names WHERE name = ?'), get: q('SELECT id, name, subject FROM ideas WHERE id = ?'),
+    find: q('SELECT idea, by FROM idea_names WHERE name = ?'), get: q('SELECT id, name, subject FROM ideas WHERE id = ?'),
     all: q('SELECT id, name, subject FROM ideas ORDER BY pos'), needs: q('SELECT idea, needs FROM idea_needs'),
-    // (the steps of a path are ideas only that path teaches: no other name is ever filed under one)
-    filed: q("SELECT name FROM ideas WHERE id NOT IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos LIMIT ?"),
+    // (not the steps of a path, ideas only that path teaches, nor a name no model has filed: no other name is ever filed under one)
+    filed: q("SELECT name FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by IN ('seed', 'model')) ORDER BY pos"),
     isStep: q("SELECT 1 FROM idea_names WHERE idea = ? AND by = 'path'"),
     steps: q("SELECT id, subject FROM ideas WHERE id IN (SELECT idea FROM idea_names WHERE by = 'path') ORDER BY pos"),
   };
+  const isFiled = (row) => Boolean(row) && row.by !== 'student';
   const add = (name, { subject = '', needs = [], by = 'seed' } = {}) => {
-    const known = st.find.get(wording(name))?.idea, id = known || idOf(name);
-    if (!known) { st.add.run(id, clip(name, 60), clip(subject, 40)); st.name.run(wording(name), id, clip(name, 80), by, Date.now()); }
+    const known = st.find.get(wording(name)), id = known?.idea || idOf(name);
+    if (!isFiled(known)) { st.add.run(id, clip(name, 60), clip(subject, 40)); st.name.run(wording(name), id, clip(name, 80), by, Date.now()); }
     for (const n of needs) if (n !== id) st.need.run(id, n);
     return id;
   };
@@ -59,31 +62,45 @@ export function openIdeas(dbArg, { llm = null, onUsage = () => {}, log = console
   const rows = new Map(); // an idea never changes once it is there
   const get = (id) => { const k = String(id ?? ''), had = rows.get(k) || st.get.get(k); if (had) rows.set(k, had); return had || null; };
   // Ideas named together ("Line integrals and circulation") are the first of them.
-  const find = (name) => st.find.get(wording(name))?.idea || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]))?.idea || null;
+  const lookUp = (name) => st.find.get(wording(name)) || st.find.get(wording(String(name ?? '').split(/\s+(?:and|&|vs\.?|versus)\s+|[,;:/]\s*/i)[0]));
+  const find = (name) => lookUp(name)?.idea || null;
 
   /** "Gradient, divergence and curl" as its three ideas; a name that is one idea, or not known in parts, stays whole. */
   const apart = (name) => { const parts = String(name).split(/\s+(?:and|&)\s+|[,;/]\s*/i).filter(find); return st.find.get(wording(name)) || parts.length < 2 ? [name] : parts; };
 
-  /** The ideas behind these names, in order (null: nothing to study). Never fails: without a model, a new name is an idea of its own. */
-  async function resolve(names, { userId = 'owner', subject = '' } = {}) {
-    const list = names.map((n) => clip(n, 160)), fresh = [...new Set(list.filter((n) => wording(n) && !find(n)))];
-    if (fresh.length && llm) {
-      try {
-        // The list is sent whole and in a fixed order, so all but the names is read from the provider's prompt cache.
-        const known = st.filed.all(LISTED).map((x) => x.name).join('\n');
-        const r = await complete(llm, { stage: 'ideas', system: `${FILE_SYSTEM}\n\nIDEAS\n${known}`, json: true, maxTokens: 200 + 80 * fresh.length, effort: 'none',
-          messages: [{ role: 'user', content: `${subject ? `SUBJECT: ${clip(subject, 60)}\n` : ''}NAMES\n${fresh.map((n, i) => `${i + 1}. ${n}`).join('\n')}` }] });
-        onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
-        const out = parseJsonAnswer(r.text);
-        tx(() => fresh.forEach((name, i) => {
-          const a = out[i + 1], said = typeof a === 'string' ? a : a?.idea, id = wording(said) ? find(said) || add(said, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map(find).filter(Boolean), by: 'model' }) : null;
-          if (id) st.name.run(wording(name), id, name, 'model', Date.now());
-        }));
-        graph = null;
-        return list.map(find);
-      } catch (e) { log(`ideas: the names could not be filed (${e.message.slice(0, 120)}); kept as they are`); }
-    }
-    return list.map((n) => find(n) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
+  let last = Promise.resolve();
+  /** The ideas behind these names, in order (null: nothing to study). Never fails: without a model, a new name is an idea of its own until one files it. */
+  async function resolve(names, about = {}) {
+    const list = names.map((n) => clip(n, 160));
+    if (!llm || !unfiled(list).length) return kept(list, about);
+    // One call after another, so each sees the ideas the one before it made. A slow or dead call holds the next one up for TURN_MS at most.
+    const mine = Promise.race([last, sleep(TURN_MS, null, { ref: false })]).then(() => file(list, about));
+    last = mine.catch(() => {});
+    return mine;
+  }
+  const unfiled = (list) => [...new Set(list.filter((n) => wording(n) && !isFiled(lookUp(n))))];
+  const kept = (list, { subject = '' }) => list.map((n) => find(n) || (wording(n) ? add(n, { subject, by: 'student' }) : null));
+
+  async function file(list, { userId = 'owner', subject = '' }) {
+    const fresh = unfiled(list);
+    if (!fresh.length) return list.map(find);
+    try {
+      // The list is sent whole and only ever grows at its end, so all but the names is read from the provider's prompt cache.
+      // shortcut: 10,000 ideas are about 45k tokens, $0.007 a call when nothing is cached; past that, or if the model misses ideas in it, send a part.
+      const known = st.filed.all().map((x) => x.name).join('\n');
+      const r = await complete(llm, { stage: 'ideas', system: `${FILE_SYSTEM}\n\nIDEAS\n${known}`, json: true, maxTokens: 200 + 80 * fresh.length, effort: 'none',
+        messages: [{ role: 'user', content: `${subject ? `SUBJECT: ${clip(subject, 60)}\n` : ''}NAMES\n${fresh.map((n, i) => `${i + 1}. ${n}`).join('\n')}` }] });
+      onUsage({ userId, kind: 'ideas', model: llm, usage: r.usage, ms: r.ms });
+      const out = parseJsonAnswer(r.text);
+      tx(() => fresh.forEach((name, i) => {
+        const a = out[i + 1], said = typeof a === 'string' ? a : a?.idea, had = lookUp(said);
+        const id = isFiled(had) ? had.idea : wording(said) ? add(said, { subject: a.subject || subject, needs: [a.needs ?? []].flat().map(find).filter(Boolean), by: 'model' }) : null;
+        if (id) st.name.run(wording(name), id, name, 'model', Date.now());
+      }));
+      graph = null;
+      return list.map(find);
+    } catch (e) { log(`ideas: the names could not be filed (${e.message.slice(0, 120)}); kept as they are until the next time they come up`); }
+    return kept(list, { subject });
   }
 
   // A path (app/curriculum.mjs) is the ideas of a subject of its own, in order: "Computer science from zero".
