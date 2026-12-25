@@ -72,7 +72,7 @@ const reminders = openReminders(appDb.db, { deliver: (uid, r) => {
 } });
 reminders.start();
 const jobs = createJobManager({ config, db: appDb, sse, memory, ideas, stats: () => lessons.stats() });
-const practice = openPractice({ db: appDb.db, llm: config.AGENT_MODEL, ideas, learner, memory, usage: (u) => appDb.recordUsage(u), allow: (user) => quotaCheck(appDb, user, 'practice') });
+const practice = openPractice({ db: appDb.db, llm: config.AGENT_MODEL, ideas, learner, memory, usage: (u) => appDb.recordUsage(u), allow: (user) => quotaCheck(appDb, user, 'practice'), overBudget: () => appDb.overDailyBudget(), aheadOn: () => appDb.setting('ahead') !== 'off' });
 const lessons = openLessons({ db: appDb, config, ideas, learner, sse, runEngine: jobs.runEngine, aheadOn: () => appDb.setting('ahead') !== 'off', titleFor: (uid, title) => names.shown(title, memory.languageOf(uid)),
   // A student who asked for a lesson and left is told when it is there.
   onReady: (l, waiting) => { for (const uid of waiting) push.notify(uid, { title: 'Your lesson is ready', body: l.title, url: `/#/l/${l.id}`, tag: `lesson-${l.id}` }).catch((e) => console.error(`lesson ${l.id}: notification not sent: ${e.message}`)); } });
@@ -101,7 +101,7 @@ const authedHandlers = [
   createPracticeRoutes({ practice, ideas, names, memory, learner, study, lessons }),
   createReminderRoutes({ reminders, push }),
   createJobsRoutes({ config, db: appDb, ledger, sse, jobs, lessons }),
-  createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory }),
+  createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory, practice }),
   handleMedia.route,
 ];
 

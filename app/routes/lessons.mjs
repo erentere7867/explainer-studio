@@ -14,7 +14,7 @@ function cleanStroke(s) {
   return { n: Math.max(1, Math.round(Number(s.n)) || 1), tool: s.tool === 'hl' ? 'hl' : 'pen', color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#ffffff', w: Math.min(80, Math.max(1, Number(s.w) || 3)), ...(s.pen && { pen: true }), pts };
 }
 
-export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory }) {
+export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memory, practice }) {
   /** What the lesson page needs besides the lesson: what to know before it, its quiz, and what comes after it in the course. */
   function around(user, l) {
     const a = lessons.about(l), course = memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at = course ? course.ideas.indexOf(l.idea) : -1, next = at >= 0 ? course.ideas[at + 1] : null;
@@ -51,7 +51,13 @@ export function createLessonsRoutes({ lessons, jobs, learner, ideas, names, memo
     if (!id) return false;
     const l = lessons.get(id), is = (method, w) => req.method === method && what === w;
     if (!lessons.canSee(uid, l)) return reply(res, 404, { error: 'no such lesson' });
-    if (is('GET', undefined)) return reply(res, 200, { lesson: lessons.shown(uid, l), ...around(user, l) });
+    if (is('GET', undefined)) {
+      if (l.status === 'ready' && l.idea && !l.user) {
+        const summary = lessons.about(l).summary || '';
+        practice.opened(uid, { key: id, idea: l.idea, method: summary, taught: ideas.isStep(l.idea) ? summary : '' });
+      }
+      return reply(res, 200, { lesson: lessons.shown(uid, l), ...around(user, l) });
+    }
     if (is('DELETE', undefined)) { await lessons.remove(uid, id); return reply(res, 200, { ok: true }); }
     if (is('GET', 'ink')) return reply(res, 200, lessons.ink(uid, id));
     if (is('PUT', 'ink')) {
