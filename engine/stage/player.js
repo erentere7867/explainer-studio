@@ -4,6 +4,7 @@ import { projector } from './space.mjs';
 import { nodesOf, valueAt } from './timeline.mjs';
 
 const NS = 'http://www.w3.org/2000/svg', FIRST = { x: 0, y: 0, s: 1, r: 0, o: 1, v: 1, q: 0 }, OVERLAP = 5;
+let edges = 0;
 const el = (name, attrs = {}) => { const e = document.createElementNS(NS, name); for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v); return e; };
 const clamp = (x) => Math.max(0, Math.min(1, x)), ease = (x) => x * x * (3 - 2 * x), r1 = (x) => Math.round(x * 10) / 10;
 
@@ -48,11 +49,22 @@ class View {
       this.el = el('g');
       this.body = this.guests.length ? el('g') : this.el;
       this.kids.forEach((k) => this.body.append(k.el));
-      if (this.guests.length) { const back = this.guests.filter((g) => g.n.deep < 0); this.el.append(...back.map((g) => g.el), this.body, ...this.guests.filter((g) => !back.includes(g)).map((g) => g.el)); }
+      if (this.guests.length) { const back = this.guests.filter((g) => g.n.deep < 0); this.el.append(...this.within(back), this.body, ...this.within(this.guests.filter((g) => !back.includes(g)))); }
     }
     this.el.dataset.id = n.id;
     if (n.quiet) this.el.dataset.quiet = '';
     stage.views.set(n.id, this);
+  }
+  /** The pages of what is drawn in this one, with a frame around the lines of a graph that end at its edge. */
+  within(guests) {
+    if (!this.n.frame) return guests.map((g) => g.el);
+    const [width, height] = this.n.frame, id = `edge-${++edges}`, clip = el('clipPath', { id }), out = [clip];
+    clip.append(el('rect', { x: -4, y: -4, width: width + 8, height: height + 8 }));
+    for (const g of guests) {
+      if (!g.n.cut) out.push(g.el);
+      else { if (!out.at(-1).dataset.edge) out.push(el('g', { 'clip-path': `url(#${id})`, 'data-edge': `${width} ${height}` })); out.at(-1).append(g.el); }
+    }
+    return out;
   }
   attr(key, value, on = this.el) { const k = on === this.el ? key : `${key}~${on === this.head ? 'h' : 's'}`; if (this.was[k] !== value) { this.was[k] = value; if (value == null) on.removeAttribute(key); else on.setAttribute(key, value); } }
   /** `share`: how far what it belongs to has been brought out (1: whole), and `way` how (0 written or drawn, 1 faded, 2 popped). */

@@ -27,3 +27,5 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | The tutor over the pages of the app and on practice questions: two rounds with the real model on a copy, 17 messages | ≈ $0.008 |
 | 2026-12-25 | Eight testers through the live app from the first screen to a lesson, one new lesson made among them (16 minutes, $0.184) | ≈ $0.226 |
 | 2026-12-25 | Fixing what they found, before and after with the real model: the leaked tool call, the homework photo with and without thinking, the setup tutor with tools (48 conversations), practice in ten subjects, the tutor over the pages | ≈ $0.12 |
+| 2026-12-25 | Diagonalisation made again twice, all thinking high ($0.143) and all low ($0.155), for the same critic | ≈ $0.298 |
+| 2026-12-25 | Whether the lesson maker can see faults in its pictures: ten moments as sheets of six and one by one, three times each | ≈ $0.025 |

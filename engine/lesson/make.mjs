@@ -13,10 +13,10 @@ import { soundtrack, spoken } from '../stage/voice.mjs';
 import { aboutText, briefText, knownText } from './brief.mjs';
 import { createReviewer } from './review.mjs';
 import { LEGEND, clock, transcript } from './transcript.mjs';
-import { filesIn, openWorkshop } from './workshop.mjs';
+import { filesIn, openWorkshop, SHARED } from './workshop.mjs';
 
 const text = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').trim();
-const PROMPTS = Object.fromEntries(['teacher', 'stage', 'sketch', 'choose', 'check', 'student'].map((n) => [n, text(`./prompts/${n}.md`)]));
+const PROMPTS = Object.fromEntries(['teacher', 'stage', 'sketch', 'choose', 'check', 'critic', 'student'].map((n) => [n, text(`./prompts/${n}.md`)]));
 /** What the maker works by, the same for every lesson of a kind, so the provider reads all of it from its cache. */
 const system = (what, folder, files) => [
   PROMPTS.teacher, PROMPTS.stage,
@@ -77,16 +77,16 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
       idea = await chooseIdea({ told, model, say, count, log });
       writeFileSync(at('sketch.json'), JSON.stringify(idea, null, 1));
     }
-    const shop = openWorkshop({ dir, studio, library,
+    const shop = openWorkshop({ dir, studio, library, log,
       reviewer: createReviewer({ model, prompts: PROMPTS, topic: aboutText(brief), known: knownText(brief), record: count, log }),
       publish({ raw, about, quiz }) { say('recording', 'Recording the voice'); return record({ dir, studio, raw, about, quiz, voice, log }); } });
     await shop.play();
     const messages = readJsonSafeSync(at('session.json'), []), again = messages.length > 0;
     if (!again) messages.push(opening({ brief, told, idea, folder: shop.report() }));
     say('writing', again ? 'Going on with the lesson' : 'Writing the lesson');
-    // Planning and writing a lesson for everyone is worth long thought; correcting it is not, and neither is one that a single
-    // student waits for: that has to be there soon, and cost less.
-    const effort = () => (brief.question || brief.request || existsSync(at('quiz.json')) ? 'low' : 'high');
+    // Thought goes into the plan (notes.md) and into corrections. In between the parts are written straight from the plan: thinking there
+    // writes everything twice. One that a single student waits for has to be there soon, and cost less.
+    const effort = () => (brief.question || brief.request || filesIn(dir).some((f) => f.name !== SHARED) ? 'low' : existsSync(at('notes.md')) ? 'none' : 'high');
     const { done } = await work({ model, effort, system: brief.question ? PROBLEM : TOPIC, messages, tools: shop.tools, stage: 'lesson', log,
       goOn: 'The lesson is not handed in yet. Go on with it, and call finish when it is good.',
       save: (m) => writeAtomicSync(at('session.json'), JSON.stringify(m)),
@@ -118,8 +118,8 @@ async function record({ dir, studio, raw, about, quiz, voice, log }) {
 export async function recordAgain({ dir, voice, log = console.log }) {
   const studio = await openStudio(), { dur, parts, quiz, ...about } = readJsonSafeSync(join(dir, 'about.json'));
   try {
-    const { raw, error } = await studio.run(filesIn(dir));
-    if (error) throw new Error(error.message);
+    const { raw, errors } = await studio.run(filesIn(dir));
+    if (errors.length) throw new Error(`${errors[0].file}, line ${errors[0].line}: ${errors[0].message}`);
     return await record({ dir, studio, raw, about, quiz, voice, log });
   } finally { await studio.close(); await closeBrowser(); }
 }

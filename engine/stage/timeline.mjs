@@ -65,7 +65,7 @@ export function layOut(raw, speech, { title = '' } = {}) {
     for (const x of list) {
       const before = keys.at(-1), key = [r3(x.t0), r3(x.t1), x.to, ...(x.even ? [1] : [])];
       if (before && before[1] > key[0] && before[1] > before[0]) { while (key.length < 4) key.push(0); key.push(valueAt(first, keys, key[0])); }
-      if (before && before[0] === key[0] && before[1] === key[0]) keys.pop(); // set again at the same moment
+      if (before && before[0] === key[0] && before[1] === key[0] && key[1] === key[0]) keys.pop(); // set again at the same moment
       keys.push(key); end = Math.max(end, key[1]);
     }
     (n.tr ||= {})[prop] = keys;
@@ -92,6 +92,15 @@ export function stills(lesson, seconds) {
   let from = lesson.parts[0].t;
   for (const [t0, t1] of [...moves, [lesson.dur, lesson.dur]]) { if (t0 - from > seconds) out.push({ from, to: t0 }); from = Math.max(from, t1); }
   return out;
+}
+
+const MOVES = new Set(['x', 'y', 's', 'r', 'd', 'pts', 'pin', 'q3', 'az', 'el', 'n']);
+/** The longest stretch of this sentence in which something moves or changes its form, { from, to }, when it goes on long enough to be followed. */
+export function movement(lesson, { t0, rest }, least = 1.2) {
+  const spans = lesson.things.flatMap(nodesOf).flatMap((n) => Object.entries(n.tr || {}).flatMap(([prop, keys]) => (MOVES.has(prop) ? keys : []))).filter(([a, b]) => b > a && b > t0 && a < rest).sort((a, b) => a[0] - b[0]);
+  let best = null, now = null;
+  for (const [a, b] of spans) { if (now && a <= now.to + 0.05) now.to = Math.max(now.to, b); else now = { from: a, to: b }; if (!best || now.to - now.from > best.to - best.from) best = now; }
+  return best && best.to - best.from >= least ? best : null;
 }
 
 /** The moment with the most on the stage (of one part): what a lesson or a part looks like at a glance. */

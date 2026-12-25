@@ -1,15 +1,19 @@
 // The room a lesson is made in: its folder, the stage it is tried on, and the tools the maker has. Everything the maker writes
-// is run at once, so it always knows whether the lesson plays and what a student could not read.
+// is run at once, so it always knows whether the lesson plays, everything that is wrong with it, and what a student could not read.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { runPythonAsync } from '../ai/python.mjs';
 import { wrongSums } from '../shared/numbers.mjs';
-import { stills } from '../stage/timeline.mjs';
+import { movement, stills } from '../stage/timeline.mjs';
 import { clock, transcript } from './transcript.mjs';
 
+const LONG = 630; // seconds after which a lesson is longer than it is meant to be
 const STILL = 12; // seconds a student looks at a stage on which nothing happens before their eyes leave
-const OWN = /^(?:parts\/[\w-]+\.js|quiz\.json|notes\.md)$/, SHARED = 'shared.js';
+const FULL = { across: 1, down: 1, width: 1600 }; // a picture is worth at most some 900 tokens to the model, however much is on it: one moment each, or it sees nothing small
+const LOOKS = 2; // of its critic at a part: once for what is weak in it, once for whether that was put right
+const OWN = /^(?:parts\/[\w-]+\.js|quiz\.json|notes\.md)$/;
+export const SHARED = 'shared.js';
 /** What the maker can put right itself: told to it, not to our log. */
 const no = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -49,6 +53,7 @@ export const filesIn = (dir) => readdirSync(join(dir, 'parts')).filter((f) => f.
 
 export async function python(code) {
   const r = await runPythonAsync(String(code || ''));
+  if (/^docker: /m.test(r.error)) throw new Error(r.error); // the sandbox is broken, not the program
   if (!r.ok) throw no(`the program stopped: ${String(r.error).trim().split('\n').slice(-3).join('\n').slice(0, 800)}`);
   return r.stdout.slice(0, 12000) || 'It printed nothing.';
 }
@@ -59,38 +64,52 @@ export const PYTHON = { name: 'python', exact: true, description: 'Run a Python 
  * `studio` runs and photographs the code, `reviewer` has it read by others, `publish` records it, `library(id)` is the folder of
  * another lesson. Returns the tools, and `play` and `report` for whoever starts the work.
  */
-export function openWorkshop({ dir, studio, library = null, reviewer, publish }) {
+export function openWorkshop({ dir, studio, library = null, reviewer, publish, log = () => {} }) {
   mkdirSync(join(dir, 'parts'), { recursive: true });
-  let now = null; // the lesson as it stands: { lesson, raw, problems, roomy }, { error } or { empty }
-  let checked = null; // what the last review saw, and whether it found something wrong
+  let now = null; // the lesson as it stands: { errors, lesson, raw, problems, remarks }, or { empty }
+  let playing = Promise.resolve(), next = null, watched = false; // whether a student saw it
+  const gone = new Map(); // what was reviewed, by what it was then → what in it has to be put right, or ''
+  const looks = new Map(); // how often a part was gone through
   const at = (p) => join(dir, p), read = (p) => readFileSync(at(p), 'utf8'), files = () => filesIn(dir), parts = () => files().filter((f) => f.name !== SHARED);
 
-  async function play() {
+  async function run() {
     if (!parts().length) return (now = { empty: true });
-    const r = await studio.run(files());
-    if (r.error) return (now = r);
-    const { problems, roomy } = await studio.inspect(r.lesson);
-    return (now = { ...r, problems: [...miswritten(r.lesson), ...problems], roomy });
+    const r = await studio.run(files()), seen = r.lesson && await studio.inspect(r.lesson).catch((e) => { log(`the pictures could not be checked: ${e.stack}`); return { problems: [], remarks: [] }; });
+    return (now = { ...r, films: new Map(), ...(seen && { problems: [...miswritten(r.lesson), ...seen.problems], remarks: seen.remarks }) });
   }
-  const played = () => { if (!now?.lesson) throw no(report()); return now.lesson; };
-  const partAt = (t) => now.lesson.parts.findLastIndex((p) => t >= p.t - 0.01), where = (t) => `part ${partAt(t) + 1}, ${clock(t)}`;
+  /** Runs the lesson as its files stand now: once for all that was written in one go. */
+  const play = () => (next ||= playing = playing.catch(() => {}).then(() => new Promise((ok) => setImmediate(ok))).then(() => { next = null; return run(); }));
+  /** The lesson, when it can be looked at; `whole`: when nothing of it is broken. */
+  async function played(whole = false) {
+    await playing;
+    if (!now?.lesson || (whole && now.errors.length)) throw no(report());
+    return now.lesson;
+  }
+  const partAt = (t) => Math.max(0, now.lesson.parts.findLastIndex((p) => t >= p.t - 0.01)), where = (t) => `part ${partAt(t) + 1}, ${clock(t)}`;
+  const few = (list, n, line) => [...list.slice(0, n).map((x) => `- ${line(x)}`), ...(list.length > n ? [`- and ${list.length - n} more`] : [])].join('\n');
+  function broken(e) {
+    const code = e.line && files().find((f) => f.name === e.file)?.code.split('\n')[e.line - 1]?.trim();
+    return `parts/${e.file}${e.line ? `, line ${e.line}` : ''}${e.by ? ` (called from ${e.by})` : ''}: ${e.message}${code ? `\n    ${code.slice(0, 140)}` : ''}`;
+  }
 
-  /** How the lesson stands, in words; `only`: what is wrong in this part. */
-  function report(only = null) {
-    if (now.empty) return 'There is no part yet.';
-    if (now.error) return `It does not run. parts/${now.error.file}${now.error.line ? `, line ${now.error.line}` : ''}: ${now.error.message}`;
-    const { lesson, raw, problems, roomy } = now, here = (part) => only == null || part === only;
+  /** How the lesson stands, in words: all of it, or what one file brought. */
+  function report(file = null) {
+    if (now.empty) return 'There is no part yet. Write all of them, and quiz.json, in one message.';
+    const { errors, lesson, raw, problems = [], remarks = [] } = now, only = file && file !== SHARED ? parts().findIndex((f) => f.name === file) : -1, here = (part) => only < 0 || part === only;
+    const own = errors.filter((e) => only < 0 || e.file === file), rest = lesson?.parts.length ?? 0;
     const words = (i) => lesson.says.filter((s) => s.part === i).reduce((n, s) => n + s.text.split(/\s+/).length, 0);
-    const length = (i) => clock((lesson.parts[i + 1]?.t ?? lesson.dur) - lesson.parts[i].t);
-    const seen = problems.filter((p) => here(partAt(p.t))), still = stills(lesson, STILL).filter((x) => here(partAt(x.from)));
+    const length = (i) => `${i + 1} "${lesson.parts[i].title}" ${clock((lesson.parts[i + 1]?.t ?? lesson.dur) - lesson.parts[i].t)}, ${words(i)} words`;
+    const seen = problems.filter((p) => here(partAt(p.t))), still = lesson ? stills(lesson, STILL).filter((x) => here(partAt(x.from))) : [], hints = remarks.filter((r) => here(r.part)), away = errors.length - own.length + problems.length - seen.length;
+    const all = lesson && `${clock(lesson.dur)} in all${lesson.dur > LONG ? ', which is long: 8 to 10 minutes is the aim, so leave out what serves the idea least' : ''}`;
     const during = ({ from, to }) => `${Math.round(to - from)} s from ${clock(from)}, "${lesson.subs.filter(([a]) => a >= from - 1 && a < to).map(([, , s]) => s).join(' ').slice(0, 90)}…"`;
     return [
-      `It runs: ${clock(lesson.dur)} in all. ${lesson.parts.map((p, i) => `${i + 1} "${p.title}" ${length(i)}, ${words(i)} words`).join('; ')}.`,
-      seen.length && `Put this right:\n${seen.slice(0, 14).map((p) => `- ${where(p.t)}: ${p.what}`).join('\n')}${seen.length > 14 ? `\n- and ${seen.length - 14} more` : ''}`,
-      problems.length > seen.length && `(${problems.length - seen.length} such places in other parts.)`,
-      ...roomy.filter((r) => here(r.part)).map((r) => `Part ${r.part + 1} never leaves ${r.across ? 'x' : 'y'} ${r.from} to ${r.to}: the rest of the stage stays black all the time. On a phone, bigger is clearer.`),
-      raw.never.length && `Made but never shown: ${raw.never.slice(0, 6).join(', ')}.`,
-      still.length && `The voice goes on while nothing happens on the stage. Let the picture show what is said there, or say less:\n${still.slice(0, 6).map((x) => `- ${during(x)}`).join('\n')}`,
+      own.length ? `It does not run yet:\n${few(own, 14, broken)}` : only < 0 && !errors.length && `It runs: ${all}.`,
+      rest > 0 && (only < 0 ? `${lesson.parts.map((_, i) => length(i)).join('; ')}.` : `Part ${length(only)}${errors.length ? '' : `; the lesson runs, ${all}`}.`),
+      seen.length && `Put this right:\n${few(seen, 14, (p) => `${where(p.t)}: ${p.what}`)}`,
+      away > 0 && `(${away} more in other parts.)`,
+      hints.length && `Is this meant to be so?\n${few(hints, 8, (r) => `part ${r.part + 1}: ${r.what}`)}`,
+      only < 0 && raw?.never.length && `Made but never shown: ${raw.never.slice(0, 6).join(', ')}.`,
+      still.length && `The voice goes on while nothing happens on the stage. Let the picture show what is said there, or say less:\n${few(still, 6, during)}`,
     ].filter(Boolean).join('\n');
   }
 
@@ -100,13 +119,24 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish })
     if (!OWN.test(p)) throw no('the files are parts/<name>.js (parts/shared.js for what they share), quiz.json, and notes.md for yourself');
     return p;
   }
+  /** Every place where these words stand, in every part. */
+  function everywhere(edits) {
+    const all = files().map((f) => ({ ...f, was: f.code }));
+    for (const { old, new: next } of edits) {
+      if (typeof old !== 'string' || !old || typeof next !== 'string') throw no('give `old` and `new`');
+      if (!all.some((f) => f.code.includes(old))) throw no(`"${old.slice(0, 60)}" stands in no part; nothing was changed`);
+      for (const f of all) f.code = f.code.replaceAll(old, () => next);
+    }
+    const touched = all.filter((f) => f.code !== f.was);
+    for (const f of touched) writeFileSync(at(join('parts', f.name)), f.code);
+    return `Changed: ${touched.map((f) => `parts/${f.name}`).join(', ')}.`;
+  }
   /** What a changed file means for the lesson. */
   async function changed(path, what) {
     if (path === 'notes.md') return what;
-    if (path === 'quiz.json') { const fault = quizFault(read(path), now?.lesson?.parts.length); return fault ? `${what} But ${fault}.` : `${what} It is a good file.`; }
+    if (path === 'quiz.json') { await playing; const fault = quizFault(read(path), now?.lesson?.parts.length); return fault ? `${what} But ${fault}.` : `${what} It is a good file.`; }
     await play();
-    const part = parts().findIndex((f) => `parts/${f.name}` === path);
-    return `${what}\n${report(part < 0 ? null : part)}`;
+    return `${what}\n${report(existsSync(at(path)) ? path.slice('parts/'.length) : null)}`;
   }
   function edit(text, edits, path) {
     for (const [i, e] of edits.entries()) {
@@ -129,87 +159,118 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish })
   }
 
   // ── Looking ──
-  async function look(moments, layout) {
-    const pictures = await studio.pictures(played(), moments, layout);
-    return pictures.map((jpeg) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg.toString('base64')}` } }));
+  const words = (text) => ({ type: 'text', text }), image = (jpeg) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg.toString('base64')}` } });
+  /** The whole lesson at a glance: the end of every sentence, six on a sheet. */
+  const overview = async (lesson) => (await studio.pictures(lesson, lesson.says.map((s) => ({ t: s.rest, label: `${clock(s.rest)} · ${s.text}` })))).map(image);
+  /** A part as a student sees it: the stage at the end of every sentence, when all it brought is there, and what moved in it. `print`: what it
+   *  is known by, its code and what comes out of it, whenever in the lesson that is. */
+  async function film(part) {
+    const { lesson, films } = now;
+    if (!films.has(part)) films.set(part, (async () => {
+      const says = lesson.says.filter((s) => s.part === part), rests = await studio.pictures(lesson, says.map((s) => ({ t: s.rest })), FULL), content = [], print = createHash('sha1').update(parts()[part].code);
+      for (const [i, s] of says.entries()) {
+        const moves = movement(lesson, s), same = i > 0 && rests[i].equals(rests[i - 1]);
+        const strip = moves && await studio.pictures(lesson, [0.1, 0.4, 0.7].map((q) => ({ t: moves.from + (moves.to - moves.from) * q })), { across: 3, down: 1 });
+        content.push(words(`${clock(s.t0)} "${s.text}"${strip ? ` From ${clock(moves.from)} to ${clock(moves.to)} it moves, from left to right:` : ''}`), ...(strip || []).map(image), ...(same ? [words('(the stage stays as it was)')] : [words(`at ${clock(s.rest)}`), image(rests[i])]));
+        print.update(s.text).update(rests[i]);
+      }
+      return { content, print: print.digest('hex') };
+    })());
+    return films.get(part);
   }
-  /** The end of every sentence of these parts, when all it brought is there. */
-  function rests(only) {
-    const { says, dur } = played(), said = says.filter((s) => only.includes(s.part));
-    return said.length ? said.map((s) => ({ t: s.rest, label: `${clock(s.rest)} (${s.rest.toFixed(1)}) · ${s.text}` })) : [{ t: dur - 0.7, label: 'the end' }];
-  }
-  const every = () => played().parts.map((_, i) => i);
 
   // ── Reviews ──
-  const hash = (x) => createHash('sha1').update(JSON.stringify(x)).digest('hex');
-  /** What a review looks at: the quiz, and every part together with what the parts share. */
-  function version() {
-    const shared = files().find((f) => f.name === SHARED)?.code;
-    return { quiz: hash(read('quiz.json')), parts: parts().map((f) => hash([shared, f.code])) };
-  }
-  async function review({ reply, student }) {
-    const lesson = played(), fault = existsSync(at('quiz.json')) ? quizFault(read('quiz.json'), lesson.parts.length) : 'it is not written yet';
+  const quizPrint = () => createHash('sha1').update(read('quiz.json')).digest('hex');
+  /** Has these parts gone through by others, or all that was not yet as it is now; the first time a student watches too. */
+  async function review({ parts: asked, reply, student, accept }) {
+    const lesson = await played(true), every = lesson.parts.map((_, i) => i);
+    const some = asked?.length ? [asked].flat().map((n) => Number(n) - 1) : null, odd = some?.find((i) => !lesson.parts[i]);
+    if (odd !== undefined) throw no(`there are ${lesson.parts.length} parts`);
+    const fault = some ? '' : existsSync(at('quiz.json')) ? quizFault(read('quiz.json'), lesson.parts.length) : 'it is not written yet';
     if (fault) throw no(`quiz.json comes first, it is reviewed too: ${fault}`);
-    const v = version(), all = every(), fresh = checked ? all.filter((i) => !checked.v.parts.includes(v.parts[i])) : all;
-    const see = async (these) => ({ text: transcript(lesson, these), pictures: these.length ? await look(rests(these)) : [] });
-    const changes = await see(fresh);
-    const whole = checked && !student ? null : fresh.length === all.length ? changes : await see(all);
-    const said = await reviewer({ changed: changes, whole, names: fresh.map((i) => i + 1), quiz: checked?.v.quiz === v.quiz ? null : read('quiz.json'), reply });
-    checked = { v, wrong: said.wrong };
+    const flaws = now.problems.filter((p) => !some || some.includes(partAt(p.t)));
+    if (flaws.length && !accept) throw no(`first put this right, it changes what they would look at; or say in \`accept\` why it is meant to be so:\n${few(flaws, 14, (p) => `${where(p.t)}: ${p.what}`)}`);
+    const open = (print) => !gone.has(print) || (reply && gone.get(print)), films = new Map(await Promise.all((some || every).map(async (i) => [i, await film(i)])));
+    const fresh = [...films].filter(([, f]) => open(f.print)), quiz = !some && open(quizPrint()) ? quizPrint() : null, watch = student || (!watched && !some);
+    if (!fresh.length && !quiz && !watch) return `Nothing changed since it was last gone through. ${stillOpen([...films.values()].map((f) => f.print).concat(some ? [] : quizPrint()))}`;
+    const said = await reviewer({ text: transcript(lesson), parts: fresh.map(([i, f]) => ({ n: i + 1, from: lesson.parts[i].t, text: transcript(lesson, [i]), film: f.content })), quiz: quiz && read('quiz.json'), whole: watch ? { text: transcript(lesson), pictures: await overview(lesson) } : null, reply,
+      closed: fresh.map(([i]) => i + 1).filter((n) => (looks.get(n) || 0) >= LOOKS) });
+    for (const [i, f] of fresh) { looks.set(i + 1, (looks.get(i + 1) || 0) + 1); gone.set(f.print, said.wrong[i + 1] || ''); }
+    if (quiz) gone.set(quiz, said.wrong.quiz || '');
+    watched ||= Boolean(watch);
     return said.report;
+  }
+  /** What the last review found in these and still has to be put right. */
+  function stillOpen(prints) {
+    const open = prints.map((p) => gone.get(p)).filter(Boolean);
+    return open.length ? `This is still to be put right; change it and have it reviewed again, or say in \`reply\` why it is right as it is:\n${open.join('\n')}` : '';
+  }
+  /** What stands between the lesson and its students, or ''. */
+  async function unfinished(accept) {
+    const lesson = await played(true);
+    if (now.problems.length && !accept) return `there are still places to put right; or say in \`accept\` why one is meant to be so.\n${report()}`;
+    const fault = existsSync(at('quiz.json')) ? quizFault(read('quiz.json'), lesson.parts.length) : 'it is not written yet';
+    if (fault) return `quiz.json: ${fault}`;
+    const prints = [...await Promise.all(lesson.parts.map(async (_, i) => [`part ${i + 1}`, (await film(i)).print])), ['the quiz', quizPrint()]], never = prints.filter(([, p]) => !gone.has(p)).map(([name]) => name).join(', ');
+    return never ? `not reviewed as it is now: ${never}` : stillOpen(prints.map(([, p]) => p));
   }
 
   const tools = [
     {
-      name: 'write_file', exact: true,
-      description: 'Write a file of the lesson, whole. Parts are run at once: the answer says whether the lesson plays, how long it is, and what a student could not read.',
+      name: 'write_file', exact: true, apart: true,
+      description: 'Write a file of the lesson, whole. Parts are run at once: the answer says everything that is wrong with it, how long it is, and what a student could not read.',
       parameters: obj({ path: str('parts/01-name.js, parts/shared.js, quiz.json, or notes.md (for yourself).'), content: str('Everything the file holds.') }, ['path', 'content']),
       run({ path, content }) { const p = own(path); writeFileSync(at(p), String(content)); return changed(p, `Written: ${p}.`); },
     },
     {
-      name: 'edit_file', exact: true,
-      description: 'Change a file: `old`, which stands in it exactly once, becomes `new`. Several edits of one file go in one call, as `edits`.',
+      name: 'edit_file', exact: true, apart: true,
+      description: 'Change a file: `old`, which stands in it exactly once, becomes `new`. Several edits of one file go in one call, as `edits`. With the path "parts": wherever `old` stands in any part (a name, a colour).',
       parameters: obj({
         path: str('The file.'), old: str('Text copied exactly from the file, long enough to stand there only once.'), new: str('What it becomes.'),
         edits: list(obj({ old: str('As above.'), new: str('As above.') }, ['old', 'new']), 'Instead of old and new: several changes, made in order.'),
       }, ['path']),
-      run({ path, old, new: next, edits }) {
+      async run({ path, old, new: next, edits }) {
+        const list = Array.isArray(edits) && edits.length ? edits : [{ old, new: next }];
+        if (/^(?:\.\/)?parts\/?$/.test(path)) { const said = everywhere(list); await play(); return `${said}\n${report()}`; }
         const p = own(path);
-        writeFileSync(at(p), edit(read(p), Array.isArray(edits) && edits.length ? edits : [{ old, new: next }], p));
+        writeFileSync(at(p), edit(read(p), list, p));
         return changed(p, `Changed: ${p}.`);
       },
     },
     {
-      name: 'delete_file', description: 'Remove a file of the lesson.', parameters: obj({ path: str('The file.') }, ['path']),
+      name: 'delete_file', apart: true, description: 'Remove a file of the lesson.', parameters: obj({ path: str('The file.') }, ['path']),
       run({ path }) { const p = own(path); rmSync(at(p)); return changed(p, `Removed: ${p}.`); },
     },
     {
-      name: 'read_file',
+      name: 'read_file', apart: true,
       description: 'Read a file of this lesson, or an earlier lesson of the library: lessons/<id>/lesson.md is all it says and shows, lessons/<id>/parts/… its code. A folder gives the names in it.',
       parameters: obj({ path: str('The file or folder.') }, ['path']), run: ({ path }) => readAny(path),
     },
-    { ...PYTHON, description: `${PYTHON.description} For every number and result of the lesson.` },
+    { ...PYTHON, apart: true, description: `${PYTHON.description} For every number and result of the lesson; it cannot reach your files.` },
     {
-      name: 'watch',
-      description: 'See the lesson. With `part`: how the stage looks at the end of every sentence of that part. With `at`: at these seconds of the lesson, bigger (for a movement, several moments close together). With neither: the whole lesson.',
+      name: 'watch', apart: true,
+      description: 'See the lesson. With `part`: that part as a student sees it, the stage at the end of every sentence and what moves in between, one picture each. With `at`: these seconds of the lesson. With neither: all of it at a glance, small.',
       parameters: obj({ part: { type: 'integer', description: 'The part, from 1.' }, at: list({ type: 'number' }, 'Seconds from the start of the lesson, up to 12.') }),
       async run({ part, at: seconds }) {
-        const lesson = played();
+        const lesson = await played();
         if (seconds?.length) {
-          const moments = [seconds].flat().map(Number).filter((t) => t >= 0 && t <= lesson.dur).slice(0, 12).map((t) => ({ t, label: `${clock(t)} (${t}) · ${lesson.says.findLast((s) => s.t0 <= t)?.text || ''}` }));
+          const moments = [seconds].flat().map(Number).filter((t) => t >= 0 && t <= lesson.dur).slice(0, 12);
           if (!moments.length) throw no(`the lesson runs from 0 to ${lesson.dur.toFixed(0)} seconds`);
-          return { content: [{ type: 'text', text: `${moments.length} moments, in reading order.` }, ...await look(moments, { across: 2, down: 2 })] };
+          const pictures = await studio.pictures(lesson, moments.map((t) => ({ t })), FULL);
+          return { content: moments.flatMap((t, i) => [words(`${clock(t)}, while it says "${lesson.says.findLast((s) => s.t0 <= t)?.text || ''}"`), image(pictures[i])]) };
         }
-        if (part != null && !lesson.parts[part - 1]) throw no(`there are ${lesson.parts.length} parts`);
-        const moments = rests(part == null ? every() : [part - 1]);
-        return { content: [{ type: 'text', text: `${part ? `Part ${part}` : 'The whole lesson'}: ${moments.length} sentences, in reading order; each picture is the stage at the end of the sentence above it.` }, ...await look(moments)] };
+        if (part == null) return { content: [words(`The whole lesson: ${lesson.says.length} sentences, in reading order; each picture is the stage at the end of the sentence above it.`), ...await overview(lesson)] };
+        if (!lesson.parts[part - 1]) throw no(`there are ${lesson.parts.length} parts`);
+        return { content: [words(`Part ${part}, sentence by sentence.`), ...(await film(part - 1)).content] };
       },
     },
     {
-      name: 'review',
-      description: 'Have the finished lesson gone through by two people who have not seen it: a checker who recomputes everything (the quiz too), and a student who knows only what comes before. Asked again, the checker looks at what you changed.',
+      name: 'review', apart: true,
+      description: 'Have the lesson gone through by people who have not seen it: for every part a checker, who recomputes it, and a critic, who looks at every picture of it; one for the quiz; and a student who watches the whole, knowing only what comes before. Asked again, they look at what you changed.',
       parameters: obj({
-        reply: str('To the checker, about something it reported that is right as it is: why. It looks at that again.'),
+        parts: list({ type: 'integer' }, 'Only these parts, from 1, at any time; without: all that has not been gone through as it is now, and the quiz.'),
+        reply: str('About something they reported that is right as it is: why. They look at that again.'),
+        accept: str('Only if a reported place that "a student could not read" is meant to be so: why.'),
         student: { type: 'boolean', description: 'Also have it watched by a new student, from the beginning: worth it once you have rewritten a part because the last one was lost there.' },
       }),
       run: review,
@@ -228,11 +289,8 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish })
         accept: str('Only if a reported place that "a student could not read" is meant to be so: why.'),
       }, ['title', 'goal', 'summary', 'takeaway', 'needs']),
       async run(about) {
-        played();
-        if (now.problems.length && !about.accept) throw no(`there are still places to put right; or say in \`accept\` why one is meant to be so.\n${report()}`);
-        if (!checked) throw no('it has not been reviewed');
-        if (hash(checked.v) !== hash(version())) throw no('it has changed since it was reviewed: have it reviewed again');
-        if (checked.wrong) throw no('the last review found something wrong in it: put that right and have it reviewed again, or say in `reply` why it is right as it is');
+        const why = await unfinished(about.accept);
+        if (why) throw no(why);
         const done = await publish({ raw: now.raw, about, quiz: JSON.parse(read('quiz.json')) });
         return { content: `Handed in: ${clock(done.dur)}.`, done };
       },

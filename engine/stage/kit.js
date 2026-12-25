@@ -3,10 +3,14 @@
 import { core } from './author.js';
 import { projector } from './space.mjs';
 
-const { only, Thing, step, together, color, num, round, placed, pointOf, union, boxOf, written, shape, arrow, dot, pathOf, ellipsePath, group, W, FLOOR } = core;
+const { only, began, Thing, step, together, color, num, round, placed, pointOf, union, boxOf, written, shape, arrow, dot, pathOf, ellipsePath, group, W, FLOOR } = core;
 const home = { at: [W / 2, FLOOR / 2] };
+/** A line or an area of a graph ends where the graph does. */
+const cut = (t) => { t.attrs.cut = 1; return t; };
 /** Draws `t`, made in the parent's own coordinates, inside it. It is shown on its own. */
-const lodge = (parent, t, extra = {}) => { t.parent = parent; parent.guests.push(t); return Object.assign(t, extra); };
+const lodge = (parent, t, { tip, ...extra } = {}) => { t.parent = parent; parent.guests.push(t); if (tip) t.attrs.tip = 1; return Object.assign(t, extra); };
+/** The same outline in small steps, so that it can bend. */
+const fine = (pts, closed) => [...pts, ...(closed ? [pts[0]] : [])].flatMap((p, i, all) => (i ? Array.from({ length: 12 }, (_, k) => p.map((v, j) => all[i - 1][j] + ((v - all[i - 1][j]) * (k + 1)) / 12)) : [p]));
 const inside = (kind, list, said) => { const t = new Thing('g', {}, { kind, said }); list.forEach((k) => t.add(k)); t.base = union(list.map((k) => k.box)); return t; };
 
 // ── Exact numbers ─────────────────────────────────────────────────────────────────────────────
@@ -23,12 +27,14 @@ const asTex = (v) => { const q = fraction(v); return q ? (q.d === 1 ? String(q.n
 
 // ── Matrix ────────────────────────────────────────────────────────────────────────────────────
 class Matrix extends Thing {
-  constructor(rows, { size = 58, color: c = 'ink', augmented = 0, bars = false, spread = 1, cell = 0 }) {
+  constructor(rows, { size = 58, color: c = 'ink', augmented = 0, bars = false, spread = 1, cell = 0, label = null }) {
     super('g', {}, { kind: 'matrix' });
     if (!Array.isArray(rows?.[0]) || rows.some((r) => r.length !== rows[0].length)) throw new Error('matrix() needs rows of the same length: [[1, 2], [3, 4]]');
-    Object.assign(this, { size, spread, cell, augmented, bars, pace: 0.9 });
+    Object.assign(this, { size, spread, cell, augmented, bars, label, pace: 0.9 });
     this.cells = rows.map((r) => r.map((v) => { const t = written('math', asTex(v), { size, color: c, at: [0, 0] }); t.value = v; return this.add(t); }));
-    this.sides = ['l', 'r', ...(augmented ? ['bar'] : [])].map(() => { const t = shape('M 0 0 L 0 1 L 0 2 L 0 3', { color: bars ? c : c === 'ink' ? 'grey' : c, stroke: 4 }); return this.add(t); });
+    this.sides = ['l', 'r', ...(augmented ? ['bar'] : [])].map(() => { const t = shape('M 0 0 L 0 1 L 0 2 L 0 3', { color: bars ? c : c === 'ink' ? 'grey' : c, stroke: 4 }); t.attrs.rail = 1; return this.add(t); });
+    this.extra = { ...(bars && { bars: 1 }), ...(label != null && { label: String(label) }) };
+    if (label != null) this.tag = this.add(written('math', `${label} =`, { size, color: c, at: [0, 0] }));
     this.fit((t, x, y) => { t.p.x += x - t.cx; t.p.y += y - t.cy; t.start = { ...t.p }; }, (t, d) => { t.attrs.d = d; });
   }
   /** Where every entry and bracket goes, for entries as wide as they are now. */
@@ -43,8 +49,10 @@ class Matrix extends Thing {
     const side = (X, l) => `M ${round(X + l)} ${round(top)} L ${round(X)} ${round(top)} L ${round(X)} ${round(bottom)} L ${round(X + l)} ${round(bottom)}`;
     bracket(this.sides[0], side(shiftX - pad, lip)); bracket(this.sides[1], side(shiftX + W0 + pad, -lip));
     if (this.augmented) { const X = shiftX + (at[this.augmented - 1] + wide[this.augmented - 1] / 2 + at[this.augmented] - wide[this.augmented] / 2) / 2; bracket(this.sides[2], side(X, 0)); }
-    this.base = { left: shiftX - pad - 2, right: shiftX + W0 + pad + 2, top: top - 2, bottom: bottom + 2 };
-    this.high = high; this.said = `[${cells.map((r) => r.map((t) => String(t.value?.d > 1 ? `${t.value.n}/${t.value.d}` : t.value?.n ?? t.value)).join(' ')).join('; ')}]`;
+    const named = this.tag ? this.tag.base.right - this.tag.base.left : 0, left = shiftX - pad - (named && named + size * 0.3);
+    if (named) put(this.tag, left + named / 2, (top + bottom) / 2);
+    this.base = { left: left - 2, right: shiftX + W0 + pad + 2, top: top - 2, bottom: bottom + 2 };
+    this.high = high; this.said = `${named ? `${this.label} = ` : ''}[${cells.map((r) => r.map((t) => String(t.value?.d > 1 ? `${t.value.n}/${t.value.d}` : t.value?.n ?? t.value)).join(' ')).join('; ')}]`;
   }
   at(i, j) { const t = this.cells[i]?.[j]; if (!t) throw new Error(`at(${i}, ${j}): rows are 0 to ${this.cells.length - 1}, columns 0 to ${this.cells[0].length - 1}`); return t; }
   row(i) { this.at(i, 0); return group(this.cells[i]); }
@@ -99,7 +107,7 @@ class Matrix extends Thing {
     return this;
   }
 }
-const matrix = (rows, { name, ...o } = {}) => { only(o, 'matrix()', 'size, color, augmented, bars, spread, cell'); const m = new Matrix(rows, o); m.name = name; return m.place(placed(o) ? o : home); };
+const matrix = (rows, { name, ...o } = {}) => { only(o, 'matrix()', 'size, color, augmented, bars, spread, cell, label'); const m = new Matrix(rows, o); m.name = name ?? o.label; return m.place(placed(o) ? o : home); };
 
 // ── Axes ──────────────────────────────────────────────────────────────────────────────────────
 const nice = (span, n) => { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p; return p * (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10); };
@@ -121,7 +129,7 @@ class Axes extends Thing {
     if (labels?.[0]) put(written('math', labels[0], { size: big, color: 'grey', left: end[0] + 14, cy: end[1] }));
     if (labels?.[1]) put(written('math', labels[1], { size: big, color: 'grey', cx: tip[0], bottom: tip[1] - 10 }));
     this.base = union(list.map((k) => k.box)); list.forEach((k) => { k.attrs.quiet = 1; this.add(k); }); this.said = `axes ${labels?.[0] || 'x'} ${x.join('…')}, ${labels?.[1] || 'y'} ${y.join('…')}`;
-    this.extra = { axes: { x, y, w: width, h: height } };
+    this.extra = { axes: { x, y, w: width, h: height, ...(ticks && { numbers: 1 }) } }; this.attrs.frame = [round(width), round(height)];
   }
   px(x, y) { return [round(((num(x, 'x') - this.x[0]) / (this.x[1] - this.x[0])) * this.w), round((1 - (num(y, 'y') - this.y[0]) / (this.y[1] - this.y[0])) * this.h)]; }
   /** The point (x, y) of the graph, on the stage. */
@@ -136,14 +144,14 @@ class Axes extends Thing {
     }
     const parts = runs.filter((r) => r.length > 1);
     if (!parts.length) throw new Error(`plot(): the function is nowhere inside y from ${this.y[0]} to ${this.y[1]}`);
-    return lodge(this, shape(parts.map((r) => pathOf(r.map((p) => this.px(...p)))).join(' '), { color: c, stroke, kind: 'graph', ...o }), { data: parts.length === 1 ? parts[0] : null });
+    return lodge(this, cut(shape(parts.map((r) => pathOf(r.map((p) => this.px(...p)))).join(' '), { color: c, stroke, kind: 'graph', ...o })), { data: parts.length === 1 ? parts[0] : null });
   }
   line(a, b, { color: c = 'ink', ...o } = {}) { return this.drawn([a, b], { color: c, ...o }); }
   polygon(pts, { color: c = 'blue', fill = c, opacity = 0.35, stroke = 0, ...o } = {}) { return this.drawn(pts, { color: c, fill, opacity, stroke, ...o }, true); }
-  drawn(pts, o, closed = false) { return lodge(this, shape(pathOf(pts.map((p) => this.px(...p)), closed), o), { data: pts, closed }); }
+  drawn(pts, o, closed = false) { return lodge(this, cut(shape(pathOf(pts.map((p) => this.px(...p)), closed), o)), { data: pts, closed }); }
   curve(f, [a, b], { color: c = 'blue', stroke = 6, ...o } = {}) {
     const pts = Array.from({ length: 121 }, (_, i) => f(a + ((b - a) * i) / 120));
-    return lodge(this, shape(pathOf(pts.map((p) => this.px(...p))), { color: c, stroke, kind: 'graph', ...o }), { data: pts });
+    return lodge(this, cut(shape(pathOf(pts.map((p) => this.px(...p))), { color: c, stroke, kind: 'graph', ...o })), { data: pts });
   }
   /** What lies between a function and the axis, or between two functions. */
   area(f, { from = this.x[0], to = this.x[1], under = () => 0, color: c = 'blue', opacity = 0.3, ...o } = {}) {
@@ -151,10 +159,10 @@ class Axes extends Thing {
     const t = this.drawn(pts, { fill: c, stroke: 0, opacity, behind: true, ...o }, true);
     t.how = 'fade'; return t;
   }
-  arrow(a, b, { color: c = 'orange', stroke = 7, ...o } = {}) { return lodge(this, arrow(this.px(...a), this.px(...b), { color: c, stroke, pad: 0, ...o }), { data: [a, b] }); }
+  arrow(a, b, { color: c = 'orange', stroke = 7, ...o } = {}) { return lodge(this, arrow(this.px(...a), this.px(...b), { color: c, stroke, pad: 0, ...o }), { data: [a, b], tip: true }); }
   /** A vector [x, y] from the origin, or from a point. */
   vector(v, { from = [0, 0], ...o } = {}) { return this.arrow(from, [from[0] + v[0], from[1] + v[1]], o); }
-  dot(x, y, { color: c = 'yellow', r = 11, ...o } = {}) { return lodge(this, dot(this.px(x, y), { color: c, r, ...o }), { data: [[x, y]] }); }
+  dot(x, y, { color: c = 'yellow', r = 11, ...o } = {}) { return lodge(this, dot(this.px(x, y), { color: c, r, ...o }), { data: [[x, y]], tip: true }); }
   /** Words or TeX ($…$) beside a point of the graph, where there is room when it is shown; or always on one side: right, left, above, below, center. */
   label(str, [x, y], { side = null, size = 36, gap = 16, color: c = 'ink', ...o } = {}) {
     const [a, b] = this.px(x, y);
@@ -169,22 +177,30 @@ class Axes extends Thing {
     const pts = spots.filter((p) => p.every(Number.isFinite) && Math.hypot(p[2], p[3]) > 1e-9), big = max || Math.max(...pts.map((p) => Math.hypot(p[2], p[3]))), k = scale || (0.85 * s) / big;
     return group(pts.map(([x, y, u, v]) => { const n = Math.min(1, big / Math.hypot(u, v)); return this.arrow([x, y], [x + u * k * n, y + v * k * n], { color: c, stroke: 4, opacity: 0.45 + 0.55 * Math.min(1, Math.hypot(u, v) / big) }); }));
   }
-  /** The lines of the grid, as things of their own: transform() bends them. */
-  grid({ step: by = null, color: c = 'faint', stroke = 2, reach = 1 } = {}) {
-    const s = by || nice(this.x[1] - this.x[0], 10), [x0, x1] = [this.x[0] * reach, this.x[1] * reach], [y0, y1] = [this.y[0] * reach, this.y[1] * reach], o = { color: c, stroke, behind: true };
-    return group(...steps(x0, x1, s).map((x) => this.drawn([[x, y0], [x, y1]], o)), ...steps(y0, y1, s).map((y) => this.drawn([[x0, y], [x1, y]], o)));
+  /** The lines of the grid, as things of their own: transform() bends them. They go on beyond the edge, where they are not seen,
+   *  so that the plane is still full of them when it has shrunk or turned. */
+  grid({ step: by = null, color: c = 'faint', stroke = 2 } = {}) {
+    const s = by || nice(this.x[1] - this.x[0], 10), wide = ([a, b]) => [a - (b - a) / 2, b + (b - a) / 2], [x0, x1] = wide(this.x), [y0, y1] = wide(this.y);
+    const list = [...steps(x0, x1, s).map((x) => [[x, y0], [x, y1]]), ...steps(y0, y1, s).map((y) => [[x0, y], [x1, y]])].map((ends) => this.drawn(ends, { color: c, stroke, behind: true }));
+    list.forEach((t) => { t.attrs.quiet = 1; });
+    return group(list);
   }
   /** Moves everything drawn in the axes by a matrix [[a, b], [c, d]] or a function (x, y) → [x, y]: the plane bends as you watch.
-   *  One transform follows on another; `fresh` starts from where each thing was drawn, whatever happened since. */
+   *  One transform follows on another, and inside over() each moment starts from where things stood when that began; `fresh` starts
+   *  from where each thing was drawn, whatever happened since. */
   transform(m, { fresh = false, ...opts } = {}) {
     const f = typeof m === 'function' ? m : (x, y) => [m[0][0] * x + m[0][1] * y, m[1][0] * x + m[1][1] * y];
     step(opts, 2, (o) => { for (const t of this.guests) {
       if (t.data) {
         t.first ||= t.data;
-        t.data = (fresh ? t.first : t.data).map((p) => f(...p)); const px = t.data.map((p) => this.px(...p));
+        if (typeof m === 'function' && t.attrs.cut && t.data.length < 12) {
+          [t.first, t.data] = [t.first, t.data].map((pts) => fine(pts, t.closed));
+          if (o.dur) t.go('d', pathOf(t.data.map((p) => this.px(...p)), t.closed), { ...o, dur: 0 });
+        }
+        t.data = (fresh ? t.first : began(t, t.data)).map((p) => f(...p)); const px = t.data.map((p) => this.px(...p));
         if (t.kind === 'dot') { t.go('x', px[0][0] - t.pivot[0], o); t.go('y', px[0][1] - t.pivot[1], o); } else if (t.type === 'a') t.go('pts', px, o); else t.go('d', pathOf(px, t.closed), o);
         if (t.kind !== 'dot') { const xs = px.map((p) => p[0]), ys = px.map((p) => p[1]); t.base = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }; }
-      } else if (t.spot) { t.first ||= t.spot; const a = this.px(...t.spot), b = this.px(...(t.spot = f(...(fresh ? t.first : t.spot)))); t.go('x', t.p.x + b[0] - a[0], o); t.go('y', t.p.y + b[1] - a[1], o); }
+      } else if (t.spot) { t.first ||= t.spot; const a = this.px(...t.spot), b = this.px(...(t.spot = f(...(fresh ? t.first : began(t, t.spot))))); t.go('x', t.p.x + b[0] - a[0], o); t.go('y', t.p.y + b[1] - a[1], o); }
     } });
     return this;
   }
