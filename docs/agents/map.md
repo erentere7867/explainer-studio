@@ -88,9 +88,12 @@ bar), `notify.js` (push).
   `.scroll` (named `page`), near the end of `app.css`. An upright iPad shows a lesson's parts and the tutor side by side.
 - A page with its own large title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules
   are in `docs/agents/standards.md` (UI).
+- `i18n.js` has the words in the student's language: t`Go on with ${n} courses` looks the English text up in `words-tr.js` (a test names
+  what is missing). So far the first run is written with it; other screens are in English, with courses and topics by their translated names.
 - The first run asks one question at a time; `order()` in `onboarding.js` says which ones an answer leads to. What the tutor says to an
   answer is written there, so it costs nothing; the usual courses, a course's topics, the first look at a field and a path are asked for
-  while the student answers the next question (`/api/setup/*`). What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
+  while the student answers the next question (`/api/setup/*`). What is typed is searched on the page (`matches` in `i18n.js`), then by the
+  server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
@@ -106,6 +109,9 @@ bar), `notify.js` (push).
 - What there is to learn, for a student who has not said: `curriculum.mjs` (the usual courses of a degree or a school year, what a course
   covers, what a field is, and a path into it from zero). Each is one model call, kept for everybody. A path is a subject of its own ("Computer
   science from zero") whose ideas are its steps, in order; no other name is ever filed under them.
+- Everything is kept under its English name. `names.mjs` has what courses and topics are called in another language (translated once, for
+  everybody, and found by that name too) and what someone means who types one; `kept.mjs` asks the model once and keeps the answer. The
+  agent is given the English names. What a student's class has covered is a `met` event: the plan checks it before it teaches any of it again.
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or

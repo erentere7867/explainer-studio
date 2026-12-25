@@ -17,11 +17,16 @@ import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
+import { openKept } from './kept.mjs';
+import { openNames, sentenceCase } from './names.mjs';
 import { openMemory } from './memory.mjs';
 import { openPractice } from './practice.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { slipText } from './public/js/judge.js';
 import { shownItems } from './routes/agent.mjs';
+import { LOOKS } from './public/js/first-looks.js';
+import { matches } from './public/js/i18n.js';
+import turkish from './public/js/words-tr.js';
 import { startStubModel } from './stub-model.mjs';
 import { createStudy } from './study.mjs';
 
@@ -91,7 +96,7 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
 test('a path from zero is made once, keeps its order, and no other name is filed under its steps', async () => {
   const model = await startStubModel();
   try {
-    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), paths = createCurriculum({ db, llm: model.model, ideas, memory });
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), kept = openKept(db, { llm: model.model }), paths = createCurriculum({ kept, ideas, memory, names: openNames(db, { kept, ideas }) });
     const mine = await paths.begin('u', 'Chess'), names = mine.ideas.map(ideas.nameOf);
     assert.deepEqual([mine.name, names[0], names[3], ideas.get(mine.ideas[0]).subject], ['Chess from zero', 'What chess is', 'Make it remember: variables', 'Chess from zero']);
     const theirs = await paths.begin('v', 'chess');
@@ -106,14 +111,38 @@ test('a path from zero is made once, keeps its order, and no other name is filed
 test('the usual courses and what a course covers are asked for once and kept for everybody', async () => {
   const model = await startStubModel();
   try {
-    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), c = createCurriculum({ db, llm: model.model, ideas, memory }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), kept = openKept(db, { llm: model.model }), names = openNames(db, { kept, ideas }), c = createCurriculum({ kept, ideas, memory, names }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
     const [a, b] = await Promise.all([c.usual('u', ee), c.usual('v', ee)]);
     assert.deepEqual([a['1'][0], b, model.asked.length], ['Linear algebra', a, 1]);
     for (const who of ['u', 'v']) { memory.setProfile(who, { level: 'university' }); memory.addCourse(who, { name: 'Linear algebra' }); await c.outline(who, 'Türkiye'); }
     assert.equal(memory.courses('v')[0].ideas.map(ideas.nameOf)[1], 'Matrix multiplication');
     assert.equal(model.asked.filter((x) => x.messages[0].content.startsWith('You plan what a course covers')).length, 1);
-    assert.equal(await c.match('u', { question: 'What brings you here?', options: ['Learn something new', 'Pass my exams'], text: 'exams next week' }), 'Pass my exams');
+    // A name is translated once, shown in the student's language, and found by the word they use for it.
+    await c.name('v', 'tr');
+    const asked = model.asked.length;
+    await c.name('u', 'tr');
+    assert.deepEqual([names.shown('Linear algebra', 'tr'), names.shown('linear ALGEBRA', 'tr'), names.shown('Linear algebra', 'en'), ideas.nameOf(ideas.find('determinantlar')), model.asked.length], ['Lineer cebir', 'Lineer cebir', 'Linear algebra', 'Determinants', asked]);
+    assert.deepEqual([await names.search('u', 'course', 'Lineer  Ceb'), await names.search('u', 'course', 'lineer ceb'), model.asked.length], [['Linear algebra'], ['Linear algebra'], asked + 1]);
   } finally { model.close(); }
+});
+
+test('what a class has covered is checked first, and only what did not stick is taught again', () => {
+  const at = Date.now(), order = ['a', 'b', 'c', 'd'], states = new Map(['a', 'b'].map((id) => [id, step(null, { kind: 'met', on: true, at })])), plan = (st) => nextSteps({ courses: [{ id: 'k', name: 'Physics', ideas: order }], states: st, nameOf: (id) => id, today: '2026-12-25', now: at, minutes: 60 }).days[0].steps;
+  assert.deepEqual(plan(states).slice(0, 2).map((s) => [s.kind, s.check || false, s.ideas.join('')]), [['practice', true, 'ab'], ['lesson', false, 'c']]);
+  const wrong = new Map([...states, ['a', step(states.get('a'), { kind: 'answer', o: 0, mc: true, at })], ['b', step(states.get('b'), { kind: 'answer', o: 1, at })]]);
+  assert.deepEqual(plan(wrong).filter((s) => s.kind === 'lesson').map((s) => s.ideas[0])[0], 'a'); // and nothing on b
+  assert.equal(statusOf(step(states.get('a'), { kind: 'met', on: false, at }), at), 'new'); // taken back
+});
+
+test('typing finds a name in any language, shortened or with a slip, and every word of the first run is there in Turkish', () => {
+  assert.deepEqual([['lin alg', 'Linear algebra'], ['OZDEGER', 'Özdeğerler ve özvektörler'], ['calclus', 'Calculus'], ['istatistik', 'İstatistik'], ['chem', 'Physics']].map(([typed, name]) => matches(typed, name) != null), [true, true, true, true, false]);
+  assert.deepEqual(['Electrical Engineering', 'Turkish Literature', 'AI'].map(sentenceCase), ['Electrical engineering', 'Turkish literature', 'AI']);
+  const source = readFileSync(new URL('./public/js/onboarding.js', import.meta.url), 'utf8'), keys = new Set();
+  for (const [, text] of source.matchAll(/\bt`((?:[^`$]|\$\{(?:[^{}]|\{[^}]*\})*\}|\$)*)`/g)) { let i = 0; keys.add(text.replace(/\$\{(?:[^{}]|\{[^}]*\})*\}/g, () => `{${i++}}`)); }
+  for (const line of source.split('\n')) if (/^const (GOAL|SCHOOL|YEAR|WHY|QUESTION|OPEN|HINT) =/.test(line)) for (const [, text] of line.matchAll(/'((?:[^'\\]|\\.)*)'/g)) if (/ /.test(text) && !['Electrical engineering', 'Computer science'].includes(text)) keys.add(text);
+  for (const { seen, is } of Object.values(LOOKS)) keys.add(seen).add(is);
+  assert.ok(keys.size > 150);
+  assert.deepEqual([...keys].filter((k) => !(k in turkish)), []);
 });
 
 test('an account that goes takes what its courses covered along, and leaves everyone else’s', () => {

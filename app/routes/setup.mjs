@@ -1,21 +1,36 @@
-// /api/setup: what the first run asks while the student answers it (app/curriculum.mjs).
+// /api/setup: what the first run asks for while the student answers it. Every name in an answer comes with what it is called in
+// their language: { …, names: { english: shown } }.
 import { quotaCheck } from '../entitlements.mjs';
+import { understand } from '../first-run.mjs';
 import { clampTz, httpError, readJson, reply } from '../http.mjs';
+import { dayOf } from '../learner.mjs';
+import { LANGUAGES } from '../memory.mjs';
+import { COURSES, FIELDS, MAJORS, MORE_FIELDS } from '../public/js/catalog.js';
 import { clip } from '../sqlite.mjs';
 
-export function createSetupRoutes({ db, curriculum }) {
+const KINDS = ['course', 'major', 'field', 'target'];
+
+export function createSetupRoutes({ db, kept, names, curriculum, memory }) {
   const DO = {
-    usual: async (user, b) => ({ courses: b.of && b.keys.length ? await curriculum.usual(user.id, b) : null }),
-    outline: async (user, b) => { await curriculum.outline(user.id, b.country); return { ok: true }; },
-    match: async (user, b) => ({ option: b.text && b.options.length ? await curriculum.match(user.id, b) : '' }),
-    look: async (user, b) => ({ look: b.of ? await curriculum.look(user.id, b.of) : null }),
-    path: async (user, b) => { if (!b.text) throw httpError(400, 'Say what you want to learn.'); return { course: (await curriculum.begin(user.id, b.text, b.tz)).id }; },
+    /** What the lists of the page are called in this language. */
+    names: async (uid, b) => ({ names: await names.learn(uid, [...FIELDS, ...MORE_FIELDS, ...MAJORS, ...COURSES], b.lang) }),
+    search: async (uid, b) => { const found = b.text && KINDS.includes(b.kind) ? await names.search(uid, b.kind, b.text) : []; return { found, names: b.kind === 'target' ? {} : await names.learn(uid, found, b.lang) }; },
+    usual: async (uid, b) => { const courses = b.of && b.keys.length ? await curriculum.usual(uid, b) : null; return { courses, names: await names.learn(uid, Object.values(courses || {}).flat(), b.lang) }; },
+    outline: async (uid, b) => { await curriculum.outline(uid, b.country, b.lang); return { ok: true }; },
+    look: async (uid, b) => ({ look: b.of ? await curriculum.look(uid, b.of, b.lang) : null }),
+    path: async (uid, b) => { if (!b.text) throw httpError(400, 'Say what you want to learn.'); const course = await curriculum.begin(uid, b.text, b.tz); await curriculum.name(uid, b.lang); return { course: course.id }; },
+    understand: async (uid, b, raw) => {
+      if (!b.text) throw httpError(400, 'say something');
+      const r = await understand(kept, uid, { asking: clip(raw.asking, 300, true), known: clip(raw.known, 800, true), courses: clip(raw.courses, 800, true), topics: clip(raw.topics, 6000), grades: b.grades, tracks: b.keys, today: dayOf(b.tz), language: b.lang, message: b.text });
+      return { ...r, names: await names.learn(uid, [...r.add, r.set.major, r.set.field].filter(Boolean), b.lang) };
+    },
   };
   return async function handleSetupRoute(req, res, url, user) {
     const what = /^\/api\/setup\/(\w+)$/.exec(url.pathname)?.[1];
     if (!Object.hasOwn(DO, what ?? '') || req.method !== 'POST') return false;
-    const quota = quotaCheck(db, user, 'practice'), b = await readJson(req, 16 * 1024), list = (v) => (Array.isArray(v) ? v : []).map((x) => clip(x, 60, true)).filter(Boolean).slice(0, 8);
+    const quota = quotaCheck(db, user, 'practice'), raw = await readJson(req, 32 * 1024), list = (v) => (Array.isArray(v) ? v : []).map((x) => clip(x, 60, true)).filter(Boolean).slice(0, 8);
     if (!quota.ok) throw httpError(quota.status, quota.error);
-    return reply(res, 200, await DO[what](user, { country: clip(b.country, 40, true) || 'any country', school: b.school === true, of: clip(b.of, 80, true), keys: list(b.keys), options: list(b.options), question: clip(b.question, 120, true), text: clip(b.text, 400, true), tz: clampTz(b.tz) }));
+    const b = { country: clip(raw.country, 40, true) || 'any country', school: raw.school === true, of: clip(raw.of, 80, true), kind: raw.kind, keys: list(raw.keys), grades: list(raw.grades), text: clip(raw.text, 600, true), tz: clampTz(raw.tz), lang: Object.hasOwn(LANGUAGES, raw.lang) ? raw.lang : memory.languageOf(user.id) };
+    return reply(res, 200, await DO[what](user.id, b, raw));
   };
 }
