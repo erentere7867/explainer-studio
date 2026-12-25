@@ -5,7 +5,7 @@ import { dayOf } from './learner.mjs';
 import { clip, openSqlite } from './sqlite.mjs';
 
 export const LEVELS = { 'high-school': 'High school', university: 'University', self: 'On my own' };
-export const GOALS = { exam: 'Pass an exam', class: 'Keep up with class', homework: 'Help with homework', learn: 'Learn something new' };
+export const GOALS = { learn: 'Learn something new', exam: 'Pass my exams', homework: 'Get help with homework', top: 'Be the top student' };
 export const LANGUAGES = { en: 'English', tr: 'Turkish' };
 export const KINDS = { midterm: 'Midterm', final: 'Final', quiz: 'Quiz', exam: 'Exam' };
 export const NOTE_CHARS = 200, NOTES_CHARS = 1200;
@@ -105,7 +105,7 @@ export function openMemory(dbArg) {
       if (p.level !== before) p.year = null;
       if (has('year')) {
         const y = patch.year === '' || patch.year == null ? null : Number(patch.year);
-        if (y !== null && !(Number.isInteger(y) && y >= 1 && y <= 12)) throw fail('the year must be a whole number from 1 to 12');
+        if (y !== null && !(Number.isInteger(y) && y >= 1 && y <= 13)) throw fail('the year must be a whole number from 1 to 13');
         p.year = y;
       }
       if (has('major')) p.major = clip(patch.major, 80);

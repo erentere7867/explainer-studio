@@ -43,12 +43,6 @@ export function createAccountRoutes({ db, jobs, auth, billing }) {
       const { plan, credits, usage } = accountSummary(db, user);
       return reply(res, 200, { plan, credits, usage, events: db.listUsageEvents(user.id, 100) });
     }
-    if (p === '/api/dev/metrics' && req.method === 'GET') {
-      if (!isOwner(user)) return reply(res, 403, { error: 'owner only' });
-      const days = Math.max(0, Math.min(365, Number(url.searchParams.get('days')) || 30));
-      const since = days ? Date.now() - days * 86400e3 : 0;
-      return reply(res, 200, db.metrics(since));
-    }
     return false;
   };
 }

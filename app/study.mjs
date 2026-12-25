@@ -25,7 +25,14 @@ export function createStudy({ learner, memory, ideas, jobs, lessons }) {
     return { today, now, states, slips, courses, plan, ideas: list };
   }
 
+  /** How far they are on a path from zero, or null for any other course. */
+  function onPath(c, states) {
+    if (!ideas.path(lessons.subjectOf(c)).length) return null;
+    return { steps: c.ideas.length, done: c.ideas.filter((id) => states.get(id)?.watched || states.get(id)?.tries).length };
+  }
+
   return {
+    onPath: (user, c) => onPath(c, learner.states(uidOf(user))),
     course: (user, id) => memory.course(uidOf(user), id),
     /** The past exams read for a course. */
     papers: (user, courseId) => jobs.listForUser(user).filter((j) => j.courseId === courseId && j.paper && j.status === 'ready'),
@@ -56,8 +63,8 @@ export function createStudy({ learner, memory, ideas, jobs, lessons }) {
     },
     /** Today and the days ahead in words, for the agent. */
     nextInWords(user, tz = 0) {
-      const { plan, courses, today } = look(user, tz), day = (d) => (d.date === today ? 'Today' : d.date);
-      return [...courses.filter((c) => plan.ready[c.id] != null).map((c) => { const e = upcoming(c.exams, today)[0]; return `${c.name}: ${plan.ready[c.id]}% ready${e ? `, ${examLabel(e).toLowerCase()} on ${e.date} (${Math.round((Date.parse(e.date) - Date.parse(today)) / DAY)} days)` : ''}.`; }),
+      const { plan, courses, today, states } = look(user, tz), day = (d) => (d.date === today ? 'Today' : d.date);
+      return [...courses.filter((c) => plan.ready[c.id] != null).map((c) => { const e = upcoming(c.exams, today)[0], path = onPath(c, states); return `${c.name}: ${path ? `${path.done} of ${path.steps} steps done` : `${plan.ready[c.id]}% ready`}${e ? `, ${examLabel(e).toLowerCase()} on ${e.date} (${Math.round((Date.parse(e.date) - Date.parse(today)) / DAY)} days)` : ''}.`; }),
         ...courses.filter((c) => !c.ideas.length).map((c) => { const e = upcoming(c.exams, today)[0]; return `${c.name} [${c.id}]${e ? ` (${examLabel(e).toLowerCase()} on ${e.date})` : ''} does not say what it covers, so nothing is planned for it. Fill it in now with course (covers: what it usually covers, in teaching order), and tell them what you assumed.`; }),
         ...plan.days.filter((d) => d.steps.length).slice(0, 7).map((d) => `${day(d)} (${d.minutes} min): ${d.steps.map((s) => `${s.title} [${s.kind}${s.ideas.length === 1 ? ` ${s.ideas[0]}` : ''}] (${s.why})`).join('; ')}.`),
         plan.left.length ? `Does not fit before the exam, left out on purpose: ${plan.left.slice(0, 8).map((x) => nameOf(x.idea)).join(', ')}.` : ''].filter(Boolean).join('\n') || 'Nothing is planned: there is no course yet and nothing was practised. Ask what they are studying and when its exam is, and set it up.';

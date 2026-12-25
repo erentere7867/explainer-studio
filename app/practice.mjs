@@ -52,13 +52,14 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
    * mode: practice | review | exam (an exam gives no hints and is marked at the end). `like`: how their course is examined
    * (study.examined); its questions are then written after the real ones, and only those are used.
    */
-  async function start(user, { ideas: about = [], mode = 'practice', count = 4, title = '', lesson = null, course = '', like = null, minutes = null, signal, onQuestion = () => {} }) {
-    const uid = user.id, states = learner.states(uid), now = Date.now(), language = memory.get(uid).profile.language;
+  async function start(user, { ideas: about = [], mode = 'practice', count = 4, title = '', lesson = null, course = '', taught = '', like = null, minutes = null, signal, onQuestion = () => {} }) {
+    const uid = user.id, states = learner.states(uid), now = Date.now(), { language, goal } = memory.get(uid).profile;
     if (!about.length) throw httpError(400, 'Name an idea to practise.');
     const round = { id: randomBytes(5).toString('hex'), at: now, mode, title, course, ideas: about, questions: [] };
     const ok = allow(user), own = lesson?.key || (ok.ok && like?.key) || '', choices = own === like?.key ? like.choices : null;
     const pick = (easy) => choices ?? (mode !== 'exam' && easy);
-    const levelOf = (id) => { const m = mastery(states.get(id), now); return m < 0.4 ? 1 : m < 0.75 ? 2 : 3; };
+    // Who wants to be the top student gets harder questions, and no choices to lean on.
+    const levelOf = (id) => { const m = mastery(states.get(id), now); return Math.min(3, (m < 0.4 ? 1 : m < 0.75 ? 2 : 3) + (goal === 'top' ? 1 : 0)); };
     const before = recent(uid), askedTexts = before.flatMap((r) => r.questions.map((x) => x.text)), lately = new Map(before.slice(0, 4).flatMap((r) => r.questions.map((x) => [x.from, 1])));
     // Questions are written side by side, so several can be ready for the last place: only one gets it.
     const give = async (x) => { if (round.questions.length >= count) return; round.questions.push(x); save(uid, round); await onQuestion(shown(x), round); };
@@ -92,7 +93,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
           const spare = [], add = async (row) => { const x = await draw(row, { mc: pick(round.questions.length % 2 === 0) }); if (x) await give(x); };
           const w = await writeTemplates({ llm, n: missing, signal, log,
             request: questionRequest({ ideas: wanted.map(ideas.nameOf), level: levelOf(wanted[0]), asked: askedTexts, learner: standing({ states, slips: learner.slips(uid), nameOf: ideas.nameOf, now }),
-              about: `${title}${course ? ` (${course})` : ''}.${language2}`, ...(lesson ? { method: lesson.method } : choices != null && { like }) }),
+              about: `${title}${course ? ` (${course})` : ''}.${language2}${taught && ` The student started from nothing and knows only what these lessons showed; ask nothing else: ${taught}`}`, ...(lesson ? { method: lesson.method } : choices != null && { like }) }),
             onTemplate: async (t) => {
               const id = wanted.find((x) => ideas.find(t.idea) === x || ideas.nameOf(x).toLowerCase() === t.idea.toLowerCase()) || wanted[0];
               const row = { id: keep(t, { idea: id, level: levelOf(id), language, lesson: own }), idea: id, body: JSON.stringify(t) };
@@ -210,8 +211,9 @@ export function createPracticeRoutes({ practice, ideas, learner, study, lessons 
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);
       const n = Math.max(1, Math.min(12, Number(body.count) || (mode === 'exam' ? 8 : Math.max(4, Math.min(6, about.length)))));
       const title = clip(body.title, 80) || (about.length === 1 ? ideas.nameOf(about[0]) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
+      const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(user.id, id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
       const like = course && !lesson ? study.examined(user, course.id, about) : null;
-      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
+      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
         onQuestion: (question, round) => write({ type: 'question', round: round.id, question }) }) });
     } catch (e) {
       if (!e.status && !abort.signal.aborted) console.error(`practice: ${e.stack || e.message}`);

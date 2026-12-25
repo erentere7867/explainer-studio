@@ -16,3 +16,5 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-24 | The same model on its own in opencode, free choice of tools: a 15-minute video on determinants with practice and a cheat sheet, plus ≈ $0.41 on Modal for drawing it | ≈ $0.256 |
 | 2026-12-24 | Determinants again with all parts written in one turn and corrected at low effort: 9:29 long, 48 turns instead of 125, 17 minutes instead of 24 | ≈ $0.213 |
 | 2026-12-24 | Diagonalisation after a new example, plan and colours: stopped in its draft when the account was empty | ≈ $0.07 |
+| 2026-12-25 | Planning a path from zero (app/curriculum.mjs): ten wishes over three wordings of its prompt | ≈ $0.024 |
+| 2026-12-25 | The questions of the first run (usual courses, course topics, first look at a field, matching an answer), twice each, and reading an exam timetable | ≈ $0.045 |
