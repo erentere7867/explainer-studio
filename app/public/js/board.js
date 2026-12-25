@@ -132,10 +132,18 @@ export function createBoard({ host, stage, onTap, onPinch, onTurn, onLoop, onInk
   const changed = () => listeners.forEach((f) => f());
   const asStroke = (c) => ({ tool: c.kind === 'hl' ? 'hl' : 'pen', color: c.kind === 'hl' ? hlColor : color, w: c.width, pen: c.pen, pts: c.pts });
 
+  // A stroke's points are never changed once it is on the board: an edit makes a new array, so its drawn path stays true.
+  // Kept for the part on screen only: a path takes about 10 KB.
+  let drawnInk = new WeakMap();
+  function pathOf(s) {
+    if (!drawnInk.has(s.pts)) drawnInk.set(s.pts, svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) }));
+    return drawnInk.get(s.pts);
+  }
   function drawInk(list = strokes()) {
-    const paths = document.createDocumentFragment();
-    for (const s of list) paths.append(svg('path', { d: strokePath(s), fill: s.color, 'fill-opacity': strokeOpacity(s) }));
-    inkG.replaceChildren(paths);
+    const paths = list.map(pathOf), keep = new Set(paths);
+    for (const el of [...inkG.children]) if (!keep.has(el)) el.remove();
+    let at = inkG.firstChild;
+    for (const el of paths) if (el === at) at = at.nextSibling; else inkG.insertBefore(el, at);
   }
   function setStrokes(list) {
     undo.push([boardId, strokes()]);
@@ -384,7 +392,7 @@ export function createBoard({ host, stage, onTap, onPinch, onTurn, onLoop, onInk
     setBoard(id) {
       if (id === boardId) return;
       if (cur?.kind === 'eraser') { finishErase(cur.erased); cur = null; }
-      boardId = id; drawInk(); marksG.replaceChildren(); drawn = null; liveG.replaceChildren();
+      boardId = id; drawnInk = new WeakMap(); drawInk(); marksG.replaceChildren(); drawn = null; liveG.replaceChildren();
     },
     setInk(all) {
       hydrated = true;
