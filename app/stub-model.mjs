@@ -18,7 +18,12 @@ export function answer({ messages, tools }) {
   }
   if (system.startsWith('You know what students take')) { const keys = /^KEYS[^:]*: (.+)$/m.exec(said)[1].split(', '); return { text: JSON.stringify(Object.fromEntries(keys.map((k) => [k, ['Linear algebra', 'Calculus', 'Physics', 'Circuit theory', 'Programming in C', 'General chemistry']]))) }; }
   if (system.startsWith('You plan what a course covers')) { const name = /^COURSE: (.+)$/m.exec(said)[1]; return { text: JSON.stringify({ topics: name === 'Linear algebra' ? ['Systems of linear equations', 'Matrix multiplication', 'Determinants', 'Eigenvalues'] : [`Basics of ${name.toLowerCase()}`, `Methods of ${name.toLowerCase()}`, `Problems in ${name.toLowerCase()}`] }) }; }
-  if (system.startsWith('A student was asked a question')) { const text = said.split('THE STUDENT: ').at(-1); return { text: JSON.stringify({ option: said.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2)).find((x) => x.toLowerCase().split(' ').some((w) => w.length > 3 && text.toLowerCase().includes(w.replace(/s$/, '')))) || '' }) }; }
+  if (system.startsWith('You translate the names')) return { text: JSON.stringify(Object.fromEntries([...said.matchAll(/^(\d+)\. (.+)$/gm)].map(([, n, name]) => [n, { 'Linear algebra': 'Lineer cebir', Physics: 'Fizik', Medicine: 'Tıp', Determinants: 'Determinantlar' }[name] || name]))) };
+  if (system.startsWith('A student types into the search box')) return { text: JSON.stringify({ names: /lineer|cebir/i.test(said.split('THEY TYPED:')[1]) ? ['Linear algebra'] : [] }) };
+  if (system.startsWith('You are the tutor of a study app, meeting')) {
+    const text = said.split('THE STUDENT WRITES: ').at(-1), exam = /(physics|linear algebra) (?:is )?on (\d{4}-\d\d-\d\d)/i.exec(text), sat = (x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase(), seen = /physics.*topic (\d+)/i.exec(text), add = /add (\w+)/i.exec(text);
+    return { text: JSON.stringify({ set: { ...(/exam/i.test(text) && !exam && { goal: 'exam' }), ...(/medicine/i.test(text) && { major: 'Medicine', school: 'university' }), ...(/2nd year/i.test(text) && { year: 2 }) }, add: add ? [sat(add[1])] : [], remove: [], exams: exam ? [{ course: sat(exam[1]), date: exam[2] }] : [], seen: seen ? [{ course: 'Physics', upto: Number(seen[1]) }] : [], skip: /skip/i.test(text), say: `Understood: ${text.slice(0, 60)}.` }) };
+  }
   if (system.startsWith('Someone wants to learn a field')) { const f = said.split(': ').at(-1); return { text: JSON.stringify({ seen: `You have met ${f.toLowerCase()} more often than you think.`, is: `${f} is about seeing how it works.` }) }; }
   if (system.startsWith('You write practice questions')) {
     const n = Number(/Write (\d+) question/.exec(said)?.[1]) || 1, ideas = (/IDEAS[^:]*: (.+)/.exec(said)?.[1] || 'Forces').split('; ');
@@ -63,7 +68,7 @@ export function startStubModel({ port = 0, reply = () => null } = {}) {
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     asked.push(body);
-    const a = reply(body) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
+    const a = (await reply(body)) || answer(body), send = (choice, extra = {}) => res.write(`data: ${JSON.stringify({ choices: choice ? [choice] : [], ...extra })}\n\n`);
     if (a.status) { res.writeHead(a.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'stub' })); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     if (a.reasoning) send({ delta: { reasoning_content: a.reasoning } });

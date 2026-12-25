@@ -23,11 +23,13 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 **Five things carry the app.** Understand them before changing how it works:
 - **An idea** ("Gauss's law") is the one name for something to learn. Lessons, practice, courses, the plan and what a
   student knows all point at idea ids. `app/ideas.mjs` turns any wording into an idea: known wordings from the database, new
-  ones by one model call, whose answer is kept for every student.
+  ones by one model call that sees every idea, whose answer is kept for every student. These calls run one after another
+  (one waits 3 s at most). A name no model could file is kept as an idea of its own (`by = 'student'`) and filed the next time it comes up.
 - **A lesson** belongs to a topic (an idea in a subject), not to a student: it is made once, by an agent, and everyone gets the
   same one. Only a student's own problems and the versions they ask for are theirs. Its quiz comes after it.
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
-  student knows and what is fading. Nothing else stores mastery.
+  student knows and what is fading. Nothing else stores mastery. The logs of the students seen last stay in memory (`HELD`), so only
+  its `record` may write events.
 - **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order, from its ideas,
   the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
@@ -88,9 +90,12 @@ bar), `notify.js` (push).
   `.scroll` (named `page`), near the end of `app.css`. An upright iPad shows a lesson's parts and the tutor side by side.
 - A page with its own large title passes `large` to `topBar`, which shows it in the bar once it has scrolled away. The visual rules
   are in `docs/agents/standards.md` (UI).
+- `i18n.js` has the words in the student's language: t`Go on with ${n} courses` looks the English text up in `words-tr.js` (a test names
+  what is missing). So far the first run is written with it; other screens are in English, with courses and topics by their translated names.
 - The first run asks one question at a time; `order()` in `onboarding.js` says which ones an answer leads to. What the tutor says to an
   answer is written there, so it costs nothing; the usual courses, a course's topics, the first look at a field and a path are asked for
-  while the student answers the next question (`/api/setup/*`). What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
+  while the student answers the next question (`/api/setup/*`). What is typed is searched on the page (`matches` in `i18n.js`), then by the
+  server (`names.search`); a sentence goes to `first-run.mjs`, which says what it answers and changes, and `tell()` does it. What differs by country (grades, tracks, entrance exams) is in `catalog.js`.
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
   tricks.
@@ -106,6 +111,9 @@ bar), `notify.js` (push).
 - What there is to learn, for a student who has not said: `curriculum.mjs` (the usual courses of a degree or a school year, what a course
   covers, what a field is, and a path into it from zero). Each is one model call, kept for everybody. A path is a subject of its own ("Computer
   science from zero") whose ideas are its steps, in order; no other name is ever filed under them.
+- Everything is kept under its English name. `names.mjs` has what courses and topics are called in another language (translated once, for
+  everybody, and found by that name too) and what someone means who types one; `kept.mjs` asks the model once and keeps the answer. The
+  agent is given the English names. What a student's class has covered is a `met` event: the plan checks it before it teaches any of it again.
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. When a course has a past exam or
@@ -115,7 +123,9 @@ bar), `notify.js` (push).
   up when a round leaves them few unseen ones. One idea at a time, at most twice ever per idea, language and level (`question_fills`), paid by the
   app, and not in DeepSeek's double hours, over the daily budget, without credit or while the owner has it switched off. A student's own writing on the idea stops it.
 - Lessons: `lessons.mjs` is the library. A topic has one lesson per subject; the first student to need it has it made, and the
-  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double, and not while the owner has it switched off). It writes the maker's brief
+  next three of everyone's plan are made ahead, for a credit each (`ahead`, called whenever a page asks for the plan; not in the hours DeepSeek costs double, and not while the owner has it switched off). One that
+  failed is made again ahead of time at most twice (`lesson_retries`), at no further credit. The same problem asked by two
+  students is one lesson, also while it is being made. `lessons.mjs` writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
   work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
@@ -152,7 +162,8 @@ of it. `engine/lesson/prompts/stage.md` is the whole guide to it (the maker read
 **Where:** `author.js` is what that code can call (things, places, motion, `say`), and `record()`, which runs the parts and returns
 everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D space, tables, code, circuits, a calculation
 that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
-said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached).
+said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached). It also writes
+the lesson's sound, brought to -16 LUFS whatever the voice.
 `timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; `inspect.js` finds
 there what a student could not read (words on words, crossed by a line, behind a shape, too small, off the stage, a graph the size of a stamp), and takes the

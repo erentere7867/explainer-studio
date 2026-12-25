@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import test from 'node:test';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
@@ -17,11 +17,16 @@ import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
 import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
+import { openKept } from './kept.mjs';
+import { openNames, sentenceCase } from './names.mjs';
 import { openMemory } from './memory.mjs';
 import { openPractice } from './practice.mjs';
 import { splitStroke, sweepTouchesPath } from './public/js/ink-erase.js';
 import { slipText } from './public/js/judge.js';
 import { shownItems } from './routes/agent.mjs';
+import { LOOKS } from './public/js/first-looks.js';
+import { matches } from './public/js/i18n.js';
+import turkish from './public/js/words-tr.js';
 import { startStubModel } from './stub-model.mjs';
 import { createStudy } from './study.mjs';
 
@@ -88,10 +93,42 @@ test('ideas: a wording is found free, a new one is filed once for everyone, and 
   } finally { model.close(); }
 });
 
+test('ideas: every idea is on the list, wordings of one moment share an idea, and a name kept while the model was down is filed later', async () => {
+  let hold = null, down = false;
+  const model = await startStubModel({ reply: async ({ messages }) => {
+    if (/dead call/.test(messages.at(-1).content)) await hold;
+    if (down) return { text: '' };
+    const names = [...messages.at(-1).content.matchAll(/^(\d+)\. (.+)$/gm)], list = messages[0].content.split('\nIDEAS\n')[1].split('\n');
+    return { text: JSON.stringify(Object.fromEntries(names.map(([, n, name]) => { const topic = /topic \d+/.exec(name)?.[0] || name; return [n, list.find((x) => x.startsWith(topic)) || { idea: `${topic} ${name.split(' ')[0]}`, subject: 'S', needs: [] }]; }))) };
+  } });
+  process.env.OPENAI_API_KEY = 'x';
+  try {
+    const ideas = openIdeas(memoryDb(), { llm: model.model, log: quiet }), seeds = ideas.all().length;
+    const made = await ideas.resolve(Array.from({ length: 300 }, (_, i) => `first topic ${1000 + i}`));
+    assert.deepEqual(await ideas.resolve(['later topic 1299']), [made[299]]); // far past the seeds, still found
+    assert.equal(new Set((await Promise.all(Array.from({ length: 8 }, (_, i) => ideas.resolve([`w${i} topic 5000`])))).flat()).size, 1);
+    assert.equal(ideas.all().length, seeds + 301);
+
+    down = true;
+    const [own] = await ideas.resolve(['other topic 1000']);
+    assert.equal(ideas.nameOf(own), 'other topic 1000');
+    down = false;
+    assert.deepEqual(await ideas.resolve(['other topic 1000', 'another topic 1000']), [made[0], made[0]]);
+    assert.equal(ideas.nameOf(own), 'other topic 1000'); // what already points at it still works
+    assert.ok(!model.asked.at(-1).messages[0].content.includes('other topic 1000'));
+
+    let release; hold = new Promise((ok) => { release = ok; });
+    const dead = ideas.resolve(['dead call']), t0 = Date.now();
+    assert.deepEqual(await ideas.resolve(['patient topic 1001']), [made[1]]);
+    assert.ok(Date.now() - t0 < 6000);
+    release(); await dead;
+  } finally { model.close(); }
+});
+
 test('a path from zero is made once, keeps its order, and no other name is filed under its steps', async () => {
   const model = await startStubModel();
   try {
-    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), paths = createCurriculum({ db, llm: model.model, ideas, memory });
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), kept = openKept(db, { llm: model.model }), paths = createCurriculum({ kept, ideas, memory, names: openNames(db, { kept, ideas }) });
     const mine = await paths.begin('u', 'Chess'), names = mine.ideas.map(ideas.nameOf);
     assert.deepEqual([mine.name, names[0], names[3], ideas.get(mine.ideas[0]).subject], ['Chess from zero', 'What chess is', 'Make it remember: variables', 'Chess from zero']);
     const theirs = await paths.begin('v', 'chess');
@@ -106,14 +143,38 @@ test('a path from zero is made once, keeps its order, and no other name is filed
 test('the usual courses and what a course covers are asked for once and kept for everybody', async () => {
   const model = await startStubModel();
   try {
-    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), c = createCurriculum({ db, llm: model.model, ideas, memory }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
+    const db = memoryDb(), ideas = openIdeas(db, { llm: model.model }), memory = openMemory(db), kept = openKept(db, { llm: model.model }), names = openNames(db, { kept, ideas }), c = createCurriculum({ kept, ideas, memory, names }), ee = { country: 'Türkiye', of: 'Electrical engineering', keys: ['1', '2'] };
     const [a, b] = await Promise.all([c.usual('u', ee), c.usual('v', ee)]);
     assert.deepEqual([a['1'][0], b, model.asked.length], ['Linear algebra', a, 1]);
     for (const who of ['u', 'v']) { memory.setProfile(who, { level: 'university' }); memory.addCourse(who, { name: 'Linear algebra' }); await c.outline(who, 'Türkiye'); }
     assert.equal(memory.courses('v')[0].ideas.map(ideas.nameOf)[1], 'Matrix multiplication');
     assert.equal(model.asked.filter((x) => x.messages[0].content.startsWith('You plan what a course covers')).length, 1);
-    assert.equal(await c.match('u', { question: 'What brings you here?', options: ['Learn something new', 'Pass my exams'], text: 'exams next week' }), 'Pass my exams');
+    // A name is translated once, shown in the student's language, and found by the word they use for it.
+    await c.name('v', 'tr');
+    const asked = model.asked.length;
+    await c.name('u', 'tr');
+    assert.deepEqual([names.shown('Linear algebra', 'tr'), names.shown('linear ALGEBRA', 'tr'), names.shown('Linear algebra', 'en'), ideas.nameOf(ideas.find('determinantlar')), model.asked.length], ['Lineer cebir', 'Lineer cebir', 'Linear algebra', 'Determinants', asked]);
+    assert.deepEqual([await names.search('u', 'course', 'Lineer  Ceb'), await names.search('u', 'course', 'lineer ceb'), model.asked.length], [['Linear algebra'], ['Linear algebra'], asked + 1]);
   } finally { model.close(); }
+});
+
+test('what a class has covered is checked first, and only what did not stick is taught again', () => {
+  const at = Date.now(), order = ['a', 'b', 'c', 'd'], states = new Map(['a', 'b'].map((id) => [id, step(null, { kind: 'met', on: true, at })])), plan = (st) => nextSteps({ courses: [{ id: 'k', name: 'Physics', ideas: order }], states: st, nameOf: (id) => id, today: '2026-12-25', now: at, minutes: 60 }).days[0].steps;
+  assert.deepEqual(plan(states).slice(0, 2).map((s) => [s.kind, s.check || false, s.ideas.join('')]), [['practice', true, 'ab'], ['lesson', false, 'c']]);
+  const wrong = new Map([...states, ['a', step(states.get('a'), { kind: 'answer', o: 0, mc: true, at })], ['b', step(states.get('b'), { kind: 'answer', o: 1, at })]]);
+  assert.deepEqual(plan(wrong).filter((s) => s.kind === 'lesson').map((s) => s.ideas[0])[0], 'a'); // and nothing on b
+  assert.equal(statusOf(step(states.get('a'), { kind: 'met', on: false, at }), at), 'new'); // taken back
+});
+
+test('typing finds a name in any language, shortened or with a slip, and every word of the first run is there in Turkish', () => {
+  assert.deepEqual([['lin alg', 'Linear algebra'], ['OZDEGER', 'Özdeğerler ve özvektörler'], ['calclus', 'Calculus'], ['istatistik', 'İstatistik'], ['chem', 'Physics']].map(([typed, name]) => matches(typed, name) != null), [true, true, true, true, false]);
+  assert.deepEqual(['Electrical Engineering', 'Turkish Literature', 'AI'].map(sentenceCase), ['Electrical engineering', 'Turkish literature', 'AI']);
+  const source = readFileSync(new URL('./public/js/onboarding.js', import.meta.url), 'utf8'), keys = new Set();
+  for (const [, text] of source.matchAll(/\bt`((?:[^`$]|\$\{(?:[^{}]|\{[^}]*\})*\}|\$)*)`/g)) { let i = 0; keys.add(text.replace(/\$\{(?:[^{}]|\{[^}]*\})*\}/g, () => `{${i++}}`)); }
+  for (const line of source.split('\n')) if (/^const (GOAL|SCHOOL|YEAR|WHY|QUESTION|OPEN|HINT) =/.test(line)) for (const [, text] of line.matchAll(/'((?:[^'\\]|\\.)*)'/g)) if (/ /.test(text) && !['Electrical engineering', 'Computer science'].includes(text)) keys.add(text);
+  for (const { seen, is } of Object.values(LOOKS)) keys.add(seen).add(is);
+  assert.ok(keys.size > 150);
+  assert.deepEqual([...keys].filter((k) => !(k in turkish)), []);
 });
 
 test('an account that goes takes what its courses covered along, and leaves everyone else’s', () => {
@@ -153,6 +214,34 @@ test('knowing an idea moves only with evidence: watching is not knowing, waiting
   assert.deepEqual(l.slips('u'), []);
   assert.equal(l.streak('u'), 1);
   assert.match(standing({ states: l.states('u'), slips: [{ idea: 'i1', says: 'forgot the half', count: 2 }], nameOf: () => 'Gauss' }), /Gauss.*forgot the half \(Gauss, 2 times\)/);
+});
+
+test('slips: newest first, counted over all their wordings, gone after two right answers; what is kept in memory is what the log says', () => {
+  const db = memoryDb(), l = openLearner(db), now = Date.now(), did = (idea, o, at, extra = {}) => l.record('u', { kind: 'answer', ideas: [idea].flat(), o, at: now + at, ...extra });
+  did('a', 0, 1, { says: 'sign' }); did('b', 0, 2, { says: 'unit' }); did('a', 1, 3); did('a', 0, 4, { says: 'sign' }); did('a', 0, 5, { says: 'half' }); did('b', 1, 6);
+  const slips = () => l.slips('u').map((s) => [s.idea, s.says, s.count, s.at - now]);
+  assert.deepEqual(slips(), [['a', 'half', 1, 5], ['a', 'sign', 2, 4], ['b', 'unit', 1, 2]]);
+  did('b', 0.6, 7); did('a', 1, 8);
+  assert.deepEqual(slips(), [['a', 'half', 1, 5], ['a', 'sign', 2, 4]]);
+  did('a', 1, 2); // dated before the slips: it mends nothing
+  assert.equal(slips().length, 2);
+  did('c', 1, 9, { ref: 'r', job: 7 }); did(['c', 'd'], 1, 10, { ref: 'r' }); // the first was counted already, the second was not
+  const again = openLearner(db);
+  assert.deepEqual([l.events('u'), [...l.states('u')]], [again.events('u'), [...again.states('u')]]);
+});
+
+test('the study overview asks the database a few things per idea, however long the history', (t) => {
+  const appDb = openAppDb(':memory:'), { db } = appDb, memory = openMemory(db), learner = openLearner(db), ideas = openIdeas(db), all = ideas.all().slice(0, 40).map((x) => x.id);
+  const lessons = openLessons({ db: appDb, config: { DATA: '/nonexistent', PARALLEL: 0, LESSON_MODEL: '' }, ideas, learner, sse: { clientCount: () => 0 }, log: quiet });
+  const study = createStudy({ learner, memory, ideas, names: { shown: (x) => x }, lessons, jobs: { listForUser: () => [] } }), user = { id: 'u', plan: 'free' };
+  memory.setIdeas('u', memory.addCourse('u', { name: 'EM' }).id, all);
+  for (let i = 0; i < 400; i++) learner.record('u', { kind: 'answer', ideas: [all[i % 40]], o: i % 2, says: 'sign' });
+  study.overview(user);
+  const calls = ['get', 'all', 'run'].map((k) => t.mock.method(StatementSync.prototype, k).mock);
+  assert.equal(study.overview(user).ideas.length, 40);
+  const asked = calls.reduce((n, c) => n + c.callCount(), 0);
+  assert.ok(asked > 0 && asked <= 40 * 3 + 20, `${asked} statements`);
+  lessons.close(); appDb.close();
 });
 
 test('what to do next: the whole course in its order, a lesson before its practice, and what cannot fit is named', () => {
@@ -289,9 +378,9 @@ test('questions are written ahead once per idea and level, a limited number of t
 
   db.exec('DELETE FROM questions; DELETE FROM question_fills');
   goal = 'top'; // harder from the start, and no choices
-  p.opened('u', lesson);
+  p.opened('u', { ...lesson, taught: 'Only sums.' });
   await settled(4);
-  assert.match(wrote()[3].messages[1].content, /level 2 of 3/);
+  assert.match(wrote()[3].messages[1].content, /ask nothing else: Only sums\.[\s\S]*level 2 of 3/);
   const top = await p.start({ id: 't' }, { ideas: ['sums'], count: 4, lesson, taught: 'Only sums.' });
   assert.deepEqual([top.questions.length, top.questions.some((x) => x.options.length)], [4, false]);
   await settled(5);
@@ -340,6 +429,39 @@ test('a lesson made ahead for a course costs a credit, and none is made once the
   assert.equal(accountSummary(db, user).credits, 0);
   assert.throws(() => lessons.open(user, { idea: 'c', course }), { status: 402 });
   assert.ok(lessons.open(user, { idea: 'a', course }).id);  // one that is there costs nothing
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
+test('a lesson is made once however many ask for it, and one that failed is made again twice at most, for one credit', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'once-')), file = join(dir, 'app.sqlite'), made = [], next = [{ idea: 'a', course: { ideas: ['a'] } }];
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], all: () => [], path: () => [], resolve: async () => [] };
+  const runEngine = async ([folder], { onEvent }) => {
+    const { topic, question } = JSON.parse(readFileSync(join(folder, 'brief.json')));
+    made.push(question?.text || topic);
+    if (topic === 'a') return { code: 1, lastError: 'stopped here' };
+    writeFileSync(join(folder, 'about.json'), JSON.stringify({ title: 't', dur: 60, parts: [] })); onEvent({ type: 'done' }); return { code: 0 };
+  };
+  let db, lessons;
+  const start = () => { db = openAppDb(file); lessons = openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'stub', PARALLEL: 3 }, learner: null, sse: { clientCount: () => 0 }, log: quiet, runEngine }); };
+  const idle = async () => { while (lessons.stats().running) await new Promise((ok) => setImmediate(ok)); };
+  const credits = () => db.db.prepare("SELECT COUNT(*) n FROM usage_events WHERE kind = 'lesson'").get().n;
+  start();
+  db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run('Test', 'notes');
+  const [one, two] = ['one', 'two'].map((name) => db.createUser({ email: `${name}@x.test` }));
+  for (const user of [one, two]) lessons.open(user, { idea: 'b' });
+  const [mine, theirs] = [one, two].map((user) => lessons.explain(user, { id: `job-${user.id}` }, { id: 'q1', text: 'Find x.' }));
+  await idle();
+  assert.deepEqual([made.sort(), mine.id === theirs.id, credits()], [['Find x.', 'b'], true, 2]);
+  await lessons.remove(one.id, mine.id);
+  assert.ok(lessons.canSee(two.id, lessons.get(mine.id))); // the other student keeps it
+  await lessons.remove(two.id, mine.id);
+
+  const tries = async (n) => { for (let i = 0; i < n; i++) { lessons.ahead(one, next); await idle(); } return made.filter((x) => x === 'a').length; };
+  assert.equal(await tries(2), 2);
+  lessons.close(); start();
+  assert.deepEqual([await tries(5), credits()], [3, 3]); // the limit outlives a restart
+  lessons.open(one, { idea: 'a' }); await idle();
+  assert.deepEqual([made.filter((x) => x === 'a').length, credits()], [4, 3]);
   lessons.close(); rmSync(dir, { recursive: true });
 });
 

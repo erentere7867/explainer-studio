@@ -3,10 +3,18 @@ import { raised } from '/engine/shared/text.mjs';
 import katex from './katex.js';
 import { h } from './dom.js';
 
+// A formula is typeset once and copied after that: an answer that streams in is rendered again for every few words.
+// shortcut: 200 are kept, then it starts over; one list with more than that would typeset them again at every step.
+const typeset = new Map();
 function tex(src, display = false) {
-  const span = h('span', { class: display ? 'tex display' : 'tex' });
-  katex.render(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
-  return span;
+  const key = `${display} ${src}`;
+  if (!typeset.has(key)) {
+    const span = h('span', { class: display ? 'tex display' : 'tex' });
+    katex.render(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
+    if (typeset.size >= 200) typeset.clear();
+    typeset.set(key, span);
+  }
+  return typeset.get(key).cloneNode(true);
 }
 
 export function renderReply(pieces) {
@@ -87,33 +95,36 @@ function splitParagraphs(pieces) {
   return out.filter((b) => b.some((x) => x.flag || x.text?.trim()));
 }
 
-/** Coalesces streaming updates on rAF and keeps completed paragraphs mounted without re-running KaTeX. */
+/** Turns the nodes `olds` of `parent` into `news`, touching only what differs. Returns the nodes that now stand there. */
+function patch(parent, olds, news) {
+  for (const x of olds.slice(news.length)) x.remove();
+  return news.map((b, i) => {
+    const a = olds[i];
+    if (!a) return parent.appendChild(b);
+    if (a.isEqualNode(b)) return a;
+    if (a.nodeType === Node.TEXT_NODE && b.nodeType === Node.TEXT_NODE) {
+      if (b.data.startsWith(a.data)) a.appendData(b.data.slice(a.data.length)); // keeps what the student has selected
+      else a.data = b.data;
+      return a;
+    }
+    if (a.nodeType === Node.TEXT_NODE || a.classList.contains('tex') || !a.cloneNode(false).isEqualNode(b.cloneNode(false))) { a.replaceWith(b); return b; }
+    patch(a, [...a.childNodes], [...b.childNodes]);
+    return a;
+  });
+}
+
+/** Coalesces streaming updates on rAF. Only the paragraphs that changed are rendered, and only what changed in them is redrawn. */
 export function createStreamRenderer(container, renderFn = renderReply) {
-  const committed = [];
-  let tailNodes = [], raf = 0, last = null;
-  const clearTail = () => { for (const n of tailNodes) n.remove(); tailNodes = []; };
-  const dropFrom = (i) => {
-    for (const entry of committed.splice(i)) for (const n of entry.nodes) n.remove();
-  };
-  function drawNow(pieces, { live = false, trailing = null, onDraw = null } = {}) {
-    const chunks = splitParagraphs(pieces);
-    const freezeLimit = live ? Math.max(0, chunks.length - 1) : chunks.length;
-    clearTail();
-    let mismatch = -1;
-    for (let i = 0; i < freezeLimit; i++) {
-      const sig = JSON.stringify(chunks[i]);
-      if (committed[i]?.sig !== sig) { mismatch = i; break; }
-    }
-    if (mismatch >= 0) dropFrom(mismatch);
-    else if (committed.length > freezeLimit) dropFrom(freezeLimit);
-    for (let i = committed.length; i < freezeLimit; i++) {
-      const nodes = renderFn(chunks[i]);
-      committed.push({ sig: JSON.stringify(chunks[i]), nodes });
-      container.append(...nodes);
-    }
-    const active = live && chunks.length > freezeLimit ? renderFn(chunks[chunks.length - 1]) : [];
-    tailNodes = [...active, ...(trailing ? (Array.isArray(trailing) ? trailing : [trailing]) : [])];
-    container.append(...tailNodes);
+  let shown = [], end = [], raf = 0, last = null; // `shown`: each paragraph and its nodes; `end`: what trails them
+  function drawNow(pieces, { trailing = null, onDraw = null } = {}) {
+    const chunks = splitParagraphs(pieces).map((chunk) => ({ chunk, sig: JSON.stringify(chunk) }));
+    let same = 0;
+    while (same < shown.length && shown[same].sig === chunks[same]?.sig) same++;
+    const fresh = chunks.slice(same).map(({ chunk, sig }) => ({ sig, nodes: renderFn(chunk) }));
+    const nodes = patch(container, [...shown.slice(same).flatMap((x) => x.nodes), ...end], [...fresh.flatMap((x) => x.nodes), ...(trailing ? [trailing] : [])]);
+    for (const x of fresh) x.nodes = nodes.splice(0, x.nodes.length);
+    shown = [...shown.slice(0, same), ...fresh];
+    end = nodes;
     onDraw?.();
   }
   return {

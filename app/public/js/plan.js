@@ -1,6 +1,7 @@
 // The plan as every screen shows it: exams and how far they are, and a step (learn, practise, review, mock exam, cheat sheet) with what
 // starting it does. The steps themselves are worked out by the server (GET /api/study).
 import { h, icon, item, localDay, toast } from './dom.js';
+import { locale } from './i18n.js';
 import { go } from './main.js';
 import { askLesson, colourOf, friendly, ideaOf, store } from './store.js';
 
@@ -9,7 +10,7 @@ export function daysTo(date) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || '');
   return m ? Math.round((new Date(+m[1], m[2] - 1, +m[3]) - new Date().setHours(0, 0, 0, 0)) / 864e5) : null;
 }
-export const dayText = (iso, opts = { day: 'numeric', month: 'short' }) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, opts);
+export const dayText = (iso, opts = { day: 'numeric', month: 'short' }) => new Date(`${iso}T12:00`).toLocaleDateString(locale(), opts);
 export const countdown = (d) => (d < 0 ? 'passed' : d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
 export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00`); d.setDate(d.getDate() + n); return localDay(d); };
 
@@ -46,7 +47,7 @@ export const solve = (job, qid) => open({ job, qid });
 export function runStep(s) {
   if (s.kind === 'lesson') return learn({ idea: s.ideas[0], courseId: s.course });
   if (s.kind === 'sheet') return go(`/cheat/course/${s.course}`);
-  return go(practicePath({ ideas: s.kind === 'mock' ? [] : s.ideas, course: s.course, mode: { mock: 'exam', review: 'review' }[s.kind], title: { review: 'Review' }[s.kind] || (s.ideas.length > 1 ? s.title : ''), count: s.kind === 'practice' && s.minutes >= 20 ? 10 : 0 }));
+  return go(practicePath({ ideas: s.kind === 'mock' ? [] : s.ideas, course: s.course, mode: { mock: 'exam', review: 'review' }[s.kind], title: { review: 'Review' }[s.kind] || (s.ideas.length > 1 ? s.title : ''), count: s.check ? Math.max(4, s.ideas.length) : s.kind === 'practice' && s.minutes >= 20 ? 10 : 0 }));
 }
 
 /** Learning an idea and practising it right after is one thing to do: the two steps become one that names both. */
