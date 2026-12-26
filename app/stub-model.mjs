@@ -80,7 +80,7 @@ export function startStubModel({ port = 0, reply = () => null } = {}) {
     if (a.reasoning) send({ delta: { reasoning_content: a.reasoning } });
     for (const piece of a.text?.match(/[\s\S]{1,24}/g) || []) { send({ delta: { content: piece } }); if (a.delay) await new Promise((ok) => setTimeout(ok, a.delay)); }
     if (a.tools) send({ delta: { tool_calls: a.tools } });
-    send({ delta: {}, finish_reason: a.tools ? 'tool_calls' : 'stop' });
+    send({ delta: {}, finish_reason: a.finish || (a.tools ? 'tool_calls' : 'stop') });
     send(null, { usage: { prompt_tokens: Math.round(raw.length / 4), prompt_cache_hit_tokens: 0, completion_tokens: Math.round((a.text || '').length / 4) } });
     res.end('data: [DONE]\n\n');
   });

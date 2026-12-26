@@ -39,8 +39,10 @@ function starts(words, heard, end) {
 }
 const timed = ({ shown, words }, at, dur, pcm = null) => ({ shown, dur, pcm, at: (i) => at[Math.max(0, words.findLastIndex((w) => w.at <= i))] || 0 });
 
+/** How long the voice takes for a word, by a thousand sentences it spoke: a number takes its time by its digits. */
+const long = (w) => { const digits = w.replace(/\D/g, '').length; return (digits ? digits * 0.5 - 0.1 : 0.13 + w.length * 0.058) + (/[.?!]$/.test(w) ? 0.09 : /[,;:]$/.test(w) ? 0.07 : 0); };
 /** A guess at the timing with no voice: enough to look at the lesson while it is being written. */
-export const guessed = (texts) => texts.map((x) => { const s = script(x); let t = 0; const at = s.words.map(({ w }) => { const from = t; t += 0.12 + w.length * 0.052 + (/[.,;:?!]$/.test(w) ? 0.2 : 0); return from; }); return timed(s, at, t); });
+export const guessed = (texts) => texts.map((x) => { const s = script(x); let t = 0; const at = s.words.map(({ w }) => { const from = t; t += long(w); return from; }); return timed(s, at, t); });
 
 /** Every clip slowed to a teacher's pace, its pitch kept: in one go, with a little silence between them to cut in. */
 async function slowed(clips) {

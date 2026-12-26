@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 import { chromium } from 'playwright';
 import { layOut } from './timeline.mjs';
 import { guessed } from './voice.mjs';
@@ -38,34 +39,47 @@ async function newPage() {
   return page;
 }
 
+/** What cannot be read as JavaScript at all, with its line, which the page does not say. */
+function unreadable({ name, code }) {
+  try { new Script(`(function (kept) { 'use strict'; {\n${code}\n}})`, { filename: name }); return []; } catch (e) { return [{ file: name, line: Number(/:(\d+)\n/.exec(e.stack)?.[1]) - 1 || null, message: e.message }]; }
+}
+
 /** One lesson's page. Close it when the lesson is done. */
 export async function openStudio() {
-  let page = await newPage();
+  let page = await newPage(), loaded = null, queue = Promise.resolve();
+  /** One thing at a time: the page has one stage. */
+  const turn = (work) => { const mine = queue.then(work); queue = mine.catch(() => {}); return mine; };
+  /** The lesson goes over to the page once, not with every picture of it. */
+  const load = async (lesson) => { if (loaded !== lesson) { await page.evaluate((l) => { window.lesson = JSON.parse(l); }, JSON.stringify(lesson)); loaded = lesson; } };
   /** Lesson code that never ends takes its page with it, not the lesson. */
   const guarded = async (work) => {
     let timer;
     try { return await Promise.race([work(page), new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('the code did not finish: is there a loop without an end?'), { stuck: true })), STUCK); })]); }
-    catch (e) { if (e.stuck) { await page.context().close().catch(() => {}); page = await newPage(); } throw e; } finally { clearTimeout(timer); }
+    catch (e) { if (e.stuck) { await page.context().close().catch(() => {}); page = await newPage(); loaded = null; } throw e; } finally { clearTimeout(timer); }
   };
   return {
-    /** Runs the files ([{ name, code }]) in order. Resolves with { raw, lesson } (its timing guessed) or { error: { file, line, message } }. */
-    async run(files, { title = '' } = {}) {
+    /** Runs the files ([{ name, code }]) in order. Resolves with { errors: [{ file, line, by, message }], raw, lesson }: the lesson (its
+     *  timing guessed) as far as it could be made, or without one when nothing could. */
+    run: (files, { title = '' } = {}) => turn(async () => {
+      const bad = files.flatMap(unreadable), broken = (name) => bad.some((e) => e.file === name);
+      if (broken('shared.js')) return { errors: bad };
       let raw;
-      try { raw = await guarded((p) => p.evaluate((f) => window.record(f), files)); } catch (e) { return { error: { file: files.at(-1).name, line: null, message: e.message.split('\n')[0] } }; }
-      return raw.error ? raw : { raw, lesson: layOut(raw, guessed(raw.says.map((s) => s.text)), { title }) };
-    },
-    /** What a student could not read: words on words, a line through words, words off the stage, too small. */
-    inspect: (lesson) => page.evaluate((l) => window.inspect(l), lesson),
+      try { raw = JSON.parse(await guarded((p) => p.evaluate((f) => JSON.stringify(window.record(f)), files.map((f) => (broken(f.name) ? { ...f, code: '' } : f))))); } catch (e) { return { errors: [{ file: files.at(-1).name, line: null, message: e.message.split('\n')[0] }] }; }
+      return { errors: [...bad, ...raw.errors.filter((e) => !broken(e.file))], raw, lesson: layOut(raw, guessed(raw.says.map((s) => s.text)), { title }) };
+    }),
+    /** What is wrong with it for the eye (inspect.js): { problems, remarks }. */
+    inspect: (lesson) => turn(async () => { await load(lesson); return page.evaluate(() => window.inspect(window.lesson)); }),
     /** Pictures of these moments ([{ t, label }]) as JPEGs, `across` in a row. */
-    async pictures(lesson, moments, { across = 3, down = 2, width = 1900 } = {}) {
+    pictures: (lesson, moments, { across = 3, down = 2, width = 1900 } = {}) => turn(async () => {
       const out = [];
+      await load(lesson);
       for (let i = 0; i < moments.length; i += across * down) {
-        const box = await page.evaluate(([l, m, n, w]) => window.sheet(l, m, n, w), [lesson, moments.slice(i, i + across * down), Math.min(across, moments.length - i), width]);
+        const box = await page.evaluate(([m, n, w]) => window.sheet(window.lesson, m, n, w), [moments.slice(i, i + across * down), Math.min(across, moments.length - i), width]);
         out.push(await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: 0, ...box }, fullPage: true }));
       }
       await page.evaluate(() => document.querySelector('.sheet')?.remove());
       return out;
-    },
+    }),
     close: () => page.context().close().catch(() => {}),
   };
 }

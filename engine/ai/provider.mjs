@@ -223,7 +223,7 @@ export async function stream(spec, req, onText = () => {}) {
       const { blocked, ...r } = once;
       if (r.toolCalls || r.text.trim()) return logCall(m, req, r);
       if (attempt === 1 && req.json && m.provider === 'deepseek' && req.retry !== false) { req.log?.(`${m.model}: empty JSON answer, asking again`); continue; }
-      throw noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`);
+      throw Object.assign(noText(m, r.finish, `finish ${r.finish}${blocked ? `, blocked: ${blocked}` : ''}`), { usage: r.usage, ms: r.ms, reasoning: r.reasoning });
     }
   } catch (e) { logCall(m, req, { ms: Date.now() - t0, error: e.message.slice(0, 200) }); throw e; }
 }

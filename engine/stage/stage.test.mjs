@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { closeBrowser, openStudio } from './studio.mjs';
-import { fullest, layOut, onStage, stills, valueAt } from './timeline.mjs';
+import { fullest, layOut, movement, onStage, stills, valueAt } from './timeline.mjs';
 import { RATE } from '../tts.mjs';
 import { guessed, soundtrack } from './voice.mjs';
 
 const studio = await openStudio();
 after(async () => { await studio.close(); await closeBrowser(); });
-const run = async (...codes) => { const r = await studio.run(codes.map((code, i) => ({ name: `0${i + 1}.js`, code }))); if (r.error) throw new Error(`${r.error.file}:${r.error.line} ${r.error.message}`); return r; };
+const run = async (...codes) => { const r = await studio.run(codes.map((code, i) => ({ name: `0${i + 1}.js`, code }))); if (r.errors.length) throw new Error(r.errors.map((e) => `${e.file}:${e.line} ${e.message}`).join('\n')); return r; };
 const said = (lesson, t) => onStage(lesson, t).map((x) => x.said);
 
 test('what a lesson does happens with the words that speak of it, and stands there until it is taken away', async () => {
@@ -31,11 +31,16 @@ say('It is still here.', () => kept.f.pulse());`), [one, two, three] = lesson.sa
 });
 
 test('a region holds what is put inside it, made smaller when it has to be; lists are kept, and a part may reuse a shared name', async () => {
-  const { raw, error } = await studio.run([{ name: 'shared.js', code: 'const size = 90;' }, { name: '01-a.js', code: `part('A'); const size = 40, f = math(tex\`a + b + c + d + e + f + g = h\`, { size: 200, inside: [100, 100, 700, 300] }), l = text('x', { size, inside: [100, 400, 700, 500], align: 'left' });
+  const { raw, errors } = await studio.run([{ name: 'shared.js', code: 'const size = 90;' }, { name: '01-a.js', code: `part('A'); const size = 40, f = math(tex\`a + b + c + d + e + f + g = h\`, { size: 200, inside: [100, 100, 700, 300] }), l = text('x', { size, inside: [100, 400, 700, 500], align: 'left' });
 say('Look.', () => { f.show(); l.show(); if (f.left < 99 || f.right > 701 || Math.abs(f.cx - 400) > 1 || Math.abs(l.left - 100) > 1 || Math.abs(l.cy - 450) > 1) throw new Error([f.left, f.right, l.left, l.cy].join()); });
 keep({ both: [f, l] });` }, { name: '02-b.js', code: "part('B'); say('Still here.', () => kept.both[1].pulse());" }]);
-  assert.equal(error, undefined, error?.message);
+  assert.deepEqual(errors, []);
   assert.equal(raw.things.length, 2);
+});
+
+test('a cue is found whatever stands between its words, and only where a word begins', async () => {
+  const { lesson } = await run("part('A'); const a = dot([300, 300]), b = dot([600, 300]); say('It is bone, zero no more: multiples of one, zero. Then P, D.', { 'one zero': () => a.show(), 'p D': () => b.show() });"), [one] = lesson.says, [a, b] = lesson.things.map((t) => (t.b - one.t0) / (one.t1 - one.t0));
+  assert.ok(a > 0.55 && a < 0.75 && b > 0.8, `${a} ${b}`);
 });
 
 test('a matrix computes its row steps exactly', async () => {
@@ -53,12 +58,18 @@ clear(); const seen = []; say('Three.', () => { cascade([0, 1, 2], (i) => { seen
   assert.deepEqual((await studio.inspect(lesson)).problems, []);
 });
 
-test('what cannot work is said with its file and line', async () => {
-  const fault = async (code) => { const { error } = await studio.run([{ name: 'shared.js', code: 'const size = 60;\n' }, { name: '01-a.js', code }]); return `${error.file}:${error.line} ${error.message}`; };
+test('everything that cannot work is said at once, with its file and line, and the rest can be looked at', async () => {
+  const faults = async (...codes) => { const r = await studio.run([{ name: 'shared.js', code: 'const size = 60;\nconst odd = () => math("x", { colour: "blue" });' }, ...codes.map((code, i) => ({ name: `0${i + 1}-a.js`, code }))]); return { ...r, said: r.errors.map((e) => `${e.file}:${e.line}${e.by ? ` by ${e.by}` : ''} ${e.message}`) }; };
+  const fault = async (code) => (await faults(code)).said[0];
   assert.match(await fault("part('A');\nmath('x', { sise: 3 });"), /^01-a\.js:2 math\(\) does not know the option "sise": it takes size, /);
   assert.match(await fault("part('A');\n\nsay('Hello there.', { 'good bye': () => {} });"), /^01-a\.js:3 the cue "good bye" is not in what is said/);
   assert.match(await fault("part('A');\nsay('So x² = 4.');"), /^01-a\.js:2 the voice reads words, not "²"/);
   assert.match(await fault("say('No part yet.');"), /begin the file with part/);
+  assert.match(await fault("part('A');\nsay('One.';"), /^01-a\.js:2 missing \) after argument list/);
+  const many = await faults("part('A');\nsay('One two.', { three: () => {}, four: () => {} });\nodd().pulse();\nsay('x² is it.');", "part('B');\nnothing.show();\nkeep({ a: 1 });", "part('C'); kept.a.show();", "part('D');\nsay('Fine.', () => text('fine').show());");
+  assert.equal(many.said.length, 6, many.said.join('\n')); // what goes on with something that was never made is not blamed for it
+  assert.match(many.said.join('\n'), /01-a\.js:2 the cue "three"[\s\S]*01-a\.js:2 the cue "four"[\s\S]*shared\.js:2 by 01-a\.js, line 3 math\(\) does not know the option "colour"[\s\S]*01-a\.js:3 pulse\(\) is for[\s\S]*01-a\.js:4 the voice reads words[\s\S]*02-a\.js:2 nothing is not defined/);
+  assert.deepEqual([many.lesson.parts.length, said(many.lesson, many.lesson.dur)], [4, ['fine']]);
 });
 
 test('a calculation grows downwards, each step with its reason, and makes room for the next', async () => {
@@ -69,14 +80,58 @@ say('One.', () => w.add('a = 1', 'given')); say('Two.', () => w.add('b = 2', 'tw
 
 test('what a student could not read is found: on top of each other, off the stage, too small, crossed by a line, behind a shape', async () => {
   const { lesson } = await run(`part('A'); say('Look.', () => { text('one two three', { at: [900, 400] }).show(); text('four five six', { at: [920, 410] }).show(); text('off the edge', { at: [1900, 700] }).show(); text('tiny', { at: [300, 200], size: 14 }).show(); text('fine', { at: [300, 800] }).show(); });`);
-  const { problems, roomy } = await studio.inspect(lesson), found = problems.map((p) => p.what).join('\n');
+  const { problems, remarks } = await studio.inspect(lesson), found = problems.map((p) => p.what).join('\n');
   assert.match(found, /one two three.*four five six.*lie on top of each other/); assert.match(found, /off the edge.*runs off the stage/); assert.match(found, /tiny.*too small/); assert.doesNotMatch(found, /fine/);
   const lines = `arrow([100, 100], [900, 700]).show(); text('crossed', { at: [500, 400] }).show(); text('clear', { at: [300, 700] }).show(); text('buried', { at: [1400, 400] }).show(); rect(400, 200, { fill: 'blue', at: [1400, 400] }).show(); text('on it', { at: [1400, 450] }).show();`;
   const drawn = (await studio.inspect((await run(`part('A'); say('Look.', () => { ${lines} });`)).lesson)).problems.map((p) => p.what);
   assert.equal(drawn.length, 2, drawn.join('\n')); assert.match(drawn[0], /a line runs through "crossed"/); assert.match(drawn[1], /"buried" is hidden behind a shape/);
-  assert.deepEqual([roomy, (await studio.inspect((await run("part('A'); say('Look.', () => circle(200, { at: [400, 300] }).show());")).lesson)).roomy.map((r) => r.across)], [[], [true, false]]);
+  const roomy = (await studio.inspect((await run("part('A'); say('Look.', () => circle(200, { at: [400, 300] }).show());")).lesson)).remarks.map((r) => /never leaves (.)/.exec(r.what)[1]);
+  assert.deepEqual([remarks, roomy], [[], ['x', 'y']]);
   const [picture] = await studio.pictures(lesson, [{ t: lesson.says[0].rest, label: 'Look.' }], { across: 1, down: 1, width: 640 });
   assert.equal(picture.subarray(0, 3).toString('hex'), 'ffd8ff');
+});
+
+test('brackets run into words as words do, and it is said which way it would be free; a matrix among others needs a name, axes numbers', async () => {
+  const see = async (code) => studio.inspect((await run(`part('A'); ${code}`)).lesson), one = "const A = matrix([[2, 3], [3, 2]], { at: [1400, 300] }), t = text('Find the powers.', { cx: 1400, bottom: A.top - 2 }); say('Look.', () => { A.show(); t.show(); });";
+  const { problems: [p, ...more] } = await see(one);
+  assert.equal(more.length, 0); assert.match(p.what, /"\[2 3; 3 2\]" and "Find the powers\." touch.*would be free \d+ px (higher|lower)$/);
+  assert.match((await see("const M = matrix([[1, 2], [3, 4], [5, 6]], { cx: 600, top: 2 }); say('Look.', () => M.show());")).problems[0].what, /brackets of .* are cut off at the edge/);
+  const rows = (gap) => see(`const a = math(tex\`\\lambda = 5: A = \\begin{bmatrix} -1 & 1 \\\\ 2 & -2 \\end{bmatrix}\`, { at: [900, 400] }), b = math(tex\`\\lambda = 2: A = \\begin{bmatrix} 2 & 1 \\\\ 2 & 1 \\end{bmatrix}\`, { left: a.left, top: a.top + ${gap} }); say('Look.', () => { a.show(); b.show(); });`);
+  assert.match((await rows(120)).problems[0].what, /touch or lie on top of each other/); assert.deepEqual((await rows(220)).problems, []); // interlocked, though no bracket meets another
+  const two = (label) => `const A = matrix([[2, 3], [3, 2]], { at: [500, 300]${label} }), B = matrix([[1, 0], [0, 1]], { at: [1400, 700], label: 'B' }), ax = axes({ x: [0, 4], y: [0, 4], ticks: ${Boolean(label)}, at: [1400, 300], width: 500, height: 420 }), v = ax.vector([${label ? 1 : 6}, 1]); say('Look.', () => { A.show(); B.show(); ax.show(); v.show(); });`;
+  const bad = await see(two('')), good = await see(two(", label: 'A'"));
+  assert.match(bad.problems.map((x) => x.what).join('\n'), /an arrow goes beyond its axes \(x 0 to 4, y 0 to 4\)/); assert.match(bad.remarks.map((r) => r.what).join('\n'), /\[2 3; 3 2\].*without a name[\s\S]*the axes have no numbers/);
+  assert.deepEqual([good.problems, good.remarks], [[], []]);
+});
+
+test('a piece of something larger stays in its place while it is pointed at, and in over() a change counts from its beginning', async () => {
+  const { lesson } = await run(`part('A'); const M = matrix([[3, 1], [1, 2]], { at: [1400, 300], label: 'A' }), f = math(tex\`x^2 + 3 = 7\`, { at: [500, 700] }); say('One.', () => { M.show(); f.show(); }); M.col(0).pulse(); f.find('3').pulse();
+const near = (a, b, what) => { if (Math.abs(a - b) > 1.5) throw new Error(\`\${what}: \${a}, not \${b}\`); };
+f.set({ scale: 0.5 }); const three = f.find('3'), x = three.cx, w = three.width; three.set({ scale: 2 }); near(three.cx, x, 'a piece grows where it is'); near(three.width, 2 * w, 'twice as wide');
+const box = rect(100, 100, { at: [300, 300] }); say('Two.', () => box.show()); over(1, (t) => box.move({ dx: 200 * t })); near(box.cx, 500, 'moved in over'); box.move({ dx: 10 }); near(box.cx, 510, 'moved after it');
+const ax = axes({ x: [-9, 9], y: [-9, 9], equal: true, at: [960, 480] }), v = ax.vector([1, 0]), g = ax.grid(); ax.show(); g.show(); v.show();
+over(1, (t) => ax.transform([[1 + 2 * t, 0], [0, 1]])); near(v.data[1][0], 3, 'a sweep ends where it says'); ax.transform([[2, 0], [0, 1]]); near(v.data[1][0], 6, 'one after the other'); over(1, (t) => ax.transform((a, b) => [a, b + t * a * a / 40]));`);
+  const wander = lesson.things.flatMap((t) => (t.k || []).flatMap((k) => (k.tr?.x || []).map((key) => Math.abs(key[2] - (k.p.x ?? 0)))));
+  assert.ok(Math.max(0, ...wander) < 12, `${Math.max(...wander)} px`);
+  assert.deepEqual((await studio.inspect(lesson)).problems, []);
+});
+
+test('one shape goes over into another one, and a movement that lasts is found', async () => {
+  const { lesson } = await run(`part('A'); const r = rect(300, 200, { fill: 'blue' }), v = arrow([100, 500], [500, 500]); say('One.', () => { r.show(); v.show(); }); say('Two.', () => { together(() => { r.become(circle(200, { at: [1400, 300] }), { dur: 2 }); v.become(arrow([100, 500], [300, 800], { bend: 0.3 }), { dur: 2 }); }); });
+if (Math.abs(r.cx - 1400) + Math.abs(r.cy - 300) > 2) throw new Error(\`it stands at \${r.cx}, \${r.cy}\`);`), [one, two] = lesson.says;
+  for (const [x, prop] of [[lesson.things.find((t) => t.kind === 'shape'), 'd'], [lesson.things.find((t) => t.kind === 'arrow'), 'pts']]) {
+    const [from, to] = x.tr[prop].at(-2), at = (t) => JSON.stringify(valueAt(x[prop] ?? x.p[prop], x.tr[prop], t));
+    assert.equal(new Set([from, (from + to) / 2, to].map(at)).size, 3, prop);
+  }
+  const moved = movement(lesson, two);
+  assert.equal(movement(lesson, one), null); assert.ok(Math.abs(moved.to - moved.from - 2) < 0.01);
+});
+
+test('nothing shares its number with another thing, also after one became another; a line off the stage and a bend in pixels are told', async () => {
+  const { lesson } = await run("part('A'); const a = arrow([100, 100], [300, 300]), b = arrow([100, 100], [500, 100]), c = dot([900, 300]); say('One.', () => a.show()); say('Two.', () => a.become(b)); const d = dot([900, 600]), e = dot([900, 700]); say('Three.', () => { c.show(); d.show(); }); say('Four.', () => e.show()); line([200, 900], [200, 1300]).show();"), four = lesson.says[3];
+  assert.equal(new Set(lesson.things.map((t) => t.id)).size, lesson.things.length); assert.ok(lesson.things.filter((t) => t.kind === 'dot').some((t) => t.b >= four.t0));
+  assert.match((await studio.inspect(lesson)).problems.map((p) => p.what).join(), /a line runs off the stage \(x 200 to 200, y 900 to 1300\)/);
+  const { errors } = await studio.run([{ name: '01-a.js', code: "part('A'); arrow([100, 100], [900, 100], { bend: 80 }).show(); say('One.');" }]); assert.match(errors[0].message, /bend is a share of the arrow's length/);
 });
 
 test('a long stretch in which nothing happens on the stage is found', async () => {

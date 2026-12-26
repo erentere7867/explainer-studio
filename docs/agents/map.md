@@ -169,19 +169,28 @@ that grows step by step; `author.js` also has the counting number and `near`, wh
 said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached). It also writes
 the lesson's sound, brought to -16 LUFS whatever the voice.
 `timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
-the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; `inspect.js` finds
-there what a student could not read (words on words, crossed by a line, behind a shape, too small, off the stage, a graph the size of a stamp), and takes the
-pictures.
+the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; a lesson goes over to it
+once, however many pictures are taken of it. `inspect.js` finds there what a student could not read, brackets included (words on words, crossed by a line,
+behind a shape, too small, cut off, an arrow beyond its axes, a graph the size of a stamp), and says which way it would be free; what is only probably
+wrong (a matrix without a name among others, axes without numbers, an empty half of the stage) is a remark.
 
-**How:** a mistake in lesson code is refused with its file, line and what to write instead; nothing is guessed or repaired. A new
+**How:** a mistake in lesson code is told with its file, line and what to write instead; nothing is guessed or repaired. `fault()` notes one the
+code can go on after, so everything that is wrong is told at once, and the parts that work can be looked at meanwhile. Inside `over()` a change
+counts from where things stood when it began (`began`): one that counted from the frame before would run away. A new
 ability goes into `kit.js` or `author.js` with a line in `stage.md`. Look at a lesson with `npm run try`, never only at its code.
 
 ## The lesson maker — `engine/lesson/`
 
 **Where:** `make.mjs` runs it: three sketches in separate calls, a reader who picks one, then `work` (`engine/ai/agent.mjs`), one
 session with tools that lasts until the lesson is handed in. `workshop.mjs` has the tools (write, edit, read, python, watch, review,
-finish) and what they answer. `review.mjs` has the two readers: a checker who recomputes everything and goes on from review to
-review seeing only what changed, and a student who watches it once. `notebook.mjs` writes a subject's page (notation, colours,
+finish) and what they answer; all but finish run side by side, and what is written in one message is run once. A model sees some 900 tokens of a
+picture, however much is on it, so `watch` shows a part one moment to a picture, with three moments of what moves. `review.mjs` has the readers. A
+teacher reads the plan (`notes.md`) as soon as it is written, twice at most: nearly all a strict critic later held against a finished lesson stood in its
+plan already, where it costs a fifth of a cent to find. The others go through what is made, side by side:
+a checker for every three parts and for the quiz (it thinks, and recomputes), a critic for every part (it does not, and writes down what is in each
+picture first), and a student who watches it once. Checkers and critics go on from review to review and see only the parts that look or
+sound different; a finding whose quote stands nowhere in the lesson is let go. A part is finished when nothing its checker found, or its critic called a must in
+the first two looks, is open. `notebook.mjs` writes a subject's page (notation, colours,
 recurring cases). `prompts/` holds what each is told. `examples/` has two lessons written by hand, which stand in the prompt:
 `determinants/` for a topic, and `two-blocks/` for a problem. They set the standard the maker copies, so a test holds
 them to what the workshop asks. The first is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice.
@@ -189,9 +198,10 @@ them to what the workshop asks. The first is also what tests and `npm run try` p
 **How:** the prompts set a high bar and explain the tools; they do not prescribe a form. A lesson on a path from zero (`zero` in its brief)
 is told that its students have no class, no exam and none of the field's words, and so are its readers (`brief.mjs`). When a lesson is weak, look at its
 `log.txt` and `session.json` first: a tool that answers badly costs more than a sentence missing in a prompt. Nothing limits time
-or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker plans, writes all parts in one turn at high effort, and corrects at low effort
-(`make.mjs`): one small step per turn took more than twice as many turns. Making one costs about $0.21 and takes 17 minutes; one that a
-single student waits for (a problem, their own version) is made at low effort: about $0.08 and 7 minutes.
+or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker thinks while it plans
+(`notes.md`) and while it corrects; in between it writes all parts in one message without thinking (`make.mjs`), which would be writing them twice.
+On DeepSeek only thinking or not makes a difference: low and high effort think about as long. Making a lesson costs
+about $0.27 and takes some 13 minutes, more than a third of the cost for the readers; one that a single student waits for (a problem, their own version) thinks less.
 
 ## Models — `engine/ai/`
 
@@ -199,7 +209,8 @@ single student waits for (a problem, their own version) is made at low effort: a
   recorded answers (`replay:<dir>`). It handles streaming, retries, usage and cost (`prices.mjs`). While a turn has open tool calls, its
   `reasoning_content` must be sent back, or DeepSeek answers 400. No effort stands in `AGENT_MODEL`: it would win over the call's own. A tool call
   DeepSeek writes out as text is cut off here, and `runTurn` tells it on its last step to answer.
-- `agent.mjs` has both loops: `runTurn` (the tutor: short, streamed) and `work` (long jobs, saved after every step). `args.mjs` fits
+- `agent.mjs` has both loops: `runTurn` (the tutor: short, streamed) and `work` (long jobs, saved after every step). In `work` tools marked `apart`
+  run side by side, a tool that breaks says that it is not the work's fault, and an answer that ran out of room is told so instead of being asked for again. `args.mjs` fits
   a call's arguments to its tool, and says what is missing.
 - `extract.mjs` reads an upload. `course.mjs` decides which course it belongs to.
 - `questions.mjs` writes practice questions the way each subject tests: a choice between answers, kept when a second reader answers the same and finds

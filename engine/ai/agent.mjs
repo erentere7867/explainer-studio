@@ -1,7 +1,7 @@
 // A model that acts through tools. `step` is one answer and the tools it called; `runTurn` is the tutor's turn (short, streamed,
 // with cards); `work` is a long job done alone (the lesson's maker, its checkers), saved after every step.
 import { faultOf, fitTo } from './args.mjs';
-import { parseJsonAnswer, stream } from './provider.mjs';
+import { capHit, parseJsonAnswer, stream } from './provider.mjs';
 
 export const toolSpecs = (tools) => tools.map(({ name, description, parameters }) => ({
   type: 'function', function: { name, description, parameters: parameters || { type: 'object', properties: {} } },
@@ -18,31 +18,40 @@ const argsOf = (raw, tool) => {
   } catch { return null; }
 };
 
-/** Runs the tools an answer called, in order. Returns their messages; `wait`: one of them waits for the student. */
-async function runTools(calls, { tools, ctx, onEvent = () => {}, log, failText }) {
-  const messages = [];
+const isWhole = (raw) => { try { JSON.parse(raw); return true; } catch { return false; } };
+/** Runs the tools an answer called. They start in order; one that stands by itself (`apart`) does not hold up the next, any other waits for
+ *  all before it. Returns their messages in order; `wait`: one of them waits for the student. */
+async function runTools(calls, { tools, ctx, onEvent = () => {}, log, failText, cut = false }) {
+  const messages = [], going = [];
   let wait = false, failed = false;
   for (const tc of calls) {
     const name = tc.function?.name, tool = tools.find((t) => t.name === name), args = tool && argsOf(tc.function?.arguments, tool), msg = { role: 'tool', tool_call_id: tc.id, name, content: '' };
     messages.push(msg);
     if (!tool) { msg.content = `Error: there is no tool "${name}".`; continue; }
+    if (cut && tc === calls.at(-1) && !isWhole(tc.function?.arguments)) { msg.content = 'Error: your message was too long and was cut off in the middle of this call, so nothing of it was done. Send this one again.'; continue; }
     if (!args) { msg.content = 'Error: the arguments were not valid JSON, so nothing was done.'; continue; }
     const fault = tool.parameters && faultOf(args, tool.parameters);
     if (fault) { msg.content = `Error: ${fault}. Nothing was done.`; continue; }
     if (wait) { msg.content = 'Not done: the turn ended with the question before it. Call it again after the answer if it is still needed.'; continue; }
-    onEvent({ type: 'tool', name, args });
-    try {
-      const out = await tool.run(args, ctx), o = typeof out === 'string' ? { content: out } : (out || {});
-      msg.content = o.content ?? '';
-      if (o.ui) { msg.ui = o.ui; onEvent({ type: 'ui', ui: o.ui }); }
-      if (o.wait) { msg.pending = true; wait = true; }
-      if (o.done) msg.done = o.done;
-    } catch (e) {
-      failed = true;
-      if (!e.status) log?.(`agent tool ${name}: ${e.stack || e.message}`);
-      msg.content = `Error: ${e.status || !failText ? e.message : failText}`;
-    }
+    const run = async () => {
+      onEvent({ type: 'tool', name, args });
+      try {
+        const out = await tool.run(args, ctx), o = typeof out === 'string' ? { content: out } : (out || {});
+        msg.content = o.content ?? '';
+        if (o.ui) { msg.ui = o.ui; onEvent({ type: 'ui', ui: o.ui }); }
+        if (o.wait) { msg.pending = true; wait = true; }
+        if (o.done) msg.done = o.done;
+      } catch (e) {
+        failed = true;
+        if (!e.status) log?.(`agent tool ${name}: ${e.stack || e.message}`);
+        msg.content = `Error: ${e.status ? e.message : failText}`;
+      }
+    };
+    if (tool.apart) { going.push(run()); continue; }
+    await Promise.all(going);
+    await run();
   }
+  await Promise.all(going);
   return { messages, wait, failed };
 }
 const answerOf = (r) => ({ role: 'assistant', content: r.text || '', ...(r.toolCalls?.length && { tool_calls: r.toolCalls }), ...(r.reasoning && { reasoning_content: r.reasoning }) });
@@ -84,22 +93,36 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
   }
 }
 
+// A model can think until there is no room left to answer. Asked the same again it does the same again: it goes on from the end of its
+// thoughts instead, and answers without thinking.
+const cutShort = (thoughts) => [{ role: 'assistant', content: `[My thoughts so far, their end:]\n…${String(thoughts || '').slice(-12000)}` },
+  { role: 'user', content: '[You thought until there was no room left for an answer. Decide now, by what you have worked out: do the next thing, or give your result.]' }];
+const ROOM = 40960; // tokens for one answer, thoughts and all. Without it DeepSeek stops at 8192 when it does not think, in the middle of a file, and thinks up to 65536
 const pause = (s) => new Promise((ok) => setTimeout(ok, s * 1000));
 /**
  * A job done alone, for as long as it takes. It ends with a tool that says so (`done`), or, without such a tool, with an answer
- * that calls none; `goOn` is then what it is told when it stops too early. Nothing limits its thinking or its steps; it is only
- * given up when it does the same failing thing over and over. `save(messages)` after every step lets a job cut short go on.
+ * that calls none; `goOn` is then what it is told when it stops too early. `room` is how much it may think and write in one step;
+ * nothing limits its steps, it is only given up when it does the same failing thing over and over. `save(messages)` after every step
+ * lets a job cut short go on.
  */
-export async function work({ model, effort = 'high', system, messages, tools, ctx = {}, stage, goOn = null, save = () => {}, onStep = () => {}, log = () => {} }) {
+export async function work({ model, effort = 'high', system, messages, tools, ctx = {}, stage, room = ROOM, goOn = null, save = () => {}, onStep = () => {}, log = () => {} }) {
   const specs = toolSpecs(tools), usage = {}, t0 = Date.now();
-  let idle = 0, same = 0, before = '';
+  let idle = 0, same = 0, cuts = 0, before = '', decide = false;
   for (let n = 1; ; n++) {
     let r;
     for (let tries = 1; ; tries++) {
       // The provider being busy or a line that drops is no reason to lose an hour's work: wait, and ask the same again.
-      try { r = await stream(model, { stage, system, messages, tools: specs, effort: typeof effort === 'function' ? effort() : effort, log }); break; } catch (e) { if (e.status || tries >= 8 || /HTTP 4(?!29|08)/.test(e.message)) throw e; log(`${stage}: ${e.message.slice(0, 160)}; trying again`); await pause(Math.min(120, 5 * 2 ** tries)); }
+      try { r = await stream(model, { stage, system, messages, tools: specs.length ? specs : undefined, maxTokens: room, effort: decide ? 'none' : typeof effort === 'function' ? effort() : effort, log }); break; } catch (e) { if (capHit(e.finish)) { r = { usage: e.usage, ms: e.ms, cut: cutShort(e.reasoning) }; break; } if (e.status || tries >= 8 || /HTTP 4(?!29|08)/.test(e.message)) throw e; log(`${stage}: ${e.message.slice(0, 160)}; trying again`); await pause(Math.min(120, 5 * 2 ** tries)); }
     }
     addUsage(usage, r.usage);
+    decide = Boolean(r.cut);
+    if (r.cut) {
+      onStep({ n, usage: r.usage, ms: r.ms, calls: [], text: 'It thought until there was no room left to answer.' });
+      if (++cuts > 3) throw new Error('it thinks without coming to an answer');
+      messages.push(...r.cut);
+      save(messages);
+      continue;
+    }
     messages.push(answerOf(r));
     const calls = r.toolCalls || [];
     onStep({ n, usage: r.usage, ms: r.ms, calls: calls.map((c) => c.function?.name), text: r.text });
@@ -110,7 +133,7 @@ export async function work({ model, effort = 'high', system, messages, tools, ct
       save(messages);
       continue;
     }
-    const { messages: results } = await runTools(calls, { tools, ctx, log });
+    const { messages: results } = await runTools(calls, { tools, ctx, log, cut: capHit(r.finish), failText: 'this tool itself is broken. It is not a mistake in your work, so do not look for one there: go on without it' });
     messages.push(...results);
     save(messages);
     const end = results.find((m) => m.done);

@@ -6,20 +6,24 @@ const COLORS = { ink: '#f2f2ee', grey: '#a9a9a4', faint: '#4a4a47', blue: '#4cb4
 const FONTS = { text: 'Inter', hand: 'Caveat', mono: 'JetBrains Mono' };
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{#${v}}{#1}`]));
 
-let all, acts, anchors, says, parts, sweeps, cur, mode, kept, focused;
+let all, made, acts, anchors, says, parts, sweeps, cur, mode, kept, focused, faults;
 function reset() {
-  all = []; acts = []; anchors = [{ kind: 'start' }]; says = []; parts = []; sweeps = []; cur = { a: 0, o: 0 }; mode = null; kept = {}; focused = new Map();
+  faults = []; all = []; made = 0; acts = []; anchors = [{ kind: 'start' }]; says = []; parts = []; sweeps = []; cur = { a: 0, o: 0 }; mode = null; kept = {}; focused = new Map();
 }
 reset();
 
 const round = (n, k = 100) => Math.round(n * k) / k;
 function color(c) {
   const hex = COLORS[c] || (/^#[0-9a-f]{3}$/i.test(c) ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c);
-  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) throw new Error(`"${c}" is not a colour here: use ${Object.keys(COLORS).join(', ')} or #rrggbb`);
-  return hex.toLowerCase();
+  if (/^#[0-9a-f]{6}$/i.test(hex || '')) return hex.toLowerCase();
+  fault(`"${c}" is not a colour here: use ${Object.keys(COLORS).join(', ')} or #rrggbb`);
+  return COLORS.ink;
 }
 const num = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${what} must be a number, not ${v}`); return v; };
 const flat = (list) => list.flat(Infinity).filter((x) => x || x === 0); // cascade() may count from 0
+Error.stackTraceLimit = 40; // a mistake is told with the line it was made on, however deep in here it is found
+/** A mistake the code can go on after: it is noted, so that everything that is wrong is told at once. */
+const fault = (message) => { faults.push(new Error(message)); };
 
 // ── Time ──────────────────────────────────────────────────────────────────────────────────────
 // Nobody knows how long the voice takes until it has spoken, so a moment is an anchor (a word, the end of a sentence) and
@@ -58,14 +62,16 @@ function together(...fns) {
 /** One after the other, `gap` seconds apart. */
 const cascade = (things, fn = (t) => t.show(), gap = 0.12) => mode?.sample || until(Math.max(...flat([things]).flatMap((t) => t.pieces || [t]).map((t, i) => branch({ a: cur.a, o: cur.o + i * gap }, () => fn(t, i)))));
 const EASE = { smooth: (x) => x * x * (3 - 2 * x), linear: (x) => x };
+/** What something was when the over() around it began (outside of one: what it is `now`): a change in there counts from the beginning, not from the frame before. */
+const began = (key, now) => { const first = mode?.first; if (!first) return now; if (!first.has(key)) first.set(key, now); return first.get(key); };
 /** Something that changes all the time: fn(p) is called for p from 0 to 1 and what it sets is played back smoothly. */
 function over(dur, fn, { ease = 'smooth' } = {}) {
   if (mode?.sample) throw new Error('over() cannot be used inside over()');
-  const n = Math.max(2, Math.min(240, Math.round(num(dur, 'over(seconds, …)') * 20))), base = cur, was = mode, before = all.length;
+  const n = Math.max(2, Math.min(240, Math.round(num(dur, 'over(seconds, …)') * 20))), base = cur, was = mode, before = all.length, first = new Map();
   try {
     for (let k = 0; k <= n; k++) {
       cur = { a: base.a, o: base.o + (dur * k) / n };
-      mode = { sample: dur / n, k };
+      mode = { sample: dur / n, k, first };
       fn(EASE[ease](k / n), k);
       alone(base);
       if (all.length - before > 40) throw new Error('over() makes new things on every frame: make them before it, and only change them inside it');
@@ -75,6 +81,14 @@ function over(dur, fn, { ease = 'smooth' } = {}) {
 }
 const wait = (s = 1) => until(cur.o + num(s, 'wait'));
 
+/** Where these words begin in a sentence, also when a comma or a dash stands between them there; -1: nowhere. */
+function placeOf(words, sentence) {
+  const plain = sentence.toLowerCase().indexOf(words.toLowerCase().trim());
+  if (plain >= 0) return plain;
+  const letters = (s) => [...s.matchAll(/[\p{L}\p{N}]/gu)], all = letters(sentence), low = (list) => list.map((m) => m[0].toLowerCase()[0]).join(''), want = low(letters(words));
+  for (let i = -1; want && (i = low(all).indexOf(want, i + 1)) >= 0;) if (!i || all[i].index > all[i - 1].index + 1) return all[i].index;
+  return -1;
+}
 /** The voice. What happens while it speaks goes in `during`: a function (from the first word), or { "words said": function }. */
 function say(text, during = null) {
   if (!parts.length) throw new Error('begin the file with part("title")');
@@ -82,14 +96,14 @@ function say(text, during = null) {
   const words = String(text ?? '').replace(/\s+/g, ' ').trim(), shown = words.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$1'), i = says.length;
   if (!shown) throw new Error('say() needs words');
   const odd = /[^\p{L}0-9\s.,;:!?'’"“”()…—–%-]|\p{Script=Greek}|(?<![\p{L}0-9])-(?=[\p{L}0-9])/u.exec(words.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, '$2'));
-  if (odd) throw new Error(`the voice reads words, not "${odd[0]}": write "${shown.slice(0, 60)}" as it is spoken, or [[v₀|v zero]] where the caption should show the symbol`);
+  if (odd) fault(`the voice reads words, not "${odd[0]}": write "${shown.slice(0, 60)}" as it is spoken, or [[v₀|v zero]] where the caption should show the symbol`);
   const a = anchor({ kind: 'say', say: i, from: cur }), first = acts.length;
-  says.push({ text: words, a, part: parts.length - 1, line: lineOf() });
+  says.push({ text: words, a, part: parts.length - 1 });
   if (typeof during === 'function') during = { '': during };
   const cues = Object.entries(during || {}).map(([w, fn]) => {
-    const at = w ? shown.toLowerCase().indexOf(w.toLowerCase().trim()) : 0;
-    if (at < 0) throw new Error(`the cue "${w}" is not in what is said: "${shown}"`);
-    return { at, w, fn };
+    const at = w ? placeOf(w, shown) : 0;
+    if (at < 0) fault(`the cue "${w}" is not in what is said: "${shown}"`);
+    return { at: Math.max(0, at), w, fn };
   }).sort((x, y) => x.at - y.at);
   for (const { at, w, fn } of cues) { cur = { a: w ? anchor({ kind: 'word', say: i, at }) : a, o: 0 }; fn(); }
   cur = { a: anchor({ kind: 'end', say: i, acts: [first, acts.length] }), o: 0 };
@@ -116,14 +130,13 @@ function keep(things) {
   for (const [k, v] of Object.entries(things)) if (!flat([v]).length || flat([v]).some((x) => !x?.isThing)) throw new Error(`keep({ ${k} }) is not a thing on the stage, or a list of them`);
   kept = { ...things };
 }
-const lineOf = () => Number(/parts\/[^:]+:(\d+)/.exec(new Error().stack)?.[1]) || null;
 
 // ── Places ────────────────────────────────────────────────────────────────────────────────────
 const PLACE = ['at', 'near', 'left', 'right', 'top', 'bottom', 'cx', 'cy', 'below', 'above', 'rightOf', 'leftOf', 'inside', 'dx', 'dy', 'gap', 'align'];
 /** What is left of the options once a maker took its own has to be a place. */
 function only(w, who, takes = '') {
   const odd = Object.keys(w).find((k) => !PLACE.includes(k) && !takes.split(', ').includes(k));
-  if (odd) throw new Error(`${who} does not know the option "${odd}": it takes ${takes ? `${takes}, and ` : ''}a place (${PLACE.join(', ')})`);
+  if (odd) fault(`${who} does not know the option "${odd}": it takes ${takes ? `${takes}, and ` : ''}a place (${PLACE.join(', ')})`);
 }
 const placed = (w) => w && PLACE.some((k) => k in w && k !== 'gap' && k !== 'align');
 const pointOf = (p, what = 'a point') => { if (p?.isThing) return [p.cx, p.cy]; if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; throw new Error(`${what} is [x, y] or a thing, not ${JSON.stringify(p)}`); };
@@ -150,8 +163,9 @@ function offset(b, w) {
 const traces = new Map();
 function pointsOf(t) {
   const d = t.type === 'a' ? pathOf(t.p.pts || t.attrs.pts) : t.p.d ?? t.attrs.d;
-  if (!traces.has(d)) traces.set(d, onPath(d, (p) => { const long = p.getTotalLength(), n = Math.ceil(long / 12) || 1; return Array.from({ length: n + 1 }, (_, i) => { const q = p.getPointAtLength((long * i) / n); return [q.x, q.y]; }); }));
-  return traces.get(d).map((q) => t.out(q));
+  if (!traces.has(d)) traces.set(d, onPath(d, (p) => { const long = p.getTotalLength(), n = Math.min(4000, Math.ceil(long / 12)) || 1; return Array.from({ length: n + 1 }, (_, i) => { const q = p.getPointAtLength((long * i) / n); return [q.x, q.y]; }); }));
+  const f = t.attrs.cut && t.parent?.attrs.frame; // what is cut off at the edge of its graph is not there
+  return (f ? traces.get(d).filter(([x, y]) => x >= 0 && x <= f[0] && y >= 0 && y <= f[1]) : traces.get(d)).map((q) => t.out(q));
 }
 const clearness = (t) => t.p.o * (t.parent ? clearness(t.parent) : 1);
 /** Puts words beside what they belong to where there is room: not on other words, not on a line, not off the stage. */
@@ -183,10 +197,17 @@ class Shown {
   get cx() { return (this.box.left + this.box.right) / 2; } get cy() { return (this.box.top + this.box.bottom) / 2; }
   /** Whether it was ever on the stage: until then it can be put anywhere without that being seen or taking time. */
   get born() { return this.list.some((t) => t.live || (t.part && t.root.live)); }
+  /** How far it has to go to stand where `w` says. */
+  way(w) {
+    const [dx, dy] = offset(this.box, w);
+    if (PLACE.some((k) => k in w && !['dx', 'dy', 'gap', 'align'].includes(k))) return [dx, dy];
+    const t = this.list[0], k = t.parent ? t.parent.scale() : 1, [x, y] = began(`${t.id} at`, [t.p.x, t.p.y]);
+    return [dx - (t.p.x - x) * k, dy - (t.p.y - y) * k];
+  }
   place(w) {
     if (w.near && !this.born && this.list.length === 1) this.list[0].near = w.near.isThing ? w.near : { at: () => pointOf(w.near, 'near') };
     if (w.inside) this.shrinkInto(regionOf(w.inside).box);
-    const [dx, dy] = offset(this.box, w);
+    const [dx, dy] = this.way(w);
     if (w.at || w.cx != null || w.align === 'center') this.hold = 'center';
     if (this.born) step({ dur: 0 }, 0, (o) => this.shift(dx, dy, o));
     else for (const t of this.list) { const k = t.parent ? 1 / t.parent.scale() : 1; t.p.x += dx * k; t.p.y += dy * k; t.start.x += dx * k; t.start.y += dy * k; }
@@ -203,14 +224,14 @@ class Shown {
     only(w || {}, 'move()');
     if (!placed(w)) throw new Error('move() needs a place: { at: [x, y] }, { below: thing }, { dx: 40 } …');
     if (!this.seen) return this.place(w);
-    const [dx, dy] = offset(this.box, w);
+    const [dx, dy] = this.way(w);
     step(opts, 0.8, (o) => this.shift(dx, dy, o));
     return this;
   }
   /** Changes how it looks: { color, fill, opacity, scale, rotate, width }. */
   set(props, opts) {
     const known = ['color', 'fill', 'opacity', 'scale', 'rotate', 'width'], odd = Object.keys(props || {}).find((k) => !known.includes(k));
-    if (odd) throw new Error(`set() does not know "${odd}": it takes ${known.join(', ')}. To put it somewhere use move()`);
+    if (odd) fault(`set() does not know "${odd}": it takes ${known.join(', ')}. To put it somewhere use move()`);
     const c = this.pieces ? [this.cx, this.cy] : null, write = (o) => { for (const t of this.list) t.look(props, o, c); };
     if (this.born) step(this.seen ? opts : { dur: 0 }, 0.5, write);
     else { const n = acts.length; write({ dur: 0 }); acts.length = n; for (const t of this.list) t.settle(); }
@@ -228,11 +249,11 @@ class Shown {
   undim(opts) { return this.set({ opacity: 1 }, opts); }
   /** A short beat of attention: it swells and lights up, then is as before. */
   pulse({ color: c = 'yellow', dur = 0.9 } = {}) {
-    if (!this.seen) throw new Error('pulse() is for something on the stage: show it first');
+    if (!this.seen) { fault('pulse() is for something on the stage: show it first'); return this; }
     const at = [this.cx, this.cy], half = dur / 2;
     step({ dur }, dur, (o) => { for (const t of this.list) {
-      const was = t.p.s, [x, y] = [t.p.x, t.p.y], [bx, by] = t.mid(), k = 1.14;
-      for (const [prop, up, back] of [['s', was * k, was], ['x', x + (bx - at[0]) * (k - 1), x], ['y', y + (by - at[1]) * (k - 1), y]]) { t.go(prop, up, { ...o, dur: half }); t.go(prop, back, { ...o, dur: half, delay: o.delay + half }); }
+      const was = t.p.s, [x, y] = [t.p.x, t.p.y], k = 1.14, [dx, dy] = t.drift(at, k);
+      for (const [prop, up, back] of [['s', was * k, was], ['x', x + dx, x], ['y', y + dy, y]]) { t.go(prop, up, { ...o, dur: half }); t.go(prop, back, { ...o, dur: half, delay: o.delay + half }); }
       for (const leaf of t.leaves()) if (leaf.p.c) { const old = leaf.p.c; leaf.go('c', color(c), { ...o, dur: half }); leaf.go('c', old, { ...o, dur: half, delay: o.delay + half }); }
     } });
     return this;
@@ -252,7 +273,7 @@ class Shown {
 class Thing extends Shown {
   constructor(type, attrs = {}, { kind = 'shape', said = '', behind = false } = {}) {
     super();
-    Object.assign(this, { id: `n${all.length}`, type, attrs, kind, said, kids: [], guests: [], parent: null, z: behind ? -1 : 0, pace: 0.6 });
+    Object.assign(this, { id: `n${made++}`, type, attrs, kind, said, kids: [], guests: [], parent: null, z: behind ? -1 : 0, pace: 0.6 });
     this.base = { left: 0, top: 0, right: 0, bottom: 0 };
     this.p = { x: 0, y: 0, s: 1, r: 0, o: 1, v: 0 };
     this.start = { ...this.p };
@@ -284,7 +305,8 @@ class Thing extends Shown {
     const [x, y] = this.parent ? this.parent.in(q) : q, [px, py] = this.pivot, [lx, ly] = this.lift, { s, r } = this.p, a = (-r * Math.PI) / 180, dx = (x - px - lx - this.p.x) / s, dy = (y - py - ly - this.p.y) / s;
     return [px + dx * Math.cos(a) - dy * Math.sin(a), py + dx * Math.sin(a) + dy * Math.cos(a)];
   }
-  mid() { return [this.pivot[0] + this.p.x, this.pivot[1] + this.p.y]; }
+  /** How far it goes, in the drawing it lies in, when what it belongs to grows k times about a point of the stage. */
+  drift([x, y], k) { const [cx, cy] = this.out(this.pivot), s = this.parent ? this.parent.scale() : 1; return [((cx - x) * (k - 1)) / s, ((cy - y) * (k - 1)) / s]; }
   get box() { const b = this.base; return boxOf([[b.left, b.top], [b.right, b.top], [b.right, b.bottom], [b.left, b.bottom]].map((q) => this.out(q))); }
   leaves() { return this.kids.length ? this.kids.flatMap((k) => k.leaves()) : [this]; }
   add(kid) { kid.parent = this; kid.p.v = kid.start.v = 1; this.kids.push(kid); return kid; }
@@ -308,7 +330,7 @@ class Thing extends Shown {
     if (rotate != null) this.go('r', num(rotate, 'rotate'), o);
     if (scale != null) {
       num(scale, 'scale');
-      if (pivot) { const [x, y] = this.mid(), k = scale / this.p.s; this.go('x', this.p.x + (x - pivot[0]) * (k - 1), o); this.go('y', this.p.y + (y - pivot[1]) * (k - 1), o); }
+      if (pivot) { const [dx, dy] = this.drift(pivot, scale / this.p.s); this.go('x', this.p.x + dx, o); this.go('y', this.p.y + dy, o); }
       this.go('s', scale, o);
     }
   }
@@ -356,16 +378,24 @@ class Thing extends Shown {
   }
   /** A shape's outline goes over into another one's. */
   reshape(next, opts) {
-    const to = next.isThing ? next.attrs : next, pts = (a) => a.pts || samples(a.d);
+    const arrow = this.type === 'a', prop = arrow ? 'pts' : 'd', to = { ...next.attrs };
+    if (next.isThing) { // it goes where the other one stands, seen from its own place
+      const [x, y] = next.pivot, [X, Y] = this.in(next.out([x, y])), by = [X - x, Y - y];
+      if (Math.hypot(...by) > 0.05) { if (to.pts) to.pts = to.pts.map((p) => p.map((v, i) => v + by[i])); else to.d = shifted(to.d, by); }
+    } else to.d = next;
     if (next.isThing) { all.splice(all.indexOf(next), 1); if (next.parent) next.parent.guests = next.parent.guests.filter((g) => g !== next); }
-    const same = this.type === 'p' && to.d && skeleton(this.p.d ?? this.attrs.d) === skeleton(to.d);
+    const d = to.d ?? pathOf(to.pts), was = arrow ? pathOf(this.p.pts ?? this.attrs.pts) : this.p.d ?? this.attrs.d, same = skeleton(was) === skeleton(d) && (!arrow || to.pts);
     const write = (o) => {
-      if (this.type === 'a') this.go('pts', pts(to).map(([x, y]) => [round(x, 10), round(y, 10)]), o);
-      else if (same) this.go('d', to.d, o);
-      else { const a = pathOf(samples(this.p.d ?? this.attrs.d)); if (!mode?.sample) this.go('d', a, { ...o, dur: 0 }); this.go('d', pathOf(samples(to.d)), o); }
+      if (same) return this.go(prop, arrow ? to.pts : d, o);
+      // Two outlines drawn in different steps: both as points, all the way round, each going to the nearest one of the other.
+      const closed = [was, d].every((x) => /z\s*$/i.test(x)), from = samples(was), into = samples(d);
+      const own = (pts) => (arrow ? pts.map((p) => p.map((v) => round(v, 10))) : pathOf(closed ? pts.slice(1) : pts, closed));
+      if (!mode?.sample) this.go(prop, own(from), { ...o, dur: 0 });
+      this.go(prop, own(closed ? alongside(from, into) : into), o);
+      if (!mode?.sample) this.go(prop, arrow ? to.pts || samples(d) : d, { ...o, dur: 0, delay: (o.delay || 0) + o.dur }); // with its corners
     };
-    if (this.born) step(this.seen ? opts : { dur: 0 }, 0.8, write); else Object.assign(this.attrs, this.type === 'a' ? { pts: pts(to) } : { d: to.d });
-    this.base = pathBox(to.d || pathOf(to.pts), this.type === 'a');
+    if (this.born) step(this.seen ? opts : { dur: 0 }, 0.8, write); else this.attrs[prop] = arrow ? to.pts || samples(d) : d;
+    this.base = pathBox(d, arrow);
     return this;
   }
   /** A piece of a formula or text, by how it is written: find("x^2"), find("3", 2) the second 3, find("3", -1) the last. */
@@ -524,6 +554,15 @@ function probe() {
 function onPath(d, fn) { const p = document.createElementNS(svgNs, 'path'); p.setAttribute('d', d); probe().append(p); try { return fn(p); } finally { p.remove(); } }
 const pathBox = (d, thick) => onPath(d, (p) => { const b = p.getBBox(), k = thick ? 6 : 0; return { left: b.x - k, top: b.y - k, right: b.x + b.width + k, bottom: b.y + b.height + k }; });
 const samples = (d, n = 72) => onPath(d, (p) => { const len = p.getTotalLength(); return Array.from({ length: n + 1 }, (_, i) => { const q = p.getPointAtLength((len * i) / n); return [q.x, q.y]; }); });
+/** An outline somewhere else. */
+const shifted = (d, [dx, dy]) => (/[^MLCQZ\d\s.,e-]/.test(d) ? pathOf(samples(d).map(([x, y]) => [x + dx, y + dy]), /z\s*$/i.test(d))
+  : d.replace(/(-?[\d.]+(?:e-?\d+)?)[\s,]+(-?[\d.]+(?:e-?\d+)?)/g, (_, x, y) => `${round(Number(x) + dx, 10)} ${round(Number(y) + dy, 10)}`));
+/** The points of a closed outline, begun and gone round so that they lie nearest to those of another. */
+function alongside(from, ring) {
+  const n = ring.length - 1, ways = [ring.slice(0, n), ring.slice(0, n).reverse()].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)]));
+  const far = (r) => r.reduce((sum, p, i) => sum + (p[0] - from[i][0]) ** 2 + (p[1] - from[i][1]) ** 2, 0), best = ways.map(far).reduce((b, x, i, all) => (x < all[b] ? i : b), 0);
+  return [...ways[best], ways[best][0]];
+}
 const pathOf = (pts, closed) => `M ${pts.map((p) => `${round(p[0], 10)} ${round(p[1], 10)}`).join(' L ')}${closed ? ' Z' : ''}`;
 /** A smooth line through points. */
 function smoothPath(pts, closed) {
@@ -569,11 +608,12 @@ function line(...pts) {
   const last = pts.at(-1), o = last && !Array.isArray(last) && !last.isThing ? pts.pop() : {}, p = pts.length === 1 ? pts[0] : pts;
   return shape(pathOf(p.length === 2 ? ends(p[0], p[1], 8) : p.map((x) => pointOf(x)), o.closed), o);
 }
-/** An arrow between two points or things. bend: how far it bows to its left, as a share of its length. */
+/** An arrow between two points or things. bend: how far it bows to its left, as a share of its length (0.3). */
 function arrow(a, b, { bend = 0, color: c = 'ink', stroke = 6, opacity = 1, both = false, dashed = false, name, behind = false, pad = 14, ...w } = {}) {
   only(w, 'arrow()', 'bend, color, stroke, opacity, both, dashed, behind, pad, name');
   const [p, q] = ends(a, b, pad), dx = q[0] - p[0], dy = q[1] - p[1];
-  if (Math.hypot(dx, dy) < 2) throw new Error('arrow() needs two different places');
+  if (Math.hypot(dx, dy) < 2) fault('arrow() needs two different places');
+  if (Math.abs(num(bend, 'bend')) > 2) { fault(`bend is a share of the arrow's length, like 0.3 or -0.3, not ${bend}`); bend = 0; }
   const pts = bend ? Array.from({ length: 25 }, (_, i) => { const t = i / 24, k = 4 * t * (1 - t) * bend; return [round(p[0] + dx * t + dy * k, 10), round(p[1] + dy * t - dx * k, 10)]; }) : [p, q].map((v) => v.map((x) => round(x, 10)));
   const t = new Thing('a', { pts, ...(both && { both: 1 }), ...(dashed && { dash: 1 }) }, { kind: 'arrow', behind });
   t.base = pathBox(pathOf(pts), true); Object.assign(t.p, { c: color(c), w: stroke, o: opacity }); t.start = { ...t.p }; t.name = name; t.how = 'draw'; t.pace = 0.6;
@@ -610,22 +650,28 @@ function brace(thing, side = 'below', label = null, { color: c = 'grey', gap = 1
 
 Object.assign(globalThis, { W, H, FLOOR, tex: String.raw, part, say, wait, together, over, cascade, clear, keep, focus, unfocus, group, row, column, text, math, shape, line, arrow, rect, circle, ellipse, dot, polygon, curve, brace, counter });
 /** For stage/kit.js, which builds matrices, axes and space out of these. */
-export const core = { only, Thing, step, together, color, num, round, placed, pointOf, union, boxOf, written, shape, arrow, dot, pathOf, ellipsePath, group, W, FLOOR };
+export const core = { only, began, Thing, step, together, color, num, round, placed, pointOf, union, boxOf, written, shape, arrow, dot, pathOf, ellipsePath, group, W, FLOOR };
 
 // ── What the builder asks for ─────────────────────────────────────────────────────────────────
-/** Runs the parts of a lesson in order and returns what they did, or the first thing that went wrong and where. */
+/** Runs the parts of a lesson in order and returns what they did, and everything that went wrong: `errors`, each { file, line, by, message }.
+ *  A part that breaks is there as far as it went, so that the others can be looked at meanwhile. */
 globalThis.record = (files) => {
   reset();
-  const shared = files.find((f) => f.name === 'shared.js')?.code || '', above = shared.split('\n').length;
+  const shared = files.find((f) => f.name === 'shared.js')?.code || '', above = shared.split('\n').length, errors = new Map();
+  const note = (name, { message, stack }) => {
+    const at = [...String(stack).matchAll(/parts\/[^:)]+:(\d+)/g)].map((m) => Number(m[1])), line = at.find((n) => n > above) - above || null;
+    const e = shared && at[0] <= above ? { file: 'shared.js', line: at[0], message, ...(line && { by: `${name}, line ${line}` }) } : { file: name, line, message };
+    errors.set([e.file, e.line, message].join(), errors.get([e.file, e.line, message].join()) || e);
+  };
+  let broken = false;
   for (const { name, code } of files.filter((f) => f.name !== 'shared.js')) {
-    const n = parts.length;
+    const n = parts.length; faults = [];
+    if (broken && /\bkept\b/.test(code)) { part(name); continue; } // what it goes on with was never made
     try {
       (0, eval)(`(function (kept) { 'use strict'; ${shared}\n{${code}\n}})\n//# sourceURL=parts/${name}`)(kept);
-      if (parts.length === n) throw new Error('the file has to begin with part("title")');
-    } catch (e) {
-      const at = [...String(e.stack).matchAll(/parts\/([^:)]+):(\d+)/g)].map((m) => Number(m[2]));
-      return { error: at[0] <= above && shared ? { file: 'shared.js', line: at[0], message: e.message } : { file: name, line: at[0] - above || null, message: e.message } };
-    }
+      if (parts.length !== n + 1) throw new Error('a file begins with part("title"), and has only one');
+    } catch (e) { broken = true; faults.push(e); mode = null; if (parts.length === n) part(name); }
+    faults.forEach((e) => note(name, e));
   }
   const turns = new Set(acts.filter((x) => x.p === 's' || x.p === 'r').map((x) => x.n));
   const node = (t) => {
@@ -635,6 +681,6 @@ globalThis.record = (files) => {
   const strip = (p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== { x: 0, y: 0, s: 1, r: 0, o: 1, v: 1, q: 0 }[k]).map(([k, v]) => [k, typeof v === 'number' ? round(v) : v]));
   const tops = all.filter((t) => !t.parent), shown = new Set(acts.map((a) => a.n));
   const top = (t) => { const said = t.opening ?? t.said; return { ...node(t), kind: t.kind, ...(said && { said }), ...(t.name && { name: t.name }), ...(t.role && { role: t.role }), ...t.extra }; };
-  return { things: tops.filter((t) => shown.has(t.id) || t.start.v).map(top), acts, anchors, says, parts, sweeps,
+  return { errors: [...errors.values()], things: tops.filter((t) => shown.has(t.id) || t.start.v).map(top), acts, anchors, says, parts, sweeps,
     never: tops.filter((t) => !shown.has(t.id) && t.said).map((t) => `${t.kind} "${t.said.slice(0, 40)}"`) };
 };
