@@ -31,3 +31,4 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | Whether the lesson maker can see faults in its pictures: ten moments as sheets of six and one by one, three times each | ≈ $0.025 |
 | 2026-12-25 | The lesson maker's new tools: whether its readers find known faults, with and without thinking and by how many parts each (nine short reviews, one of them lost) | ≈ $0.55 |
 | 2026-12-25 | Whole lessons with it while it was being built: Diagonalisation seven times ($0.06 to $0.35; the last one, with everything in it, $0.27 in 12:40) and the action potential once ($0.30) | ≈ $1.85 |
+| 2026-12-26 | The same lesson made shorter (12:49 to 10:06), to see that the limit on its length holds | $0.155 |

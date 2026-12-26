@@ -8,7 +8,7 @@ import { wrongSums } from '../shared/numbers.mjs';
 import { movement, stills } from '../stage/timeline.mjs';
 import { clock, transcript } from './transcript.mjs';
 
-const LONG = 630; // seconds after which a lesson is longer than it is meant to be
+const LONG = 630; // seconds: a student does not stay longer, and every reader's wish makes a lesson grow
 const STILL = 12; // seconds a student looks at a stage on which nothing happens before their eyes leave
 const FULL = { across: 1, down: 1, width: 1280 }; // a picture is worth some 600 tokens to the model, or at most 900, however much is on it: one moment each, or it sees nothing small
 const LOOKS = 2; // of a critic at a part, and of a teacher at the plan: once for what is weak in it, once for whether that was put right
@@ -75,7 +75,8 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
   async function run() {
     if (!parts().length) return (now = { empty: true });
     const r = await studio.run(files()), seen = r.lesson && await studio.inspect(r.lesson).catch((e) => { log(`the pictures could not be checked: ${e.stack}`); return { problems: [], remarks: [] }; });
-    return (now = { ...r, films: new Map(), ...(seen && { problems: [...miswritten(r.lesson), ...seen.problems], remarks: seen.remarks }) });
+    const over = r.lesson?.dur > LONG ? [{ t: r.lesson.dur, what: `the lesson is ${clock(r.lesson.dur)} long, and students leave after 10 minutes: leave out what serves its question least (a second example of the same kind, a side case, what was said already), not a word here and there` }] : [];
+    return (now = { ...r, films: new Map(), ...(seen && { problems: [...over, ...miswritten(r.lesson), ...seen.problems], remarks: seen.remarks }) });
   }
   /** Runs the lesson as its files stand now: once for all that was written in one go. */
   const play = () => (next ||= playing = playing.catch(() => {}).then(() => new Promise((ok) => setImmediate(ok))).then(() => { next = null; return run(); }));
@@ -100,11 +101,10 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
     const words = (i) => lesson.says.filter((s) => s.part === i).reduce((n, s) => n + s.text.split(/\s+/).length, 0);
     const length = (i) => `${i + 1} "${lesson.parts[i].title}" ${clock((lesson.parts[i + 1]?.t ?? lesson.dur) - lesson.parts[i].t)}, ${words(i)} words`;
     const seen = problems.filter((p) => here(partAt(p.t))), still = lesson ? stills(lesson, STILL).filter((x) => here(partAt(x.from))) : [], hints = remarks.filter((r) => here(r.part)), away = errors.length - own.length + problems.length - seen.length;
-    const all = lesson && `${clock(lesson.dur)} in all${lesson.dur > LONG ? ', which is long: 8 to 10 minutes is the aim, so leave out what serves the idea least' : ''}`;
     const during = ({ from, to }) => `${Math.round(to - from)} s from ${clock(from)}, "${lesson.subs.filter(([a]) => a >= from - 1 && a < to).map(([, , s]) => s).join(' ').slice(0, 90)}…"`;
     return [
-      own.length ? `It does not run yet:\n${few(own, 14, broken)}` : only < 0 && !errors.length && `It runs: ${all}.`,
-      rest > 0 && (only < 0 ? `${lesson.parts.map((_, i) => length(i)).join('; ')}.` : `Part ${length(only)}${errors.length ? '' : `; the lesson runs, ${all}`}.`),
+      own.length ? `It does not run yet:\n${few(own, 14, broken)}` : only < 0 && !errors.length && `It runs: ${clock(lesson.dur)} in all.`,
+      rest > 0 && (only < 0 ? `${lesson.parts.map((_, i) => length(i)).join('; ')}.` : `Part ${length(only)}${errors.length ? '' : `; the lesson runs, ${clock(lesson.dur)} in all`}.`),
       seen.length && `Put this right:\n${few(seen, 14, (p) => `${where(p.t)}: ${p.what}`)}`,
       away > 0 && `(${away} more in other parts.)`,
       hints.length && `Is this meant to be so?\n${few(hints, 8, (r) => `part ${r.part + 1}: ${r.what}`)}`,
