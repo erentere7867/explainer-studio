@@ -20,7 +20,7 @@ say('Now let the second one slide towards the first.', () => over(3, (t) => {   
 ```
 
 ## Voice
-`say(text, during)` speaks, and takes as long as it takes. `during` is a function (from the first word on) or `{ 'words of the sentence': () => … }`: tie what happens to the exact words that speak of it. The next line of code waits until both the voice and `during` are done. Plain spoken words, no symbols or TeX: "x squared", "minus 3", "the integral of E". `[[v₀|v zero]]` when the caption should read differently from the voice.
+`say(text, during)` speaks, and takes as long as it takes. `during` is a function (from the first word on) or `{ 'words of the sentence': () => … }`: tie what happens to the exact words that speak of it. The next line of code waits until both the voice and `during` are done. Whatever stands in `text` is heard: only what a teacher would say aloud, never a direction for the stage ("Pink."). Plain spoken words, no symbols or TeX: "x squared", "minus 3", "the integral of E". `[[v₀|v zero]]` when the caption should read differently from the voice.
 `wait(seconds)` is silence: a moment to look, to think about a question you just asked.
 
 ## Making things

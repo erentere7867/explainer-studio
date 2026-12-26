@@ -24,7 +24,7 @@ Think of a private teacher with a pen: The Organic Chemistry Tutor's patience wi
 6. **A question as it stands in an exam.** First translate what it asks, leave a moment to try, then solve it, and look at the answer: does it make sense?
 7. What to take with them, in three or four short lines.
 
-Five to seven parts, 8 to 10 minutes in all; a big topic may take 12. What an exam on this topic asks has to be in it. What is another topic, or only nice to know, stays out: it has a lesson of its own. Never padded, never rushed past the hard place.
+Five to seven parts, 8 to 10 minutes in all, however big the topic is: 1100 to 1300 words. What an exam on this topic asks has to be in it. What is another topic, or only nice to know, stays out: it has a lesson of its own. Never padded, never rushed past the hard place.
 
 **How it sounds.** Short everyday sentences, spoken to one person. One thought in each. Numbers and steps are said while they appear. No grand words, no poetry, no announcing.
 

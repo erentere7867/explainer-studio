@@ -117,7 +117,10 @@ test('what is written in one go is run once; only a part that looks or sounds di
     const said = await use('edit_file', { path: 'parts', edits: [{ old: 'It stands here', new: 'Here it stands' }, { old: '{ at: [600, 400] }', new: "{ at: [600, 400], color: 'line' }" }] });
     assert.match(said, /^Changed: parts\/01-p\.js, parts\/02-p\.js, parts\/03-p\.js\.\nIt does not run yet:(?:\n- parts\/0\d-p\.js, line 1: "line" is not a colour here.*\n.*){3}\n1 "P1" 0:0\d/);
     assert.match(await use('edit_file', { path: 'parts', old: 'nowhere', new: 'x' }), /stands in no part; nothing was changed/);
-    await use('edit_file', { path: 'parts', edits: [{ old: ", color: 'line'", new: '' }, { old: 'Here it stands', new: 'It stands here' }] });
+    await use('edit_file', { path: 'parts/02-p.js', old: "say('Now it goes.'", new: "wait(700); say('Now it goes.'" });
+    assert.match(await use('review'), /^Error: It does not run yet/); await use('edit_file', { path: 'parts', old: ", color: 'line'", new: '' });
+    assert.match(await use('review'), /^Error: first put this right[^]*the lesson is 11:\d\d long, and students leave after 10 minutes/);
+    await use('edit_file', { path: 'parts', edits: [{ old: 'wait(700); ', new: '' }, { old: 'Here it stands', new: 'It stands here' }] });
     assert.equal((await use('review')).trim(), 'Nothing changed since it was last gone through.');
     await use('edit_file', { path: 'parts/03-p.js', old: 'b.show()', new: "{ b.show(); text('one two', { at: [600, 200] }).show(); text('three', { at: [600, 210] }).show(); }" });
     assert.match(await use('review'), /^Error: first put this right[^]*part 3, 0:\d\d: "one two" and "three" touch/);
