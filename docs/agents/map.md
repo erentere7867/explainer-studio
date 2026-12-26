@@ -201,7 +201,7 @@ is told that its students have no class, no exam and none of the field's words, 
 or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker thinks while it plans
 (`notes.md`) and while it corrects; in between it writes all parts in one message without thinking (`make.mjs`), which would be writing them twice.
 On DeepSeek only thinking or not makes a difference: low and high effort think about as long. Making a lesson costs
-about $0.19 and takes some 10 minutes, a third of it for the readers; one that a single student waits for (a problem, their own version) thinks less.
+$0.19 to $0.26 and takes 10 to 13 minutes, more than a third of the cost for the readers; one that a single student waits for (a problem, their own version) thinks less.
 
 ## Models — `engine/ai/`
 

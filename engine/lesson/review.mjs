@@ -88,7 +88,7 @@ export function createReviewer({ model, prompts, topic, known, record = () => {}
   }
   /** What a teacher says about the plan, or '' when they would teach it like that. */
   async function plan(notes) {
-    return real(await read('plan', 'plan', `${about}\n\nTHE PLAN:\n${notes}`, `The plan as it is now:\n${notes}\n\nLook at what you reported: is it done? Reply in the same form with what is still missing of that, and nothing you let pass before.`), notes).map(line).join('\n');
+    return (await read('plan', 'plan', `${about}\n\nTHE PLAN:\n${notes}`, `The plan as it is now:\n${notes}\n\nLook at what you reported: is it done? Reply in the same form with what is still missing of that, and nothing you let pass before.`)).map(line).join('\n');
   }
   return { review, plan };
 }
