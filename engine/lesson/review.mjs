@@ -1,4 +1,5 @@
-// Those who look at a lesson before a student does: checkers, who recompute it, some parts each, and the quiz; critics, one for every part,
+// Those who look at a lesson before a student does. Its plan is read by a teacher before a line of it is made: what is wrong with the
+// teaching stands there already, and costs nothing to change. Then come checkers, who recompute it, some parts each, and the quiz; critics, one for every part,
 // who look at it as a picture and as teaching; and a student, who watches the whole. They work side by side, in sessions of their own,
 // because whoever wrote something reads past their own mistakes.
 import { work } from '../ai/agent.mjs';
@@ -8,7 +9,7 @@ import { PYTHON } from './workshop.mjs';
 
 const SHARE = 3; // parts for one checker: for one alone it thinks as long as for three
 /** A checker who does not think reads what should stand there instead of what does. A critic who writes down what is in every picture sees as much without. */
-const EFFORT = { check: 'low', critic: 'none', student: 'low' };
+const EFFORT = { plan: 'none', check: 'low', critic: 'none', student: 'low' };
 const ROOM = 16384; // tokens a reader has for one step: what it has not found by then costs more time than it is worth
 const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []), words = (text) => ({ type: 'text', text });
 const paragraphs = (...x) => x.filter(Boolean).join('\n\n');
@@ -48,6 +49,7 @@ export function createReviewer({ model, prompts, topic, known, record = () => {}
     list(s.notes).length && `Where it lost them:\n${list(s.notes).map((n) => `- Part ${n.part}, at "${n.at}": ${n.what}`).join('\n')}`,
     s.keep && `What worked: ${s.keep}`,
   ].filter(Boolean).join('\n');
+  const real = (found, there) => found.filter((x) => isThere(x.quote, there) || log(`not in the lesson, let go: "${x.quote}": ${x.problem}`));
   const line = (x) => `- ${x.at ? `${x.at}, ` : ''}"${x.quote}": ${x.problem}${x.better ? ` → ${x.better}` : ''}`;
   /** Findings under the part they are about. */
   const byPart = (found) => Object.entries(Object.groupBy(found, (x) => x.part)).map(([part, own]) => `${part === 'quiz' ? 'The quiz' : `Part ${part}`}:\n${own.map(line).join('\n')}`).join('\n');
@@ -57,10 +59,10 @@ export function createReviewer({ model, prompts, topic, known, record = () => {}
    * { text, pictures }, when a student is to watch; `reply`: what the maker answers to what was said before; `closed`: the parts whose critic
    * has said enough. Resolves with { report, wrong: what has to be put right, by the number of its part (or 'quiz') }.
    */
-  return async function review({ text, parts, quiz, whole, reply, closed = [] }) {
+  async function review({ text, parts, quiz, whole, reply, closed = [] }) {
     const lesson = `${about}\n\nALL IT SAYS, for you to know what comes before and after. ${LEGEND}\n\n${text}`, there = `${text}\n${quiz || ''}`;
     const answered = reply && `THE MAKER SAYS about what was reported: ${reply}\nWhere that is so, let it go.`;
-    const kept = (found, partOf) => found.filter((x) => isThere(x.quote, there) || log(`not in the lesson, let go: "${x.quote}": ${x.problem}`)).map((x) => ({ ...x, part: partOf(x) }));
+    const kept = (found, partOf) => real(found, there).map((x) => ({ ...x, part: partOf(x) }));
     /** One reader going through these parts. */
     async function through(role, own) {
       const which = `${own.length > 1 ? 'PARTS' : 'PART'} ${own.map((p) => p.n).join(' AND ')}`, films = own.flatMap((p) => [words(`Part ${p.n}, as it looks while it is told:`), ...p.film]);
@@ -83,5 +85,10 @@ export function createReviewer({ model, prompts, topic, known, record = () => {}
       wrong: Object.fromEntries(Object.entries(Object.groupBy(must, (x) => x.part)).map(([part, own]) => [part, byPart(own)])),
       report: paragraphs(must.length ? `TO BE PUT RIGHT\n${byPart(must)}` : 'Nothing is false, and nothing keeps a student from following.', may.length && `WHAT WOULD MAKE IT BETTER\n${byPart(may)}`, student && studentSays(student)),
     };
-  };
+  }
+  /** What a teacher says about the plan, or '' when they would teach it like that. */
+  async function plan(notes) {
+    return real(await read('plan', 'plan', `${about}\n\nTHE PLAN:\n${notes}`, `The plan as it is now:\n${notes}\n\nLook at what you reported: is it done? Reply in the same form with what is still missing of that, and nothing you let pass before.`), notes).map(line).join('\n');
+  }
+  return { review, plan };
 }

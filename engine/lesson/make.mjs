@@ -16,7 +16,7 @@ import { LEGEND, clock, transcript } from './transcript.mjs';
 import { filesIn, openWorkshop, SHARED } from './workshop.mjs';
 
 const text = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').trim();
-const PROMPTS = Object.fromEntries(['teacher', 'stage', 'sketch', 'choose', 'check', 'critic', 'student'].map((n) => [n, text(`./prompts/${n}.md`)]));
+const PROMPTS = Object.fromEntries(['teacher', 'stage', 'sketch', 'choose', 'plan', 'check', 'critic', 'student'].map((n) => [n, text(`./prompts/${n}.md`)]));
 /** What the maker works by, the same for every lesson of a kind, so the provider reads all of it from its cache. */
 const system = (what, folder, files) => [
   PROMPTS.teacher, PROMPTS.stage,
@@ -77,8 +77,8 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
       idea = await chooseIdea({ told, model, say, count, log });
       writeFileSync(at('sketch.json'), JSON.stringify(idea, null, 1));
     }
-    const shop = openWorkshop({ dir, studio, library, log,
-      reviewer: createReviewer({ model, prompts: PROMPTS, topic: aboutText(brief), known: knownText(brief), record: count, log }),
+    const waiting = brief.question || brief.request, readers = createReviewer({ model, prompts: PROMPTS, topic: aboutText(brief), known: knownText(brief), record: count, log });
+    const shop = openWorkshop({ dir, studio, library, log, reviewer: { ...readers, ...(waiting && { plan: null }) },
       publish({ raw, about, quiz }) { say('recording', 'Recording the voice'); return record({ dir, studio, raw, about, quiz, voice, log }); } });
     await shop.play();
     const messages = readJsonSafeSync(at('session.json'), []), again = messages.length > 0;
@@ -86,7 +86,7 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
     say('writing', again ? 'Going on with the lesson' : 'Writing the lesson');
     // Thought goes into the plan (notes.md) and into corrections. In between the parts are written straight from the plan: thinking there
     // writes everything twice. One that a single student waits for has to be there soon, and cost less.
-    const effort = () => (brief.question || brief.request || filesIn(dir).some((f) => f.name !== SHARED) ? 'low' : existsSync(at('notes.md')) ? 'none' : 'high');
+    const effort = () => (waiting || filesIn(dir).some((f) => f.name !== SHARED) ? 'low' : shop.planned() ? 'none' : 'high');
     const { done } = await work({ model, effort, system: brief.question ? PROBLEM : TOPIC, messages, tools: shop.tools, stage: 'lesson', log,
       goOn: 'The lesson is not handed in yet. Go on with it, and call finish when it is good.',
       save: (m) => writeAtomicSync(at('session.json'), JSON.stringify(m)),

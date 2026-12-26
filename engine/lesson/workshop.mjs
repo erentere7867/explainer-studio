@@ -11,7 +11,7 @@ import { clock, transcript } from './transcript.mjs';
 const LONG = 630; // seconds after which a lesson is longer than it is meant to be
 const STILL = 12; // seconds a student looks at a stage on which nothing happens before their eyes leave
 const FULL = { across: 1, down: 1, width: 1600 }; // a picture is worth at most some 900 tokens to the model, however much is on it: one moment each, or it sees nothing small
-const LOOKS = 2; // of its critic at a part: once for what is weak in it, once for whether that was put right
+const LOOKS = 2; // of a critic at a part, and of a teacher at the plan: once for what is weak in it, once for whether that was put right
 const OWN = /^(?:parts\/[\w-]+\.js|quiz\.json|notes\.md)$/;
 export const SHARED = 'shared.js';
 /** What the maker can put right itself: told to it, not to our log. */
@@ -61,13 +61,13 @@ export const PYTHON = { name: 'python', exact: true, description: 'Run a Python 
   parameters: obj({ code: str('The program. Print what you want to know.') }, ['code']), run: ({ code }) => python(code) };
 
 /**
- * `studio` runs and photographs the code, `reviewer` has it read by others, `publish` records it, `library(id)` is the folder of
- * another lesson. Returns the tools, and `play` and `report` for whoever starts the work.
+ * `studio` runs and photographs the code, `reviewer` ({ review, plan }) has it read by others, `publish` records it, `library(id)` is the
+ * folder of another lesson. Returns the tools, `play` and `report` for whoever starts the work, and `planned`: whether the plan is done.
  */
 export function openWorkshop({ dir, studio, library = null, reviewer, publish, log = () => {} }) {
   mkdirSync(join(dir, 'parts'), { recursive: true });
   let now = null; // the lesson as it stands: { errors, lesson, raw, problems, remarks }, or { empty }
-  let playing = Promise.resolve(), next = null, watched = false; // whether a student saw it
+  let playing = Promise.resolve(), next = null, watched = false, plans = 0, planned = false; // whether a student saw it; how often the plan was read, and whether it is done
   const gone = new Map(); // what was reviewed, by what it was then → what in it has to be put right, or ''
   const looks = new Map(); // how often a part was gone through
   const at = (p) => join(dir, p), read = (p) => readFileSync(at(p), 'utf8'), files = () => filesIn(dir), parts = () => files().filter((f) => f.name !== SHARED);
@@ -131,9 +131,15 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
     for (const f of touched) writeFileSync(at(join('parts', f.name)), f.code);
     return `Changed: ${touched.map((f) => `parts/${f.name}`).join(', ')}.`;
   }
+  async function planRead() {
+    const found = await reviewer.plan(read('notes.md'));
+    planned = !found || ++plans >= LOOKS;
+    return !found ? 'A teacher read it and would teach it like that. Now write all of it.'
+      : `A TEACHER who has taught this for twenty years read it:\n${found}\n\n${planned ? 'Take over what is right about that while you write all of it now.' : 'Plan it again by that, in `notes.md`, before you write a part.'}`;
+  }
   /** What a changed file means for the lesson. */
   async function changed(path, what) {
-    if (path === 'notes.md') return what;
+    if (path === 'notes.md') return parts().length || planned || !reviewer.plan ? what : `${what}\n${await planRead()}`;
     if (path === 'quiz.json') { await playing; const fault = quizFault(read(path), now?.lesson?.parts.length); return fault ? `${what} But ${fault}.` : `${what} It is a good file.`; }
     await play();
     return `${what}\n${report(existsSync(at(path)) ? path.slice('parts/'.length) : null)}`;
@@ -193,7 +199,7 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
     const open = (print) => !gone.has(print) || (reply && gone.get(print)), films = new Map(await Promise.all((some || every).map(async (i) => [i, await film(i)])));
     const fresh = [...films].filter(([, f]) => open(f.print)), quiz = !some && open(quizPrint()) ? quizPrint() : null, watch = student || (!watched && !some);
     if (!fresh.length && !quiz && !watch) return `Nothing changed since it was last gone through. ${stillOpen([...films.values()].map((f) => f.print).concat(some ? [] : quizPrint()))}`;
-    const said = await reviewer({ text: transcript(lesson), parts: fresh.map(([i, f]) => ({ n: i + 1, from: lesson.parts[i].t, text: transcript(lesson, [i]), film: f.content })), quiz: quiz && read('quiz.json'), whole: watch ? { text: transcript(lesson), pictures: await overview(lesson) } : null, reply,
+    const said = await reviewer.review({ text: transcript(lesson), parts: fresh.map(([i, f]) => ({ n: i + 1, from: lesson.parts[i].t, text: transcript(lesson, [i]), film: f.content })), quiz: quiz && read('quiz.json'), whole: watch ? { text: transcript(lesson), pictures: await overview(lesson) } : null, reply,
       closed: fresh.map(([i]) => i + 1).filter((n) => (looks.get(n) || 0) >= LOOKS) });
     for (const [i, f] of fresh) { looks.set(i + 1, (looks.get(i + 1) || 0) + 1); gone.set(f.print, said.wrong[i + 1] || ''); }
     if (quiz) gone.set(quiz, said.wrong.quiz || '');
@@ -296,5 +302,5 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
       },
     },
   ];
-  return { tools, play, report: () => report() };
+  return { tools, play, report: () => report(), planned: () => planned };
 }

@@ -98,8 +98,10 @@ test('what is written in one go is run once; only a part that looks or sounds di
   const dir = folder(), studio = await openStudio(), asked = []; let runs = 0, wrong = { 2: 'Part 2:\n- it is wrong' };
   const move = (n) => `part('P${n}'); const b = rect(200, 200, { at: [600, 400] }); say('It stands here.', () => b.show()); say('Now it goes.', () => over(2, (t) => b.move({ dx: 300 * t })));`;
   try {
-    const shop = openWorkshop({ dir, studio: { ...studio, run: (f) => { runs++; return studio.run(f); } }, reviewer: async (r) => { asked.push([r.parts.map((p) => p.n), Boolean(r.quiz), Boolean(r.whole), r.parts[0]?.film.map((c) => c.type === 'text' ? c.text : '#')]); return { report: 'x', wrong }; }, publish: async () => ({ dur: 1 }) });
+    const shop = openWorkshop({ dir, studio: { ...studio, run: (f) => { runs++; return studio.run(f); } }, reviewer: { plan: async (notes) => (/two/.test(notes) ? '' : '- part 1, "one": nothing happens there'), review: async (r) => { asked.push([r.parts.map((p) => p.n), Boolean(r.quiz), Boolean(r.whole), r.parts[0]?.film.map((c) => c.type === 'text' ? c.text : '#')]); return { report: 'x', wrong }; } }, publish: async () => ({ dur: 1 }) });
     const use = (name, args = {}) => shop.tools.find((t) => t.name === name).run(args).catch((e) => `Error: ${e.message}`);
+    assert.match(await use('write_file', { path: 'notes.md', content: 'one' }), /A TEACHER[^]*nothing happens there[^]*Plan it again by that/); assert.equal(shop.planned(), false);
+    assert.match(await use('write_file', { path: 'notes.md', content: 'two' }), /would teach it like that/); assert.equal(shop.planned(), true);
     const write = (n, code) => use('write_file', { path: `parts/0${n}-p.js`, content: code });
     await Promise.all([1, 2, 3].map((n) => write(n, move(n))).concat(use('write_file', { path: 'quiz.json', content: quiz() })));
     assert.equal(runs, 1);

@@ -81,6 +81,14 @@ function over(dur, fn, { ease = 'smooth' } = {}) {
 }
 const wait = (s = 1) => until(cur.o + num(s, 'wait'));
 
+/** Where these words begin in a sentence, also when a comma or a dash stands between them there; -1: nowhere. */
+function placeOf(words, sentence) {
+  const plain = sentence.toLowerCase().indexOf(words.toLowerCase().trim());
+  if (plain >= 0) return plain;
+  const letters = (s) => [...s.matchAll(/[\p{L}\p{N}]/gu)], all = letters(sentence), low = (list) => list.map((m) => m[0].toLowerCase()[0]).join(''), want = low(letters(words));
+  for (let i = -1; want && (i = low(all).indexOf(want, i + 1)) >= 0;) if (!i || all[i].index > all[i - 1].index + 1) return all[i].index;
+  return -1;
+}
 /** The voice. What happens while it speaks goes in `during`: a function (from the first word), or { "words said": function }. */
 function say(text, during = null) {
   if (!parts.length) throw new Error('begin the file with part("title")');
@@ -93,7 +101,7 @@ function say(text, during = null) {
   says.push({ text: words, a, part: parts.length - 1 });
   if (typeof during === 'function') during = { '': during };
   const cues = Object.entries(during || {}).map(([w, fn]) => {
-    const at = w ? shown.toLowerCase().indexOf(w.toLowerCase().trim()) : 0;
+    const at = w ? placeOf(w, shown) : 0;
     if (at < 0) fault(`the cue "${w}" is not in what is said: "${shown}"`);
     return { at: Math.max(0, at), w, fn };
   }).sort((x, y) => x.at - y.at);

@@ -184,7 +184,9 @@ ability goes into `kit.js` or `author.js` with a line in `stage.md`. Look at a l
 **Where:** `make.mjs` runs it: three sketches in separate calls, a reader who picks one, then `work` (`engine/ai/agent.mjs`), one
 session with tools that lasts until the lesson is handed in. `workshop.mjs` has the tools (write, edit, read, python, watch, review,
 finish) and what they answer; all but finish run side by side, and what is written in one message is run once. A model sees some 900 tokens of a
-picture, however much is on it, so `watch` shows a part one moment to a picture, with three moments of what moves. `review.mjs` has the readers, who work side by side:
+picture, however much is on it, so `watch` shows a part one moment to a picture, with three moments of what moves. `review.mjs` has the readers. A
+teacher reads the plan (`notes.md`) as soon as it is written, twice at most: nearly all a strict critic later held against a finished lesson stood in its
+plan already, where it costs a fifth of a cent to find. The others go through what is made, side by side:
 a checker for every three parts and for the quiz (it thinks, and recomputes), a critic for every part (it does not, and writes down what is in each
 picture first), and a student who watches it once. Checkers and critics go on from review to review and see only the parts that look or
 sound different; a finding whose quote stands nowhere in the lesson is let go. A part is finished when nothing its checker found, or its critic called a must in
@@ -198,7 +200,8 @@ is told that its students have no class, no exam and none of the field's words, 
 `log.txt` and `session.json` first: a tool that answers badly costs more than a sentence missing in a prompt. Nothing limits time
 or steps; `lessons.mjs` logs a lesson that cost more than $0.50, and keeps lessons waiting while the AI account is empty. The maker thinks while it plans
 (`notes.md`) and while it corrects; in between it writes all parts in one message without thinking (`make.mjs`), which would be writing them twice.
-On DeepSeek only thinking or not makes a difference: low and high effort think about as long. PRICE_AND_TIME
+On DeepSeek only thinking or not makes a difference: low and high effort think about as long. Making a lesson costs
+about $0.19 and takes some 10 minutes, a third of it for the readers; one that a single student waits for (a problem, their own version) thinks less.
 
 ## Models — `engine/ai/`
 

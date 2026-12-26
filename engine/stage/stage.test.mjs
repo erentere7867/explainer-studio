@@ -38,6 +38,11 @@ keep({ both: [f, l] });` }, { name: '02-b.js', code: "part('B'); say('Still here
   assert.equal(raw.things.length, 2);
 });
 
+test('a cue is found whatever stands between its words, and only where a word begins', async () => {
+  const { lesson } = await run("part('A'); const a = dot([300, 300]), b = dot([600, 300]); say('It is bone, zero no more: multiples of one, zero. Then P, D.', { 'one zero': () => a.show(), 'p D': () => b.show() });"), [one] = lesson.says, [a, b] = lesson.things.map((t) => (t.b - one.t0) / (one.t1 - one.t0));
+  assert.ok(a > 0.55 && a < 0.75 && b > 0.8, `${a} ${b}`);
+});
+
 test('a matrix computes its row steps exactly', async () => {
   const { lesson } = await run(`part('M'); const M = matrix([[2, 1], [1, 3]], { at: [960, 400] }); say('A matrix.', () => M.show()); say('Halve and add.', () => M.addRow(1, '-1/2', 0));`);
   assert.deepEqual(lesson.says.map((s) => said(lesson, s.rest)[0]), ['[2 1; 1 3]', '[2 1; 0 5/2]']);
