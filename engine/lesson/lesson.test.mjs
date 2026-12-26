@@ -52,7 +52,7 @@ test('a lesson is sketched, written, looked at, reviewed and handed in; cut shor
   assert.match(said[0], /It does not run yet:\n- parts\/01-two\.js, line 2: the cue "seven".*\n {4}say\('Twice/);
   assert.match(said[1], /^Written: parts\/01-two\.js\.\nPart 1 "Doubling" 0:0\d, 4 words; the lesson runs, 0:0\d in all/);
   assert.match(said[2], /^Error: quiz\.json: it is not written yet/);
-  assert.match(said[3], /^Part 1, sentence by sentence.*"Twice three is six\.".*image_url/);
+  assert.match(said[3], /^Part 1, line by line.*"Twice three is six\.".*image_url/);
   assert.match(said[4], /^Error: quiz\.json comes first/);
   assert.match(said[5], /^Error: the files are/);
   assert.ok(first.seen.lesson.at(-1).filter((m) => m.role === 'assistant').every((m) => m.reasoning_content === 'I think.')); // DeepSeek refuses a tool turn without it
@@ -107,7 +107,7 @@ test('what is written in one go is run once; only a part that looks or sounds di
     assert.equal(runs, 1);
     await use('review');
     assert.deepEqual(asked[0].slice(0, 3), [[1, 2, 3], true, true]);
-    assert.match(asked[0][3].join(' '), /^0:00 "It stands here\." at 0:\d\d # 0:0\d "Now it goes\." From 0:0\d to 0:0\d it moves, from left to right: # at 0:0\d #$/);
+    assert.match(asked[0][3].join(' '), /^0:00 "It stands here\." and at its end, 0:\d\d: # From 0:0\d to 0:0\d this moves, from left to right: # 0:0\d "Now it goes\." and at its end, 0:0\d: #$/);
     assert.match(await use('finish', ABOUT), /This is still to be put right;[^]*Part 2:\n- it is wrong$/);
     assert.match(await use('review'), /^Nothing changed since[^]*Part 2:\n- it is wrong$/);
     wrong = {}; await Promise.all([write(1, `${move(1)} say('And one more sentence, so that all the rest comes later.');`), write(2, move(2).replace('300', '500'))]);
@@ -164,7 +164,7 @@ test('a quiz that would not work says so; what is on the stage reads as plain Te
 });
 
 test('a finding counts when what it quotes stands in the lesson, copied from the picture or from the code', () => {
-  const lesson = '[4:07] "So v is minus 1, 1."\n    + T-2I=\\begin{bmatrix}1&1\\\\0&0\\end{bmatrix}:\\; \\lambda \\Rightarrow v=(-1,1) ┃ A = [2 3; 3 2] ┃ 3^{10} \\to \\mathbf{x}';
-  for (const quote of ['T−2I = [1 1; 0 0]', 'λ ⇒ v = (−1, 1)', 'So v is … 1, 1.', '\\begin{bmatrix}2&3\\\\3&2\\end{bmatrix}', '3¹⁰ → x', undefined]) assert.ok(isThere(quote, lesson), quote);
-  for (const quote of ['T-2I=\\begin{bmatrix}1&0\\\\0&0\\end{bmatrix}', 'So w is minus 1']) assert.ok(!isThere(quote, lesson), quote);
+  const lesson = '[4:07] "So v is minus 1, 1."\n    + T-2I=\\begin{bmatrix}1&1\\\\0&0\\end{bmatrix}:\\; \\lambda \\Rightarrow v=(-1,1) ┃ A = [2 3; 3 2] ┃ 3^{10} \\to \\mathbf{x}\n    ~ P D P^{-1} = ┃ [2 1; 1 2] → [2 -1; -1 2] ┃ \\ne S';
+  for (const quote of ['T−2I = [1 1; 0 0]', 'λ ⇒ v = (−1, 1)', 'So v is … 1, 1.', '\\begin{bmatrix}2&3\\\\3&2\\end{bmatrix}', '3¹⁰ → x', 'PDP⁻¹ = [2 −1; −1 2] ≠ S', undefined]) assert.ok(isThere(quote, lesson), quote);
+  for (const quote of ['T-2I=\\begin{bmatrix}1&0\\\\0&0\\end{bmatrix}', 'So w is minus 1', 'PDP^{-1} = [2 1; 1 3]']) assert.ok(!isThere(quote, lesson), quote);
 });

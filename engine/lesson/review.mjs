@@ -15,8 +15,13 @@ const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'objec
 const paragraphs = (...x) => x.filter(Boolean).join('\n\n');
 /** The letters and numbers of words and formulas, the same whether they are copied from the picture (λ → 2) or from the TeX (\lambda \to 2). */
 const bare = (s) => String(s).normalize('NFKC').replace(/\\+(?:begin|end)\{\w+\}|\\+[a-z]+/gi, '').replace(/[−–—]/g, '-').replace(/\p{Script=Greek}|[^\p{L}\p{N}=+-]/gu, '').replace(/-+/g, '-').toLowerCase();
-/** Whether a finding is about something that stands in the lesson: now and then a reader remembers a formula wrong, and finds fault with that. */
-export function isThere(quote, lesson) { const all = bare(lesson); return String(quote ?? '').split(/…|\.\.\./).map(bare).filter((x) => x.length > 3).every((x) => all.includes(x)); }
+/** Whether a finding is about something that stands in the lesson: now and then a reader remembers a formula wrong, and finds fault with that.
+ *  An equation may stand there in pieces ("A =", a matrix, "= S"): then it is made of whole ones. */
+export function isThere(quote, lesson) {
+  const all = bare(lesson), pieces = new Set(lesson.split('\n').filter((l) => /^ +[+~-] /.test(l)).flatMap((l) => l.replace(/^ +[+~-] /, '').split(/ ┃ | → /)).map(bare).filter(Boolean)), known = new Map([['', true]]);
+  const made = (s) => { if (!known.has(s)) known.set(s, [...pieces].some((p) => s.startsWith(p) && made(s.slice(p.length)))); return known.get(s); };
+  return String(quote ?? '').split(/…|\.\.\./).map(bare).filter((x) => x.length > 3).every((x) => all.includes(x) || made(x));
+}
 const seconds = (at) => { const [, m, s] = /(\d+):(\d\d)/.exec(at) || []; return m ? 60 * m + Number(s) : null; };
 
 export function createReviewer({ model, prompts, topic, known, record = () => {}, log = () => {} }) {

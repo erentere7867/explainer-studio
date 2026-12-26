@@ -10,7 +10,7 @@ import { clock, transcript } from './transcript.mjs';
 
 const LONG = 630; // seconds after which a lesson is longer than it is meant to be
 const STILL = 12; // seconds a student looks at a stage on which nothing happens before their eyes leave
-const FULL = { across: 1, down: 1, width: 1600 }; // a picture is worth at most some 900 tokens to the model, however much is on it: one moment each, or it sees nothing small
+const FULL = { across: 1, down: 1, width: 1280 }; // a picture is worth some 600 tokens to the model, or at most 900, however much is on it: one moment each, or it sees nothing small
 const LOOKS = 2; // of a critic at a part, and of a teacher at the plan: once for what is weak in it, once for whether that was put right
 const OWN = /^(?:parts\/[\w-]+\.js|quiz\.json|notes\.md)$/;
 export const SHARED = 'shared.js';
@@ -168,17 +168,20 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
   const words = (text) => ({ type: 'text', text }), image = (jpeg) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg.toString('base64')}` } });
   /** The whole lesson at a glance: the end of every sentence, six on a sheet. */
   const overview = async (lesson) => (await studio.pictures(lesson, lesson.says.map((s) => ({ t: s.rest, label: `${clock(s.rest)} · ${s.text}` })))).map(image);
-  /** A part as a student sees it: the stage at the end of every sentence, when all it brought is there, and what moved in it. `print`: what it
-   *  is known by, its code and what comes out of it, whenever in the lesson that is. */
+  /** A part as a student sees it: every line of the voice with the stage at its end, and what moved in a sentence. A long sentence shows many things
+   *  before it is over, and what stands there wrong meanwhile is seen. `print`: what it is known by, its code and what comes out of it, whenever
+   *  in the lesson that is. */
   async function film(part) {
     const { lesson, films } = now;
     if (!films.has(part)) films.set(part, (async () => {
-      const says = lesson.says.filter((s) => s.part === part), rests = await studio.pictures(lesson, says.map((s) => ({ t: s.rest })), FULL), content = [], print = createHash('sha1').update(parts()[part].code);
-      for (const [i, s] of says.entries()) {
-        const moves = movement(lesson, s), same = i > 0 && rests[i].equals(rests[i - 1]);
+      const lines = lesson.says.filter((s) => s.part === part).flatMap((s) => lesson.subs.filter(([a]) => a >= s.t0 - 0.01 && a < s.t1).map(([from, to, text], i, all) => ({ from, text, t: i === all.length - 1 ? s.rest : to - 0.05, says: i ? null : s })));
+      const rests = await studio.pictures(lesson, lines.map(({ t }) => ({ t })), FULL), content = [], print = createHash('sha1').update(parts()[part].code);
+      for (const [i, { from, text, t, says }] of lines.entries()) {
+        const moves = says && movement(lesson, says), same = i > 0 && rests[i].equals(rests[i - 1]);
         const strip = moves && await studio.pictures(lesson, [0.1, 0.4, 0.7].map((q) => ({ t: moves.from + (moves.to - moves.from) * q })), { across: 3, down: 1 });
-        content.push(words(`${clock(s.t0)} "${s.text}"${strip ? ` From ${clock(moves.from)} to ${clock(moves.to)} it moves, from left to right:` : ''}`), ...(strip || []).map(image), ...(same ? [words('(the stage stays as it was)')] : [words(`at ${clock(s.rest)}`), image(rests[i])]));
-        print.update(s.text).update(rests[i]);
+        content.push(...(strip ? [words(`From ${clock(moves.from)} to ${clock(moves.to)} this moves, from left to right:`), ...strip.map(image)] : []),
+          words(`${clock(from)} "${text}"${same ? ' (the stage stays as it was)' : ` and at its end, ${clock(t)}:`}`), ...(same ? [] : [image(rests[i])]));
+        print.update(text).update(rests[i]);
       }
       return { content, print: print.digest('hex') };
     })());
@@ -255,7 +258,7 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
     { ...PYTHON, apart: true, description: `${PYTHON.description} For every number and result of the lesson; it cannot reach your files.` },
     {
       name: 'watch', apart: true,
-      description: 'See the lesson. With `part`: that part as a student sees it, the stage at the end of every sentence and what moves in between, one picture each. With `at`: these seconds of the lesson. With neither: all of it at a glance, small.',
+      description: 'See the lesson. With `part`: that part as a student sees it, the stage at the end of every line the voice says and what moves in between, one picture each. With `at`: these seconds of the lesson. With neither: all of it at a glance, small.',
       parameters: obj({ part: { type: 'integer', description: 'The part, from 1.' }, at: list({ type: 'number' }, 'Seconds from the start of the lesson, up to 12.') }),
       async run({ part, at: seconds }) {
         const lesson = await played();
@@ -267,7 +270,7 @@ export function openWorkshop({ dir, studio, library = null, reviewer, publish, l
         }
         if (part == null) return { content: [words(`The whole lesson: ${lesson.says.length} sentences, in reading order; each picture is the stage at the end of the sentence above it.`), ...await overview(lesson)] };
         if (!lesson.parts[part - 1]) throw no(`there are ${lesson.parts.length} parts`);
-        return { content: [words(`Part ${part}, sentence by sentence.`), ...(await film(part - 1)).content] };
+        return { content: [words(`Part ${part}, line by line.`), ...(await film(part - 1)).content] };
       },
     },
     {

@@ -3,6 +3,7 @@ You check a lesson before thousands of students learn from it. They will believe
 Go through what is yours from beginning to end and establish for yourself that each thing is true:
 - every number, formula, matrix, sign, unit and calculation: work it out yourself with `python`, from the problem's own givens and not from the lesson's steps, all of it in one program or two;
 - every statement and every reason given: does it follow? would someone who believes it word for word be wrong later, because it holds only here and is said as if it always did?
+- the stage at every moment, not only when a sentence is over: an equation whose one side has changed already and the other not yet is false for as long as it stands there;
 - the pictures: do they show what is said, with the right direction, order, size and place? does every arrow, point and length end where the numbers beside it say, in the axes it is drawn in? does a formula, a matrix or a letter on the stage still belong to the example the voice is on, and mean what it meant before?
 - the rules a student takes along, above all the last lines: hold each one against every case in the lesson itself, the one where it fails too;
 - the quiz: is the answer that is marked right really right, is every other option really wrong, is the explanation correct?

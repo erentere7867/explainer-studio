@@ -127,6 +127,13 @@ if (Math.abs(r.cx - 1400) + Math.abs(r.cy - 300) > 2) throw new Error(\`it stand
   assert.equal(movement(lesson, one), null); assert.ok(Math.abs(moved.to - moved.from - 2) < 0.01);
 });
 
+test('nothing shares its number with another thing, also after one became another; a line off the stage and a bend in pixels are told', async () => {
+  const { lesson } = await run("part('A'); const a = arrow([100, 100], [300, 300]), b = arrow([100, 100], [500, 100]), c = dot([900, 300]); say('One.', () => a.show()); say('Two.', () => a.become(b)); const d = dot([900, 600]), e = dot([900, 700]); say('Three.', () => { c.show(); d.show(); }); say('Four.', () => e.show()); line([200, 900], [200, 1300]).show();"), four = lesson.says[3];
+  assert.equal(new Set(lesson.things.map((t) => t.id)).size, lesson.things.length); assert.ok(lesson.things.filter((t) => t.kind === 'dot').some((t) => t.b >= four.t0));
+  assert.match((await studio.inspect(lesson)).problems.map((p) => p.what).join(), /a line runs off the stage \(x 200 to 200, y 900 to 1300\)/);
+  const { errors } = await studio.run([{ name: '01-a.js', code: "part('A'); arrow([100, 100], [900, 100], { bend: 80 }).show(); say('One.');" }]); assert.match(errors[0].message, /bend is a share of the arrow's length/);
+});
+
 test('a long stretch in which nothing happens on the stage is found', async () => {
   const { lesson } = await run(`part('A'); const a = dot([300, 300]); say('Here.', () => a.show()); wait(20); say('There.', () => a.pulse());`), found = stills(lesson, 12);
   assert.deepEqual([found.length, Math.round(found[0].to - found[0].from), stills(lesson, 30)], [1, 20, []]);

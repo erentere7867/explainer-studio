@@ -6,9 +6,9 @@ const COLORS = { ink: '#f2f2ee', grey: '#a9a9a4', faint: '#4a4a47', blue: '#4cb4
 const FONTS = { text: 'Inter', hand: 'Caveat', mono: 'JetBrains Mono' };
 const macros = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [`\\${k}`, `\\textcolor{#${v}}{#1}`]));
 
-let all, acts, anchors, says, parts, sweeps, cur, mode, kept, focused, faults;
+let all, made, acts, anchors, says, parts, sweeps, cur, mode, kept, focused, faults;
 function reset() {
-  faults = []; all = []; acts = []; anchors = [{ kind: 'start' }]; says = []; parts = []; sweeps = []; cur = { a: 0, o: 0 }; mode = null; kept = {}; focused = new Map();
+  faults = []; all = []; made = 0; acts = []; anchors = [{ kind: 'start' }]; says = []; parts = []; sweeps = []; cur = { a: 0, o: 0 }; mode = null; kept = {}; focused = new Map();
 }
 reset();
 
@@ -273,7 +273,7 @@ class Shown {
 class Thing extends Shown {
   constructor(type, attrs = {}, { kind = 'shape', said = '', behind = false } = {}) {
     super();
-    Object.assign(this, { id: `n${all.length}`, type, attrs, kind, said, kids: [], guests: [], parent: null, z: behind ? -1 : 0, pace: 0.6 });
+    Object.assign(this, { id: `n${made++}`, type, attrs, kind, said, kids: [], guests: [], parent: null, z: behind ? -1 : 0, pace: 0.6 });
     this.base = { left: 0, top: 0, right: 0, bottom: 0 };
     this.p = { x: 0, y: 0, s: 1, r: 0, o: 1, v: 0 };
     this.start = { ...this.p };
@@ -608,11 +608,12 @@ function line(...pts) {
   const last = pts.at(-1), o = last && !Array.isArray(last) && !last.isThing ? pts.pop() : {}, p = pts.length === 1 ? pts[0] : pts;
   return shape(pathOf(p.length === 2 ? ends(p[0], p[1], 8) : p.map((x) => pointOf(x)), o.closed), o);
 }
-/** An arrow between two points or things. bend: how far it bows to its left, as a share of its length. */
+/** An arrow between two points or things. bend: how far it bows to its left, as a share of its length (0.3). */
 function arrow(a, b, { bend = 0, color: c = 'ink', stroke = 6, opacity = 1, both = false, dashed = false, name, behind = false, pad = 14, ...w } = {}) {
   only(w, 'arrow()', 'bend, color, stroke, opacity, both, dashed, behind, pad, name');
   const [p, q] = ends(a, b, pad), dx = q[0] - p[0], dy = q[1] - p[1];
   if (Math.hypot(dx, dy) < 2) fault('arrow() needs two different places');
+  if (Math.abs(num(bend, 'bend')) > 2) { fault(`bend is a share of the arrow's length, like 0.3 or -0.3, not ${bend}`); bend = 0; }
   const pts = bend ? Array.from({ length: 25 }, (_, i) => { const t = i / 24, k = 4 * t * (1 - t) * bend; return [round(p[0] + dx * t + dy * k, 10), round(p[1] + dy * t - dx * k, 10)]; }) : [p, q].map((v) => v.map((x) => round(x, 10)));
   const t = new Thing('a', { pts, ...(both && { both: 1 }), ...(dashed && { dash: 1 }) }, { kind: 'arrow', behind });
   t.base = pathBox(pathOf(pts), true); Object.assign(t.p, { c: color(c), w: stroke, o: opacity }); t.start = { ...t.p }; t.name = name; t.how = 'draw'; t.pace = 0.6;

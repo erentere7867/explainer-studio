@@ -27,7 +27,7 @@ say('Now let the second one slide towards the first.', () => over(3, (t) => {   
 Nothing is visible until it is shown. Everything returns a thing you can place, show, move, point at.
 - `text(str, {size: 42, color, bold, font: 'hand'|'mono', width, textAlign})`: `**bold**`, `$TeX$`, `{blue|coloured words}`, `\n`.
 - `math(tex, {size: 60, color})`: write TeX as tex`\frac{a}{b}`, with its backslashes as they are; colours as `\blue{…}`.
-- `line([x,y], [x,y], …)`, `arrow(a, b, {bend, both, dashed})` between points or things, `rect(w, h, {radius})`, `circle(r)`, `ellipse(rx, ry)`, `dot([x,y])`, `polygon(points)`, `curve(points)` smooth, `brace(thing, 'below', 'label')`, `shape(svgPath)` for any outline at all. They take `{color, fill, stroke: thickness, dashed, opacity, behind}`.
+- `line([x,y], [x,y], …)`, `arrow(a, b, {bend: 0.3, both, dashed})` between points or things (`bend` is a share of its length), `rect(w, h, {radius})`, `circle(r)`, `ellipse(rx, ry)`, `dot([x,y])`, `polygon(points)`, `curve(points)` smooth, `brace(thing, 'below', 'label')`, `shape(svgPath)` for any outline at all. They take `{color, fill, stroke: thickness, dashed, opacity, behind}`.
 - `group(a, b, …)` handles several as one; `row([…], {gap})`, `column([…], {gap, align})` also line them up.
 Colours: ink grey faint blue orange green purple yellow pink, or `'#rrggbb'`.
 

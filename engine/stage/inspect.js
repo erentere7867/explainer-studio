@@ -67,6 +67,7 @@ export function inspect(lesson) {
       if (e.closest('[data-quiet]')) continue;
       if (edge ? none(box) : none(meet(box, { left: 0, top: 0, right: 1920, bottom: 1080 }))) note('away', t, `something is drawn outside ${edge ? 'its axes' : 'the stage'}, where nobody sees it (the functions of axes take numbers of the graph, not pixels)`);
       else if (!marks.has(e.closest('[data-id]').dataset.id)) used[part].push(box);
+      if (!edge && e.getAttribute('stroke-width') && ['none', null].includes(e.getAttribute('fill')) && (box.left < -20 || box.right > 1940 || box.top < -20 || box.bottom > 1100)) note(`beyond ${unitOf(e).dataset.id}`, t, `a line runs off the stage (x ${Math.round(box.left)} to ${Math.round(box.right)}, y ${Math.round(box.top)} to ${Math.round(box.bottom)})`);
     }
     for (const { g, home } of tips) {
       const e = stage.el(g.id), b = e && seen(e, svg) > 0.3 && e.getBoundingClientRect();
