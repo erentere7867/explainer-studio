@@ -165,7 +165,8 @@ export function nextSteps({ courses = [], states = new Map(), nameOf, lessonOf =
     // What they say they do not understand is taught before anything else, also when their class has had it.
     for (const id of order.filter((x) => states.get(x)?.lacks && !placed.has(x))) {
       const { made, takes } = lessonFor(id, c.id);
-      for (const kind of ['lesson', 'practice']) put(0, last, stepOn(kind, id, c.id, takes, made));
+      let on = 0; // its practice may fit into an earlier day than its lesson, and still comes after it
+      for (const kind of ['lesson', 'practice']) if ((on = put(on, last, stepOn(kind, id, c.id, takes, made))) < 0) { left.push({ idea: id, course: c.id }); break; }
       placed.add(id);
     }
     // What their class has covered is not taught again before it is known what stuck: a few questions on all of it come first.

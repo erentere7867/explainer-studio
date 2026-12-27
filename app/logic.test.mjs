@@ -388,6 +388,12 @@ test('courses are planned beside each other: none waits until another is over, a
   assert.ok(plan({ minutes: 10, courses: [{ id: 'a', ideas: ids('a', 6) }] }).days.every((d) => d.steps.length <= 1));
 });
 
+test('what a student does not understand is taught before it is practised, or named when there is no time', () => {
+  const now = Date.now(), today = dayOf(0, now), ids = Array.from({ length: 8 }, (_, i) => `x${i}`), states = new Map(ids.map((id) => [id, step(null, { kind: 'says', o: 0, at: now })]));
+  const p = nextSteps({ states, nameOf: (x) => x, today, now, minutes: 25, courses: [{ id: 'c', exam: { date: addDays(today, 3), label: 'Quiz' }, ideas: ids }] }), day = (kind, id) => p.days.findIndex((d) => d.steps.some((s) => s.kind === kind && s.ideas.includes(id) && s.ideas.length === 1));
+  for (const id of ids) assert.ok(day('lesson', id) < 0 ? p.left.some((x) => x.idea === id) : day('practice', id) < 0 || day('practice', id) >= day('lesson', id), id);
+});
+
 test('questions are written ahead once per idea and level, a limited number of times, and never when they should not be', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T07:00:00Z') }); // a peak hour
   process.env.OPENAI_API_KEY ||= 'x';
