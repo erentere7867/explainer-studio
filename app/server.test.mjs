@@ -301,8 +301,10 @@ step('practice: a hint, a wrong try, new numbers, and what it says about the stu
   const first = (await practise()).at(-1), reveal = (x) => post('/api/practice/answer', { round: first.id, id: x.id, reveal: true }, 'student');
   await post('/api/practice/answer', { round: first.id, id: first.questions[0].id, hint: true }, 'student'); await reveal(first.questions[0]);
   await post('/api/practice/again', { round: first.id, id: first.questions[0].id }, 'student');
+  await post('/api/practice/answer', { round: first.id, id: first.questions[1].id, reply: '0.001' }, 'student');
   const written = () => model.asked.filter((x) => /level 1 of 3/.test(x.messages[1]?.content)).length, asked = written(), back = await practise(), [a1, b1] = back.map((e) => e.question);
   assert.deepEqual([back.at(-1).id, back.length, a1.text, a1.told.length, a1.done.correct, b1.text, b1.done, written()], [first.id, 3, first.questions[0].text, 1, false, first.questions[1].text, undefined, asked]);
+  assert.equal(b1.tried.given, '0.001'); // a try they used is not forgotten
   assert.ok(asked > 0);
   assert.notEqual((await practise({ mode: 'exam' })).at(-1).id, first.id);
   await reveal(first.questions[1]);

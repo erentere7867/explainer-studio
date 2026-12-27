@@ -168,7 +168,7 @@ export function lessonView(root, id) {
       const [f, a] = await Promise.all([api(`/lesson/${id}/lesson.json`), surroundings()]);
       if (!alive) return;
       film = f; around = a;
-    } catch (e) { shown = ''; screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
+    } catch (e) { shown = ''; addEventListener('online', () => { if (alive) draw(); }, { once: true }); screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
     await Promise.race([loadFaces(film), new Promise((r) => setTimeout(r, 1500))]);
     P = createPlayer({ svg: picture, lesson: film, src: `/lesson/${id}/voice.m4a`, onState });
     cleanups.push(() => P.destroy());
@@ -178,7 +178,8 @@ export function lessonView(root, id) {
     if (!from) P.stage.show(fullest(film)); // its cover
     const start = () => { if (!from) P.seek(0); P.play(); };
     const play = h('button', { class: 'poster-play', 'aria-label': from ? `Go on at ${fmt(from)}` : 'Play the lesson', onclick: start }, icon('play'), h('span', {}, from ? `Go on at ${fmt(from)}` : 'Play'));
-    const poster = h('div', { class: 'poster' }, play, h('div', { class: 'poster-text' }, goal(), builtOn()));
+    const check = l.done && around.quiz.length ? h('button', { class: 'btn secondary', onclick: quizMe }, icon('quiz'), 'Check yourself') : null; // its questions are not only at its end
+    const poster = h('div', { class: 'poster' }, h('div', { class: 'row-actions' }, play, check), h('div', { class: 'poster-text' }, goal(), builtOn()));
     screen.replaceChildren(content, captionBar, poster);
     chapters.replaceChildren(...film.parts.map((p, i) => h('button', { class: 'chapter', onclick: () => jump(i) },
       h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'name' }, rich(p.title)), h('span', { class: 'at tabular' }, fmt(p.t)), h('i', { class: 'seen' }))), builtOn() || ''); // upright, what it builds on stands under its parts
@@ -223,19 +224,19 @@ export function lessonView(root, id) {
     const now = Date.now();
     if ((s.playing && now - lastSave > 5000) || (was.playing && !s.playing)) { lastSave = now; saveProgress(id, s.t); }
   }
+  const drop = () => { ending?.remove(); ending = null; }, onwards = () => learn({ idea: around.next.idea, courseId: around.course });
+  function quizMe() {
+    drop();
+    const questions = lessonQuiz({ id, quiz: around.quiz, next: around.next, partTitle: (i) => film.parts[i - 1]?.title, onSee: (i) => { drop(); jump(i - 1); }, onClose: drop, practise: lesson().idea ? () => go(`/practice?ideas=${lesson().idea}`) : null, onNext: around.next && onwards });
+    main.append(ending = h('div', { class: 'recap-card', role: 'dialog', 'aria-label': 'Quiz' }, questions));
+  }
   function endCard() {
     if (ending) return;
-    const { quiz, next } = around, drop = () => { ending?.remove(); ending = null; }, onNext = next && (() => learn({ idea: next.idea, courseId: around.course }));
-    const practise = lesson().idea ? () => go(`/practice?ideas=${lesson().idea}`) : null;
-    const quizMe = () => {
-      drop();
-      const questions = lessonQuiz({ id, quiz, next, partTitle: (i) => film.parts[i - 1]?.title, onSee: (i) => { drop(); jump(i - 1); }, onClose: drop, practise, onNext });
-      main.append(ending = h('div', { class: 'recap-card', role: 'dialog', 'aria-label': 'Quiz' }, questions));
-    };
+    const { quiz, next } = around;
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' }, scribble('tick', { cls: 'done' }), h('h3', {}, 'Did it click?'),
       h('p', {}, quiz.length ? `${quiz.length} short questions show you whether it did, and where to look again if not.` : 'Tell someone in your own words what it was about: that is the best test there is.'),
       h('div', { class: 'row-actions' }, quiz.length ? h('button', { class: 'btn primary', onclick: quizMe }, icon('quiz'), 'Check yourself') : null,
-        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null),
+        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onwards }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${id}`) }, icon('notes'), 'Study sheet'), h('button', { class: 'btn quiet sm', onclick: () => { drop(); P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));
     screen.append(ending);
   }

@@ -310,7 +310,7 @@ a.item { text-decoration: none; }
   .poster .goal { max-width: 28ch; font-size: clamp(18px, 2.1cqw, 28px); }
   .board-content:has(~ .poster) .film { transform: translateX(20.5%) scale(.56); }
 }
-@container (max-height: 300px) { .poster { gap: 10px; padding: 14px; background: linear-gradient(180deg, transparent 40%, rgb(0 0 0 / .8)); } .poster-play { min-height: 44px; } .poster-text { display: none; } } /* on a small board the picture says it */
+@container (max-height: 300px) { .poster { gap: 10px; padding: 14px; background: linear-gradient(180deg, transparent 40%, rgb(0 0 0 / .8)); } .poster .row-actions { flex-wrap: nowrap; gap: var(--s2); } .poster :is(.poster-play, .btn) { min-height: 44px; padding: 0 14px; gap: 7px; font-size: var(--fs-sm); white-space: nowrap; } .poster-play svg { width: 18px; height: 18px; } .poster-text { display: none; } } /* on a small board the picture says it */
 
 .building { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s6); color: #f4f4f1; background: var(--board); }
 .building .inner { width: min(420px, 90%); display: grid; gap: var(--s3); text-align: center; }
@@ -419,6 +419,7 @@ a.item { text-decoration: none; }
 .endcard .scribble { width: 52px; height: 52px; color: #ffd84a; }
 .endcard .scribble path { stroke-width: 2.6; }
 .endcard .btn.secondary { background: rgba(255, 255, 255, .08); color: #f4f4f1; }
+.poster .btn.secondary { min-height: 52px; background: #2c2c29; color: #f4f4f1; }
 .endcard .btn.quiet { color: #cbcbc6; }
 .endcard .next { max-width: 100%; }
 .endcard .next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -680,6 +681,7 @@ a.item { text-decoration: none; }
 kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6px; background: var(--surface-3); font: 600 var(--fs-xs)/1.6 var(--sans); text-align: center; }
 
 /* Home: what is ahead, the week, and today as a path of steps with the next one open */
+.home-plan > .list + .path { margin-top: var(--s5); }
 .home-head { display: grid; gap: var(--s1); padding-top: var(--s2); }
 .home-head h1 { font-size: 44px; line-height: 1; letter-spacing: -.045em; }
 .home-head p { margin: 0; font-size: var(--fs-xl); font-weight: 500; line-height: 1.3; letter-spacing: -.018em; overflow-wrap: anywhere; }

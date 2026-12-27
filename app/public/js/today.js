@@ -3,7 +3,7 @@
 import { ask as askAgent } from './agent.js';
 import { fill, h, icon, item, plural, rich, skel } from './dom.js';
 import { go } from './main.js';
-import { nextExam, pairs, runStep, stepHow, stepName, stepRow, weekStrip } from './plan.js';
+import { examLeft, examRow, nextExam, pairs, runStep, stepHow, stepName, stepRow, weekStrip } from './plan.js';
 import { colourOf, courseOfLesson, homePart, loadStudy, store, unfinished } from './store.js';
 
 const STARTERS = ['Why does demand push prices up?', 'What happens when a nerve fires?', 'Solve x² − 4x + 3 = 0 step by step'];
@@ -74,14 +74,14 @@ export function createToday() {
   if (!store.study) load();
   function draw() {
     if (!store.memory || !store.study || !store.loaded) return;
-    const k = JSON.stringify([new Date().toDateString(), homePart()]);
+    const going = examLeft(), k = JSON.stringify([new Date().toDateString(), homePart(), going?.r.id]);
     if (k === key) return;
     key = k;
     const exam = nextExam(), steps = store.study.days[0]?.steps || [];
     head.className = `home-head ${colourOf(exam?.course.id)}`;
     fill(head, headline(exam, steps));
     fill(week, exam || store.memory.courses.length ? weekStrip() : null);
-    fill(plan, path(steps) || planStart(exam));
+    fill(plan, going ? h('div', { class: 'list' }, examRow(going)) : null, path(steps) || planStart(exam));
   }
   return { el, draw };
 }

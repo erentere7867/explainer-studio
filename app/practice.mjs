@@ -18,7 +18,7 @@ const within = (taught) => taught && ` The student started from nothing and know
 /** What a page may see of a question: never its steps, answer or mistakes. */
 const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)), ...(!q.givens?.length && { once: true }) });
 /** The same for one they come back to: with the hints they had, and how it went. */
-const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done && { done: q.done }) });
+const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done ? { done: q.done } : q.tries && { tried: { given: q.last, mistake: q.slip || null } }) });
 /** The questions of a round, without the extra goes at one with new numbers. */
 const asked = (round) => round.questions.filter((x) => !x.again);
 /** Is this a round they left less than a day ago, on what they want now? The plan's own rounds (a check, a review) ask for less

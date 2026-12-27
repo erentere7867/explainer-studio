@@ -202,7 +202,7 @@ const remember = (patch) => { store.memory = { ...store.memory, ...patch }; emit
 const setCourseTo = (course) => { remember({ courses: store.memory.courses.map((c) => (c.id === course.id ? course : c)) }); loadStudy({ force: true }).catch(() => {}); return course; };
 const inMemory = async (path, method, body) => { await memoryFlight; return apiJson(`/api/memory/${path}?tz=${tz()}`, method, body); }; // after the answer on its way, which would undo the change on screen
 let memoryFlight = null;
-export const loadMemory = () => (memoryFlight = api(`/api/memory?tz=${tz()}`).then((d) => { store.memory = d; fresh.memory = true; emit(); }).catch((e) => console.warn(e)));
+export const loadMemory = () => (memoryFlight = api(`/api/memory?tz=${tz()}`).then((d) => { store.memory = d; fresh.memory = true; emit(); return true; }).catch((e) => { console.warn(e); return false; }));
 export async function saveProfile(patch) {
   remember(await inMemory('profile', 'PATCH', patch));
   if (patch.language) { await setLanguage(patch.language).catch(() => {}); loadStudy({ force: true }).catch(() => {}); } // what things are called changes with it
@@ -235,6 +235,8 @@ export function loadStudy({ force = false } = {}) {
   const flight = studyFlight = api(`/api/study?tz=${tz()}`).then((d) => { if (studyFlight === flight) { store.study = d; studyAt = Date.now(); fresh.study = true; emit(); } return d; }).finally(() => { if (studyFlight === flight) studyFlight = null; });
   return flight;
 }
+/** They did something the plan hangs on: the next page that shows it asks for it anew. */
+export const staleStudy = () => { studyAt = 0; };
 export const ideaOf = (id) => store.study?.ideas.find((x) => x.id === id) || null;
 
 // What Home shows, kept on this device: opening the app again draws it at once, and the server's answers then replace it.

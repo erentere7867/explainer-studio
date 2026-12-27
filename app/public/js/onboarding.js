@@ -476,8 +476,8 @@ export function welcomeView(root, params) {
     const days = (s?.days || []).filter((d) => d.steps.length).slice(0, 4), first = days[0] && pairs(days[0].steps)[0], spoken = speaks && run.say ? talk(run.say) : null;
     finish();
     if (!first) { fill(asked, spoken, h('p', { class: 'onb-hint' }, courses().length ? t`Your courses are saved. Tell your tutor what they cover, and your days are planned.` : t`Add a course whenever you like, and your days are planned from it.`)); return fill(foot, box(t(HINT.plan)), big(t`Go to Home`, () => go('/', { replace: true }))); }
-    fill(asked, spoken, h('ol', { class: 'onb-days' }, days.map((d, i) => { const steps = pairs(d.steps), c = courses().find((x) => x.id === steps[0].course), more = steps.length - 1;
-      return h('li', { class: colourOf(c?.id), style: { '--i': i * 2 } }, h('span', {}, d.date === s.days[0].date ? t`Today` : dayText(d.date, { weekday: 'long' })), h('div', {}, h('b', {}, titleOf(steps[0])), h('small', {}, [c?.name, more > 0 && t`${steps.length} things to do`].filter(Boolean).join(', ')))); })));
+    fill(asked, spoken, h('ol', { class: 'onb-days' }, days.map((d, i) => { const steps = pairs(d.steps), c = courses().find((x) => x.id === steps[0].course), names = [...new Set(steps.map((x) => courses().find((k) => k.id === x.course)?.name).filter(Boolean))], more = steps.length - 1;
+      return h('li', { class: colourOf(c?.id), style: { '--i': i * 2 } }, h('span', {}, d.date === s.days[0].date ? t`Today` : dayText(d.date, { weekday: 'long' })), h('div', {}, h('b', {}, titleOf(steps[0])), h('small', {}, [...names, more > 0 && t`${steps.length} things to do`].filter(Boolean).join(', ')))); })));
     fill(foot, box(t(HINT.plan)), big(first.check ? t`Check what you know` : t`Start with ${low(titleOf(first))}`, () => runStep(first)));
   }
   const titleOf = (s) => { const text = stepName(s); return s.check || s.ideas.length > 1 || !s.ideas.length ? t(text) : text; };

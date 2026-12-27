@@ -1,9 +1,9 @@
 // The plan as every screen shows it: exams and how far they are, and a step (learn, practise, review, mock exam, cheat sheet) with what
 // starting it does. The steps themselves are worked out by the server (GET /api/study).
-import { h, icon, item, localDay, toast } from './dom.js';
+import { fmt, h, icon, item, localDay, toast } from './dom.js';
 import { locale } from './i18n.js';
 import { go } from './main.js';
-import { askLesson, colourOf, friendly, ideaOf, store } from './store.js';
+import { EXAM, askLesson, colourOf, friendly, ideaOf, pref, store } from './store.js';
 
 export const examLabel = (e) => e?.title || { midterm: 'Midterm', final: 'Final', quiz: 'Quiz' }[e?.kind] || 'Exam';
 export function daysTo(date) {
@@ -73,3 +73,11 @@ export const stepRow = (s, { lead } = {}) => item({ lead, title: stepName(s), su
 export const learnButton = (idea, name, courseId = null, cls = 'btn secondary sm') => h('button', { class: cls, onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea, courseId }).then(() => { b.disabled = false; }); } }, icon('play'), `Teach me ${name}`);
 /** Slips in the student's own words, with practice on the idea behind each. */
 export const slipList = (slips) => h('div', { class: 'list' }, slips.map((s) => item({ title: `You ${s.says}`, sub: `${s.name}${s.count > 1 ? `, ${s.count} times` : ''}`, end: h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [s.idea] })) }, 'Practise') })));
+
+// The mock exam under way, with its answers and its clock, stays on this device: leaving the page does not lose it.
+export const examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
+export function examLeft() {
+  const x = pref(EXAM, null);
+  return x?.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;
+}
+export const examRow = (x) => item({ lead: 'clock', title: 'Go on with your mock exam', sub: `${x.r.title}, ${fmt(examTime(x))} left`, end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: x.want.course, ideas: x.want.ideas })) });

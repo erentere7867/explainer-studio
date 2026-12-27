@@ -2,22 +2,16 @@
 // ideas, a course, a lesson's upload or a topic goes straight to its questions.
 import { fill, fmt, h, icon, item, plural, scribble, skel, toast } from './dom.js';
 import { go } from './main.js';
-import { countdown, learnButton, nextExam, practicePath, runStep, slipList, stepName } from './plan.js';
+import { answeredIn, countdown, examLeft, examRow, examTime, learnButton, nextExam, practicePath, runStep, slipList, stepName } from './plan.js';
 import { practiceNow } from './study.js';
 import { openHelp } from './help.js';
 import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
 import { confirmSheet, openIdea } from './sheets.js';
-import { EXAM, STATUS, apiJson, friendly, ideaOf, loadAccount, loadMemory, loadStudy, pref, setPref, store, streamJson, subscribe, titleOf } from './store.js';
+import { EXAM, STATUS, apiJson, friendly, ideaOf, loadAccount, loadMemory, loadStudy, setPref, store, streamJson, subscribe, titleOf } from './store.js';
 import { topBar } from './top.js';
 
-// The exam under way, with its answers and its clock, stays on this device: leaving the page does not lose it.
-const examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
-function examLeft() {
-  const x = pref(EXAM, null);
-  return x?.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;
-}
 const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/practice') }, 'All practice');
 
 export function practiceView(root, params) {
@@ -42,7 +36,7 @@ export function practiceView(root, params) {
         h('p', {}, review ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}. A few minutes now, before you forget them.` : now ? `Next in your plan, about ${now.minutes} min.` : known.length ? 'You can still work on what you know least.' : course ? 'Pick a topic to see what you can do already, or type any other.' : 'Watch a lesson first, or type any topic.'),
         now ? h('button', { class: 'btn primary', onclick: () => runStep(now) }, 'Start') : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: weakest.slice(0, 4).map((x) => x.id) })) }, 'Practise the weakest') : null),
       h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'icon-btn send', type: 'submit', 'aria-label': 'Practise it' }, icon('send'))),
-      going ? h('div', { class: 'list' }, item({ lead: 'clock', title: 'Go on with your mock exam', sub: `${going.r.title}, ${fmt(examTime(going))} left`, end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: going.want.course, ideas: going.want.ideas })) }))
+      going ? h('div', { class: 'list' }, examRow(going))
         : examCourse ? h('div', { class: 'list' }, item({ lead: 'clock', title: `Mock exam, ${examCourse.name}`, sub: exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps', end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) })) : null,
       s.slips.length ? h('section', { class: 'section practice-slips' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(s.slips)) : null,
       course ? h('section', { class: 'section practice-known' }, h('div', { class: 'section-head' }, h('h2', {}, course.name)),

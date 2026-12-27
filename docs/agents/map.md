@@ -129,8 +129,8 @@ bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. A round left less than a day ago is gone on with
-  (`isLeft`): the same questions as they were, nothing written again. A mock exam under way stays on the device instead (`EXAM` in
-  `practice.js`), with its answers and its clock. When a course has a past exam or
+  (`isLeft`): the same questions as they were, nothing written again. A mock exam under way stays on the device instead (`examLeft` in
+  `plan.js`), with its answers and its clock. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
   The rest of the bank is written before anyone asks (`prepare`): a round's worth at the student's level when they open an idea's lesson, and one level

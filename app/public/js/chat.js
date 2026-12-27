@@ -120,6 +120,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     abort = new AbortController();
     try {
       await streamJson('/api/agent', { message, fresh, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
+        if (!alive) return;
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
       }, { signal: abort.signal, onOpen: () => { reached = true; } });
     } catch (e) { if (alive) failed = abort.signal.aborted ? { unsent: true } : { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
@@ -172,5 +173,5 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     halt() { if (!reached) abort?.abort(); api('/api/agent/stop', { method: 'POST' }).catch(() => {}); },
     /** A line from the app itself; the returned element can be filled again. */
     note: (...nodes) => add(h('div', { class: 'msg system' }, ...nodes)),
-    stop() { alive = false; removeEventListener('online', load); clearTimeout(timer); abort?.abort(); off(); } };
+    stop() { alive = false; removeEventListener('online', load); clearTimeout(timer); if (reached) abort?.abort(); off(); } }; // one still on its way there arrives, and is answered
 }

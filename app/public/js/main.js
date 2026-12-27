@@ -73,7 +73,7 @@ function show() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?'), params = new URLSearchParams(query), at = path.split('/')[1] || 'home', turn = ++shows;
   leave?.(); leave = null; leaveHelp();
   document.getElementById('layer').replaceChildren();
-  document.querySelectorAll('.toast, .menu').forEach((x) => x.remove());
+  document.querySelectorAll('.toast:not(.stay), .menu').forEach((x) => x.remove());
   document.querySelectorAll('.popover').forEach((x) => x.close?.());
   useKept(path === '/');
   const welcome = Boolean(store.memory) && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded));
@@ -138,17 +138,24 @@ addEventListener('load', async () => {
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 route();
 listen();
-loadAccount();
-loadStudy().catch(() => {}); // also on a page that shows no plan: its first answer is as old as the page
-loadMemory().then(async () => {
+/** What every page draws from. Without a connection it is asked for again as soon as there is one. */
+async function begin() {
+  loadAccount();
+  loadStudy().catch(() => {}); // also on a page that shows no plan: its first answer is as old as the page
+  if (!await loadMemory()) {
+    const gone = toast('No connection. What is missing comes when it is back.', 0);
+    document.querySelector('.toast').classList.add('stay'); // on every page, until it is
+    addEventListener('online', () => { gone(); begin(); }, { once: true });
+    return;
+  }
   const path = (location.hash.slice(1) || '/').split('?')[0];
-  if (!store.memory) return;
   // In the student's language; whoever is new gets the phone's, when the app speaks it.
   const { profile, choices } = store.memory, phone = (navigator.language || '').slice(0, 2);
   await setLanguage(!profile.onboarded && choices.languages[phone] ? phone : profile.language).catch(() => {});
   // These wait for the student's memory: Home was shown in their place until now.
   if ((path === '/' && !store.memory.profile.onboarded) || (['/welcome', '/memory'].includes(path) && !document.querySelector('.mem, .onb'))) route();
-});
+}
+begin();
 window.addEventListener('reminder', ({ detail: r }) => toast(`Reminder: ${r.text}`, 0));
 window.addEventListener('lesson-ready', ({ detail: l }) => { if (location.hash !== `#/l/${l.id}`) toast(`Your lesson on ${l.title} is ready`, 10e3, { label: 'Watch', onclick: () => go(`/l/${l.id}`) }); });
 window.addEventListener('limit', ({ detail }) => openPlus(detail)); // a plan's limit was reached, wherever it was
