@@ -30,7 +30,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
   student knows and what is fading. Nothing else stores mastery. The logs of the students seen last stay in memory (`HELD`), so only
   its `record` may write events.
-- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order, from its ideas,
+- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order and beside the others, from its ideas,
   the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
   fixed set of tools (`app/agent.mjs`). It teaches in writing; it offers a lesson

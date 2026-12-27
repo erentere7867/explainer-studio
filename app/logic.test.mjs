@@ -19,7 +19,7 @@ import { serveFile } from './http.mjs';
 import { openIdeas, wording } from './ideas.mjs';
 import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
-import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
+import { DAY, addDays, dayOf, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
 import { openKept } from './kept.mjs';
 import { openNames, sentenceCase } from './names.mjs';
@@ -373,6 +373,17 @@ test('a round opened again while its questions are written gets them all; an exa
   const some = await exam();
   p.handIn('u', { round: some.id, answers: { [some.questions[0].id]: '1' } });
   assert.deepEqual(said, [0, 0]); // with one answer in it, what was left out counts too
+});
+
+test('courses are planned beside each other: none waits until another is over, and mixed practice takes only what they leave', () => {
+  const now = Date.now(), today = dayOf(0, now), ids = (c, n) => Array.from({ length: n }, (_, i) => `${c}${i}`), plan = (args) => nextSteps({ states: new Map(), nameOf: (x) => x, today, now, ...args });
+  const lessons = (p, c) => p.days.flatMap((d) => d.steps.filter((s) => s.course === c && s.kind === 'lesson').map(() => Math.round((Date.parse(d.date) - Date.parse(today)) / DAY)));
+  const exams = plan({ minutes: 120, courses: [['a', 10], ['b', 12]].map(([id, n]) => ({ id, exam: { date: addDays(today, n), label: 'Midterm' }, ideas: ids(id, 8) })) });
+  for (const c of ['a', 'b']) { const on = lessons(exams, c); assert.deepEqual([on.length, on[0]], [8, 0]); assert.ok(on.at(-1) <= 8, `${c} ends on day ${on.at(-1)}`); }
+  assert.ok(exams.days.every((d) => d.minutes <= 120) && exams.days.some((d) => d.steps.some((s) => s.title === 'Mixed practice')));
+  const free = plan({ minutes: 60, courses: ['a', 'b', 'c', 'd'].map((id) => ({ id, ideas: ids(id, 10) })) });
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((c) => [lessons(free, c).length, lessons(free, c)[0]]), Array(4).fill([10, 0]));
+  assert.ok(plan({ minutes: 10, courses: [{ id: 'a', ideas: ids('a', 6) }] }).days.every((d) => d.steps.length <= 1));
 });
 
 test('questions are written ahead once per idea and level, a limited number of times, and never when they should not be', async (t) => {
