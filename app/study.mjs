@@ -57,6 +57,7 @@ export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
       for (const e of learner.events(uidOf(user))) {
         if (e.at < now - DAY || !e.idea || !['watched', 'answer'].includes(e.kind) || dayOf(tz, e.at) !== today) continue;
         const key = `${e.kind} ${e.idea}`, d = done.get(key) || { kind: e.kind, name: nameOf(e.idea), n: 0, right: 0 };
+        if (!d.name) continue; // no longer in the library
         d.n++; if (e.o >= 0.6) d.right++;
         done.set(key, d);
       }
