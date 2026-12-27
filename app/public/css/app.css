@@ -809,6 +809,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border-radius: 6
 .exam-timer { font-weight: 600; }
 .exam-timer.warn { color: var(--warn); } .exam-timer.bad { color: var(--bad); }
 .exam-foot { margin-top: var(--s5); }
+.report-head .row-actions { margin-top: var(--s4); }
 .report-head { display: grid; gap: var(--s1); }
 .report-head .pct { font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: -.045em; }
 .report-head.good .pct { color: var(--good); } .report-head.warn .pct { color: var(--warn); }

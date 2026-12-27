@@ -122,9 +122,11 @@ export function practiceView(root, params) {
   }
 
   function showReport(r) {
-    const pct = Math.round((100 * r.score) / r.of), tone = pct >= 80 ? 'good' : pct >= 50 ? '' : 'warn', gaps = r.ideas.filter((x) => x.right < x.of);
+    const pct = Math.round((100 * r.score) / r.of), tone = pct >= 80 ? 'good' : pct >= 50 ? '' : 'warn', gaps = r.ideas.filter((x) => x.right < x.of), [first] = gaps;
+    // What cost the most comes first: taught when nothing of it was right, practised when some was.
+    const teach = first && learnButton(first.idea, first.name, want.course || null, first.right ? 'btn secondary' : 'btn primary'), practise = first && h('button', { class: first.right ? 'btn primary' : 'btn secondary', onclick: () => go(practicePath({ ideas: [first.idea], course: want.course })) }, `Practise ${first.right ? first.name : 'it'}`);
     fill(body, h('header', { class: `report-head ${tone}` }, h('b', { class: 'pct tabular' }, `${pct}%`), h('h1', {}, pct >= 80 ? 'You are ready for this' : gaps.length ? `Start with ${gaps[0].name}` : 'Keep going'),
-      h('p', {}, `${r.title}: ${r.score} of ${r.of} right in ${fmt(r.seconds)}`)),
+      h('p', {}, `${r.title}: ${r.score} of ${r.of} right in ${fmt(r.seconds)}`), first ? h('div', { class: 'row-actions' }, first.right ? [practise, teach] : [teach, practise]) : null),
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Topic by topic')),
       h('div', { class: 'list' }, r.ideas.map((x) => item({ title: x.name, sub: x.right < x.of ? `${x.right} of ${x.of} right` : h('span', { class: 'chip good' }, icon('check'), 'All right'), end: icon('chevron'), onclick: () => openIdea(x.idea, want.course || null) })))),
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Every answer')), h('div', { class: 'review-cards' }, r.questions.map((q, i) => h('article', { class: `quiz-card ${q.correct ? 'right' : ''}` },
