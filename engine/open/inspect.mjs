@@ -1,0 +1,230 @@
+// 4-layer local Playwright Chromium inspector + sandboxed stage.html verifier + cover/still capturer.
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, normalize, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { browserOptions } from '../stage/studio.mjs';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.m4a': 'audio/mp4',
+};
+
+// Matches app/http.mjs CSP so we verify stage.html runs cleanly under Grademaxx's real production headers.
+const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'";
+
+function startStaticServer(rootDir) {
+  const root = resolve(rootDir);
+  return new Promise((ok, fail) => {
+    const server = createServer((req, res) => {
+      const clean = (req.url || '/').split('?')[0];
+      if (clean === '/favicon.ico') { res.writeHead(204); res.end(); return; }
+      if (clean === '/__sandbox-test.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': APP_CSP });
+        res.end('<!doctype html><html><body style="margin:0;background:#000"><iframe id="f" sandbox="allow-scripts" src="/stage.html?embed=1" style="border:0;width:1920px;height:1080px"></iframe><script>window.__READY__=false;window.addEventListener("message",(e)=>{if(e.data?.type==="ready")window.__READY__=e.data;if(e.data?.type==="snapshot")window.__SNAP__=e.data;});</script></body></html>');
+        return;
+      }
+      const rel = normalize(decodeURIComponent(clean)).replace(/^(\.\.[/\\])+/, '').replace(/^[/\\]+/, '');
+      const file = join(root, rel || 'index.html');
+      if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end('404'); return; }
+      const headers = { 'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+      if (rel === 'stage.html') headers['Content-Security-Policy'] = APP_CSP;
+      res.writeHead(200, headers);
+      res.end(readFileSync(file));
+    });
+    server.on('error', fail);
+    server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+export async function openInspector(lessonDir) {
+  const { server, url } = await startStaticServer(lessonDir);
+  const browser = await chromium.launch({ headless: true, ...browserOptions(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const sheetPage = await context.newPage();
+  await sheetPage.setViewportSize({ width: 1800, height: 1120 });
+
+  let seq = 0;
+
+  async function inspect({ scene = null, times = null, mode = 'filmstrip', panelCount = 6 } = {}) {
+    const consoleErrors = [], pageErrors = [], failedRequests = [];
+    const onConsole = (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); };
+    const onPageErr = (e) => pageErrors.push(e.message || String(e));
+    const onReqFail = (r) => failedRequests.push(`${r.url()} (${r.failure()?.errorText || 'failed'})`);
+    page.on('console', onConsole); page.on('pageerror', onPageErr); page.on('requestfailed', onReqFail);
+
+    try {
+      const targetUrl = `${url}/index.html?headless=1${scene ? `&scene=${encodeURIComponent(scene)}` : ''}&_=${Date.now()}`;
+      await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 30_000 });
+      await page.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+
+      const bootErr = await page.evaluate(() => window.__LESSON_ERROR__ || null);
+      if (bootErr) return { ok: false, report: `BOOT ERROR in ${scene || 'lesson'}:\n${bootErr}`, imageBase64: null, imagePath: null };
+
+      const info = await page.evaluate(() => ({ duration: window.__LESSON__.duration, title: window.__LESSON__.title }));
+      const dur = Math.max(0.5, info.duration || 10);
+
+      let sampleTimes = [];
+      if (mode === 'motion') {
+        const c = Math.max(0.2, Math.min(dur - 0.2, Number(times?.[0] ?? dur * 0.5)));
+        sampleTimes = [Math.max(0, c - 0.2), c + 0.35, Math.min(dur - 0.05, c + 0.9)].map((x) => Number(x.toFixed(2)));
+      } else if (mode === 'frame') {
+        sampleTimes = [Number(Math.max(0, Math.min(dur - 0.05, Number(times?.[0] ?? dur * 0.5))).toFixed(2))];
+      } else if (Array.isArray(times) && times.length) {
+        sampleTimes = times.slice(0, 9).map((t) => Number(Math.max(0, Math.min(dur - 0.05, Number(t))).toFixed(2)));
+      } else {
+        const count = Math.max(3, Math.min(9, Number(panelCount) || 6));
+        const lo = Math.min(0.4, dur * 0.05), hi = Math.max(lo + 0.1, dur - 0.35);
+        sampleTimes = Array.from({ length: count }, (_, i) => Number((lo + ((hi - lo) * i) / (count - 1)).toFixed(2)));
+      }
+
+      const frames = [], allIssues = [];
+      let totalTargets = 0;
+      for (const t of sampleTimes) {
+        const { caption, audit } = await page.evaluate((sec) => {
+          window.__LESSON__.seek(sec);
+          return { caption: window.__LESSON__.captionAt(sec), audit: window.__LESSON__.auditFrame() };
+        }, t);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+        const buf = await page.screenshot({ type: 'jpeg', quality: mode === 'frame' ? 90 : 82 });
+        frames.push({ t, caption, b64: buf.toString('base64') });
+        totalTargets = Math.max(totalTargets, audit.targetCount || 0);
+        for (const iss of audit.issues || []) allIssues.push(`t=${t.toFixed(2)}s [${iss.kind}]: ${iss.msg}`);
+      }
+      const warnings = await page.evaluate(() => window.__LESSON_WARNINGS__ || []);
+
+      const { metrics, sheetB64 } = await sheetPage.evaluate(async ({ framesData, modeName }) => {
+        const loadImg = (b64) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'data:image/jpeg;base64,' + b64; });
+        const imgs = await Promise.all(framesData.map((f) => loadImg(f.b64)));
+        const probe = document.createElement('canvas'); probe.width = 64; probe.height = 36;
+        const pctx = probe.getContext('2d', { willReadFrequently: true });
+        const samples = imgs.map((im) => {
+          pctx.drawImage(im, 0, 0, 64, 36);
+          const d = pctx.getImageData(0, 0, 64, 36).data, lum = new Float32Array(64 * 36);
+          let sum = 0;
+          for (let i = 0; i < lum.length; i++) { lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; sum += lum[i]; }
+          const mean = sum / lum.length;
+          let v = 0; for (let i = 0; i < lum.length; i++) v += (lum[i] - mean) ** 2;
+          return { lum, std: Math.sqrt(v / lum.length) };
+        });
+
+        const blankAt = [], staticPairs = [];
+        for (let i = 0; i < samples.length; i++) {
+          if (samples[i].std < 2.6) blankAt.push(framesData[i].t);
+          if (i > 0) {
+            let diff = 0;
+            for (let k = 0; k < samples[i].lum.length; k++) diff += Math.abs(samples[i].lum[k] - samples[i - 1].lum[k]);
+            const meanDiff = diff / samples[i].lum.length, dt = framesData[i].t - framesData[i - 1].t;
+            if (meanDiff < 0.85 && dt >= 8.0) staticPairs.push({ t0: framesData[i - 1].t, t1: framesData[i].t });
+          }
+        }
+
+        const out = document.createElement('canvas'), ctx = out.getContext('2d');
+        if (modeName === 'frame' || imgs.length === 1) {
+          out.width = 1440; out.height = 850;
+          ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height);
+          ctx.drawImage(imgs[0], 0, 0, 1440, 810);
+          ctx.fillStyle = '#121211'; ctx.fillRect(0, 810, 1440, 40);
+          ctx.fillStyle = '#4cb4ff'; ctx.font = '600 18px monospace'; ctx.fillText(`t = ${framesData[0].t.toFixed(2)}s`, 16, 836);
+          ctx.fillStyle = '#f4f4f1'; ctx.font = '500 17px sans-serif'; ctx.fillText((framesData[0].caption || '(visual beat)').slice(0, 120), 150, 836);
+        } else {
+          const cols = modeName === 'motion' ? 3 : imgs.length <= 4 ? 2 : 3, rows = Math.ceil(imgs.length / cols);
+          const pad = 12, labelH = 38, cellW = Math.floor((1800 - pad * (cols + 1)) / cols), cellH = Math.round(cellW * (9 / 16));
+          out.width = pad + cols * (cellW + pad); out.height = pad + rows * (cellH + labelH + pad);
+          ctx.fillStyle = '#070707'; ctx.fillRect(0, 0, out.width, out.height);
+          imgs.forEach((im, idx) => {
+            const x = pad + (idx % cols) * (cellW + pad), y = pad + Math.floor(idx / cols) * (cellH + labelH + pad);
+            ctx.drawImage(im, x, y, cellW, cellH);
+            ctx.strokeStyle = 'rgba(255,255,250,0.22)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+            ctx.fillStyle = '#121211'; ctx.fillRect(x, y + cellH, cellW, labelH);
+            ctx.fillStyle = '#4cb4ff'; ctx.font = '600 15px monospace'; ctx.fillText(`t=${framesData[idx].t.toFixed(1)}s`, x + 8, y + cellH + 24);
+            ctx.fillStyle = '#f4f4f1'; ctx.font = '500 13px sans-serif'; ctx.fillText((framesData[idx].caption || '(visual beat)').slice(0, 58), x + 92, y + cellH + 24);
+          });
+        }
+        return { metrics: { blankAt, staticPairs }, sheetB64: out.toDataURL('image/jpeg', 0.86).split(',')[1] };
+      }, { framesData: frames, modeName: mode });
+
+      mkdirSync(join(lessonDir, 'inspect'), { recursive: true });
+      const imagePath = join(lessonDir, 'inspect', `${String(++seq).padStart(2, '0')}-${scene || 'all'}-${mode}.jpg`);
+      writeFileSync(imagePath, Buffer.from(sheetB64, 'base64'));
+
+      const uniqIssues = [...new Set(allIssues)].slice(0, 20);
+      const lines = [
+        `Inspect [${scene || 'FULL LESSON'}] mode=${mode}, dur=${dur.toFixed(2)}s, sampled=[${sampleTimes.join(', ')}]s`,
+        `Runtime errors: console=${consoleErrors.length}, pageErrors=${pageErrors.length}, failedRequests=${failedRequests.length}`,
+        `Interactive targets visible: ${totalTargets}`,
+      ];
+      if (consoleErrors.length) lines.push(`CONSOLE ERRORS:\n  - ${consoleErrors.slice(0, 8).join('\n  - ')}`);
+      if (pageErrors.length) lines.push(`PAGE ERRORS:\n  - ${pageErrors.slice(0, 8).join('\n  - ')}`);
+      if (failedRequests.length) lines.push(`FAILED REQUESTS:\n  - ${failedRequests.slice(0, 8).join('\n  - ')}`);
+      if (warnings.length) lines.push(`TIMING / KATEX WARNINGS:\n  - ${warnings.slice(0, 10).join('\n  - ')}`);
+      if (uniqIssues.length) lines.push(`LAYOUT / GEOMETRY ISSUES (${uniqIssues.length}):\n  - ${uniqIssues.join('\n  - ')}`);
+      else lines.push('Layout / geometry check: PASS (0 DOM or Canvas overlaps, 0 edge clips, 0 subtitle collisions)');
+      if (metrics.blankAt.length) lines.push(`BLANK FRAME WARNING: frames at [${metrics.blankAt.join(', ')}]s look nearly blank.`);
+      if (metrics.staticPairs.length) lines.push(`STAGNATION WARNING (minimal visual change across >=8s): ${metrics.staticPairs.map((p) => `${p.t0}s..${p.t1}s`).join(', ')}`);
+
+      const ok = !consoleErrors.length && !pageErrors.length && !failedRequests.length && !uniqIssues.length && !warnings.length && !metrics.blankAt.length;
+      return { ok, report: lines.join('\n'), imageBase64: sheetB64, imagePath };
+    } finally {
+      page.off('console', onConsole); page.off('pageerror', onPageErr); page.off('requestfailed', onReqFail);
+    }
+  }
+
+  /** Verifies bundled stage.html under real sandbox+CSP, writes cover.jpg (960x540), and captures one still per part. */
+  async function verifyBundleAndStills(manifest) {
+    const errors = [];
+    const onConsole = (m) => { if (m.type() === 'error') errors.push(m.text()); };
+    const onPageErr = (e) => errors.push(e.message || String(e));
+    page.on('console', onConsole); page.on('pageerror', onPageErr);
+    try {
+      // 1. Verify bundled stage.html boots inside <iframe sandbox="allow-scripts"> under Grademaxx's real CSP
+      await page.goto(`${url}/__sandbox-test.html`, { waitUntil: 'networkidle', timeout: 30_000 });
+      await page.waitForFunction(() => Boolean(window.__READY__), { timeout: 15_000 });
+      const snapOk = await page.evaluate(async () => {
+        document.getElementById('f').contentWindow.postMessage({ type: 'snapshot', id: 1 }, '*');
+        for (let i = 0; i < 40; i++) { if (window.__SNAP__?.dataUrl?.startsWith('data:image/jpeg')) return true; await new Promise((r) => setTimeout(r, 50)); }
+        return false;
+      });
+      if (!snapOk) errors.push('Sandboxed iframe snapshot() did not return a JPEG dataUrl');
+
+      // 2. Capture crisp 960x540 cover.jpg and per-part study-sheet stills from bundled stage.html
+      await page.goto(`${url}/stage.html?headless=1&embed=1`, { waitUntil: 'networkidle', timeout: 30_000 });
+      await page.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+
+      const stills = [];
+      let coverBuf = null, bestScore = -1;
+      for (const sc of manifest.scenes) {
+        const sampleT = Number((sc.t0 + sc.dur * 0.78).toFixed(2));
+        await page.evaluate((t) => window.__LESSON__.seek(t), sampleT);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+        const raw = await page.screenshot({ type: 'jpeg', quality: 84 });
+        const { resizedB64, score } = await sheetPage.evaluate(async (b64) => {
+          const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:image/jpeg;base64,' + b64; });
+          const c = document.createElement('canvas'); c.width = 960; c.height = 540;
+          const g = c.getContext('2d', { willReadFrequently: true });
+          g.drawImage(im, 0, 0, 960, 540);
+          const d = g.getImageData(0, 0, 960, 540).data;
+          let lit = 0; for (let k = 0; k < d.length; k += 16) if (d[k] + d[k + 1] + d[k + 2] > 60) lit++;
+          return { resizedB64: c.toDataURL('image/jpeg', 0.82).split(',')[1], score: lit };
+        }, raw.toString('base64'));
+        stills.push(`data:image/jpeg;base64,${resizedB64}`);
+        if (score > bestScore) { bestScore = score; coverBuf = Buffer.from(resizedB64, 'base64'); }
+      }
+      if (coverBuf) writeFileSync(join(lessonDir, 'cover.jpg'), coverBuf);
+      return { ok: errors.length === 0, errors, stills };
+    } finally {
+      page.off('console', onConsole); page.off('pageerror', onPageErr);
+    }
+  }
+
+  async function close() {
+    await browser.close().catch(() => {});
+    await new Promise((r) => server.close(r));
+  }
+
+  return { inspect, verifyBundleAndStills, close, url };
+}

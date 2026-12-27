@@ -90,6 +90,7 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
   for (const f of ['lesson.json', 'voice.m4a', 'cover.jpg']) assert.equal((await call(`/lesson/${gauss}/${f}`, { who: 'other' })).status, 200);
+  assert.equal((await call(`/lesson/${gauss}/stage.html`, { who: 'nobody' })).status, 401);
   assert.equal((await call(`/lesson/${gauss}/session.json`, { who: 'other' })).status, 404);
   assert.equal((await call(`/lesson/${gauss}/lesson.json`, { who: 'nobody' })).status, 401);
 });

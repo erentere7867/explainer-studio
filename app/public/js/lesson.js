@@ -2,6 +2,7 @@
 import { createPlayer, loadFaces } from '/engine/stage/player.js';
 import { fullest } from '/engine/stage/timeline.mjs';
 import { createBoard, createInkBar } from './board.js';
+import { createOpenPlayer } from './open-player.js';
 import { edgeFade, fmt, h, icon, menu, rich, scribble, svg, toast } from './dom.js';
 import { lessonQuiz } from './lesson-quiz.js';
 import { go } from './main.js';
@@ -163,13 +164,20 @@ export function lessonView(root, id) {
       if (!alive) return;
       film = f; around = a;
     } catch (e) { shown = ''; screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
-    await Promise.race([loadFaces(film), new Promise((r) => setTimeout(r, 1500))]);
-    P = createPlayer({ svg: picture, lesson: film, src: `/lesson/${id}/voice.m4a`, onState });
+    const open = film.format === 'open-stage';
+    let visual = picture;
+    if (open) {
+      visual = h('iframe', { class: 'film open-stage', title: 'Lesson' });
+      P = createOpenPlayer({ iframe: visual, lesson: film, src: `/lesson/${id}/voice.m4a`, stageUrl: `/lesson/${id}/stage.html`, onState });
+    } else {
+      await Promise.race([loadFaces(film), new Promise((r) => setTimeout(r, 1500))]);
+      P = createPlayer({ svg: picture, lesson: film, src: `/lesson/${id}/voice.m4a`, onState });
+    }
     cleanups.push(() => P.destroy());
-    content.replaceChildren(picture, board.layer);
+    content.replaceChildren(visual, board.layer);
     const from = l.t > 5 && l.t < film.dur - 15 ? l.t : 0;
     P.seek(from);
-    if (!from) P.stage.show(fullest(film)); // its cover
+    if (!from) P.stage.show(open ? Math.min(film.dur * 0.15, (film.parts[1]?.t || film.dur) * 0.72) : fullest(film)); // its cover
     const start = () => { if (!from) P.seek(0); P.play(); };
     const play = h('button', { class: 'poster-play', 'aria-label': from ? `Go on at ${fmt(from)}` : 'Play the lesson', onclick: start }, icon('play'), h('span', {}, from ? `Go on at ${fmt(from)}` : 'Play'));
     const poster = h('div', { class: 'poster' }, play, h('div', { class: 'poster-text' }, goal(), builtOn()));

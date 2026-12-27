@@ -41,7 +41,8 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | `app/` | Server: wiring, accounts, billing, lessons, the agent, stores, routes |
 | `app/public/` | Client: views, board and ink, design system |
 | `engine/stage/` | The stage: what lesson code can do, its timing, the player, the studio that runs and looks at it |
-| `engine/lesson/` | The lesson maker: its prompts, its tools, its readers |
+| `engine/open/` | Open web-stage lesson engine: pure-black HTML/Canvas/SVG/KaTeX stage, Pedagogy Gate, PubChem/Wikimedia media, Playwright inspector, sandboxed `stage.html` bundler |
+| `engine/lesson/` | The legacy stage lesson maker: its prompts, its tools, its readers |
 | `engine/ai/` | Models: the provider, the loops, reading an upload, practice questions, the tutor's tags and pen, sandboxed Python |
 | `bench/` | `run.mjs` measures the real model (below); `cases.json` holds its cases |
 | `services/` | Python sandbox image |
@@ -60,7 +61,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 | Home (exam countdown, the week, today's steps, ask box) | `home.js`, `today.js`, `ask.js` | `#/` |
 | Study (practice, mock exam, calendar, courses, library) | `study.js` | `#/study` |
 | Courses list and one course | `courses.js` | `#/courses`, `#/c/<id>` |
-| A lesson: the film, its parts, writing on it, its quiz | `lesson.js`, `lesson-quiz.js`, `board.js`, `ink.js`, `ink-erase.js` | `#/l/<id>` |
+| A lesson: the film, its parts, writing on it, its quiz | `lesson.js`, `open-player.js`, `lesson-quiz.js`, `board.js`, `ink.js`, `ink-erase.js` | `#/l/<id>` |
 | The tutor: the whole chat, or the part beside a lesson | `agent.js`, `tutor.js`, both on `chat.js`; its drawings `drawing.js` | `#/a`, inside the lesson |
 | Practice, review and mock exams | `practice.js`, `quiz.js`, `judge.js` | `#/practice` |
 | Calendar | `calendar.js` | `#/calendar` |
@@ -178,6 +179,12 @@ wrong (a matrix without a name among others, axes without numbers, an empty half
 code can go on after, so everything that is wrong is told at once, and the parts that work can be looked at meanwhile. Inside `over()` a change
 counts from where things stood when it began (`began`): one that counted from the frame before would run away. A new
 ability goes into `kit.js` or `author.js` with a line in `stage.md`. Look at a lesson with `npm run try`, never only at its code.
+
+## Open web-stage engine — `engine/open/`
+
+An alternative drop-in lesson engine (`APP_ENGINE=engine/open/cli.mjs`) where the lesson agent writes unconstrained deterministic HTML5 Canvas/SVG/KaTeX scenes on Grademaxx's pure-black board (`#000`, warm chalk `#f4f4f1`, the 6 course inks).
+
+**Where:** `stage.mjs` owns the 1920×1080 runtime shell, automatic Canvas+DOM text overlap auditing, and `bundleStageHtml()`, which bundles all scenes, audio timing maps, local KaTeX, core fonts, and fetched assets into one self-contained `stage.html` safe to run inside `<iframe sandbox="allow-scripts">` under `app/http.mjs`'s strict CSP. `media.mjs` fetches license-safe Wikimedia Commons diagrams and converts PubChem 2D coordinates into dark-board chalk SVGs. `tts.mjs` records per-scene ElevenLabs v4 Turbo audio with word timestamps and checks `[[shown|spoken]]` rules. `inspect.mjs` runs 4-layer headless Chromium verification (runtime errors, DOM+Canvas overlap/clipping, blank/stagnation detection, labeled filmstrips, sandbox CSP check, `cover.jpg`, and per-part study-sheet stills). `make.mjs` runs a mandatory Stage-1 Beginner-Student Pedagogy Critic (`submit_script`) before any voice recording, followed by scene-by-scene authoring and a fresh Visual+Theme Critic. `cli.mjs` speaks the `@@event` subprocess contract (`app/jobs/runner.mjs`). On the client, `app/public/js/open-player.js` mounts `stage.html?embed=1` in a sandboxed iframe driven by parent `<audio>`, preserving Apple Pencil ink, loop-to-circle, tutor board marks (`targets()`), and tutor snapshots (`snapshot()`).
 
 ## The lesson maker — `engine/lesson/`
 

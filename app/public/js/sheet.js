@@ -16,7 +16,7 @@ export function sheetView(root, id) {
   root.replaceChildren(topBar({ title: 'Study sheet', back: { to: `/l/${id}`, label: 'Back to the lesson' }, actions: [allBtn, printBtn] }), h('div', { class: 'scroll' }, body));
   body.replaceChildren(skel(200));
   Promise.all([api(`/lesson/${id}/lesson.json`), api(`/api/lessons/${id}`), api(`/api/lessons/${id}/ink`).catch(() => ({})), api(`/api/agent?lesson=${id}`).catch(() => ({ items: [] }))])
-    .then(async ([film, { lesson, takeaway, formulas = [] }, ink, { items }]) => { await loadFaces(film); if (alive) { data = { film, lesson, takeaway, formulas, ink, talk: talkOf(items, film) }; draw(); } })
+    .then(async ([film, { lesson, takeaway, formulas = [] }, ink, { items }]) => { if (film.format !== 'open-stage') await loadFaces(film); if (alive) { data = { film, lesson, takeaway, formulas, ink, talk: talkOf(items, film) }; draw(); } })
     .catch((e) => { if (alive) body.replaceChildren(h('div', { class: 'empty' }, h('b', {}, 'The study sheet did not load'), friendly(e))); });
 
   /** What was asked and answered, under the part it was asked in ("2:31"). */
@@ -36,8 +36,15 @@ export function sheetView(root, id) {
     ...(parts.length ? parts.map(card) : [h('div', { class: 'empty' }, h('b', {}, 'Nothing here yet'), 'Write on the lesson or ask the tutor about it, and it appears here. “All parts” shows the whole lesson.')]));
   }
   function card(p) {
-    const { film } = data, film1 = svg('svg', { class: 'film' }), pic = h('div', { class: 'study-board' }, film1);
-    stageOf(film1, film).show(fullest(film, p.i));
+    const { film } = data;
+    let pic;
+    if (film.format === 'open-stage') {
+      pic = h('div', { class: 'study-board' }, h('img', { class: 'film', src: p.still || `/lesson/${id}/cover.jpg`, alt: p.title }));
+    } else {
+      const film1 = svg('svg', { class: 'film' });
+      pic = h('div', { class: 'study-board' }, film1);
+      stageOf(film1, film).show(fullest(film, p.i));
+    }
     if (p.strokes.length) { const s = svg('svg', { class: 'ink', viewBox: '0 0 1920 1080' }); for (const st of p.strokes) s.append(svg('path', { d: strokePath(st), fill: st.color, 'fill-opacity': strokeOpacity(st) })); pic.append(s); }
     return h('article', { class: 'study-card' }, h('h2', {}, h('span', { class: 'qn' }, p.i + 1), rich(p.title)), pic,
       ...p.talk.map((x) => h('div', { class: 'study-talk' }, h('div', { class: 'ask' }, icon('tutor'), x.ask), h('div', { class: 'msg-body' }, ...renderReply(x.shown.filter((e) => e.type === 'text'))))));

@@ -118,7 +118,9 @@ export function createBoard({ host, stage, onTap, onPinch, onTurn, onLoop, onInk
   }
   /** What stands on the stage now: id → { el, kind, text, box, words: [{ s, box }] }. */
   function targets() {
-    const out = new Map(), s = stage?.(), t = s?.t ?? 0;
+    const s = stage?.();
+    if (typeof s?.targets === 'function') return s.targets();
+    const out = new Map(), t = s?.t ?? 0;
     for (const { thing, el } of s?.things() || []) {
       if (thing.role === 'mark' || shows(el, s.svg) < 0.15) continue;
       const words = [...(el.tagName === 'text' ? [el] : el.querySelectorAll('text'))].filter((x) => shows(x, s.svg) >= 0.15).map((x) => ({ s: x.textContent, box: boxOn(x) })), box = words.length && ['text', 'math'].includes(thing.kind) ? around(words.map((w) => w.box)) : boxOn(el);
@@ -363,7 +365,10 @@ export function createBoard({ host, stage, onTap, onPinch, onTurn, onLoop, onInk
     if (hh < 270) { y = Math.max(0, Math.min(810, y - (270 - hh) / 2)); hh = 270; }
     const s = Math.min(1, max / Math.max(w, hh)), c = h('canvas', { width: Math.round(w * s), height: Math.round(hh * s) }), g = c.getContext('2d');
     g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
-    paint(g, new DOMMatrix([s, 0, 0, s, -x * s, -y * s]));
+    if (typeof stage()?.snapshot === 'function') {
+      const img = await stage().snapshot();
+      if (img) g.drawImage(img, -x * s, -y * s, 1920 * s, 1080 * s);
+    } else paint(g, new DOMMatrix([s, 0, 0, s, -x * s, -y * s]));
     g.setTransform(s, 0, 0, s, -x * s, -y * s);
     for (const st of strokes()) { g.globalAlpha = strokeOpacity(st); g.fillStyle = st.color; g.fill(new Path2D(strokePath(st))); }
     if (loop) { g.globalAlpha = 1; g.strokeStyle = TUTOR; g.lineWidth = 5; g.setLineDash([14, 10]); g.stroke(new Path2D(path(loop))); }

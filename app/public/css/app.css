@@ -285,6 +285,7 @@ a.item { text-decoration: none; }
 .board-content { position: absolute; inset: 0; transform-origin: 0 0; }
 /* The lesson itself (engine/stage/player.js) on black; the bottom of it is kept free for the captions. */
 .film { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
+iframe.film { border: 0; pointer-events: none; }
 .captions { position: absolute; inset: auto 0 0; z-index: 2; min-height: 11.1cqh; padding-bottom: 2px; display: grid; place-items: center; pointer-events: none; font: 500 clamp(12.5px, 3.3cqh, 34px)/1.3 Inter, sans-serif; color: #dcdcd6; text-align: center; }
 .captions[hidden], .captions:has(~ .poster) { display: none; }
 .captions span { max-width: 96%; padding: 1px 10px; border-radius: 6px; background: rgb(0 0 0 / .72); }

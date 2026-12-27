@@ -1,0 +1,695 @@
+// Open web-stage runtime and self-contained sandbox bundler (Grademaxx pure-black board theme, docs/agents/standards.md).
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const NM = join(ROOT, 'node_modules');
+
+const FONTS = [
+  ['@fontsource/host-grotesk/files', 'host-grotesk-latin-400-normal.woff2', 'Host Grotesk', 400],
+  ['@fontsource/host-grotesk/files', 'host-grotesk-latin-500-normal.woff2', 'Host Grotesk', 500],
+  ['@fontsource/host-grotesk/files', 'host-grotesk-latin-600-normal.woff2', 'Host Grotesk', 600],
+  ['@fontsource/host-grotesk/files', 'host-grotesk-latin-700-normal.woff2', 'Host Grotesk', 700],
+  ['@fontsource/inter/files', 'inter-latin-400-normal.woff2', 'Inter', 400],
+  ['@fontsource/inter/files', 'inter-latin-500-normal.woff2', 'Inter', 500],
+  ['@fontsource/inter/files', 'inter-latin-600-normal.woff2', 'Inter', 600],
+  ['@fontsource/inter/files', 'inter-latin-700-normal.woff2', 'Inter', 700],
+  ['@fontsource/jetbrains-mono/files', 'jetbrains-mono-latin-400-normal.woff2', 'JetBrains Mono', 400],
+  ['@fontsource/jetbrains-mono/files', 'jetbrains-mono-latin-500-normal.woff2', 'JetBrains Mono', 500],
+  ['@fontsource/jetbrains-mono/files', 'jetbrains-mono-latin-600-normal.woff2', 'JetBrains Mono', 600],
+];
+
+// Core font weights inlined into bundled stage.html so sandboxed iframes need zero network font fetches.
+const BUNDLE_FONTS = new Set([
+  'host-grotesk-latin-400-normal.woff2', 'host-grotesk-latin-600-normal.woff2',
+  'inter-latin-400-normal.woff2', 'inter-latin-600-normal.woff2',
+  'jetbrains-mono-latin-400-normal.woff2',
+]);
+
+const fontFaces = (inline = false) => FONTS
+  .filter(([, file]) => !inline || BUNDLE_FONTS.has(file))
+  .map(([pkgDir, file, family, weight]) => {
+    const src = inline
+      ? `data:font/woff2;base64,${readFileSync(join(NM, pkgDir, file)).toString('base64')}`
+      : `./vendor/fonts/${file}`;
+    return `@font-face { font-family: '${family}'; font-weight: ${weight}; font-style: normal; src: url('${src}') format('woff2'); font-display: block; }`;
+  }).join('\n');
+
+const STAGE_CSS_BODY = `
+:root {
+  --bg: #000000; --surface: #161615; --surface-2: #21211f;
+  --ink: #f4f4f1; --ink-2: #cbcbc6; --muted: #979791; --faint: #75756f;
+  --line: rgba(255, 255, 250, 0.12); --line-2: rgba(255, 255, 250, 0.22);
+  --orange: #ff9a3d; --blue: #4cb4ff; --green: #3fe29b;
+  --purple: #cf8cff; --pink: #ff6b98; --yellow: #ffd84a;
+  --good: #3fe29b; --warn: #ffb45c; --bad: #ff7a86;
+  --font-display: 'Host Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #000000; color: var(--ink);
+  font-family: var(--font-body); overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+#viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000000; }
+#stage-wrap { position: relative; width: 1920px; height: 1080px; transform-origin: center center; background: #000000; overflow: hidden; }
+#scene-root { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: hidden; }
+#scene-root canvas, #scene-root svg.layer { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; }
+#subtitle-bar { position: absolute; left: 120px; right: 120px; bottom: 20px; display: flex; justify-content: center; pointer-events: none; z-index: 900; }
+#subtitle-pill {
+  max-width: 1560px; padding: 8px 22px; border-radius: 6px;
+  background: rgba(0, 0, 0, 0.86); color: var(--ink);
+  font: 400 28px/1.34 var(--font-body); text-align: center;
+  opacity: 0; transition: opacity 100ms ease;
+}
+#subtitle-pill.show { opacity: 1; }
+body.no-subs #subtitle-bar, body.embed #subtitle-bar { display: none !important; }
+.katex { color: inherit; font-size: 1em; }
+.katex-display { margin: 0; }
+#chrome {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000;
+  padding: 12px 24px 16px; background: #000000; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 10px;
+}
+body.headless #chrome, body.embed #chrome { display: none !important; }
+.chrome-top { display: flex; align-items: center; gap: 12px; }
+.btn {
+  appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--ink);
+  min-height: 36px; padding: 0 16px; font: 600 14px var(--font-display); cursor: pointer;
+}
+.btn:hover { background: #30302d; }
+.btn.primary { background: var(--ink); color: #000000; }
+.btn.primary:hover { background: #ffffff; }
+#time-readout { font: 500 13px var(--font-mono); color: var(--muted); min-width: 112px; font-variant-numeric: tabular-nums; }
+#title-readout { font: 600 15px var(--font-display); color: var(--ink-2); margin-left: auto; }
+#scrub-wrap { position: relative; height: 20px; display: flex; align-items: center; cursor: pointer; }
+#scrub-track { position: relative; width: 100%; height: 3px; background: var(--line-2); overflow: visible; }
+#scrub-fill { height: 100%; width: 0%; background: var(--ink); }
+.chapter-tick { position: absolute; top: -4px; width: 1px; height: 11px; background: var(--muted); pointer-events: none; }
+#chapters { display: flex; gap: 18px; flex-wrap: wrap; }
+.chap-btn {
+  border: 0; background: transparent; padding: 2px 0; color: var(--muted);
+  font: 500 13px var(--font-display); cursor: pointer; border-bottom: 1.5px solid transparent;
+}
+.chap-btn:hover { color: var(--ink-2); }
+.chap-btn.active { color: var(--ink); border-bottom-color: var(--ink); }
+`;
+
+const RUNTIME_JS = `
+(function () {
+const PALETTE = Object.freeze({
+  bg: '#000000', surface: '#161615', ink: '#f4f4f1', text: '#f4f4f1', ink2: '#cbcbc6',
+  muted: '#979791', faint: '#52524e', line: 'rgba(255, 255, 250, 0.12)', line2: 'rgba(255, 255, 250, 0.24)',
+  blue: '#4cb4ff', orange: '#ff9a3d', green: '#3fe29b', yellow: '#ffd84a', purple: '#cf8cff', pink: '#ff6b98',
+  good: '#3fe29b', warn: '#ffb45c', bad: '#ff7a86', white: '#f4f4f1',
+});
+
+const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = {
+  linear: (t) => t,
+  inQuad: (t) => t * t,
+  outQuad: (t) => 1 - (1 - t) * (1 - t),
+  inOutQuad: (t) => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2),
+  inCubic: (t) => t * t * t,
+  outCubic: (t) => 1 - (1 - t) ** 3,
+  inOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2),
+  outQuart: (t) => 1 - (1 - t) ** 4,
+  inOutQuart: (t) => (t < 0.5 ? 8 * t ** 4 : 1 - ((-2 * t + 2) ** 4) / 2),
+  outExpo: (t) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t)),
+  outBack: (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; },
+  spring: (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.exp(-7 * t) * Math.cos(12 * t)),
+};
+
+const normWord = (w) => String(w || '').toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
+const warnings = [];
+window.__LESSON_WARNINGS__ = warnings;
+const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
+const parseFontPx = (f) => { const m = /(\\d+(?:\\.\\d+)?)px/.exec(String(f || '')); return m ? parseFloat(m[1]) : 20; };
+
+function makeEnv(audioData, sceneId) {
+  const lines = audioData?.lines || [];
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const targets = new Map();
+  const canvasTexts = [];
+
+  const at = (lineId, wordOrFrac = 0) => {
+    const line = byId.get(lineId);
+    if (!line) { warnOnce(\`[\${sceneId}] at("\${lineId}"): unknown line id\`); return 0; }
+    if (typeof wordOrFrac === 'number') return line.t0 + clamp(wordOrFrac, 0, 1) * line.dur;
+    const needle = normWord(wordOrFrac);
+    if (!needle) return line.t0;
+    const words = line.words || [];
+    const hit = words.find(([w]) => normWord(w) === needle) || words.find(([w]) => normWord(w).includes(needle));
+    if (hit) return hit[1];
+    warnOnce(\`[\${sceneId}] at("\${lineId}", "\${wordOrFrac}"): word not found in line\`);
+    return line.t0;
+  };
+  const end = (lineId) => {
+    const line = byId.get(lineId);
+    if (!line) { warnOnce(\`[\${sceneId}] end("\${lineId}"): unknown line id\`); return 0; }
+    return line.t1;
+  };
+  const p = (t, t0, dur = 0.6, fn = ease.outCubic) => (dur <= 0 ? (t >= t0 ? 1 : 0) : fn(clamp((t - t0) / dur, 0, 1)));
+  const inOut = (t, tIn, tOut, fade = 0.4) => Math.min(p(t, tIn, fade, ease.outCubic), 1 - p(t, tOut - fade, fade, ease.inCubic));
+
+  const math = (tex, { display = true } = {}) => {
+    try { return window.katex.renderToString(String(tex), { displayMode: display, throwOnError: true, strict: 'ignore' }); }
+    catch (e) { warnOnce(\`[\${sceneId}] KaTeX error on "\${String(tex).slice(0, 50)}": \${e.message}\`); return window.katex.renderToString(String(tex), { displayMode: display, throwOnError: false }); }
+  };
+
+  const el = (tag, attrs = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+      else if (k === 'html') node.innerHTML = v;
+      else if (k === 'className' || k === 'class') node.className = v;
+      else if (v != null) node.setAttribute(k, String(v));
+    }
+    for (const c of children) if (c != null) node.append(typeof c === 'string' ? document.createTextNode(c) : c);
+    return node;
+  };
+
+  // Returns inline asset markup (SVG string) or data URL for fetched scientific media in both dev and bundled modes.
+  const asset = (name) => {
+    const clean = String(name || '').replace(/^\\.?\\/?assets\\//, '');
+    const map = window.__BUNDLE__?.assets;
+    if (map && Object.prototype.hasOwnProperty.call(map, clean)) return map[clean];
+    return \`./assets/\${clean}\`;
+  };
+  const svgAsset = (name) => {
+    const clean = String(name || '').replace(/^\\.?\\/?assets\\//, '');
+    const map = window.__BUNDLE__?.svgText;
+    if (map && Object.prototype.hasOwnProperty.call(map, clean)) return map[clean];
+    // Dev mode synchronous fallback populated during boot
+    return window.__DEV_SVGS__?.[clean] || '';
+  };
+
+  const canvas = (root, { zIndex = 0 } = {}) => {
+    const c = document.createElement('canvas');
+    c.width = 1920; c.height = 1080;
+    c.style.zIndex = String(zIndex);
+    root.appendChild(c);
+    const ctx = c.getContext('2d');
+    const origFillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (text, x, y, maxW) => {
+      const s = String(text ?? '').trim();
+      if (s && ctx.globalAlpha > 0.14) {
+        const m = ctx.measureText(s), fs = parseFontPx(ctx.font);
+        const w = Math.min(m.width, maxW || Infinity);
+        const h = (m.actualBoundingBoxAscent && m.actualBoundingBoxDescent) ? (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) : fs * 0.92;
+        const align = ctx.textAlign || 'left', base = ctx.textBaseline || 'alphabetic';
+        let lx = align === 'center' ? x - w / 2 : (align === 'right' || align === 'end') ? x - w : x;
+        let ty = (base === 'top' || base === 'hanging') ? y : base === 'middle' ? y - h / 2 : base === 'bottom' ? y - h : y - fs * 0.78;
+        const tf = ctx.getTransform();
+        const p1 = tf.transformPoint(new DOMPoint(lx, ty)), p2 = tf.transformPoint(new DOMPoint(lx + w, ty + h));
+        const bx = Math.min(p1.x, p2.x), by = Math.min(p1.y, p2.y), bw = Math.abs(p2.x - p1.x), bh = Math.abs(p2.y - p1.y);
+        const isTick = /^-?\\d+(\\.\\d+)?$/.test(s) && fs <= 18;
+        if (bw > 2 && bh > 2 && !isTick) canvasTexts.push({ text: s.slice(0, 50), fontSize: fs, box: { x: bx, y: by, w: bw, h: bh }, isCanvas: true });
+      }
+      return maxW !== undefined ? origFillText(text, x, y, maxW) : origFillText(text, x, y);
+    };
+    const clear = () => { canvasTexts.length = 0; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 1920, 1080); };
+    return { canvas: c, ctx, clear };
+  };
+
+  const registerTarget = (id, label, x, y, w, h, kind = 'shape') => {
+    if (w > 2 && h > 2) targets.set(id, { id, kind, text: label || id, box: { x, y, w, h }, words: [] });
+    else targets.delete(id);
+  };
+
+  return {
+    W: 1920, H: 1080, SAFE: { x: 72, y: 52, w: 1776, h: 896 },
+    dur: audioData?.dur || 10, audio: audioData, palette: PALETTE,
+    at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget,
+    _targets: targets, _canvasTexts: canvasTexts,
+  };
+}
+
+function fitStage() {
+  const wrap = document.getElementById('stage-wrap');
+  const bare = document.body.classList.contains('headless') || document.body.classList.contains('embed');
+  const availH = bare ? window.innerHeight : window.innerHeight - 98;
+  const s = Math.min(window.innerWidth / 1920, availH / 1080);
+  wrap.style.transform = document.body.classList.contains('headless') ? 'none' : \`scale(\${Math.max(0.05, s)})\`;
+  if (!bare) wrap.style.marginBottom = '88px';
+}
+
+const fmtClock = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return \`\${Math.floor(s / 60)}:\${String(s % 60).padStart(2, '0')}\`; };
+
+function collectAudit(sceneRoot, env) {
+  const wrapRect = document.getElementById('stage-wrap').getBoundingClientRect();
+  const sx = 1920 / (wrapRect.width || 1920), sy = 1080 / (wrapRect.height || 1080);
+  const toStage = (r) => ({ x: (r.left - wrapRect.left) * sx, y: (r.top - wrapRect.top) * sy, w: r.width * sx, h: r.height * sy });
+  const isVisible = (node) => {
+    for (let cur = node; cur && cur !== sceneRoot; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.08) return false;
+    }
+    return true;
+  };
+
+  const boxes = [];
+  const walk = (node) => {
+    if (!(node instanceof Element) || !isVisible(node) || node.dataset?.auditIgnore === '1') return;
+    const isKatex = node.classList.contains('katex') || node.classList.contains('katex-display');
+    const isSvgText = node.tagName.toLowerCase() === 'text';
+    const hasDirectText = !isKatex && !isSvgText && Array.from(node.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim().length > 0);
+    if (isKatex || isSvgText || hasDirectText) {
+      const r = node.getBoundingClientRect();
+      if (r.width > 2 && r.height > 2) {
+        const b = toStage(r), cs = getComputedStyle(node);
+        boxes.push({ node, text: (node.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 60), isKatex, isCanvas: false, fontSize: parseFloat(cs.fontSize) || 24, box: b });
+      }
+      if (isKatex || isSvgText) return;
+    }
+    for (const child of node.children) walk(child);
+  };
+  walk(sceneRoot);
+  for (const ct of env?._canvasTexts || []) boxes.push({ node: null, isKatex: false, ...ct });
+
+  const issues = [];
+  for (const item of boxes) {
+    const { x, y, w, h } = item.box;
+    if (x < 12 || y < 10 || x + w > 1908) issues.push({ kind: 'clip', msg: \`"\${item.text}" clips stage edge (x=\${Math.round(x)}..\${Math.round(x+w)}, y=\${Math.round(y)})\` });
+    if (y + h > 970) issues.push({ kind: 'subtitle_zone', msg: \`"\${item.text}" intrudes into bottom subtitle zone (bottom=\${Math.round(y+h)} > 970)\` });
+    if (!item.isKatex && !item.isCanvas && item.fontSize < 17) issues.push({ kind: 'tiny_font', msg: \`"\${item.text}" font size \${item.fontSize.toFixed(0)}px is too small at 1080p\` });
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const A = boxes[i], B = boxes[j];
+      if (A.node && B.node && (A.node.contains(B.node) || B.node.contains(A.node))) continue;
+      const ox = Math.min(A.box.x + A.box.w, B.box.x + B.box.w) - Math.max(A.box.x, B.box.x);
+      const oy = Math.min(A.box.y + A.box.h, B.box.y + B.box.h) - Math.max(A.box.y, B.box.y);
+      if (ox > 8 && oy > 8) issues.push({ kind: 'overlap', msg: \`Overlap (\${Math.round(ox)}x\${Math.round(oy)}px): "\${A.text}" vs "\${B.text}"\` });
+    }
+  }
+
+  const targets = [];
+  for (const el of sceneRoot.querySelectorAll('[data-id]')) {
+    if (!isVisible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 2 && r.height > 2) {
+      const text = (el.dataset.label || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 180);
+      const kind = el.querySelector('.katex') ? 'math' : el.tagName.toLowerCase() === 'svg' ? 'shape' : 'text';
+      targets.push({ id: el.dataset.id, kind, text, box: toStage(r), words: text ? [{ s: text, box: toStage(r) }] : [] });
+    }
+  }
+  if (env?._targets) for (const t of env._targets.values()) targets.push(t);
+  return { issues, textCount: boxes.length, targetCount: targets.length, targets, warnings: [...warnings] };
+}
+
+// Composites all visible scene canvases + DOM text onto a 1920x1080 JPEG data URL for tutor board snapshots.
+function captureSnapshot(sceneRoot) {
+  const out = document.createElement('canvas');
+  out.width = 1920; out.height = 1080;
+  const g = out.getContext('2d');
+  g.fillStyle = '#000000'; g.fillRect(0, 0, 1920, 1080);
+  const wrapRect = document.getElementById('stage-wrap').getBoundingClientRect();
+  const sx = 1920 / (wrapRect.width || 1920), sy = 1080 / (wrapRect.height || 1080);
+  for (const c of sceneRoot.querySelectorAll('canvas')) {
+    const cs = getComputedStyle(c);
+    if (cs.display === 'none' || parseFloat(cs.opacity) < 0.04) continue;
+    g.globalAlpha = parseFloat(cs.opacity) || 1;
+    try { g.drawImage(c, 0, 0, 1920, 1080); } catch {}
+  }
+  // Draw visible DOM text/equations cleanly over canvas so tutor sees both graphics and algebra
+  for (const node of sceneRoot.querySelectorAll('[data-id], .katex, h1, h2, h3, p, div, span')) {
+    const isKatex = node.classList.contains('katex');
+    const hasText = !isKatex && Array.from(node.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!isKatex && !hasText) continue;
+    if (!isKatex && node.closest('.katex')) continue;
+    let vis = true, op = 1;
+    for (let cur = node; cur && cur !== sceneRoot; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden') { vis = false; break; }
+      op *= parseFloat(cs.opacity) || 0;
+    }
+    if (!vis || op < 0.08) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    const cs = getComputedStyle(node);
+    const fs = Math.max(14, (parseFloat(cs.fontSize) || 24) * sx);
+    g.globalAlpha = op;
+    g.fillStyle = cs.color || '#f4f4f1';
+    g.font = \`\${cs.fontWeight || 400} \${Math.round(fs)}px \${cs.fontFamily || 'Inter, sans-serif'}\`;
+    g.textBaseline = 'top';
+    g.fillText((node.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120), (r.left - wrapRect.left) * sx, (r.top - wrapRect.top) * sy);
+  }
+  g.globalAlpha = 1;
+  return out.toDataURL('image/jpeg', 0.82);
+}
+
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  const headless = params.get('headless') === '1';
+  const embed = params.get('embed') === '1';
+  const singleScene = params.get('scene');
+  if (headless) document.body.classList.add('headless');
+  if (embed) document.body.classList.add('embed');
+  fitStage();
+  window.addEventListener('resize', fitStage);
+  await document.fonts.ready;
+
+  let entries = [], title = 'Lesson', hasAudio = false;
+  if (window.__BUNDLE__) {
+    const B = window.__BUNDLE__;
+    title = B.manifest.title || 'Lesson';
+    hasAudio = !embed && Boolean(B.manifest.audio);
+    for (const s of B.manifest.scenes) {
+      const mod = B.require(\`./scenes/\${s.id}.js\`).default;
+      entries.push({ ...s, audioData: B.audio[s.id], mod });
+    }
+  } else if (singleScene) {
+    // Dev mode: preload any fetched SVGs in assets/ for synchronous env.svgAsset()
+    window.__DEV_SVGS__ = {};
+    const listRes = await fetch(\`./assets/manifest.json?v=\${Date.now()}\`).catch(() => null);
+    if (listRes?.ok) {
+      const list = await listRes.json().catch(() => []);
+      for (const f of list) if (f.endsWith('.svg')) {
+        const sr = await fetch(\`./assets/\${f}?v=\${Date.now()}\`).catch(() => null);
+        if (sr?.ok) window.__DEV_SVGS__[f] = await sr.text();
+      }
+    }
+    const audioRes = await fetch(\`./audio/\${singleScene}.json?v=\${Date.now()}\`);
+    const audioData = audioRes.ok ? await audioRes.json() : { dur: 12, lines: [] };
+    const mod = (await import(\`./scenes/\${singleScene}.js?v=\${Date.now()}\`)).default;
+    title = mod.title || singleScene;
+    entries = [{ id: singleScene, title, t0: 0, t1: audioData.dur, dur: audioData.dur, audioData, mod }];
+  } else {
+    window.__DEV_SVGS__ = {};
+    const listRes = await fetch(\`./assets/manifest.json?v=\${Date.now()}\`).catch(() => null);
+    if (listRes?.ok) {
+      const list = await listRes.json().catch(() => []);
+      for (const f of list) if (f.endsWith('.svg')) {
+        const sr = await fetch(\`./assets/\${f}?v=\${Date.now()}\`).catch(() => null);
+        if (sr?.ok) window.__DEV_SVGS__[f] = await sr.text();
+      }
+    }
+    const manifest = await (await fetch(\`./manifest.json?v=\${Date.now()}\`)).json();
+    title = manifest.title || 'Lesson';
+    hasAudio = !embed && Boolean(manifest.audio);
+    for (const s of manifest.scenes) {
+      const audioData = await (await fetch(\`./audio/\${s.id}.json?v=\${Date.now()}\`)).json();
+      const mod = (await import(\`./scenes/\${s.id}.js?v=\${Date.now()}\`)).default;
+      entries.push({ ...s, audioData, mod });
+    }
+  }
+
+  const duration = entries.length ? entries.at(-1).t1 : 0;
+  const captions = [];
+  for (const e of entries) for (const l of e.audioData.lines || []) captions.push([Number((e.t0 + l.t0).toFixed(3)), Number((e.t0 + l.t1).toFixed(3)), l.shown || l.text]);
+
+  const sceneRoot = document.getElementById('scene-root');
+  const subPill = document.getElementById('subtitle-pill');
+  const mounted = new Map();
+  let activeId = null, activeEnv = null, currentT = 0;
+
+  function ensureMounted(entry) {
+    if (activeId === entry.id) return mounted.get(entry.id);
+    sceneRoot.innerHTML = '';
+    const container = document.createElement('div');
+    container.style.cssText = 'position:absolute;inset:0;width:1920px;height:1080px;overflow:hidden;';
+    sceneRoot.appendChild(container);
+    const env = makeEnv(entry.audioData, entry.id);
+    const render = entry.mod.mount(container, env);
+    const rec = { container, env, render };
+    mounted.set(entry.id, rec);
+    activeId = entry.id;
+    activeEnv = env;
+    return rec;
+  }
+
+  const captionAt = (t) => { for (const [a, b, txt] of captions) if (t >= a - 0.02 && t <= b + 0.12) return txt; return ''; };
+
+  function seek(t) {
+    currentT = clamp(Number(t) || 0, 0, Math.max(0.001, duration));
+    const entry = entries.find((e) => currentT < e.t1) || entries.at(-1);
+    if (!entry) return;
+    const rec = ensureMounted(entry);
+    rec.env._canvasTexts.length = 0;
+    rec.render(clamp(currentT - entry.t0, 0, entry.dur));
+    const cap = captionAt(currentT);
+    subPill.textContent = cap;
+    subPill.classList.toggle('show', Boolean(cap));
+    updateChrome(entry);
+  }
+
+  const audioEl = hasAudio && !headless ? new Audio('./voice.m4a') : null;
+  let playing = false, raf = 0, lastWall = 0, rate = 1;
+  const playBtn = document.getElementById('play-btn'), rateBtn = document.getElementById('rate-btn'), subBtn = document.getElementById('sub-btn');
+  const timeEl = document.getElementById('time-readout'), titleEl = document.getElementById('title-readout');
+  const scrubFill = document.getElementById('scrub-fill'), scrubWrap = document.getElementById('scrub-wrap'), scrubTrack = document.getElementById('scrub-track'), chapBar = document.getElementById('chapters');
+
+  titleEl.textContent = title;
+  for (const [idx, e] of entries.entries()) {
+    if (idx > 0 && duration > 0) { const tick = document.createElement('div'); tick.className = 'chapter-tick'; tick.style.left = \`\${(e.t0 / duration) * 100}%\`; scrubTrack.appendChild(tick); }
+    const b = document.createElement('button'); b.className = 'chap-btn'; b.dataset.sceneId = e.id; b.textContent = \`\${idx + 1}. \${e.title}\`; b.onclick = () => seekUser(e.t0 + 0.01); chapBar.appendChild(b);
+  }
+  function updateChrome(entry) {
+    if (headless || embed) return;
+    timeEl.textContent = \`\${fmtClock(currentT)} / \${fmtClock(duration)}\`;
+    scrubFill.style.width = \`\${duration ? (currentT / duration) * 100 : 0}%\`;
+    playBtn.textContent = playing ? 'Pause' : 'Play';
+    for (const b of chapBar.children) b.classList.toggle('active', b.dataset.sceneId === entry?.id);
+  }
+  const seekUser = (t) => { seek(t); if (audioEl) audioEl.currentTime = currentT; };
+  function tick(now) {
+    if (!playing) return;
+    if (audioEl && !audioEl.paused) seek(audioEl.currentTime);
+    else { const dt = (now - lastWall) / 1000; lastWall = now; seek(currentT + dt * rate); }
+    if (currentT >= duration - 0.02) { pause(); return; }
+    raf = requestAnimationFrame(tick);
+  }
+  function play() {
+    if (currentT >= duration - 0.05) seekUser(0);
+    playing = true; lastWall = performance.now();
+    if (audioEl) { audioEl.playbackRate = rate; audioEl.currentTime = currentT; audioEl.play().catch(() => {}); }
+    playBtn.textContent = 'Pause'; raf = requestAnimationFrame(tick);
+  }
+  function pause() { playing = false; cancelAnimationFrame(raf); if (audioEl) audioEl.pause(); playBtn.textContent = 'Play'; }
+
+  if (!headless && !embed) {
+    playBtn.onclick = () => (playing ? pause() : play());
+    const rates = [0.85, 1, 1.25, 1.5];
+    rateBtn.onclick = () => { rate = rates[(rates.indexOf(rate) + 1) % rates.length]; rateBtn.textContent = \`\${rate}x\`; if (audioEl) audioEl.playbackRate = rate; };
+    subBtn.onclick = () => { document.body.classList.toggle('no-subs'); subBtn.textContent = document.body.classList.contains('no-subs') ? 'CC Off' : 'CC On'; };
+    scrubWrap.onclick = (ev) => { const r = scrubTrack.getBoundingClientRect(); seekUser(clamp((ev.clientX - r.left) / r.width, 0, 1) * duration); };
+    window.addEventListener('keydown', (ev) => {
+      if (ev.code === 'Space') { ev.preventDefault(); playing ? pause() : play(); }
+      else if (ev.code === 'ArrowRight') seekUser(currentT + 5);
+      else if (ev.code === 'ArrowLeft') seekUser(currentT - 5);
+    });
+  }
+
+  // Sandboxed parent-iframe bridge (Grademaxx open-player.js)
+  let lastTargetPush = 0;
+  window.addEventListener('message', (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'seek') {
+      seek(msg.t);
+      const now = performance.now();
+      if (msg.wantTargets || now - lastTargetPush > 250) {
+        lastTargetPush = now;
+        ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+      }
+    } else if (msg.type === 'getTargets') {
+      ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+    } else if (msg.type === 'snapshot') {
+      ev.source?.postMessage({ type: 'snapshot', id: msg.id, dataUrl: captureSnapshot(sceneRoot) }, '*');
+    }
+  });
+
+  window.__LESSON__ = {
+    title, duration,
+    parts: entries.map((e) => ({ id: e.id, title: e.title, t: e.t0, dur: e.dur })),
+    captions, seek, captionAt,
+    auditFrame: () => collectAudit(sceneRoot, activeEnv),
+    getTargets: () => collectAudit(sceneRoot, activeEnv).targets,
+    snapshot: () => captureSnapshot(sceneRoot),
+  };
+
+  seek(0);
+  window.__LESSON_READY__ = true;
+  if (embed && window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'ready', duration, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+  }
+}
+
+boot().catch((e) => {
+  console.error('Lesson boot error:', e);
+  window.__LESSON_ERROR__ = e.stack || e.message;
+  window.__LESSON_READY__ = true;
+});
+})();
+`;
+
+const BODY_HTML = `  <div id="viewport">
+    <div id="stage-wrap">
+      <div id="scene-root"></div>
+      <div id="subtitle-bar"><div id="subtitle-pill"></div></div>
+    </div>
+  </div>
+  <div id="chrome">
+    <div class="chrome-top">
+      <button id="play-btn" class="btn primary">Play</button>
+      <span id="time-readout">0:00 / 0:00</span>
+      <button id="rate-btn" class="btn">1x</button>
+      <button id="sub-btn" class="btn">CC On</button>
+      <span id="title-readout"></span>
+    </div>
+    <div id="scrub-wrap"><div id="scrub-track"><div id="scrub-fill"></div></div></div>
+    <div id="chapters"></div>
+  </div>`;
+
+const DEV_INDEX_HTML = (title = 'Lesson') => `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${String(title).replace(/[<>&"]/g, '')}</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
+  <link rel="stylesheet" href="./runtime.css" />
+  <script src="./vendor/katex/katex.min.js"></script>
+</head>
+<body>
+${BODY_HTML}
+  <script src="./runtime.js"></script>
+</body>
+</html>
+`;
+
+/** Lightweight ESM-to-CJS transform for local scenes/*.js so bundled stage.html runs inline under strict CSP. */
+export function transpileSceneEsm(code) {
+  const hoisted = [];
+  const body = String(code)
+    .replace(/(?:^|(?<=;))\s*import\s+\*\s+as\s+(\w+)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, ns, spec) => `const ${ns} = __require(${JSON.stringify(spec)});`)
+    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s*,\s*\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, def, named, spec) => `const __m_${def} = __require(${JSON.stringify(spec)}); const ${def} = __m_${def}.default; const { ${named.trim().replace(/\bas\b/g, ':')} } = __m_${def};`)
+    .replace(/(?:^|(?<=;))\s*import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, named, spec) => `const { ${named.trim().replace(/\bas\b/g, ':')} } = __require(${JSON.stringify(spec)});`)
+    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, def, spec) => `const ${def} = __require(${JSON.stringify(spec)}).default;`)
+    .replace(/(?:^|(?<=;))\s*export\s+default\s+/gm, ' __exports.default = ')
+    .replace(/(?:^|(?<=;))\s*export\s+(async\s+function|function|class)\s+(\w+)/gm, (_, kw, name) => { hoisted.push(name); return ` ${kw} ${name}`; })
+    .replace(/(?:^|(?<=;))\s*export\s+(?:const|let|var)\s+(\w+)\s*=/gm, ' const $1 = __exports.$1 =')
+    .replace(/(?:^|(?<=;))\s*export\s+\{([^}]+)\}\s*;?/gm, (_, list) => list.split(',').map((item) => {
+      const [local, alias] = item.trim().split(/\s+as\s+/);
+      return local ? `__exports[${JSON.stringify(alias || local)}] = ${local};` : '';
+    }).join(' '));
+  return hoisted.length ? `${body}\n${hoisted.map((n) => `__exports.${n} = ${n};`).join(' ')}` : body;
+}
+
+const escapeScript = (s) => String(s).replace(/<\/script/gi, '<\\/script');
+
+/** Initializes the authoring shell inside `dir` with local KaTeX and Grademaxx fonts. */
+export function initStage(dir, { title = 'Lesson' } = {}) {
+  for (const sub of ['scenes', 'audio', 'assets', 'inspect', 'vendor/katex/fonts', 'vendor/fonts']) mkdirSync(join(dir, sub), { recursive: true });
+  const katexDist = join(NM, 'katex', 'dist');
+  for (const f of ['katex.min.js', 'katex.min.css']) {
+    const dst = join(dir, 'vendor', 'katex', f);
+    if (!existsSync(dst)) cpSync(join(katexDist, f), dst);
+  }
+  if (!existsSync(join(dir, 'vendor', 'katex', 'fonts', 'KaTeX_Main-Regular.woff2'))) {
+    cpSync(join(katexDist, 'fonts'), join(dir, 'vendor', 'katex', 'fonts'), { recursive: true });
+  }
+  for (const [pkgDir, file] of FONTS) {
+    const src = join(NM, pkgDir, file), dst = join(dir, 'vendor', 'fonts', file);
+    if (existsSync(src) && !existsSync(dst)) cpSync(src, dst);
+  }
+  if (!existsSync(join(dir, 'assets', 'manifest.json'))) writeFileSync(join(dir, 'assets', 'manifest.json'), '[]');
+  writeFileSync(join(dir, 'runtime.css'), `${fontFaces(false)}\n${STAGE_CSS_BODY}`);
+  writeFileSync(join(dir, 'runtime.js'), RUNTIME_JS);
+  writeFileSync(join(dir, 'index.html'), DEV_INDEX_HTML(title));
+}
+
+export function writeManifest(dir, manifest) {
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+}
+
+/** Bundles the whole open-stage lesson into one self-contained, CSP-safe, sandbox-safe `stage.html`. */
+export function bundleStageHtml(dir, manifest) {
+  const katexDist = join(NM, 'katex', 'dist');
+  const katexJs = readFileSync(join(katexDist, 'katex.min.js'), 'utf8');
+  let katexCss = readFileSync(join(katexDist, 'katex.min.css'), 'utf8');
+  // Inline only woff2 KaTeX fonts (drop legacy woff/ttf fallbacks to keep bundle crisp and compact).
+  katexCss = katexCss.replace(/url\(fonts\/([^)]+\.woff2)\)\s*format\(["']woff2["']\)(?:,\s*url\([^)]+\)\s*format\([^)]+\))*/g, (_, f) => {
+    const p = join(katexDist, 'fonts', f);
+    return existsSync(p) ? `url("data:font/woff2;base64,${readFileSync(p).toString('base64')}") format("woff2")` : `url(fonts/${f}) format("woff2")`;
+  });
+
+  const audioMap = {};
+  for (const s of manifest.scenes) audioMap[s.id] = JSON.parse(readFileSync(join(dir, 'audio', `${s.id}.json`), 'utf8'));
+
+  const assets = {}, svgText = {};
+  const assetsDir = join(dir, 'assets');
+  if (existsSync(assetsDir)) {
+    const mimeOf = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+    for (const f of readdirSync(assetsDir)) {
+      const ext = extname(f).toLowerCase();
+      if (!mimeOf[ext]) continue;
+      const buf = readFileSync(join(assetsDir, f));
+      assets[f] = `data:${mimeOf[ext]};base64,${buf.toString('base64')}`;
+      if (ext === '.svg') svgText[f] = buf.toString('utf8');
+    }
+  }
+
+  const sceneFiles = readdirSync(join(dir, 'scenes')).filter((f) => f.endsWith('.js')).sort();
+  const modDefs = sceneFiles.map((f) => {
+    const body = transpileSceneEsm(readFileSync(join(dir, 'scenes', f), 'utf8'));
+    return `${JSON.stringify(`./scenes/${f}`)}: function (__require, __exports) {\n${body}\n}`;
+  }).join(',\n');
+
+  const bundleBoot = `
+(function () {
+  const mods = {\n${modDefs}\n  };
+  const cache = {};
+  function resolveSpec(spec) {
+    const s = String(spec || '').replace(/^\\.?\\//, '');
+    const withJs = s.endsWith('.js') ? s : s + '.js';
+    if (mods['./' + withJs]) return './' + withJs;
+    if (mods['./scenes/' + withJs]) return './scenes/' + withJs;
+    throw new Error('Bundled module not found: ' + spec);
+  }
+  function req(spec) {
+    const key = resolveSpec(spec);
+    if (cache[key]) return cache[key];
+    const exp = {};
+    cache[key] = exp;
+    mods[key](req, exp);
+    return exp;
+  }
+  window.__BUNDLE__ = {
+    manifest: ${JSON.stringify(manifest)},
+    audio: ${JSON.stringify(audioMap)},
+    assets: ${JSON.stringify(assets)},
+    svgText: ${JSON.stringify(svgText)},
+    require: req,
+  };
+})();
+`;
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${String(manifest.title || 'Lesson').replace(/[<>&"]/g, '')}</title>
+  <link rel="icon" href="data:," />
+  <style>${katexCss}\n${fontFaces(true)}\n${STAGE_CSS_BODY}</style>
+  <script>${escapeScript(katexJs)}</script>
+</head>
+<body>
+${BODY_HTML}
+  <script>${escapeScript(bundleBoot)}</script>
+  <script>${escapeScript(RUNTIME_JS)}</script>
+</body>
+</html>
+`;
+  const outPath = join(dir, 'stage.html');
+  writeFileSync(outPath, html);
+  return outPath;
+}

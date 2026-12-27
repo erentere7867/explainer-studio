@@ -5,7 +5,7 @@ import { readJson, reply, serveFile } from '../http.mjs';
 import { clip } from '../sqlite.mjs';
 
 /** The lesson and its voice belong together, also after a new recording: asked for each time, sent only when changed. */
-const FILES = { 'lesson.json': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400' };
+const FILES = { 'lesson.json': 'private, no-cache', 'stage.html': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400' };
 const round1 = (v) => Math.round(Number(v) * 10) / 10;
 /** A pen stroke as the page draws it, or null: [x, y, pressure] on the board's 1920×1080. */
 function cleanStroke(s) {

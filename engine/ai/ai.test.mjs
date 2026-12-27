@@ -223,6 +223,8 @@ test('prices: peak hours, cached input, unknown prices stay unknown', () => {
   assert.ok(!isPeak(offPeak) && isPeak(peak) && !isPeak(saturday));
   assert.deepEqual(priceOf('deepseek:deepseek-flash#low', offPeak), { input: 0.15, cached: 0.003, output: 0.60 });
   assert.equal(priceOf('deepseek:deepseek-flash', peak).output, 1.20);
+  assert.deepEqual(priceOf('deepseek:deepseek-chat', offPeak), { input: 0.28, cached: 0.028, output: 0.42 });
+  assert.deepEqual(priceOf('deepseek:deepseek-reasoner', offPeak), { input: 0.28, cached: 0.028, output: 0.42 });
   const u = { input: 1e6, cached: 5e5, output: 1e6, thinking: 4e5 };
   assert.equal(+costOf('deepseek:deepseek-flash', u, offPeak).toFixed(4), +(0.5 * 0.15 + 0.5 * 0.003 + 0.60).toFixed(4));
   assert.equal(costOf('openai:some-model@http://x', { ...u, cost: 0.0123 }), 0.0123); // a cost the provider reports wins
@@ -463,4 +465,13 @@ test('a question without numbers is a choice, kept when another answers the same
   assert.deepEqual(q.mistakes, [{ name: '', says: 'took the nerve that points the foot down', value: null, option: LETTERS[q.options.indexOf('Tibial nerve')] }]);
   const wrongs = [[{ ...raw, answer: 'Femoral nerve' }, /not one of the choices/], [{ ...raw, options: raw.options.slice(0, 2) }, /neither a program nor 3 choices/], [{ ...raw, steps: [] }, /no reason/]];
   for (const [x, why] of wrongs) assert.match(readTemplate(x).why, why);
+});
+
+test('program: Fraction, sympy and numpy work without explicit imports', async () => {
+  const f = await runProgram('answer(Fraction(3, 4))');
+  assert.equal(f.answer.value, 0.75);
+  const s = await runProgram('x = Symbol("x")\nanswer(exact=diff(x**3, x))');
+  assert.equal(s.answer.exact, '3 x^{2}');
+  const n = await runProgram('answer(float(np.linalg.det(np.array([[2, 1], [1, 2]]))))');
+  assert.equal(Math.round(n.answer.value), 3);
 });

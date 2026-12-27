@@ -1,6 +1,7 @@
 // What model calls cost, in dollars per million tokens (a cost the provider reports wins).
 const PRICES = [
   { match: /^deepseek:deepseek-(?:v4\.1-)?flash/, input: 0.15, cached: 0.003, output: 0.60, peak: 2 },
+  { match: /^deepseek:deepseek-(?:chat|reasoner)/, input: 0.28, cached: 0.028, output: 0.42 },
 ];
 
 /** DeepSeek peak hours: weekdays 01:00–04:00 and 06:00–10:00 UTC. */

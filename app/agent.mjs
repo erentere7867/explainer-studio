@@ -146,7 +146,7 @@ export const TOOLS = [
     description: 'Run a short Python program and read what it prints (math, sympy and numpy are there): to solve a problem before explaining it, for algebra, an integral or a system, or to check their result.',
     parameters: obj({ python: str('The program. Print every value you will use, with its name.') }, ['python']),
     async run({ python }) {
-      const r = await runPythonAsync(`from math import *\n${python}`);
+      const r = await runPythonAsync(`from math import *\nfrom fractions import Fraction\n${python}`);
       if (!r.ok) throw bad(`the program stopped: ${clip(String(r.error).trim().split('\n').at(-1), 300)}. Put it right and run it again`);
       return clip(r.stdout, 3000) || 'It printed nothing: print the values you need.';
     },

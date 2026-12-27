@@ -10,7 +10,7 @@ export const PROGRAM_RULES = `- Helpers: fact(name, value, unit="", means="") fo
 
 const PRELUDE = `import math, math as _math
 from math import *
-from fractions import Fraction as _Fraction
+from fractions import Fraction, Fraction as _Fraction
 _builtin_math = dict(vars(_math))
 def _exact(f):
     def g(x):
@@ -93,7 +93,13 @@ export async function runProgram(python, { givens = {}, options = null, timeout 
   // The solution of one question sets its givens itself; run for other givens, those lines give way.
   for (const k of Object.keys(givens)) code = code.replace(new RegExp(`^${k}\\s*=\\s*-?${LITERAL}\\s*(?:#.*)?$`, 'gim'), '');
   const set = [...(options ? [`options = ${JSON.stringify(options)}`] : []), ...Object.entries(givens).map(([k, v]) => `${k} = ${v}`)];
-  const r = await runPythonAsync([PRELUDE, ...set, code, EPILOGUE].join('\n'), { timeout });
+  // Lazily expose sympy / numpy only when referenced, keeping plain arithmetic fast while preventing NameError rejections.
+  const lazy = [];
+  if (/\b(?:sympy|sp|Symbol|symbols|Rational|Matrix|simplify|expand|factor|solve|diff|integrate|Eq)\b/.test(code) && !/\bimport\s+sympy\b|\bfrom\s+sympy\b/.test(code)) {
+    lazy.push('import sympy, sympy as sp\nfrom sympy import Symbol, symbols, Rational, Matrix, simplify, expand, factor, solve, diff, integrate, Eq');
+  }
+  if (/\b(?:numpy|np)\b/.test(code) && !/\bimport\s+numpy\b|\bfrom\s+numpy\b/.test(code)) lazy.push('import numpy, numpy as np');
+  const r = await runPythonAsync([PRELUDE, ...lazy, ...set, code, EPILOGUE].join('\n'), { timeout });
   if (!r.ok) return { error: String(r.error) };
   try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: 'the program ended without its result' }; }
 }

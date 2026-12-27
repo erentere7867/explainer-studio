@@ -24,6 +24,8 @@ Leave a list empty when there is nothing; most conversations change no notes.`;
 const validZone = (z) => { try { return typeof z === 'string' && z.length < 64 && Boolean(new Intl.DateTimeFormat('en-US', { timeZone: z })); } catch { return false; } };
 // A sentence ends at . ! ? before a space, or at a line end; "2.5" and "e.g.x" do not end one.
 const SENTENCE = /^[\s\S]*?(?:[.!?](?=\s)|\n)/;
+// Questions that need a brief moment of reasoning; quick navigation and course admin turns stay instant.
+const NEEDS_THOUGHT = /\b(?:why|how does|prove|derive|derivation|solve|calculate|compute|integrate|differentiate|explain|what happens|compare|mistake|wrong|check)\b|[=∫√∑∏^]|\\(?:frac|int|sum|lim|det)/i;
 const size = (messages) => messages.reduce((n, m) => n + String(m.content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
 
 /** A turn cut short keeps what was said, not tool calls that never got their results. */
@@ -169,8 +171,8 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
         if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
       };
       const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal, messages: [...opening(first ? card : w.card), ...asked],
-        // What is worked out is worth thinking about: a photo, a student's own work, and a problem from its first calculation on. All else starts at once.
-        effort: (added) => (photo || intent === 'check' || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
+        // Think briefly on photos, board intents, practice help, math/why questions, and after compute; quick admin turns stay instant.
+        effort: (added) => (photo || intent || Boolean(place.question) || NEEDS_THOUGHT.test(message) || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);

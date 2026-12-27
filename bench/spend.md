@@ -33,3 +33,4 @@ The DeepSeek account started with $3.50. Every paid run adds a line.
 | 2026-12-25 | Whole lessons with it while it was being built: Diagonalisation seven times ($0.06 to $0.35; the last one, with everything in it, $0.27 in 12:40) and the action potential once ($0.30) | ≈ $1.85 |
 | 2026-12-26 | The same lesson made shorter (12:49 to 10:06), to see that the limit on its length holds | $0.155 |
 | 2026-12-27 | The ElevenLabs voice: two test sentences and eight real ones through the app's own code (ElevenLabs, not DeepSeek; checking them by ear with Whisper cost a cent or two on Modal) | ≈ $0.045 |
+| 2026-12-27 | Open web-stage engine (`engine/open/`) across three STEM subjects: Eigenvalues v1 ($0.414) + v2 with Pedagogy Gate & pure-black theme ($0.202 LLM + $0.341 ElevenLabs), SN2 vs SN1 ($0.328 LLM + $0.321 ElevenLabs), How the human heart pumps blood with Wikimedia SVG ($0.321 LLM + $0.366 ElevenLabs) | ≈ $1.265 DeepSeek (+ ≈ $1.028 ElevenLabs) |
