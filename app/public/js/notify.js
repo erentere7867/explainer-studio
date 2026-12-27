@@ -1,4 +1,4 @@
-// Study reminders as notifications on this device: Web Push through a service worker (/sw.js) that does nothing else.
+// Study reminders as notifications on this device: Web Push through the app's service worker (/sw.js).
 import { api, apiJson } from './store.js';
 
 export const canNotify = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;

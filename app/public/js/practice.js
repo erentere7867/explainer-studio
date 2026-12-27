@@ -9,11 +9,11 @@ import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
 import { confirmSheet, openIdea } from './sheets.js';
-import { STATUS, apiJson, friendly, ideaOf, loadAccount, loadMemory, loadStudy, pref, setPref, store, streamJson, subscribe, titleOf } from './store.js';
+import { EXAM, STATUS, apiJson, friendly, ideaOf, loadAccount, loadMemory, loadStudy, pref, setPref, store, streamJson, subscribe, titleOf } from './store.js';
 import { topBar } from './top.js';
 
 // The exam under way, with its answers and its clock, stays on this device: leaving the page does not lose it.
-const EXAM = 'es-exam', examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
+const examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
 function examLeft() {
   const x = pref(EXAM, null);
   return x?.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;

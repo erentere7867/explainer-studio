@@ -4,14 +4,13 @@ import { ask as askAgent } from './agent.js';
 import { fill, h, icon, item, plural, rich, skel } from './dom.js';
 import { go } from './main.js';
 import { nextExam, pairs, runStep, stepHow, stepName, stepRow, weekStrip } from './plan.js';
-import { colourOf, courseOfLesson, loadStudy, store } from './store.js';
+import { colourOf, courseOfLesson, homePart, loadStudy, store, unfinished } from './store.js';
 
 const STARTERS = ['Why does demand push prices up?', 'What happens when a nerve fires?', 'Solve x² − 4x + 3 = 0 step by step'];
 const SHOWN = 4; // steps after the open one; the calendar has the rest
 
-/** The lesson to go on with: the latest one left part way. */
-function unfinished() {
-  const l = store.lessons.find((x) => x.status === 'ready' && !x.done && x.t > 5);
+function goOn() {
+  const l = unfinished();
   return l ? { idea: l.idea, course: courseOfLesson(l)?.id, title: l.title, sub: 'Go on where you left off', min: `${Math.max(1, Math.round((l.dur - l.t) / 60))} min left`, label: 'Continue', pic: l.id, done: Math.min(100, (100 * l.t) / l.dur), run: () => go(`/l/${l.id}`) } : null;
 }
 /** The next step; a lesson that is ready shows its own picture and what it is good for. */
@@ -29,7 +28,7 @@ function openStep(x) {
 }
 
 function path(steps) {
-  const open = unfinished(), rest = pairs(steps.filter((s) => !(open && s.kind === 'lesson' && s.ideas[0] === open.idea))), now = open || (rest.length ? fromStep(rest.shift()) : null);
+  const open = goOn(), rest = pairs(steps.filter((s) => !(open && s.kind === 'lesson' && s.ideas[0] === open.idea))), now = open || (rest.length ? fromStep(rest.shift()) : null);
   const done = (store.study?.done || []).slice(-2);
   if (!now && !done.length) return null;
   return h('ol', { class: 'path' },
@@ -75,7 +74,7 @@ export function createToday() {
   if (!store.study) load();
   function draw() {
     if (!store.memory || !store.study || !store.loaded) return;
-    const k = JSON.stringify([new Date().toDateString(), store.memory, store.study, store.jobs.length, store.lessons[0]]);
+    const k = JSON.stringify([new Date().toDateString(), homePart()]);
     if (k === key) return;
     key = k;
     const exam = nextExam(), steps = store.study.days[0]?.steps || [];
