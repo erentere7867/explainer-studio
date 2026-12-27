@@ -75,7 +75,7 @@ export function playRound({ into, body, tutor, offers = () => [], onEnd = () => 
   let round = null, count = 0, answered = 0, right = 0, closed = false;
   into.append(note);
   const over = () => { if (closed && count && answered === count) { loadStudy({ force: true }).catch(() => {}); onEnd({ right, of: count, missed: [...missed] }); } };
-  const describe = (problem = '') => fill(note, closed ? null : typing(), problem ? `${problem} ` : closed ? `${plural(count, 'question')}. Two tries each.` : ` ${count ? 'Next one coming up…' : 'Creating your questions…'}`);
+  const describe = (problem = '') => fill(note, closed ? null : typing(), problem ? [`${problem} `, count ? null : h('button', { class: 'btn secondary sm', onclick: start }, 'Try again')] : closed ? `${plural(count, 'question')}. Two tries each.` : ` ${count ? 'Next one coming up…' : 'Creating your questions…'}`);
   const again = (q, el) => h('button', { class: 'btn secondary sm', onclick: async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -85,11 +85,11 @@ export function playRound({ into, body, tutor, offers = () => [], onEnd = () => 
     after: (r, { el, hinted }) => [q.once || (r.correct && !hinted) ? null : again(q, el), ...(r.correct ? [] : offers(q, r))] });
   // It starts at its first question; the others come in under it.
   const add = (q) => { into.append(card(q, `Question ${++count}`, (r) => { answered++; if (r.correct) right++; else missed.add(q.idea); over(); })); if (count === 1) scroll(into.lastElementChild, 'start'); };
-  const done = streamJson('/api/practice', body, (e) => {
+  const start = () => { closed = false; describe(); return streamJson('/api/practice', body, (e) => {
     if (!alive()) return;
     if (e.type === 'question') { round = e.round; add(e.question); describe(); }
     else if (e.type === 'done') { closed = true; describe(); over(); }
     else if (e.type === 'error') { closed = true; describe(e.error); over(); }
-  }).catch((e) => { closed = true; describe(friendly(e)); over(); });
-  return { done };
+  }).catch((e) => { closed = true; describe(friendly(e)); over(); }); };
+  return { done: start() };
 }

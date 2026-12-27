@@ -235,15 +235,15 @@ export function openAccountSheet() {
 
 /** What the app knows about one idea: how well it is known, the slips made on it, its lessons, and the two things to do. */
 export function openIdea(id, courseId = null) {
-  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id);
+  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id), fresh = x.status === 'new';
   const lessons = store.lessons.filter((l) => l.idea === id && l.status !== 'failed').slice(0, 5), course = store.memory?.courses.find((c) => c.id === courseId && c.covers.some((k) => k.id === id));
-  const away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, 'btn secondary');
+  const away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, fresh ? 'btn primary' : 'btn secondary'), practise = h('button', { class: fresh ? 'btn secondary' : 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, 'Practise it');
   teach.addEventListener('click', () => close());
   const close = sheet({ title: x.name, cls: colourOf(courseId), body: [
-    h('div', { class: 'course-facts' }, h('span', {}, h('i', { class: `st ${x.status}` }), STATUS[x.status]), h('span', { class: 'tabular muted' }, x.tries ? `${x.right} of ${x.tries} right` : x.status === 'new' ? 'Not opened yet' : 'Not practised yet'),
+    h('div', { class: 'course-facts' }, h('span', {}, h('i', { class: `st ${x.status}` }), STATUS[x.status]), fresh ? null : h('span', { class: 'tabular muted' }, x.tries ? `${x.right} of ${x.tries} right` : 'Not practised yet'),
       x.due ? h('span', {}, x.due <= Date.now() ? 'Review it now' : `Review on ${dayText(new Date(x.due).toISOString().slice(0, 10))}`) : null),
     slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips you make'), h('ul', { class: 'guide-traps' }, slips.map((s) => h('li', {}, `You ${s.says}${s.count > 1 ? ` (${s.count} times)` : ''}`)))) : null,
     lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'list' }, lessons.map((l) => item({ lead: 'play', title: rich(l.title), end: l.done ? 'Watched' : l.dur ? `${Math.max(1, Math.round(l.dur / 60))} min` : '', onclick: away(() => go(`/l/${l.id}`)) })))) : null,
     course ? h('button', { class: 'linkish', onclick: async () => { try { await dropIdea(courseId, id); close(); } catch (e) { toast(friendly(e)); } } }, `Remove from ${course.name}`) : null],
-  foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, 'Practise it')] });
+  foot: fresh ? [practise, teach] : [teach, practise] });
 }

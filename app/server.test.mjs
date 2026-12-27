@@ -522,6 +522,10 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
         }
         return { wrong, kept: el.contains(formula) };
       }), { wrong: [], kept: true });
+      assert.deepEqual(await page.evaluate(async () => { // plain maths: an exponent without braces is one number or letter
+        const { rich } = await import('/js/dom.js');
+        return ['PD^kP⁻¹', 'x^2y', 'x^2-1', 'e^-x', '10^-19 C', 'x^{n+1}', 'Ca^2+', 'H2O'].map((s) => { const p = document.createElement('p'); p.append(...rich(s)); return p.innerHTML; });
+      }), ['PD<sup>k</sup>P⁻¹', 'x<sup>2</sup>y', 'x<sup>2</sup>-1', 'e<sup>−x</sup>', '10<sup>−19</sup> C', 'x<sup>n+1</sup>', 'Ca<sup>2+</sup>', 'H<sub>2</sub>O']);
       // A lesson from the box opens on its page and says it is being made, or plays.
       await page.getByRole('button', { name: /make it a lesson/ }).click();
       await page.getByRole('menuitemradio').click();

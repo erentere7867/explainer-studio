@@ -11,7 +11,9 @@ import { api, apiFetch, askLesson, colourOf, courseOfLesson, friendly, getSettin
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-const hintOnce = (key, text) => { if (!pref(key, false)) { setPref(key, true); toast(text, 7000); } };
+/** A word on how to use the board: at its top, clear of the controls and the tutor under it. */
+const hint = (text) => { toast(text, 7000); document.querySelector('.toast').classList.add('hint'); };
+const hintOnce = (key, text) => { if (!pref(key, false)) { setPref(key, true); hint(text); } };
 
 export function lessonView(root, id) {
   let P = null, film = null, st = { t: 0, dur: 0, playing: false, part: 0 }, around = { needs: [], quiz: [], next: null };
@@ -69,6 +71,7 @@ export function lessonView(root, id) {
   board.setPencilOnly(Boolean(getSetting('pencilOnly')));
   const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false), onCircle: () => { const on = !board.state.armed; board.arm(on); if (on) toast('Draw a loop around what you want to ask about.'); } });
   function setWriting(on, finger = on) {
+    document.querySelector('.toast.hint')?.remove();
     main.classList.toggle('writing', on); board.setWriting(finger);
     writeBtn.classList.toggle('on', on); writeBtn.setAttribute('aria-pressed', String(on));
   }
@@ -129,6 +132,7 @@ export function lessonView(root, id) {
     setFull(on);
     if (!on) { if (whole()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
     try { await (page.requestFullscreen || page.webkitRequestFullscreen)?.call(page); if (phone) await window.screen.orientation?.lock?.('landscape'); } catch {} // not every phone can; the lesson has the page to itself all the same
+    if (phone && innerHeight > innerWidth) hint('Turn the phone sideways: the picture fills it.');
   }
   const drawFs = (on) => { fsBtn.replaceChildren(icon(on ? 'shrink' : 'expand')); fsBtn.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); fsBtn.title = on ? 'Leave full screen (F)' : 'Full screen (F)'; };
   const onFs = () => { if (!whole()) setFull(false); }; // left with a key or a swipe

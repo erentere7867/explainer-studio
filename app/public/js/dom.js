@@ -244,12 +244,14 @@ export function rich(raw = '') {
       out.push(span);
       continue;
     }
-    const re = /\^\{?([-+−]?[\w.]*[+−-]?)\}?|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
+    // Without braces an exponent is one number or one letter, and a sign after it only when nothing follows: x^2y, x^2-1, Ca^2+.
+    const re = /\^(?:\{([^{}]*)\}|([-+−]?(?:\d+(?:\.\d+)?|[A-Za-z])(?:[+−-](?![\w(]))?))|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
     let at = 0;
     for (const m of part.matchAll(re)) {
-      if (m[1] !== undefined) {
-        if (!m[1]) continue;
-        out.push(part.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
+      const up = m[1] ?? m[2];
+      if (up !== undefined) {
+        if (!up) continue;
+        out.push(part.slice(at, m.index), h('sup', {}, up.replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
         at = m.index + m[0].length;
         continue;
       }

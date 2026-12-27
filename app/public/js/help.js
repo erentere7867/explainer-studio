@@ -54,6 +54,6 @@ export function openHelp({ message = '', question = null, asks = [], at = null, 
 /** The box for a page (null where there is one already, or none is wanted). */
 export function helpFoot(view) {
   if (!BOX[view]) return null;
-  return h('div', { class: 'agent-foot' }, askBox({ placeholder: BOX[view], send: (x) => { openHelp(x); } }).el);
+  return h('div', { class: 'agent-foot' }, askBox({ placeholder: BOX[view], send: openHelp }).el);
 }
 export function leaveHelp() { talk?.chat.stop(); talk = null; }

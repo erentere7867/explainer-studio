@@ -37,7 +37,7 @@ export function askBox({ courseId = () => null, placeholder = 'Ask anything', se
   function sync() {
     go.disabled = !answering && (busy || (!file && !text.value.trim()));
     sendFace(go, answering, lesson ? 'Make the lesson' : 'Ask');
-    text.placeholder = lesson ? 'A topic, or a whole problem' : file ? 'What do you want to know about it?' : placeholder;
+    text.placeholder = lesson ? 'A topic, or a whole problem' : file ? 'Ask about it' : placeholder;
   }
 
   const el = h('form', { class: 'ask', onsubmit: async (e) => {
