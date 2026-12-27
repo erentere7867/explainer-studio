@@ -555,6 +555,8 @@ a.item { text-decoration: none; }
 .msg-body .table { overflow-x: auto; margin: .3em 0 .6em; }
 .msg-body :is(th, td) { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .msg-body code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+.msg-body pre { max-width: 100%; margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface); overflow-x: auto; tab-size: 4; }
+.msg-body pre code { padding: 0; background: none; font: 500 14px/1.6 var(--mono); }
 .num.unverified { border-bottom: 2px dotted var(--warn); cursor: help; }
 .msg-ctx { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
 .msg-photo { display: block; max-width: 100%; max-height: 180px; border-radius: var(--r-sm); object-fit: cover; margin-bottom: 6px; }

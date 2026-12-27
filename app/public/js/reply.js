@@ -47,8 +47,11 @@ export function renderReply(pieces) {
     return out.flatMap((n) => (typeof n !== 'string' ? [n] : n.split(/\u0000(\d+)\u0000/).map((x, i) => (i % 2 ? (marked[+x] ? numberEl(marked[+x]) : '') : x)).filter((x) => x !== '')));
   };
   const blocks = [];
-  let list = null;
+  let list = null, code = null; // the code block we are in: { el, indent }
   for (const line of text.split('\n')) {
+    const fence = /^(\s*)```/.exec(line);
+    if (code && !fence) { code.el.append(`${line.replace(/\u0000(\d+)\u0000/g, (_, i) => marked[+i]?.text ?? '').replace(new RegExp(`^\\s{0,${code.indent}}`), '')}\n`); continue; }
+    if (fence) { list = null; if (code) code = null; else { code = { el: h('code'), indent: fence[1].length }; blocks.push(h('pre', {}, code.el)); } continue; }
     const li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
     if (li) {
       const n = Number(/^\s*(\d+)/.exec(line)?.[1]);
@@ -86,14 +89,15 @@ function splitParagraphs(pieces) {
     } else merged.push(p);
   }
   const out = [[]];
-  let inDisplay = false;
+  let inDisplay = false, inCode = false;
   for (const p of merged) {
     if (p.flag || typeof p.text !== 'string') { out.at(-1).push(p); continue; }
     for (const part of p.text.split(/(\n[ \t]*\n+)/)) {
       if (!part) continue;
-      if (/^\n[ \t]*\n+$/.test(part) && !inDisplay) { if (out.at(-1).length) out.push([]); }
+      if (/^\n[ \t]*\n+$/.test(part) && !inDisplay && !inCode) { if (out.at(-1).length) out.push([]); }
       else {
         if ((part.match(/\$\$/g) || []).length % 2) inDisplay = !inDisplay;
+        if ((part.match(/```/g) || []).length % 2) inCode = !inCode;
         out.at(-1).push({ ...p, text: part });
       }
     }

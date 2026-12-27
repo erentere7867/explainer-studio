@@ -62,6 +62,15 @@ test('practice: numbers stand in a formula as one would write them by hand', asy
   assert.deepEqual(q.steps, ['$(-3)^2 = 9$ and $2 \\times (-3) = -6$, $\\int_0^1 5\\,dt = 5$.']);
 });
 
+test('practice: program code keeps its lines, and a fixed number may stand in digits', async () => {
+  const code = 'What does this print?\n\n```python\nn = 0\nfor i in range(3):\n    n = n + i\nprint(n)\n```', choice = { options: ['3', '6', '2'], answer: '3', steps: ['0 + 1 + 2 = 3.'], wrong: {} };
+  assert.equal(readTemplate({ text: code, ...choice }).template.text, code);
+  assert.equal(readTemplate({ text: '  Two   spaces\n\n\n\nand  $\\\\cos x$ ', ...choice }).template.text, 'Two spaces\n\nand $\\cos x$');
+  const loop = (text) => readTemplate({ text, given: { size: [4, 4, 1], k: [1, 9, 1] }, python: 'answer(size * k)', steps: [] });
+  assert.ok(loop('A row has 4 seats. How many do {{k}} rows have?').template);
+  assert.match(loop('How many seats do {{k}} rows have?').why, /does not show size/);
+});
+
 test('practice: a choice with numbers in its words shows numbers, or is not asked', async () => {
   const raw = { text: 'A charge $q = {{q}}$ nC sits in a sphere of {{R}} cm. Which sphere has more flux through it?', given: { q: [3, 3, 1], R: [5, 5, 1] }, options: ['Both the same', 'The larger one', 'The smaller one'], answer: 'Both the same', steps: ['Only the {{q}} nC inside count.'], wrong: {} };
   const { question: q } = await instantiate(readTemplate(raw).template);
@@ -282,6 +291,14 @@ test('tutor: sums are worked out, never guessed; a tag that is not known or not 
   ].filter((e) => e.name !== 'script'));
   assert.deepEqual(ev.filter((e) => e.type === 'text').map((e) => [e.text, e.flag]), [['96.04 J', 'computed'], ['0.5', 'computed'], ['m·g', undefined]]);
   assert.deepEqual(ev.filter((e) => e.type === 'tag'), []);
+});
+
+test('tutor: a tag inside code is code', () => {
+  const said = 'Write `a<b` or:\n```html\n<div class="x">hi</div>\n<note at="1,2">no</note>\n```\nThen <circle target="b1"/> this. A stray ` and\n<tick at="b2"/> done.';
+  for (const size of [1, 7, 500]) {
+    const s = tagStream(), out = [...said.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')).flatMap((x) => s.push(x)), ...s.end()];
+    assert.equal(out.map((e) => (e.type === 'text' ? e.text : `[${e.name}]`)).join(''), said.replace('<circle target="b1"/>', '[circle]').replace('<tick at="b2"/>', '[tick]'));
+  }
 });
 
 test('tutor: a closing tag split across chunks never shows', () => {

@@ -16,7 +16,7 @@ import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
 /** A question worked out from numbers, as the model writes it. */
 const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"python":"molar_mass = 2*1.008 + 16.00\\nmoles = mass / molar_mass\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', molar_mass / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', molar_mass, 'gave the molar mass instead of the moles')\\nanswer(moles, unit='mol')","idea":"molar mass"}
-- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$. No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
+- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$, program code in a \`\`\` block with its line breaks. No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
 - given: {{name}} → [lowest, highest, step], lower-case names. They exist as variables in the program. When the words need a relation between them (a point inside the sphere: r < b), the program starts with need(r < b).
 - steps: 2–6 short worked steps, as many as it takes, the last one reaching the answer. A {{name}} there is a given or a value the program computes.
 - python: computes the steps in order, gives three mistake(…) for real student slips, then answer(…).
@@ -25,7 +25,7 @@ const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of wat
 
 /** Every other question. */
 const CHOICE_FORMAT = `{"text":"After an injury at the neck of the fibula a patient cannot lift the foot at the ankle. Which nerve is damaged?","options":["Common peroneal nerve","Tibial nerve","Femoral nerve","Sural nerve"],"answer":"Common peroneal nerve","wrong":{"Tibial nerve":"took the nerve that points the foot down, not up","Femoral nerve":"took the nerve that straightens the knee","Sural nerve":"took a nerve that only carries feeling"},"steps":["Lifting the foot is the work of the muscles at the front of the shin.","They are supplied by the common peroneal nerve, which winds around the neck of the fibula."],"idea":"Nerves of the leg"}
-- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$.
+- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$, program code in a \`\`\` block with its line breaks.
 - options: 3 or 4, alike in kind and length, each one what somebody with a real mix-up would take. Exactly one is right, beyond dispute. Never "all of the above".
 - answer: the right option, copied exactly. wrong: for each other option the mix-up behind it, finishing "that is what you get if you…".
 - steps: 1–3 short sentences that lead to the answer, with the reason.`;
@@ -54,8 +54,9 @@ const PLACE = /\{\{([^{}:]*?)(?::(\d))?\}\}/g, NAMED = /^[A-Za-z_]\w*$/, DRAWS =
 const RESERVED = new Set('false none true and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield sum min max abs round len range list dict set float int str print math fact mistake answer invalid need options'.split(' '));
 const POSITIVE = /^(?:[pnµμmckM]?(?:m|g|L|l|mol|s|Hz)|K|min|h|days?|years?|atoms?|molecules?|cm\^?[23]|m\^?[23]|dm\^?3|in|ft)$/;
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-// A TeX command escaped twice in JSON ("\\\\cos") arrives as "\\cos", a line break in TeX: read it as meant.
-const tex = (s, n) => clean(s, n).replace(/\\\\(?=[A-Za-z])/g, '\\');
+/** A text as it was written: code keeps its lines and indents, words their paragraphs. A TeX command escaped twice in JSON ("\\\\cos")
+ *  arrives as "\\cos", a line break in TeX: it is read as meant. */
+const tex = (s, n) => String(s ?? '').split(/(```[\s\S]*?(?:```|$))/).map((part, i) => (i % 2 ? part : part.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/\\\\(?=[A-Za-z])/g, '\\'))).join('').trim().slice(0, n);
 const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
 const wordy = (k) => k.trim().replace(/[^A-Za-z0-9]+/g, '_'); // {{molar mass}} and fact("molar mass") are molar_mass
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -100,7 +101,7 @@ export function readTemplate(raw) {
   const options = [...new Set(choices(raw.options ?? raw.choices).map((o) => tex(o, 200)).filter(Boolean))];
   if (options.length === 1) return { why: 'a choice question needs 2–4 choices' };
   const shown = new Set([text, ...options].flatMap((s) => [...s.matchAll(PLACE)]).flatMap((m) => exprNames(m[1])));
-  const hidden = Object.keys(given).filter((k) => !shown.has(k));
+  const digits = numbersIn([text, ...options].join(' ')), hidden = Object.entries(given).filter(([k, [lo, hi]]) => !shown.has(k) && !(lo === hi && digits.some((d) => Number(d) === lo))).map(([k]) => k); // one fixed value may stand there in digits
   if (hidden.length) return { why: `the question does not show ${hidden.join(', ')}` };
   const steps = stepsOf(raw);
   if (leaked([text, ...options].join(' '))) return { why: 'leaked reasoning' };

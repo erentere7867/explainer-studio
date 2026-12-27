@@ -32,17 +32,21 @@ function parseAttrs(s, name) {
 const UNFINISHED = new RegExp(`^</?[a-z]*(?:${ATTRS}(?:\\s+[a-z_]*(?:\\s*=\\s*(?:"[^"]*|'[^']*|[^\\s"'<>]*))?|\\s*/?))?$`, 'i');
 
 export function tagStream() {
-  let buf = '';
+  let buf = '', code = ''; // the backticks that opened the code we are in: a "<" in there is part of it
   const take = (final) => {
-    const out = [];
+    const out = [], say = (text) => {
+      for (const [run] of text.matchAll(/`+|\n/g)) if (run === '\n') code = code.length < 3 ? '' : code; else if (!code) code = run; else if (run === code) code = '';
+      out.push({ type: 'text', text });
+    };
     for (;;) {
       const lt = buf.indexOf('<');
       if (lt < 0) {
-        const m = final ? null : /[\d.,]*\d[\d.,]*$|[\d.]$/.exec(buf), cut = m ? m.index : buf.length;
-        if (cut > 0) { out.push({ type: 'text', text: buf.slice(0, cut) }); buf = buf.slice(cut); }
+        const m = final ? null : /[\d.,]*\d[\d.,]*$|[\d.]$|`+$/.exec(buf), cut = m ? m.index : buf.length;
+        if (cut > 0) { say(buf.slice(0, cut)); buf = buf.slice(cut); }
         return out;
       }
-      if (lt > 0) { out.push({ type: 'text', text: buf.slice(0, lt) }); buf = buf.slice(lt); continue; }
+      if (lt > 0) { say(buf.slice(0, lt)); buf = buf.slice(lt); continue; }
+      if (code) { say('<'); buf = buf.slice(1); continue; }
       const open = OPEN.exec(buf);
       if (!open) {
         if (!final && buf.length < 300 && UNFINISHED.test(buf)) return out;
