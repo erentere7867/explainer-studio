@@ -59,6 +59,7 @@ export function answer({ messages, tools }) {
   if (/what should|plan/i.test(message)) return { tools: [call('what_next', {})] };
   if (/remember (.+)/i.test(message)) return { tools: [call('remember', { changes: [{ action: 'add', text: m(/remember (.+)/i) }] })] };
   if (/never (?:learned|had) (.+)/i.test(message)) return { tools: [call('remember', { lacks: [m(/never (?:learned|had) (.+?)[.?!]*$/i)] })] };
+  if (/slowly/i.test(message)) return { text: 'One step after the other. '.repeat(12), delay: 40 };
   if (/draw/i.test(message)) return { text: 'Here:\n<draw>\ncircle((0, 0), 1, "ball")\n</draw>\nA circle.' };
   if (/ask me/i.test(message)) return { tools: [call('ask_student', { question: 'Which exam is it?', options: ['Midterm', 'Final'] })] };
   if (said.includes('[The lesson switch is on')) return { tools: [call('lesson', { ideas: [message] })] };

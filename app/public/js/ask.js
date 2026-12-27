@@ -4,11 +4,17 @@ import { autoGrow, h, icon, menu, workPhoto } from './dom.js';
 import { sendFile } from './sheets.js';
 import { friendly } from './store.js';
 
+/** The send button: while an answer comes in, it is what stops it. */
+export function sendFace(button, answering, label) {
+  if (button.dataset.face !== (button.dataset.face = answering ? 'stop' : 'send')) button.replaceChildren(icon(button.dataset.face));
+  button.setAttribute('aria-label', answering ? 'Stop' : label);
+}
+
 const FILE = /^(image\/|application\/pdf$|text\/)/;
 
-/** `send({ message, lesson, picture })` hands it to the tutor; false means it was not taken, and the box keeps it. */
-export function askBox({ courseId = () => null, placeholder = 'Ask anything', send }) {
-  let file = null, lesson = false, busy = false;
+/** `send({ message, lesson, picture })` hands it to the tutor; false means it was not taken, and the box keeps it. `stop()` ends the answer under way. */
+export function askBox({ courseId = () => null, placeholder = 'Ask anything', send, stop }) {
+  let file = null, lesson = false, busy = false, answering = false;
   const text = h('textarea', { rows: 1, 'aria-label': 'Your message', oninput: () => { autoGrow(text, 220); sync(); } });
   const err = h('p', { class: 'error small', role: 'alert', hidden: true });
   const fail = (m) => { err.textContent = m; err.hidden = !m; };
@@ -27,18 +33,18 @@ export function askBox({ courseId = () => null, placeholder = 'Ask anything', se
     { icon: 'file', label: 'Photo or file', hint: 'Slides, a syllabus, a past exam', onclick: () => input.click() },
     ...(matchMedia('(pointer: coarse)').matches ? [{ icon: 'camera', label: 'Take a photo', onclick: () => camera.click() }] : []),
     { icon: 'play', label: 'Make it a lesson', hint: 'Drawn and narrated, about ten minutes', on: lesson, radio: true, onclick: () => setLesson(!lesson) }], { label: 'Add' }) }, icon('plus'));
-  const go = h('button', { class: 'icon-btn send', type: 'submit' }, icon('send'));
+  const go = h('button', { class: 'icon-btn send', type: 'submit', onclick: (e) => { if (answering) { e.preventDefault(); stop(); } } });
   function sync() {
-    go.disabled = busy || (!file && !text.value.trim());
-    go.setAttribute('aria-label', lesson ? 'Make the lesson' : 'Ask');
+    go.disabled = !answering && (busy || (!file && !text.value.trim()));
+    sendFace(go, answering, lesson ? 'Make the lesson' : 'Ask');
     text.placeholder = lesson ? 'A topic, or a whole problem' : file ? 'What do you want to know about it?' : placeholder;
   }
 
   const el = h('form', { class: 'ask', onsubmit: async (e) => {
     e.preventDefault();
     const message = text.value.trim(), f = file;
-    if (busy || (!f && !message)) return;
-    lock(true); fail('');
+    if (busy || answering || (!f && !message)) return;
+    busy = true; sync(); fail('');
     try {
       if (f && (lesson || !f.type.startsWith('image/'))) await sendFile(f, { note: message, lesson, courseId: courseId() });
       else {
@@ -46,14 +52,13 @@ export function askBox({ courseId = () => null, placeholder = 'Ask anything', se
         text.value = ''; choose(null); autoGrow(text, 220);
         if (await send({ message, lesson, picture }) === false) { text.value = message; choose(f); autoGrow(text, 220); }
       }
-    } catch (x) { fail(friendly(x)); } finally { lock(false); }
+    } catch (x) { fail(friendly(x)); } finally { busy = false; sync(); }
   } }, picked, asLesson, h('div', { class: 'ask-row' }, add, text, go), input, camera, err);
-  const lock = (on) => { busy = on; sync(); };
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); el.requestSubmit(); } });
   text.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) { e.preventDefault(); choose(f); } });
   ['dragenter', 'dragover'].forEach((ev) => el.addEventListener(ev, (e) => { e.preventDefault(); el.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => el.addEventListener(ev, (e) => { e.preventDefault(); el.classList.remove('over'); }));
   el.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) choose(e.dataTransfer.files[0]); });
   sync();
-  return { el, text, lock };
+  return { el, text, lock: (on) => { answering = on; sync(); } };
 }

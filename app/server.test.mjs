@@ -238,6 +238,26 @@ step('a question it asks is answered by the next message', async () => {
   assert.match(model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content, /The student answered: Final/);
 });
 
+step('an answer goes on when the connection drops: it is kept, counted, and not asked for twice; the student can stop it', async () => {
+  const turns = async () => (await get('/api/account', 'third')).usage.turnsDay, before = await turns(), asked = model.asked.length, line = new AbortController();
+  const last = () => until(async () => { const t = await get('/api/agent', 'third'); return !t.busy && t.items.slice(-2); }), steps = (item) => text(item.events).match(/One step/g).length;
+  const sent = await fetch(`${base}/api/agent`, { method: 'POST', headers: { Cookie: as.third, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Go slowly', tz: 0 }), signal: line.signal });
+  await sent.body.getReader().read();
+  line.abort();
+  assert.deepEqual(await say('Go slowly', {}, 'third'), [{ type: 'error', lost: true }]); // the same again joins the answer under way
+  assert.equal((await call('/api/agent', { method: 'POST', who: 'third', body: { message: 'Something else', tz: 0 } })).status, 409);
+  const [mine, whole] = await last();
+  assert.deepEqual([mine.text, steps(whole)], ['Go slowly', 12]);
+  assert.deepEqual([await turns() - before, model.asked.length - asked], [1, 1]);
+  const cut = say('Go slowly now', {}, 'third');
+  await until(async () => model.asked.length > asked + 1);
+  await delay(150);
+  await call('/api/agent/stop', { method: 'POST', who: 'third', body: {} });
+  assert.equal((await cut).at(-1).type, 'done');
+  const [, part] = await last();
+  assert.ok(steps(part) >= 1 && steps(part) < 12); // what was said stays
+  assert.equal(await turns() - before, 2); // and counts
+});
 
 step('beside a lesson the tutor points at the board, and checked work counts', async () => {
   const place = { lesson: { id: gauss, part: 1, t: 80, time: '1:20', screen: 'SCREEN: part 2\n- b1 [text] 1,1 9×9: V = nRT/P' } }, events = await say('why this?', { place });

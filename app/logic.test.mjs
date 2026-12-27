@@ -2,17 +2,20 @@
 import { runTurn } from '../engine/ai/agent.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
 import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
+import { serveFile } from './http.mjs';
 import { openIdeas, wording } from './ideas.mjs';
 import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
@@ -502,4 +505,15 @@ test('a tool call that a model writes into its answer is not shown, and on its l
     assert.deepEqual([r.stopped, r.text, seen.join('').trim(), r.steps], ['done', 'It is 6, unchecked.', 'It is 6, unchecked.', 3]);
     assert.match(model.asked.at(-1).messages.at(-1).content, /no tool can be used any more/);
   } finally { model.close(); }
+});
+
+test('a download that is dropped closes its file', { skip: process.platform !== 'linux' }, async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'grademaxx-file-')), 'voice.m4a'), server = createServer((req, res) => serveFile(req, res, file));
+  writeFileSync(file, Buffer.alloc(3e6));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  for (const headers of [{}, { range: 'bytes=9-' }]) await new Promise((ok) => { const q = get({ port: server.address().port, host: '127.0.0.1', agent: false, headers }, () => { q.destroy(); ok(); }); q.on('error', () => {}); });
+  const open = () => readdirSync('/proc/self/fd').filter((f) => { try { return readlinkSync(`/proc/self/fd/${f}`) === file; } catch { return false; } }).length;
+  for (let i = 0; open() && i < 100; i++) await delay(20);
+  assert.equal(open(), 0);
+  server.close();
 });

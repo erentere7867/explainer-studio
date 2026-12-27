@@ -116,9 +116,8 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     abort = new AbortController();
     try {
       await streamJson('/api/agent', { message, fresh, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
-        reached = true;
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
-      }, { signal: abort.signal });
+      }, { signal: abort.signal, onOpen: () => { reached = true; } });
     } catch (e) { if (alive) failed = { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
     if (!alive) return true;
     endBubble(); doing(null);
@@ -157,6 +156,8 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
   }
   const off = subscribe(() => { for (const { c, slot } of slots) fill(slot, cardFor(c)); });
   return { say, load, add, down, asking: () => Boolean(asking), busy: () => busy,
+    /** The student has heard enough: the answer ends here, and what was said stays. */
+    halt() { api('/api/agent/stop', { method: 'POST' }).catch(() => {}); },
     /** A line from the app itself; the returned element can be filled again. */
     note: (...nodes) => add(h('div', { class: 'msg system' }, ...nodes)),
     stop() { alive = false; clearTimeout(timer); abort?.abort(); off(); } };

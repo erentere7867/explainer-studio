@@ -27,7 +27,7 @@ export function agentView(root) {
     onConfirm: async () => { await api('/api/agent', { method: 'DELETE' }); go('/a', { replace: true }); } }) }], { label: 'Conversation' }) }, icon('more'));
   const top = topBar({ title: 'Tutor', actions: [more] }), log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
   const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
-  const box = askBox({ courseId: () => course, send: say });
+  const box = askBox({ courseId: () => course, send: say, stop: () => chat.halt() });
   const scroll = h('div', { class: 'scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top, scroll, h('div', { class: 'agent-foot' }, box.el));
   // The account and the courses can arrive after the page.

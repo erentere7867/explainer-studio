@@ -28,7 +28,7 @@ export function here() {
 function start() {
   const log = h('div', { class: 'agent-log help-log', role: 'log', 'aria-live': 'polite' }), asks = h('div', { class: 'list' });
   const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
-  const chat = createChat({ log, place: () => ({ ...here(), question: talk.question }), onBusy: (on) => box.lock(on), onStart: () => asks.remove() }), box = askBox({ placeholder: 'Ask your tutor', send: say });
+  const chat = createChat({ log, place: () => ({ ...here(), question: talk.question }), onBusy: (on) => box.lock(on), onStart: () => asks.remove() }), box = askBox({ placeholder: 'Ask your tutor', send: say, stop: () => chat.halt() });
   return { log, asks, say, chat, box, question: null, open: false };
 }
 

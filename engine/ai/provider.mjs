@@ -139,8 +139,8 @@ const stallMs = () => Number(process.env.APP_STALL_MS) || 60e3;
 
 async function* watched(body, alive) { for await (const chunk of body) { alive(); yield chunk; } }
 
-// One call over the provider's streaming endpoint: text as it arrives, tool calls, usage, time to first token. A
-// stalled call throws with `stalled: true` and the text it had sent so far.
+// One call over the provider's streaming endpoint: text as it arrives, tool calls, usage, time to first token. A call
+// that stalled (`stalled: true`) or that its caller stopped throws with the text it had sent so far and what it used.
 async function streamOnce(m, spec, req, emit) {
   const { url, headers, body, parsed } = await buildRequest(m, req, true);
   const stage = req.stage || 'llm', t0 = Date.now();
@@ -165,11 +165,12 @@ async function streamOnce(m, spec, req, emit) {
       await consumeSse(watched(res.body, alive), read);
     }, { stage });
   } catch (e) {
-    if (!quiet.signal.aborted || req.signal?.aborted) throw e;
+    const stopped = req.signal?.aborted, stalled = quiet.signal.aborted && !stopped;
+    if (!stopped && !stalled) throw e;
     // The usage report never came: the call is billed by an estimate from what was sent and received.
     const guess = { input: Math.round(JSON.stringify(body.messages).length / 4), cached: 0, output: Math.round((text.length + reasoning.length) / 4), thinking: Math.round(reasoning.length / 4), estimated: true };
-    throw Object.assign(new Error(`${m.model} sent nothing for ${stallMs() / 1000} s: the call was stopped`),
-      { stalled: true, text, ms: Date.now() - t0, usage: { ...guess, cost: costOf(spec, guess) } });
+    throw Object.assign(new Error(stalled ? `${m.model} sent nothing for ${stallMs() / 1000} s: the call was stopped` : 'the call was stopped by its caller'),
+      { stalled, text, ms: Date.now() - t0, usage: { ...guess, cost: costOf(spec, guess) } });
   } finally { clearTimeout(timer); }
   say('', true);
   const calls = toolCalls.filter(Boolean);

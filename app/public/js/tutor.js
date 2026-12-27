@@ -1,5 +1,6 @@
 // The tutor beside a lesson: the conversation, plus what only makes sense there: circling a part of the picture, a photo of
 // your working, and questions with other numbers.
+import { sendFace } from './ask.js';
 import { createChat } from './chat.js';
 import { autoGrow, h, icon, item, menu, scribble, toast, workPhoto } from './dom.js';
 import { bboxOf } from './ink.js';
@@ -68,7 +69,7 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
   const box = h('textarea', { rows: 1, placeholder: 'Ask your tutor…', 'aria-label': 'Message the tutor', oninput: () => { autoGrow(box, 140); sync(); },
     onpaste: (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); takePhoto(f); } },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
-  const sendBtn = h('button', { class: 'icon-btn send', 'aria-label': 'Send', onclick: () => send() }, icon('send'));
+  const sendBtn = h('button', { class: 'icon-btn send', onclick: () => (busy ? chat.halt() : send()) });
   function send() {
     const message = box.value.trim();
     if (photo) return ask({ message, intent: 'check', picture: photo });
@@ -93,7 +94,7 @@ export function createTutorPanel({ id, board, info, pause, onOpen, onClose, onSe
     h('div', { class: 'tutor-foot' }, camera, h('div', { class: 'chips', role: 'toolbar', 'aria-label': 'Ask the tutor to' }, lost, h('button', { onclick: () => quiz() }, icon('quiz'), 'Quiz me'), more), chip,
       h('div', { class: 'composer' }, h('button', { class: 'icon-btn', 'aria-label': 'Circle something on the board to ask about it', title: 'Circle to ask', onclick: () => { board.arm(); toast('Draw a loop around what you want to ask about.'); } }, icon('lasso')),
         h('button', { class: 'icon-btn', 'aria-label': 'Check a photo of your working', title: 'Check a photo of your working', onclick: () => camera.click() }, icon('camera')), box, sendBtn)));
-  const sync = () => { sendBtn.disabled = busy || !(box.value.trim() || circled || photo); lost.disabled = busy; };
+  const sync = () => { sendBtn.disabled = !busy && !(box.value.trim() || circled || photo); sendFace(sendBtn, busy, 'Send'); lost.disabled = busy; };
   sync();
 
   return {

@@ -44,10 +44,11 @@ const json = (method, body) => ({ method, headers: { 'Content-Type': 'applicatio
 export const apiJson = (path, method, body) => api(path, json(method, body));
 const tz = () => new Date().getTimezoneOffset();
 
-/** Posts and reads the answer as it comes, one event a line. Throws before the first event when it was refused. */
-export async function streamJson(path, body, onEvent, { signal } = {}) {
+/** Posts and reads the answer as it comes, one event a line. Throws before `onOpen` when it was refused or never arrived. */
+export async function streamJson(path, body, onEvent, { signal, onOpen = () => {} } = {}) {
   const res = await apiFetch(path, { ...json('POST', body), signal });
   if (!res.ok) throw refusal(res, await res.json().catch(() => ({})));
+  onOpen();
   const reader = res.body.getReader(), dec = new TextDecoder();
   let buf = '';
   const flush = (lines) => { for (const l of lines) if (l.trim()) onEvent(JSON.parse(l)); };

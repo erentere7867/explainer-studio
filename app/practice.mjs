@@ -276,8 +276,6 @@ export function createPracticeRoutes({ db, auth, practice, ideas, names, memory,
       if (quota && !quota.ok) return reply(res, quota.status, { error: quota.error });
       if (auth && !auth.allow(`ideas:${user.id}`, 20, 3600e3)) return reply(res, 429, { error: 'Too many requests. Wait a little and try again.' });
     }
-    const abort = new AbortController();
-    res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     startNdjson(res);
     const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
     try {
@@ -291,10 +289,10 @@ export function createPracticeRoutes({ db, auth, practice, ideas, names, memory,
       const title = clip(body.title, 80) || (about.length === 1 ? names.shown(ideas.nameOf(about[0]), memory.languageOf(user.id)) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
       const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(user.id, id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
       const like = course && !lesson ? study.examined(user, course.id, about) : null;
-      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
+      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: AbortSignal.timeout(10 * 60e3), // not cut when the connection goes: what is written is paid for, and waits in the bank
         onQuestion: (question, round) => write({ type: 'question', round: round.id, question }) }) });
     } catch (e) {
-      if (!e.status && !abort.signal.aborted) console.error(`practice: ${e.stack || e.message}`);
+      if (!e.status) console.error(`practice: ${e.stack || e.message}`);
       write({ type: 'error', error: e.status ? e.message : 'The questions could not be made just now. Try again.' });
     }
     res.end();
