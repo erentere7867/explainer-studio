@@ -147,6 +147,28 @@ const filler = (values, facts) => (s, withUnit = false) => s.replace(PLACE, (who
   const scope = { ...Object.fromEntries(Object.entries(facts).filter(([, x]) => typeof x.value === 'number').map(([key, x]) => [key, x.value])), ...values };
   try { const v = exprNames(k).length || /\d/.test(k) ? evalExpr(k, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : whole; } catch { return whole; }
 });
+// What a number in front of it multiplies: a variable or a function, not a unit (1 m stays 1 m).
+const VARIABLE = /^(?:\s|\\,)*(?:\\(?:sin|cos|tan|ln|log|exp|sqrt|mathbf|vec|hat|theta|phi|pi|omega|alpha|beta|lambda)(?![a-z])|[a-fijklnp-rt-z](?![A-Za-z]))/;
+/** Fills the places of a formula the way one would write it by hand: 5 · 3 and not 53, x and not 1x, 2x - 3y and not 2x + -3y, (-3)² and not -3². */
+function formulaWith(tex, put) {
+  let out = '', at = 0;
+  for (const m of tex.matchAll(PLACE)) {
+    const between = tex.slice(at, m.index), beside = at > 0 && !between.trim();
+    out += between; at = m.index + m[0].length;
+    let v = put(m[0]);
+    const next = tex.slice(at), times = /\\(?:cdot|times|div)\s*$/;
+    if (/^-?[\d.]/.test(v) && !/_\{[^{}]*$/.test(out)) { // a_{12} is an index
+      if (beside || /(?<![\^_][\d.]*)\d\s*$|\\pi\s*$/.test(out)) out = `${out.trimEnd()} \\cdot `;
+      if (v.startsWith('-')) {
+        if (/^\s*\^/.test(next) || times.test(out) || /[\w)}\]]\s*-\s*$/.test(out)) v = `(${v})`;
+        else if (/\+\s*$/.test(out)) { out = out.replace(/\+\s*$/, '- '); v = v.slice(1); }
+      }
+      if (/^-?1$/.test(v) && VARIABLE.test(next) && !times.test(out)) v = v.slice(0, -1);
+    }
+    out += v;
+  }
+  return out + tex.slice(at);
+}
 
 /**
  * One question from a template: drawn, computed by both programs and filled in, with no model call. Carries everything
@@ -182,7 +204,7 @@ function choiceOf({ text, options, right, wrong, steps }, seed) {
 function fillIn(template, givens, { facts, computed, shown, mistakes, answer }, { mc, seed }) {
   const all = { ...Object.fromEntries(Object.entries(computed).map(([k, value]) => [k, { value }])), ...Object.fromEntries(Object.entries(shown).map(([k, x]) => [k, { shown: x }])),
     ...facts, ...(answer.value != null && { answer: { value: answer.value, unit: answer.unit } }) };
-  const plainFill = filler(givens, all), fill = (s, withUnit) => plainFill(s, withUnit).replace(/\$[^$]*\$/g, (m) => m.replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}'));
+  const plainFill = filler(givens, all), fill = (s, withUnit) => s.split(/(\$\$[^$]+\$\$|\$[^$]*\$)/).map((part, i) => (i % 2 ? formulaWith(part, (place) => plainFill(place, withUnit)).replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}') : plainFill(part, withUnit))).join('');
   const text = fill(template.text, true), raw = template.options || [], options = raw.map((o) => fill(o));
   if (/\{\{/.test([text, ...options].join(' '))) return { why: 'the question shows a value nothing computes' };
   const known = [...knownValues(Object.fromEntries(Object.entries(all).filter(([, f]) => typeof f.value === 'number')), [text, ...options].join(' ')),

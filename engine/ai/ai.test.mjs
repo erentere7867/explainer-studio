@@ -55,6 +55,13 @@ test('practice: a worked step in the wrong unit shows the answer, and powers of 
   assert.match(asked, /EXAMS: Open-ended[\s\S]*NOTATION: \$W = QV\/2\$[\s\S]*\n- Find the energy\.\nDIFFICULTY: as hard as those exams/);
 });
 
+test('practice: numbers stand in a formula as one would write them by hand', async () => {
+  const { question: q } = await instantiate({ text: 'What is $k$? $F = ({{k}}{{one}}\\sin t, {{one}}y, 2\\pi {{k}})$, $2x + {{b}}y = {{k}} - {{b}}$, $-{{one}}\\cos t$, $v = {{one}}m$, $m = {{one}}\\,\\text{kg}$, $a_{{{one}}{{k}}}$.', given: { k: [5, 5, 1], one: [1, 1, 1], b: [-3, -3, 1] }, options: [], idea: 'signs',
+    steps: ['${{b}}^2 = 9$ and $2 \\times {{b}} = -6$, $\\int_0^1 {{k}}\\,dt = {{k}}$.'], python: 'nine = b ** 2\nsix = 2 * b\nanswer(k)' });
+  assert.equal(q.text, 'What is $k$? $F = (5 \\cdot 1\\sin t, y, 2\\pi \\cdot 5)$, $2x - 3y = 5 - (-3)$, $-\\cos t$, $v = 1m$, $m = 1\\,\\text{kg}$, $a_{15}$.');
+  assert.deepEqual(q.steps, ['$(-3)^2 = 9$ and $2 \\times (-3) = -6$, $\\int_0^1 5\\,dt = 5$.']);
+});
+
 test('practice: questions, their ranges and their programs are read in any plain form', async () => {
   const python = 'F = m * a\nanswer(F, unit="N")', q = { text: 'A crate of {{m}} kg gets {{a}} m/s². Net force?', given: { m: [2, 40, 1], a: [1, 9, 1] }, steps: ['$F = {{F}}$ N.'], python }, { text, python: _p, ...rest } = q, want = readTemplate(q).template;
   for (const x of [{ ...rest, question: text, code: python }, { ...q, python: python.split('\n') }, { ...q, python: `\`\`\`python\n${python}\n\`\`\`` }, { ...q, given: { m: { min: 2, max: 40, step: 1 }, a: [9, 1, 1] } }, { ...q, steps: q.steps[0] }]) assert.deepEqual(readTemplate(x).template, want, JSON.stringify(x));
