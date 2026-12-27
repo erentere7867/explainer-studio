@@ -8,10 +8,16 @@ import { openHelp } from './help.js';
 import { answerIn, choices, playRound } from './quiz.js';
 import { slipText } from './judge.js';
 import { inlineReply, renderReply } from './reply.js';
-import { openIdea } from './sheets.js';
-import { STATUS, apiJson, friendly, ideaOf, loadMemory, loadStudy, store, streamJson, subscribe, titleOf } from './store.js';
+import { confirmSheet, openIdea } from './sheets.js';
+import { STATUS, apiJson, friendly, ideaOf, loadAccount, loadMemory, loadStudy, pref, setPref, store, streamJson, subscribe, titleOf } from './store.js';
 import { topBar } from './top.js';
 
+// The exam under way, with its answers and its clock, stays on this device: leaving the page does not lose it.
+const EXAM = 'es-exam', examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
+function examLeft() {
+  const x = pref(EXAM, null);
+  return x?.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;
+}
 const back = () => h('button', { class: 'btn quiet sm', onclick: () => go('/practice') }, 'All practice');
 
 export function practiceView(root, params) {
@@ -29,14 +35,15 @@ export function practiceView(root, params) {
     const now = practiceNow(), known = s.ideas.filter((x) => x.status !== 'new'), exam = nextExam();
     const words = h('input', { placeholder: 'Practise any topic', 'aria-label': 'Topic to practise', maxlength: 120 });
     const examCourse = exam?.course.covers.length ? exam.course : store.memory?.courses.find((c) => c.covers.length);
-    const weakest = known.sort((a, b) => a.mastery - b.mastery), review = now?.kind === 'review';
+    const weakest = known.sort((a, b) => a.mastery - b.mastery), review = now?.kind === 'review', going = examLeft();
     body.className = 'page practice';
     fill(body,
       h('section', { class: 'practice-now' }, h('h1', {}, review ? `${plural(now.ideas.length, 'topic')} to review` : now ? stepName(now) : known.length ? 'Nothing is due today' : 'Practise what you learn'),
         h('p', {}, review ? `${now.ideas.map((id) => ideaOf(id)?.name).join(', ')}. A few minutes now, before you forget them.` : now ? `Next in your plan, about ${now.minutes} min.` : known.length ? 'You can still work on what you know least.' : 'Watch a lesson first, or type any topic.'),
         now ? h('button', { class: 'btn primary', onclick: () => runStep(now) }, 'Start') : known.length ? h('button', { class: 'btn primary', onclick: () => go(practicePath({ ideas: weakest.slice(0, 4).map((x) => x.id) })) }, 'Practise the weakest') : null),
       h('form', { class: 'practice-any', onsubmit: (e) => { e.preventDefault(); if (words.value.trim()) go(practicePath({ topic: words.value.trim() })); } }, words, h('button', { class: 'icon-btn send', type: 'submit', 'aria-label': 'Practise it' }, icon('send'))),
-      examCourse ? h('div', { class: 'list' }, item({ lead: 'clock', title: `Mock exam, ${examCourse.name}`, sub: exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps', end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) })) : null,
+      going ? h('div', { class: 'list' }, item({ lead: 'clock', title: 'Go on with your mock exam', sub: `${going.r.title}, ${fmt(examTime(going))} left`, end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: going.want.course, ideas: going.want.ideas })) }))
+        : examCourse ? h('div', { class: 'list' }, item({ lead: 'clock', title: `Mock exam, ${examCourse.name}`, sub: exam?.course === examCourse ? `The real one is ${countdown(exam.days)}` : 'Timed, no hints, then your score and gaps', end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: examCourse.id })) })) : null,
       s.slips.length ? h('section', { class: 'section practice-slips' }, h('div', { class: 'section-head' }, h('h2', {}, 'Mistakes you keep making')), slipList(s.slips)) : null,
       known.length ? h('section', { class: 'section practice-known' }, h('div', { class: 'section-head' }, h('h2', {}, 'What you know')),
         h('div', { class: 'two-up' }, weakest.map((x) => item({ lead: h('i', { class: `st ${x.status}` }), title: x.name, end: STATUS[x.status], onclick: () => openIdea(x.id) })))) : null);
@@ -84,25 +91,31 @@ export function practiceView(root, params) {
       h('div', { class: 'row-actions' }, ready ? start : h('button', { class: 'btn primary', onclick: () => go('/courses') }, 'Open your courses'), back())));
   }
 
-  function exam(r) {
-    const answers = {}, t0 = Date.now(), clock = h('span', { class: 'exam-timer mono' }), done = h('span', { class: 'muted small tabular' });
-    const count = () => { done.textContent = `${r.questions.filter((q) => answers[q.id]?.trim()).length} of ${r.questions.length} answered`; };
+  function exam(r, { answers = {}, t0 = Date.now() } = {}) {
+    const me = { user: store.account?.user.id, want, r, answers, t0 }, clock = h('span', { class: 'exam-timer mono' }), done = h('span', { class: 'muted small tabular' });
+    const count = () => { done.textContent = `${answeredIn(me)} of ${r.questions.length} answered`; setPref(EXAM, me); };
     let handed = false;
     const handIn = async () => {
       if (handed) return;
       handed = true; clearInterval(timer);
-      try { const report = await apiJson('/api/practice/hand-in', 'POST', { round: r.id, answers, seconds: (Date.now() - t0) / 1000 }); await loadStudy({ force: true }).catch(() => {}); if (alive) showReport(report); }
+      try { const report = await apiJson('/api/practice/hand-in', 'POST', { round: r.id, answers, seconds: r.seconds - examTime(me) }); setPref(EXAM, null); await loadStudy({ force: true }).catch(() => {}); if (alive) showReport(report); }
       catch (e) { handed = false; toast(friendly(e)); }
     };
-    const tick = () => { const left = Math.max(0, r.seconds - Math.floor((Date.now() - t0) / 1000)); clock.textContent = fmt(left); clock.className = `exam-timer mono${left <= 30 ? ' bad' : left <= 120 ? ' warn' : ''}`; if (!left) { toast('Time is up.'); handIn(); } };
+    const finish = () => {
+      const blank = r.questions.length - answeredIn(me);
+      if (!blank) return handIn();
+      confirmSheet({ title: `${plural(blank, 'question')} left out`, message: 'What you leave out counts as wrong, and you still have time.', cancel: 'Go on', confirm: 'Hand in', onConfirm: handIn });
+    };
+    const tick = () => { const left = examTime(me); clock.textContent = fmt(left); clock.className = `exam-timer mono${left <= 30 ? ' bad' : left <= 120 ? ' warn' : ''}`; if (!left) { toast('Time is up.'); handIn(); } };
     timer = setInterval(tick, 1000);
     tick(); count();
-    fill(body, h('div', { class: 'exam-bar' }, h('div', { class: 'exam-bar-left' }, h('b', {}, r.title), done), h('div', { class: 'exam-bar-right' }, clock, h('button', { class: 'btn primary sm', onclick: handIn }, 'Hand in'))),
+    fill(body, h('div', { class: 'exam-bar' }, h('div', { class: 'exam-bar-left' }, h('b', {}, r.title), done), h('div', { class: 'exam-bar-right' }, clock, h('button', { class: 'btn primary sm', onclick: finish }, 'Hand in'))),
       h('div', { class: 'review-cards' }, r.questions.map((q, i) => {
         const opts = choices(q, (letter, k) => { answers[q.id] = letter; opts.forEach((b, j) => b.classList.toggle('selected', j === k)); count(); });
+        opts['ABCDEFGH'.indexOf(answers[q.id] || '?')]?.classList.add('selected');
         return h('article', { class: 'quiz-card' }, h('div', { class: 'quiz-n' }, `Question ${i + 1}`), h('div', { class: 'msg-body' }, ...renderReply([{ text: q.text }])),
-          opts.length ? h('div', { class: 'quiz-opts' }, opts) : h('div', { class: 'quiz-input' }, h('input', { class: 'input', autocomplete: 'off', placeholder: answerIn(q), oninput: (e) => { answers[q.id] = e.target.value; count(); } })));
-      })), h('div', { class: 'exam-foot' }, h('button', { class: 'btn primary', onclick: handIn }, 'Hand in')));
+          opts.length ? h('div', { class: 'quiz-opts' }, opts) : h('div', { class: 'quiz-input' }, h('input', { class: 'input', autocomplete: 'off', placeholder: answerIn(q), value: answers[q.id] || '', oninput: (e) => { answers[q.id] = e.target.value; count(); } })));
+      })), h('div', { class: 'exam-foot' }, h('button', { class: 'btn primary', onclick: finish }, 'Hand in')));
     scroll.scrollTop = 0;
   }
 
@@ -120,9 +133,14 @@ export function practiceView(root, params) {
     scroll.scrollTop = 0;
   }
 
-  const view = want.mode === 'exam' ? examSetup : ideas.length || want.topic || want.course || want.mode === 'review' ? round : hub;
+  /** The exam they left, when it is the one asked for here; else a new one. */
+  function examPage() {
+    const x = examLeft(), same = x && (!want.course && !ideas.length || (x.want.course === want.course && x.want.ideas.join() === ideas.join()));
+    if (same) { Object.assign(want, x.want); exam(x.r, x); } else examSetup();
+  }
+  const view = want.mode === 'exam' ? examPage : ideas.length || want.topic || want.course || want.mode === 'review' ? round : hub;
   const off = subscribe(() => { if (view === hub && !body.contains(document.activeElement)) hub(); });
-  Promise.allSettled([loadStudy(), store.memory || loadMemory()]).then(() => { if (alive) view(); });
+  Promise.allSettled([loadStudy(), store.memory || loadMemory(), store.account || loadAccount()]).then(() => { if (alive) view(); });
   if (!store.study) fill(body, skel(140));
   return () => { alive = false; clearInterval(timer); off(); };
 }

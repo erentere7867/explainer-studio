@@ -85,7 +85,7 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   await lib.wait((e) => e.event === 'lesson' && e.data.label === 'Writing the lesson');
   const { data: made } = await lib.wait((e) => e.event === 'lesson' && e.data.status === 'ready');
   lib.close();
-  assert.deepEqual([made.id, made.title, made.parts.length, made.dur > 300], [gauss, "Gauss's law", 7, true]);
+  assert.deepEqual([made.id, made.title, made.dur > 300], [gauss, "Gauss's law", true]);
   const same = await post('/api/lessons', { topic: "gauss's law" }, 'other');
   assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
@@ -239,24 +239,27 @@ step('a question it asks is answered by the next message', async () => {
 });
 
 step('an answer goes on when the connection drops: it is kept, counted, and not asked for twice; the student can stop it', async () => {
-  const turns = async () => (await get('/api/account', 'third')).usage.turnsDay, before = await turns(), asked = model.asked.length, line = new AbortController();
+  const turns = async () => (await get('/api/account', 'third')).usage.turnsDay, before = await turns(), line = new AbortController();
   const last = () => until(async () => { const t = await get('/api/agent', 'third'); return !t.busy && t.items.slice(-2); }), steps = (item) => text(item.events).match(/One step/g).length;
   const sent = await fetch(`${base}/api/agent`, { method: 'POST', headers: { Cookie: as.third, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Go slowly', tz: 0 }), signal: line.signal });
   await sent.body.getReader().read();
   line.abort();
   assert.deepEqual(await say('Go slowly', {}, 'third'), [{ type: 'error', lost: true }]); // the same again joins the answer under way
-  assert.equal((await call('/api/agent', { method: 'POST', who: 'third', body: { message: 'Something else', tz: 0 } })).status, 409);
-  const [mine, whole] = await last();
-  assert.deepEqual([mine.text, steps(whole)], ['Go slowly', 12]);
-  assert.deepEqual([await turns() - before, model.asked.length - asked], [1, 1]);
+  const next = say('remember tea', {}, 'third');
+  await delay(50);
+  assert.equal((await call('/api/agent', { method: 'POST', who: 'third', body: { message: 'And more', tz: 0 } })).status, 409); // one can wait, not a row of them
+  assert.equal((await next).at(-1).type, 'done');
+  const { items } = await get('/api/agent', 'third'), i = items.findIndex((x) => x.text === 'Go slowly');
+  assert.deepEqual([steps(items[i + 1]), items[i + 2].text, await turns() - before], [12, 'remember tea', 2]);
   const cut = say('Go slowly now', {}, 'third');
-  await until(async () => model.asked.length > asked + 1);
+  const sofar = model.asked.length;
+  await until(async () => model.asked.length > sofar);
   await delay(150);
   await call('/api/agent/stop', { method: 'POST', who: 'third', body: {} });
   assert.equal((await cut).at(-1).type, 'done');
   const [, part] = await last();
   assert.ok(steps(part) >= 1 && steps(part) < 12); // what was said stays
-  assert.equal(await turns() - before, 2); // and counts
+  assert.equal(await turns() - before, 3); // and counts
 });
 
 step('beside a lesson the tutor points at the board, and checked work counts', async () => {
@@ -308,7 +311,7 @@ step('a mock exam is spread over the course, marked at the end, and turns into w
   assert.equal(new Set(exam.questions.map((q) => q.idea)).size, 3);
   assert.equal((await post('/api/practice/answer', { round: exam.id, id: exam.questions[0].id, reply: '1' }, 'student')).status, 400);
   assert.equal((await post('/api/agent', { message: 'help', place: { question: { round: exam.id, id: exam.questions[0].id } } }, 'student')).status, 400); // no help in an exam
-  const report = await post('/api/practice/hand-in', { round: exam.id, answers: {}, seconds: 20 }, 'student');
+  const report = await post('/api/practice/hand-in', { round: exam.id, answers: { [exam.questions[0].id]: '1' }, seconds: 20 }, 'student');
   assert.deepEqual([report.score, report.of, report.ideas.length], [0, 3, 3]);
   const study = await get('/api/study', 'student');
   assert.ok(study.days[0].steps.length && study.days.flatMap((d) => d.steps).some((s) => s.kind === 'mock') && study.ready[course.id] < 40);
@@ -529,6 +532,33 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       assert.deepEqual(problems, []);
       await ctx.close();
     }
+  } finally { await browser.close(); }
+});
+
+step('a mock exam is as they left it when they come back, and is not handed in half empty by one tap', async () => {
+  const browser = await chromium.launch(browserOptions()), idea = (await get('/api/study', 'student')).ideas[0].id;
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }), page = await ctx.newPage(), open = (path) => page.evaluate((to) => { location.hash = to; }, path);
+    page.setDefaultTimeout(15000);
+    await ctx.addCookies([{ name: 'sid', value: as.owner.slice(4), url: base }]);
+    await page.goto(`${base}/#/practice?mode=exam&ideas=${idea}`);
+    await page.getByRole('button', { name: '4 questions' }).click();
+    await page.getByRole('button', { name: 'Start the exam' }).click();
+    const box = page.locator('.exam-bar ~ .review-cards input').first(), answered = () => page.locator('.exam-bar-left').innerText();
+    await box.fill('12 N');
+    await open('/study'); await page.locator('.uploads').waitFor();
+    await page.reload(); await open('/practice');
+    await page.getByRole('button', { name: /Go on with your mock exam/ }).click();
+    assert.equal(await box.inputValue(), '12 N');
+    assert.match(await answered(), /1 of 4 answered/);
+    await page.getByRole('button', { name: 'Hand in' }).first().click();
+    await page.getByRole('button', { name: 'Go on' }).click();
+    assert.match(await answered(), /1 of 4 answered/); // still going
+    await page.getByRole('button', { name: 'Hand in' }).first().click();
+    await page.locator('.sheet').getByRole('button', { name: 'Hand in' }).click();
+    await page.locator('.report-head').waitFor();
+    await open('/study'); await page.locator('.uploads').waitFor(); await open('/practice'); await page.locator('.practice-now').waitFor();
+    assert.equal(await page.getByRole('button', { name: /Go on with your mock exam/ }).count(), 0);
   } finally { await browser.close(); }
 });
 

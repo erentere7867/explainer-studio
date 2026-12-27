@@ -112,11 +112,13 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
     if (!message && !intent && !image) throw httpError(400, 'say something');
     if (message.length > MAX_MESSAGE) throw httpError(400, `that is too long to send at once; keep it under ${MAX_MESSAGE} characters`);
-    const same = JSON.stringify([message, intent, image]), stop = new AbortController();
+    const same = JSON.stringify([message, intent, image, body.place?.lesson?.id]), stop = new AbortController(), running = busy.get(uid), { promise: done, resolve: free } = Promise.withResolvers();
     // Sent again after a cut, by the browser or the student: the page waits for the answer under way instead of paying for another.
-    if (busy.get(uid)?.same === same) { startNdjson(res); return void res.end(`${JSON.stringify({ type: 'error', lost: true })}\n`); }
-    if (busy.has(uid)) throw httpError(409, 'still answering; wait for it to finish');
-    busy.set(uid, { same, stop });
+    if (running?.same === same) { startNdjson(res); return void res.end(`${JSON.stringify({ type: 'error', lost: true })}\n`); }
+    // Another one, sent from the next page while an answer is still coming, is answered right after it.
+    if (running?.next) throw httpError(409, 'still answering; wait for it to finish');
+    if (running) { running.next = true; await running.done; }
+    busy.set(uid, { same, stop, done });
     try {
       await wrapping.get(uid);
       const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', course: place.course, beside: place.lesson });
@@ -204,7 +206,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       if (!e.status) console.error(`agent: ${e.stack || e.message}`);
       if (!res.headersSent) throw e;
       if (!res.writableEnded) res.write(`${JSON.stringify({ type: 'error', error: e.status ? e.message : FAILED })}\n`);
-    } finally { busy.delete(uid); if (res.headersSent && !res.writableEnded) res.end(); }
+    } finally { busy.delete(uid); free(); if (res.headersSent && !res.writableEnded) res.end(); }
   }
 
   /** What a message says about the student: they are stuck at this board, or their own work was right or not. */

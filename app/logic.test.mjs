@@ -344,6 +344,22 @@ test('a question nearly everyone misses moves up a level, and at the top it goes
   assert.equal(row().level, 3);
 });
 
+test('a round opened again while its questions are written gets them all; an exam handed in empty says nothing about the student', async (t) => {
+  process.env.OPENAI_API_KEY ||= 'x';
+  const stub = await startStubModel(), said = [], ideas = { nameOf: (x) => x, find: (x) => x }, user = { id: 'u' };
+  t.after(() => stub.close());
+  const p = openPractice({ db: memoryDb(), llm: stub.model, ideas, learner: { states: () => new Map(), slips: () => [], record: (_u, e) => { said.push(e.o); return null; } }, memory: { get: () => ({ profile: { language: 'en' } }) }, aheadOn: () => false, log: quiet });
+  const got = [[], []], round = (i) => p.start(user, { ideas: ['sums'], count: 3, onQuestion: (x) => { got[i].push(x.id); } }), first = round(0);
+  while (!got[0].length) await delay(5);
+  const [a, b] = await Promise.all([first, round(1)]);
+  assert.deepEqual([b.id, b.questions.length, got[1]], [a.id, 3, got[0]]);
+  const exam = () => p.start(user, { ideas: ['sums'], mode: 'exam', count: 2 }), empty = await exam();
+  assert.deepEqual([p.handIn('u', { round: empty.id }).score, said.length], [0, 0]);
+  const some = await exam();
+  p.handIn('u', { round: some.id, answers: { [some.questions[0].id]: '1' } });
+  assert.deepEqual(said, [0, 0]); // with one answer in it, what was left out counts too
+});
+
 test('questions are written ahead once per idea and level, a limited number of times, and never when they should not be', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T07:00:00Z') }); // a peak hour
   process.env.OPENAI_API_KEY ||= 'x';
@@ -486,7 +502,7 @@ test('a course on another subject has its own lesson made, out of the one that i
   const made = async (l) => { while (lessons.stats().running) await new Promise((ok) => setImmediate(ok)); return lessons.get(l.id); };
   const first = await made(lessons.open(user, { idea: 'grad', course: maths })), own = await made(lessons.open(user, { idea: 'grad', course: em })), brief = JSON.parse(readFileSync(join(dir, 'lessons', own.id, 'brief.json')));
   assert.deepEqual([first.subject, own.subject, own.status, brief.source], ['Calculus', 'Electromagnetics', 'ready', { id: first.id, subject: 'Calculus' }]);
-  assert.equal(lessons.topic(user.id, 'grad', maths).id, first.id);
+  assert.equal(lessons.topic('grad', maths).id, first.id);
   lessons.close(); rmSync(dir, { recursive: true });
 });
 
