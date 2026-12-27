@@ -447,7 +447,7 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
 });
 
 step('the app opens again from this device, and only for the student who is signed in', async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(browserOptions());
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(), plan = page.locator('.home-head', { hasText: 'Calculus' });
     page.setDefaultTimeout(10000);

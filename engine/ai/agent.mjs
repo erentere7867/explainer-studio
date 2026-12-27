@@ -89,7 +89,7 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       if (text) added.push({ role: 'assistant', content: text });
       return done(text ? 'done' : last ? 'limit' : 'empty', text);
     }
-    const { messages: results, wait, failed } = await runTools(calls, { tools, ctx, onEvent, log, failText: 'the tool failed; tell the student it did not work and do not retry' });
+    const { messages: results, wait, failed } = await runTools(calls, { tools, ctx, onEvent, log, cut: capHit(r.finish), failText: 'the tool failed; tell the student it did not work and do not retry' });
     added.push(answerOf(r), ...results);
     if (wait) return done('wait');
     // What a call put on the page is the reply (`ends`), or goes with one already written (`closes`): no need to ask again.

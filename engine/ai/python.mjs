@@ -40,7 +40,7 @@ export function screenPython(code) {
   }
   // Calls, not words: "left the switch open (no current)" and re.compile() are fine.
   const calls = code.replace(/("""|''')[\s\S]*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""');
-  const banned = calls.match(/(?<!\.)\b(open|exec|eval|compile|__import__|globals|locals|getattr|setattr|input|breakpoint)\s*\(|__\w+__/);
+  const banned = calls.match(/(?<!\.)\b(open|exec|eval|compile|__import__|globals|locals|getattr|setattr|input|breakpoint)\s*\(|__(?!(?:name|init)__)\w+__/);
   return banned ? `"${banned[0]}" is not allowed` : null;
 }
 

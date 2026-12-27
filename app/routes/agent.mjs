@@ -5,7 +5,6 @@ import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
 import { parseValidTargets, tagStream, vetEvents } from '../../engine/ai/board.mjs';
 import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
-import { createLruCache } from '../../engine/shared/fs.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
 import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, pageMessage, studentCard } from '../agent.mjs';
 import { quotaCheck } from '../entitlements.mjs';
@@ -59,11 +58,10 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
 
 export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat }) {
   const busy = new Map(), wrapping = new Map(), specs = toolSpecs(TOOLS);
-  const pictures = createLruCache(60); // the last picture in a conversation, for the messages after it: student → { seq, file }
   const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
   const contextFor = (user, { tz = 0, zone = '', course = null, beside = null, message = '' } = {}) => ({
     user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), course, beside, message,
-    config, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
+    config, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat, photo: () => chat.picture(user.id)?.file,
   });
 
   /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */
@@ -84,7 +82,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     summary ||= clip([w.summary, ...w.messages.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).slice(-4).map((m) => `${m.role === 'user' ? 'Student' : 'You'}: ${clip(m.text || m.content, 160)}`)].join(' '), 900);
     const tail = keep ? w.messages.slice(-keep) : [], from = tail.findIndex((m) => m.role === 'user');
     chat.setWindow(uid, { start: from >= 0 ? tail[from].seq : w.messages.at(-1).seq + 1, summary, card: '', ...(!keep && { at: Date.now() }) });
-    if (keep) chat.setWindow(uid, { card: studentCard(c, summary) });
+    if (keep) chat.setWindow(uid, { card: studentCard(c, summary) }); else chat.dropPicture(uid);
   }
   const wrap = (user, opts) => { const p = wrapUp(user, opts).catch((e) => console.error(`agent wrap-up: ${e.stack || e.message}`)).finally(() => wrapping.delete(user.id)); wrapping.set(user.id, p); return p; };
   /** Wraps up every conversation left alone for a while. */
@@ -146,8 +144,8 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
       const at = (chat.recent(uid, 1)[0]?.seq ?? -1) + 1;
       chat.save(uid, [...(swap ? [swap] : []), ...(asking ? [] : [{ ...mine, seq: at }])]);
-      if (image) pictures.set(uid, { seq: at, file: { mimeType: ['image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg', data: image, path: photo ? 'photo.jpg' : 'board.jpg' } });
-      const talk = asking ? history : [...history, { ...mine, seq: at }], asked = forModel(talk), seen = pictures.get(uid), where = talk.findIndex((m) => m.seq === seen?.seq);
+      if (image) chat.setPicture(uid, at, { mimeType: ['image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg', data: image, path: photo ? 'photo.jpg' : 'board.jpg' });
+      const talk = asking ? history : [...history, { ...mine, seq: at }], asked = forModel(talk), seen = chat.picture(uid), where = talk.findIndex((m) => m.seq === seen?.seq);
       if (where >= 0) asked[where].files = [seen.file];
 
       const vet = place.lesson ? { screen: parseValidTargets(place.at.screen), parts: lessons.about(place.lesson).parts?.length || 0 } : {};
@@ -174,7 +172,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       };
       const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(TURN_MS)]), messages: [...opening(first ? card : w.card), ...asked],
         // What is worked out is worth thinking about: a photo, a student's own work, and a problem from its first calculation on. All else starts at once.
-        effort: (added) => (photo || intent === 'check' || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
+        effort: (added) => (photo || intent === 'check' || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 5000, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);

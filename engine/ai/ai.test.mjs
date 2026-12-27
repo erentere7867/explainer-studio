@@ -9,6 +9,7 @@ import test, { after } from 'node:test';
 import { diagnoseReply } from '../shared/answer-check.mjs';
 import { drawPen, labelRuns } from '../shared/pen.mjs';
 import { inUnit } from '../shared/units.mjs';
+import { runTurn } from './agent.mjs';
 import { parseValidTargets, tagStream, vetEvents } from './board.mjs';
 import { extractQuestions, readTypedQuestion, repairJsonText } from './extract.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -118,6 +119,8 @@ test('python: runs allowed code, refuses dangerous code', async () => {
   assert.match(screenPython('open("x")'), /open/);
   assert.equal(screenPython('import re, random\nmistake("m", 1, "left the switch open (no current)")\nre.compile("a")'), null);
   assert.match(screenPython('x = "a"; eval(x)'), /eval/);
+  assert.equal(screenPython('class P:\n  def __init__(self): self.x = 1\nif __name__ == "__main__":\n  print(P().x)'), null);
+  for (const way of ['().__class__', 'P.__init__.__globals__', '__builtins__', 'x.__subclasses__()']) assert.match(screenPython(way), /not allowed/);
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 
@@ -202,6 +205,11 @@ test('provider: a stream that goes quiet is stopped; asked again if it sent noth
     const got = [], e = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }] }, (d) => got.push(d)).catch((x) => x);
     assert.deepEqual([e.stalled, e.text, got.join(''), requests], [true, '{"ok":', '{"ok":', 1]); // not asked again: the caller has part of it
     assert.ok(e.usage.estimated && e.usage.output > 0);
+    const turn = (signal) => runTurn({ model, system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], signal });
+    const failed = await turn();
+    assert.deepEqual([failed.stopped, failed.usage.output, failed.added], ['error', e.usage.output, []]); // a turn that failed still says what it used
+    const stopped = await turn(AbortSignal.timeout(100));
+    assert.deepEqual([stopped.stopped, stopped.usage.output, stopped.added], ['aborted', e.usage.output, [{ role: 'assistant', content: '{"ok":' }]]); // and one the student stopped keeps what was said
   } finally {
     server.closeAllConnections(); server.close();
     for (const [k, v] of [['APP_STALL_MS', env.stall], ['OPENAI_API_KEY', env.key]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;

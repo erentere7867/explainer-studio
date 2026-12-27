@@ -344,6 +344,21 @@ test('a question nearly everyone misses moves up a level, and at the top it goes
   assert.equal(row().level, 3);
 });
 
+test('the tutor reads what a lesson or an upload says, and nobody else\'s; the last picture stays until the window closes', async () => {
+  const look = TOOLS.find((t) => t.name === 'look_up'), paper = { id: 'j1', title: 'Midterm 2023', status: 'ready', notes: { summary: 'Fields.', formulas: ['$E = kQ/r^2$'] }, questions: [{ text: 'Find $E$.' }, { text: 'Which is larger?', options: ['A sphere', 'A shell'] }] };
+  const c = { uid: 'u', user: { id: 'u' }, lessons: { get: (id) => (id === 'l1' ? { id } : null), canSee: (_u, l) => Boolean(l), text: () => '## Part 1\nAreas.' }, jobs: { get: (id) => ({ j1: paper, j2: { ...paper, id: 'j2', status: 'reading' }, j3: paper })[id], canAccess: (_u, j) => Boolean(j) && !hidden } };
+  let hidden = false;
+  const read = (ref) => look.run({ what: 'lessons', ref }, c);
+  assert.equal(read('l1'), '## Part 1\nAreas.');
+  assert.equal(read('j1'), '"Midterm 2023"\nFields.\nFormulas: $E = kQ/r^2$\n1. Find $E$.\n2. Which is larger? (A) A sphere   B) A shell)');
+  assert.match(read('j2'), /still being read/);
+  hidden = true; assert.throws(() => read('j1'), /no lesson or upload/);
+  const chat = openChat(memoryDb());
+  chat.setPicture('u', 3, { data: 'abc' }); chat.setPicture('u', 7, { data: 'def' });
+  assert.deepEqual(chat.picture('u'), { seq: 7, file: { data: 'def' } });
+  chat.clear('u'); assert.equal(chat.picture('u'), null);
+});
+
 test('a round opened again while its questions are written gets them all; an exam handed in empty says nothing about the student', async (t) => {
   process.env.OPENAI_API_KEY ||= 'x';
   const stub = await startStubModel(), said = [], ideas = { nameOf: (x) => x, find: (x) => x }, user = { id: 'u' };
