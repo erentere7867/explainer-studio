@@ -28,7 +28,7 @@ export function cheatView(root, id, { course = false } = {}) {
     data = d;
     const full = d.ideas.filter((x) => x.key || x.formulas.length || x.slips.length), empty = d.ideas.filter((x) => !full.includes(x)), days = daysTo(d.exam);
     const card = (title, ...kids) => h('section', { class: 'cheat-card' }, h('h2', {}, title), ...kids);
-    fill(body, h('header', {}, h('h1', {}, d.title), h('p', { class: 'page-lead' }, [d.subject !== d.title && d.subject, days >= 0 && days != null && `Exam ${dayText(d.exam)}, ${countdown(days)}`, d.ready != null && `about ${d.ready}% ready`].filter(Boolean).join(', '))),
+    fill(body, h('header', {}, h('h1', {}, d.title), h('p', { class: 'page-lead' }, [d.subject !== d.title && d.subject, days >= 0 && days != null && `Exam ${dayText(d.exam)}, ${countdown(days)}`, d.ready != null && `about ${d.ready}% ready`].filter(Boolean).join(', ').replace(/^a/, 'A'))),
       full.length || d.formulas.length || d.questions.length ? null : h('div', { class: 'empty' }, h('b', {}, 'Nothing to put on it yet'), course ? 'It fills up from the lessons, slides and practice of this course.' : 'Make a lesson on one of the questions first.'),
       h('div', { class: 'cheat-grid' }, full.map((x) => card([h('span', {}, x.name), h('i', { class: `st ${x.status}`, title: STATUS[x.status] }), x.lesson ? h('button', { class: 'icon-btn cheat-jump', 'aria-label': `Lesson on ${x.name}`, onclick: () => learn({ idea: x.id, courseId: course ? id : null }) }, icon('play')) : null],
         x.key ? h('p', { class: 'msg-body' }, ...math(x.key)) : null, x.formulas.length ? list(x.formulas) : null, x.slips.length ? h('div', { class: 'cheat-trap' }, icon('help'), h('div', {}, x.slips.map((s) => h('div', {}, `You ${s}`)))) : null)),
