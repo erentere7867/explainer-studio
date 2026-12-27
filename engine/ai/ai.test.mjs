@@ -62,6 +62,13 @@ test('practice: numbers stand in a formula as one would write them by hand', asy
   assert.deepEqual(q.steps, ['$(-3)^2 = 9$ and $2 \\times (-3) = -6$, $\\int_0^1 5\\,dt = 5$.']);
 });
 
+test('practice: a choice with numbers in its words shows numbers, or is not asked', async () => {
+  const raw = { text: 'A charge $q = {{q}}$ nC sits in a sphere of {{R}} cm. Which sphere has more flux through it?', given: { q: [3, 3, 1], R: [5, 5, 1] }, options: ['Both the same', 'The larger one', 'The smaller one'], answer: 'Both the same', steps: ['Only the {{q}} nC inside count.'], wrong: {} };
+  const { question: q } = await instantiate(readTemplate(raw).template);
+  assert.deepEqual([q.text, q.steps, q.options.length], ['A charge $q = 3$ nC sits in a sphere of 5 cm. Which sphere has more flux through it?', ['Only the 3 nC inside count.'], 3]);
+  assert.match(readTemplate({ ...raw, given: { q: [3, 3, 1] } }).why, /nothing computes/);
+});
+
 test('practice: questions, their ranges and their programs are read in any plain form', async () => {
   const python = 'F = m * a\nanswer(F, unit="N")', q = { text: 'A crate of {{m}} kg gets {{a}} m/s². Net force?', given: { m: [2, 40, 1], a: [1, 9, 1] }, steps: ['$F = {{F}}$ N.'], python }, { text, python: _p, ...rest } = q, want = readTemplate(q).template;
   for (const x of [{ ...rest, question: text, code: python }, { ...q, python: python.split('\n') }, { ...q, python: `\`\`\`python\n${python}\n\`\`\`` }, { ...q, given: { m: { min: 2, max: 40, step: 1 }, a: [9, 1, 1] } }, { ...q, steps: q.steps[0] }]) assert.deepEqual(readTemplate(x).template, want, JSON.stringify(x));

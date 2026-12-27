@@ -76,12 +76,8 @@ export function plain(v, n = 4) {
   return Math.abs(Number(trimmed.replace(' × 10^', 'e')) - v) <= 1e-9 * Math.abs(v) ? trimmed : s; // 75 stays 75; 1.9995 is 2.000, not 2
 }
 
-/** A template line as the model wrote it, cleaned, or the reason it cannot be used. */
-export function readTemplate(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
-  const text = tex(questionText(raw), 1200), python = programOf(raw);
-  if (!text) return { why: 'no text' };
-  if (!python) return readChoice(raw, text);
+/** The ranges its numbers are drawn from: { given } or { why }. */
+function givenOf(raw) {
   const given = {};
   for (const [k, g] of Object.entries(raw.given && typeof raw.given === 'object' ? raw.given : {})) {
     // [lowest, highest, step], or {min, max, step}, or one fixed number.
@@ -90,6 +86,17 @@ export function readTemplate(raw) {
     if (![lo, hi, step].every(Number.isFinite) || hi < lo || step <= 0 || (hi - lo) / step > 1e6) return { why: `the given "${k}" is not [lowest, highest, step]` };
     given[k] = [lo, hi, step];
   }
+  return { given };
+}
+
+/** A template line as the model wrote it, cleaned, or the reason it cannot be used. */
+export function readTemplate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
+  const text = tex(questionText(raw), 1200), python = programOf(raw);
+  if (!text) return { why: 'no text' };
+  if (!python) return readChoice(raw, text);
+  const { given, why } = givenOf(raw);
+  if (why) return { why };
   const options = [...new Set(choices(raw.options ?? raw.choices).map((o) => tex(o, 200)).filter(Boolean))];
   if (options.length === 1) return { why: 'a choice question needs 2–4 choices' };
   const shown = new Set([text, ...options].flatMap((s) => [...s.matchAll(PLACE)]).flatMap((m) => exprNames(m[1])));
@@ -109,7 +116,9 @@ function readChoice(raw, text) {
   if (!steps.length) return { why: 'no reason for the answer' };
   if (leaked([text, ...options].join(' '))) return { why: 'leaked reasoning' };
   const wrong = Object.entries(raw.wrong && typeof raw.wrong === 'object' ? raw.wrong : {}), behind = options.map((o) => clean(wrong.find(([k]) => bare(k) === bare(o))?.[1], 160));
-  return { template: { text, given: {}, options, right, wrong: behind, steps, idea: clean(raw.idea, 60) } };
+  // Numbers that only set the scene (its answer hangs on none of them) are drawn here, once.
+  const { given, why } = givenOf(raw), fill = textWith(filler(why ? {} : drawGiven(given, text), {})), template = { text: fill(text), given: {}, options: options.map((o) => fill(o)), right, wrong: behind.map((x) => fill(x)), steps: steps.map((x) => fill(x)), idea: clean(raw.idea, 60) };
+  return /\{\{[^{}]*\}\}/.test([template.text, ...template.options, ...template.steps].join(' ')) ? { why: why || 'the question shows a value nothing computes' } : { template };
 }
 
 function rng(seed) {
@@ -170,6 +179,9 @@ function formulaWith(tex, put) {
   return out + tex.slice(at);
 }
 
+/** Fills a text: its formulas as one writes them, its words as they stand. */
+const textWith = (put) => (s, withUnit) => s.split(/(\$\$[^$]+\$\$|\$[^$]*\$)/).map((part, i) => (i % 2 ? formulaWith(part, (place) => put(place, withUnit)).replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}') : put(part, withUnit))).join('');
+
 /**
  * One question from a template: drawn, computed by both programs and filled in, with no model call. Carries everything
  * grading needs. `mc` builds choices from the named mistakes. { why } when no draw can be shown.
@@ -204,7 +216,7 @@ function choiceOf({ text, options, right, wrong, steps }, seed) {
 function fillIn(template, givens, { facts, computed, shown, mistakes, answer }, { mc, seed }) {
   const all = { ...Object.fromEntries(Object.entries(computed).map(([k, value]) => [k, { value }])), ...Object.fromEntries(Object.entries(shown).map(([k, x]) => [k, { shown: x }])),
     ...facts, ...(answer.value != null && { answer: { value: answer.value, unit: answer.unit } }) };
-  const plainFill = filler(givens, all), fill = (s, withUnit) => s.split(/(\$\$[^$]+\$\$|\$[^$]*\$)/).map((part, i) => (i % 2 ? formulaWith(part, (place) => plainFill(place, withUnit)).replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}') : plainFill(part, withUnit))).join('');
+  const fill = textWith(filler(givens, all));
   const text = fill(template.text, true), raw = template.options || [], options = raw.map((o) => fill(o));
   if (/\{\{/.test([text, ...options].join(' '))) return { why: 'the question shows a value nothing computes' };
   const known = [...knownValues(Object.fromEntries(Object.entries(all).filter(([, f]) => typeof f.value === 'number')), [text, ...options].join(' ')),
