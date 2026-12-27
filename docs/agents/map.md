@@ -174,7 +174,7 @@ everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D
 that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
 said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached). It also writes
 the lesson's sound, brought to -16 LUFS whatever the voice.
-`timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
+`timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG (once per stretch in which nothing moves) and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; a lesson goes over to it
 once, however many pictures are taken of it. `inspect.js` finds there what a student could not read, brackets included (words on words, crossed by a line,
 behind a shape, too small, cut off, an arrow beyond its axes, a graph the size of a stamp), and says which way it would be free; what is only probably
