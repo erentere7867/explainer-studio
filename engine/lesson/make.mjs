@@ -10,6 +10,7 @@ import { readJsonSafeSync, writeAtomicSync } from '../shared/fs.mjs';
 import { closeBrowser, openStudio } from '../stage/studio.mjs';
 import { fullest, layOut } from '../stage/timeline.mjs';
 import { soundtrack, spoken } from '../stage/voice.mjs';
+import { checkVoice } from '../tts.mjs';
 import { aboutText, briefText, knownText } from './brief.mjs';
 import { createReviewer } from './review.mjs';
 import { LEGEND, clock, transcript } from './transcript.mjs';
@@ -63,11 +64,12 @@ function opening({ brief, told, idea, folder }) {
 
 /** Resolves with what the maker handed in; the lesson stands in `dir`. `library(id)`: the folder of another lesson. */
 export async function makeLesson({ dir, brief, model, voice, library = null, log = console.log }) {
+  checkVoice(voice);
   mkdirSync(join(dir, 'parts'), { recursive: true });
   const at = (f) => join(dir, f), calls = readJsonSafeSync(at('calls.json'), []), started = Date.now(), told = briefText(brief);
-  const count = (stage, { usage = {}, ms = 0 }) => {
+  const count = (stage, { usage = {}, ms = 0, model: by = model }) => {
     calls.push({ stage, ...usage, ms }); writeFileSync(at('calls.json'), JSON.stringify(calls));
-    emit('cost', { stage, model, input: usage.input ?? null, cached: usage.cached ?? null, output: usage.output ?? null, thinking: usage.thinking ?? null, usd: usage.cost ?? null, ms });
+    emit('cost', { stage, model: by, input: usage.input ?? null, cached: usage.cached ?? null, output: usage.output ?? null, thinking: usage.thinking ?? null, usd: usage.cost ?? null, ms });
   };
   const say = (stage, label) => { emit('stage', { stage, label }); log(`— ${label}`); };
   const studio = await openStudio();
@@ -79,7 +81,7 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
     }
     const waiting = brief.question || brief.request, readers = createReviewer({ model, prompts: PROMPTS, topic: aboutText(brief), known: knownText(brief), record: count, log });
     const shop = openWorkshop({ dir, studio, library, log, reviewer: { ...readers, ...(waiting && { plan: null }) },
-      publish({ raw, about, quiz }) { say('recording', 'Recording the voice'); return record({ dir, studio, raw, about, quiz, voice, log }); } });
+      publish({ raw, about, quiz }) { say('recording', 'Recording the voice'); return record({ dir, studio, raw, about, quiz, voice, log, onUse: (use) => count('voice', use) }); } });
     await shop.play();
     const messages = readJsonSafeSync(at('session.json'), []), again = messages.length > 0;
     if (!again) messages.push(opening({ brief, told, idea, folder: shop.report() }));
@@ -104,8 +106,8 @@ export async function makeLesson({ dir, brief, model, voice, library = null, log
 }
 
 /** The finished lesson: its real voice, its timing by that voice, its cover, and what others read of it. */
-async function record({ dir, studio, raw, about, quiz, voice, log }) {
-  const at = (f) => join(dir, f), speech = await spoken(raw.says.map((s) => s.text), voice, { log }), lesson = layOut(raw, speech, { title: about.title });
+async function record({ dir, studio, raw, about, quiz, voice, log, onUse }) {
+  const at = (f) => join(dir, f), speech = await spoken(raw.says.map((s) => s.text), voice, { log, onUse }), lesson = layOut(raw, speech, { title: about.title });
   await soundtrack(lesson, speech, at('voice.m4a'));
   const [cover] = await studio.pictures(lesson, [{ t: fullest(lesson) }], { across: 1, down: 1, width: 960 });
   writeFileSync(at('cover.jpg'), cover);
@@ -116,6 +118,7 @@ async function record({ dir, studio, raw, about, quiz, voice, log }) {
 }
 /** Records a finished lesson again, with another voice. */
 export async function recordAgain({ dir, voice, log = console.log }) {
+  checkVoice(voice);
   const studio = await openStudio(), { dur, parts, quiz, ...about } = readJsonSafeSync(join(dir, 'about.json'));
   try {
     const { raw, errors } = await studio.run(filesIn(dir));

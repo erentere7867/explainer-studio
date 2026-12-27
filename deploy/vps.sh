@@ -2,7 +2,7 @@
 # Installs and (re)starts Grademaxx on Debian/Ubuntu, on the first free port from 8788.
 # Put keys in .env or pass on the command line:
 #   APP_OWNER_EMAIL=... DEEPSEEK_API_KEY=... (and for a public https address: APP_PUBLIC_URL, APP_MAIL=cloudflare,
-#   CF_ACCOUNT_ID, CF_EMAIL_TOKEN, APP_MAIL_FROM; see README), (plus the voice: KOKORO_WORKER_URL, KOKORO_WORKER_TOKEN).
+#   CF_ACCOUNT_ID, CF_EMAIL_TOKEN, APP_MAIL_FROM; see README), (plus the voice: ELEVENLABS_API_KEY).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -10,8 +10,7 @@ ROOT=$(pwd)
 : "${APP_OWNER_EMAIL:?set APP_OWNER_EMAIL (the owner signs in with a code sent to it)}"
 if [[ "${APP_PUBLIC_URL:-}" == https://* ]] && [ "${APP_MAIL:-outbox}" = "outbox" ]; then echo "set APP_MAIL=cloudflare with CF_ACCOUNT_ID, CF_EMAIL_TOKEN and APP_MAIL_FROM: sign-in codes must be mailed on a public address"; exit 1; fi
 if [ -z "${DEEPSEEK_API_KEY:-}" ] && [ -z "${APP_MODEL:-}" ]; then echo "set DEEPSEEK_API_KEY (or APP_MODEL)"; exit 1; fi
-: "${KOKORO_WORKER_URL:?set KOKORO_WORKER_URL}"
-: "${KOKORO_WORKER_TOKEN:?set KOKORO_WORKER_TOKEN}"
+: "${ELEVENLABS_API_KEY:?set ELEVENLABS_API_KEY}"
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 need() { command -v "$1" >/dev/null 2>&1; }
 

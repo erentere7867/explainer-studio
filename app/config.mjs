@@ -44,8 +44,8 @@ export function loadConfig(env = process.env) {
     EXTRACT_MODEL: env.APP_EXTRACT || DEFAULT_LLM,
     AGENT_STEPS: Math.max(2, Number(env.APP_AGENT_STEPS) || 12),
     AGENT_IDLE_MS: Math.max(1, Number(env.APP_AGENT_IDLE_MIN) || 90) * 60e3,
-    /** The voice every lesson is recorded with. */
-    VOICE: { model: env.APP_TTS_MODEL || 'kokoro', name: env.APP_VOICE || 'af_heart' },
+    /** The voice every lesson is recorded with: a name from engine/tts.mjs. `fake` as the model makes silent lessons. */
+    VOICE: { model: env.APP_TTS_MODEL || 'elevenlabs', name: env.APP_VOICE || 'lauren' },
 
     /** Lessons made at the same time. */
     PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),

@@ -166,8 +166,8 @@ of it. `engine/lesson/prompts/stage.md` is the whole guide to it (the maker read
 **Where:** `author.js` is what that code can call (things, places, motion, `say`), and `record()`, which runs the parts and returns
 everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D space, tables, code, circuits, a calculation
 that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
-said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, Kokoro, every sentence cached). It also writes
-the lesson's sound, brought to -16 LUFS whatever the voice.
+said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, ElevenLabs v4 Turbo, every sentence cached). It also writes
+the lesson's sound, brought to -16 LUFS whatever the voice. **[voice.md](voice.md)** has the voices, what they cost and how words get their times: read it before you touch the voice.
 `timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; a lesson goes over to it
 once, however many pictures are taken of it. `inspect.js` finds there what a student could not read, brackets included (words on words, crossed by a line,
@@ -193,7 +193,7 @@ sound different; a finding whose quote stands nowhere in the lesson is let go. A
 the first two looks, is open. `notebook.mjs` writes a subject's page (notation, colours,
 recurring cases). `prompts/` holds what each is told. `examples/` has two lessons written by hand, which stand in the prompt:
 `determinants/` for a topic, and `two-blocks/` for a problem. They set the standard the maker copies, so a test holds
-them to what the workshop asks. The first is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice.
+them to what the workshop asks. The first is also what tests and `npm run try` play. `cli.mjs <folder> <voice>` records a finished lesson again with another voice (paid: [voice.md](voice.md)).
 
 **How:** the prompts set a high bar and explain the tools; they do not prescribe a form. A lesson on a path from zero (`zero` in its brief)
 is told that its students have no class, no exam and none of the field's words, and so are its readers (`brief.mjs`). When a lesson is weak, look at its

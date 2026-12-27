@@ -3,9 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { ffmpegPipe, readJsonSafe } from '../shared/fs.mjs';
 import { RATE, synthAll } from '../tts.mjs';
 
-const TAIL = 0.12, PAUSE = 0.2;
-/** The voice speaks at 190 words a minute; someone who explains, at about 160. */
-const PACE = 0.87;
 /** How loud a lesson is, in LUFS: what speech on a phone or tablet usually is. The voices themselves are about 9 dB quieter. */
 const LOUDNESS = -16;
 const plain = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -44,26 +41,14 @@ const long = (w) => { const digits = w.replace(/\D/g, '').length; return (digits
 /** A guess at the timing with no voice: enough to look at the lesson while it is being written. */
 export const guessed = (texts) => texts.map((x) => { const s = script(x); let t = 0; const at = s.words.map(({ w }) => { const from = t; t += long(w); return from; }); return timed(s, at, t); });
 
-/** Every clip slowed to a teacher's pace, its pitch kept: in one go, with a little silence between them to cut in. */
-async function slowed(clips) {
-  const pad = Buffer.alloc(Math.round(PAUSE * RATE) * 2), cuts = [];
-  let at = 0;
-  const joined = Buffer.concat(clips.flatMap((c) => { cuts.push([at + pad.length, at + pad.length + c.length]); at += pad.length + c.length; return [pad, c]; }).concat(pad));
-  const out = await ffmpegPipe(['-v', 'error', '-f', 's16le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0', '-af', `atempo=${PACE}`, '-f', 's16le', 'pipe:1'], joined, { stdout: true });
-  return cuts.map(([a, b]) => out.subarray(Math.round(a / 2 / PACE) * 2, Math.round(b / 2 / PACE) * 2));
-}
-
 /** The real voice: for every text { shown, dur, at(i), pcm }. */
-export async function spoken(texts, voice, { log } = {}) {
+export async function spoken(texts, voice, options) {
   if (voice.model === 'fake') return guessed(texts).map((x) => ({ ...x, pcm: Buffer.alloc(Math.round(x.dur * RATE) * 2) }));
-  const scripts = texts.map(script), files = await synthAll(scripts.map((s) => s.read), voice, { log });
-  const clips = await Promise.all(files.map(async (f) => {
-    const [pcm, heard] = await Promise.all([readFile(f), readJsonSafe(`${f}.words.json`, [])]), all = pcm.length / 2 / RATE;
-    const from = Math.max(0, (heard[0]?.[1] ?? 0) - 0.04), to = Math.min(all, (heard.at(-1)?.[2] ?? all) + TAIL); // the clip without the silence around it
-    return { pcm: pcm.subarray(Math.round(from * RATE) * 2, Math.round(to * RATE) * 2), heard: heard.map(([w, a]) => [w, (a - from) / PACE]), dur: (to - from) / PACE };
+  const scripts = texts.map(script), files = await synthAll(scripts.map((s) => s.read), voice, options);
+  return Promise.all(scripts.map(async (s, i) => {
+    const [pcm, heard] = await Promise.all([readFile(files[i]), readJsonSafe(`${files[i]}.words.json`, [])]), dur = pcm.length / 2 / RATE;
+    return timed(s, starts(s.words, heard, dur), dur, pcm);
   }));
-  const pcm = await slowed(clips.map((c) => c.pcm));
-  return scripts.map((s, i) => timed(s, starts(s.words, clips[i].heard, clips[i].dur), clips[i].dur, pcm[i]));
 }
 
 /** The whole lesson's sound: every clip at its moment, one gain for all of it, and only the peaks that gain would clip held down. */

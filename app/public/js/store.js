@@ -68,7 +68,7 @@ export function whyFailed(error) {
   if (/server restart/i.test(m)) return 'It was interrupted. Start it again.';
   if (/nothing happened for/i.test(m)) return 'It got stuck. Start it again.';
   if (/allowance is used|you have used your/i.test(m)) return m;
-  if (/tts|voice|narrat|speech|kokoro|audio/i.test(m)) return 'The sound could not be added. Try again in a minute.';
+  if (/tts|voice|narrat|speech|elevenlabs|audio/i.test(m)) return 'The sound could not be added. Try again in a minute.';
   if (/timed? ?out|ECONN|fetch failed|network|5\d\d/i.test(m)) return 'It took too long. Try again in a minute.';
   return 'Something went wrong. Try again.';
 }
