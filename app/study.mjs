@@ -15,7 +15,7 @@ export function createStudy({ learner, memory, ideas, names, jobs, lessons }) {
   /** `lang`: names in this language, for the student's own screens; the agent is given the English ones. */
   function look(user, tz = 0, lang = 'en') {
     const nameOf = (id) => names.shown(ideas.nameOf(id), lang), uid = uidOf(user), now = Date.now(), today = dayOf(tz, now), states = learner.states(uid), slips = learner.slips(uid), { courses, profile: { minutes, rest } } = memory.get(uid, tz);
-    const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id, course) => lessons.topic(uid, id, courses.find((c) => c.id === course)),
+    const plan = nextSteps({ states, slips, nameOf, today, now, minutes, rest, lessonOf: (id, course) => lessons.topic(id, courses.find((c) => c.id === course)),
       courses: courses.map((c) => { const e = upcoming(c.exams, today)[0]; return { id: c.id, name: c.name, ideas: c.ideas, exam: e && { date: e.date, label: examLabel(e) } }; }) });
     const inCourses = new Map();
     for (const c of courses) for (const id of c.ideas) inCourses.set(id, [...(inCourses.get(id) || []), c.id]);

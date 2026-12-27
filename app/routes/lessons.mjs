@@ -19,7 +19,7 @@ export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, n
   /** What the lesson page needs besides the lesson: what to know before it, its quiz, and what comes after it in the course. */
   function around(user, l) {
     const a = lessons.about(l), course = memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at = course ? course.ideas.indexOf(l.idea) : -1, next = at >= 0 ? course.ideas[at + 1] : null;
-    const named = (id) => ({ idea: id, name: names.shown(ideas.nameOf(id), memory.languageOf(user.id)), lesson: lessons.topic(user.id, id, course) });
+    const lang = memory.languageOf(user.id), named = (id) => ({ idea: id, name: names.shown(ideas.nameOf(id), lang), lesson: lessons.topic(id, course) });
     return { needs: (a.needIds || []).map(named), quiz: l.status === 'ready' ? a.quiz || [] : [], takeaway: a.takeaway || '', formulas: a.formulas || [], course: course?.id || null, next: next ? named(next) : null };
   }
 

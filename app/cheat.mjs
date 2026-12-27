@@ -9,7 +9,7 @@ export function cheatSheet(user, { jobs, study, ideas, lessons, course = null, j
     for (const x of j.questions) { const l = asked.find((y) => y.job === j.id && y.qid === x.id), a = l && lessons.about(lessons.get(l.id)); if (a) questions.push({ lesson: l.id, number: x.number, text: x.text, key: a.takeaway || '', answer: a.answer || '' }); }
   }
   return { title: course?.name || job.title || job.name || 'Cheat sheet', subject: job?.subject || '', exam: course?.exam || '', ready: course ? o.ready[course.id] ?? null : null,
-    ideas: list.map((id) => { const l = lessons.topic(user.id, id, course), a = l?.status === 'ready' ? lessons.about(lessons.get(l.id)) : {};
+    ideas: list.map((id) => { const l = lessons.topic(id, course), a = l?.status === 'ready' ? lessons.about(lessons.get(l.id)) : {};
       return { id, name: ideas.nameOf(id), key: a.takeaway || '', formulas: (a.formulas || []).slice(0, 4), lesson: l?.status === 'ready' ? l.id : null, status: standing.get(id)?.status || 'new', slips: o.slips.filter((s) => s.idea === id).map((s) => s.says) }; }),
     formulas: [...loose].slice(0, 30), constants: [...constants].slice(0, 24), traps: [...traps].slice(0, 12), questions };
 }
