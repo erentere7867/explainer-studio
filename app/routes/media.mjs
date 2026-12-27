@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
-import { access, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { reply, sendHtml, serveFile, warmFiles } from '../http.mjs';
+import { madeOnce } from '../jobs/media.mjs';
 
-const exists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|js\/welcome-boards\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
@@ -18,13 +18,6 @@ export function createMediaRoutes({ config, jobs, auth }) {
   // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, and what the first
   // page is made of (all that main.js imports, one through the other) is asked for at once instead of file after file.
   const PUBLIC = join(ROOT, 'app', 'public'), versions = new Map();
-  const inflightMedia = new Map();
-  const singleflight = (key, fn) => {
-    if (inflightMedia.has(key)) return inflightMedia.get(key);
-    const p = Promise.resolve().then(fn).finally(() => inflightMedia.delete(key));
-    inflightMedia.set(key, p);
-    return p;
-  };
   let shellHtml = null, shellFlight = null, watchOk = false;
   const invalidate = (rel) => {
     shellHtml = null;
@@ -128,14 +121,7 @@ export function createMediaRoutes({ config, jobs, auth }) {
       if (!job) return true;
       if (!job.file) return reply(res, 404, { error: 'no file' });
       const dir = join(DATA, 'jobs', job.id), cover = join(dir, 'cover.jpg');
-      if (!(await exists(cover))) {
-        await singleflight(cover, async () => {
-          if (await exists(cover)) return;
-          const tmp = `${cover}.${process.pid}.${Date.now()}.tmp.jpg`;
-          try { await jobs.makeCover(join(dir, job.file), tmp); if (await exists(tmp)) await rename(tmp, cover); }
-          finally { await unlink(tmp).catch(() => {}); }
-        });
-      }
+      await madeOnce(cover, (tmp) => jobs.makeCover(join(dir, job.file), tmp));
       await serveFile(req, res, cover, { maxAge: 86400 });
       return true;
     }

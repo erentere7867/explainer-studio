@@ -86,6 +86,8 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   const { data: made } = await lib.wait((e) => e.event === 'lesson' && e.data.status === 'ready');
   lib.close();
   assert.deepEqual([made.id, made.title, made.dur > 300], [gauss, "Gauss's law", true]);
+  const picture = async (name) => { const r = await call(`/lesson/${gauss}/${name}`); return [r.status, (await r.arrayBuffer()).byteLength]; }, [[, cover], ...thumbs] = await Promise.all([picture('cover.jpg'), picture('thumb.jpg'), picture('thumb.jpg')]);
+  for (const [status, size] of thumbs) assert.ok(status === 200 && size > 500 && size < 0.8 * cover, `a list is sent ${size} of ${cover} bytes`);
   const same = await post('/api/lessons', { topic: "gauss's law" }, 'other');
   assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing

@@ -64,7 +64,7 @@ export function uploadCard(j) {
 }
 /** A lesson the student opened. */
 export function lessonCard(l) {
-  return card({ path: `/l/${l.id}`, title: l.title, course: courseOfLesson(l), cover: l.status === 'ready' ? h('div', { class: 'cover board' }, h('img', { src: `/lesson/${l.id}/cover.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('play')) }), l.t > 5 && !l.done ? h('i', { class: 'seen-bar', style: { width: `${Math.min(100, (100 * l.t) / l.dur)}%` } }) : null) : h('div', { class: 'cover' }, icon(l.status === 'failed' ? 'help' : 'clock')),
+  return card({ path: `/l/${l.id}`, title: l.title, course: courseOfLesson(l), cover: l.status === 'ready' ? h('div', { class: 'cover board' }, h('img', { src: `/lesson/${l.id}/thumb.jpg`, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(icon('play')) }), l.t > 5 && !l.done ? h('i', { class: 'seen-bar', style: { width: `${Math.min(100, (100 * l.t) / l.dur)}%` } }) : null) : h('div', { class: 'cover' }, icon(l.status === 'failed' ? 'help' : 'clock')),
     chips: statusChip(l), facts: [l.dur ? `${Math.max(1, Math.round(l.dur / 60))} min` : null, l.of ? 'your own version' : null],
     more: moreButton(l.title, [{ label: 'Remove', icon: 'trash', onclick: () => confirmSheet({ title: 'Remove this lesson?', message: `“${l.title}” leaves your library${l.job || l.of ? ' for good' : '; you can open it again from its topic'}. What you learned from it stays.`, onConfirm: async () => { await removeLesson(l.id); toast('Removed.'); } }) }], 'Lesson') });
 }

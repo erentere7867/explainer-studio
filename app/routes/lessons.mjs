@@ -2,10 +2,11 @@
 import { join } from 'node:path';
 import { quotaCheck } from '../entitlements.mjs';
 import { readJson, reply, serveFile } from '../http.mjs';
+import { madeOnce } from '../jobs/media.mjs';
 import { clip } from '../sqlite.mjs';
 
 /** The lesson and its voice belong together, also after a new recording: asked for each time, sent only when changed. */
-const FILES = { 'lesson.json': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400' };
+const FILES = { 'lesson.json': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400', 'thumb.jpg': 'private, max-age=86400' };
 const round1 = (v) => Math.round(Number(v) * 10) / 10;
 /** A pen stroke as the page draws it, or null: [x, y, pressure] on the board's 1920×1080. */
 function cleanStroke(s) {
@@ -28,7 +29,9 @@ export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, n
     const [, fid, file] = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9.]+)$/.exec(p) || [];
     if (fid) {
       if (!FILES[file] || !lessons.canSee(uid, lessons.get(fid))) return reply(res, 404, { error: 'no such lesson' });
-      await serveFile(req, res, join(lessons.dirOf(fid), file), { cacheControl: FILES[file] });
+      const path = join(lessons.dirOf(fid), file);
+      if (file === 'thumb.jpg') await madeOnce(path, (tmp) => jobs.makeCover(join(lessons.dirOf(fid), 'cover.jpg'), tmp, 640)); // the cover as a list shows it
+      await serveFile(req, res, path, { cacheControl: FILES[file] });
       return true;
     }
     if (p === '/api/lessons') {

@@ -170,7 +170,7 @@ export function createJobManager({ config, db, sse, memory, ideas, stats = () =>
 
   return {
     get, canAccess, publicJob, listForUser, libraryPayload, setCourse, changed, createText, createUpload, deleteJob, runCmd, runEngine,
-    makeCover: (src, out) => makeCover(src, out, runCmd),
+    makeCover: (src, out, width) => makeCover(src, out, runCmd, width),
     requireJob(user, id, res, msg = 'not found') { const job = get(id); if (canAccess(user, job)) return job; send(res, 404, { error: msg }); return null; },
     prune: () => { db.pruneReads(); const have = new Set(db.jobIds()); return pruneOrphans(join(DATA, 'jobs'), (id) => live.has(id) || deleting.has(id) || have.has(id)); },
     close() { clearTimeout(announcing); for (const [id, timer] of saves) { clearTimeout(timer); const j = live.get(id); if (j) db.putJob(j); } killAll(); sse.closeAll(); },
