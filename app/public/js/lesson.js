@@ -16,7 +16,7 @@ const hint = (text) => { toast(text, 7000); document.querySelector('.toast').cla
 const hintOnce = (key, text) => { if (!pref(key, false)) { setPref(key, true); hint(text); } };
 
 export function lessonView(root, id) {
-  let P = null, film = null, st = { t: 0, dur: 0, playing: false, part: 0 }, around = { needs: [], quiz: [], next: null };
+  let P = null, film = null, asked = null, st = { t: 0, dur: 0, playing: false, part: 0 }, around = { needs: [], quiz: [], next: null };
   let shown = '', alive = true, dragging = false, calmTimer = 0, ending = null, lastSave = 0, tutorBeforeFocus = false, zoom = { scale: 1, x: 0, y: 0 }, pinchStart, cc = pref('es-cc', true);
   const cleanups = [() => { alive = false; }], lesson = () => lessonOf(id), phone = matchMedia('(max-width: 640px), (max-height: 500px)').matches;
 
@@ -161,9 +161,11 @@ export function lessonView(root, id) {
     return h('div', { class: 'building' }, h('div', { class: 'inner' }, pen, h('h3', {}, rich(l.title)), h('p', { class: 'hook' }, doing),
       h('p', {}, l.job || l.of ? 'It is being made for you, which takes about seven minutes.' : 'You are the first to open this one, so it is being made now, which takes about a quarter of an hour.', ' You can leave; you’ll be told when it’s ready.'), builtOn()));
   }
+  /** What stands around the lesson; asked for once by those who want it at the same time. */
+  const surroundings = () => (asked ||= api(`/api/lessons/${id}`).finally(() => { asked = null; }));
   async function load(l) {
     try {
-      const [f, a] = await Promise.all([api(`/lesson/${id}/lesson.json`), api(`/api/lessons/${id}`)]);
+      const [f, a] = await Promise.all([api(`/lesson/${id}/lesson.json`), surroundings()]);
       if (!alive) return;
       film = f; around = a;
     } catch (e) { shown = ''; screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
@@ -259,7 +261,7 @@ export function lessonView(root, id) {
   const leave = () => { flushInk(); if (P && st.t > 0) saveProgress(id, st.t); }, onHide = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', leave);
   cleanups.push(() => { leave(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', leave); });
-  api(`/api/lessons/${id}`).then((a) => { if (alive) { around = a; draw(); } }).catch(() => {});
-  draw(); cleanups.push(subscribe(draw));
+  surroundings().then((a) => { if (alive) { around = a; draw(); } }).catch(() => {});
+  fit(); draw(); cleanups.push(subscribe(draw));
   return () => cleanups.forEach((f) => f());
 }

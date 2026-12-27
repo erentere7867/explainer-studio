@@ -1,5 +1,5 @@
 // DOM helpers: h() builds elements safely (no untrusted HTML), svg()/icon()/scribble() draw fixed SVGs.
-import katex from './katex.js';
+import { setMath } from './katex.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs = {}) {
@@ -240,7 +240,7 @@ export function rich(raw = '') {
     if (!part) continue;
     if ((part.startsWith('$$') && part.endsWith('$$') && part.length > 4) || (part.startsWith('$') && part.endsWith('$') && part.length > 2)) {
       const n = part.startsWith('$$') ? 2 : 1, span = h('span', { class: 'tex' });
-      katex.render(part.slice(n, -n), span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
+      setMath(part.slice(n, -n), span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
       out.push(span);
       continue;
     }

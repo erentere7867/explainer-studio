@@ -10,13 +10,13 @@ const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|perfect-freehand\/dist\/esm)\/[\w./@-]+$/;
 const ENGINE = ['stage/player.js', 'stage/timeline.mjs', 'stage/space.mjs', 'shared/pen.mjs', 'shared/text.mjs'].map((f) => `/engine/${f}`); // the engine's modules that the app runs too
-const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js', '/js/plus.js'];
+const PEN = '/node_modules/perfect-freehand/dist/esm/index.mjs';
 
 export function createMediaRoutes({ config, jobs, auth }) {
   const { ROOT, DATA } = config;
 
-  // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, while
-  // modulepreload fetches only the core shell so heavy lesson-only modules load on demand.
+  // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, and what the first
+  // page is made of (all that main.js imports, one through the other) is asked for at once instead of file after file.
   const PUBLIC = join(ROOT, 'app', 'public'), versions = new Map();
   const inflightMedia = new Map();
   const singleflight = (key, fn) => {
@@ -51,17 +51,22 @@ export function createMediaRoutes({ config, jobs, auth }) {
     versions.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
     return v;
   };
-  const versioned = async (path) => `${path}?v=${await versionOf(join(PUBLIC, path))}`;
+  const fileOf = (path) => join(/^\/(engine|node_modules)\//.test(path) ? ROOT : PUBLIC, path), versioned = async (path) => `${path}?v=${await versionOf(fileOf(path))}`;
+  /** The modules this one needs before it runs, and theirs. */
+  async function needs(path, seen = new Set()) {
+    if (seen.has(path)) return seen;
+    seen.add(path);
+    for (const [, to] of (await readFile(fileOf(path), 'utf8')).matchAll(/^(?:import|export)\s[^'"]*?from '([./][^']+)'/gm)) await needs(new URL(to, `http://x${path}`).pathname, seen);
+    return seen;
+  }
   const buildShell = async () => {
     const modules = (await readdir(join(PUBLIC, 'js'))).filter((f) => f.endsWith('.js')).sort().map((f) => `/js/${f}`);
-    const map = Object.fromEntries(await Promise.all([...modules.map(async (m) => [m, await versioned(m)]), ...ENGINE.map(async (m) => [m, `${m}?v=${await versionOf(join(ROOT, m))}`])]));
-    const preload = PRELOAD_CORE.map((m) => map[m]).filter(Boolean);
+    const map = Object.fromEntries(await Promise.all([...modules, ...ENGINE, PEN].map(async (m) => [m, await versioned(m)])));
     const head = [`<script type="importmap">${JSON.stringify({ imports: map })}</script>`,
-      ...preload.map((m) => `<link rel="modulepreload" href="${m}">`)].join('\n');
-    return (await readFile(join(PUBLIC, 'index.html'), 'utf8'))
-      .replace('href="/css/app.css"', `href="${await versioned('/css/app.css')}"`)
-      .replace('src="/js/main.js"', `src="${map['/js/main.js']}"`)
-      .replace('</head>', `${head}\n</head>`);
+      ...[...await needs('/js/main.js')].map((m) => `<link rel="modulepreload" href="${map[m]}">`)].join('\n');
+    const page = await readFile(join(PUBLIC, 'index.html'), 'utf8'), named = /(?<=(?:href|src)=")\/(?:js|css|node_modules)\/[^"]+/g;
+    const at = Object.fromEntries(await Promise.all(page.match(named).map(async (f) => [f, await versioned(f)])));
+    return page.replace(named, (f) => at[f]).replace('</head>', `${head}\n</head>`);
   };
   const appShell = async () => {
     if (watchOk && shellHtml) return shellHtml;

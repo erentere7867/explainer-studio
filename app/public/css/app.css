@@ -10,6 +10,9 @@
 @font-face { font-family: 'Host Grotesk'; font-weight: 600; font-display: swap; src: url(/fonts/host-grotesk-latin-ext-600.woff2) format('woff2'); unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0; }
 @font-face { font-family: 'Host Grotesk'; font-weight: 700; font-display: swap; src: url(/fonts/host-grotesk-latin-700.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'Host Grotesk'; font-weight: 700; font-display: swap; src: url(/fonts/host-grotesk-latin-ext-700.woff2) format('woff2'); unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0; }
+/* Stands in with the same widths and heights while Host Grotesk comes, so that nothing moves when it is here. */
+@font-face { font-family: 'Host Grotesk Stand-in'; font-weight: 400 500; src: local('Arial'), local('ArialMT'), local('Liberation Sans'); size-adjust: 103.2%; ascent-override: 98.9%; descent-override: 31%; line-gap-override: 0%; }
+@font-face { font-family: 'Host Grotesk Stand-in'; font-weight: 600 700; src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'); size-adjust: 96.2%; ascent-override: 106%; descent-override: 33.3%; line-gap-override: 0%; }
 
 /* Inter: the face lessons are written in. */
 @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(/node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -29,7 +32,7 @@
   --touch: 44px; --bar: 52px; --tutor-w: 360px; --chapters-h: 56px; --nav-h: 52px; --w-read: 720px; --w-wide: 1000px;
   --ease: cubic-bezier(.2, .7, .2, 1); --spring: cubic-bezier(.16, 1, .3, 1); --soft: cubic-bezier(.32, .72, .24, 1); --fast: 150ms; --med: 220ms; --slow: 280ms;
   --board: #000;
-  --sans: 'Host Grotesk', system-ui, -apple-system, sans-serif;
+  --sans: 'Host Grotesk', 'Host Grotesk Stand-in', system-ui, -apple-system, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
@@ -555,7 +558,8 @@ a.item { text-decoration: none; }
 .num.unverified { border-bottom: 2px dotted var(--warn); cursor: help; }
 .msg-ctx { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
 .msg-photo { display: block; max-width: 100%; max-height: 180px; border-radius: var(--r-sm); object-fit: cover; margin-bottom: 6px; }
-.caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -2px; background: var(--ink); animation: blink 1s steps(2) infinite; }
+/* where the answer is being written: at the end of its last line */
+.msg-body.live > :last-child:not(ul, ol)::after, .msg-body.live > :is(ul, ol):last-child > li:last-child::after { content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -2px; background: var(--ink); animation: blink 1s steps(2) infinite; }
 .typing, .dots { display: inline-flex; gap: 4px; padding: 4px 0; }
 .typing i, .dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .4; animation: bob 1s infinite; }
 .typing i:nth-child(2), .dots i:nth-child(2) { animation-delay: .15s; }
@@ -946,6 +950,7 @@ label.set-row { cursor: pointer; }
 .onb-box input::placeholder { color: var(--muted); }
 .onb-box .send { background: var(--surface-2); color: var(--ink); }
 
+@media (max-height: 700px) { .onb[data-at=exams] .onb-note { display: none; } } /* a small phone shows the whole month */
 .onb-cal { max-width: 420px; margin-top: var(--s3); }
 .onb-cal header { display: flex; align-items: center; justify-content: space-between; margin-inline: -10px; }
 .onb-cal header button:disabled { opacity: .25; }

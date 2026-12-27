@@ -25,8 +25,10 @@ export function friendly(e) {
   return m || 'That did not work. Try again.';
 }
 
-export async function apiFetch(path, opts = {}) {
-  const r = await fetch(path, opts);
+/** The page asked for the first things itself, before any code was here (index.html). Each answer is used once. */
+function early(path) { const r = window.early?.[path]; if (r) delete window.early[path]; return r; }
+export async function apiFetch(path, opts = null) {
+  const r = await ((!opts && early(path)) || fetch(path, opts || {}));
   if (r.status === 401) { signedOut(); throw new Error('signed out'); }
   return r;
 }
@@ -35,7 +37,7 @@ function refusal(r, { error }) {
   if (r.status === 402) window.dispatchEvent(new CustomEvent('limit', { detail: error }));
   return Object.assign(new Error(error || `request failed (${r.status})`), { refused: true, limit: r.status === 402 });
 }
-export async function api(path, opts = {}) {
+export async function api(path, opts = null) {
   const r = await apiFetch(path, opts);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw refusal(r, j);
@@ -188,7 +190,7 @@ export const setSetting = (k, v) => { values[k] = v; setPref(KEY, values); };
 
 export async function loadAccount() {
   try {
-    const r = await fetch('/api/account');
+    const r = await (early('/api/account') || fetch('/api/account'));
     const data = r.ok ? await r.json().catch(() => null) : null;
     if (!data) return null;
     store.account = data; emit(); return data;

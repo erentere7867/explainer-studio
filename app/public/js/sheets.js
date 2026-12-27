@@ -1,5 +1,4 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
-import { comeBack, openDevTools } from './dev.js';
 import { calm, fill, h, icon, item, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
@@ -39,6 +38,8 @@ export function sheet({ title, body, foot, label, cls = '', modal = true, onClos
   return close;
 }
 
+/** Does what a tap asked for; what went wrong is said in a line at the foot. Whether it worked. */
+export const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
 export function confirmSheet({ title, message, cancel = 'Keep it', confirm = 'Remove', disabled = false, onConfirm }) {
   const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
   const goBtn = h('button', { class: 'btn primary', disabled, onclick: async () => {
@@ -203,6 +204,7 @@ function passwordSheet({ hasPassword, email, onSaved }) {
   setTimeout(() => (cur || next).focus(), 80);
 }
 
+const dev = () => import('./dev.js');
 export function openAccountSheet() {
   const box = h('div', { class: 'list account' });
   const away = (f) => () => { close(); f(); };
@@ -216,7 +218,7 @@ export function openAccountSheet() {
       isOwner ? null : planPart(acc, () => close()),
       h('div', { class: 'group' }, h('h3', {}, 'So far'), h('div', { class: 'stats' }, stat(study?.streak, 'days in a row'), stat(store.lessons.filter((l) => l.done).length, 'lessons watched'),
         stat(study?.ideas.reduce((n, x) => n + x.tries, 0), 'questions answered'), stat(study?.ideas.filter((x) => x.status === 'secure').length, 'topics secure'))),
-      h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(openDevTools)) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', comeBack) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
+      h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(() => dev().then((m) => m.openDevTools()))) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', () => dev().then((m) => m.comeBack())) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
         link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, email: acc.user.email, onSaved: draw })),
         h('a', { class: 'item', href: '/api/account/export', download: 'grademaxx-data.json' }, h('span', { class: 'what' }, h('b', {}, 'Download my data')))),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn secondary sm', onclick: logout }, 'Sign out'), isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => {

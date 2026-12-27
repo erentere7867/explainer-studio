@@ -2,7 +2,7 @@
 // ideas, a course, a lesson's upload or a topic goes straight to its questions.
 import { fill, fmt, h, icon, item, plural, scribble, skel, toast } from './dom.js';
 import { go } from './main.js';
-import { countdown, learnButton, nextExam, practicePath, runStep, stepName } from './plan.js';
+import { countdown, learnButton, nextExam, practicePath, runStep, slipList, stepName } from './plan.js';
 import { practiceNow } from './study.js';
 import { openHelp } from './help.js';
 import { answerIn, choices, playRound } from './quiz.js';
@@ -146,6 +146,3 @@ export function practiceView(root, params) {
   if (!store.study) fill(body, skel(140));
   return () => { alive = false; clearInterval(timer); off(); };
 }
-
-/** Slips in the student's own words, with practice on the idea behind each. */
-export const slipList = (slips) => h('div', { class: 'list' }, slips.map((s) => item({ title: `You ${s.says}`, sub: `${s.name}${s.count > 1 ? `, ${s.count} times` : ''}`, end: h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [s.idea] })) }, 'Practise') })));

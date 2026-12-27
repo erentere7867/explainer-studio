@@ -71,3 +71,5 @@ const run = (s) => (e) => { const b = e.currentTarget; b.disabled = true; Promis
 export const stepRow = (s, { lead } = {}) => item({ lead, title: stepName(s), sub: stepHow(s), end: `${s.minutes} min`, onclick: run(s) });
 
 export const learnButton = (idea, name, courseId = null, cls = 'btn secondary sm') => h('button', { class: cls, onclick: (e) => { const b = e.currentTarget; b.disabled = true; learn({ idea, courseId }).then(() => { b.disabled = false; }); } }, icon('play'), `Teach me ${name}`);
+/** Slips in the student's own words, with practice on the idea behind each. */
+export const slipList = (slips) => h('div', { class: 'list' }, slips.map((s) => item({ title: `You ${s.says}`, sub: `${s.name}${s.count > 1 ? `, ${s.count} times` : ''}`, end: h('button', { class: 'btn secondary sm', onclick: () => go(practicePath({ ideas: [s.idea] })) }, 'Practise') })));

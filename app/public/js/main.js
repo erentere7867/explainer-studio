@@ -1,17 +1,10 @@
 // Client router, the way around the app (tabs or a sidebar), and what is listened to everywhere.
 import { agentView } from './agent.js';
-import { calendarView } from './calendar.js';
-import { cheatView } from './cheat.js';
 import { courseView, coursesView, editCourses, pie, readyOf } from './courses.js';
 import { brand, enter, fill, h, icon, toast } from './dom.js';
 import { homeView, uploadView } from './home.js';
 import { setLanguage } from './i18n.js';
-import { lessonView } from './lesson.js';
-import { memoryView } from './memory.js';
-import { welcomeView } from './onboarding.js';
 import { helpFoot, leaveHelp } from './help.js';
-import { practiceView } from './practice.js';
-import { sheetView } from './sheet.js';
 import { countdown, daysTo, examLabel } from './plan.js';
 import { openPlus } from './plus.js';
 import { openAccountSheet } from './sheets.js';
@@ -71,32 +64,45 @@ export function go(path, { replace = false } = {}) {
 function route() {
   try { show(); } catch (e) { if (!dropKept()) throw e; show(); }
 }
+// Pages whose code comes when they are first opened, or right after the first page stands.
+const LATER = { lesson: () => import('./lesson.js'), practice: () => import('./practice.js'), calendar: () => import('./calendar.js'), sheet: () => import('./sheet.js'), cheat: () => import('./cheat.js'), memory: () => import('./memory.js'), onboarding: () => import('./onboarding.js') };
+const here = {}, bring = async (name) => { here[name] ||= await LATER[name](); };
+let shows = 0;
+
 function show() {
-  const [path, query = ''] = (location.hash.slice(1) || '/').split('?'), params = new URLSearchParams(query);
+  const [path, query = ''] = (location.hash.slice(1) || '/').split('?'), params = new URLSearchParams(query), at = path.split('/')[1] || 'home', turn = ++shows;
   leave?.(); leave = null; leaveHelp();
   document.getElementById('layer').replaceChildren();
   document.querySelectorAll('.toast, .menu').forEach((x) => x.remove());
   document.querySelectorAll('.popover').forEach((x) => x.close?.());
-  let m, welcome = false, onHome = false;
   useKept(path === '/');
-  if ((m = /^\/l\/([a-f0-9]{12})$/.exec(path))) leave = lessonView(app, m[1]);
-  else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) leave = uploadView(app, m[1], params);
-  else if ((m = /^\/s\/([a-f0-9]{12})$/.exec(path))) leave = sheetView(app, m[1]);
-  else if ((m = /^\/cheat\/course\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1], { course: true });
-  else if ((m = /^\/cheat\/([a-f0-9]{12})$/.exec(path))) leave = cheatView(app, m[1]);
-  else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) leave = courseView(app, m[1]);
-  else if (path === '/courses') leave = coursesView(app);
-  else if (path === '/study') leave = studyView(app);
-  else if (path === '/calendar') leave = calendarView(app, params);
-  else if (path === '/a') leave = agentView(app);
-  else if (path === '/practice') leave = practiceView(app, params);
-  else if (store.memory && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded))) { leave = welcomeView(app, params); welcome = true; }
-  else if (store.memory && path === '/memory') leave = memoryView(app);
-  else { leave = homeView(app); onHome = path !== '/welcome'; }
-  app.dataset.view = path.split('/')[1] || 'home';
-  if (!welcome && !app.querySelector('.agent-foot')) app.append(helpFoot(app.dataset.view) || '');
-  enter(app);
-  drawNav(welcome ? 'welcome' : onHome ? 'home' : app.dataset.view);
+  const welcome = Boolean(store.memory) && (path === '/welcome' || (path === '/' && !store.memory.profile.onboarded));
+  const place = (view, name = at) => {
+    drawNav(welcome ? 'welcome' : name); // first, because it says how much room the page has
+    leave = view();
+    app.dataset.view = at;
+    if (!welcome && !app.querySelector('.agent-foot')) app.append(helpFoot(at) || '');
+    enter(app);
+  };
+  /** Until its code is here, the page before stays on the screen. */
+  const later = (name, view) => {
+    if (here[name]) return place(() => view(here[name]));
+    bring(name).then(() => { if (turn === shows) place(() => view(here[name])); }, (e) => { console.error(e); if (turn === shows) place(() => { fill(app, h('main', { class: 'page' }, h('div', { class: 'rest-day' }, h('h2', {}, 'This page did not load'), h('p', {}, 'Check your internet and try again.'), h('button', { class: 'btn secondary', onclick: () => location.reload() }, 'Try again')))); }); });
+  };
+  let m;
+  if ((m = /^\/l\/([a-f0-9]{12})$/.exec(path))) later('lesson', (x) => x.lessonView(app, m[1]));
+  else if ((m = /^\/u\/([a-f0-9]{12})$/.exec(path))) place(() => uploadView(app, m[1], params));
+  else if ((m = /^\/s\/([a-f0-9]{12})$/.exec(path))) later('sheet', (x) => x.sheetView(app, m[1]));
+  else if ((m = /^\/cheat\/(course\/)?([a-f0-9]{12})$/.exec(path))) later('cheat', (x) => x.cheatView(app, m[2], { course: Boolean(m[1]) }));
+  else if ((m = /^\/c\/([a-f0-9]{12}|none)$/.exec(path))) place(() => courseView(app, m[1]));
+  else if (path === '/courses') place(() => coursesView(app));
+  else if (path === '/study') place(() => studyView(app));
+  else if (path === '/calendar') later('calendar', (x) => x.calendarView(app, params));
+  else if (path === '/a') place(() => agentView(app));
+  else if (path === '/practice') later('practice', (x) => x.practiceView(app, params));
+  else if (welcome) later('onboarding', (x) => x.welcomeView(app, params));
+  else if (store.memory && path === '/memory') later('memory', (x) => x.memoryView(app));
+  else place(() => homeView(app), path === '/welcome' ? at : 'home');
 }
 
 addEventListener('popstate', route);
@@ -125,7 +131,10 @@ function fitHomeScreenApp() {
 }
 fitHomeScreenApp();
 addEventListener('resize', fitHomeScreenApp);
-addEventListener('load', () => navigator.serviceWorker?.register('/sw.js').catch(() => {})); // opens the app from this device next time
+addEventListener('load', async () => {
+  for (const name of Object.keys(LATER)) await bring(name).catch(() => {});
+  navigator.serviceWorker?.register('/sw.js').catch(() => {}); // opens the app from this device next time
+});
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 route();
 listen();

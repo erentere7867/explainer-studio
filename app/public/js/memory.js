@@ -1,9 +1,10 @@
 // What the tutor knows about the student (#/memory), and the fields the first run shares with it.
 import { country } from './catalog.js';
-import { fill, h, icon, localDay, toast } from './dom.js';
+import { fill, h, icon, localDay } from './dom.js';
 import { go } from './main.js';
+import { attempt } from './sheets.js';
 import { topBar } from './top.js';
-import { addCourse, addPreference, dropCourse, dropPreference, friendly, saveProfile, setCourse, store } from './store.js';
+import { addCourse, addPreference, dropCourse, dropPreference, saveProfile, setCourse, store } from './store.js';
 
 const YEARS = {
   'high-school': country().years.map(([name, n]) => [n, name]),
@@ -11,7 +12,6 @@ const YEARS = {
 };
 const SUBS = { tr: 'Terms stay in English' };
 export const profile = () => store.memory.profile;
-export const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
 
 function choices(label, key, items, { clearable = false, onChange } = {}) {
   const box = h('div', { class: `opts n${items.length}`, role: 'group', 'aria-label': label });

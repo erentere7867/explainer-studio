@@ -101,7 +101,10 @@ bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the
   what stands on the page, and a practice question goes as `place.question`, to which the server adds its solution (`forTutor` in `practice.mjs`).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
-  tricks.
+  tricks. The page names every module `main.js` needs, so they come side by side; a page not everyone opens (`LATER` in `main.js`)
+  comes when it is opened, or once the first page stands. Don't import one of those from a module Home uses: it would come with Home.
+  `index.html` itself asks for the account, the memory and the plan, beside the code; `store.js` takes these answers. KaTeX comes last
+  (`katex.js`): a formula drawn before it is here is set when it comes.
 - Opening the app again does not wait for the network. `sw.js` keeps the app's page with the files it names (never an API
   answer) and answers `/` with it while it fetches the server's page for the next time. So the first open after a deploy
   still runs the version before it: an API change must work with the last version's client. `store.js` keeps what Home shows
@@ -126,7 +129,8 @@ bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. A round left less than a day ago is gone on with
-  (`isLeft`): the same questions as they were, nothing written again. When a course has a past exam or
+  (`isLeft`): the same questions as they were, nothing written again. A mock exam under way stays on the device instead (`EXAM` in
+  `practice.js`), with its answers and its clock. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
   The rest of the bank is written before anyone asks (`prepare`): a round's worth at the student's level when they open an idea's lesson, and one level
@@ -159,7 +163,8 @@ bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the
 - Plans and limits are decided only in `entitlements.mjs`. Never let a route change a plan.
 
 **The agent, and what keeps it cheap:** a request is always the fixed prompt and tools, a card about the student, then the
-conversation, so the provider's cache covers all but the last message. Never put anything that changes (the date, a due
+conversation, so the provider's cache covers all but the last message. A turn runs to its end even when the connection goes (leaving the
+page, a locked phone): the page finds the answer with GET. Only the student stops it (`/api/agent/stop`), and one message can wait for the answer under way. Never put anything that changes (the date, a due
 count) into the prompt or rewrite an earlier message. What changed since the card was written is said once, as an
 `[UPDATE]` in the next message. When the student is idle for 90 minutes, or the conversation is too long, the wrap-up
 writes what lasts into the notes, sums the rest up in a few lines and starts a new window with a new card. A tool

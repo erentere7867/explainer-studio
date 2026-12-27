@@ -71,17 +71,19 @@ function usageSince(id) {
   } finally { d.close(); }
 }
 
+/** Sends in a text or a file and waits until it is read. Its id. */
+async function sendIn({ text, file }) {
+  const form = new FormData();
+  if (file) form.set('file', new Blob([readFileSync(join(ROOT, file))], { type: 'image/jpeg' }), file.split('/').pop()); else form.set('text', text);
+  const { id } = await json('/api/jobs', { method: 'POST', form });
+  for (let j; j?.status !== 'ready'; await sleep(200)) { j = (await json('/api/jobs')).jobs.find((x) => x.id === id); if (j.status === 'failed') throw new Error(`reading failed: ${j.error}`); }
+  return id;
+}
+
 // ---- a lesson, from being asked for to being ready ------------------------------------------------------------------
 async function lessonCase({ id, topic, text, file }) {
   const t0 = performance.now(), usage0 = lastUsageId(), mins = () => round((performance.now() - t0) / 60e3, 1);
-  let ask = { topic };
-  if (!topic) {
-    const form = new FormData();
-    if (file) form.set('file', new Blob([readFileSync(join(ROOT, file))], { type: 'image/jpeg' }), file.split('/').pop()); else form.set('text', text);
-    const { id: job } = await json('/api/jobs', { method: 'POST', form });
-    for (let j; j?.status !== 'ready'; await sleep(200)) { j = (await json('/api/jobs')).jobs.find((x) => x.id === job); if (j.status === 'failed') throw new Error(`reading failed: ${j.error}`); }
-    ask = { job, qid: 'q01' };
-  }
+  const ask = topic ? { topic } : { job: await sendIn({ text, file }), qid: 'q01' };
   let { lesson } = await json('/api/lessons', { method: 'POST', body: ask });
   while (!['ready', 'failed'].includes(lesson.status)) { await sleep(500); ({ lesson } = await json(`/api/lessons/${lesson.id}`)); }
   return { id, ok: lesson.status === 'ready', error: lesson.error, lesson: lesson.id, title: lesson.title, took: mins(), long: round((lesson.dur || 0) / 60, 1), parts: lesson.parts?.length, ...usageSince(usage0) };
@@ -107,10 +109,12 @@ async function practiceCase({ id, topic, count }) {
   return { id, ok: !error && graded?.status === 200, error, first, questions: questions.map((q) => q.text), ...r };
 }
 
-/** One conversation, turn by turn. A turn may say which events must come (`expect`) and which must not (`never`). */
-async function chatCase({ id, turns }) {
+/** One conversation, turn by turn, after they sent in `upload`. A turn may say which events must come (`expect`) and which must not
+ *  (`never`), and what the answer has to hold (`match`). */
+async function chatCase({ id, upload, turns }) {
   const out = [];
-  for (const { say, expect = [], never = [] } of turns) {
+  if (upload) await sendIn({ text: upload });
+  for (const { say, expect = [], never = [], match } of turns) {
     const seen = new Set();
     let text = '', first = null, error = null;
     const r = await streamed('/api/agent', { message: say, zone: 'Europe/Istanbul', tz: -180 }, (e, at) => {
@@ -120,7 +124,7 @@ async function chatCase({ id, turns }) {
       if (e.type === 'cards') text += `[${e.cards.map((x) => x.type).join(', ')}]`;
       if (e.type === 'error') error = e.error;
     });
-    error ||= !text.trim() ? 'no answer' : expect.some((x) => !seen.has(x)) ? `expected ${expect}, got ${[...seen]}` : never.some((x) => seen.has(x)) ? `got ${never}` : null;
+    error ||= !text.trim() ? 'no answer' : expect.some((x) => !seen.has(x)) ? `expected ${expect}, got ${[...seen]}` : never.some((x) => seen.has(x)) ? `got ${never}` : match && !new RegExp(match, 'i').test(text) ? `the answer does not hold ${match}` : null;
     out.push({ say, ok: !error, error, first, text, ...r });
   }
   return { id, ok: out.every((t) => t.ok), usd: round(out.reduce((n, t) => n + t.usd, 0), 5), turns: out };

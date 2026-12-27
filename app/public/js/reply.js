@@ -1,6 +1,6 @@
 // Safe Markdown + $TeX$ renderer for tutor, quiz, agent, and cheat sheet text (DOM elements only, never HTML).
 import { raised } from '/engine/shared/text.mjs';
-import katex from './katex.js';
+import { setMath } from './katex.js';
 import { h } from './dom.js';
 
 // A formula is typeset once and copied after that: an answer that streams in is rendered again for every few words.
@@ -10,7 +10,7 @@ function tex(src, display = false) {
   const key = `${display} ${src}`;
   if (!typeset.has(key)) {
     const span = h('span', { class: display ? 'tex display' : 'tex' });
-    katex.render(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
+    setMath(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
     if (typeset.size >= 200) typeset.clear();
     typeset.set(key, span);
   }
@@ -121,16 +121,15 @@ function patch(parent, olds, news) {
 
 /** Coalesces streaming updates on rAF. Only the paragraphs that changed are rendered, and only what changed in them is redrawn. */
 export function createStreamRenderer(container, renderFn = renderReply) {
-  let shown = [], end = [], raf = 0, last = null; // `shown`: each paragraph and its nodes; `end`: what trails them
-  function drawNow(pieces, { trailing = null, onDraw = null } = {}) {
+  let shown = [], raf = 0, last = null; // `shown`: each paragraph and its nodes
+  function drawNow(pieces, { onDraw = null } = {}) {
     const chunks = splitParagraphs(pieces).map((chunk) => ({ chunk, sig: JSON.stringify(chunk) }));
     let same = 0;
     while (same < shown.length && shown[same].sig === chunks[same]?.sig) same++;
     const fresh = chunks.slice(same).map(({ chunk, sig }) => ({ sig, nodes: renderFn(chunk) }));
-    const nodes = patch(container, [...shown.slice(same).flatMap((x) => x.nodes), ...end], [...fresh.flatMap((x) => x.nodes), ...(trailing ? [trailing] : [])]);
+    const nodes = patch(container, shown.slice(same).flatMap((x) => x.nodes), fresh.flatMap((x) => x.nodes));
     for (const x of fresh) x.nodes = nodes.splice(0, x.nodes.length);
     shown = [...shown.slice(0, same), ...fresh];
-    end = nodes;
     onDraw?.();
   }
   return {

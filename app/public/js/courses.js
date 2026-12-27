@@ -6,9 +6,7 @@ import { examSheet } from './exam-sheet.js';
 import { fill, h, icon, item, menu, plural, toast } from './dom.js';
 import { lessonCard, uploadCard } from './home.js';
 import { go } from './main.js';
-import { coursesEditor } from './memory.js';
-import { countdown, dayText, daysTo, examLabel, practicePath } from './plan.js';
-import { slipList } from './practice.js';
+import { countdown, dayText, daysTo, examLabel, practicePath, slipList } from './plan.js';
 import { confirmSheet, openIdea, renamePrompt, sheet } from './sheets.js';
 import { STATUS, addIdeas, colourOf, courseOf, courseOfLesson, dropCourse, friendly, ideaOf, loadStudy, setCourse, store, subscribe } from './store.js';
 import { topBar } from './top.js';
@@ -24,7 +22,7 @@ const stepsText = (c) => `${stepsDone(c)} of ${plural(c.covers.length, 'step')} 
 /** How far a course is, in percent: ready for its exam, or along its path from zero. */
 export const readyOf = (c) => (c.path ? Math.round((100 * stepsDone(c)) / c.covers.length) : store.study?.ready[c.id]);
 
-export function editCourses() { const close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] }); }
+export async function editCourses() { const { coursesEditor } = await import('./memory.js'), close = sheet({ title: 'Your courses', body: coursesEditor(), foot: [h('button', { class: 'btn primary', onclick: () => close() }, 'Done')] }); }
 
 function courseRow(c) {
   const ready = readyOf(c), next = c.exams.find((e) => daysTo(e.date) >= 0);

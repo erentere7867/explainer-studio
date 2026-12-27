@@ -18,14 +18,16 @@
 <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/caveat/600.css">
 <link rel="stylesheet" href="/node_modules/@fontsource/jetbrains-mono/500.css">
-<script>try { const t = localStorage.getItem('es-theme'); if (t !== 'system') document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }</script>
+<script>try { const t = localStorage.getItem('es-theme'); if (t !== 'system') document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }
+// What every page needs is asked for now, beside the code that will draw it (store.js takes these answers).
+const tz = new Date().getTimezoneOffset(); window.early = Object.fromEntries(['/api/account', `/api/memory?tz=${tz}`, `/api/study?tz=${tz}`].map((p) => { const r = fetch(p); r.catch(() => {}); return [p, r]; }));</script>
 </head>
 <body>
 <nav id="nav" class="nav" aria-label="Main" hidden></nav>
 <div id="app" class="app"></div>
 <div id="layer"></div>
+<script type="module" src="/js/main.js"></script>
 <script defer src="/node_modules/katex/dist/katex.min.js"></script>
 <script defer src="/node_modules/katex/dist/contrib/mhchem.min.js"></script>
-<script type="module" src="/js/main.js"></script>
 </body>
 </html>

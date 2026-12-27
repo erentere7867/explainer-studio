@@ -457,7 +457,8 @@ step('the app opens again from this device, and only for the student who is sign
     await as_('fresh');
     await openKept();
     // On the device: the page and its own files, and what Home shows; no answer of the API, no email.
-    assert.deepEqual((await shell()).filter((u) => u !== '/' && !/^\/(js|css|engine)\/[\w./-]+\?v=[0-9a-f]{10}$/.test(u)), []);
+    assert.deepEqual((await shell()).filter((u) => u !== '/' && !/^\/(js|css|engine|node_modules)\/[\w./@-]+\?v=[0-9a-f]{10}$/.test(u)), []);
+    assert.ok((await shell()).some((u) => /katex\.min\.js/.test(u)) && (await shell()).some((u) => /perfect-freehand/.test(u))); // all it needs without a connection
     assert.doesNotMatch(await kept(), /test\.test/);
     // Without a connection it still opens, on Home; a page that needs more than was kept shows none of it.
     await ctx.setOffline(true);

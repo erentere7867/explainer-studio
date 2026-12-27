@@ -68,7 +68,7 @@ export function createToday() {
   const head = h('header'), week = h('div', { class: 'home-week' }), plan = h('div', { class: 'home-plan' }), el = h('section', { 'aria-label': 'Today' }, head, week, plan);
   let key = '';
   const load = () => {
-    fill(plan, skel(120));
+    head.className = 'home-head'; fill(head, skel(88)); fill(week, skel(72)); fill(plan, skel(180)); // each where it will stand, so nothing moves
     loadStudy().then(draw).catch(() => { if (!store.study) fill(plan, h('div', { class: 'rest-day' }, h('p', {}, 'Your plan didn’t load.'), h('button', { class: 'btn secondary', onclick: load }, 'Try again'))); });
   };
   if (!store.study) load();

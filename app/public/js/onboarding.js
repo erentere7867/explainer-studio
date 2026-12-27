@@ -7,9 +7,8 @@ import { calm, fill, h, icon, localDay, menu, workPhoto } from './dom.js';
 import { LOOKS } from './first-looks.js';
 import { capital, language, low, matches, setLanguage, t } from './i18n.js';
 import { go } from './main.js';
-import { attempt } from './memory.js';
 import { dayText, daysTo, learn, pairs, runStep, stepName } from './plan.js';
-import { upload } from './sheets.js';
+import { attempt, upload } from './sheets.js';
 import { addCourse, addExam, apiJson, colourOf, dropCourse, editExam, friendly, ideaOf, job as jobOf, loadMemory, loadStudy, moveJob, removeExam, saveProfile, setMet, store, subscribe } from './store.js';
 import { drawBoard } from './welcome-boards.js';
 

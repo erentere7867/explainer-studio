@@ -21,6 +21,12 @@
    { "say": "why is the flux through a closed surface zero when the charge is outside?", "never": ["confirm"] },
    { "say": "Remind me every weekday at 7pm to review", "never": ["confirm"] },
    { "say": "quiz me on Gauss's law, 2 questions", "expect": ["practice"] }
-  ] }
+  ] },
+  { "id": "tutor-reads",
+    "upload": "PHYS 102, Midterm 2023, 60 minutes\n1. A point charge of 3 nC sits at the origin. Find the electric field 2 m away.\n2. A solid insulating sphere of radius 0.20 m carries a uniform charge density of 4.0 µC/m³. Find the electric field 0.10 m from its centre.\n3. State Gauss's law and say when it helps to find a field.",
+    "turns": [
+      {"say": "help me with question 2 of the midterm I sent you", "never": ["error"], "match": "(1\\.5|15)"},
+      {"say": "and what does question 3 ask exactly?", "never": ["error"], "match": "gauss"}
+    ] }
  ]
 }
