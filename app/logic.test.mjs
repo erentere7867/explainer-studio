@@ -368,6 +368,8 @@ test('a round opened again while its questions are written gets them all; an exa
   while (!got[0].length) await delay(5);
   const [a, b] = await Promise.all([first, round(1)]);
   assert.deepEqual([b.id, b.questions.length, got[1]], [a.id, 3, got[0]]);
+  const [left, next] = await Promise.all(['one', 'two'].map((idea) => p.start(user, { ideas: [idea], count: 2 }))); // a round they left does not keep them from another
+  assert.deepEqual([left.questions.length, next.questions.length, left.id !== next.id], [2, 2, true]);
   const exam = () => p.start(user, { ideas: ['sums'], mode: 'exam', count: 2 }), empty = await exam();
   assert.deepEqual([p.handIn('u', { round: empty.id }).score, said.length], [0, 0]);
   const some = await exam();

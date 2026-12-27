@@ -147,8 +147,10 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     const missing = count - asked(round).length;
     if (missing > 0 && !signal?.aborted) {
       if (!ok.ok) { if (!round.questions.length) throw httpError(ok.status, ok.error); }
-      else if (busy.has(uid)) { if (!round.questions.length) throw httpError(409, 'Questions are still being made; wait for them to finish.'); }
       else {
+        const other = busy.get(uid); // a round they left is still being written: this one comes after it
+        if (other?.next) throw httpError(409, 'Questions are still being made; wait for them to finish.');
+        if (other) { other.next = true; await other.done; }
         const has = new Set(round.questions.map((x) => x.idea)), wanted = [...about.filter((id) => !has.has(id)), ...about.filter((id) => has.has(id))].slice(0, 6);
         const { promise: done, resolve: free } = Promise.withResolvers();
         busy.set(uid, { round: round.id, on: wanted, done });

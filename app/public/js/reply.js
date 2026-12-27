@@ -11,6 +11,7 @@ function tex(src, display = false) {
   if (!typeset.has(key)) {
     const span = h('span', { class: display ? 'tex display' : 'tex' });
     setMath(src, span, { throwOnError: false, displayMode: display, trust: false, strict: false, maxSize: 20, maxExpand: 200 });
+    if (!globalThis.katex) return span; // still its source: this very one is set when KaTeX is here
     if (typeset.size >= 200) typeset.clear();
     typeset.set(key, span);
   }

@@ -28,7 +28,7 @@ function readings(reply) {
   t = t.replace(/[−–]/g, '-').replace(/\b(?:minus|negative)\s+/i, '-').replace(/\bcube root(?: of)?\s*(\d+(?:\.\d+)?)/gi, '($1)^(1/3)').replace(/\b(?:sqrt|(?:square )?root(?: of)?)\s*(\d+(?:\.\d+)?)/gi, '√$1')
     .replace(/(\d)\s*([½¼¾⅓⅔])/g, (_, n, c) => `${n}+${FRACTIONS[c]}`).replace(/[½¼¾⅓⅔]/g, (c) => FRACTIONS[c]) // 2½ is a sum, not a product
     .replace(/(?<![\d.,/])(\d+)\s+(\d{1,2}\/\d{1,2})(?![\d.])/g, '$1+$2').replace(/(?<![\d.,/])(\d+\+(?:\(\d\/\d\)|\d+\/\d+))/g, '($1)')
-    .replace(/^.*\b(?:is|got)\b[\s:]*(?=[-+.\d√π(])/i, '').replace(/^(?:[A-Za-z']{2,}[\s:]+)+(?=[-+.\d√π(])/, '').replace(/^\+\s*/, '').replace(/^-\s+/, '-')
+    .replace(/^[^\d√π]*\b(?:is|got)\b[\s:]*(?=[-+.\d√π(])/i, '').replace(/^(?:[A-Za-z']{2,}[\s:]+)+(?=[-+.\d√π(])/, '').replace(/^\+\s*/, '').replace(/^-\s+/, '-')
     .replace(/(\d)\s*(thousand|million)\b/gi, (_, d, w) => `${d}*${/^t/i.test(w) ? '1e3' : '1e6'}`)
     .replace(/(\d)\s*[x×]\s*(?=10)/gi, '$1*').replace(/(\d)\s+e(?=[-+]?\d)/gi, '$1e').replace(/(\d)[ \u00a0\u202f'](?=\d{3}(?!\d))/g, '$1');
   const ways = [t.replace(/(\d),(?=\d)/g, '$1.')];

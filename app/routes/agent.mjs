@@ -113,18 +113,23 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     const same = JSON.stringify([message, intent, image, body.place?.lesson?.id]), stop = new AbortController(), running = busy.get(uid), { promise: done, resolve: free } = Promise.withResolvers();
     // Sent again after a cut, by the browser or the student: the page waits for the answer under way instead of paying for another.
     if (running?.same === same) { startNdjson(res); return void res.end(`${JSON.stringify({ type: 'error', lost: true })}\n`); }
+    const quota = quotaCheck(db, user, 'turn');
+    if (!quota.ok) throw httpError(quota.status, quota.error);
     // Another one, sent from the next page while an answer is still coming, is answered right after it.
     if (running?.next) throw httpError(409, 'still answering; wait for it to finish');
-    if (running) { running.next = true; await running.done; }
+    if (running) {
+      running.next = stop;
+      startNdjson(res);
+      await running.done;
+      if (stop.signal.aborted) return void res.end(`${JSON.stringify({ type: 'error', unsent: true })}\n`);
+    }
     busy.set(uid, { same, stop, done });
     try {
       await wrapping.get(uid);
       const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', course: place.course, beside: place.lesson });
       const w = chat.window(uid), open = w.messages.findLast((m) => m.pending);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
-      const quota = quotaCheck(db, user, 'turn');
-      if (!quota.ok) throw httpError(quota.status, quota.error);
-      startNdjson(res);
+      if (!res.headersSent) startNdjson(res);
 
       // The card is frozen at the start of a window; what changed on it since is said once, in the message it changed by.
       const card = studentCard(c, w.summary), first = !w.card, sent = w.messages.findLast((m) => m.card)?.card || w.card || card, update = card === sent ? '' : cardUpdate(sent, card);
@@ -216,7 +221,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     if (verdict) learner.record(user.id, { kind: 'work', ...about, o: { right: 1, partial: 0.5, wrong: 0 }[verdict.status], ...(verdict.mistake && verdict.status !== 'right' && { says: verdict.mistake }) });
   }
   async function route(req, res, url, user) {
-    if (url.pathname === '/api/agent/stop' && req.method === 'POST') { busy.get(user.id)?.stop.abort(); return reply(res, 200, { ok: true }); }
+    if (url.pathname === '/api/agent/stop' && req.method === 'POST') { const b = busy.get(user.id); b?.next?.abort(); b?.stop.abort(); return reply(res, 200, { ok: true }); }
     if (url.pathname !== '/api/agent') return false;
     if (req.method === 'POST') { await turn(req, res, user); return true; }
     if (req.method === 'GET') return reply(res, 200, { busy: busy.has(user.id), items: shownItems(chat.recent(user.id), { lesson: url.searchParams.get('lesson'), gap: config.AGENT_IDLE_MS }) });

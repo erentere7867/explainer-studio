@@ -139,6 +139,7 @@ for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev
 route();
 listen();
 loadAccount();
+loadStudy().catch(() => {}); // also on a page that shows no plan: its first answer is as old as the page
 loadMemory().then(async () => {
   const path = (location.hash.slice(1) || '/').split('?')[0];
   if (!store.memory) return;

@@ -96,19 +96,19 @@ export function practiceView(root, params) {
   function exam(r, { answers = {}, t0 = Date.now() } = {}) {
     const me = { user: store.account?.user.id, want, r, answers, t0 }, clock = h('span', { class: 'exam-timer mono' }), done = h('span', { class: 'muted small tabular' });
     const count = () => { done.textContent = `${answeredIn(me)} of ${r.questions.length} answered`; setPref(EXAM, me); };
-    let handed = false;
+    let handed = false, again = 0; // not handed in for want of a connection: when to try again
     const handIn = async () => {
       if (handed) return;
-      handed = true; clearInterval(timer);
-      try { const report = await apiJson('/api/practice/hand-in', 'POST', { round: r.id, answers, seconds: r.seconds - examTime(me) }); setPref(EXAM, null); await loadStudy({ force: true }).catch(() => {}); if (alive) showReport(report); }
-      catch (e) { handed = false; toast(friendly(e)); }
+      handed = true;
+      try { const report = await apiJson('/api/practice/hand-in', 'POST', { round: r.id, answers, seconds: r.seconds - examTime(me) }); clearInterval(timer); setPref(EXAM, null); await loadStudy({ force: true }).catch(() => {}); if (alive) showReport(report); }
+      catch (e) { handed = false; again = Date.now() + 5000; toast(friendly(e)); }
     };
     const finish = () => {
       const blank = r.questions.length - answeredIn(me);
       if (!blank) return handIn();
       confirmSheet({ title: `${plural(blank, 'question')} left out`, message: 'What you leave out counts as wrong, and you still have time.', cancel: 'Go on', confirm: 'Hand in', onConfirm: handIn });
     };
-    const tick = () => { const left = examTime(me); clock.textContent = fmt(left); clock.className = `exam-timer mono${left <= 30 ? ' bad' : left <= 120 ? ' warn' : ''}`; if (!left) { toast('Time is up.'); handIn(); } };
+    const tick = () => { const left = examTime(me); clock.textContent = fmt(left); clock.className = `exam-timer mono${left <= 30 ? ' bad' : left <= 120 ? ' warn' : ''}`; if (!left && Date.now() >= again) { if (!again) toast('Time is up.'); handIn(); } };
     timer = setInterval(tick, 1000);
     tick(); count();
     fill(body, h('div', { class: 'exam-bar' }, h('div', { class: 'exam-bar-left' }, h('b', {}, r.title), done), h('div', { class: 'exam-bar-right' }, clock, h('button', { class: 'btn primary sm', onclick: finish }, 'Hand in'))),

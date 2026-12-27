@@ -158,17 +158,19 @@ const filler = (values, facts) => (s, withUnit = false) => s.replace(PLACE, (who
   const scope = { ...Object.fromEntries(Object.entries(facts).filter(([, x]) => typeof x.value === 'number').map(([key, x]) => [key, x.value])), ...values };
   try { const v = exprNames(k).length || /\d/.test(k) ? evalExpr(k, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : whole; } catch { return whole; }
 });
-// What a number in front of it multiplies: a variable or a function, not a unit (1 m stays 1 m).
-const VARIABLE = /^(?:\s|\\,)*(?:\\(?:sin|cos|tan|ln|log|exp|sqrt|mathbf|vec|hat|theta|phi|pi|omega|alpha|beta|lambda)(?![a-z])|[a-fijklnp-rt-z](?![A-Za-z]))/;
+// What a number right in front of it multiplies: a variable or a function, not a unit (1 m and 1 l stay as they are).
+const VARIABLE = /^(?:\s*\\(?:sin|cos|tan|ln|log|exp|sqrt|mathbf|vec|hat|theta|phi|pi|omega|alpha|beta|lambda)(?![a-z])|[a-fijklnp-rt-z](?![A-Za-z]))/;
 /** Fills the places of a formula the way one would write it by hand: 5 · 3 and not 53, x and not 1x, 2x - 3y and not 2x + -3y, (-3)² and not -3². */
 function formulaWith(tex, put) {
   let out = '', at = 0;
   for (const m of tex.matchAll(PLACE)) {
-    const between = tex.slice(at, m.index), beside = at > 0 && !between.trim();
+    const between = tex.slice(at, m.index), beside = at > 0 && !between.trim(), run = /(?:\{\{[^{}]*\}\})+/.source;
+    // The digits of one number: 1.{{a}}{{b}}, 0x{{a}}{{b}}, {{a}}{{b}}_2.
+    const digits = /(?:\d\.|0[xb]|\\overline\{)$/.test(tex.slice(0, m.index).replace(new RegExp(`${run}$`), '')) || new RegExp(`^${run}_`).test(tex.slice(m.index));
     out += between; at = m.index + m[0].length;
     let v = put(m[0]);
     const next = tex.slice(at), times = /\\(?:cdot|times|div)\s*$/;
-    if (/^-?[\d.]/.test(v) && !/_\{[^{}]*$/.test(out)) { // a_{12} is an index
+    if (/^-?[\d.]/.test(v) && !digits && !/_\{[^{}]*$/.test(out)) { // a_{12} is an index
       if (beside || /(?<![\^_][\d.]*)\d\s*$|\\pi\s*$/.test(out)) out = `${out.trimEnd()} \\cdot `;
       if (v.startsWith('-')) {
         if (/^\s*\^/.test(next) || times.test(out) || /[\w)}\]]\s*-\s*$/.test(out)) v = `(${v})`;

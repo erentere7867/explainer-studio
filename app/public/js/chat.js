@@ -42,7 +42,7 @@ function cardFor(c) {
  * marks; `seek(i)` goes to a part of the lesson; `practise(card)` opens practice.
  */
 export function createChat({ log, scroller = log, lesson = '', place = () => ({}), board = null, seek = null, partTitle = () => '', practise = (c) => go(practicePath(c)), onBusy = () => {}, onEmpty = () => {}, onStart = () => {} }) {
-  let busy = false, alive = true, abort = null, asking = null, bubble = null, timer = 0, loaded = false, filling = false, slots = [];
+  let busy = false, alive = true, abort = null, asking = null, bubble = null, timer = 0, loaded = false, filling = false, reached = false, slots = [];
   const url = `/api/agent${lesson ? `?lesson=${lesson}` : ''}`;
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   const down = (force = false) => { if (force || near()) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; }); };
@@ -115,13 +115,14 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     asking?.classList.add('closed'); asking?.querySelectorAll('.opts, .own').forEach((x) => x.remove()); asking = null;
     mine({ text: message, ...shown });
     down(true); doing('');
-    let next = null, reached = false, failed = null;
+    let next = null, failed = null;
+    reached = false;
     abort = new AbortController();
     try {
       await streamJson('/api/agent', { message, fresh, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
       }, { signal: abort.signal, onOpen: () => { reached = true; } });
-    } catch (e) { if (alive) failed = { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
+    } catch (e) { if (alive) failed = abort.signal.aborted ? { unsent: true } : { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
     if (!alive) return true;
     endBubble(); doing(null);
     if (failed?.lost) { wait(); return true; } // the connection went, not the answer: it is picked up when it is done
@@ -168,7 +169,7 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
   const off = subscribe(() => { for (const { c, slot } of slots) fill(slot, cardFor(c)); });
   return { say, load, add, down, asking: () => Boolean(asking), busy: () => busy,
     /** The student has heard enough: the answer ends here, and what was said stays. */
-    halt() { api('/api/agent/stop', { method: 'POST' }).catch(() => {}); },
+    halt() { if (!reached) abort?.abort(); api('/api/agent/stop', { method: 'POST' }).catch(() => {}); },
     /** A line from the app itself; the returned element can be filled again. */
     note: (...nodes) => add(h('div', { class: 'msg system' }, ...nodes)),
     stop() { alive = false; removeEventListener('online', load); clearTimeout(timer); abort?.abort(); off(); } };

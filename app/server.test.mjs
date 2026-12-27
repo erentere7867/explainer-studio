@@ -260,6 +260,10 @@ step('an answer goes on when the connection drops: it is kept, counted, and not 
   const [, part] = await last();
   assert.ok(steps(part) >= 1 && steps(part) < 12); // what was said stays
   assert.equal(await turns() - before, 3); // and counts
+  const both = [say('Go slowly, one', {}, 'third'), delay(60).then(() => say('Go slowly, two', {}, 'third'))];
+  await delay(220);
+  await call('/api/agent/stop', { method: 'POST', who: 'third', body: {} });
+  assert.deepEqual([(await both[0]).at(-1).type, await both[1], (await last())[0].text], ['done', [{ type: 'error', unsent: true }], 'Go slowly, one']); // the one that waited goes back to them
 });
 
 step('beside a lesson the tutor points at the board, and checked work counts', async () => {

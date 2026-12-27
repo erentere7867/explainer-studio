@@ -59,6 +59,8 @@ test('practice: numbers stand in a formula as one would write them by hand', asy
   const { question: q } = await instantiate({ text: 'What is $k$? $F = ({{k}}{{one}}\\sin t, {{one}}y, 2\\pi {{k}})$, $2x + {{b}}y = {{k}} - {{b}}$, $-{{one}}\\cos t$, $v = {{one}}m$, $m = {{one}}\\,\\text{kg}$, $a_{{{one}}{{k}}}$.', given: { k: [5, 5, 1], one: [1, 1, 1], b: [-3, -3, 1] }, options: [], idea: 'signs',
     steps: ['${{b}}^2 = 9$ and $2 \\times {{b}} = -6$, $\\int_0^1 {{k}}\\,dt = {{k}}$.'], python: 'nine = b ** 2\nsix = 2 * b\nanswer(k)' });
   assert.equal(q.text, 'What is $k$? $F = (5 \\cdot 1\\sin t, y, 2\\pi \\cdot 5)$, $2x - 3y = 5 - (-3)$, $-\\cos t$, $v = 1m$, $m = 1\\,\\text{kg}$, $a_{15}$.');
+  const { question: d } = await instantiate({ text: '${{a}}{{b}}{{a}}_2$, $0x{{c}}{{a}}$, $1.{{c}}{{a}}$, $\\overline{{{a}}{{c}}}$, ${{a}} l$, ${{a}}\\,d$, $3{{c}}$', given: { a: [1, 1, 1], b: [0, 0, 1], c: [7, 7, 1] }, options: [], idea: 'digits', steps: [], python: 'answer(a + b + c)' });
+  assert.equal(d.text, '$101_2$, $0x71$, $1.71$, $\\overline{17}$, $1 l$, $1\\,d$, $3 \\cdot 7$');
   assert.deepEqual(q.steps, ['$(-3)^2 = 9$ and $2 \\times (-3) = -6$, $\\int_0^1 5\\,dt = 5$.']);
 });
 
@@ -97,7 +99,7 @@ test('answers: a right answer counts however the student writes it, and a wrong 
     [q(405000, 'N/C'), ['4.05e5', '4,05×10^5', '4.05 x 10^5 N/C', '4.05·10⁵ N/C', '405 kN/C', '405,000', '405.000', '405 000 N/C', 'E = 4.05*10**5 V/m', '≈4.05 10^5', 'the answer is 405000'], ['405', '4.05e6', '-405000', '4.05', 'N/C', 'no idea', '4.05e5 J']],
     [q(0.5, 'm'), ['.5', '0,5', '1/2 m', '50 cm', '½'], ['5', '1/3', '0.5 s', '1/2 cm']], [q(-2.5, ''), ['−2.5', '-5/2', '- 2,5', 'minus 2.5'], ['2.5', '-25']], [q(2591, 'J'), ['2,591', '2.591 kJ'], ['2.591', '2.591 J']],
     [q(2.5, ''), ['2 1/2', '2½', '2 ½', 'x = 2 1/2', '2.5.', '+2.5', 'x is 2.5', 'I got 2.5'], ['2 1/4', '1/2']], [q(1, ''), ['1'], ['2 1/2', '2½']], [q(-2.5, 'm'), ['-2 1/2 m', 'negative 2.5'], ['2 1/2']],
-    [q(Math.SQRT2, ''), ['sqrt 2', 'root 2', 'square root of 2'], ['2']], [q(2, ''), ['2'], ['sqrt 2', 'cube root of 2']], [q(25000, ''), ['25 thousand'], ['25']],
+    [q(Math.SQRT2, ''), ['sqrt 2', 'root 2', 'square root of 2'], ['2']], [q(2, ''), ['2'], ['sqrt 2', 'cube root of 2']], [q(12, 'N'), ['12 N because weight is 2 times mass', '12 N, since g is 10', '12 N (my friend got 15)'], ['2 N because it is 12 over 6']], [q(25000, ''), ['25 thousand'], ['25']],
     [q(Math.SQRT1_2, ''), ['√2/2', '1/√2', 'sin(45°)', '0,707'], ['√3/2']], [q(60, '°'), ['60', '60 deg', 'π/3', '1.047 rad'], ['π/6', '1.047']], [q(12, 'm/s²'), ['12 m/s^2', '12 ms⁻²', '12 N/kg'], ['12 m/s']],
     [q(20, 'N', ['9 N', '20 N', '5 N'], 'B'), ['b)', 'option B', '20', '20.0 N'], ['A', '9', '21.5', 'both']],
   ]) {
