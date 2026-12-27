@@ -427,11 +427,11 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.getByRole('button', { name: 'Home' }).click();
     await page.locator('.path-item.now').waitFor();
     // The check they leave is the same one when they open it again.
-    const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: /Check what you know|Cell membranes/ }).first().click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
-    const before = await check();
+    const cards = page.locator('.quiz-card'), check = async (again) => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); if (again) await page.goto(again); else await page.locator('.path-item button', { hasText: /Check what you know|Cell membranes/ }).first().click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
+    const before = await check(), there = page.url();
     for (const _ of [1, 2]) await cards.first().locator('.quiz-help .linkish').first().click();
     await cards.first().locator('.quiz-steps').waitFor();
-    assert.deepEqual([await check(), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
+    assert.deepEqual([await check(there), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
     // The tutor opens over the page, and knows the page and the question.
     await cards.first().getByRole('button', { name: 'Ask the tutor' }).click();
     await page.locator('.help .item', { hasText: 'Why was I wrong?' }).click();

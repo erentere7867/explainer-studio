@@ -78,6 +78,6 @@ export const slipList = (slips) => h('div', { class: 'list' }, slips.map((s) => 
 export const examTime = (x) => Math.max(0, x.r.seconds - Math.floor((Date.now() - x.t0) / 1000)), answeredIn = (x) => x.r.questions.filter((q) => x.answers[q.id]?.trim()).length;
 export function examLeft() {
   const x = pref(EXAM, null);
-  return x?.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;
+  return x && x.user === store.account?.user.id && (examTime(x) || answeredIn(x)) ? x : null;
 }
 export const examRow = (x) => item({ lead: 'clock', title: 'Go on with your mock exam', sub: `${x.r.title}, ${fmt(examTime(x))} left`, end: icon('chevron'), onclick: () => go(practicePath({ mode: 'exam', course: x.want.course, ideas: x.want.ideas })) });
