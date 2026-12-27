@@ -155,6 +155,11 @@ test('a program: what it names, computes and answers; and in the warm Docker poo
   }
 });
 
+test('a program may use SymPy and its kind without importing them, and keeps names of its own', async () => {
+  for (const [code, value] of [['answer(Rational(1, 4) * 2)', 0.5], ["x = symbols('x')\nanswer(solve(Eq(2 * x, 6), x)[0])", 3], ['answer(sin(rad(30)))', 0.5], ["x = sympy.Symbol('x')\nanswer(sympy.integrate(x, (x, 0, 2)))", 2],
+    ['from fractions import Fraction\nanswer(Fraction(3, 4))', 0.75], ['def diff(a, b): return a - b\nanswer(diff(5, 3))', 2], ['limit = 7\nanswer(limit)', 7]]) assert.ok(Math.abs((await runProgram(code)).answer?.value - value) < 1e-9, code);
+});
+
 test('smart answer(): positional forgiveness, SymPy symbolic, exact=, and numeric safety', async () => {
   const runCase = async (stmt) => { const run = await runProgram(stmt, { timeout: 20e3 }); assert.equal(run.error, undefined, stmt); const { choice, ...answer } = run.answer; return choice == null ? answer : run.answer; };
   assert.deepEqual(await runCase('answer("B")'), { value: null, option: 'B', unit: '' });
