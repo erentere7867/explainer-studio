@@ -16,7 +16,7 @@ import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
 /** A question worked out from numbers, as the model writes it. */
 const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"python":"molar_mass = 2*1.008 + 16.00\\nmoles = mass / molar_mass\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', molar_mass / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', molar_mass, 'gave the molar mass instead of the moles')\\nanswer(moles, unit='mol')","idea":"molar mass"}
-- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$, program code in a \`\`\` block with its line breaks. No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
+- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$, program code in a \`\`\` block, each line of it on its own (\\n). No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
 - given: {{name}} → [lowest, highest, step], lower-case names. They exist as variables in the program. When the words need a relation between them (a point inside the sphere: r < b), the program starts with need(r < b).
 - steps: 2–6 short worked steps, as many as it takes, the last one reaching the answer. A {{name}} there is a given or a value the program computes.
 - python: computes the steps in order, gives three mistake(…) for real student slips, then answer(…).
@@ -25,7 +25,7 @@ const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of wat
 
 /** Every other question. */
 const CHOICE_FORMAT = `{"text":"After an injury at the neck of the fibula a patient cannot lift the foot at the ankle. Which nerve is damaged?","options":["Common peroneal nerve","Tibial nerve","Femoral nerve","Sural nerve"],"answer":"Common peroneal nerve","wrong":{"Tibial nerve":"took the nerve that points the foot down, not up","Femoral nerve":"took the nerve that straightens the knee","Sural nerve":"took a nerve that only carries feeling"},"steps":["Lifting the foot is the work of the muscles at the front of the shin.","They are supplied by the common peroneal nerve, which winds around the neck of the fibula."],"idea":"Nerves of the leg"}
-- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$, program code in a \`\`\` block with its line breaks.
+- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$, program code in a \`\`\` block, each line of it on its own (\\n).
 - options: 3 or 4, alike in kind and length, each one what somebody with a real mix-up would take. Exactly one is right, beyond dispute. Never "all of the above".
 - answer: the right option, copied exactly. wrong: for each other option the mix-up behind it, finishing "that is what you get if you…".
 - steps: 1–3 short sentences that lead to the answer, with the reason.`;
@@ -95,6 +95,7 @@ export function readTemplate(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
   const text = tex(questionText(raw), 1200), python = programOf(raw);
   if (!text) return { why: 'no text' };
+  if (/```[^\n`]*[^\s`][^\n`]*```/.test(text)) return { why: 'program code stood on one line: give each of its lines its own, with \\n' };
   if (!python) return readChoice(raw, text);
   const { given, why } = givenOf(raw);
   if (why) return { why };

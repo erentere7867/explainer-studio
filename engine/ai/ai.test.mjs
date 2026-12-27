@@ -66,6 +66,7 @@ test('practice: program code keeps its lines, and a fixed number may stand in di
   const code = 'What does this print?\n\n```python\nn = 0\nfor i in range(3):\n    n = n + i\nprint(n)\n```', choice = { options: ['3', '6', '2'], answer: '3', steps: ['0 + 1 + 2 = 3.'], wrong: {} };
   assert.equal(readTemplate({ text: code, ...choice }).template.text, code);
   assert.equal(readTemplate({ text: '  Two   spaces\n\n\n\nand  $\\\\cos x$ ', ...choice }).template.text, 'Two spaces\n\nand $\\cos x$');
+  assert.match(readTemplate({ text: 'What prints? ``` n = 1 print(n) ```', ...choice }).why, /on one line/);
   const loop = (text) => readTemplate({ text, given: { size: [4, 4, 1], k: [1, 9, 1] }, python: 'answer(size * k)', steps: [] });
   assert.ok(loop('A row has 4 seats. How many do {{k}} rows have?').template);
   assert.match(loop('How many seats do {{k}} rows have?').why, /does not show size/);

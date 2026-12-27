@@ -52,6 +52,8 @@ export function renderReply(pieces) {
     const fence = /^(\s*)```/.exec(line);
     if (code && !fence) { code.el.append(`${line.replace(/\u0000(\d+)\u0000/g, (_, i) => marked[+i]?.text ?? '').replace(new RegExp(`^\\s{0,${code.indent}}`), '')}\n`); continue; }
     if (fence) { list = null; if (code) code = null; else { code = { el: h('code'), indent: fence[1].length }; blocks.push(h('pre', {}, code.el)); } continue; }
+    const head = /^\s*#{1,6}\s+(.+)$/.exec(line);
+    if (head) { list = null; blocks.push(h('p', {}, h('b', {}, ...inline(head[1]))), null); continue; }
     const li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
     if (li) {
       const n = Number(/^\s*(\d+)/.exec(line)?.[1]);

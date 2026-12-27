@@ -559,7 +559,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       // An answer that streams in looks at every step as if it were rendered at once, and what already stands stays the same element.
       assert.deepEqual(await page.evaluate(async () => {
         const { createStreamRenderer } = await import('/js/reply.js');
-        const text = 'So $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\n```python\nfor i in x:\n    print(i)\n\nend()\n```\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
+        const text = '# Head\nSo $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\n```python\nfor i in x:\n    print(i)\n\nend()\n```\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
         let formula;
         for (let i = 1; i <= text.length; i++) {
           const whole = document.createElement('div');
@@ -569,7 +569,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
           formula ||= el.querySelector('li .tex');
         }
         return { wrong, kept: el.contains(formula), code: [...el.querySelectorAll('pre')].map((x) => x.textContent) };
-      }), { wrong: [], kept: true, code: ['for i in x:\n    print(i)\n\nend()\n'] });
+      }), { wrong: [], kept: true, code: ['for i in x:\n    print(i)\n\nend()\n'] }, 'a reply that streams in');
       assert.deepEqual(await page.evaluate(async () => { // plain maths: an exponent without braces is one number or letter
         const { rich } = await import('/js/dom.js');
         return ['PD^kP⁻¹', 'x^2y', 'x^2-1', 'e^-x', '10^-19 C', 'x^{n+1}', 'Ca^2+', 'H2O'].map((s) => { const p = document.createElement('p'); p.append(...rich(s)); return p.innerHTML; });
