@@ -137,7 +137,8 @@ bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the
   failed is made again ahead of time at most twice (`lesson_retries`), at no further credit. The same problem asked by two
   students is one lesson, also while it is being made. `lessons.mjs` writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
-  work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
+  work from) and runs a queue that goes on after a restart: up to 6 at once (`APP_PARALLEL`), started 10 seconds apart and only while
+  5 GB of memory is free. Those a student waits for go first, in the order they asked; work made ahead gets at most half of the slots. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
   `jobs/media.mjs` makes covers of uploads, `ledger.mjs` keeps upload limits.
 - Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free, Plus and an account granted Unlimited (`role`) allow, and whether a subscription is paid up), `billing.mjs`

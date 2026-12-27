@@ -443,6 +443,34 @@ test('a lesson made ahead waits out the hours the model costs double; one a stud
   lessons.close(); rmSync(dir, { recursive: true });
 });
 
+test('students who wait go first in the order they asked, work made ahead leaves them half of the slots, and a full machine makes one at a time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-22T12:00:00Z') });
+  let free = 64 * 2 ** 30; t.mock.method(process, 'availableMemory', () => free);
+  const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'slots-')), user = { id: 'owner', role: 'owner', plan: 'owner' }, started = [], stop = [];
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], path: () => [], all: () => [], resolve: async () => [] }, course = { ideas: [...'abcdefgh'] };
+  const start = () => openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'x', PARALLEL: 4 }, learner: null, sse: { clientCount: () => 0 }, log: quiet,
+    runEngine: ([folder]) => new Promise((done) => { started.push(folder.split('/').at(-1)); stop.push(() => done({ code: 1, lastError: 'stopped here' })); }) });
+  let lessons = start();
+  db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run('Test', 'notes');
+  const until = async (ok) => { while (!ok()) await new Promise((go) => setImmediate(go)); }, title = (id) => lessons.get(id).title, stats = () => { const { running, waiting } = lessons.stats(); return [running, waiting]; };
+  lessons.ahead(user, ['a', 'b', 'c'].map((idea) => ({ idea, course })));
+  assert.deepEqual(stats(), [1, 2]);                                   // the next one starts when the last one's memory shows
+  for (const n of [1, 2]) { await until(() => started.length === n); t.mock.timers.tick(10e3); }
+  assert.deepEqual(stats(), [2, 1]);                                   // half of the slots stay free for students
+  free = 2 ** 30;
+  const [d, e, c] = ['d', 'e', 'c'].map((idea) => lessons.open(user, { idea, course })); lessons.open(user, { idea: 'e', course });
+  assert.deepEqual([d, e, c].map((l) => lessons.shown(user.id, lessons.get(l.id)).position), [0, 1, 2]); // asking again changes nothing
+  t.mock.timers.tick(10e3); assert.deepEqual(stats(), [2, 3]);         // no memory, no start
+  free = 64 * 2 ** 30;
+  for (const n of [3, 4]) { t.mock.timers.tick(10e3); await until(() => started.length === n); }
+  assert.deepEqual(stats(), [4, 1]); assert.deepEqual(started.map(title), ['a', 'b', 'd', 'e']);
+  lessons.close(); started.length = 0;
+  lessons = start(); free = 0;                                         // a full machine still makes one at a time; after a restart 'b', made ahead, is behind 'c' and 'd'
+  for (let i = 1; i <= 3; i++) { await until(() => started.length === i); assert.equal(lessons.stats().running, 1); stop.at(-1)(); await until(() => lessons.get(started[i - 1]).status === 'failed'); }
+  await until(() => started.length === 4); assert.deepEqual(started.map(title), ['a', 'c', 'd', 'e']);
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
 test('a lesson made ahead for a course costs a credit, and none is made once they are gone', () => {
   const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'credits-')), user = db.createUser({ email: 'c@x.test' }), course = { ideas: ['a', 'b', 'c'] };
   const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, path: () => [], needsOf: () => [], all: () => [], resolve: async () => [] };
