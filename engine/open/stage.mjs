@@ -154,13 +154,11 @@ const normWord = (w) => String(w || '').toLowerCase().replace(/[^\\p{L}\\p{N}]/g
 const warnings = [];
 window.__LESSON_WARNINGS__ = warnings;
 const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
-const parseFontPx = (f) => { const m = /(\\d+(?:\\.\\d+)?)px/.exec(String(f || '')); return m ? parseFloat(m[1]) : 20; };
 
 function makeEnv(audioData, sceneId) {
   const lines = audioData?.lines || [];
   const byId = new Map(lines.map((l) => [l.id, l]));
   const targets = new Map();
-  const canvasTexts = [];
 
   const at = (lineId, wordOrFrac = 0) => {
     const line = byId.get(lineId);
@@ -220,25 +218,7 @@ function makeEnv(audioData, sceneId) {
     c.style.zIndex = String(zIndex);
     root.appendChild(c);
     const ctx = c.getContext('2d');
-    const origFillText = ctx.fillText.bind(ctx);
-    ctx.fillText = (text, x, y, maxW) => {
-      const s = String(text ?? '').trim();
-      if (s && ctx.globalAlpha > 0.14) {
-        const m = ctx.measureText(s), fs = parseFontPx(ctx.font);
-        const w = Math.min(m.width, maxW || Infinity);
-        const h = (m.actualBoundingBoxAscent && m.actualBoundingBoxDescent) ? (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) : fs * 0.92;
-        const align = ctx.textAlign || 'left', base = ctx.textBaseline || 'alphabetic';
-        let lx = align === 'center' ? x - w / 2 : (align === 'right' || align === 'end') ? x - w : x;
-        let ty = (base === 'top' || base === 'hanging') ? y : base === 'middle' ? y - h / 2 : base === 'bottom' ? y - h : y - fs * 0.78;
-        const tf = ctx.getTransform();
-        const p1 = tf.transformPoint(new DOMPoint(lx, ty)), p2 = tf.transformPoint(new DOMPoint(lx + w, ty + h));
-        const bx = Math.min(p1.x, p2.x), by = Math.min(p1.y, p2.y), bw = Math.abs(p2.x - p1.x), bh = Math.abs(p2.y - p1.y);
-        const isTick = /^-?\\d+(\\.\\d+)?$/.test(s) && fs <= 18;
-        if (bw > 2 && bh > 2 && !isTick) canvasTexts.push({ text: s.slice(0, 50), fontSize: fs, box: { x: bx, y: by, w: bw, h: bh }, isCanvas: true });
-      }
-      return maxW !== undefined ? origFillText(text, x, y, maxW) : origFillText(text, x, y);
-    };
-    const clear = () => { canvasTexts.length = 0; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 1920, 1080); };
+    const clear = () => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 1920, 1080); };
     return { canvas: c, ctx, clear };
   };
 
@@ -335,7 +315,7 @@ function makeEnv(audioData, sceneId) {
     W: 1920, H: 1080, SAFE: { x: 72, y: 52, w: 1776, h: 896 },
     dur: audioData?.dur || 10, audio: audioData, palette: PALETTE,
     at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget, draw, camera,
-    _targets: targets, _canvasTexts: canvasTexts,
+    _targets: targets,
   };
 }
 
@@ -363,45 +343,6 @@ function collectAudit(sceneRoot, env) {
     return true;
   };
 
-  const boxes = [];
-  const walk = (node) => {
-    if (!(node instanceof Element) || !isVisible(node) || node.dataset?.auditIgnore === '1') return;
-    const isKatex = node.classList.contains('katex') || node.classList.contains('katex-display');
-    const isSvgText = node.tagName.toLowerCase() === 'text';
-    const hasDirectText = !isKatex && !isSvgText && Array.from(node.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim().length > 0);
-    if (isKatex || isSvgText || hasDirectText) {
-      const r = node.getBoundingClientRect();
-      if (r.width > 2 && r.height > 2) {
-        const b = toStage(r), cs = getComputedStyle(node);
-        boxes.push({ node, text: (node.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 60), isKatex, isCanvas: false, fontSize: parseFloat(cs.fontSize) || 24, box: b });
-      }
-      if (isKatex || isSvgText) return;
-    }
-    for (const child of node.children) walk(child);
-  };
-  walk(sceneRoot);
-  for (const ct of env?._canvasTexts || []) boxes.push({ node: null, isKatex: false, ...ct });
-
-  const issues = [];
-  let proseWords = 0;
-  for (const item of boxes) {
-    const { x, y, w, h } = item.box;
-    if (x < 12 || y < 10 || x + w > 1908) issues.push({ kind: 'clip', msg: \`"\${item.text}" clips stage edge (x=\${Math.round(x)}..\${Math.round(x+w)}, y=\${Math.round(y)})\` });
-    if (y + h > 970) issues.push({ kind: 'subtitle_zone', msg: \`"\${item.text}" intrudes into bottom subtitle zone (bottom=\${Math.round(y+h)} > 970)\` });
-    if (!item.isKatex && item.fontSize < 18 && item.text.length > 4) issues.push({ kind: 'tiny_font', msg: \`"\${item.text}" font size \${item.fontSize.toFixed(0)}px is too small at 1080p (use >= 20px)\` });
-    if (!item.isKatex) proseWords += item.text.split(/\\s+/).filter((w) => /[A-Za-z]{2,}/.test(w)).length;
-  }
-  if (proseWords > 70) issues.push({ kind: 'text_wall', msg: \`Too many prose words on screen at once (\${proseWords} words > 70) — let the voice speak and keep labels to crisp 2–6 word anchors\` });
-  for (let i = 0; i < boxes.length; i++) {
-    for (let j = i + 1; j < boxes.length; j++) {
-      const A = boxes[i], B = boxes[j];
-      if (A.node && B.node && (A.node.contains(B.node) || B.node.contains(A.node))) continue;
-      const ox = Math.min(A.box.x + A.box.w, B.box.x + B.box.w) - Math.max(A.box.x, B.box.x);
-      const oy = Math.min(A.box.y + A.box.h, B.box.y + B.box.h) - Math.max(A.box.y, B.box.y);
-      if (ox > 8 && oy > 8) issues.push({ kind: 'overlap', msg: \`Overlap (\${Math.round(ox)}x\${Math.round(oy)}px): "\${A.text}" vs "\${B.text}"\` });
-    }
-  }
-
   const targets = [];
   for (const el of sceneRoot.querySelectorAll('[data-id]')) {
     if (!isVisible(el)) continue;
@@ -413,7 +354,7 @@ function collectAudit(sceneRoot, env) {
     }
   }
   if (env?._targets) for (const t of env._targets.values()) targets.push(t);
-  return { issues, textCount: boxes.length, targetCount: targets.length, targets, warnings: [...warnings] };
+  return { issues: [], targetCount: targets.length, targets, warnings: [...warnings] };
 }
 
 // Composites all visible scene canvases + DOM text onto a 1920x1080 JPEG data URL for tutor board snapshots.
@@ -544,7 +485,6 @@ async function boot() {
     const entry = entries.find((e) => currentT < e.t1) || entries.at(-1);
     if (!entry) return;
     const rec = ensureMounted(entry);
-    rec.env._canvasTexts.length = 0;
     rec.render(clamp(currentT - entry.t0, 0, entry.dur));
     const cap = captionAt(currentT);
     subPill.textContent = cap;

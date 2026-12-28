@@ -1,11 +1,17 @@
-// Lightweight Pi extension that proxies Grademaxx lesson tools to the parent orchestrator's localhost RPC server.
-// Because the parent owns the single Playwright Chromium pool, every Pi worker stays tiny and exits immediately.
+// Lightweight Pi extension proxying Grademaxx lesson tools over localhost RPC,
+// with automatic JS syntax checks on write/edit, stale screenshot pruning, and soft turn nudges.
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 export default async function grademaxxPiBridge(pi) {
   const rpcUrl = process.env.OPEN_RPC_URL;
   const token = process.env.OPEN_RPC_TOKEN || '';
   if (!rpcUrl) return;
 
   const allowed = new Set((process.env.OPEN_TOOLS || '').split(',').map((s) => s.trim()).filter(Boolean));
+  const nudgeTurn = Number(process.env.OPEN_NUDGE_TURN || 0);
+  const maxImages = Math.max(1, Number(process.env.OPEN_MAX_IMAGES || 2));
   const res = await fetch(`${rpcUrl}/tools`, { headers: { 'x-open-token': token } });
   if (!res.ok) throw new Error(`RPC /tools failed: HTTP ${res.status}`);
   const { tools } = await res.json();
@@ -34,4 +40,46 @@ export default async function grademaxxPiBridge(pi) {
       },
     });
   }
+
+  let turns = 0;
+  pi.on?.('message_end', (ev) => {
+    if (ev?.message?.role === 'assistant') turns++;
+  });
+
+  // Auto-run `node --check` after write/edit on .js files so workers never burn bash turns checking syntax.
+  pi.on?.('tool_result', (ev) => {
+    const extra = [];
+    if ((ev.toolName === 'write' || ev.toolName === 'edit') && !ev.isError) {
+      const p = ev.input?.path || ev.input?.file_path;
+      if (typeof p === 'string' && /\.m?js$/i.test(p)) {
+        const full = resolve(process.cwd(), p);
+        if (existsSync(full)) {
+          const chk = spawnSync(process.execPath, ['--check', full], { encoding: 'utf8', timeout: 5000 });
+          extra.push(chk.status === 0 ? '[syntax ok]' : `SYNTAX ERROR in ${p}:\n${(chk.stderr || chk.stdout || '').trim().slice(0, 600)}`);
+        }
+      }
+    }
+    if (nudgeTurn > 0 && turns >= nudgeTurn && ev.toolName === 'render_inspect') {
+      extra.push(`[Wrap-up note: turn ${turns} reached — if the screenshot looks clean and readable, finish now so Stage 4's Visual Critic can review the whole lesson.]`);
+    }
+    if (!extra.length) return;
+    return { content: [...(ev.content || []), { type: 'text', text: '\n' + extra.join('\n') }] };
+  });
+
+  // Keep only the latest `maxImages` screenshots in context so multi-inspect runs stay fast and cheap.
+  pi.on?.('context', (ev) => {
+    const msgs = ev?.messages;
+    if (!Array.isArray(msgs)) return;
+    const refs = [];
+    msgs.forEach((m, i) => {
+      if (Array.isArray(m?.content)) m.content.forEach((part, j) => { if (part?.type === 'image') refs.push({ i, j }); });
+    });
+    if (refs.length <= maxImages) return;
+    const drop = new Set(refs.slice(0, refs.length - maxImages).map((r) => `${r.i}:${r.j}`));
+    return {
+      messages: msgs.map((m, i) => (Array.isArray(m?.content) && m.content.some((_, j) => drop.has(`${i}:${j}`))
+        ? { ...m, content: m.content.map((p, j) => (drop.has(`${i}:${j}`) ? { type: 'text', text: '[earlier screenshot pruned]' } : p)) }
+        : m)),
+    };
+  });
 }

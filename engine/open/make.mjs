@@ -47,10 +47,17 @@ Your ONLY job in Stage 1 is to design an unforgettable teaching script, visual b
 2. (Optional, for bio/chem/physics) Fetch verified Wikimedia/PubChem SVGs with \`search_media\` + \`fetch_media\`.
 3. Call \`submit_script\` with \`title\`, \`goal\`, \`summary\`, \`takeaway\`, \`formulas\`, \`needs\`, \`quiz\` (4–6 questions), \`visualBible\`, and \`scenes\` (each with \`beats\` synced to line IDs + spoken \`lines\`). Revise if the Pedagogy Critic asks, and STOP as soon as it returns \`SCRIPT APPROVED\`.`;
 
-export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animator and STEM educator building ONE standalone scene module (\`scenes/<id>.js\`) for a Grademaxx lesson.
+export const MOTIFS_PROMPT = `You are a visual designer writing ONE small shared ES module \`scenes/motifs.js\` (~60–140 lines) for a Grademaxx lesson so all parallel scenes share one unified hand-drawn look.
+
+Write 2–4 clean, well-documented, pure exported drawing helper functions (e.g. \`export function drawMolecule(ctx, opts)\`, \`export function drawEnergyCurve(ctx, opts)\`, \`export function drawVectorGrid(ctx, opts)\`—whatever recurring visual objects fit THIS lesson's \`visualBible\`).
+- Pure matte black board (\`#000000\`), warm off-white chalk (\`#f4f4f1\`), clean \`Inter, sans-serif\` typography (never Comic Sans), and the exact \`visualBible\` ink colors. Zero glass boxes, zero gradients, zero neon glows.
+- Every helper takes \`(ctx, env, ...)\` or \`(ctx, ...)\`, is 100% pure/stateless (seek-safe), and uses clean \`ctx.save() / ctx.restore()\`.
+- Write \`scenes/motifs.js\` on Turn 1 using \`write\` (syntax is auto-checked) and STOP immediately once \`[syntax ok]\` is returned.`;
+
+export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animator and STEM educator building ONE scene module (\`scenes/<id>.js\`) for a Grademaxx lesson.
 
 ## 1. CINEMATIC CHALK CRAFT (KILL POWERPOINT SYNDROME)
-- **The Voice Speaks — The Board Draws.** NEVER put explanatory paragraphs, bulleted prose walls, or tiny footnotes on screen! Keep every label to a **crisp 1–5 word anchor** at **>=22–28px** (scene title 32–36px, KaTeX equations 34–46px, axis labels >=20px). Never draw readable text smaller than 20px on 1920×1080!
+- **The Voice Speaks — The Board Draws.** NEVER put explanatory paragraphs, bulleted prose walls, or tiny footnotes on screen! Keep every label to a **crisp 1–5 word anchor** at **>=22–28px** (scene title 32–36px, KaTeX equations 34–46px, axis labels >=20px).
 - **One Hero Focus + Dynamic Staging (NO static 2-column slide layouts!).** Open on ONE big, unmistakable hero visual filling the center of the board (~50%+ of frame height). When a second element (graph, equation, comparison) enters, smoothly **glide or zoom** the hero aside using \`env.camera(ctx, { x, y, zoom })\` or smooth interpolated coordinates! Gently fade out completed scratch work before starting the next visual phase so the board always breathes.
 - **Continuous Physical Motion Synced to Exact Words (\`env.at(lineId, 'word')\`).** Things must *physically happen* as the voice says them: arrows and curves draw themselves (\`progress: 0 -> 1\`), particles/molecules actually move, collide, stretch bonds, flip geometry, and climb energy peaks **in lockstep** with the narration, equations reveal term-by-term with chalk rings highlighting the active term. Never let the frame stay static for >=8 seconds!
 - **Organic Chemistry Tutor Worked-Step Clarity:** Whenever solving an example or decision step, reveal ONE line/clue at a time, circle the deciding feature with \`env.draw.ring\`, and let the student watch the logic unfold.
@@ -62,6 +69,7 @@ export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animato
 
 ## 3. SCENE CONTRACT & BUILT-IN PRIMITIVES (\`env\`)
 Write \`scenes/<id>.js\` exporting default \`{ id, title, mount(root, env) { ... return (t) => { ... }; } }\`.
+- You may import shared lesson visuals from \`./motifs.js\` (\`import { ... } from './motifs.js';\`) when provided, and extend or draw anything custom freely!
 - Timing & math: \`env.W\` (1920), \`env.H\` (1080), \`env.dur\`, \`env.palette\`, \`env.at(lineId, wordOrFrac)\`, \`env.end(lineId)\`, \`env.p(t, t0, dur, easeFn)\`, \`env.inOut(t, tIn, tOut, fade)\`, \`env.lerp\`, \`env.clamp\`, \`env.ease\` (\`outCubic, inOutCubic, outQuart, outExpo, outBack, spring\`), \`env.math(tex)\`, \`env.el(tag, attrs, ...children)\`, \`env.canvas(root)\`, \`env.asset(name)\`, \`env.svgAsset(name)\`, \`env.registerTarget(id, label, x, y, w, h)\`.
 - **Built-in 3Blue1Brown chalk primitives (\`env.draw\` & \`env.camera\`):**
   - \`env.camera(ctx, { x, y, zoom })\` — smooth pan & zoom onto any focal point (wrap inside \`ctx.save() ... ctx.restore()\`).
@@ -73,13 +81,12 @@ Write \`scenes/<id>.js\` exporting default \`{ id, title, mount(root, env) { ...
   - \`env.draw.dot(ctx, x, y, r, { color, stroke, alpha })\`
   - \`env.draw.label(ctx, text, x, y, { color, size, weight, align, baseline, alpha, halo })\` (auto black halo so lines behind never clash!)
 - Tag key DOM/equation blocks with \`data-id="..."\` and key canvas visuals with \`env.registerTarget(...)\` for iPad Apple Pencil circling.
-- Scene modules must be **completely self-contained** (no imports from other scene files) and **100% seek-safe** (pure function of \`t\`, no \`setInterval\`, no external network calls).
+- Scene modules must be **100% seek-safe** (pure function of \`t\`, no \`setInterval\`, no external network calls).
 
-## 4. WORKFLOW (TIGHT & FAST — 4–6 TURNS TOTAL)
-1. Do NOT inspect \`runtime.js\`, \`index.html\`, or other files via \`bash\`—the full \`env\` API and exact audio timestamps are already above.
-2. Turn 1: Write the complete \`scenes/<id>.js\` directly using \`write\`.
-3. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\`.
-4. Turns 3–5: Fix any reported overlaps, tiny fonts, text walls, warnings, or static stretches in 1–2 clean edits, then run \`render_inspect\` once more to confirm \`PASS\` and STOP immediately. Never spend >10 turns on one scene.`;
+## 4. WORKFLOW (FAST, VISION-FIRST)
+1. Turn 1: Write the complete \`scenes/<id>.js\` directly using \`write\` (JS syntax is auto-checked on every write/edit!).
+2. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\` — it captures beat-synced screenshots at the exact moments your lines play and checks for runtime/timing errors.
+3. Look closely at every panel with your own eyes (and use \`mode: "frame"\` or \`mode: "motion"\` if you want a close-up on a hero animation). Fix any real visual overlap, clipping, clutter, or error in 1–2 clean edits, re-inspect once to verify, and STOP.`;
 
 export const PEDAGOGY_CRITIC_PROMPT = `You are an empathetic first-time STEM student + 3Blue1Brown story editor reviewing a lesson SCRIPT and VISUAL CHOREOGRAPHY before audio is recorded.
 
@@ -166,7 +173,7 @@ function startToolRpc(tools) {
 }
 
 /** Spawns one isolated, ephemeral Pi worker connected to the parent's tool RPC bridge. */
-async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 16, systemPrompt, prompt, rpc, allowedTools, log = console.log }) {
+async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14, nudgeTurn = 0, piTools = null, systemPrompt, prompt, rpc, allowedTools = [], log = console.log }) {
   const sysPath = join(tmpdir(), `grademaxx-pi-${randomBytes(6).toString('hex')}.txt`);
   writeFileSync(sysPath, systemPrompt, 'utf8');
   const t0 = Date.now();
@@ -180,13 +187,19 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 16,
       '-e', PI_BRIDGE,
       '--model', toPiModel(model),
       '--thinking', thinking,
+      ...(piTools ? ['--tools', piTools.join(',')] : []),
       '--append-system-prompt', sysPath,
       '--mode', 'json',
       '-p', prompt,
     ];
     const child = spawn('pi', args, {
       cwd,
-      env: { ...process.env, OPEN_RPC_URL: rpc.url, OPEN_RPC_TOKEN: rpc.token, OPEN_TOOLS: allowedTools.join(',') },
+      env: {
+        ...process.env,
+        OPEN_RPC_URL: rpc.url, OPEN_RPC_TOKEN: rpc.token,
+        OPEN_TOOLS: allowedTools.join(','),
+        ...(nudgeTurn > 0 && { OPEN_NUDGE_TURN: String(nudgeTurn) }),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';
@@ -342,6 +355,7 @@ export async function makeOpenLesson({
         },
       }, ['title', 'goal', 'summary', 'takeaway', 'visualBible', 'scenes']),
       async run(payload) {
+        if (approved) return 'SCRIPT ALREADY APPROVED. Stop immediately—do not call submit_script again.';
         const { title, goal: g, summary, takeaway, formulas = [], needs = [], visualBible, quiz = [], scenes } = payload;
         if (!Array.isArray(scenes) || scenes.length < 4) throw Object.assign(new Error('Plan at least 4 cohesive scenes.'), { status: 400 });
         const syntaxErrors = [];
@@ -379,15 +393,15 @@ export async function makeOpenLesson({
         }
         approved = { title, goal: g, summary, takeaway, formulas, needs, visualBible, quiz, scenes };
         writeFileSync(join(absDir, 'script-approved.json'), JSON.stringify(approved, null, 2));
-        return `SCRIPT APPROVED (~${estMin} min, ${scenes.length} scenes)!\nCritic notes:\n${critique}\n\nSTOP NOW. Do not write any scene JS files—parallel Scene Directors will now build every scene automatically.`;
+        return `SCRIPT APPROVED (~${estMin} min, ${scenes.length} scenes)!\n\nSTOP NOW. Do not call any more tools or write scene files—parallel Scene Directors will now build every scene automatically.`;
       },
     },
     {
       name: 'render_inspect', parallel: true,
-      description: 'Render your scene in headless Chromium (1920x1080), run 4-layer DOM+Canvas overlap, tiny-font, prose-wall, clipping, and stagnation checks, and return real screenshots.',
+      description: 'Render your scene in headless Chromium (1920x1080), capture beat-synced screenshots (or close-up "frame" / 3-frame "motion" burst), and report any runtime/timing/KaTeX errors.',
       parameters: obj({
         scene: str('Scene id.'),
-        mode: str('"filmstrip" (default), "frame" (full-res at times[0]), or "motion" (3-frame burst around times[0]).'),
+        mode: str('"filmstrip" (default, beat-synced), "frame" (1440x810 close-up at times[0]), or "motion" (3-frame burst around times[0]).'),
         times: { type: 'array', items: { type: 'number' } },
         panelCount: num('Panels for filmstrip (3-9, default 6).'),
       }, ['scene']),
@@ -412,10 +426,12 @@ export async function makeOpenLesson({
         request ? `Student request: ${request}` : '',
         `\nVerify key numbers in run_python (and fetch verified scientific SVGs via search_media/fetch_media if helpful), then call submit_script. Stop as soon as SCRIPT APPROVED is returned.`,
       ].filter(Boolean).join('\n');
+      const archTools = ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script'];
       const r1 = await runPiWorker({
         cwd: absDir, label: 'architect', model, thinking: 'high', maxTurns: 8,
+        piTools: archTools,
         systemPrompt: ARCHITECT_PROMPT, prompt: archPrompt,
-        rpc, allowedTools: ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script'],
+        rpc, allowedTools: archTools,
         log,
       });
       totalTurns += r1.turns;
@@ -423,27 +439,51 @@ export async function makeOpenLesson({
       if (!approved) throw new Error('Architect finished without getting submit_script approved');
     }
 
-    // ── STAGE 2: AUTOMATIC PARALLEL ELEVENLABS TTS (0 LLM TURNS!) ──
+    // ── STAGE 2 + 2.5: PARALLEL ELEVENLABS TTS + SHARED VISUAL MOTIFS (0s extra wall clock!) ──
     emit('stage', { label: 'Recording the voice' });
-    log(`=== STAGE 2: Parallel ElevenLabs TTS (${approved.scenes.length} scenes) ===`);
+    log(`=== STAGE 2: Parallel ElevenLabs TTS (${approved.scenes.length} scenes) + Shared Motifs ===`);
     const tTts = Date.now();
     const audioByScene = new Map();
-    await Promise.all(approved.scenes.map(async (sc) => {
-      const existingPath = join(absDir, 'audio', `${sc.id}.json`);
-      if (existsSync(existingPath)) {
-        audioByScene.set(sc.id, JSON.parse(readFileSync(existingPath, 'utf8')));
-        return;
-      }
-      const res = await synthSceneAudio(absDir, { scene: sc.id, lines: sc.lines, voice, log, onUse: onVoiceUse });
-      audioByScene.set(sc.id, res.data);
-    }));
-    log(`TTS complete for ${approved.scenes.length} scenes in ${((Date.now() - tTts) / 1000).toFixed(1)}s (tts=$${usage.voiceCost.toFixed(4)})`);
+    const motifsPath = join(absDir, 'scenes', 'motifs.js');
+    const buildMotifs = async () => {
+      if (existsSync(motifsPath)) return;
+      const motifsPrompt = [
+        `Write scenes/motifs.js for "${approved.title}" (${subject || 'STEM'}).`,
+        `\n## Visual Bible\n${approved.visualBible}`,
+        `\n## Scenes that will import from ./motifs.js`,
+        ...approved.scenes.map((sc, i) => `${i + 1}. ${sc.id} ("${sc.title}"): ${(sc.beats || []).slice(0, 2).join(' | ')}`),
+        `\nExport 2–4 clean, reusable pure Canvas drawing helpers so every scene looks drawn by one unified hand. Write scenes/motifs.js on Turn 1 and stop.`,
+      ].join('\n');
+      const rm = await runPiWorker({
+        cwd: absDir, label: 'motifs', model, thinking: 'low', maxTurns: 4,
+        piTools: ['write', 'edit'],
+        systemPrompt: MOTIFS_PROMPT, prompt: motifsPrompt,
+        rpc, allowedTools: [], log,
+      });
+      totalTurns += rm.turns;
+      addUsage(usage, rm.usage); recordCost('motifs', model, rm.usage, rm.ms);
+    };
+
+    await Promise.all([
+      ...approved.scenes.map(async (sc) => {
+        const existingPath = join(absDir, 'audio', `${sc.id}.json`);
+        if (existsSync(existingPath)) {
+          audioByScene.set(sc.id, JSON.parse(readFileSync(existingPath, 'utf8')));
+          return;
+        }
+        const res = await synthSceneAudio(absDir, { scene: sc.id, lines: sc.lines, voice, log, onUse: onVoiceUse });
+        audioByScene.set(sc.id, res.data);
+      }),
+      buildMotifs().catch((e) => log(`motifs skipped: ${e.message}`)),
+    ]);
+    log(`TTS + motifs complete in ${((Date.now() - tTts) / 1000).toFixed(1)}s (tts=$${usage.voiceCost.toFixed(4)})`);
 
     // ── STAGE 3: PARALLEL PI SCENE DIRECTORS ──
     emit('stage', { label: 'Building the scenes' });
     log(`=== STAGE 3: Parallel Scene Directors (${approved.scenes.length} scenes, concurrency=${sceneConcurrency}) ===`);
     const tScenes = Date.now();
     const assetsText = assetNotes.length ? assetNotes.join('\n') : listAssetsSummary(absDir);
+    const motifsCode = existsSync(motifsPath) ? readFileSync(motifsPath, 'utf8').slice(0, 8000) : '';
 
     const buildScene = async (sc, idx) => {
       const sceneFile = join(absDir, 'scenes', `${sc.id}.js`);
@@ -455,6 +495,7 @@ export async function makeOpenLesson({
         ``,
         `## Lesson Visual Bible (follow strictly for continuity)`,
         approved.visualBible,
+        ...(motifsCode ? [``, `## Shared Visual Motifs (import from './motifs.js' to keep one unified visual language)`, '```js', motifsCode, '```'] : []),
         ``,
         `## Scene Continuity`,
         prev ? `- Previous scene: "${prev.title}"` : '- Opening scene of the lesson',
@@ -467,11 +508,12 @@ export async function makeOpenLesson({
         `## Exact Spoken Audio Timestamps (use env.at(lineId, word) and env.end(lineId))`,
         formatAudioReport(audioData),
         ``,
-        `Write scenes/${sc.id}.js (completely self-contained, export default { id: "${sc.id}", title: ${JSON.stringify(sc.title)}, mount(root, env) { ... } }), inspect it with render_inspect({ scene: "${sc.id}", mode: "filmstrip", panelCount: 6 }), fix any defects or static stretches cleanly, and confirm PASS.`,
+        `Write scenes/${sc.id}.js (export default { id: "${sc.id}", title: ${JSON.stringify(sc.title)}, mount(root, env) { ... } }), inspect it with render_inspect({ scene: "${sc.id}", mode: "filmstrip", panelCount: 6 }), judge the screenshots with your own eyes, polish any real visual flaw, and finish cleanly.`,
       ].join('\n');
 
       const r = await runPiWorker({
-        cwd: absDir, label: `scene:${sc.id}`, model, thinking: 'low', maxTurns: 12,
+        cwd: absDir, label: `scene:${sc.id}`, model, thinking: 'low', maxTurns: 14, nudgeTurn: 7,
+        piTools: ['read', 'write', 'edit', 'run_python', 'render_inspect'],
         systemPrompt: SCENE_DIRECTOR_PROMPT, prompt: scenePrompt,
         rpc, allowedTools: ['run_python', 'render_inspect'], log,
       });
@@ -557,7 +599,8 @@ export async function makeOpenLesson({
           `Read scenes/${sceneId}.js, apply clean targeted edits, verify with render_inspect({ scene: "${sceneId}", mode: "filmstrip", panelCount: 6 }), and stop once PASS.`,
         ].join('\n');
         const rp = await runPiWorker({
-          cwd: absDir, label: `polish:${sceneId}`, model, thinking: 'low', maxTurns: 8,
+          cwd: absDir, label: `polish:${sceneId}`, model, thinking: 'low', maxTurns: 8, nudgeTurn: 5,
+          piTools: ['read', 'write', 'edit', 'run_python', 'render_inspect'],
           systemPrompt: SCENE_DIRECTOR_PROMPT, prompt: polishPrompt,
           rpc, allowedTools: ['run_python', 'render_inspect'], log,
         });
@@ -573,7 +616,8 @@ export async function makeOpenLesson({
     if (!verified.ok) {
       log(`Sandbox verify failed (${verified.errors.join('; ')}); running quick Pi repair...`);
       const rr = await runPiWorker({
-        cwd: absDir, label: 'repair-bundle', model, thinking: 'low',
+        cwd: absDir, label: 'repair-bundle', model, thinking: 'low', maxTurns: 6,
+        piTools: ['read', 'write', 'edit', 'render_inspect'],
         systemPrompt: SCENE_DIRECTOR_PROMPT,
         prompt: `Bundled stage.html failed strict-CSP sandbox verification:\n- ${verified.errors.join('\n- ')}\nFix the offending scene file(s) so they run cleanly without external fetches or syntax errors, then stop.`,
         rpc, allowedTools: ['render_inspect'], log,

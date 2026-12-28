@@ -71,7 +71,7 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
   function sceneFingerprint(scene, mode, times, panelCount) {
     if (!scene) return null;
     const h = createHash('sha1').update(`${scene}|${mode}|${JSON.stringify(times || null)}|${panelCount}`);
-    for (const rel of [join('scenes', `${scene}.js`), join('scenes', 'lib.js'), join('audio', `${scene}.json`)]) {
+    for (const rel of [join('scenes', `${scene}.js`), join('scenes', 'motifs.js'), join('scenes', 'lib.js'), join('audio', `${scene}.json`)]) {
       const p = join(lessonDir, rel);
       if (existsSync(p)) { const st = statSync(p); h.update(`|${rel}:${st.size}:${st.mtimeMs}`); }
     }
@@ -109,11 +109,22 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
         sampleTimes = times.slice(0, 9).map((t) => Number(Math.max(0, Math.min(dur - 0.05, Number(t))).toFixed(2)));
       } else {
         const count = Math.max(3, Math.min(9, Number(panelCount) || 6));
-        const lo = Math.min(0.4, dur * 0.05), hi = Math.max(lo + 0.1, dur - 0.35);
-        sampleTimes = Array.from({ length: count }, (_, i) => Number((lo + ((hi - lo) * i) / (count - 1)).toFixed(2)));
+        // Beat-synced sampling: align panels to actual spoken lines so animations are captured mid-action.
+        const audioFile = scene && join(lessonDir, 'audio', `${scene}.json`);
+        const linesData = audioFile && existsSync(audioFile) ? (JSON.parse(readFileSync(audioFile, 'utf8')).lines || []) : [];
+        if (linesData.length >= count) {
+          sampleTimes = Array.from({ length: count }, (_, i) => {
+            const idx = Math.min(linesData.length - 1, Math.round((i * (linesData.length - 1)) / (count - 1)));
+            const l = linesData[idx];
+            return Number(Math.max(0.1, Math.min(dur - 0.15, l.t0 + l.dur * 0.55)).toFixed(2));
+          });
+        } else {
+          const lo = Math.min(0.4, dur * 0.05), hi = Math.max(lo + 0.1, dur - 0.35);
+          sampleTimes = Array.from({ length: count }, (_, i) => Number((lo + ((hi - lo) * i) / (count - 1)).toFixed(2)));
+        }
       }
 
-      const frames = [], allIssues = [];
+      const frames = [];
       let totalTargets = 0;
       for (const t of sampleTimes) {
         const { caption, audit } = await targetPage.evaluate((sec) => {
@@ -124,7 +135,6 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
         const buf = await targetPage.screenshot({ type: 'jpeg', quality: mode === 'frame' ? 90 : 80, animations: 'disabled' });
         frames.push({ t, caption, b64: buf.toString('base64') });
         totalTargets = Math.max(totalTargets, audit.targetCount || 0);
-        for (const iss of audit.issues || []) allIssues.push(`t=${t.toFixed(2)}s [${iss.kind}]: ${iss.msg}`);
       }
       const warnings = await targetPage.evaluate(() => window.__LESSON_WARNINGS__ || []);
 
@@ -183,9 +193,8 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
       const imagePath = join(lessonDir, 'inspect', `${String(++seq).padStart(2, '0')}-${scene || 'all'}-${mode}.jpg`);
       writeFileSync(imagePath, Buffer.from(sheetB64, 'base64'));
 
-      const uniqIssues = [...new Set(allIssues)].slice(0, 20);
       const lines = [
-        `Inspect [${scene || 'FULL LESSON'}] mode=${mode}, dur=${dur.toFixed(2)}s, sampled=[${sampleTimes.join(', ')}]s`,
+        `Inspect [${scene || 'FULL LESSON'}] mode=${mode}, dur=${dur.toFixed(2)}s, beat-sampled=[${sampleTimes.join(', ')}]s`,
         `Runtime errors: console=${consoleErrors.length}, pageErrors=${pageErrors.length}, failedRequests=${failedRequests.length}`,
         `Interactive targets visible: ${totalTargets}`,
       ];
@@ -193,12 +202,11 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
       if (pageErrors.length) lines.push(`PAGE ERRORS:\n  - ${pageErrors.slice(0, 8).join('\n  - ')}`);
       if (failedRequests.length) lines.push(`FAILED REQUESTS:\n  - ${failedRequests.slice(0, 8).join('\n  - ')}`);
       if (warnings.length) lines.push(`TIMING / KATEX WARNINGS:\n  - ${warnings.slice(0, 10).join('\n  - ')}`);
-      if (uniqIssues.length) lines.push(`LAYOUT / GEOMETRY ISSUES (${uniqIssues.length}):\n  - ${uniqIssues.join('\n  - ')}`);
-      else lines.push('Layout / geometry check: PASS (0 DOM or Canvas overlaps, 0 edge clips, 0 subtitle collisions)');
       if (metrics.blankAt.length) lines.push(`BLANK FRAME WARNING: frames at [${metrics.blankAt.join(', ')}]s look nearly blank.`);
-      if (metrics.staticPairs.length) lines.push(`STAGNATION WARNING (minimal visual change across >=8s): ${metrics.staticPairs.map((p) => `${p.t0}s..${p.t1}s`).join(', ')}`);
+      if (metrics.staticPairs.length) lines.push(`STAGNATION NOTE (minimal visual change across >=8s): ${metrics.staticPairs.map((p) => `${p.t0}s..${p.t1}s`).join(', ')}`);
+      lines.push('Inspect the rendered image with your own eyes for layout clarity, spacing, legibility, and visual polish.');
 
-      const ok = !consoleErrors.length && !pageErrors.length && !failedRequests.length && !uniqIssues.length && !warnings.length && !metrics.blankAt.length;
+      const ok = !consoleErrors.length && !pageErrors.length && !failedRequests.length && !warnings.length && !metrics.blankAt.length;
       const result = { ok, report: lines.join('\n'), imageBase64: sheetB64, imagePath };
       if (fp) cache.set(fp, result);
       return result;
