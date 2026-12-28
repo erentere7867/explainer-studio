@@ -41,13 +41,29 @@ function startStaticServer(rootDir) {
   });
 }
 
-export async function openInspector(lessonDir) {
+export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
   const { server, url } = await startStaticServer(lessonDir);
   const browser = await chromium.launch({ headless: true, ...browserOptions(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
   const sheetPage = await context.newPage();
   await sheetPage.setViewportSize({ width: 1800, height: 1120 });
+
+  // Thread-safe pool of Chromium tabs so parallel scene workers can call render_inspect concurrently.
+  const freePages = [await context.newPage()];
+  let createdPages = 1;
+  const waiters = [];
+  async function acquirePage() {
+    if (freePages.length) return freePages.pop();
+    if (createdPages < poolSize) { createdPages++; return context.newPage(); }
+    return new Promise((ok) => waiters.push(ok));
+  }
+  function releasePage(p) {
+    if (waiters.length) waiters.shift()(p);
+    else freePages.push(p);
+  }
+  // Serialize sheetPage canvas stitching cleanly across concurrent workers.
+  let sheetQueue = Promise.resolve();
+  const runOnSheet = (fn) => { const next = sheetQueue.then(fn, fn); sheetQueue = next.catch(() => {}); return next; };
 
   let seq = 0;
   const cache = new Map();
@@ -112,7 +128,7 @@ export async function openInspector(lessonDir) {
       }
       const warnings = await targetPage.evaluate(() => window.__LESSON_WARNINGS__ || []);
 
-      const { metrics, sheetB64 } = await sheetPage.evaluate(async ({ framesData, modeName }) => {
+      const { metrics, sheetB64 } = await runOnSheet(() => sheetPage.evaluate(async ({ framesData, modeName }) => {
         const loadImg = (b64) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'data:image/jpeg;base64,' + b64; });
         const imgs = await Promise.all(framesData.map((f) => loadImg(f.b64)));
         const probe = document.createElement('canvas'); probe.width = 64; probe.height = 36;
@@ -161,7 +177,7 @@ export async function openInspector(lessonDir) {
           });
         }
         return { metrics: { blankAt, staticPairs }, sheetB64: out.toDataURL('image/jpeg', 0.86).split(',')[1] };
-      }, { framesData: frames, modeName: mode });
+      }, { framesData: frames, modeName: mode }));
 
       mkdirSync(join(lessonDir, 'inspect'), { recursive: true });
       const imagePath = join(lessonDir, 'inspect', `${String(++seq).padStart(2, '0')}-${scene || 'all'}-${mode}.jpg`);
@@ -191,39 +207,21 @@ export async function openInspector(lessonDir) {
     }
   }
 
-  const inspect = (opts = {}) => inspectOnPage(page, opts);
+  async function inspect(opts = {}) {
+    const p = await acquirePage();
+    try { return await inspectOnPage(p, opts); }
+    finally { releasePage(p); }
+  }
 
   /** Inspects multiple scenes concurrently (reusing cached unchanged filmstrips in 0ms). */
-  async function inspectMany(sceneIds, { mode = 'filmstrip', panelCount = 6, concurrency = 3 } = {}) {
-    const results = new Array(sceneIds.length);
-    const pending = [];
-    for (let i = 0; i < sceneIds.length; i++) {
-      const fp = sceneFingerprint(sceneIds[i], mode, null, panelCount);
-      if (fp && cache.has(fp)) results[i] = cache.get(fp);
-      else pending.push(i);
-    }
-    if (!pending.length) return results;
-    const workers = Math.min(concurrency, pending.length);
-    const pages = [page];
-    for (let w = 1; w < workers; w++) pages.push(await context.newPage());
-    let cursor = 0;
-    try {
-      await Promise.all(pages.map(async (p) => {
-        while (cursor < pending.length) {
-          const idx = pending[cursor++];
-          results[idx] = await inspectOnPage(p, { scene: sceneIds[idx], mode, panelCount });
-        }
-      }));
-    } finally {
-      await Promise.all(pages.slice(1).map((p) => p.close().catch(() => {})));
-    }
-    return results;
+  async function inspectMany(sceneIds, { mode = 'filmstrip', panelCount = 6 } = {}) {
+    return Promise.all(sceneIds.map((scene) => inspect({ scene, mode, panelCount })));
   }
 
   /** Measures bounding boxes of named SVG layers in assets/<name> in 1 shot so agents never probe SVGs via bash. */
   async function measureSvgLayers(relAssetPath) {
     try {
-      const res = await sheetPage.evaluate(async (assetUrl) => {
+      const res = await runOnSheet(() => sheetPage.evaluate(async (assetUrl) => {
         const text = await fetch(assetUrl).then((r) => (r.ok ? r.text() : ''));
         if (!text) return null;
         const host = document.createElement('div');
@@ -242,13 +240,14 @@ export async function openInspector(lessonDir) {
         }
         host.remove();
         return out;
-      }, `${url}/${relAssetPath}`);
+      }, `${url}/${relAssetPath}`));
       return res;
     } catch { return null; }
   }
 
   /** Verifies bundled stage.html under real sandbox+CSP, writes cover.jpg (960x540), and captures one still per part. */
   async function verifyBundleAndStills(manifest) {
+    const page = await acquirePage();
     const errors = [];
     const onConsole = (m) => { if (m.type() === 'error') errors.push(m.text()); };
     const onPageErr = (e) => errors.push(e.message || String(e));
@@ -275,7 +274,7 @@ export async function openInspector(lessonDir) {
         await page.evaluate((t) => window.__LESSON__.seek(t), sampleT);
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
         const raw = await page.screenshot({ type: 'jpeg', quality: 84 });
-        const { resizedB64, score } = await sheetPage.evaluate(async (b64) => {
+        const { resizedB64, score } = await runOnSheet(() => sheetPage.evaluate(async (b64) => {
           const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:image/jpeg;base64,' + b64; });
           const c = document.createElement('canvas'); c.width = 960; c.height = 540;
           const g = c.getContext('2d', { willReadFrequently: true });
@@ -283,7 +282,7 @@ export async function openInspector(lessonDir) {
           const d = g.getImageData(0, 0, 960, 540).data;
           let lit = 0; for (let k = 0; k < d.length; k += 16) if (d[k] + d[k + 1] + d[k + 2] > 60) lit++;
           return { resizedB64: c.toDataURL('image/jpeg', 0.82).split(',')[1], score: lit };
-        }, raw.toString('base64'));
+        }, raw.toString('base64')));
         stills.push(`data:image/jpeg;base64,${resizedB64}`);
         if (score > bestScore) { bestScore = score; coverBuf = Buffer.from(resizedB64, 'base64'); }
       }
@@ -291,6 +290,7 @@ export async function openInspector(lessonDir) {
       return { ok: errors.length === 0, errors, stills };
     } finally {
       page.off('console', onConsole); page.off('pageerror', onPageErr);
+      releasePage(page);
     }
   }
 

@@ -247,10 +247,94 @@ function makeEnv(audioData, sceneId) {
     else targets.delete(id);
   };
 
+  // Crisp pure-black chalk primitives with built-in 0..1 stroke-drawing progress & smooth camera zoom/pan.
+  const draw = {
+    line(ctx, x1, y1, x2, y2, { color = PALETTE.ink, width = 3, progress = 1, dash = null, alpha = 1 } = {}) {
+      const q = clamp(progress, 0, 1);
+      if (q <= 0 || alpha <= 0.01) return;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(lerp(x1, x2, q), lerp(y1, y2, q)); ctx.stroke();
+      ctx.restore();
+    },
+    arrow(ctx, x1, y1, x2, y2, { color = PALETTE.ink, width = 3.2, head = 13, progress = 1, curve = 0, alpha = 1 } = {}) {
+      const q = clamp(progress, 0, 1);
+      if (q <= 0.01 || alpha <= 0.01) return;
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      const mx = (x1 + x2) / 2 - (dy / len) * curve, my = (y1 + y2) / 2 + (dx / len) * curve;
+      const steps = curve ? Math.max(12, Math.round(len / 14)) : 1;
+      const pt = (u) => curve
+        ? [(1 - u) ** 2 * x1 + 2 * (1 - u) * u * mx + u ** 2 * x2, (1 - u) ** 2 * y1 + 2 * (1 - u) * u * my + u ** 2 * y2]
+        : [lerp(x1, x2, u), lerp(y1, y2, u)];
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); const [sx, sy] = pt(0); ctx.moveTo(sx, sy);
+      for (let i = 1; i <= steps; i++) { const [px, py] = pt((i / steps) * q); ctx.lineTo(px, py); }
+      ctx.stroke();
+      if (q > 0.15) {
+        const [ex, ey] = pt(q), [bx, by] = pt(Math.max(0, q - 0.05));
+        const ang = Math.atan2(ey - by, ex - bx), hs = head * Math.min(1, q * 3);
+        ctx.beginPath(); ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - hs * Math.cos(ang - 0.42), ey - hs * Math.sin(ang - 0.42));
+        ctx.lineTo(ex - hs * Math.cos(ang + 0.42), ey - hs * Math.sin(ang + 0.42));
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    },
+    curve(ctx, pts, { color = PALETTE.ink, width = 3.5, progress = 1, alpha = 1, dash = null } = {}) {
+      const q = clamp(progress, 0, 1);
+      if (!pts?.length || pts.length < 2 || q <= 0 || alpha <= 0.01) return;
+      const total = pts.length - 1, endF = q * total, full = Math.floor(endF), frac = endF - full;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i <= full; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      if (full < total && frac > 0) ctx.lineTo(lerp(pts[full][0], pts[full + 1][0], frac), lerp(pts[full][1], pts[full + 1][1], frac));
+      ctx.stroke(); ctx.restore();
+    },
+    ring(ctx, x, y, r, { color = PALETTE.yellow, width = 3, progress = 1, start = -Math.PI / 2, alpha = 1, fill = null } = {}) {
+      const q = clamp(progress, 0, 1);
+      if (q <= 0 || alpha <= 0.01) return;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.beginPath(); ctx.arc(x, y, r, start, start + Math.PI * 2 * q);
+      if (fill && q >= 0.99) { ctx.fillStyle = fill; ctx.fill(); }
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.stroke(); ctx.restore();
+    },
+    dot(ctx, x, y, r = 8, { color = PALETTE.ink, stroke = null, strokeWidth = 2.5, alpha = 1 } = {}) {
+      if (alpha <= 0.01 || r <= 0) return;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = strokeWidth; ctx.stroke(); }
+      ctx.restore();
+    },
+    label(ctx, text, x, y, { color = PALETTE.ink, size = 26, weight = 500, align = 'center', baseline = 'middle', alpha = 1, font = 'Inter, sans-serif', halo = true } = {}) {
+      if (!text || alpha <= 0.02) return;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.font = \`\${weight} \${size}px \${font}\`; ctx.textAlign = align; ctx.textBaseline = baseline;
+      if (halo) { ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(5, Math.round(size * 0.24)); ctx.strokeStyle = '#000000'; ctx.strokeText(String(text), x, y); }
+      ctx.fillStyle = color; ctx.fillText(String(text), x, y); ctx.restore();
+    },
+    axes(ctx, { x, y, w, h, xRange = [0, 1], yRange = [0, 1], xLabel = '', yLabel = '', progress = 1, color = PALETTE.muted, alpha = 1 } = {}) {
+      const q = clamp(progress, 0, 1);
+      const toX = (v) => x + ((v - xRange[0]) / (xRange[1] - xRange[0])) * w;
+      const toY = (v) => y + h - ((v - yRange[0]) / (yRange[1] - yRange[0])) * h;
+      if (q > 0 && alpha > 0.01) {
+        draw.arrow(ctx, x, y + h, x + w, y + h, { color, width: 2, head: 9, progress: q, alpha });
+        draw.arrow(ctx, x, y + h, x, y, { color, width: 2, head: 9, progress: q, alpha });
+        if (xLabel && q > 0.5) draw.label(ctx, xLabel, x + w, y + h + 28, { color, size: 22, align: 'right', alpha: alpha * clamp((q - 0.5) * 2) });
+        if (yLabel && q > 0.5) draw.label(ctx, yLabel, x - 14, y - 16, { color, size: 22, align: 'left', alpha: alpha * clamp((q - 0.5) * 2) });
+      }
+      return { toX, toY };
+    },
+  };
+
+  const camera = (ctx, { x = 960, y = 540, zoom = 1 } = {}) => {
+    ctx.translate(960, 540);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-x, -y);
+  };
+
   return {
     W: 1920, H: 1080, SAFE: { x: 72, y: 52, w: 1776, h: 896 },
     dur: audioData?.dur || 10, audio: audioData, palette: PALETTE,
-    at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget,
+    at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget, draw, camera,
     _targets: targets, _canvasTexts: canvasTexts,
   };
 }
@@ -299,12 +383,15 @@ function collectAudit(sceneRoot, env) {
   for (const ct of env?._canvasTexts || []) boxes.push({ node: null, isKatex: false, ...ct });
 
   const issues = [];
+  let proseWords = 0;
   for (const item of boxes) {
     const { x, y, w, h } = item.box;
     if (x < 12 || y < 10 || x + w > 1908) issues.push({ kind: 'clip', msg: \`"\${item.text}" clips stage edge (x=\${Math.round(x)}..\${Math.round(x+w)}, y=\${Math.round(y)})\` });
     if (y + h > 970) issues.push({ kind: 'subtitle_zone', msg: \`"\${item.text}" intrudes into bottom subtitle zone (bottom=\${Math.round(y+h)} > 970)\` });
-    if (!item.isKatex && !item.isCanvas && item.fontSize < 17) issues.push({ kind: 'tiny_font', msg: \`"\${item.text}" font size \${item.fontSize.toFixed(0)}px is too small at 1080p\` });
+    if (!item.isKatex && item.fontSize < 18 && item.text.length > 4) issues.push({ kind: 'tiny_font', msg: \`"\${item.text}" font size \${item.fontSize.toFixed(0)}px is too small at 1080p (use >= 20px)\` });
+    if (!item.isKatex) proseWords += item.text.split(/\\s+/).filter((w) => /[A-Za-z]{2,}/.test(w)).length;
   }
+  if (proseWords > 70) issues.push({ kind: 'text_wall', msg: \`Too many prose words on screen at once (\${proseWords} words > 70) — let the voice speak and keep labels to crisp 2–6 word anchors\` });
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
       const A = boxes[i], B = boxes[j];

@@ -73,9 +73,12 @@ export default {
     return (t) => {
       clear();
       const k = env.p(t, env.at('l1', 'stretch'), 0.8);
+      ctx.save();
+      env.camera(ctx, { x: 960, y: 540, zoom: 1 + 0.05 * k });
       drawBox(ctx, 400 + 300 * k, 420);
-      ctx.font = '600 28px Inter'; ctx.fillStyle = env.palette.blue;
-      ctx.fillText('eigenvector', 400, 380);
+      env.draw.arrow(ctx, 400, 620, 760, 620, { color: env.palette.orange, progress: Math.max(0.2, k) });
+      env.draw.label(ctx, 'eigenvector', 480, 360, { color: env.palette.blue, size: 28, weight: 600 });
+      ctx.restore();
       env.registerTarget('box1', 'moving box', 400, 420, 380, 80);
     };
   },
