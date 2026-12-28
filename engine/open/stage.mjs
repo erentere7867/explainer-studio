@@ -311,10 +311,47 @@ function makeEnv(audioData, sceneId) {
     ctx.translate(-x, -y);
   };
 
+  // Crisp 3D perspective projection for depth-sorted molecules, vectors, waves, and solids.
+  const project3d = (x, y, z, { cx = 960, cy = 540, scale = 1, yaw = 0, pitch = 0, fov = 950 } = {}) => {
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = x * cyaw - z * syaw, z1 = x * syaw + z * cyaw;
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    const k = fov / Math.max(120, fov + z2);
+    return { sx: cx + x1 * scale * k, sy: cy + y2 * scale * k, depth: z2, scale: k };
+  };
+
+  // Publication-grade KaTeX equation helper positioned cleanly over the 1920x1080 board.
+  const equation = (root, tex, { x = 960, y = 540, size = 42, color = PALETTE.ink, id = null, align = 'center', opacity = 1 } = {}) => {
+    const node = el('div', {
+      ...(id ? { 'data-id': id } : {}),
+      style: {
+        position: 'absolute', left: \`\${x}px\`, top: \`\${y}px\`, fontSize: \`\${size}px\`, color,
+        opacity: String(opacity), pointerEvents: 'none', whiteSpace: 'nowrap',
+        transform: align === 'center' ? 'translate(-50%, -50%)' : align === 'right' ? 'translate(-100%, -50%)' : 'translate(0, -50%)',
+        transformOrigin: align === 'center' ? 'center center' : align === 'right' ? 'right center' : 'left center',
+      },
+      html: math(tex),
+    });
+    root.appendChild(node);
+    let lastTex = tex;
+    const tx = align === 'center' ? '-50%' : align === 'right' ? '-100%' : '0';
+    return {
+      el: node,
+      set({ x: nx, y: ny, opacity: op, scale: sc, tex: nt, color: nc } = {}) {
+        if (nx != null) node.style.left = \`\${nx}px\`;
+        if (ny != null) node.style.top = \`\${ny}px\`;
+        if (op != null) node.style.opacity = String(clamp(op, 0, 1));
+        if (sc != null) node.style.transform = \`translate(\${tx}, -50%) scale(\${sc})\`;
+        if (nc != null) node.style.color = nc;
+        if (nt != null && nt !== lastTex) { lastTex = nt; node.innerHTML = math(nt); }
+      },
+    };
+  };
+
   return {
     W: 1920, H: 1080, SAFE: { x: 72, y: 52, w: 1776, h: 896 },
     dur: audioData?.dur || 10, audio: audioData, palette: PALETTE,
-    at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget, draw, camera,
+    at, end, p, inOut, lerp, clamp, ease, math, el, canvas, asset, svgAsset, registerTarget, draw, camera, project3d, equation,
     _targets: targets,
   };
 }
@@ -331,7 +368,7 @@ function fitStage() {
 
 const fmtClock = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return \`\${Math.floor(s / 60)}:\${String(s % 60).padStart(2, '0')}\`; };
 
-function collectAudit(sceneRoot, env) {
+function collectTargets(sceneRoot, env) {
   const wrapRect = document.getElementById('stage-wrap').getBoundingClientRect();
   const sx = 1920 / (wrapRect.width || 1920), sy = 1080 / (wrapRect.height || 1080);
   const toStage = (r) => ({ x: (r.left - wrapRect.left) * sx, y: (r.top - wrapRect.top) * sy, w: r.width * sx, h: r.height * sy });
@@ -342,7 +379,6 @@ function collectAudit(sceneRoot, env) {
     }
     return true;
   };
-
   const targets = [];
   for (const el of sceneRoot.querySelectorAll('[data-id]')) {
     if (!isVisible(el)) continue;
@@ -354,7 +390,7 @@ function collectAudit(sceneRoot, env) {
     }
   }
   if (env?._targets) for (const t of env._targets.values()) targets.push(t);
-  return { issues: [], targetCount: targets.length, targets, warnings: [...warnings] };
+  return { targetCount: targets.length, targets, warnings: [...warnings] };
 }
 
 // Composites all visible scene canvases + DOM text onto a 1920x1080 JPEG data URL for tutor board snapshots.
@@ -485,7 +521,11 @@ async function boot() {
     const entry = entries.find((e) => currentT < e.t1) || entries.at(-1);
     if (!entry) return;
     const rec = ensureMounted(entry);
-    rec.render(clamp(currentT - entry.t0, 0, entry.dur));
+    const localT = clamp(currentT - entry.t0, 0, entry.dur);
+    rec.render(localT);
+    // Silky 0.25s scene boundary fade so chapter transitions never flash abruptly.
+    const fade = entries.length > 1 ? Math.min(clamp(localT / 0.25, 0, 1), clamp((entry.dur - localT) / 0.25, 0, 1)) : 1;
+    sceneRoot.style.opacity = String(fade);
     const cap = captionAt(currentT);
     subPill.textContent = cap;
     subPill.classList.toggle('show', Boolean(cap));
@@ -598,10 +638,10 @@ async function boot() {
       const now = performance.now();
       if (msg.wantTargets || now - lastTargetPush > 250) {
         lastTargetPush = now;
-        ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+        ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectTargets(sceneRoot, activeEnv).targets }, '*');
       }
     } else if (msg.type === 'getTargets') {
-      ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+      ev.source?.postMessage({ type: 'targets', t: currentT, targets: collectTargets(sceneRoot, activeEnv).targets }, '*');
     } else if (msg.type === 'snapshot') {
       ev.source?.postMessage({ type: 'snapshot', id: msg.id, dataUrl: captureSnapshot(sceneRoot) }, '*');
     }
@@ -611,15 +651,15 @@ async function boot() {
     title, duration,
     parts: entries.map((e) => ({ id: e.id, title: e.title, t: e.t0, dur: e.dur })),
     captions, seek, captionAt,
-    auditFrame: () => collectAudit(sceneRoot, activeEnv),
-    getTargets: () => collectAudit(sceneRoot, activeEnv).targets,
+    auditFrame: () => collectTargets(sceneRoot, activeEnv),
+    getTargets: () => collectTargets(sceneRoot, activeEnv).targets,
     snapshot: () => captureSnapshot(sceneRoot),
   };
 
   seek(0);
   window.__LESSON_READY__ = true;
   if (embed && window.parent && window.parent !== window) {
-    window.parent.postMessage({ type: 'ready', duration, targets: collectAudit(sceneRoot, activeEnv).targets }, '*');
+    window.parent.postMessage({ type: 'ready', duration, targets: collectTargets(sceneRoot, activeEnv).targets }, '*');
   }
 }
 
@@ -678,7 +718,7 @@ export function transpileSceneEsm(code) {
     .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, def, spec) => `const ${def} = __require(${JSON.stringify(spec)}).default;`)
     .replace(/(?:^|(?<=;))\s*export\s+default\s+/gm, ' __exports.default = ')
     .replace(/(?:^|(?<=;))\s*export\s+(async\s+function|function|class)\s+(\w+)/gm, (_, kw, name) => { hoisted.push(name); return ` ${kw} ${name}`; })
-    .replace(/(?:^|(?<=;))\s*export\s+(?:const|let|var)\s+(\w+)\s*=/gm, ' const $1 = __exports.$1 =')
+    .replace(/(?:^|(?<=;))\s*export\s+(const|let|var)\s+(\w+)\s*=/gm, ' $1 $2 = __exports.$2 =')
     .replace(/(?:^|(?<=;))\s*export\s+\{([^}]+)\}\s*;?/gm, (_, list) => list.split(',').map((item) => {
       const [local, alias] = item.trim().split(/\s+as\s+/);
       return local ? `__exports[${JSON.stringify(alias || local)}] = ${local};` : '';

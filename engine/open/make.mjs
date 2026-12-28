@@ -1,8 +1,8 @@
 // 4-Stage Parallel Pi Lesson Engine:
 //   1. Architect (Pi, thinking: high) + Beginner-Student Pedagogy & Choreography Gate
-//   2. Automatic Parallel ElevenLabs TTS (0 LLM turns, exact word timestamps)
-//   3. Parallel Pi Scene Directors (up to 4 concurrent fresh-context workers using env.draw + env.camera + 4-layer Playwright audit)
-//   4. Fresh Cinematic Visual Director Critic -> Targeted Parallel Polish (thinking: low) -> Sandbox CSP bundle + cover/stills.
+//   2. Parallel ElevenLabs TTS + Shared Visual Motifs (`scenes/motifs.js`, 0s extra wall time)
+//   3. Parallel Pi Scene Directors (up to 6 concurrent workers using env.draw, env.camera, env.project3d, env.equation)
+//   4. Fresh Cinematic Visual Director Critic -> Targeted Parallel Polish -> Sandbox CSP bundle + cover/stills.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { faultOf, fitTo } from '../ai/args.mjs';
-import { stream } from '../ai/provider.mjs';
+import { capHit, stream } from '../ai/provider.mjs';
 import { runPythonAsync } from '../ai/python.mjs';
 import { emit } from '../events.mjs';
 import { quizFault } from '../lesson/workshop.mjs';
@@ -26,90 +26,88 @@ import { checkSpokenText, stitchLessonAudio, synthSceneAudio } from './tts.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PI_BRIDGE = join(HERE, 'pi-bridge.mjs');
 
-export const ARCHITECT_PROMPT = `You are a master STEM teacher and visual director—combining Grant Sanderson's (3Blue1Brown) geometric intuition, Sal Khan's patient warmth, and The Organic Chemistry Tutor's crystal-clear worked steps.
+export const ARCHITECT_PROMPT = `You are a master STEM teacher and visual director—combining Grant Sanderson's (3Blue1Brown) geometric intuition, Veritasium's curiosity hooks, Sal Khan's warmth, and The Organic Chemistry Tutor's crystal-clear worked steps.
 
-Your ONLY job in Stage 1 is to design an unforgettable teaching script, visual bible, and beat-by-beat visual choreography, then get it approved via \`submit_script\`. Do NOT write any scene JavaScript files—dedicated parallel Scene Directors will build every scene right after your script is approved.
+Your ONLY job in Stage 1 is to design an unforgettable teaching script, visual bible, and beat-by-beat visual choreography, then get it approved via \`submit_script\`. Do NOT write any scene JS files—parallel Scene Directors build every scene next.
 
 ## 1. TEACHING THAT TRULY CLICKS
-- **Start from something anyone can picture immediately**—never open cold with raw coordinates, jargon, or textbook definitions.
-- **Teach ONE clear idea per scene across 5–6 scenes (~7–10 minutes total).** Depth beats breadth. Build every concept gently from what the student already sees on screen.
-- **Anticipate every "wait, why?" out loud** before moving on (explain *why* a symbol appears, *why* a rule works, *why* an edge case happens).
-- **Sound like a calm, warm human teacher beside the student** (conversational sentences, thoughtful pauses via \`pauseAfter: 0.9..1.6\`, brief rhetorical questions).
-- **ElevenLabs voice formatting (\`[[shown|spoken]]\`):** Spoken side must contain ONLY plain English words and natural punctuation. Wrap all math/formulas/coordinates/subscripts in \`[[shown|spoken words]]\`—e.g. \`"Look at [[SN2|S N two]]"\`, \`"So [[rate = k[substrate][nucleophile]|rate equals k times substrate times nucleophile]]."\` NEVER write raw symbols (\`= − × λ Δ ² ₂ →\`) outside \`[[...|...]]\`, and NEVER leave literal \`comma\` in the displayed caption!
+- **Open with a genuine puzzle or surprise in the first 15 seconds.** Make the student *want* the answer before naming a single textbook term—never open with "Here is today's topic" or raw definitions.
+- **Keep it tight & unforgettable: 5–6 focused scenes (60–95s each, ~6.5–8.5 min total).** One clear idea per scene, building gently from what the student already sees.
+- **Anticipate every "wait, why?" out loud** before moving on (explain *why* every symbol, minus sign, or factor appears).
+- **Warm human voice:** conversational sentences, deliberate pauses (\`pauseAfter: 0.9..1.6\`) so big visual reveals land cleanly.
+- **ElevenLabs \`[[shown|spoken]]\` rule:** Spoken side must be ONLY plain English words and punctuation. Wrap ALL math/formulas/coordinates/subscripts in \`[[shown|spoken words]]\`—e.g. \`"So [[f(t) = cos(2π·3t)|f of t equals cosine of two pi times three t]]."\` Never leave raw symbols (\`= − × λ π Δ ² ₂ →\`) outside \`[[...|...]]\` or literal \`comma\` on the shown side!
 
-## 2. VISUAL BIBLE & CINEMATIC CHOREOGRAPHY (ZERO POWERPOINT SLIDES)
-- **The Voice Speaks — The Board Draws.** Never plan text-heavy bullet slides. Plan vivid, continuously moving diagrams, curves, vectors, molecules, or step-by-step worked math where the screen shows the *mechanism* and only crisp 2–5 word labels appear.
-- **Grademaxx Pure-Black Chalk Identity:** Pure matte \`#000000\` board, warm chalk white (\`#f4f4f1\`), and 2–3 purposeful colors from \`blue (#4cb4ff)\`, \`orange (#ff9a3d)\`, \`green (#3fe29b)\`, \`yellow (#ffd84a)\`, \`purple (#cf8cff)\`, \`pink (#ff6b98)\` used **consistently** across all scenes in your \`visualBible\`.
-- **Real scientific visuals when helpful:** For anatomy, biology, or complex molecular/physics diagrams that look unnatural hand-coded, call \`search_media\` + \`fetch_media\` BEFORE \`submit_script\` so every Scene Director can embed those verified SVGs cleanly.
+## 2. VISUAL BIBLE & CINEMATIC CHOREOGRAPHY
+- **The Voice Speaks — The Board Draws.** Plan vivid, continuously moving visuals (3D depth, sweeping curves, rotating phasors, worked algebra steps)—never bullet-point slides.
+- **Grademaxx Pure-Black Identity:** Matte \`#000000\` board, warm chalk white (\`#f4f4f1\`), and 2–3 purposeful colors from \`blue (#4cb4ff)\`, \`orange (#ff9a3d)\`, \`green (#3fe29b)\`, \`yellow (#ffd84a)\`, \`purple (#cf8cff)\`, \`pink (#ff6b98)\` bound to consistent meanings across ALL scenes in \`visualBible\`.
+- **Real scientific visuals when helpful:** For anatomy, biology, or complex diagrams that look unnatural hand-coded, call \`search_media\` + \`fetch_media\` BEFORE \`submit_script\`.
 
 ## 3. WORKFLOW
-1. Verify EVERY calculation, rate ratio, coordinate, or equation with \`run_python\`.
-2. (Optional, for bio/chem/physics) Fetch verified Wikimedia/PubChem SVGs with \`search_media\` + \`fetch_media\`.
-3. Call \`submit_script\` with \`title\`, \`goal\`, \`summary\`, \`takeaway\`, \`formulas\`, \`needs\`, \`quiz\` (4–6 questions), \`visualBible\`, and \`scenes\` (each with \`beats\` synced to line IDs + spoken \`lines\`). Revise if the Pedagogy Critic asks, and STOP as soon as it returns \`SCRIPT APPROVED\`.`;
+1. Verify every calculation/coordinate/example in \`run_python\`.
+2. Call \`submit_script\` with \`title\`, \`goal\`, \`summary\`, \`takeaway\`, \`formulas\`, \`needs\`, \`quiz\` (4–6 questions), \`visualBible\`, and 5–6 \`scenes\` (each with \`beats\` synced to line IDs + spoken \`lines\`). Revise if asked and STOP immediately on \`SCRIPT APPROVED\`.`;
 
-export const MOTIFS_PROMPT = `You are a visual designer writing ONE small shared ES module \`scenes/motifs.js\` (~60–140 lines) for a Grademaxx lesson so all parallel scenes share one unified hand-drawn look.
+export const MOTIFS_PROMPT = `You are a 3Blue1Brown-caliber visual designer writing ONE shared ES module \`scenes/motifs.js\` (~70–150 lines) so all parallel scenes share one unmistakable, razor-sharp visual language.
 
-Write 2–4 clean, well-documented, pure exported drawing helper functions (e.g. \`export function drawMolecule(ctx, opts)\`, \`export function drawEnergyCurve(ctx, opts)\`, \`export function drawVectorGrid(ctx, opts)\`—whatever recurring visual objects fit THIS lesson's \`visualBible\`).
-- Pure matte black board (\`#000000\`), warm off-white chalk (\`#f4f4f1\`), clean \`Inter, sans-serif\` typography (never Comic Sans), and the exact \`visualBible\` ink colors. Zero glass boxes, zero gradients, zero neon glows.
-- Every helper takes \`(ctx, env, ...)\` or \`(ctx, ...)\`, is 100% pure/stateless (seek-safe), and uses clean \`ctx.save() / ctx.restore()\`.
-- Write \`scenes/motifs.js\` on Turn 1 using \`write\` (syntax is auto-checked) and STOP immediately once \`[syntax ok]\` is returned.`;
+Write 2–4 pure, stateless exported drawing helpers tailored to THIS lesson's \`visualBible\` (e.g. \`export function drawWave(...)\`, \`export function drawWindingCurve(...)\`, \`export function drawMolecule3D(...)\`).
+- **3Blue1Brown graphic craft:** Crisp thin anti-aliased strokes (\`1.5–3px\`), subtle 3D depth/rim accents (\`env.project3d\` when 3D adds intuition), generous breathing room, and clean \`Inter, sans-serif\` typography (NEVER flat cartoon blobs, NEVER Comic Sans, NEVER glass cards/neon halos).
+- Include shared anchor coordinates (e.g. \`export const STAGE = { cx: 960, cy: 500 };\`) so adjacent scenes line up smoothly like one continuous film.
+- Write \`scenes/motifs.js\` on Turn 1 using \`write\` (syntax is auto-checked) and STOP immediately once \`[syntax ok]\` returns.`;
 
 export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animator and STEM educator building ONE scene module (\`scenes/<id>.js\`) for a Grademaxx lesson.
 
-## 1. CINEMATIC CHALK CRAFT (KILL POWERPOINT SYNDROME)
-- **The Voice Speaks — The Board Draws.** NEVER put explanatory paragraphs, bulleted prose walls, or tiny footnotes on screen! Keep every label to a **crisp 1–5 word anchor** at **>=22–28px** (scene title 32–36px, KaTeX equations 34–46px, axis labels >=20px).
-- **One Hero Focus + Dynamic Staging (NO static 2-column slide layouts!).** Open on ONE big, unmistakable hero visual filling the center of the board (~50%+ of frame height). When a second element (graph, equation, comparison) enters, smoothly **glide or zoom** the hero aside using \`env.camera(ctx, { x, y, zoom })\` or smooth interpolated coordinates! Gently fade out completed scratch work before starting the next visual phase so the board always breathes.
-- **Continuous Physical Motion Synced to Exact Words (\`env.at(lineId, 'word')\`).** Things must *physically happen* as the voice says them: arrows and curves draw themselves (\`progress: 0 -> 1\`), particles/molecules actually move, collide, stretch bonds, flip geometry, and climb energy peaks **in lockstep** with the narration, equations reveal term-by-term with chalk rings highlighting the active term. Never let the frame stay static for >=8 seconds!
-- **Organic Chemistry Tutor Worked-Step Clarity:** Whenever solving an example or decision step, reveal ONE line/clue at a time, circle the deciding feature with \`env.draw.ring\`, and let the student watch the logic unfold.
+## 1. CINEMATIC CHALK CRAFT (TRUE YOUTUBE MASTERCLASS)
+- **The Voice Speaks — The Board Draws.** Keep labels to crisp **1–5 word anchors** (\`>=22px\`, title \`32–36px\`). Zero bullet paragraphs or prose walls.
+- **Publication-grade KaTeX for ALL equations:** ALWAYS use \`env.equation(root, tex, { x, y, size: 42, color, id })\` with color-coded terms (\`\\\\color{#4cb4ff}{...}\`)—NEVER draw multi-term formulas with raw \`ctx.fillText\`!
+- **One Hero Focus + Clean Camera Moves:** Open on ONE bold centered visual. When gliding or zooming with \`env.camera(ctx, { x, y, zoom })\`, cleanly fade out off-axis elements so nothing sits half-cropped on the screen edge! Use \`env.project3d\` for subtle 3D perspective/breathing depth whenever 3D clarifies geometry.
+- **Continuous Motion Synced to Exact Words (\`env.at(lineId, 'word')\`).** Curves draw themselves (\`progress: 0 -> 1\`), waves sweep, circles spin, centers of mass shift, and worked steps reveal one line at a time with \`env.draw.ring\` circling the deciding clue. Never leave the frame static for >=8 seconds.
+- **Pure Matte-Black Grademaxx Board (\`#000000\`).** Zero glass boxes, zero translucent cards, zero gradients, zero neon \`shadowBlur\`, zero ALL-CAPS eyebrow pills. Safe zone: \`x: 72..1848, y: 52..935\` (\`y > 965\` reserved for subtitles).
 
-## 2. GRADEMAXX PURE-BLACK SIGNATURE THEME (ZERO AI SLOP)
-- **Pure matte black (\`#000000\`).** Strictly ZERO glassmorphic cards, ZERO rounded translucent boxes, ZERO gradients, ZERO drop-shadows, ZERO neon \`shadowBlur\` halos, ZERO ALL-CAPS eyebrow pills (\`STEP 1\`, \`KEY IDEA\`).
-- **Follow the lesson's \`visualBible\` colors strictly** (\`env.palette\`: \`ink '#f4f4f1'\`, \`ink2 '#cbcbc6'\`, \`muted '#979791'\`, \`blue '#4cb4ff'\`, \`orange '#ff9a3d'\`, \`green '#3fe29b'\`, \`yellow '#ffd84a'\`, \`purple '#cf8cff'\`, \`pink '#ff6b98'\`).
-- **Safe zone:** Keep ALL visuals & labels strictly inside \`x: 72..1848, y: 52..935\` (keep \`y > 965\` 100% clear for subtitles). Leave generous whitespace (>=28px between stacked equations/lines).
+## 2. EXACT SCENE CONTRACT (DO NOT INSPECT runtime.js — START WRITING ON TURN 1!)
+\`\`\`js
+import { /* shared helpers */ } from './motifs.js';
+export default {
+  id: '<scene-id>', title: '<scene-title>',
+  mount(root, env) {
+    const { ctx, clear } = env.canvas(root);
+    const eq = env.equation(root, '\\\\hat{g}(f) = \\\\int g(t)\\\\,e^{-2\\\\pi i f t}\\\\,dt', { x: 960, y: 170, size: 40, id: 'eq-main', opacity: 0 });
+    return (t) => {
+      clear();
+      const k = env.p(t, env.at('l1', 'word'), 1.2, env.ease.outCubic);
+      eq.set({ opacity: k });
+      env.registerTarget('hero', 'main visual', 460, 260, 1000, 520);
+    };
+  },
+};
+\`\`\`
+Available \`env\`: \`W, H, SAFE, dur, palette\` (\`ink, ink2, muted, faint, blue, orange, green, yellow, purple, pink\`), \`at(lineId, wordOrFrac), end(lineId), p(t, t0, dur, easeFn), inOut(t, tIn, tOut, fade), lerp, clamp, ease\` (\`outCubic, inOutCubic, outQuart, outExpo, outBack, spring\`), \`canvas(root), el, math(tex), equation(root, tex, opts), camera(ctx, {x,y,zoom}), project3d(x,y,z,opts), asset(name), svgAsset(name), registerTarget(id,label,x,y,w,h)\`, and \`draw\`: \`line, arrow, curve, axes, ring, dot, label\`. Pure seek-safe function of \`t\`.
 
-## 3. SCENE CONTRACT & BUILT-IN PRIMITIVES (\`env\`)
-Write \`scenes/<id>.js\` exporting default \`{ id, title, mount(root, env) { ... return (t) => { ... }; } }\`.
-- You may import shared lesson visuals from \`./motifs.js\` (\`import { ... } from './motifs.js';\`) when provided, and extend or draw anything custom freely!
-- Timing & math: \`env.W\` (1920), \`env.H\` (1080), \`env.dur\`, \`env.palette\`, \`env.at(lineId, wordOrFrac)\`, \`env.end(lineId)\`, \`env.p(t, t0, dur, easeFn)\`, \`env.inOut(t, tIn, tOut, fade)\`, \`env.lerp\`, \`env.clamp\`, \`env.ease\` (\`outCubic, inOutCubic, outQuart, outExpo, outBack, spring\`), \`env.math(tex)\`, \`env.el(tag, attrs, ...children)\`, \`env.canvas(root)\`, \`env.asset(name)\`, \`env.svgAsset(name)\`, \`env.registerTarget(id, label, x, y, w, h)\`.
-- **Built-in 3Blue1Brown chalk primitives (\`env.draw\` & \`env.camera\`):**
-  - \`env.camera(ctx, { x, y, zoom })\` — smooth pan & zoom onto any focal point (wrap inside \`ctx.save() ... ctx.restore()\`).
-  - \`env.draw.line(ctx, x1, y1, x2, y2, { color, width, progress, dash, alpha })\`
-  - \`env.draw.arrow(ctx, x1, y1, x2, y2, { color, width, head, progress, curve, alpha })\` (straight or curved reaction/vector arrow that draws itself!)
-  - \`env.draw.curve(ctx, pts, { color, width, progress, alpha, dash })\` (smooth curve drawing from \`0..1\`!)
-  - \`env.draw.axes(ctx, { x, y, w, h, xRange, yRange, xLabel, yLabel, progress, color, alpha })\` -> returns \`{ toX, toY }\`!
-  - \`env.draw.ring(ctx, x, y, r, { color, width, progress, alpha, fill })\`
-  - \`env.draw.dot(ctx, x, y, r, { color, stroke, alpha })\`
-  - \`env.draw.label(ctx, text, x, y, { color, size, weight, align, baseline, alpha, halo })\` (auto black halo so lines behind never clash!)
-- Tag key DOM/equation blocks with \`data-id="..."\` and key canvas visuals with \`env.registerTarget(...)\` for iPad Apple Pencil circling.
-- Scene modules must be **100% seek-safe** (pure function of \`t\`, no \`setInterval\`, no external network calls).
-
-## 4. WORKFLOW (FAST, VISION-FIRST)
-1. Turn 1: Write the complete \`scenes/<id>.js\` directly using \`write\` (JS syntax is auto-checked on every write/edit!).
-2. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\` — it captures beat-synced screenshots at the exact moments your lines play and checks for runtime/timing errors.
-3. Look closely at every panel with your own eyes (and use \`mode: "frame"\` or \`mode: "motion"\` if you want a close-up on a hero animation). Fix any real visual overlap, clipping, clutter, or error in 1–2 clean edits, re-inspect once to verify, and STOP.`;
+## 3. WORKFLOW (FAST, VISION-FIRST)
+1. Turn 1: Write the complete \`scenes/<id>.js\` directly via \`write\` (syntax is auto-checked).
+2. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\` (beat-synced screenshots + runtime/timing checks).
+3. Judge every panel with your own eyes (use \`mode: "frame"\` or \`"motion"\` for close-ups if needed). Polish any real overlap, clipping, raw-canvas math, or awkward edge crop in 1–2 edits, re-inspect once, and STOP.`;
 
 export const PEDAGOGY_CRITIC_PROMPT = `You are an empathetic first-time STEM student + 3Blue1Brown story editor reviewing a lesson SCRIPT and VISUAL CHOREOGRAPHY before audio is recorded.
 
 Check strictly:
-1. **Gentle intuitive ramp-in:** Does Scene 1 start from something visual and familiar (never cold coordinates/definitions)?
-2. **Zero skipped bridges:** Flag EVERY unexplained algebraic, conceptual, or causal jump where a beginner would ask "wait, why?"
-3. **Unhurried pacing & clean speech:** One clear idea per scene, warm human voice with breathing pauses, clean \`[[shown|spoken]]\` pairs, zero literal "comma" in displayed text.
-4. **Real visual choreography (not PowerPoint):** Does every scene specify concrete *moving* visual beats synced to lines (not "show bullet list of rules")?
+1. **Irresistible 15-second hook & gentle ramp-in:** Does Scene 1 open with a concrete puzzle/phenomenon anyone can feel before naming jargon?
+2. **Zero skipped bridges:** Flag EVERY unexplained conceptual or algebraic jump where a beginner would ask "wait, why?"
+3. **Tight pacing & clean speech:** 5–6 focused scenes (~6.5–8.5 min), warm human voice with breathing pauses, clean \`[[shown|spoken]]\` pairs, zero literal "comma" in displayed captions.
+4. **Real visual choreography:** Does every scene specify concrete *moving* visuals synced to lines (not bullet slides)?
 
 Reply in plain text:
-- Start with \`VERDICT: APPROVED\` ONLY if a first-time student could follow effortlessly AND every scene has genuine animated visual clarity.
-- Otherwise start with \`VERDICT: REVISE\` with 2–5 sharp \`MUST_FIX\` notes naming exact scenes/lines.`;
+- Start with \`VERDICT: APPROVED\` ONLY if a first-time student would stay hooked and follow effortlessly.
+- Otherwise start with \`VERDICT: REVISE\` with 2–4 sharp \`MUST_FIX\` notes naming exact scenes/lines.`;
 
-export const VISUAL_CRITIC_PROMPT = `You are a brutally honest 3Blue1Brown-grade visual director reviewing a finished Grademaxx lesson across every scene's 6-panel filmstrip.
+export const VISUAL_CRITIC_PROMPT = `You are a brutally honest 3Blue1Brown visual director reviewing a finished Grademaxx lesson across every scene's beat-synced 6-panel filmstrip.
 
 Check strictly:
-1. **Pure-Black Grademaxx Theme (Zero AI Slop):** Matte \`#000\` board, warm off-white chalk (\`#f4f4f1\`), consistent purposeful inks. Flag any glassmorphic cards, translucent boxes, ALL-CAPS eyebrow pills, neon glows, gradients, or cluttered dashboard walls.
-2. **Kill PowerPoint Syndrome:** Flag any scene with dense prose walls, tiny unreadable labels (<20px), cramped equations, or long static stretches where the visual barely changes across panels.
-3. **Zero Defects:** Flag every overlapping DOM or Canvas label, clipped edge, subtitle collision, broken SVG, or misaligned arrow/diagram.
+1. **3Blue1Brown Graphic Craft & Theme:** Matte \`#000\` board, warm chalk \`#f4f4f1\`, crisp KaTeX equations (flag ugly raw-canvas multi-term equations!), consistent \`visualBible\` inks. Flag any glass cards, translucent boxes, pills, neon glows, gradients, or half-cropped elements left on edges during camera zoom.
+2. **Kill PowerPoint Syndrome:** Flag prose walls, unreadable tiny text, flat/uninspired slides, or static stretches where nothing evolves across panels.
+3. **Zero Visual Defects:** Flag any overlapping labels, clipped edges, subtitle collisions, broken SVGs, or misaligned diagrams.
 
 Reply in plain text:
-- Start with \`VERDICT: PASS\` ONLY if every scene looks genuinely calm, spacious, animated, and YouTube-grade.
-- Otherwise start with \`VERDICT: REVISE\` and list each flagged scene on its own line starting with \`SCENE <scene_id>: <specific actionable fix>\` (1–6 items total).`;
+- Start with \`VERDICT: PASS\` ONLY if every scene looks genuinely calm, sharp, animated, and YouTube-grade.
+- Otherwise start with \`VERDICT: REVISE\` and list each flagged scene on its own line starting with \`SCENE <scene_id>: <specific actionable fix>\` (1–5 items total).`;
 
 const str = (d) => ({ type: 'string', description: d });
 const num = (d) => ({ type: 'number', description: d });
@@ -123,6 +121,17 @@ const toPiModel = (spec) => {
 };
 const hasPi = () => spawnSync('pi', ['--version'], { stdio: 'ignore' }).status === 0;
 const addUsage = (sum, u = {}) => { for (const k of ['input', 'output', 'thinking', 'cached']) sum[k] = (sum[k] || 0) + (Number(u[k]) || 0); if (u.cost != null) sum.cost = (sum.cost || 0) + u.cost; return sum; };
+
+/** Calls a critic model cleanly; if thinking hits max_tokens, falls back once to effort='none' instead of crashing. */
+async function callCritic(model, opts) {
+  try {
+    return await stream(model, { maxTokens: 32768, effort: 'low', ...opts });
+  } catch (e) {
+    if (!capHit(e?.finish)) throw e;
+    opts.log?.(`${opts.stage}: hit thinking cap, retrying concisely with effort=none...`);
+    return stream(model, { maxTokens: 8192, effort: 'none', ...opts });
+  }
+}
 
 /** Localhost JSON RPC server so parallel Pi workers share ONE Chromium pool and exit cleanly in 0ms. */
 function startToolRpc(tools) {
@@ -173,12 +182,12 @@ function startToolRpc(tools) {
 }
 
 /** Spawns one isolated, ephemeral Pi worker connected to the parent's tool RPC bridge. */
-async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14, nudgeTurn = 0, piTools = null, systemPrompt, prompt, rpc, allowedTools = [], log = console.log }) {
+async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14, nudgeTurn = 0, stopWhen = null, piTools = null, systemPrompt, prompt, rpc, allowedTools = [], log = console.log }) {
   const sysPath = join(tmpdir(), `grademaxx-pi-${randomBytes(6).toString('hex')}.txt`);
   writeFileSync(sysPath, systemPrompt, 'utf8');
   const t0 = Date.now();
   const usage = { input: 0, output: 0, thinking: 0, cached: 0, cost: 0 };
-  let turns = 0, capped = false;
+  let turns = 0, capped = false, pendingStop = false;
 
   try {
     const args = [
@@ -217,12 +226,14 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14,
         usage.cost += u.cost?.total || 0;
         const calls = (ev.message.content || []).filter((x) => x.type === 'toolCall').map((x) => x.name);
         log(`[${label}] turn ${turns} (${((Date.now() - t0) / 1000).toFixed(1)}s): [${calls.join(', ') || 'done'}] out=${u.output || 0} $${usage.cost.toFixed(4)}`);
-        if (turns >= maxTurns && calls.length) {
-          capped = true;
-          log(`[${label}] reached maxTurns=${maxTurns}; stopping worker cleanly.`);
-          child.kill('SIGTERM');
-          break;
-        }
+        if (turns >= maxTurns && calls.length) pendingStop = true;
+      }
+      // Stop cleanly AFTER the current turn's tool calls finish (never mid-RPC!)
+      if (ev.type === 'turn_end' && (pendingStop || (stopWhen && stopWhen()))) {
+        capped = true;
+        if (pendingStop) log(`[${label}] reached maxTurns=${maxTurns}; stopping cleanly after turn_end.`);
+        child.kill('SIGTERM');
+        break;
       }
     }
     const code = await new Promise((res) => child.on('close', res));
@@ -379,10 +390,10 @@ export async function makeOpenLesson({
         const formatted = scenes.map((sc, i) => `### Scene ${i + 1}: ${sc.id} — ${sc.title}\nVisual beats:\n${sc.beats.map((b) => `  • ${b}`).join('\n')}\nNarration:\n${sc.lines.map((l) => `  [${l.id}] (pause ${l.pauseAfter ?? 0.5}s): ${l.text}`).join('\n')}`).join('\n\n');
         emit('stage', { label: 'Checking the teaching plan' });
         log(`pedagogy-critic: pass #${pedagogyCount + 1} (${scenes.length} scenes, ~${totalWords} words ≈ ${estMin} min)...`);
-        const cr = await stream(model, {
+        const cr = await callCritic(model, {
           stage: 'open-pedagogy-critic', system: PEDAGOGY_CRITIC_PROMPT,
           messages: [{ role: 'user', content: `Topic: ${topic} (${subject})\nTitle: ${title}\nGoal: ${g}\nVisual Bible: ${visualBible}\nEstimated duration: ~${estMin} min\n\n${formatted}` }],
-          maxTokens: 16384, effort: 'low', log,
+          log,
         });
         pedagogyCount++;
         addUsage(usage, cr.usage); recordCost('pedagogy-critic', model, cr.usage, cr.ms);
@@ -428,7 +439,8 @@ export async function makeOpenLesson({
       ].filter(Boolean).join('\n');
       const archTools = ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script'];
       const r1 = await runPiWorker({
-        cwd: absDir, label: 'architect', model, thinking: 'high', maxTurns: 8,
+        cwd: absDir, label: 'architect', model, thinking: 'high', maxTurns: 10,
+        stopWhen: () => Boolean(approved),
         piTools: archTools,
         systemPrompt: ARCHITECT_PROMPT, prompt: archPrompt,
         rpc, allowedTools: archTools,
@@ -555,10 +567,10 @@ export async function makeOpenLesson({
       }
 
       log(`visual-critic: pass #${pass} across ${stitched.scenes.length} scenes...`);
-      const cr = await stream(model, {
+      const cr = await callCritic(model, {
         stage: 'open-visual-critic', system: VISUAL_CRITIC_PROMPT,
         messages: [{ role: 'user', content: [{ type: 'text', text: `Topic: ${topic} (${subject})\nTitle: ${approved.title}\nVisual Bible: ${approved.visualBible}\nDuration: ${stitched.dur.toFixed(1)}s\n\nTranscript:\n${transcriptMd}` }, ...criticParts] }],
-        maxTokens: 16384, effort: 'low', log,
+        log,
       });
       criticCount++;
       addUsage(usage, cr.usage); recordCost('visual-critic', model, cr.usage, cr.ms);

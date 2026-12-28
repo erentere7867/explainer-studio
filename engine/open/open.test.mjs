@@ -13,6 +13,7 @@ test('transpileSceneEsm rewrites ESM imports and exports for inline CSP-safe bun
     "import { drawGrid, vec as arrow } from './lib.js';",
     "import helper from './helper.js';",
     'export const SCALE = 2;',
+    'export let count = 0;',
     'export function norm(x) { return x * SCALE; }',
     'export default { id: "01", mount() { return () => [drawGrid, arrow, helper]; } };',
   ].join('\n');
@@ -20,6 +21,7 @@ test('transpileSceneEsm rewrites ESM imports and exports for inline CSP-safe bun
   assert.match(out, /const \{ drawGrid, vec : arrow \} = __require\("\.\/lib\.js"\);/);
   assert.match(out, /const helper = __require\("\.\/helper\.js"\)\.default;/);
   assert.match(out, /const SCALE = __exports\.SCALE = 2;/);
+  assert.match(out, /let count = __exports\.count = 0;/);
   assert.match(out, /function norm\(x\) \{ return x \* SCALE; \}/);
   assert.match(out, /__exports\.norm = norm;/);
   assert.match(out, /__exports\.default = \{/);
@@ -68,17 +70,18 @@ export default {
   id: '01-demo', title: 'Demo scene',
   mount(root, env) {
     const { ctx, clear } = env.canvas(root);
-    const eq = env.el('div', { 'data-id': 'eq1', style: { position: 'absolute', left: '120px', top: '90px', fontSize: '42px', color: env.palette.ink }, html: env.math('A\\\\mathbf{v} = \\\\lambda\\\\mathbf{v}') });
-    root.appendChild(eq);
+    const eq = env.equation(root, 'A\\\\mathbf{v} = \\\\lambda\\\\mathbf{v}', { x: 360, y: 120, size: 42, id: 'eq1' });
     return (t) => {
       clear();
       const k = env.p(t, env.at('l1', 'stretch'), 0.8);
       ctx.save();
       env.camera(ctx, { x: 960, y: 540, zoom: 1 + 0.05 * k });
-      drawBox(ctx, 400 + 300 * k, 420);
+      const pt = env.project3d(120 * k, -40, 60, { yaw: 0.2 * k, pitch: 0.1 });
+      drawBox(ctx, pt.sx, pt.sy);
       env.draw.arrow(ctx, 400, 620, 760, 620, { color: env.palette.orange, progress: Math.max(0.2, k) });
       env.draw.label(ctx, 'eigenvector', 480, 360, { color: env.palette.blue, size: 28, weight: 600 });
       ctx.restore();
+      eq.set({ opacity: 1 });
       env.registerTarget('box1', 'moving box', 400, 420, 380, 80);
     };
   },

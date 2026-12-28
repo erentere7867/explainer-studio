@@ -127,14 +127,14 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
       const frames = [];
       let totalTargets = 0;
       for (const t of sampleTimes) {
-        const { caption, audit } = await targetPage.evaluate((sec) => {
+        const { caption, targetCount } = await targetPage.evaluate((sec) => {
           window.__LESSON__.seek(sec);
-          return { caption: window.__LESSON__.captionAt(sec), audit: window.__LESSON__.auditFrame() };
+          return { caption: window.__LESSON__.captionAt(sec), targetCount: window.__LESSON__.auditFrame().targetCount || 0 };
         }, t);
         await targetPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
         const buf = await targetPage.screenshot({ type: 'jpeg', quality: mode === 'frame' ? 90 : 80, animations: 'disabled' });
         frames.push({ t, caption, b64: buf.toString('base64') });
-        totalTargets = Math.max(totalTargets, audit.targetCount || 0);
+        totalTargets = Math.max(totalTargets, targetCount);
       }
       const warnings = await targetPage.evaluate(() => window.__LESSON_WARNINGS__ || []);
 
