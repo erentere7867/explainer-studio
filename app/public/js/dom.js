@@ -1,5 +1,5 @@
 // DOM helpers: h() builds elements safely (no untrusted HTML), svg()/icon()/scribble() draw fixed SVGs.
-import katex from './katex.js';
+import { setMath } from './katex.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs = {}) {
@@ -94,6 +94,7 @@ const P = {
   text: '<path d="M5 6h14M5 10h14M5 14h9M5 18h6"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
   pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M8.5 15.5h7M8.5 12h4"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',
   send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.7-2.45 2.3-2.45 3.6M12 17h.01"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -239,16 +240,18 @@ export function rich(raw = '') {
     if (!part) continue;
     if ((part.startsWith('$$') && part.endsWith('$$') && part.length > 4) || (part.startsWith('$') && part.endsWith('$') && part.length > 2)) {
       const n = part.startsWith('$$') ? 2 : 1, span = h('span', { class: 'tex' });
-      katex.render(part.slice(n, -n), span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
+      setMath(part.slice(n, -n), span, { throwOnError: false, displayMode: false, trust: false, strict: false, maxSize: 16, maxExpand: 200 });
       out.push(span);
       continue;
     }
-    const re = /\^\{?([-+−]?[\w.]*[+−-]?)\}?|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
+    // Without braces an exponent is one number or one letter, and a sign after it only when nothing follows: x^2y, x^2-1, Ca^2+.
+    const re = /\^(?:\{([^{}]*)\}|([-+−]?(?:\d+(?:\.\d+)?|[A-Za-z])(?:[+−-](?![\w(]))?))|\b(?:[A-Z][a-z]?\d*|\([A-Za-z0-9]+\)\d*)+\b/g;
     let at = 0;
     for (const m of part.matchAll(re)) {
-      if (m[1] !== undefined) {
-        if (!m[1]) continue;
-        out.push(part.slice(at, m.index), h('sup', {}, m[1].replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
+      const up = m[1] ?? m[2];
+      if (up !== undefined) {
+        if (!up) continue;
+        out.push(part.slice(at, m.index), h('sup', {}, up.replace(/^\+(\d+)$/, '$1+').replace(/-/g, '−')));
         at = m.index + m[0].length;
         continue;
       }

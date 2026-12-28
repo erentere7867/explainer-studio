@@ -1,4 +1,4 @@
-// Study reminders as notifications on this device: Web Push through a service worker (/sw.js) that does nothing else.
+// Study reminders as notifications on this device: Web Push through the app's service worker (/sw.js).
 import { api, apiJson } from './store.js';
 
 export const canNotify = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -13,7 +13,7 @@ export async function setNotifying(on) {
   if (!canNotify()) return 'This browser cannot show notifications here. On iPad and iPhone, add the app to the Home Screen first.';
   if (!on) {
     const sub = await subscription();
-    if (sub) { await apiJson('/api/push/subscription', 'DELETE', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    if (sub) { try { await apiJson('/api/push/subscription', 'DELETE', { endpoint: sub.endpoint }); } finally { await sub.unsubscribe().catch(() => {}); } }
     return null;
   }
   if (await Notification.requestPermission() !== 'granted') return 'Notifications are blocked for this app. Allow them in the device settings, then try again.';

@@ -2,21 +2,24 @@
 import { runTurn } from '../engine/ai/agent.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { NO_CREDIT } from '../engine/ai/provider.mjs';
 import { unmarked } from '../engine/shared/text.mjs';
 import { TOOLS, cardUpdate, lessonMessage, localTime } from './agent.mjs';
 import { openChat } from './chat.mjs';
 import { openAppDb } from './db.mjs';
 import { accountSummary } from './entitlements.mjs';
+import { serveFile } from './http.mjs';
 import { openIdeas, wording } from './ideas.mjs';
 import { createCurriculum } from './curriculum.mjs';
 import { downscale } from './jobs/media.mjs';
-import { DAY, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
+import { DAY, addDays, dayOf, mastery, nextSteps, openLearner, standing, statusOf, step } from './learner.mjs';
 import { openLessons } from './lessons.mjs';
 import { openKept } from './kept.mjs';
 import { openNames, sentenceCase } from './names.mjs';
@@ -341,6 +344,56 @@ test('a question nearly everyone misses moves up a level, and at the top it goes
   assert.equal(row().level, 3);
 });
 
+test('the tutor reads what a lesson or an upload says, and nobody else\'s; the last picture stays until the window closes', async () => {
+  const look = TOOLS.find((t) => t.name === 'look_up'), paper = { id: 'j1', title: 'Midterm 2023', status: 'ready', notes: { summary: 'Fields.', formulas: ['$E = kQ/r^2$'] }, questions: [{ text: 'Find $E$.' }, { text: 'Which is larger?', options: ['A sphere', 'A shell'] }] };
+  const c = { uid: 'u', user: { id: 'u' }, lessons: { get: (id) => (id === 'l1' ? { id } : null), canSee: (_u, l) => Boolean(l), text: () => '## Part 1\nAreas.' }, jobs: { get: (id) => ({ j1: paper, j2: { ...paper, id: 'j2', status: 'reading' }, j3: paper })[id], canAccess: (_u, j) => Boolean(j) && !hidden } };
+  let hidden = false;
+  const read = (ref) => look.run({ what: 'lessons', ref }, c);
+  assert.equal(read('l1'), '## Part 1\nAreas.');
+  assert.equal(read('j1'), '"Midterm 2023"\nFields.\nFormulas: $E = kQ/r^2$\n1. Find $E$.\n2. Which is larger? (A) A sphere   B) A shell)');
+  assert.match(read('j2'), /still being read/);
+  hidden = true; assert.throws(() => read('j1'), /no lesson or upload/);
+  const chat = openChat(memoryDb());
+  chat.setPicture('u', 3, { data: 'abc' }); chat.setPicture('u', 7, { data: 'def' });
+  assert.deepEqual(chat.picture('u'), { seq: 7, file: { data: 'def' } });
+  chat.clear('u'); assert.equal(chat.picture('u'), null);
+});
+
+test('a round opened again while its questions are written gets them all; an exam handed in empty says nothing about the student', async (t) => {
+  process.env.OPENAI_API_KEY ||= 'x';
+  const stub = await startStubModel(), said = [], ideas = { nameOf: (x) => x, find: (x) => x }, user = { id: 'u' };
+  t.after(() => stub.close());
+  const p = openPractice({ db: memoryDb(), llm: stub.model, ideas, learner: { states: () => new Map(), slips: () => [], record: (_u, e) => { said.push(e.o); return null; } }, memory: { get: () => ({ profile: { language: 'en' } }) }, aheadOn: () => false, log: quiet });
+  const got = [[], []], round = (i) => p.start(user, { ideas: ['sums'], count: 3, onQuestion: (x) => { got[i].push(x.id); } }), first = round(0);
+  while (!got[0].length) await delay(5);
+  const [a, b] = await Promise.all([first, round(1)]);
+  assert.deepEqual([b.id, b.questions.length, got[1]], [a.id, 3, got[0]]);
+  const [left, next] = await Promise.all(['one', 'two'].map((idea) => p.start(user, { ideas: [idea], count: 2 }))); // a round they left does not keep them from another
+  assert.deepEqual([left.questions.length, next.questions.length, left.id !== next.id], [2, 2, true]);
+  const exam = () => p.start(user, { ideas: ['sums'], mode: 'exam', count: 2 }), empty = await exam();
+  assert.deepEqual([p.handIn('u', { round: empty.id }).score, said.length], [0, 0]);
+  const some = await exam();
+  p.handIn('u', { round: some.id, answers: { [some.questions[0].id]: '1' } });
+  assert.deepEqual(said, [0, 0]); // with one answer in it, what was left out counts too
+});
+
+test('courses are planned beside each other: none waits until another is over, and mixed practice takes only what they leave', () => {
+  const now = Date.now(), today = dayOf(0, now), ids = (c, n) => Array.from({ length: n }, (_, i) => `${c}${i}`), plan = (args) => nextSteps({ states: new Map(), nameOf: (x) => x, today, now, ...args });
+  const lessons = (p, c) => p.days.flatMap((d) => d.steps.filter((s) => s.course === c && s.kind === 'lesson').map(() => Math.round((Date.parse(d.date) - Date.parse(today)) / DAY)));
+  const exams = plan({ minutes: 120, courses: [['a', 10], ['b', 12]].map(([id, n]) => ({ id, exam: { date: addDays(today, n), label: 'Midterm' }, ideas: ids(id, 8) })) });
+  for (const c of ['a', 'b']) { const on = lessons(exams, c); assert.deepEqual([on.length, on[0]], [8, 0]); assert.ok(on.at(-1) <= 8, `${c} ends on day ${on.at(-1)}`); }
+  assert.ok(exams.days.every((d) => d.minutes <= 120) && exams.days.some((d) => d.steps.some((s) => s.title === 'Mixed practice')));
+  const free = plan({ minutes: 60, courses: ['a', 'b', 'c', 'd'].map((id) => ({ id, ideas: ids(id, 10) })) });
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((c) => [lessons(free, c).length, lessons(free, c)[0]]), Array(4).fill([10, 0]));
+  assert.ok(plan({ minutes: 10, courses: [{ id: 'a', ideas: ids('a', 6) }] }).days.every((d) => d.steps.length <= 1));
+});
+
+test('what a student does not understand is taught before it is practised, or named when there is no time', () => {
+  const now = Date.now(), today = dayOf(0, now), ids = Array.from({ length: 8 }, (_, i) => `x${i}`), states = new Map(ids.map((id) => [id, step(null, { kind: 'says', o: 0, at: now })]));
+  const p = nextSteps({ states, nameOf: (x) => x, today, now, minutes: 25, courses: [{ id: 'c', exam: { date: addDays(today, 3), label: 'Quiz' }, ideas: ids }] }), day = (kind, id) => p.days.findIndex((d) => d.steps.some((s) => s.kind === kind && s.ideas.includes(id) && s.ideas.length === 1));
+  for (const id of ids) assert.ok(day('lesson', id) < 0 ? p.left.some((x) => x.idea === id) : day('practice', id) < 0 || day('practice', id) >= day('lesson', id), id);
+});
+
 test('questions are written ahead once per idea and level, a limited number of times, and never when they should not be', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T07:00:00Z') }); // a peak hour
   process.env.OPENAI_API_KEY ||= 'x';
@@ -424,6 +477,34 @@ test('a lesson made ahead waits out the hours the model costs double; one a stud
   lessons.close(); rmSync(dir, { recursive: true });
 });
 
+test('students who wait go first in the order they asked, work made ahead leaves them half of the slots, and a full machine makes one at a time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-22T12:00:00Z') });
+  let free = 64 * 2 ** 30; t.mock.method(process, 'availableMemory', () => free);
+  const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'slots-')), user = { id: 'owner', role: 'owner', plan: 'owner' }, started = [], stop = [];
+  const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, needsOf: () => [], path: () => [], all: () => [], resolve: async () => [] }, course = { ideas: [...'abcdefgh'] };
+  const start = () => openLessons({ db, ideas, config: { DATA: dir, LESSON_MODEL: 'x', PARALLEL: 4 }, learner: null, sse: { clientCount: () => 0 }, log: quiet,
+    runEngine: ([folder]) => new Promise((done) => { started.push(folder.split('/').at(-1)); stop.push(() => done({ code: 1, lastError: 'stopped here' })); }) });
+  let lessons = start();
+  db.db.prepare('INSERT INTO notebooks (subject, body, at) VALUES (?, ?, 0)').run('Test', 'notes');
+  const until = async (ok) => { while (!ok()) await new Promise((go) => setImmediate(go)); }, title = (id) => lessons.get(id).title, stats = () => { const { running, waiting } = lessons.stats(); return [running, waiting]; };
+  lessons.ahead(user, ['a', 'b', 'c'].map((idea) => ({ idea, course })));
+  assert.deepEqual(stats(), [1, 2]);                                   // the next one starts when the last one's memory shows
+  for (const n of [1, 2]) { await until(() => started.length === n); t.mock.timers.tick(10e3); }
+  assert.deepEqual(stats(), [2, 1]);                                   // half of the slots stay free for students
+  free = 2 ** 30;
+  const [d, e, c] = ['d', 'e', 'c'].map((idea) => lessons.open(user, { idea, course })); lessons.open(user, { idea: 'e', course });
+  assert.deepEqual([d, e, c].map((l) => lessons.shown(user.id, lessons.get(l.id)).position), [0, 1, 2]); // asking again changes nothing
+  t.mock.timers.tick(10e3); assert.deepEqual(stats(), [2, 3]);         // no memory, no start
+  free = 64 * 2 ** 30;
+  for (const n of [3, 4]) { t.mock.timers.tick(10e3); await until(() => started.length === n); }
+  assert.deepEqual(stats(), [4, 1]); assert.deepEqual(started.map(title), ['a', 'b', 'd', 'e']);
+  lessons.close(); started.length = 0;
+  lessons = start(); free = 0;                                         // a full machine still makes one at a time; after a restart 'b', made ahead, is behind 'c' and 'd'
+  for (let i = 1; i <= 3; i++) { await until(() => started.length === i); assert.equal(lessons.stats().running, 1); stop.at(-1)(); await until(() => lessons.get(started[i - 1]).status === 'failed'); }
+  await until(() => started.length === 4); assert.deepEqual(started.map(title), ['a', 'c', 'd', 'e']);
+  lessons.close(); rmSync(dir, { recursive: true });
+});
+
 test('a lesson made ahead for a course costs a credit, and none is made once they are gone', () => {
   const db = openAppDb(':memory:'), dir = mkdtempSync(join(tmpdir(), 'credits-')), user = db.createUser({ email: 'c@x.test' }), course = { ideas: ['a', 'b', 'c'] };
   const ideas = { get: (id) => ({ id, subject: 'Test' }), nameOf: (id) => id, path: () => [], needsOf: () => [], all: () => [], resolve: async () => [] };
@@ -483,7 +564,7 @@ test('a course on another subject has its own lesson made, out of the one that i
   const made = async (l) => { while (lessons.stats().running) await new Promise((ok) => setImmediate(ok)); return lessons.get(l.id); };
   const first = await made(lessons.open(user, { idea: 'grad', course: maths })), own = await made(lessons.open(user, { idea: 'grad', course: em })), brief = JSON.parse(readFileSync(join(dir, 'lessons', own.id, 'brief.json')));
   assert.deepEqual([first.subject, own.subject, own.status, brief.source], ['Calculus', 'Electromagnetics', 'ready', { id: first.id, subject: 'Calculus' }]);
-  assert.equal(lessons.topic(user.id, 'grad', maths).id, first.id);
+  assert.equal(lessons.topic('grad', maths).id, first.id);
   lessons.close(); rmSync(dir, { recursive: true });
 });
 
@@ -502,4 +583,15 @@ test('a tool call that a model writes into its answer is not shown, and on its l
     assert.deepEqual([r.stopped, r.text, seen.join('').trim(), r.steps], ['done', 'It is 6, unchecked.', 'It is 6, unchecked.', 3]);
     assert.match(model.asked.at(-1).messages.at(-1).content, /no tool can be used any more/);
   } finally { model.close(); }
+});
+
+test('a download that is dropped closes its file', { skip: process.platform !== 'linux' }, async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'grademaxx-file-')), 'voice.m4a'), server = createServer((req, res) => serveFile(req, res, file));
+  writeFileSync(file, Buffer.alloc(3e6));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  for (const headers of [{}, { range: 'bytes=9-' }]) await new Promise((ok) => { const q = get({ port: server.address().port, host: '127.0.0.1', agent: false, headers }, () => { q.destroy(); ok(); }); q.on('error', () => {}); });
+  const open = () => readdirSync('/proc/self/fd').filter((f) => { try { return readlinkSync(`/proc/self/fd/${f}`) === file; } catch { return false; } }).length;
+  for (let i = 0; open() && i < 100; i++) await delay(20);
+  assert.equal(open(), 0);
+  server.close();
 });

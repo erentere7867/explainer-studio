@@ -2,7 +2,7 @@
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { Readable, Transform, pipeline } from 'node:stream';
 import { brotliCompress, constants as Z, createGzip, gzip } from 'node:zlib';
 
 const MIME_TYPES = {
@@ -111,6 +111,7 @@ export const sendHtml = (res, code, html, headers = {}) => sendPayload(res, code
 
 export function startNdjson(res) {
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders(); // now, not with the first event: the page knows its message arrived, and no browser sends it again
 }
 
 export function startSse(req, res, cacheControl = 'no-cache, no-transform') {
@@ -188,7 +189,7 @@ export async function serveFile(req, res, file, { cacheControl, maxAge } = {}) {
       return res.end();
     }
     res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, ETag: etag, 'Cache-Control': cache });
-    return req.method === 'HEAD' ? res.end() : createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+    return req.method === 'HEAD' ? res.end() : pipeline(createReadStream(file, { start, end }), res, () => {}); // closes the file when the reader goes away
   }
   if (enc && size <= STATIC_MAX) {
     const body = await packedFile(file, st, enc).catch(() => null);
@@ -206,5 +207,5 @@ export async function serveFile(req, res, file, { cacheControl, maxAge } = {}) {
     return src.pipe(gz).pipe(res);
   }
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', ETag: etag, 'Cache-Control': cache, ...(compressible && { Vary: 'Accept-Encoding' }) });
-  return req.method === 'HEAD' ? res.end() : createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  return req.method === 'HEAD' ? res.end() : pipeline(createReadStream(file), res, () => {});
 }

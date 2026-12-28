@@ -5,7 +5,6 @@ import { forModel, runTurn, toolSpecs } from '../../engine/ai/agent.mjs';
 import { parseValidTargets, tagStream, vetEvents } from '../../engine/ai/board.mjs';
 import { runPen } from '../../engine/ai/pen.mjs';
 import { parseJsonAnswer, stream } from '../../engine/ai/provider.mjs';
-import { createLruCache } from '../../engine/shared/fs.mjs';
 import { leaked } from '../../engine/shared/text.mjs';
 import { SYSTEM, TOOLS, cardUpdate, doing, lessonMessage, pageMessage, studentCard } from '../agent.mjs';
 import { quotaCheck } from '../entitlements.mjs';
@@ -14,7 +13,7 @@ import { dayOf } from '../learner.mjs';
 import { zoneOffset } from '../reminders.mjs';
 import { clip } from '../sqlite.mjs';
 
-const MAX_MESSAGE = 4000, WINDOW_CHARS = 110e3, TAIL = 6;
+const MAX_MESSAGE = 4000, WINDOW_CHARS = 110e3, TAIL = 6, TURN_MS = 10 * 60e3;
 // Said in words: DeepSeek does not hold to a named tool_choice once a conversation has tool calls in it.
 const LESSON_ON = '[The lesson switch is on: make this into a lesson now (call lesson), and write nothing.]';
 const FAILED = 'I could not answer just now. Try again.';
@@ -60,12 +59,11 @@ export function shownItems(messages, { lesson = null, gap = 90 * 60e3 } = {}) {
 }
 
 export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat }) {
-  const busy = new Set(), wrapping = new Map(), specs = toolSpecs(TOOLS);
-  const pictures = createLruCache(60); // the last picture in a conversation, for the messages after it: student → { seq, file }
+  const busy = new Map(), wrapping = new Map(), specs = toolSpecs(TOOLS);
   const opening = (card) => [{ role: 'user', content: card }, { role: 'assistant', content: 'Ready.' }];
   const contextFor = (user, { tz = 0, zone = '', course = null, beside = null, message = '' } = {}) => ({
     user, uid: user.id, tz, zone, today: dayOf(zone ? zoneOffset(zone, Date.now()) : tz), course, beside, message,
-    config, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat, photo: () => pictures.get(user.id)?.file,
+    config, ledger, jobs, lessons, memory, learner, study, ideas, names, curriculum, practice, reminders, chat, photo: () => chat.picture(user.id)?.file,
   });
 
   /** Puts the window away: its lasting facts into the notes, the rest into a short summary. Runs while nobody waits. */
@@ -86,7 +84,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     summary ||= clip([w.summary, ...w.messages.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).slice(-4).map((m) => `${m.role === 'user' ? 'Student' : 'You'}: ${clip(m.text || m.content, 160)}`)].join(' '), 900);
     const tail = keep ? w.messages.slice(-keep) : [], from = tail.findIndex((m) => m.role === 'user');
     chat.setWindow(uid, { start: from >= 0 ? tail[from].seq : w.messages.at(-1).seq + 1, summary, card: '', ...(!keep && { at: Date.now() }) });
-    if (keep) chat.setWindow(uid, { card: studentCard(c, summary) });
+    if (keep) chat.setWindow(uid, { card: studentCard(c, summary) }); else chat.dropPicture(uid);
   }
   const wrap = (user, opts) => { const p = wrapUp(user, opts).catch((e) => console.error(`agent wrap-up: ${e.stack || e.message}`)).finally(() => wrapping.delete(user.id)); wrapping.set(user.id, p); return p; };
   /** Wraps up every conversation left alone for a while. */
@@ -107,24 +105,37 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     return { course: typeof p.course === 'string' ? memory.get(user.id, tz).courses.find((x) => x.id === p.course) || null : null, page: clip(p.page, 80), screen: String(p.screen ?? '').slice(0, 3500), question };
   }
 
+  /** Answers a message to the end, also when the connection goes: the page picks the answer up with GET. Only the student stops it. */
   async function turn(req, res, user) {
     const body = await readJson(req, 1.5e6), uid = user.id;
     const intent = ['lost', 'circle', 'check'].includes(body.intent) ? body.intent : null, message = String(body.message ?? '').trim();
     const image = typeof body.image === 'string' && body.image.length < 1.2e6 && /^[A-Za-z0-9+/=]+$/.test(body.image) ? body.image : null;
     if (!message && !intent && !image) throw httpError(400, 'say something');
     if (message.length > MAX_MESSAGE) throw httpError(400, `that is too long to send at once; keep it under ${MAX_MESSAGE} characters`);
-    if (busy.has(uid)) throw httpError(409, 'still answering; wait for it to finish');
-    busy.add(uid);
-    const abort = new AbortController();
-    res.on('close', () => { if (!res.writableFinished) abort.abort(); });
+    const same = JSON.stringify([message, intent, image, body.place?.lesson?.id]), stop = new AbortController(), { promise: done, resolve: free } = Promise.withResolvers();
+    // Sent again after a cut, by the browser or the student: the page waits for the answer under way instead of paying for another.
+    if (busy.get(uid)?.same === same) { startNdjson(res); return void res.end(`${JSON.stringify({ type: 'error', lost: true })}\n`); }
+    const quota = quotaCheck(db, user, 'turn');
+    if (!quota.ok) throw httpError(quota.status, quota.error);
+    // Another one, sent from the next page while an answer is still coming, is answered right after it.
+    for (let running; (running = busy.get(uid));) {
+      if (running.same === same) { if (!res.headersSent) startNdjson(res); return void res.end(`${JSON.stringify({ type: 'error', lost: true })}\n`); }
+      if (running.next) {
+        if (!res.headersSent) throw httpError(409, 'still answering; wait for it to finish');
+        return void res.end(`${JSON.stringify({ type: 'error', error: 'still answering; wait for it to finish', unsent: true })}\n`);
+      }
+      running.next = stop;
+      if (!res.headersSent) startNdjson(res);
+      await running.done;
+      if (stop.signal.aborted) return void res.end(`${JSON.stringify({ type: 'error', unsent: true })}\n`);
+    }
+    busy.set(uid, { same, stop, done });
     try {
       await wrapping.get(uid);
       const tz = clampTz(body.tz), place = placeOf(user, body, tz), c = contextFor(user, { tz, zone: validZone(body.zone) ? body.zone : '', course: place.course, beside: place.lesson });
       const w = chat.window(uid), open = w.messages.findLast((m) => m.pending);
       const emit = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
-      const quota = quotaCheck(db, user, 'turn');
-      if (!quota.ok) throw httpError(quota.status, quota.error);
-      startNdjson(res);
+      if (!res.headersSent) startNdjson(res);
 
       // The card is frozen at the start of a window; what changed on it since is said once, in the message it changed by.
       const card = studentCard(c, w.summary), first = !w.card, sent = w.messages.findLast((m) => m.card)?.card || w.card || card, update = card === sent ? '' : cardUpdate(sent, card);
@@ -144,8 +155,8 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       const swap = asking ? mine : declined, history = swap ? w.messages.map((m) => (m.seq === open.seq ? swap : m)) : w.messages;
       const at = (chat.recent(uid, 1)[0]?.seq ?? -1) + 1;
       chat.save(uid, [...(swap ? [swap] : []), ...(asking ? [] : [{ ...mine, seq: at }])]);
-      if (image) pictures.set(uid, { seq: at, file: { mimeType: ['image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg', data: image, path: photo ? 'photo.jpg' : 'board.jpg' } });
-      const talk = asking ? history : [...history, { ...mine, seq: at }], asked = forModel(talk), seen = pictures.get(uid), where = talk.findIndex((m) => m.seq === seen?.seq);
+      if (image) chat.setPicture(uid, at, { mimeType: ['image/png', 'image/webp'].includes(body.imageMime) ? body.imageMime : 'image/jpeg', data: image, path: photo ? 'photo.jpg' : 'board.jpg' });
+      const talk = asking ? history : [...history, { ...mine, seq: at }], asked = forModel(talk), seen = chat.picture(uid), where = talk.findIndex((m) => m.seq === seen?.seq);
       if (where >= 0) asked[where].files = [seen.file];
 
       const vet = place.lesson ? { screen: parseValidTargets(place.at.screen), parts: lessons.about(place.lesson).parts?.length || 0 } : {};
@@ -170,9 +181,9 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
         for (let m; raw && ((m = SENTENCE.exec(raw)) || final);) { const s = m ? m[0] : raw; raw = raw.slice(s.length); if (leaked(s)) dropped++; else said(tags.push(s)); }
         if (final) { said(tags.end()); tags = tagStream(); if (part.length) parts.push(part); part = []; }
       };
-      const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: abort.signal, messages: [...opening(first ? card : w.card), ...asked],
+      const r = await runTurn({ model: config.AGENT_MODEL, system: SYSTEM, tools: TOOLS, ctx: c, maxSteps: config.AGENT_STEPS, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(TURN_MS)]), messages: [...opening(first ? card : w.card), ...asked],
         // Think briefly on photos, board intents, practice help, math/why questions, and after compute; quick admin turns stay instant.
-        effort: (added) => (photo || intent || Boolean(place.question) || NEEDS_THOUGHT.test(message) || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 2500, log: (m) => console.log(`agent ${uid}: ${m}`),
+        effort: (added) => (photo || intent || Boolean(place.question) || NEEDS_THOUGHT.test(message) || added.some((m) => m.name === 'compute') ? 'low' : undefined), maxTokens: 5000, log: (m) => console.log(`agent ${uid}: ${m}`),
         onEvent(e) {
           if (e.type === 'text') { raw += e.delta; flush(false); return; }
           flush(true);
@@ -188,12 +199,14 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       await line;
       if (dropped) { console.log(`agent ${uid}: ${dropped} sentence(s) of leaked reasoning not shown`); for (const m of r.added) if (m.role === 'assistant' && m.content) m.content = m.content.split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((x) => !leaked(x)).join('').trim(); }
       const stopped = r.stopped === 'error' || r.stopped === 'aborted', added = stopped ? whole(r.added) : r.added;
+      // Nobody is there to get the message back and send it again: it stays, with a word on what happened.
+      if (stopped && !added.length && res.destroyed && !stop.signal.aborted) added.push({ role: 'assistant', content: FAILED });
       // What the student saw is kept beside what was written, when the two differ (marks, worked-out numbers).
       r.added.filter((m) => m.role === 'assistant' && m.content?.trim()).forEach((m, i) => { if (parts[i]?.some((e) => e.type === 'tag' || e.flag)) m.shown = parts[i]; });
       if (added.length || !stopped) chat.save(uid, added); else if (asking) chat.save(uid, [open]); else chat.cut(uid, at);
       if (r.steps || r.usage.input) db.recordUsage({ userId: uid, kind: 'agent', ...(place.lesson && { jobId: place.lesson.id }), model: config.AGENT_MODEL, usage: r.usage, ms: r.ms });
-      if (r.stopped === 'error') { console.error(`agent ${uid}: ${r.error?.message}`); emit({ type: 'error', error: r.error?.status ? r.error.message : FAILED, ...(!added.length && { unsent: true }) }); return; }
-      if (r.stopped === 'aborted') return;
+      if (stop.signal.aborted) { emit(added.length ? { type: 'done' } : { type: 'error', unsent: true }); return; }
+      if (stopped) { console.error(`agent ${uid}: ${r.error?.message || 'took too long'}`); emit({ type: 'error', error: r.error?.status ? r.error.message : FAILED, ...(!added.length && { unsent: true }) }); return; }
       if (!all.length && !r.added.some((m) => m.ui)) emit({ type: 'text', text: 'I could not finish that. Ask again, or put it another way.' });
       learned(user, place, intent, all).catch((e) => console.error(`agent ${uid}: ${e.message}`));
       emit({ type: 'done' });
@@ -202,7 +215,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
       if (!e.status) console.error(`agent: ${e.stack || e.message}`);
       if (!res.headersSent) throw e;
       if (!res.writableEnded) res.write(`${JSON.stringify({ type: 'error', error: e.status ? e.message : FAILED })}\n`);
-    } finally { busy.delete(uid); if (res.headersSent && !res.writableEnded) res.end(); }
+    } finally { if (busy.get(uid)?.done === done) busy.delete(uid); free(); if (res.headersSent && !res.writableEnded) res.end(); }
   }
 
   /** What a message says about the student: they are stuck at this board, or their own work was right or not. */
@@ -214,6 +227,7 @@ export function createAgentRoutes({ config, db, ledger, jobs, lessons, memory, l
     if (verdict) learner.record(user.id, { kind: 'work', ...about, o: { right: 1, partial: 0.5, wrong: 0 }[verdict.status], ...(verdict.mistake && verdict.status !== 'right' && { says: verdict.mistake }) });
   }
   async function route(req, res, url, user) {
+    if (url.pathname === '/api/agent/stop' && req.method === 'POST') { const b = busy.get(user.id); b?.next?.abort(); b?.stop.abort(); return reply(res, 200, { ok: true }); }
     if (url.pathname !== '/api/agent') return false;
     if (req.method === 'POST') { await turn(req, res, user); return true; }
     if (req.method === 'GET') return reply(res, 200, { busy: busy.has(user.id), items: shownItems(chat.recent(user.id), { lesson: url.searchParams.get('lesson'), gap: config.AGENT_IDLE_MS }) });

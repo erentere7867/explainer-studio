@@ -47,7 +47,8 @@ export function loadConfig(env = process.env) {
     /** The voice every lesson is recorded with: a name from engine/tts.mjs. `fake` as the model makes silent lessons. */
     VOICE: { model: env.APP_TTS_MODEL || 'elevenlabs', name: env.APP_VOICE || 'lauren' },
 
-    /** Lessons made at the same time. */
+    /** Lessons made at the same time, if the machine has the memory (app/lessons.mjs). Nearly all of a lesson's time is
+     *  waiting for the model; more than this at once would crowd a server of four cores and the voice service. */
     PARALLEL: Math.max(1, Number(env.APP_PARALLEL) || 3),
     UPLOADS_PER_HOUR: Math.max(1, Number(env.APP_UPLOADS_PER_HOUR) || 12),
     TTS_CACHE_DAYS: Number(env.APP_TTS_CACHE_DAYS || 14),

@@ -4,6 +4,8 @@
 import { hashScreen } from '../engine/ai/board.mjs';
 import { PEN_RULES } from '../engine/ai/pen.mjs';
 import { runPythonAsync } from '../engine/ai/python.mjs';
+import { questionText } from '../engine/shared/question.mjs';
+import { formatOptions } from '../engine/shared/text.mjs';
 import { httpError } from './http.mjs';
 import { wording } from './ideas.mjs';
 import { DAY, dayOf } from './learner.mjs';
@@ -42,7 +44,7 @@ THEIR COURSES AND EXAMS
 - Quiz me, test me, practice, mock exam: practise.
 - What to do today, a plan, how ready am I: what_next, and say the plan. That is the whole answer: its steps are on their home page to start, so start none of them. The app itself plans every day from what a course covers, its exam and what they know, the whole course in its order, so a course must say what it covers, in the order of the syllabus. Change that order (course, with replace) only when they ask for another one. When one does not, fill it in yourself (course) with what such a course usually covers at their level, in syllabus order, say that you assumed it and that their syllabus would make it exact, and go on to the first days. Ask only when its name does not tell you what it is about.
 - Know how each course is examined. When a course says "no past exam yet" and you set it up, plan it, or practise for it, ask once, in one sentence, whether they have a past exam or photos of what the teacher writes on the board (sent right here), and what the exams are like: open-ended or multiple choice, how hard. Practice and mock exams are then written like the real ones. Keep what they tell you as a note on that course (remember, with course_id). Hold nothing up for it, and do not ask again.
-- What they got wrong, their lessons, what was said earlier: look_up.
+- What they got wrong, what stands in one of their lessons or uploads (question 3 of the past exam they sent), what was said earlier: look_up. Read it there before you teach from it; do not ask them to send it again.
 - "Is this on the exam?" about an official one (a national or entrance exam): what they contain changes from year to year and you may be wrong about it. Say what you go by, and that the official topic list of the year decides.
 - What the app cannot do (playlists, flashcard export): say so in a sentence and offer the closest thing it can.
 
@@ -79,6 +81,7 @@ Plain words, and as long as it takes to understand it, no longer: a fact is a se
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
 const list = (description, items = { type: 'string' }) => ({ type: 'array', description, items });
+const LONGEST = 16e3; // characters of a lesson or an upload read at once
 const COURSE = str('Course id.'), WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const bad = (message) => httpError(400, message);
@@ -129,6 +132,16 @@ function library(c) {
   return [...lessons, ...uploads].sort((a, b) => b.at - a.at);
 }
 
+/** All that a lesson says, or what was read in an upload. */
+function contentOf(c, id) {
+  if (c.lessons.canSee(c.uid, c.lessons.get(id))) return c.lessons.text(id).slice(0, LONGEST) || 'That lesson is not finished yet.';
+  const j = c.jobs.get(id);
+  if (!c.jobs.canAccess(c.user, j)) throw bad('no lesson or upload with that id; look them up first');
+  if (j.status !== 'ready') return `"${j.title || j.name}" ${j.status === 'failed' ? 'could not be read' : 'is still being read: that takes a minute or two'}.`;
+  return [`"${j.title || j.name}"`, j.notes?.summary, j.notes?.formulas?.length && `Formulas: ${j.notes.formulas.join('; ')}`, j.constants && `Given for all of it: ${j.constants}`,
+    ...j.questions.map((x, i) => `${i + 1}. ${questionText(x)}${x.options?.length ? ` (${formatOptions(x.options)})` : ''}`)].filter(Boolean).join('\n').slice(0, LONGEST);
+}
+
 // One fixed set in a fixed order: it is part of the cached start of every request.
 export const TOOLS = [
   {
@@ -142,7 +155,7 @@ export const TOOLS = [
     },
   },
   {
-    name: 'compute',
+    name: 'compute', apart: true,
     description: 'Run a short Python program and read what it prints (math, sympy and numpy are there): to solve a problem before explaining it, for algebra, an integral or a system, or to check their result.',
     parameters: obj({ python: str('The program. Print every value you will use, with its name.') }, ['python']),
     async run({ python }) {
@@ -212,7 +225,7 @@ export const TOOLS = [
     },
   },
   {
-    name: 'what_next',
+    name: 'what_next', apart: true,
     description: 'What the app plans for today and the next days (worked out now from exams, courses and what they know), how ready each course is, and where they stand.',
     parameters: obj({}),
     run: (_a, c) => [c.study.nextInWords(c.user, c.tz), c.study.standing(c.user)].filter(Boolean).join('\n'),
@@ -298,9 +311,9 @@ export const TOOLS = [
     },
   },
   {
-    name: 'look_up',
-    description: 'Find something of the student\'s: their lessons and uploads, the questions they got wrong (with ref: that one\'s worked solution, to explain the mistake), or what was said earlier in this conversation.',
-    parameters: obj({ what: str('Where to look.', { enum: ['lessons', 'mistakes', 'conversation'] }), query: str('Words to look for.'), course_id: COURSE, ref: str('A mistake\'s ref.') }, ['what']),
+    name: 'look_up', apart: true,
+    description: 'Find something of the student\'s: their lessons and uploads (with ref: all that one says, a lesson\'s script or an upload\'s questions and notes), the questions they got wrong (with ref: that one\'s worked solution, to explain the mistake), or what was said earlier in this conversation.',
+    parameters: obj({ what: str('Where to look.', { enum: ['lessons', 'mistakes', 'conversation'] }), query: str('Words to look for.'), course_id: COURSE, ref: str('A mistake\'s ref, or the id of a lesson or an upload.') }, ['what']),
     run({ what, query, course_id, ref }, c) {
       if (what === 'conversation') return c.chat.search(c.uid, query).map((m) => `${localText(m.at, zoneOf(c))} ${m.who}: ${clip(m.text, 400, true)}`).join('\n') || 'Nothing was said with those words.';
       if (what === 'mistakes' && ref) {
@@ -310,6 +323,7 @@ export const TOOLS = [
           m.mistake ? `THEIR SLIP: that is what you get if you ${m.mistake}` : 'Their slip was not identified.', 'Explain where it goes wrong in 2–4 sentences, using only these numbers.'].filter(Boolean).join('\n');
       }
       if (what === 'mistakes') return c.practice.mistakes(c.uid, 8).map((m) => `- [${m.ref}] ${shortDay(dayOf(c.tz, m.at))}, ${m.name}: "${clip(m.text, 140, true)}"${m.mistake ? `; slip: ${m.mistake}` : ''}`).join('\n') || 'No wrong answers so far.';
+      if (ref) return contentOf(c, String(ref));
       const course = course_id ? courseFor(c, course_id) : null, want = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
       const rows = library(c).filter((r) => (!course || r.courseId === course.id) && want.every((w) => `${r.title} ${r.course} ${r.state}`.toLowerCase().includes(w)));
       return rows.length ? [`${rows.length} found${rows.length > 15 ? ', the 15 newest' : ''}:`, ...rows.slice(0, 15).map((r) => `- ${r.kind} [${r.id}] "${r.title}"${r.course ? `, ${r.course}` : ''}: ${r.state}`)].join('\n') : 'Nothing found.';

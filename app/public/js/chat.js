@@ -9,6 +9,8 @@ import { api, friendly, job as jobOf, lessonOf, loadMemory, loadStudy, refresh, 
 
 const VERDICT = { right: ['check', 'Looks right'], partial: ['help', 'Partly right'], wrong: ['close', 'Needs a fix'] };
 const MEMO = { add: 'Remembered', rewrite: 'Changed what I remember', remove: 'Forgot', knows: 'You already know', lacks: 'To learn first', covered: 'Covered in class' };
+// The conversations as they were last read: coming back to one shows it at once, and what is new when it is here.
+const kept = new Map();
 const dots = () => [h('i'), h('i'), h('i')];
 
 /** Something of the student's as a card that opens it (null when it is gone). */
@@ -40,10 +42,11 @@ function cardFor(c) {
  * marks; `seek(i)` goes to a part of the lesson; `practise(card)` opens practice.
  */
 export function createChat({ log, scroller = log, lesson = '', place = () => ({}), board = null, seek = null, partTitle = () => '', practise = (c) => go(practicePath(c)), onBusy = () => {}, onEmpty = () => {}, onStart = () => {} }) {
-  let busy = false, alive = true, abort = null, asking = null, bubble = null, timer = 0, loaded = false, slots = [];
+  let busy = false, alive = true, abort = null, asking = null, bubble = null, timer = 0, loaded = false, filling = false, reached = false, slots = [];
+  const url = `/api/agent${lesson ? `?lesson=${lesson}` : ''}`;
   const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   const down = (force = false) => { if (force || near()) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; }); };
-  const add = (el) => { const stick = near(); onStart(); log.append(el); if (stick) down(true); return el; };
+  const add = (el) => { const stick = !filling && near(); onStart(); log.append(el); if (stick) down(true); return el; };
   const status = h('div', { class: 'agent-doing' }, h('span', { class: 'dots', 'aria-hidden': 'true' }, dots()), h('span'));
   const doing = (label) => { if (label == null) return status.remove(); status.lastChild.textContent = label; add(status); };
   const setBusy = (on) => { busy = on; onBusy(on); };
@@ -59,11 +62,11 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     const talk = h('div', { class: 'msg-talk' }), marks = [], offers = h('div', { class: 'offers' }), verdict = h('div', { class: 'verdict-row', hidden: true });
     const again = h('button', { class: 'linkish', hidden: true, onclick: () => { board.clearMarks(); setTimeout(() => marks.forEach((t) => board.mark(t)), 420); } }, icon('eye'), 'Show it on the board again');
     const m = add(h('div', { class: 'msg them' }, talk, verdict, offers, again));
-    let pieces, renderer;
+    let pieces, renderer, body;
     // A picture stands where it was drawn: the words after it start a new stretch of text.
-    const stretch = () => { const body = h('div', { class: 'msg-body' }); talk.append(body); pieces = []; renderer = createStreamRenderer(body, renderReply); };
+    const stretch = () => { body = h('div', { class: 'msg-body' }); talk.append(body); pieces = []; renderer = createStreamRenderer(body, renderReply); };
     stretch();
-    const draw = (now) => { const stick = live && near(); renderer[now ? 'flush' : 'update'](pieces, { trailing: live && !now ? h('span', { class: 'caret' }) : null, onDraw: () => { if (stick) down(true); } }); };
+    const draw = (now) => { const stick = live && near(); body.classList.toggle('live', live && !now); renderer[now ? 'flush' : 'update'](pieces, { onDraw: () => { if (stick) down(true); } }); };
     return {
       add(e) {
         if (e.type === 'text') { pieces.push(e); if (live) draw(false); return; }
@@ -112,37 +115,46 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
     asking?.classList.add('closed'); asking?.querySelectorAll('.opts, .own').forEach((x) => x.remove()); asking = null;
     mine({ text: message, ...shown });
     down(true); doing('');
-    let next = null, reached = false, failed = null;
+    let next = null, failed = null;
+    reached = false;
     abort = new AbortController();
     try {
       await streamJson('/api/agent', { message, fresh, ...extra, place: place(), tz: new Date().getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (e) => {
-        reached = true;
+        if (!alive) return;
         if (e.type === 'open') next = () => go(e.to); else if (e.type === 'learn') next = () => learn({ idea: e.idea, courseId: e.course || null }); else if (e.type === 'practice') next = () => practise(e); else if (e.type === 'error') failed = e; else take(e);
-      }, { signal: abort.signal });
-    } catch (e) { if (alive) failed = { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
+      }, { signal: abort.signal, onOpen: () => { reached = true; } });
+    } catch (e) { if (alive) failed = abort.signal.aborted ? { unsent: true } : { error: friendly(e), unsent: e.refused || !reached, lost: !e.refused && reached }; }
     if (!alive) return true;
     endBubble(); doing(null);
     if (failed?.lost) { wait(); return true; } // the connection went, not the answer: it is picked up when it is done
     if (failed) { if (failed.unsent) [...log.children].slice(before).forEach((x) => x.remove()); if (failed.error) add(h('p', { class: 'agent-error', role: 'alert' }, failed.error)); }
     setBusy(false);
+    api(url).then((t) => { if (!t.busy) kept.set(url, t.items); }).catch(() => {}); // for when they come back
     if (next) next();
     return !failed?.unsent;
   }
 
-  async function load() {
-    const t = await api(`/api/agent${lesson ? `?lesson=${lesson}` : ''}`).catch((e) => { if (alive && !lesson) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e))); return null; });
-    if (!t || !alive || (loaded && !busy) || bubble) return;
-    loaded = true; slots = [];
-    log.querySelectorAll('.msg, .agent-cards, .agent-ask, .agent-gap, .agent-doing').forEach((x) => x.remove());
-    for (const it of t.items) {
+  function draw(items) {
+    filling = true; slots = []; // measuring the page after every message would cost a layout each
+    log.querySelectorAll('.msg, .agent-cards, .agent-ask, .agent-gap, .agent-doing, .agent-error').forEach((x) => x.remove());
+    for (const it of items) {
       if (it.role === 'gap') add(h('div', { class: 'agent-gap' }, new Date(it.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })));
       else if (it.role === 'user') mine(it);
       else if (it.cards) showCards(it.cards);
       else if (it.ask) showQuestion(it.ask);
       else { const b = theirs(); it.events.forEach(b.add); b.end(); }
     }
-    if (!t.items.length) onEmpty();
+    filling = false;
+    if (!items.length) onEmpty();
     down(true);
+  }
+  async function load() {
+    const had = !loaded && kept.get(url);
+    if (had) draw(had);
+    const t = await api(url).catch((e) => { if (alive && !lesson && !had) add(h('p', { class: 'agent-error', role: 'alert' }, friendly(e))); addEventListener('online', load, { once: true }); return null; });
+    if (!t || !alive || (loaded && !busy) || bubble || (!loaded && busy)) return; // what was said meanwhile stands already
+    loaded = true; kept.set(url, t.items);
+    if (JSON.stringify(t.items) !== JSON.stringify(had)) draw(t.items);
     setBusy(t.busy);
     if (t.busy) { doing(''); wait(); }
   }
@@ -157,7 +169,9 @@ export function createChat({ log, scroller = log, lesson = '', place = () => ({}
   }
   const off = subscribe(() => { for (const { c, slot } of slots) fill(slot, cardFor(c)); });
   return { say, load, add, down, asking: () => Boolean(asking), busy: () => busy,
+    /** The student has heard enough: the answer ends here, and what was said stays. */
+    halt() { if (!reached) abort?.abort(); api('/api/agent/stop', { method: 'POST' }).catch(() => {}); },
     /** A line from the app itself; the returned element can be filled again. */
     note: (...nodes) => add(h('div', { class: 'msg system' }, ...nodes)),
-    stop() { alive = false; clearTimeout(timer); abort?.abort(); off(); } };
+    stop() { alive = false; removeEventListener('online', load); clearTimeout(timer); if (reached) abort?.abort(); off(); } }; // one still on its way there arrives, and is answered
 }

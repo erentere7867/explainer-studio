@@ -1,30 +1,23 @@
 import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
-import { access, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { reply, sendHtml, serveFile, warmFiles } from '../http.mjs';
+import { madeOnce } from '../jobs/media.mjs';
 
-const exists = (file) => access(file).then(() => true, () => false);
 const PUBLIC_FILE = /^\/(manifest\.webmanifest|favicon\.svg|sw\.js|signin\.js|js\/welcome-boards\.js|css\/[\w.-]+\.css|icons\/[\w.-]+\.(?:png|svg))$/;
 const FONT = /^\/fonts\/(host-grotesk)-(latin|latin-ext)-([4-7]00)\.woff2$/;
 const APP_FILE = /^\/(js\/[\w.-]+\.js)$/;
 const ASSET_FILE = /^\/node_modules\/(?:katex\/dist|@fontsource\/(?:inter|caveat|jetbrains-mono)|perfect-freehand\/dist\/esm)\/[\w./@-]+$/;
 const ENGINE = ['stage/player.js', 'stage/timeline.mjs', 'stage/space.mjs', 'shared/pen.mjs', 'shared/text.mjs'].map((f) => `/engine/${f}`); // the engine's modules that the app runs too
-const PRELOAD_CORE = ['/js/main.js', '/js/store.js', '/js/dom.js', '/js/plan.js', '/js/top.js', '/js/home.js', '/js/today.js', '/js/ask.js', '/js/courses.js', '/js/sheets.js', '/js/plus.js'];
+const PEN = '/node_modules/perfect-freehand/dist/esm/index.mjs';
 
-export function createMediaRoutes({ config, jobs }) {
+export function createMediaRoutes({ config, jobs, auth }) {
   const { ROOT, DATA } = config;
 
-  // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, while
-  // modulepreload fetches only the core shell so heavy lesson-only modules load on demand.
+  // The app ships as plain ES modules under content-versioned URLs: the import map lists every module, and what the first
+  // page is made of (all that main.js imports, one through the other) is asked for at once instead of file after file.
   const PUBLIC = join(ROOT, 'app', 'public'), versions = new Map();
-  const inflightMedia = new Map();
-  const singleflight = (key, fn) => {
-    if (inflightMedia.has(key)) return inflightMedia.get(key);
-    const p = Promise.resolve().then(fn).finally(() => inflightMedia.delete(key));
-    inflightMedia.set(key, p);
-    return p;
-  };
   let shellHtml = null, shellFlight = null, watchOk = false;
   const invalidate = (rel) => {
     shellHtml = null;
@@ -51,17 +44,22 @@ export function createMediaRoutes({ config, jobs }) {
     versions.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
     return v;
   };
-  const versioned = async (path) => `${path}?v=${await versionOf(join(PUBLIC, path))}`;
+  const fileOf = (path) => join(/^\/(engine|node_modules)\//.test(path) ? ROOT : PUBLIC, path), versioned = async (path) => `${path}?v=${await versionOf(fileOf(path))}`;
+  /** The modules this one needs before it runs, and theirs. */
+  async function needs(path, seen = new Set()) {
+    if (seen.has(path)) return seen;
+    seen.add(path);
+    for (const [, to] of (await readFile(fileOf(path), 'utf8')).matchAll(/^(?:import|export)\s[^'"]*?from '([./][^']+)'/gm)) await needs(new URL(to, `http://x${path}`).pathname, seen);
+    return seen;
+  }
   const buildShell = async () => {
     const modules = (await readdir(join(PUBLIC, 'js'))).filter((f) => f.endsWith('.js')).sort().map((f) => `/js/${f}`);
-    const map = Object.fromEntries(await Promise.all([...modules.map(async (m) => [m, await versioned(m)]), ...ENGINE.map(async (m) => [m, `${m}?v=${await versionOf(join(ROOT, m))}`])]));
-    const preload = PRELOAD_CORE.map((m) => map[m]).filter(Boolean);
+    const map = Object.fromEntries(await Promise.all([...modules, ...ENGINE, PEN].map(async (m) => [m, await versioned(m)])));
     const head = [`<script type="importmap">${JSON.stringify({ imports: map })}</script>`,
-      ...preload.map((m) => `<link rel="modulepreload" href="${m}">`)].join('\n');
-    return (await readFile(join(PUBLIC, 'index.html'), 'utf8'))
-      .replace('href="/css/app.css"', `href="${await versioned('/css/app.css')}"`)
-      .replace('src="/js/main.js"', `src="${map['/js/main.js']}"`)
-      .replace('</head>', `${head}\n</head>`);
+      ...[...await needs('/js/main.js')].map((m) => `<link rel="modulepreload" href="${map[m]}">`)].join('\n');
+    const page = await readFile(join(PUBLIC, 'index.html'), 'utf8'), named = /(?<=(?:href|src)=")\/(?:js|css|node_modules)\/[^"]+/g;
+    const at = Object.fromEntries(await Promise.all(page.match(named).map(async (f) => [f, await versioned(f)])));
+    return page.replace(named, (f) => at[f]).replace('</head>', `${head}\n</head>`);
   };
   const appShell = async () => {
     if (watchOk && shellHtml) return shellHtml;
@@ -96,7 +94,7 @@ export function createMediaRoutes({ config, jobs }) {
     if (pub) {
       const file = join(PUBLIC, pub[1]);
       // The service worker is checked on every visit, so a deploy reaches it at once.
-      await serveFile(req, res, file, pub[1].startsWith('css/') ? { cacheControl: await appCache(url, file) } : pub[1] === 'sw.js' ? { cacheControl: 'no-cache' } : {});
+      await serveFile(req, res, file, /^(css|js)\//.test(pub[1]) ? { cacheControl: await appCache(url, file) } : pub[1] === 'sw.js' ? { cacheControl: 'no-cache' } : {});
       return true;
     }
     const font = FONT.exec(url.pathname);
@@ -106,7 +104,8 @@ export function createMediaRoutes({ config, jobs }) {
 
   async function route(req, res, url, user) {
     const p = url.pathname;
-    if (p === '/') { sendHtml(res, 200, await appShell(), { 'Cache-Control': 'no-store' }); return true; }
+    // X-Shell tells sw.js this is the app and not the sign-in page, which has the same address.
+    if (p === '/') { auth.tellPage(req, res, user); sendHtml(res, 200, await appShell(), { 'Cache-Control': 'no-store', 'X-Shell': '1' }); return true; }
     const app = APP_FILE.exec(p);
     if (app) { const file = join(PUBLIC, app[1]); await serveFile(req, res, file, { cacheControl: await appCache(url, file) }); return true; }
     const asset = ASSET_FILE.test(p) && !p.includes('..');
@@ -122,14 +121,7 @@ export function createMediaRoutes({ config, jobs }) {
       if (!job) return true;
       if (!job.file) return reply(res, 404, { error: 'no file' });
       const dir = join(DATA, 'jobs', job.id), cover = join(dir, 'cover.jpg');
-      if (!(await exists(cover))) {
-        await singleflight(cover, async () => {
-          if (await exists(cover)) return;
-          const tmp = `${cover}.${process.pid}.${Date.now()}.tmp.jpg`;
-          try { await jobs.makeCover(join(dir, job.file), tmp); if (await exists(tmp)) await rename(tmp, cover); }
-          finally { await unlink(tmp).catch(() => {}); }
-        });
-      }
+      await madeOnce(cover, (tmp) => jobs.makeCover(join(dir, job.file), tmp));
       await serveFile(req, res, cover, { maxAge: 86400 });
       return true;
     }

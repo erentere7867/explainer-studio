@@ -1,5 +1,4 @@
 // Sheets over the page (settings, help, account, an idea, confirm, rename) and the library drawer.
-import { comeBack, openDevTools } from './dev.js';
 import { calm, fill, h, icon, item, rich, scaleImageToCanvas, skel, toast } from './dom.js';
 import { go } from './main.js';
 import { canNotify, notifying, setNotifying } from './notify.js';
@@ -39,6 +38,8 @@ export function sheet({ title, body, foot, label, cls = '', modal = true, onClos
   return close;
 }
 
+/** Does what a tap asked for; what went wrong is said in a line at the foot. Whether it worked. */
+export const attempt = async (f) => { try { await f(); return true; } catch (e) { const s = friendly(e); toast(s.charAt(0).toUpperCase() + s.slice(1), 4000); return false; } };
 export function confirmSheet({ title, message, cancel = 'Keep it', confirm = 'Remove', disabled = false, onConfirm }) {
   const err = h('p', { class: 'error small', hidden: true, style: { margin: 0 } });
   const goBtn = h('button', { class: 'btn primary', disabled, onclick: async () => {
@@ -203,6 +204,7 @@ function passwordSheet({ hasPassword, email, onSaved }) {
   setTimeout(() => (cur || next).focus(), 80);
 }
 
+const dev = () => import('./dev.js');
 export function openAccountSheet() {
   const box = h('div', { class: 'list account' });
   const away = (f) => () => { close(); f(); };
@@ -216,7 +218,7 @@ export function openAccountSheet() {
       isOwner ? null : planPart(acc, () => close()),
       h('div', { class: 'group' }, h('h3', {}, 'So far'), h('div', { class: 'stats' }, stat(study?.streak, 'days in a row'), stat(store.lessons.filter((l) => l.done).length, 'lessons watched'),
         stat(study?.ideas.reduce((n, x) => n + x.tries, 0), 'questions answered'), stat(study?.ideas.filter((x) => x.status === 'secure').length, 'topics secure'))),
-      h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(openDevTools)) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', comeBack) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
+      h('div', { class: 'list links' }, isOwner ? link('Developer tools', 'The onboarding again, a new student, lessons ahead, costs', away(() => dev().then((m) => m.openDevTools()))) : acc.user.role === 'tester' ? link('Back to your own account', 'This one is deleted, with everything in it', () => dev().then((m) => m.comeBack())) : null, link('What your tutor knows', 'Your level, goal, courses and what it remembers', away(() => go('/memory'))), link('Settings', 'Brightness, Pencil, reminders, help', away(openSettings)),
         link(acc.user.hasPassword ? 'Change password' : 'Set a password', acc.user.hasPassword ? null : 'To sign in without a code by email', () => passwordSheet({ hasPassword: acc.user.hasPassword, email: acc.user.email, onSaved: draw })),
         h('a', { class: 'item', href: '/api/account/export', download: 'grademaxx-data.json' }, h('span', { class: 'what' }, h('b', {}, 'Download my data')))),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn secondary sm', onclick: logout }, 'Sign out'), isOwner ? null : h('button', { class: 'btn quiet sm danger', onclick: () => {
@@ -235,15 +237,15 @@ export function openAccountSheet() {
 
 /** What the app knows about one idea: how well it is known, the slips made on it, its lessons, and the two things to do. */
 export function openIdea(id, courseId = null) {
-  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id);
+  const x = ideaOf(id) || { id, name: store.memory?.courses.flatMap((c) => c.covers).find((k) => k.id === id)?.name || 'Idea', status: 'new', tries: 0, right: 0 }, slips = (store.study?.slips || []).filter((s) => s.idea === id), fresh = x.status === 'new';
   const lessons = store.lessons.filter((l) => l.idea === id && l.status !== 'failed').slice(0, 5), course = store.memory?.courses.find((c) => c.id === courseId && c.covers.some((k) => k.id === id));
-  const away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, 'btn secondary');
+  const away = (f) => () => { close(); f(); }, teach = learnButton(id, 'this', courseId, fresh ? 'btn primary' : 'btn secondary'), practise = h('button', { class: fresh ? 'btn secondary' : 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, 'Practise it');
   teach.addEventListener('click', () => close());
   const close = sheet({ title: x.name, cls: colourOf(courseId), body: [
-    h('div', { class: 'course-facts' }, h('span', {}, h('i', { class: `st ${x.status}` }), STATUS[x.status]), h('span', { class: 'tabular muted' }, x.tries ? `${x.right} of ${x.tries} right` : x.status === 'new' ? 'Not opened yet' : 'Not practised yet'),
+    h('div', { class: 'course-facts' }, h('span', {}, h('i', { class: `st ${x.status}` }), STATUS[x.status]), fresh ? null : h('span', { class: 'tabular muted' }, x.tries ? `${x.right} of ${x.tries} right` : 'Not practised yet'),
       x.due ? h('span', {}, x.due <= Date.now() ? 'Review it now' : `Review on ${dayText(new Date(x.due).toISOString().slice(0, 10))}`) : null),
     slips.length ? h('div', { class: 'group' }, h('h3', {}, 'Slips you make'), h('ul', { class: 'guide-traps' }, slips.map((s) => h('li', {}, `You ${s.says}${s.count > 1 ? ` (${s.count} times)` : ''}`)))) : null,
     lessons.length ? h('div', { class: 'group' }, h('h3', {}, 'Lessons'), h('div', { class: 'list' }, lessons.map((l) => item({ lead: 'play', title: rich(l.title), end: l.done ? 'Watched' : l.dur ? `${Math.max(1, Math.round(l.dur / 60))} min` : '', onclick: away(() => go(`/l/${l.id}`)) })))) : null,
     course ? h('button', { class: 'linkish', onclick: async () => { try { await dropIdea(courseId, id); close(); } catch (e) { toast(friendly(e)); } } }, `Remove from ${course.name}`) : null],
-  foot: [teach, h('button', { class: 'btn primary', onclick: away(() => go(practicePath({ ideas: [id], course: courseId || '' }))) }, 'Practise it')] });
+  foot: fresh ? [practise, teach] : [teach, practise] });
 }

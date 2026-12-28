@@ -6,7 +6,7 @@ import { runPythonAsync } from './python.mjs';
 
 /** What a program may call, for the prompts that ask for one. */
 export const PROGRAM_RULES = `- Helpers: fact(name, value, unit="", means="") for a number that is shown; mistake(name, value, says) for a wrong result a real slip leads to ("says" finishes "that is what you get if you…"); answer(value, unit="…"), or answer(option="B") / answer(choice=<exact text>) for a choice, or answer(exact=<SymPy expression or text>) for a symbolic result.
-- Everything in math is imported (sqrt, sin, pi…); sympy, numpy and fractions may be imported. No files, network, eval or dunder names.`;
+- Everything in math is imported (sqrt, sin, pi…); sympy, numpy and fractions are there too. No files, network, eval or dunder names.`;
 
 const PRELUDE = `import math, math as _math
 from math import *
@@ -79,6 +79,12 @@ for _k, _v in list(_scope().items()):
 print(_json.dumps({"facts": _facts, "computed": _computed, "shown": _shown, "mistakes": _mistakes, "answer": _answer}, allow_nan=False))
 `;
 
+// Programs use these as if they were imported, the way all of math is. They are, unless the program has a name like it of its own.
+const LENT = { sympy: 'import sympy', sp: 'import sympy as sp', numpy: 'import numpy', np: 'import numpy as np', Fraction: 'from fractions import Fraction', rad: 'rad = radians', deg: 'deg = degrees',
+  ...Object.fromEntries(['Rational', 'Integer', 'Symbol', 'symbols', 'Matrix', 'Eq', 'solve', 'nsolve', 'diff', 'integrate', 'simplify', 'expand', 'factor', 'limit', 'binomial'].map((n) => [n, `from sympy import ${n}`])) };
+const lent = (code) => Object.entries(LENT).filter(([n]) => new RegExp(`(?<![\\w.])${n}\\s*[.(]`).test(code)
+  && !new RegExp(`^\\s*(?:import|from)\\b.*\\b${n}\\b|(?:^|[;,])\\s*${n}\\s*=(?!=)|\\bdef\\s+${n}\\b`, 'm').test(code)).map(([, line]) => line);
+
 const LITERAL = String.raw`\d+\.?\d*(?:e[-+]?\d+)?`;
 
 /**
@@ -93,13 +99,7 @@ export async function runProgram(python, { givens = {}, options = null, timeout 
   // The solution of one question sets its givens itself; run for other givens, those lines give way.
   for (const k of Object.keys(givens)) code = code.replace(new RegExp(`^${k}\\s*=\\s*-?${LITERAL}\\s*(?:#.*)?$`, 'gim'), '');
   const set = [...(options ? [`options = ${JSON.stringify(options)}`] : []), ...Object.entries(givens).map(([k, v]) => `${k} = ${v}`)];
-  // Lazily expose sympy / numpy only when referenced, keeping plain arithmetic fast while preventing NameError rejections.
-  const lazy = [];
-  if (/\b(?:sympy|sp|Symbol|symbols|Rational|Matrix|simplify|expand|factor|solve|diff|integrate|Eq)\b/.test(code) && !/\bimport\s+sympy\b|\bfrom\s+sympy\b/.test(code)) {
-    lazy.push('import sympy, sympy as sp\nfrom sympy import Symbol, symbols, Rational, Matrix, simplify, expand, factor, solve, diff, integrate, Eq');
-  }
-  if (/\b(?:numpy|np)\b/.test(code) && !/\bimport\s+numpy\b|\bfrom\s+numpy\b/.test(code)) lazy.push('import numpy, numpy as np');
-  const r = await runPythonAsync([PRELUDE, ...lazy, ...set, code, EPILOGUE].join('\n'), { timeout });
+  const r = await runPythonAsync([PRELUDE, ...lent(code), ...set, code, EPILOGUE].join('\n'), { timeout });
   if (!r.ok) return { error: String(r.error) };
   try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: 'the program ended without its result' }; }
 }

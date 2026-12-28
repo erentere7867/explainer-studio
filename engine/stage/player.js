@@ -1,7 +1,7 @@
 // Plays a lesson (lesson.json, made by timeline.mjs) in an SVG of 1920×1080. Any moment can be shown at once, so the same
 // code draws a playing lesson, a jump on the scrub bar, a thumbnail and the pictures the lesson's writer looks at.
 import { projector } from './space.mjs';
-import { nodesOf, valueAt } from './timeline.mjs';
+import { nodesOf, stills, valueAt } from './timeline.mjs';
 
 const NS = 'http://www.w3.org/2000/svg', FIRST = { x: 0, y: 0, s: 1, r: 0, o: 1, v: 1, q: 0 }, OVERLAP = 5;
 let edges = 0;
@@ -146,9 +146,13 @@ export function stageOf(svg, lesson) {
   } };
   svg.setAttribute('viewBox', '0 0 1920 1080'); svg.setAttribute('text-rendering', 'geometricPrecision');
   svg.replaceChildren(defs);
-  let now = -1;
+  // Between two moves every moment looks the same, so one drawing serves the whole stretch, from whichever side it is reached.
+  const rests = stills(lesson, 0);
+  let now = -1, rest = null; // `rest`: the stretch the drawn picture stands for, if it is in one
   const show = (t) => {
     now = t;
+    if (rest && t >= rest.from && t < rest.to) return;
+    rest = rests.find((r) => t >= r.from && t < r.to);
     lesson.things.forEach((x, i) => {
       const there = t >= x.b && t < x.e, v = stage.on.get(i);
       if (!there) { if (v) { v.el.remove(); stage.on.delete(i); } return; }
@@ -167,9 +171,9 @@ export function stageOf(svg, lesson) {
       const id = target?.closest?.('[data-id]')?.dataset.id; let v = id && stage.views.get(id); v = v?.space;
       if (!v) return false;
       v.spin = [(v.spin?.[0] || 0) + daz, Math.max(-80, Math.min(80, (v.spin?.[1] || 0) + dup))];
-      show(now); return true;
+      rest = null; show(now); return true;
     },
-    unturn() { for (const v of stage.views.values()) if (v.spin) v.spin = null; if (now >= 0) show(now); },
+    unturn() { for (const v of stage.views.values()) if (v.spin) v.spin = null; rest = null; if (now >= 0) show(now); },
   };
 }
 

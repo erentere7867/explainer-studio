@@ -21,7 +21,7 @@ const WAITING = 'Waiting for its turn', BUSY = ['waiting', 'making'];
 /** A rule to know by heart, as a page can show it: words as words, TeX between its signs. */
 const ruleOf = (f) => { const s = String(f).replace(/^\\text\{([^{}]*)\}$/, '$1'); return s.includes('$') || !/\\[A-Za-z]/.test(s) ? s : `$${s}$`; };
 
-export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, titleFor = (uid, title) => title, onReady = () => {}, log = console.log }) {
+export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine, aheadOn = () => true, titlesFor = () => (title) => title, onReady = () => {}, log = console.log }) {
   const DIR = join(config.DATA, 'lessons'), { db, q } = openSqlite(appDb.db);
   db.exec(`CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, idea TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', user TEXT, job TEXT, qid TEXT, mark TEXT, of TEXT, request TEXT, plan TEXT,
       status TEXT NOT NULL DEFAULT 'waiting', label TEXT NOT NULL DEFAULT '', error TEXT, title TEXT NOT NULL, about TEXT, usd REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, ready_at INTEGER);
@@ -55,33 +55,43 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
   function shown(l, s = null) {
     const a = aboutOf(l);
     const making = { label: l.label, error: l.error || undefined, position: Math.max(0, queue.findIndex((x) => x.id === l.id)) };
-    return { id: l.id, idea: l.idea, subject: l.subject, title: l.title, status: l.status, ...(l.status === 'ready' ? { goal: a.goal, dur: a.dur, parts: a.parts } : making),
+    return { id: l.id, idea: l.idea, subject: l.subject, title: l.title, status: l.status, ...(l.status === 'ready' ? { goal: a.goal, dur: a.dur } : making),
       ...(l.job && { job: l.job, qid: l.qid }), ...(l.of && { of: l.of, request: l.request }), ...(s && { t: s.t, done: Boolean(s.done), at: s.at }) };
   }
   /** A lesson on a topic is called what the topic is called in their language. */
-  const own = (uid, l, s) => ({ ...shown(l, s), ...(!l.job && !l.of && { title: titleFor(uid, l.title) }) }), public_ = (uid, l) => own(uid, l, st.seen.get(uid, l.id));
+  const own = (uid, l, s, titled = titlesFor(uid)) => ({ ...shown(l, s), ...(!l.job && !l.of && { title: titled(l.title) }) }), public_ = (uid, l) => own(uid, l, st.seen.get(uid, l.id));
   function tell(l) { for (const { user } of st.viewers.all(l.id)) if (sse.clientCount(user)) sse.pushToUser(user, 'lesson', public_(user, l)); }
   const setState = (l, status, label = '', error = null) => { st.state.run(status, label, error, l.id); Object.assign(l, { status, label, error }); tell(l); };
 
   // ── Making them ───────────────────────────────────────────────────────────────────────────────
+  // A lesson takes about 0.5 GB within seconds and up to 0.8 later. With this much free before each start, and starts far enough
+  // apart to see what the last one took, all of them fit at their largest, also on a small server; one is always made.
+  const SPARE = 5 * 2 ** 30, SETTLE = 10e3;
   const queue = [];
-  let running = 0, closing = false, quiet = 0; // until when nothing is tried, because there is no credit
-  function enqueue(l, first = false) { if (queue.some((x) => x.id === l.id)) return; queue[first ? 'unshift' : 'push'](l); pump(); }
+  let running = 0, ahead = 0, closing = false, quiet = 0; // until when nothing is tried, because there is no credit
+  let started = 0, again = null;
+  /** The line: first the lessons a student waits for (`asked`), in the order they asked, then those made ahead. */
+  const lastAsked = () => queue.findLastIndex((x) => x.asked) + 1;
+  function enqueue(l, asked = Boolean(st.viewers.get(l.id))) {
+    if (queue.some((x) => x.id === l.id)) return;
+    l.asked = asked; queue.splice(asked ? lastAsked() : queue.length, 0, l); pump();
+  }
   /** Someone is waiting for it now: it goes before those made ahead. */
-  function hurry(l) { const i = queue.findIndex((x) => x.id === l.id); if (i > 0) queue.unshift(...queue.splice(i, 1)); pump(); }
-  /** One made ahead, with nobody waiting for it, is not made in the hours the model costs double. */
-  const canWait = (l) => isDear(config.LESSON_MODEL) && !st.viewers.get(l.id);
+  function hurry(l) { const i = queue.findIndex((x) => x.id === l.id && !x.asked); if (i >= 0) enqueue(queue.splice(i, 1)[0], true); }
+  /** One made ahead leaves half of the slots to students who wait, and is not made in the hours the model costs double. */
+  const mayStart = (l) => l.asked || (ahead < Math.ceil(config.PARALLEL / 2) && !isDear(config.LESSON_MODEL));
   function pump() {
     while (!closing && Date.now() >= quiet && running < config.PARALLEL) {
-      const i = queue.findIndex((l) => !canWait(l));
+      const i = queue.findIndex(mayStart);
       if (i < 0) return;
-      const [l] = queue.splice(i, 1);
-      running++;
+      if (running && (Date.now() - started < SETTLE || process.availableMemory() < SPARE)) { clearTimeout(again); again = setTimeout(pump, SETTLE).unref(); return; }
+      const [l] = queue.splice(i, 1), early = l.asked ? 0 : 1;
+      running++; ahead += early; started = Date.now();
       make(l).catch((e) => {
         if (closing) return;
-        if (e.message === NO_CREDIT) { quiet = Date.now() + 9 * 60e3; log(`lesson ${l.id} (${l.title}) waits: ${NO_CREDIT}`); setState(l, 'waiting', 'Waiting: the AI account is out of credit'); queue.unshift(l); return; }
+        if (e.message === NO_CREDIT) { quiet = Date.now() + 9 * 60e3; log(`lesson ${l.id} (${l.title}) waits: ${NO_CREDIT}`); setState(l, 'waiting', 'Waiting: the AI account is out of credit'); l.asked = Boolean(st.viewers.get(l.id)); queue.splice(l.asked ? 0 : lastAsked(), 0, l); return; }
         log(`lesson ${l.id} (${l.title}): ${e.message}`); setState(l, 'failed', '', clip(e.message, 300));
-      }).finally(() => { running--; pump(); });
+      }).finally(() => { running--; ahead -= early; pump(); });
     }
   }
 
@@ -174,9 +184,9 @@ export function openLessons({ db: appDb, config, ideas, learner, sse, runEngine,
 
   return {
     dirOf, canSee, subjectOf, get: (id) => st.get.get(String(id ?? '')) || null, about: aboutOf,
-    shown: public_, mine: (uid) => st.mine.all(uid).map((r) => own(uid, r, r)),
-    /** The lesson on an idea as this course teaches it, or null while there is none. */
-    topic: (uid, idea, course = null) => { const { lesson } = forTopic(idea, course); return lesson ? public_(uid, lesson) : null; },
+    shown: public_, mine: (uid) => { const titled = titlesFor(uid); return st.mine.all(uid).map((r) => own(uid, r, r, titled)); },
+    /** The lesson on an idea as this course teaches it, as far as a plan needs it, or null while there is none. */
+    topic: (idea, course = null) => { const { lesson: l } = forTopic(idea, course), a = l?.status === 'ready' ? aboutOf(l) : {}; return l ? { id: l.id, status: l.status, goal: a.goal, dur: a.dur } : null; },
     /** Opens the lesson on an idea; the first student to want it has it made. */
     open(user, { idea, course = null }) {
       const { subject, lesson } = forTopic(idea, course);

@@ -27,7 +27,7 @@ export function agentView(root) {
     onConfirm: async () => { await api('/api/agent', { method: 'DELETE' }); go('/a', { replace: true }); } }) }], { label: 'Conversation' }) }, icon('more'));
   const top = topBar({ title: 'Tutor', actions: [more] }), log = h('div', { class: 'agent-log', role: 'log', 'aria-live': 'polite' });
   const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
-  const box = askBox({ courseId: () => course, send: say });
+  const box = askBox({ courseId: () => course, send: say, stop: () => chat.halt() });
   const scroll = h('div', { class: 'scroll' }, h('main', { class: 'page agent-page' }, log));
   root.replaceChildren(top, scroll, h('div', { class: 'agent-foot' }, box.el));
   // The account and the courses can arrive after the page.
@@ -42,9 +42,11 @@ export function agentView(root) {
   draw();
   const welcome = h('div', { class: 'agent-welcome' }, h('h1', {}, 'Ask your tutor'),
     h('p', { class: 'page-lead' }, 'It explains, quizzes you and plans for your exams, and it remembers what you tell it.'), list);
-  const chat = createChat({ log, scroller: scroll, place: () => ({ ...(course && { course }), ...from }), onBusy: (on) => { busy = on; box.lock(on); if (!on && matchMedia('(pointer: fine)').matches) box.text.focus(); },
+  const chat = createChat({ log, scroller: scroll, place: () => ({ ...(course && { course }), ...from }), onBusy: (on) => { busy = on; box.lock(on); sendFirst(); if (!busy && matchMedia('(pointer: fine)').matches) box.text.focus(); },
     onStart: () => welcome.remove(), onEmpty: () => { if (!first) log.append(welcome); } });
-  chat.load().then(() => { if (first && !busy) { const it = first; first = null; from = it.from; say(it); from = null; } });
+  /** What was asked on the page before, once no other answer is under way here. */
+  function sendFirst() { if (!first || busy) return; const it = first; first = null; from = it.from; say(it); from = null; }
+  chat.load().then(sendFirst);
   const off = subscribe(draw);
   return () => { off(); chat.stop(); };
 }

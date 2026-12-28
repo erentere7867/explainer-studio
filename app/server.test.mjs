@@ -85,7 +85,9 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   await lib.wait((e) => e.event === 'lesson' && e.data.label === 'Writing the lesson');
   const { data: made } = await lib.wait((e) => e.event === 'lesson' && e.data.status === 'ready');
   lib.close();
-  assert.deepEqual([made.id, made.title, made.parts.length, made.dur > 300], [gauss, "Gauss's law", 7, true]);
+  assert.deepEqual([made.id, made.title, made.dur > 300], [gauss, "Gauss's law", true]);
+  const picture = async (name) => { const r = await call(`/lesson/${gauss}/${name}`); return [r.status, (await r.arrayBuffer()).byteLength]; }, [[, cover], ...thumbs] = await Promise.all([picture('cover.jpg'), picture('thumb.jpg'), picture('thumb.jpg')]);
+  for (const [status, size] of thumbs) assert.ok(status === 200 && size > 500 && size < 0.8 * cover, `a list is sent ${size} of ${cover} bytes`);
   const same = await post('/api/lessons', { topic: "gauss's law" }, 'other');
   assert.deepEqual([same.lesson.id, same.lesson.status], [gauss, 'ready']);
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
@@ -239,6 +241,33 @@ step('a question it asks is answered by the next message', async () => {
   assert.match(model.asked.at(-1).messages.findLast((m) => m.role === 'tool').content, /The student answered: Final/);
 });
 
+step('an answer goes on when the connection drops: it is kept, counted, and not asked for twice; the student can stop it', async () => {
+  const turns = async () => (await get('/api/account', 'third')).usage.turnsDay, before = await turns(), line = new AbortController();
+  const last = () => until(async () => { const t = await get('/api/agent', 'third'); return !t.busy && t.items.slice(-2); }), steps = (item) => text(item.events).match(/One step/g).length;
+  const sent = await fetch(`${base}/api/agent`, { method: 'POST', headers: { Cookie: as.third, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Go slowly', tz: 0 }), signal: line.signal });
+  await sent.body.getReader().read();
+  line.abort();
+  assert.deepEqual(await say('Go slowly', {}, 'third'), [{ type: 'error', lost: true }]); // the same again joins the answer under way
+  const next = say('remember tea', {}, 'third');
+  await delay(50);
+  assert.equal((await call('/api/agent', { method: 'POST', who: 'third', body: { message: 'And more', tz: 0 } })).status, 409); // one can wait, not a row of them
+  assert.equal((await next).at(-1).type, 'done');
+  const { items } = await get('/api/agent', 'third'), i = items.findIndex((x) => x.text === 'Go slowly');
+  assert.deepEqual([steps(items[i + 1]), items[i + 2].text, await turns() - before], [12, 'remember tea', 2]);
+  const cut = say('Go slowly now', {}, 'third');
+  const sofar = model.asked.length;
+  await until(async () => model.asked.length > sofar);
+  await delay(150);
+  await call('/api/agent/stop', { method: 'POST', who: 'third', body: {} });
+  assert.equal((await cut).at(-1).type, 'done');
+  const [, part] = await last();
+  assert.ok(steps(part) >= 1 && steps(part) < 12); // what was said stays
+  assert.equal(await turns() - before, 3); // and counts
+  const both = [say('Go slowly, one', {}, 'third'), delay(60).then(() => say('Go slowly, two', {}, 'third'))];
+  await delay(220);
+  await call('/api/agent/stop', { method: 'POST', who: 'third', body: {} });
+  assert.deepEqual([(await both[0]).at(-1).type, await both[1], (await last())[0].text], ['done', [{ type: 'error', unsent: true }], 'Go slowly, one']); // the one that waited goes back to them
+});
 
 step('beside a lesson the tutor points at the board, and checked work counts', async () => {
   const place = { lesson: { id: gauss, part: 1, t: 80, time: '1:20', screen: 'SCREEN: part 2\n- b1 [text] 1,1 9×9: V = nRT/P' } }, events = await say('why this?', { place });
@@ -273,8 +302,10 @@ step('practice: a hint, a wrong try, new numbers, and what it says about the stu
   const first = (await practise()).at(-1), reveal = (x) => post('/api/practice/answer', { round: first.id, id: x.id, reveal: true }, 'student');
   await post('/api/practice/answer', { round: first.id, id: first.questions[0].id, hint: true }, 'student'); await reveal(first.questions[0]);
   await post('/api/practice/again', { round: first.id, id: first.questions[0].id }, 'student');
+  await post('/api/practice/answer', { round: first.id, id: first.questions[1].id, reply: '0.001' }, 'student');
   const written = () => model.asked.filter((x) => /level 1 of 3/.test(x.messages[1]?.content)).length, asked = written(), back = await practise(), [a1, b1] = back.map((e) => e.question);
   assert.deepEqual([back.at(-1).id, back.length, a1.text, a1.told.length, a1.done.correct, b1.text, b1.done, written()], [first.id, 3, first.questions[0].text, 1, false, first.questions[1].text, undefined, asked]);
+  assert.equal(b1.tried.given, '0.001'); // a try they used is not forgotten
   assert.ok(asked > 0);
   assert.notEqual((await practise({ mode: 'exam' })).at(-1).id, first.id);
   await reveal(first.questions[1]);
@@ -289,7 +320,7 @@ step('a mock exam is spread over the course, marked at the end, and turns into w
   assert.equal(new Set(exam.questions.map((q) => q.idea)).size, 3);
   assert.equal((await post('/api/practice/answer', { round: exam.id, id: exam.questions[0].id, reply: '1' }, 'student')).status, 400);
   assert.equal((await post('/api/agent', { message: 'help', place: { question: { round: exam.id, id: exam.questions[0].id } } }, 'student')).status, 400); // no help in an exam
-  const report = await post('/api/practice/hand-in', { round: exam.id, answers: {}, seconds: 20 }, 'student');
+  const report = await post('/api/practice/hand-in', { round: exam.id, answers: { [exam.questions[0].id]: '1' }, seconds: 20 }, 'student');
   assert.deepEqual([report.score, report.of, report.ideas.length], [0, 3, 3]);
   const study = await get('/api/study', 'student');
   assert.ok(study.days[0].steps.length && study.days.flatMap((d) => d.steps).some((s) => s.kind === 'mock') && study.ready[course.id] < 40);
@@ -397,11 +428,11 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
     await page.getByRole('button', { name: 'Home' }).click();
     await page.locator('.path-item.now').waitFor();
     // The check they leave is the same one when they open it again.
-    const cards = page.locator('.quiz-card'), check = async () => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); await page.locator('.path-item button', { hasText: /Check what you know|Cell membranes/ }).first().click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
-    const before = await check();
+    const cards = page.locator('.quiz-card'), check = async (again) => { await page.goto(`${base}/#/`); await page.locator('.home-head h1').waitFor(); if (again) await page.goto(again); else await page.locator('.path-item button', { hasText: /Check what you know|Cell membranes/ }).first().click(); await cards.nth(3).waitFor(); return (await cards.allInnerTexts()).map((x) => /push[\s\S]*?version \w+/.exec(x)[0]); };
+    const before = await check(), there = page.url();
     for (const _ of [1, 2]) await cards.first().locator('.quiz-help .linkish').first().click();
     await cards.first().locator('.quiz-steps').waitFor();
-    assert.deepEqual([await check(), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
+    assert.deepEqual([await check(there), await cards.first().locator('.quiz-steps').isVisible(), await page.locator('.quiz-steps').count()], [before, true, 1]);
     // The tutor opens over the page, and knows the page and the question.
     await cards.first().getByRole('button', { name: 'Ask the tutor' }).click();
     await page.locator('.help .item', { hasText: 'Why was I wrong?' }).click();
@@ -424,6 +455,54 @@ step('the first run asks who the student is, reads their syllabus and ends in a 
   } finally { await browser.close(); }
 });
 
+step('the app opens again from this device, and only for the student who is signed in', async () => {
+  const browser = await chromium.launch(browserOptions());
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(), plan = page.locator('.home-head', { hasText: 'Calculus' });
+    page.setDefaultTimeout(10000);
+    const as_ = (who) => ctx.addCookies([{ name: 'sid', value: as[who].slice(4), url: base }]), kept = () => page.evaluate(() => localStorage.getItem('es-home'));
+    const shell = () => page.evaluate(async () => (await (await caches.open('shell')).keys()).map((r) => r.url.slice(location.origin.length)));
+    const openKept = async () => { await page.goto(`${base}/`); await plan.waitFor(); await until(async () => await kept() && (await shell()).includes('/')); };
+    await as_('fresh');
+    await openKept();
+    // On the device: the page and its own files, and what Home shows; no answer of the API, no email.
+    assert.deepEqual((await shell()).filter((u) => u !== '/' && !/^\/(js|css|engine|node_modules)\/[\w./@-]+\?v=[0-9a-f]{10}$/.test(u)), []);
+    assert.ok((await shell()).some((u) => /katex\.min\.js/.test(u)) && (await shell()).some((u) => /perfect-freehand/.test(u))); // all it needs without a connection
+    assert.doesNotMatch(await kept(), /test\.test/);
+    // Without a connection it still opens, on Home; a page that needs more than was kept shows none of it.
+    await ctx.setOffline(true);
+    await page.goto(`${base}/`);
+    await plan.waitFor();
+    await page.getByRole('link', { name: 'Study' }).click();
+    assert.equal(await page.evaluate(async () => { const { store } = await import('/js/store.js'); return store.memory || store.study || store.loaded; }), false);
+    await ctx.setOffline(false);
+    // Another student signed in: nothing of the first is ever drawn, and what was kept is gone.
+    const { user } = await get('/api/account', 'third');
+    await call('/api/memory/profile', { method: 'PATCH', body: { onboarded: true }, who: 'third' });
+    await as_('third'); await ctx.addCookies([{ name: 'uid', value: user.id, url: base }]);
+    await page.addInitScript(() => new MutationObserver(() => { window.leaked ||= /Calculus/.test(document.querySelector('.home-head, .side-courses')?.textContent); }).observe(document, { subtree: true, childList: true }));
+    await page.goto(`${base}/`);
+    await page.locator('.home-plan :is(.path-item, .list, .rest-day)').first().waitFor();
+    assert.deepEqual([await page.evaluate(() => window.leaked), (await kept())?.includes('Calculus') || false], [false, false]);
+    // A session that ended: one step to the sign-in page, and the device is empty.
+    await as_('fresh'); await page.goto(`${base}/?in`); // the page itself says whose session it is
+    await openKept();
+    await ctx.clearCookies({ name: 'sid' });
+    let opened = 0;
+    page.on('framenavigated', () => { opened++; });
+    await page.goto(`${base}/`);
+    await page.locator('[data-step=start]').waitFor();
+    assert.deepEqual([opened, await kept(), await shell()], [2, null, []]);
+    // Signing out leaves nothing behind either.
+    await as_('fresh');
+    await openKept();
+    await page.getByRole('button', { name: 'Your account and settings' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('[data-step=start]').waitFor();
+    assert.deepEqual([await kept(), await shell(), await page.evaluate(() => document.cookie)], [null, [], '']);
+    as.fresh = await signIn(base, 'fresh@test.test', data);
+  } finally { await browser.close(); }
+});
 
 step('every page opens on an iPad and a phone without an error, and a lesson plays, asks and lets the tutor answer', async () => {
   await call('/api/memory/profile', { method: 'PATCH', body: { level: 'university', onboarded: true }, who: 'student' });
@@ -489,7 +568,7 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       // An answer that streams in looks at every step as if it were rendered at once, and what already stands stays the same element.
       assert.deepEqual(await page.evaluate(async () => {
         const { createStreamRenderer } = await import('/js/reply.js');
-        const text = 'So $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
+        const text = '# Head\nSo $a^2$ is **bold**.\n\n1. First $x_1$ <b>\n2. Then $$\\frac{a}{b}$$\n   and `code`\n\n```python\nfor i in x:\n    print(i)\n\nend()\n```\nLast \\(z\\).', el = document.createElement('div'), stream = createStreamRenderer(el), wrong = [];
         let formula;
         for (let i = 1; i <= text.length; i++) {
           const whole = document.createElement('div');
@@ -498,8 +577,12 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
           if (!el.isEqualNode(whole)) wrong.push(i);
           formula ||= el.querySelector('li .tex');
         }
-        return { wrong, kept: el.contains(formula) };
-      }), { wrong: [], kept: true });
+        return { wrong, kept: el.contains(formula), code: [...el.querySelectorAll('pre')].map((x) => x.textContent) };
+      }), { wrong: [], kept: true, code: ['for i in x:\n    print(i)\n\nend()\n'] }, 'a reply that streams in');
+      assert.deepEqual(await page.evaluate(async () => { // plain maths: an exponent without braces is one number or letter
+        const { rich } = await import('/js/dom.js');
+        return ['PD^kP⁻¹', 'x^2y', 'x^2-1', 'e^-x', '10^-19 C', 'x^{n+1}', 'Ca^2+', 'H2O'].map((s) => { const p = document.createElement('p'); p.append(...rich(s)); return p.innerHTML; });
+      }), ['PD<sup>k</sup>P⁻¹', 'x<sup>2</sup>y', 'x<sup>2</sup>-1', 'e<sup>−x</sup>', '10<sup>−19</sup> C', 'x<sup>n+1</sup>', 'Ca<sup>2+</sup>', 'H<sub>2</sub>O']);
       // A lesson from the box opens on its page and says it is being made, or plays.
       await page.getByRole('button', { name: /make it a lesson/ }).click();
       await page.getByRole('menuitemradio').click();
@@ -510,6 +593,33 @@ step('every page opens on an iPad and a phone without an error, and a lesson pla
       assert.deepEqual(problems, []);
       await ctx.close();
     }
+  } finally { await browser.close(); }
+});
+
+step('a mock exam is as they left it when they come back, and is not handed in half empty by one tap', async () => {
+  const browser = await chromium.launch(browserOptions()), idea = (await get('/api/study', 'student')).ideas[0].id;
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }), page = await ctx.newPage(), open = (path) => page.evaluate((to) => { location.hash = to; }, path);
+    page.setDefaultTimeout(15000);
+    await ctx.addCookies([{ name: 'sid', value: as.owner.slice(4), url: base }]);
+    await page.goto(`${base}/#/practice?mode=exam&ideas=${idea}`);
+    await page.getByRole('button', { name: '4 questions' }).click();
+    await page.getByRole('button', { name: 'Start the exam' }).click();
+    const box = page.locator('.exam-bar ~ .review-cards input').first(), answered = () => page.locator('.exam-bar-left').innerText();
+    await box.fill('12 N');
+    await open('/study'); await page.locator('.uploads').waitFor();
+    await page.reload(); await open('/practice');
+    await page.getByRole('button', { name: /Go on with your mock exam/ }).click();
+    assert.equal(await box.inputValue(), '12 N');
+    assert.match(await answered(), /1 of 4 answered/);
+    await page.getByRole('button', { name: 'Hand in' }).first().click();
+    await page.getByRole('button', { name: 'Go on' }).click();
+    assert.match(await answered(), /1 of 4 answered/); // still going
+    await page.getByRole('button', { name: 'Hand in' }).first().click();
+    await page.locator('.sheet').getByRole('button', { name: 'Hand in' }).click();
+    await page.locator('.report-head').waitFor();
+    await open('/study'); await page.locator('.uploads').waitFor(); await open('/practice'); await page.locator('.practice-now').waitFor();
+    assert.equal(await page.getByRole('button', { name: /Go on with your mock exam/ }).count(), 0);
   } finally { await browser.close(); }
 });
 

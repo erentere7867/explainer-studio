@@ -30,7 +30,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 - **Events** are what a student did (watched, answer, work, stuck, says). `app/learner.mjs` works out from them what the
   student knows and what is fading. Nothing else stores mastery. The logs of the students seen last stay in memory (`HELD`), so only
   its `record` may write events.
-- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order, from its ideas,
+- **The plan** is computed when asked for (`nextSteps` in `learner.mjs`), never stored: every course whole, in syllabus order and beside the others, from its ideas,
   the exam dates, the student's study time and days off, and the events. Home, the calendar, a course page and the agent all show the same one.
 - **The agent** is the one AI a student talks to, in the chat and beside a lesson: one conversation, one fixed prompt, one
   fixed set of tools (`app/agent.mjs`). It teaches in writing; it offers a lesson
@@ -76,7 +76,7 @@ APP_DATA/lessons/<id>/   lesson.json (what the player draws), voice.m4a, cover.j
 Shared modules: `ask.js` (the one message box, on every page: words, a photo, a file, and the lesson switch; words
 and photos go to the tutor, other files are read first), `store.js` (all state, every API call, streams, SSE sync), `plan.js` (draws the plan's steps, and opens the lesson on an idea or a problem: `learn`, `solve`),
 `exam-sheet.js` (adding an exam), `welcome-boards.js` (the drawings of the sign-in page, and `drawBoard`, which draws any of them line by line), `dom.js` (`h()` builds elements, `item()` a row of a list, `icon()`, `brand()` the logo, helpers), `reply.js` (safe Markdown and TeX), `top.js` (top
-bar), `notify.js` (push).
+bar), `notify.js` (push), `../sw.js` (the service worker: opens the app from the device, shows pushed reminders).
 
 **How:**
 - A view is `export function xView(root, ...args)`. It renders into `root` and returns a cleanup function that removes
@@ -102,7 +102,16 @@ bar), `notify.js` (push).
   what stands on the page, and a practice question goes as `place.question`, to which the server adds its solution (`forTutor` in `practice.mjs`).
 - A limit of the plan is a 402: `store.js` sends a `limit` event and `main.js` opens the Plus sheet, so a view does nothing.
 - Files are served under content-versioned URLs (`app/routes/media.mjs`), so a changed file is picked up without cache
-  tricks.
+  tricks. The page names every module `main.js` needs, so they come side by side; a page not everyone opens (`LATER` in `main.js`)
+  comes when it is opened, or once the first page stands. Don't import one of those from a module Home uses: it would come with Home.
+  `index.html` itself asks for the account, the memory and the plan, beside the code; `store.js` takes these answers. KaTeX comes last
+  (`katex.js`): a formula drawn before it is here is set when it comes.
+- Opening the app again does not wait for the network. `sw.js` keeps the app's page with the files it names (never an API
+  answer) and answers `/` with it while it fetches the server's page for the next time. So the first open after a deploy
+  still runs the version before it: an API change must work with the last version's client. `store.js` keeps what Home shows
+  (`homePart`, in localStorage); `route()` calls `useKept`, so only Home draws it, until the server answers. Something new on
+  Home must be added to `homePart`, or Home won't notice when it changes. The `uid` cookie (`auth.mjs`) says whose it is;
+  signing out, a 401 and the sign-in page remove it.
 
 ## Server — `app/`
 
@@ -121,7 +130,8 @@ bar), `notify.js` (push).
 - The agent: `agent.mjs` (its prompt, its tools and the card about the student), `routes/agent.mjs` (a turn, the wrap-up),
   `chat.mjs` (the stored conversation).
 - Practice: `practice.mjs`, all of it: rounds, the bank of questions, answers, `/api/practice`. A round left less than a day ago is gone on with
-  (`isLeft`): the same questions as they were, nothing written again. When a course has a past exam or
+  (`isLeft`): the same questions as they were, nothing written again. A mock exam under way stays on the device instead (`examLeft` in
+  `plan.js`), with its answers and its clock. When a course has a past exam or
   notes on how it is examined (`examined` in `study.mjs`), its questions are written after the real ones and kept under that
   key. A question nearly every student misses moves up a level, and leaves the bank at the top.
   The rest of the bank is written before anyone asks (`prepare`): a round's worth at the student's level when they open an idea's lesson, and one level
@@ -132,7 +142,8 @@ bar), `notify.js` (push).
   failed is made again ahead of time at most twice (`lesson_retries`), at no further credit. The same problem asked by two
   students is one lesson, also while it is being made. `lessons.mjs` writes the maker's brief
   (the subject's notebook, the lessons before and after, what it builds on, the same topic's lesson in another subject to
-  work from) and runs a queue that goes on after a restart. How far a student got, their writing and their own versions are here too.
+  work from) and runs a queue that goes on after a restart: up to 3 at once (`APP_PARALLEL`), started 10 seconds apart and only while
+  5 GB of memory is free. Those a student waits for go first, in the order they asked; work made ahead gets at most half of the slots. How far a student got, their writing and their own versions are here too.
   `jobs.mjs` keeps uploads (read, filed under a course), `jobs/runner.mjs` spawns the engine and stops one that goes silent,
   `jobs/media.mjs` makes covers of uploads, `ledger.mjs` keeps upload limits.
 - Accounts and money: `auth.mjs`, `entitlements.mjs` (what Free, Plus and an account granted Unlimited (`role`) allow, and whether a subscription is paid up), `billing.mjs`
@@ -153,7 +164,8 @@ bar), `notify.js` (push).
 - Plans and limits are decided only in `entitlements.mjs`. Never let a route change a plan.
 
 **The agent, and what keeps it cheap:** a request is always the fixed prompt and tools, a card about the student, then the
-conversation, so the provider's cache covers all but the last message. Never put anything that changes (the date, a due
+conversation, so the provider's cache covers all but the last message. A turn runs to its end even when the connection goes (leaving the
+page, a locked phone): the page finds the answer with GET. Only the student stops it (`/api/agent/stop`), and one message can wait for the answer under way. Never put anything that changes (the date, a due
 count) into the prompt or rewrite an earlier message. What changed since the card was written is said once, as an
 `[UPDATE]` in the next message. When the student is idle for 90 minutes, or the conversation is too long, the wrap-up
 writes what lasts into the notes, sums the rest up in a few lines and starts a new window with a new card. A tool
@@ -169,7 +181,7 @@ everything they did. `kit.js` adds what has parts of its own: matrices, axes, 3D
 that grows step by step; `author.js` also has the counting number and `near`, which finds words a free place when they are shown. `voice.mjs` is when each word is
 said, guessed while a lesson is written and from the real voice at the end (`engine/tts.mjs`, ElevenLabs v4 Turbo, every sentence cached). It also writes
 the lesson's sound, brought to -16 LUFS whatever the voice. **[voice.md](voice.md)** has the voices, what they cost and how words get their times: read it before you touch the voice.
-`timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG and plays it;
+`timeline.mjs` turns both into `lesson.json`: things with a life and tracks. `player.js` draws any moment of it as SVG (once per stretch in which nothing moves) and plays it;
 the app, the study sheet and the studio all use it. `studio.mjs` is the closed Chromium page where lesson code runs; a lesson goes over to it
 once, however many pictures are taken of it. `inspect.js` finds there what a student could not read, brackets included (words on words, crossed by a line,
 behind a shape, too small, cut off, an arrow beyond its axes, a graph the size of a stamp), and says which way it would be free; what is only probably

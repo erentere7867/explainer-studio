@@ -2,10 +2,11 @@
 import { join } from 'node:path';
 import { quotaCheck } from '../entitlements.mjs';
 import { readJson, reply, serveFile } from '../http.mjs';
+import { madeOnce } from '../jobs/media.mjs';
 import { clip } from '../sqlite.mjs';
 
 /** The lesson and its voice belong together, also after a new recording: asked for each time, sent only when changed. */
-const FILES = { 'lesson.json': 'private, no-cache', 'stage.html': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400' };
+const FILES = { 'lesson.json': 'private, no-cache', 'stage.html': 'private, no-cache', 'voice.m4a': 'private, no-cache', 'cover.jpg': 'private, max-age=86400', 'thumb.jpg': 'private, max-age=86400' };
 const round1 = (v) => Math.round(Number(v) * 10) / 10;
 /** A pen stroke as the page draws it, or null: [x, y, pressure] on the board's 1920×1080. */
 function cleanStroke(s) {
@@ -19,7 +20,7 @@ export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, n
   /** What the lesson page needs besides the lesson: what to know before it, its quiz, and what comes after it in the course. */
   function around(user, l) {
     const a = lessons.about(l), course = memory.courses(user.id).find((c) => c.ideas.includes(l.idea)) || null, at = course ? course.ideas.indexOf(l.idea) : -1, next = at >= 0 ? course.ideas[at + 1] : null;
-    const named = (id) => ({ idea: id, name: names.shown(ideas.nameOf(id), memory.languageOf(user.id)), lesson: lessons.topic(user.id, id, course) });
+    const lang = memory.languageOf(user.id), named = (id) => ({ idea: id, name: names.shown(ideas.nameOf(id), lang), lesson: lessons.topic(id, course) });
     return { needs: (a.needIds || []).map(named), quiz: l.status === 'ready' ? a.quiz || [] : [], takeaway: a.takeaway || '', formulas: a.formulas || [], course: course?.id || null, next: next ? named(next) : null };
   }
 
@@ -28,7 +29,9 @@ export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, n
     const [, fid, file] = /^\/lesson\/([a-f0-9]{12})\/([a-z0-9.]+)$/.exec(p) || [];
     if (fid) {
       if (!FILES[file] || !lessons.canSee(uid, lessons.get(fid))) return reply(res, 404, { error: 'no such lesson' });
-      await serveFile(req, res, join(lessons.dirOf(fid), file), { cacheControl: FILES[file] });
+      const path = join(lessons.dirOf(fid), file);
+      if (file === 'thumb.jpg') await madeOnce(path, (tmp) => jobs.makeCover(join(lessons.dirOf(fid), 'cover.jpg'), tmp, 640)); // the cover as a list shows it
+      await serveFile(req, res, path, { cacheControl: FILES[file] });
       return true;
     }
     if (p === '/api/lessons') {

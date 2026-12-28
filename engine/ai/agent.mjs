@@ -76,7 +76,12 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
     let r;
     try {
       r = await stream(model, { stage, system, messages: [...messages, ...added, ...(last ? [LAST] : [])], tools: specs, ...(last && { toolChoice: 'none' }), maxTokens: think ? 16e3 : maxTokens, effort: think, signal, log }, (delta) => onEvent({ type: 'text', delta }));
-    } catch (e) { return signal?.aborted ? done('aborted') : { ...done('error'), error: e }; }
+    } catch (e) {
+      addUsage(usage, e.usage);
+      if (!signal?.aborted) return { ...done('error'), error: e };
+      if (e.text?.trim()) added.push({ role: 'assistant', content: e.text.trim() }); // what was said before the stop stays
+      return done('aborted');
+    }
     steps++;
     addUsage(usage, r.usage);
     const calls = last ? [] : (r.toolCalls || []), text = (r.text || '').trim();
@@ -84,7 +89,7 @@ export async function runTurn({ model, system, messages, tools, ctx = {}, maxSte
       if (text) added.push({ role: 'assistant', content: text });
       return done(text ? 'done' : last ? 'limit' : 'empty', text);
     }
-    const { messages: results, wait, failed } = await runTools(calls, { tools, ctx, onEvent, log, failText: 'the tool failed; tell the student it did not work and do not retry' });
+    const { messages: results, wait, failed } = await runTools(calls, { tools, ctx, onEvent, log, cut: capHit(r.finish), failText: 'the tool failed; tell the student it did not work and do not retry' });
     added.push(answerOf(r), ...results);
     if (wait) return done('wait');
     // What a call put on the page is the reply (`ends`), or goes with one already written (`closes`): no need to ask again.

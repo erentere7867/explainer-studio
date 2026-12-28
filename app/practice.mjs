@@ -18,7 +18,7 @@ const within = (taught) => taught && ` The student started from nothing and know
 /** What a page may see of a question: never its steps, answer or mistakes. */
 const shown = (q) => ({ id: q.id, text: q.text, options: q.options, unit: q.unit, idea: q.idea, hints: Math.max(0, q.steps.length - 1 - (q.hints || 0)), ...(!q.givens?.length && { once: true }) });
 /** The same for one they come back to: with the hints they had, and how it went. */
-const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done && { done: q.done }) });
+const asLeft = (q) => ({ ...shown(q), told: q.steps.slice(0, q.hints || 0), ...(q.done ? { done: q.done } : q.tries && { tried: { given: q.last, mistake: q.slip || null } }) });
 /** The questions of a round, without the extra goes at one with new numbers. */
 const asked = (round) => round.questions.filter((x) => !x.again);
 /** Is this a round they left less than a day ago, on what they want now? The plan's own rounds (a check, a review) ask for less
@@ -49,7 +49,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     recent: q('SELECT body FROM practice WHERE user = ? ORDER BY at DESC LIMIT ?'),
     prune: q('DELETE FROM practice WHERE user = ? AND id NOT IN (SELECT id FROM practice WHERE user = ? ORDER BY at DESC LIMIT ?)'),
   };
-  const busy = new Map(); // who is having questions written, and on which ideas
+  const busy = new Map(); // who is having questions written: { round, on: which ideas, done: when they are }
   const save = (user, r) => st.save.run(r.id, user, r.at, JSON.stringify(r));
   const load = (user, id) => safeJsonParse(st.round.get(user, String(id ?? ''))?.body, null) || (() => { throw httpError(404, 'no such practice round'); })();
   const questionOf = (r, id) => r.questions.find((x) => x.id === id) || (() => { throw httpError(404, 'no such question'); })();
@@ -85,7 +85,7 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
   }
   async function fill(x) {
     const { idea, language, level, lesson, taught = '' } = x, had = st.texts.all(idea, language), n = READY - had.filter((y) => y.level === level).length, fills = st.fills.get(idea, language, level)?.n || 0;
-    if (!aheadOn() || n <= 0 || fills >= FILLS || isDear(llm) || Date.now() < quiet || overBudget() || [...busy.values()].some((on) => on.includes(idea))) return;
+    if (!aheadOn() || n <= 0 || fills >= FILLS || isDear(llm) || Date.now() < quiet || overBudget() || [...busy.values()].some((b) => b.on.includes(idea))) return;
     st.filled.run(idea, language, level, fills + 1); // before the call, so that no crash or restart makes it endless
     x.stop = new AbortController();
     try {
@@ -115,6 +115,12 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     const round = left || { id: randomBytes(5).toString('hex'), at: now, mode, title, course, lesson: lesson?.key || '', ideas: about, count, questions: [] };
     ({ ideas: about, count } = round);
     for (const x of asked(round)) await onQuestion(asLeft(x), round);
+    if (busy.get(uid)?.round === round.id) { // opened again while the rest of it is being written: it gets that too
+      const had = asked(round).length;
+      await busy.get(uid).done;
+      round.questions = load(uid, round.id).questions;
+      for (const x of asked(round).slice(had)) await onQuestion(asLeft(x), round);
+    }
     // They answer while the rest is still being written, so what is kept is read again before anything is added to it.
     const current = () => { if (round.questions.length) round.questions = load(uid, round.id).questions; return round; };
     const askedTexts = before.flatMap((r) => r.questions.map((x) => x.text)), lately = new Map(before.slice(0, 4).flatMap((r) => r.questions.map((x) => [x.from, 1])));
@@ -141,10 +147,16 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     const missing = count - asked(round).length;
     if (missing > 0 && !signal?.aborted) {
       if (!ok.ok) { if (!round.questions.length) throw httpError(ok.status, ok.error); }
-      else if (busy.has(uid)) { if (!round.questions.length) throw httpError(409, 'Questions are still being made; wait for them to finish.'); }
       else {
+        for (let other; (other = busy.get(uid));) { // a round they left is still being written: this one comes after it
+          if (other.next) throw httpError(409, 'Questions are still being made; wait for them to finish.');
+          other.next = true; await other.done;
+          if (signal?.aborted) break;
+        }
+        if (!signal?.aborted) {
         const has = new Set(round.questions.map((x) => x.idea)), wanted = [...about.filter((id) => !has.has(id)), ...about.filter((id) => has.has(id))].slice(0, 6);
-        busy.set(uid, wanted);
+        const { promise: done, resolve: free } = Promise.withResolvers();
+        busy.set(uid, { round: round.id, on: wanted, done });
         if (wanted.includes(filling?.idea)) filling.stop?.abort(); // the student's own are written now, and kept as well
         try {
           const spare = [], add = async (row) => { const x = await draw(row, { mc: pick(round.questions.length % 2 === 0) }); if (x) await give(x); };
@@ -159,7 +171,8 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
           if (asked(round).length < count) await w.rest;
           for (const row of spare) if (asked(round).length < count) await add(row);
           usage({ userId: uid, kind: 'practice', model: llm, usage: w.usage, ms: w.ms });
-        } finally { busy.delete(uid); }
+        } finally { if (busy.get(uid)?.done === done) busy.delete(uid); free(); }
+        }
       }
     }
     if (!round.questions.length) throw httpError(502, 'No question passed its check this time. Try again.');
@@ -181,10 +194,10 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     if (row?.uses >= TRIED && row.wrong / row.uses >= HOPELESS && !st.harder.run(row.id).changes) st.drop.run(row.id);
   }
 
-  /** Marks a question for good and tells the student model. */
-  function settle(uid, round, x, { correct, given = '', mistake = null }) {
+  /** Marks a question for good and tells the student model; an exam handed in without one answer (`tried`) says nothing about them. */
+  function settle(uid, round, x, { correct, given = '', mistake = null, tried = true }) {
     const o = !correct ? 0 : (x.tries || 0) > 1 ? 0.6 : x.hints ? 0.7 : 1;
-    const moved = learner.record(uid, { kind: 'answer', ideas: [x.idea], o, mc: x.options.length > 0, ref: `${round.id}/${x.id}`, ...(mistake && { says: mistake }), ...(round.mode === 'exam' && { exam: true }) });
+    const moved = tried && learner.record(uid, { kind: 'answer', ideas: [x.idea], o, mc: x.options.length > 0, ref: `${round.id}/${x.id}`, ...(mistake && { says: mistake }), ...(round.mode === 'exam' && { exam: true }) });
     if (correct || given || x.tries) weigh(uid, round, x, correct);
     x.done = { correct, given, ...(mistake && { mistake }), answer: answerText(x), explain: x.explain, ...(moved && { mastery: moved }) };
     return x.done;
@@ -234,10 +247,10 @@ export function openPractice({ db: dbArg, llm, ideas, learner, memory, usage = (
     handIn(uid, { round: rid, answers = {}, seconds = 0 }) {
       const round = load(uid, rid);
       if (round.report) return round.report;
-      const by = new Map();
+      const by = new Map(), of = (x) => String(answers[x.id] ?? '').trim().slice(0, 60), tried = round.questions.some(of);
       for (const x of round.questions) {
-        const given = String(answers[x.id] ?? '').trim().slice(0, 60), r = given ? checkReply(x, given) : { correct: false };
-        settle(uid, round, x, { correct: r.correct, given, mistake: r.mistake?.says || null });
+        const given = of(x), r = given ? checkReply(x, given) : { correct: false };
+        settle(uid, round, x, { tried, correct: r.correct, given, mistake: r.mistake?.says || null });
         const e = by.get(x.idea) || { idea: x.idea, name: ideas.nameOf(x.idea), right: 0, of: 0 };
         by.set(x.idea, { ...e, of: e.of + 1, right: e.right + (r.correct ? 1 : 0) });
       }
@@ -276,8 +289,6 @@ export function createPracticeRoutes({ db, auth, practice, ideas, names, memory,
       if (quota && !quota.ok) return reply(res, quota.status, { error: quota.error });
       if (auth && !auth.allow(`ideas:${user.id}`, 20, 3600e3)) return reply(res, 429, { error: 'Too many requests. Wait a little and try again.' });
     }
-    const abort = new AbortController();
-    res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     startNdjson(res);
     const write = (e) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`); };
     try {
@@ -289,12 +300,12 @@ export function createPracticeRoutes({ db, auth, practice, ideas, names, memory,
       if (!about.length) about = study.weakestFirst(user, [...learner.states(user.id).keys()]).slice(0, 5);
       const n = Math.max(1, Math.min(12, Number(body.count) || (mode === 'exam' ? 8 : Math.max(4, Math.min(6, about.length)))));
       const title = clip(body.title, 80) || (about.length === 1 ? names.shown(ideas.nameOf(about[0]), memory.languageOf(user.id)) : course?.name || (mode === 'review' ? 'Review' : 'Practice'));
-      const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(user.id, id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
+      const taught = course && study.onPath(user, course) ? about.map((id) => lessons.about(lessons.get(lessons.topic(id, course)?.id)).summary).filter(Boolean).slice(0, 3).join(' ') : '';
       const like = course && !lesson ? study.examined(user, course.id, about) : null;
-      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: abort.signal,
+      write({ type: 'done', ...await practice.start(user, { ideas: about, mode, count: n, title, lesson, like, taught, course: course?.name || '', minutes: Number(body.minutes) || null, signal: AbortSignal.timeout(10 * 60e3), // not cut when the connection goes: what is written is paid for, and waits in the bank
         onQuestion: (question, round) => write({ type: 'question', round: round.id, question }) }) });
     } catch (e) {
-      if (!e.status && !abort.signal.aborted) console.error(`practice: ${e.stack || e.message}`);
+      if (!e.status) console.error(`practice: ${e.stack || e.message}`);
       write({ type: 'error', error: e.status ? e.message : 'The questions could not be made just now. Try again.' });
     }
     res.end();

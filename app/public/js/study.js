@@ -24,7 +24,7 @@ function doors() {
 
 function library() {
   let tab = 'all', filter = '';
-  const cards = new Map(), head = h('div', { class: 'section-head' }), tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Library filter' }), uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' }, h('b', {}, 'No matching items'), 'Try another tab or clear the search.');
+  const cards = new Map(), head = h('div', { class: 'section-head' }), tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Library filter' }), uploads = h('div', { class: 'uploads' }), empty = h('div', { class: 'empty' });
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Search', 'aria-label': 'Search the library', oninput: () => { filter = find.value.toLowerCase(); draw(); } });
   const el = h('section', { class: 'section library' }, head, h('div', { class: 'lib-tools' }, find, tabs), uploads, empty);
   const card = (x) => {
@@ -34,12 +34,14 @@ function library() {
   };
   function draw() {
     const all = [...store.lessons.map((l) => ({ id: l.id, at: l.at || 0, lesson: l, words: l.title, course: courseOfLesson(l)?.name || l.subject || '' })), ...store.jobs.map((j) => ({ id: j.id, at: j.created, job: j, words: `${titleOf(j)} ${j.name || ''} ${j.subject || ''}`, course: courseOf(j)?.name || '' }))].sort((a, b) => b.at - a.at);
-    el.hidden = !all.length;
+    el.classList.toggle('on-ipad', !all.length); // on a phone the rest of the page says it
     find.hidden = tabs.hidden = all.length <= 8;
     const list = all.filter((x) => TABS[tab][1](x) && `${x.words} ${x.course}`.toLowerCase().includes(filter));
     fill(head, h('h2', { class: 'on-phone' }, 'Library'), list.length < all.length ? h('span', { class: 'muted tabular' }, `${list.length} of ${all.length}`) : null);
     fill(tabs, Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-pressed': String(tab === k), onclick: () => { tab = k; draw(); } }, label)));
     empty.hidden = !!list.length;
+    fill(empty, all.length ? [h('b', {}, 'No matching items'), 'Try another tab or clear the search.']
+      : [h('b', {}, 'Nothing here yet'), 'Lessons you open and files you send in are kept here.', h('button', { class: 'btn secondary', onclick: () => go('/courses') }, store.memory?.courses.length ? 'Open your courses' : 'Add your courses')]);
     fill(uploads, list.map(card));
   }
   return { el, draw };

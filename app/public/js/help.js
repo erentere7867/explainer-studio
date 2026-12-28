@@ -28,7 +28,7 @@ export function here() {
 function start() {
   const log = h('div', { class: 'agent-log help-log', role: 'log', 'aria-live': 'polite' }), asks = h('div', { class: 'list' });
   const say = ({ message, lesson = false, picture = null }) => chat.say(message, { ...(lesson && { lesson }), ...(picture && { image: picture.base64, source: 'photo' }) }, { photo: picture?.url });
-  const chat = createChat({ log, place: () => ({ ...here(), question: talk.question }), onBusy: (on) => box.lock(on), onStart: () => asks.remove() }), box = askBox({ placeholder: 'Ask your tutor', send: say });
+  const chat = createChat({ log, place: () => ({ ...here(), question: talk.question }), onBusy: (on) => box.lock(on), onStart: () => asks.remove() }), box = askBox({ placeholder: 'Ask your tutor', send: say, stop: () => chat.halt() });
   return { log, asks, say, chat, box, question: null, open: false };
 }
 
@@ -54,6 +54,6 @@ export function openHelp({ message = '', question = null, asks = [], at = null, 
 /** The box for a page (null where there is one already, or none is wanted). */
 export function helpFoot(view) {
   if (!BOX[view]) return null;
-  return h('div', { class: 'agent-foot' }, askBox({ placeholder: BOX[view], send: (x) => { openHelp(x); } }).el);
+  return h('div', { class: 'agent-foot' }, askBox({ placeholder: BOX[view], send: openHelp }).el);
 }
 export function leaveHelp() { talk?.chat.stop(); talk = null; }

@@ -12,10 +12,12 @@ import { api, apiFetch, askLesson, colourOf, courseOfLesson, friendly, getSettin
 import { createTutorPanel } from './tutor.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
-const hintOnce = (key, text) => { if (!pref(key, false)) { setPref(key, true); toast(text, 7000); } };
+/** A word on how to use the board: at its top, clear of the controls and the tutor under it. */
+const hint = (text) => { toast(text, 7000); document.querySelector('.toast').classList.add('hint'); };
+const hintOnce = (key, text) => { if (!pref(key, false)) { setPref(key, true); hint(text); } };
 
 export function lessonView(root, id) {
-  let P = null, film = null, st = { t: 0, dur: 0, playing: false, part: 0 }, around = { needs: [], quiz: [], next: null };
+  let P = null, film = null, asked = null, st = { t: 0, dur: 0, playing: false, part: 0 }, around = { needs: [], quiz: [], next: null };
   let shown = '', alive = true, dragging = false, calmTimer = 0, ending = null, lastSave = 0, tutorBeforeFocus = false, zoom = { scale: 1, x: 0, y: 0 }, pinchStart, cc = pref('es-cc', true);
   const cleanups = [() => { alive = false; }], lesson = () => lessonOf(id), phone = matchMedia('(max-width: 640px), (max-height: 500px)').matches;
 
@@ -70,6 +72,7 @@ export function lessonView(root, id) {
   board.setPencilOnly(Boolean(getSetting('pencilOnly')));
   const inkBar = createInkBar(board, { onCheck: () => tutor.check(), onDone: () => setWriting(false), onCircle: () => { const on = !board.state.armed; board.arm(on); if (on) toast('Draw a loop around what you want to ask about.'); } });
   function setWriting(on, finger = on) {
+    document.querySelector('.toast.hint')?.remove();
     main.classList.toggle('writing', on); board.setWriting(finger);
     writeBtn.classList.toggle('on', on); writeBtn.setAttribute('aria-pressed', String(on));
   }
@@ -171,12 +174,14 @@ export function lessonView(root, id) {
     return h('div', { class: 'building' }, h('div', { class: 'inner' }, pen, h('h3', {}, rich(l.title)), h('p', { class: 'hook' }, doing),
       h('p', {}, l.job || l.of ? 'It is being made for you, which takes about seven minutes.' : 'You are the first to open this one, so it is being made now, which takes about a quarter of an hour.', ' You can leave; you’ll be told when it’s ready.'), builtOn()));
   }
+  /** What stands around the lesson; asked for once by those who want it at the same time. */
+  const surroundings = () => (asked ||= api(`/api/lessons/${id}`).finally(() => { asked = null; }));
   async function load(l) {
     try {
-      const [f, a] = await Promise.all([api(`/lesson/${id}/lesson.json`), api(`/api/lessons/${id}`)]);
+      const [f, a] = await Promise.all([api(`/lesson/${id}/lesson.json`), surroundings()]);
       if (!alive) return;
       film = f; around = a;
-    } catch (e) { shown = ''; screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
+    } catch (e) { shown = ''; addEventListener('online', () => { if (alive) draw(); }, { once: true }); screen.replaceChildren(card('The lesson did not load', friendly(e), h('button', { class: 'btn secondary sm', onclick: () => draw() }, 'Try again'))); return; }
     const open = film.format === 'open-stage';
     let visual = picture;
     if (open) {
@@ -193,7 +198,8 @@ export function lessonView(root, id) {
     if (!from) P.stage.show(open ? Math.min(film.dur * 0.15, (film.parts[1]?.t || film.dur) * 0.72) : fullest(film)); // its cover
     const start = () => { if (!from) P.seek(0); P.play(); };
     const play = h('button', { class: 'poster-play', 'aria-label': from ? `Go on at ${fmt(from)}` : 'Play the lesson', onclick: start }, icon('play'), h('span', {}, from ? `Go on at ${fmt(from)}` : 'Play'));
-    const poster = h('div', { class: 'poster' }, play, h('div', { class: 'poster-text' }, goal(), builtOn()));
+    const check = l.done && around.quiz.length ? h('button', { class: 'btn secondary', onclick: quizMe }, icon('quiz'), 'Check yourself') : null; // its questions are not only at its end
+    const poster = h('div', { class: 'poster' }, h('div', { class: 'row-actions' }, play, check), h('div', { class: 'poster-text' }, goal(), builtOn()));
     screen.replaceChildren(content, captionBar, poster);
     chapters.replaceChildren(...film.parts.map((p, i) => h('button', { class: 'chapter', onclick: () => jump(i) },
       h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'name' }, rich(p.title)), h('span', { class: 'at tabular' }, fmt(p.t)), h('i', { class: 'seen' }))), builtOn() || ''); // upright, what it builds on stands under its parts
@@ -212,7 +218,8 @@ export function lessonView(root, id) {
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.addEventListener(ev, stir, { passive: true });
   cleanups.push(() => { clearTimeout(calmTimer); root.classList.remove('calm', 'unmade'); for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focusin']) root.removeEventListener(ev, stir); });
   const caption = (said) => { captionBar.hidden = !(cc && said); if (cc && said) captionBar.firstChild.textContent = said; };
-  const setScrub = (f) => { const pct = `${Math.max(0, Math.min(1, f || 0)) * 100}%`; fill.style.width = pct; knob.style.left = pct; };
+  // Rounded to about a pixel: a finer step shows nothing and costs a layout every frame.
+  const setScrub = (f) => { const pct = `${(Math.max(0, Math.min(1, f || 0)) * 100).toFixed(1)}%`; fill.style.width = pct; knob.style.left = pct; };
   function onState(s) {
     const was = st; st = s;
     if (s.playing && !was.playing) { screen.querySelector('.poster')?.remove(); board.clearMarks(); } // the lesson goes on: what the tutor drew was about this moment
@@ -232,24 +239,24 @@ export function lessonView(root, id) {
       there?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
       tutor.setContext(`Part ${s.part + 1}: ${part.title}`);
     }
-    if (there) there.style.setProperty('--seen', Math.min(1, (s.t - part.t) / Math.max(1, end - part.t)));
+    if (there) there.style.setProperty('--seen', Math.min(1, (s.t - part.t) / Math.max(1, end - part.t)).toFixed(2));
     if (s.ended && !s.playing) endCard(); else if (!s.ended) { ending?.remove(); ending = null; }
     const now = Date.now();
     if ((s.playing && now - lastSave > 5000) || (was.playing && !s.playing)) { lastSave = now; saveProgress(id, s.t); }
   }
+  const drop = () => { ending?.remove(); ending = null; }, onwards = () => learn({ idea: around.next.idea, courseId: around.course });
+  function quizMe() {
+    drop();
+    const questions = lessonQuiz({ id, quiz: around.quiz, next: around.next, partTitle: (i) => film.parts[i - 1]?.title, onSee: (i) => { drop(); jump(i - 1); }, onClose: drop, practise: lesson().idea ? () => go(`/practice?ideas=${lesson().idea}`) : null, onNext: around.next && onwards });
+    main.append(ending = h('div', { class: 'recap-card', role: 'dialog', 'aria-label': 'Quiz' }, questions));
+  }
   function endCard() {
     if (ending) return;
-    const { quiz, next } = around, drop = () => { ending?.remove(); ending = null; }, onNext = next && (() => learn({ idea: next.idea, courseId: around.course }));
-    const practise = lesson().idea ? () => go(`/practice?ideas=${lesson().idea}`) : null;
-    const quizMe = () => {
-      drop();
-      const questions = lessonQuiz({ id, quiz, next, partTitle: (i) => film.parts[i - 1]?.title, onSee: (i) => { drop(); jump(i - 1); }, onClose: drop, practise, onNext });
-      main.append(ending = h('div', { class: 'recap-card', role: 'dialog', 'aria-label': 'Quiz' }, questions));
-    };
+    const { quiz, next } = around;
     ending = h('div', { class: 'endcard', role: 'dialog', 'aria-label': 'Lesson finished' }, h('div', { class: 'inner' }, scribble('tick', { cls: 'done' }), h('h3', {}, 'Did it click?'),
       h('p', {}, quiz.length ? `${quiz.length} short questions show you whether it did, and where to look again if not.` : 'Tell someone in your own words what it was about: that is the best test there is.'),
       h('div', { class: 'row-actions' }, quiz.length ? h('button', { class: 'btn primary', onclick: quizMe }, icon('quiz'), 'Check yourself') : null,
-        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onNext }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null),
+        next ? h('button', { class: `btn ${quiz.length ? 'secondary' : 'primary'} next`, onclick: onwards }, h('span', {}, `Next: ${next.name}`), icon('chevron')) : null),
       h('div', { class: 'row-actions' }, h('button', { class: 'btn quiet sm', onclick: () => go(`/s/${id}`) }, icon('notes'), 'Study sheet'), h('button', { class: 'btn quiet sm', onclick: () => { drop(); P.seek(0); P.play(); } }, icon('replay'), 'Watch again'))));
     screen.append(ending);
   }
@@ -280,7 +287,7 @@ export function lessonView(root, id) {
   const leave = () => { flushInk(); if (P && st.t > 0) saveProgress(id, st.t); }, onHide = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', leave);
   cleanups.push(() => { leave(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', leave); });
-  api(`/api/lessons/${id}`).then((a) => { if (alive) { around = a; draw(); } }).catch(() => {});
-  draw(); cleanups.push(subscribe(draw));
+  surroundings().then((a) => { if (alive) { around = a; draw(); } }).catch(() => {});
+  fit(); draw(); cleanups.push(subscribe(draw));
   return () => cleanups.forEach((f) => f());
 }

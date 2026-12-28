@@ -1,7 +1,6 @@
 // Adding or changing an exam: what kind, which course, when. Used by the first run and by a course's page.
 import { fill, h, localDay } from './dom.js';
-import { attempt } from './memory.js';
-import { confirmSheet, sheet } from './sheets.js';
+import { attempt, confirmSheet, sheet } from './sheets.js';
 import { addCourse, addExam, editExam, removeExam, store } from './store.js';
 
 /** The course with this name: the student's own when there is one, else a new one. */

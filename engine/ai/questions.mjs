@@ -16,7 +16,7 @@ import { atEffort, parseJsonAnswer, stream } from './provider.mjs';
 
 /** A question worked out from numbers, as the model writes it. */
 const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of water? (H = 1.008, O = 16.00)","given":{"mass":[20,90,1]},"steps":["Molar mass of water: 2 × 1.008 + 16.00 = {{molar_mass}} g/mol.","Moles = {{mass}} g ÷ {{molar_mass}} g/mol = {{moles}} mol."],"python":"molar_mass = 2*1.008 + 16.00\\nmoles = mass / molar_mass\\nmistake('one_h', mass / (1.008 + 16.00), 'used one hydrogen atom in the molar mass')\\nmistake('flipped', molar_mass / mass, 'divided the molar mass by the mass')\\nmistake('molar_mass_only', molar_mass, 'gave the molar mass instead of the moles')\\nanswer(moles, unit='mol')","idea":"molar mass"}
-- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$. No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
+- text: self-contained, each quantity that varies written as {{name}}; constants and fixed data (atomic masses, g) as digits. Math in $...$, program code in a \`\`\` block, each line of it on its own (\\n). No question that needs a figure. Parts (a), (b)… are welcome in a longer problem: what the program answers, and the student enters, is the last part, so it asks for one number.
 - given: {{name}} → [lowest, highest, step], lower-case names. They exist as variables in the program. When the words need a relation between them (a point inside the sphere: r < b), the program starts with need(r < b).
 - steps: 2–6 short worked steps, as many as it takes, the last one reaching the answer. A {{name}} there is a given or a value the program computes.
 - python: computes the steps in order, gives three mistake(…) for real student slips, then answer(…).
@@ -25,7 +25,7 @@ const WORKED_FORMAT = `{"text":"How many moles of water are in {{mass}} g of wat
 
 /** Every other question. */
 const CHOICE_FORMAT = `{"text":"After an injury at the neck of the fibula a patient cannot lift the foot at the ankle. Which nerve is damaged?","options":["Common peroneal nerve","Tibial nerve","Femoral nerve","Sural nerve"],"answer":"Common peroneal nerve","wrong":{"Tibial nerve":"took the nerve that points the foot down, not up","Femoral nerve":"took the nerve that straightens the knee","Sural nerve":"took a nerve that only carries feeling"},"steps":["Lifting the foot is the work of the muscles at the front of the shin.","They are supplied by the common peroneal nerve, which winds around the neck of the fibula."],"idea":"Nerves of the leg"}
-- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$.
+- text: self-contained: a case, a sentence, a source, a comparison, a mistake to find, rather than "what is the definition of". No question that needs a figure. Math in $...$, program code in a \`\`\` block, each line of it on its own (\\n).
 - options: 3 or 4, alike in kind and length, each one what somebody with a real mix-up would take. Exactly one is right, beyond dispute. Never "all of the above".
 - answer: the right option, copied exactly. wrong: for each other option the mix-up behind it, finishing "that is what you get if you…".
 - steps: 1–3 short sentences that lead to the answer, with the reason.`;
@@ -54,8 +54,9 @@ const PLACE = /\{\{([^{}:]*?)(?::(\d))?\}\}/g, NAMED = /^[A-Za-z_]\w*$/, DRAWS =
 const RESERVED = new Set('false none true and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield sum min max abs round len range list dict set float int str print math fact mistake answer invalid need options'.split(' '));
 const POSITIVE = /^(?:[pnµμmckM]?(?:m|g|L|l|mol|s|Hz)|K|min|h|days?|years?|atoms?|molecules?|cm\^?[23]|m\^?[23]|dm\^?3|in|ft)$/;
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-// A TeX command escaped twice in JSON ("\\\\cos") arrives as "\\cos", a line break in TeX: read it as meant.
-const tex = (s, n) => clean(s, n).replace(/\\\\(?=[A-Za-z])/g, '\\');
+/** A text as it was written: code keeps its lines and indents, words their paragraphs. A TeX command escaped twice in JSON ("\\\\cos")
+ *  arrives as "\\cos", a line break in TeX: it is read as meant. */
+const tex = (s, n) => String(s ?? '').split(/(```[\s\S]*?(?:```|$))/).map((part, i) => (i % 2 ? part : part.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/\\\\(?=[A-Za-z])/g, '\\'))).join('').trim().slice(0, n);
 const bare = (s) => String(s ?? '').toLowerCase().replace(/\$|\\[,;! ]|\\left|\\right|\s+/g, '');
 const wordy = (k) => k.trim().replace(/[^A-Za-z0-9]+/g, '_'); // {{molar mass}} and fact("molar mass") are molar_mass
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -76,12 +77,8 @@ export function plain(v, n = 4) {
   return Math.abs(Number(trimmed.replace(' × 10^', 'e')) - v) <= 1e-9 * Math.abs(v) ? trimmed : s; // 75 stays 75; 1.9995 is 2.000, not 2
 }
 
-/** A template line as the model wrote it, cleaned, or the reason it cannot be used. */
-export function readTemplate(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
-  const text = tex(questionText(raw), 1200), python = programOf(raw);
-  if (!text) return { why: 'no text' };
-  if (!python) return readChoice(raw, text);
+/** The ranges its numbers are drawn from: { given } or { why }. */
+function givenOf(raw) {
   const given = {};
   for (const [k, g] of Object.entries(raw.given && typeof raw.given === 'object' ? raw.given : {})) {
     // [lowest, highest, step], or {min, max, step}, or one fixed number.
@@ -90,10 +87,22 @@ export function readTemplate(raw) {
     if (![lo, hi, step].every(Number.isFinite) || hi < lo || step <= 0 || (hi - lo) / step > 1e6) return { why: `the given "${k}" is not [lowest, highest, step]` };
     given[k] = [lo, hi, step];
   }
+  return { given };
+}
+
+/** A template line as the model wrote it, cleaned, or the reason it cannot be used. */
+export function readTemplate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { why: 'not a JSON object' };
+  const text = tex(questionText(raw), 1200), python = programOf(raw);
+  if (!text) return { why: 'no text' };
+  if (/```[^\n`]*[^\s`][^\n`]*```/.test(text)) return { why: 'program code stood on one line: give each of its lines its own, with \\n' };
+  if (!python) return readChoice(raw, text);
+  const { given, why } = givenOf(raw);
+  if (why) return { why };
   const options = [...new Set(choices(raw.options ?? raw.choices).map((o) => tex(o, 200)).filter(Boolean))];
   if (options.length === 1) return { why: 'a choice question needs 2–4 choices' };
   const shown = new Set([text, ...options].flatMap((s) => [...s.matchAll(PLACE)]).flatMap((m) => exprNames(m[1])));
-  const hidden = Object.keys(given).filter((k) => !shown.has(k));
+  const digits = numbersIn([text, ...options].join(' ')), hidden = Object.entries(given).filter(([k, [lo, hi]]) => !shown.has(k) && !(lo === hi && digits.some((d) => Number(d) === lo))).map(([k]) => k); // one fixed value may stand there in digits
   if (hidden.length) return { why: `the question does not show ${hidden.join(', ')}` };
   const steps = stepsOf(raw);
   if (leaked([text, ...options].join(' '))) return { why: 'leaked reasoning' };
@@ -109,7 +118,9 @@ function readChoice(raw, text) {
   if (!steps.length) return { why: 'no reason for the answer' };
   if (leaked([text, ...options].join(' '))) return { why: 'leaked reasoning' };
   const wrong = Object.entries(raw.wrong && typeof raw.wrong === 'object' ? raw.wrong : {}), behind = options.map((o) => clean(wrong.find(([k]) => bare(k) === bare(o))?.[1], 160));
-  return { template: { text, given: {}, options, right, wrong: behind, steps, idea: clean(raw.idea, 60) } };
+  // Numbers that only set the scene (its answer hangs on none of them) are drawn here, once.
+  const { given, why } = givenOf(raw), fill = textWith(filler(why ? {} : drawGiven(given, text), {})), template = { text: fill(text), given: {}, options: options.map((o) => fill(o)), right, wrong: behind.map((x) => fill(x)), steps: steps.map((x) => fill(x)), idea: clean(raw.idea, 60) };
+  return /\{\{[^{}]*\}\}/.test([template.text, ...template.options, ...template.steps].join(' ')) ? { why: why || 'the question shows a value nothing computes' } : { template };
 }
 
 function rng(seed) {
@@ -147,6 +158,33 @@ const filler = (values, facts) => (s, withUnit = false) => s.replace(PLACE, (who
   const scope = { ...Object.fromEntries(Object.entries(facts).filter(([, x]) => typeof x.value === 'number').map(([key, x]) => [key, x.value])), ...values };
   try { const v = exprNames(k).length || /\d/.test(k) ? evalExpr(k, scope) : NaN; return Number.isFinite(v) ? plain(v, n ? Number(n) : 4) : whole; } catch { return whole; }
 });
+// What a number right in front of it multiplies: a variable or a function, not a unit (1 m and 1 l stay as they are).
+const VARIABLE = /^(?:\s*\\(?:sin|cos|tan|ln|log|exp|sqrt|mathbf|vec|hat|theta|phi|pi|omega|alpha|beta|lambda)(?![a-z])|[a-fijklnp-rt-z](?![A-Za-z]))/;
+/** Fills the places of a formula the way one would write it by hand: 5 · 3 and not 53, x and not 1x, 2x - 3y and not 2x + -3y, (-3)² and not -3². */
+function formulaWith(tex, put) {
+  let out = '', at = 0;
+  for (const m of tex.matchAll(PLACE)) {
+    const between = tex.slice(at, m.index), beside = at > 0 && !between.trim(), run = /(?:\{\{[^{}]*\}\})+/.source;
+    // The digits of one number: 1.{{a}}{{b}}, 0x{{a}}{{b}}, {{a}}{{b}}_2.
+    const digits = /(?:\d\.|0[xb]|\\overline\{)$/.test(tex.slice(0, m.index).replace(new RegExp(`${run}$`), '')) || new RegExp(`^${run}_`).test(tex.slice(m.index));
+    out += between; at = m.index + m[0].length;
+    let v = put(m[0]);
+    const next = tex.slice(at), times = /\\(?:cdot|times|div)\s*$/;
+    if (/^-?[\d.]/.test(v) && !digits && !/_\{[^{}]*$/.test(out)) { // a_{12} is an index
+      if (beside || /(?<![\^_][\d.]*)\d\s*$|\\pi\s*$/.test(out)) out = `${out.trimEnd()} \\cdot `;
+      if (v.startsWith('-')) {
+        if (/^\s*\^/.test(next) || times.test(out) || /[\w)}\]]\s*-\s*$/.test(out)) v = `(${v})`;
+        else if (/\+\s*$/.test(out)) { out = out.replace(/\+\s*$/, '- '); v = v.slice(1); }
+      }
+      if (/^-?1$/.test(v) && VARIABLE.test(next) && !times.test(out)) v = v.slice(0, -1);
+    }
+    out += v;
+  }
+  return out + tex.slice(at);
+}
+
+/** Fills a text: its formulas as one writes them, its words as they stand. */
+const textWith = (put) => (s, withUnit) => s.split(/(\$\$[^$]+\$\$|\$[^$]*\$)/).map((part, i) => (i % 2 ? formulaWith(part, (place) => put(place, withUnit)).replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}') : put(part, withUnit))).join('');
 
 /**
  * One question from a template: drawn, computed by both programs and filled in, with no model call. Carries everything
@@ -182,7 +220,7 @@ function choiceOf({ text, options, right, wrong, steps }, seed) {
 function fillIn(template, givens, { facts, computed, shown, mistakes, answer }, { mc, seed }) {
   const all = { ...Object.fromEntries(Object.entries(computed).map(([k, value]) => [k, { value }])), ...Object.fromEntries(Object.entries(shown).map(([k, x]) => [k, { shown: x }])),
     ...facts, ...(answer.value != null && { answer: { value: answer.value, unit: answer.unit } }) };
-  const plainFill = filler(givens, all), fill = (s, withUnit) => plainFill(s, withUnit).replace(/\$[^$]*\$/g, (m) => m.replace(/\s?×\s?10\^(-?\d+)/g, ' \\times 10^{$1}'));
+  const fill = textWith(filler(givens, all));
   const text = fill(template.text, true), raw = template.options || [], options = raw.map((o) => fill(o));
   if (/\{\{/.test([text, ...options].join(' '))) return { why: 'the question shows a value nothing computes' };
   const known = [...knownValues(Object.fromEntries(Object.entries(all).filter(([, f]) => typeof f.value === 'number')), [text, ...options].join(' ')),

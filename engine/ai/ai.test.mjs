@@ -9,6 +9,7 @@ import test, { after } from 'node:test';
 import { diagnoseReply } from '../shared/answer-check.mjs';
 import { drawPen, labelRuns } from '../shared/pen.mjs';
 import { inUnit } from '../shared/units.mjs';
+import { runTurn } from './agent.mjs';
 import { parseValidTargets, tagStream, vetEvents } from './board.mjs';
 import { extractQuestions, readTypedQuestion, repairJsonText } from './extract.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -54,6 +55,32 @@ test('practice: a worked step in the wrong unit shows the answer, and powers of 
   assert.match(asked, /EXAMS: Open-ended[\s\S]*NOTATION: \$W = QV\/2\$[\s\S]*\n- Find the energy\.\nDIFFICULTY: as hard as those exams/);
 });
 
+test('practice: numbers stand in a formula as one would write them by hand', async () => {
+  const { question: q } = await instantiate({ text: 'What is $k$? $F = ({{k}}{{one}}\\sin t, {{one}}y, 2\\pi {{k}})$, $2x + {{b}}y = {{k}} - {{b}}$, $-{{one}}\\cos t$, $v = {{one}}m$, $m = {{one}}\\,\\text{kg}$, $a_{{{one}}{{k}}}$.', given: { k: [5, 5, 1], one: [1, 1, 1], b: [-3, -3, 1] }, options: [], idea: 'signs',
+    steps: ['${{b}}^2 = 9$ and $2 \\times {{b}} = -6$, $\\int_0^1 {{k}}\\,dt = {{k}}$.'], python: 'nine = b ** 2\nsix = 2 * b\nanswer(k)' });
+  assert.equal(q.text, 'What is $k$? $F = (5 \\cdot 1\\sin t, y, 2\\pi \\cdot 5)$, $2x - 3y = 5 - (-3)$, $-\\cos t$, $v = 1m$, $m = 1\\,\\text{kg}$, $a_{15}$.');
+  const { question: d } = await instantiate({ text: '${{a}}{{b}}{{a}}_2$, $0x{{c}}{{a}}$, $1.{{c}}{{a}}$, $\\overline{{{a}}{{c}}}$, ${{a}} l$, ${{a}}\\,d$, $3{{c}}$', given: { a: [1, 1, 1], b: [0, 0, 1], c: [7, 7, 1] }, options: [], idea: 'digits', steps: [], python: 'answer(a + b + c)' });
+  assert.equal(d.text, '$101_2$, $0x71$, $1.71$, $\\overline{17}$, $1 l$, $1\\,d$, $3 \\cdot 7$');
+  assert.deepEqual(q.steps, ['$(-3)^2 = 9$ and $2 \\times (-3) = -6$, $\\int_0^1 5\\,dt = 5$.']);
+});
+
+test('practice: program code keeps its lines, and a fixed number may stand in digits', async () => {
+  const code = 'What does this print?\n\n```python\nn = 0\nfor i in range(3):\n    n = n + i\nprint(n)\n```', choice = { options: ['3', '6', '2'], answer: '3', steps: ['0 + 1 + 2 = 3.'], wrong: {} };
+  assert.equal(readTemplate({ text: code, ...choice }).template.text, code);
+  assert.equal(readTemplate({ text: '  Two   spaces\n\n\n\nand  $\\\\cos x$ ', ...choice }).template.text, 'Two spaces\n\nand $\\cos x$');
+  assert.match(readTemplate({ text: 'What prints? ``` n = 1 print(n) ```', ...choice }).why, /on one line/);
+  const loop = (text) => readTemplate({ text, given: { size: [4, 4, 1], k: [1, 9, 1] }, python: 'answer(size * k)', steps: [] });
+  assert.ok(loop('A row has 4 seats. How many do {{k}} rows have?').template);
+  assert.match(loop('How many seats do {{k}} rows have?').why, /does not show size/);
+});
+
+test('practice: a choice with numbers in its words shows numbers, or is not asked', async () => {
+  const raw = { text: 'A charge $q = {{q}}$ nC sits in a sphere of {{R}} cm. Which sphere has more flux through it?', given: { q: [3, 3, 1], R: [5, 5, 1] }, options: ['Both the same', 'The larger one', 'The smaller one'], answer: 'Both the same', steps: ['Only the {{q}} nC inside count.'], wrong: {} };
+  const { question: q } = await instantiate(readTemplate(raw).template);
+  assert.deepEqual([q.text, q.steps, q.options.length], ['A charge $q = 3$ nC sits in a sphere of 5 cm. Which sphere has more flux through it?', ['Only the 3 nC inside count.'], 3]);
+  assert.match(readTemplate({ ...raw, given: { q: [3, 3, 1] } }).why, /nothing computes/);
+});
+
 test('practice: questions, their ranges and their programs are read in any plain form', async () => {
   const python = 'F = m * a\nanswer(F, unit="N")', q = { text: 'A crate of {{m}} kg gets {{a}} m/s². Net force?', given: { m: [2, 40, 1], a: [1, 9, 1] }, steps: ['$F = {{F}}$ N.'], python }, { text, python: _p, ...rest } = q, want = readTemplate(q).template;
   for (const x of [{ ...rest, question: text, code: python }, { ...q, python: python.split('\n') }, { ...q, python: `\`\`\`python\n${python}\n\`\`\`` }, { ...q, given: { m: { min: 2, max: 40, step: 1 }, a: [9, 1, 1] } }, { ...q, steps: q.steps[0] }]) assert.deepEqual(readTemplate(x).template, want, JSON.stringify(x));
@@ -71,6 +98,9 @@ test('answers: a right answer counts however the student writes it, and a wrong 
   for (const [asked, right, wrong] of [
     [q(405000, 'N/C'), ['4.05e5', '4,05×10^5', '4.05 x 10^5 N/C', '4.05·10⁵ N/C', '405 kN/C', '405,000', '405.000', '405 000 N/C', 'E = 4.05*10**5 V/m', '≈4.05 10^5', 'the answer is 405000'], ['405', '4.05e6', '-405000', '4.05', 'N/C', 'no idea', '4.05e5 J']],
     [q(0.5, 'm'), ['.5', '0,5', '1/2 m', '50 cm', '½'], ['5', '1/3', '0.5 s', '1/2 cm']], [q(-2.5, ''), ['−2.5', '-5/2', '- 2,5', 'minus 2.5'], ['2.5', '-25']], [q(2591, 'J'), ['2,591', '2.591 kJ'], ['2.591', '2.591 J']],
+    [q(2.5, ''), ['2 1/2', '2½', '2 ½', 'x = 2 1/2', '2.5.', '+2.5', 'x is 2.5', 'I got 2.5'], ['2 1/4', '1/2']], [q(1, ''), ['1'], ['2 1/2', '2½']], [q(-2.5, 'm'), ['-2 1/2 m', '-2½ m', 'negative 2.5'], ['2 1/2']],
+    [q(12.5, ''), ['12½', '12 1/2'], ['-12½']], [q(-12.5, ''), ['-12½', '-12 1/2'], ['12½']], [q(6.5, ''), ['2*3+1/2'], ['7']], [q(8.5, ''), ['10-2+1/2'], ['7.5']],
+    [q(Math.SQRT2, ''), ['sqrt 2', 'root 2', 'square root of 2'], ['2']], [q(2, ''), ['2'], ['sqrt 2', 'cube root of 2']], [q(12, 'N'), ['12 N because weight is 2 times mass', '12 N, since g is 10', '12 N (my friend got 15)'], ['2 N because it is 12 over 6']], [q(25000, ''), ['25 thousand'], ['25']],
     [q(Math.SQRT1_2, ''), ['√2/2', '1/√2', 'sin(45°)', '0,707'], ['√3/2']], [q(60, '°'), ['60', '60 deg', 'π/3', '1.047 rad'], ['π/6', '1.047']], [q(12, 'm/s²'), ['12 m/s^2', '12 ms⁻²', '12 N/kg'], ['12 m/s']],
     [q(20, 'N', ['9 N', '20 N', '5 N'], 'B'), ['b)', 'option B', '20', '20.0 N'], ['A', '9', '21.5', 'both']],
   ]) {
@@ -116,6 +146,8 @@ test('python: runs allowed code, refuses dangerous code', async () => {
   assert.match(screenPython('open("x")'), /open/);
   assert.equal(screenPython('import re, random\nmistake("m", 1, "left the switch open (no current)")\nre.compile("a")'), null);
   assert.match(screenPython('x = "a"; eval(x)'), /eval/);
+  assert.equal(screenPython('class P:\n  def __init__(self): self.x = 1\nif __name__ == "__main__":\n  print(P().x)'), null);
+  for (const way of ['().__class__', 'P.__init__.__globals__', '__builtins__', 'x.__subclasses__()']) assert.match(screenPython(way), /not allowed/);
   assert.match((await runPythonAsync('while True: pass', { timeout: 1000 })).error, /timed out/);
 });
 
@@ -141,6 +173,11 @@ test('a program: what it names, computes and answers; and in the warm Docker poo
   } else {
     await closePythonPool();
   }
+});
+
+test('a program may use SymPy and its kind without importing them, and keeps names of its own', async () => {
+  for (const [code, value] of [['answer(Rational(1, 4) * 2)', 0.5], ["x = symbols('x')\nanswer(solve(Eq(2 * x, 6), x)[0])", 3], ['answer(sin(rad(30)))', 0.5], ["x = sympy.Symbol('x')\nanswer(sympy.integrate(x, (x, 0, 2)))", 2],
+    ['from fractions import Fraction\nanswer(Fraction(3, 4))', 0.75], ['def diff(a, b): return a - b\nanswer(diff(5, 3))', 2], ['limit = 7\nanswer(limit)', 7]]) assert.ok(Math.abs((await runProgram(code)).answer?.value - value) < 1e-9, code);
 });
 
 test('smart answer(): positional forgiveness, SymPy symbolic, exact=, and numeric safety', async () => {
@@ -200,6 +237,11 @@ test('provider: a stream that goes quiet is stopped; asked again if it sent noth
     const got = [], e = await stream(model, { stage: 'test', system: '', messages: [{ role: 'user', content: 'hi' }] }, (d) => got.push(d)).catch((x) => x);
     assert.deepEqual([e.stalled, e.text, got.join(''), requests], [true, '{"ok":', '{"ok":', 1]); // not asked again: the caller has part of it
     assert.ok(e.usage.estimated && e.usage.output > 0);
+    const turn = (signal) => runTurn({ model, system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], signal });
+    const failed = await turn();
+    assert.deepEqual([failed.stopped, failed.usage.output, failed.added], ['error', e.usage.output, []]); // a turn that failed still says what it used
+    const stopped = await turn(AbortSignal.timeout(100));
+    assert.deepEqual([stopped.stopped, stopped.usage.output, stopped.added], ['aborted', e.usage.output, [{ role: 'assistant', content: '{"ok":' }]]); // and one the student stopped keeps what was said
   } finally {
     server.closeAllConnections(); server.close();
     for (const [k, v] of [['APP_STALL_MS', env.stall], ['OPENAI_API_KEY', env.key]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -255,6 +297,14 @@ test('tutor: sums are worked out, never guessed; a tag that is not known or not 
   ].filter((e) => e.name !== 'script'));
   assert.deepEqual(ev.filter((e) => e.type === 'text').map((e) => [e.text, e.flag]), [['96.04 J', 'computed'], ['0.5', 'computed'], ['m·g', undefined]]);
   assert.deepEqual(ev.filter((e) => e.type === 'tag'), []);
+});
+
+test('tutor: a tag inside code is code', () => {
+  const said = 'Write `a<b` or:\n```html\n<div class="x">hi</div>\n<note at="1,2">no</note>\n```\nThen <circle target="b1"/> this. A stray ` and\n<tick at="b2"/> done.';
+  for (const size of [1, 7, 500]) {
+    const s = tagStream(), out = [...said.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')).flatMap((x) => s.push(x)), ...s.end()];
+    assert.equal(out.map((e) => (e.type === 'text' ? e.text : `[${e.name}]`)).join(''), said.replace('<circle target="b1"/>', '[circle]').replace('<tick at="b2"/>', '[tick]'));
+  }
 });
 
 test('tutor: a closing tag split across chunks never shows', () => {

@@ -21,8 +21,8 @@ export function createStudyRoutes({ db, auth, memory, study, ideas, names, curri
     if (!p.startsWith('/api/memory')) return false;
 
     const body = () => readJson(req, 32 * 1024), gone = () => reply(res, 404, { error: 'not found' });
-    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), shown = (name) => names.shown(name, memory.languageOf(uid)), named = (c) => c && { ...c, en: c.name, name: shown(c.name), covers: c.ideas.map((id) => ({ id, name: shown(ideas.nameOf(id)), en: ideas.nameOf(id) })), path: study.onPath(user, c) ? curriculum.parts(lessons.subjectOf(c)).map((p) => ({ ...p, name: shown(p.name) })) : null };
-    const all = () => { const m = memory.get(uid, tz); return { ...m, courses: m.courses.map(named) }; };
+    const courseNow = (id) => memory.course(uid, id, dayOf(tz)), shown = (name, lang = memory.languageOf(uid)) => names.shown(name, lang), named = (c, lang = memory.languageOf(uid)) => c && { ...c, en: c.name, name: shown(c.name, lang), covers: c.ideas.map((id) => { const en = ideas.nameOf(id); return { id, name: shown(en, lang), en }; }), path: study.onPath(user, c) ? curriculum.parts(lessons.subjectOf(c)).map((p) => ({ ...p, name: shown(p.name, lang) })) : null };
+    const all = () => { const m = memory.get(uid, tz); return { ...m, courses: m.courses.map((c) => named(c)) }; };
     if (is('GET', '/api/memory')) return reply(res, 200, { ...all(), choices: CHOICES });
     if (is('PATCH', '/api/memory/profile')) {
       const patch = await body(), before = memory.languageOf(uid);
