@@ -8,7 +8,7 @@ const input = JSON.parse(readFileSync(0, 'utf8') || '{}');
 const antigravity = Boolean(input.toolCall);
 const args = antigravity ? input.toolCall.args || {} : input.tool_input || {};
 const command = String(args.CommandLine ?? args.command ?? '');
-const paths = Object.values(args).filter((v) => typeof v === 'string' && v.includes('/') && !v.includes('\n'));
+const paths = Object.values({ ...args, command: 0, CommandLine: 0 }).filter((v) => typeof v === 'string' && v.includes('/') && !v.includes('\n'));
 const cwd = String(input.cwd || args.Cwd || '');
 
 // .env.dev holds only test values and .env.example none; every other .env file holds real keys.
