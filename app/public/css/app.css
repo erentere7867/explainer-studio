@@ -407,7 +407,28 @@ iframe.film { border: 0; pointer-events: none; }
 .calm .topbar:hover, .calm .topbar:focus-within, .calm .chapters:hover, .calm .chapters:focus-within { opacity: 1; }
 
 /* full screen: the picture and its controls, in the middle of whatever screen there is */
-.focus .lesson-view .tutor { display: none; }
+.focus .lesson-view .tutor { display: none !important; }
+.focus .lesson-view, .focus .lesson-view.no-tutor { grid-template: 'main' minmax(0, 1fr) / minmax(0, 1fr) !important; }
+.focus .lesson-main { display: flex !important; flex-direction: column; grid-area: main; min-height: 0; padding: var(--s2) calc(var(--s3) + var(--safe-r)) calc(var(--s2) + var(--safe-b)) calc(var(--s3) + var(--safe-l)) !important; background: #000; }
+.focus .stage { display: grid !important; place-items: center; flex: 1; min-height: 0; margin: 0 !important; }
+.focus .controls { flex: none; margin: var(--s1) 0 0 !important; }
+/* iOS Safari has no fullscreen API on <div>; rotate a portrait phone 90° so 16:9 lessons fill the whole screen. */
+body.focus.rotate-fs .app {
+  inset: auto; top: 0; left: 0;
+  width: 100dvh; height: 100dvw;
+  transform: translate(100dvw, 0) rotate(90deg);
+  transform-origin: top left;
+  background: #000;
+}
+body.focus.rotate-fs .lesson-main { padding: var(--s2) calc(var(--s3) + var(--safe-t)) var(--s2) calc(var(--s3) + var(--safe-b)) !important; }
+body.focus.rotate-fs .controls { flex-wrap: nowrap; gap: var(--s1); }
+body.focus.rotate-fs .controls::before { display: none; }
+body.focus.rotate-fs .controls .scrub { order: 0; flex: 1; margin: 0 var(--s2); }
+body.focus.rotate-fs .controls .time { order: 0; min-width: 96px; margin-left: 0; font-size: var(--fs-sm); }
+body.focus.rotate-fs .controls .icon-btn { width: var(--touch); height: var(--touch); }
+body.focus.rotate-fs .controls .play { width: 44px; height: 44px; }
+body.focus.rotate-fs .controls .play + .icon-btn { margin-right: 0; }
+body.focus.rotate-fs .controls .rate { min-width: 44px; }
 .endcard { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: var(--s5); color: #f4f4f1; background: #000; animation: fade var(--slow) var(--ease); }
 .endcard .inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); justify-items: center; text-align: center; width: min(520px, 100%); }
 .endcard h3 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.01em; }
@@ -444,7 +465,6 @@ iframe.film { border: 0; pointer-events: none; }
   .tutor-head { padding-top: var(--s4); }
   /* With the tutor closed there is room under the lesson: its parts become a list. */
   .no-tutor .lesson-main { grid-template-rows: auto auto minmax(0, 1fr); }
-  .focus .no-tutor .lesson-main { grid-template-rows: auto auto; align-content: center; }
   .no-tutor .chapters { flex-direction: column; gap: 0; overflow: hidden auto; }
   .no-tutor .chapter { flex: none; grid-template-columns: 1.6em minmax(0, 1fr) auto; place-content: center stretch; align-items: center; min-height: 52px; padding: var(--s2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-md); }
   .no-tutor .chapter .at { display: block; color: var(--muted); font-size: var(--fs-sm); }

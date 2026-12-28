@@ -50,18 +50,29 @@ const STAGE_CSS_BODY = `
 }
 * { box-sizing: border-box; }
 html, body {
-  margin: 0; padding: 0; width: 100%; height: 100%;
+  margin: 0; padding: 0; width: 100%; height: 100dvh;
   background: #000000; color: var(--ink);
   font-family: var(--font-body); overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
-#viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000000; }
-#stage-wrap { position: relative; width: 1920px; height: 1080px; transform-origin: center center; background: #000000; overflow: hidden; }
+body { display: flex; flex-direction: column; }
+body.fs-rotate {
+  position: fixed; top: 0; left: 0;
+  width: 100dvh; height: 100dvw;
+  transform: translate(100dvw, 0) rotate(90deg);
+  transform-origin: top left;
+}
+#viewport {
+  flex: 1; min-height: 0; width: 100%;
+  display: flex; align-items: center; justify-content: center;
+  background: #000000; overflow: hidden;
+}
+#stage-wrap { position: relative; flex: none; width: 1920px; height: 1080px; transform-origin: center center; background: #000000; overflow: hidden; }
 #scene-root { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: hidden; }
 #scene-root canvas, #scene-root svg.layer { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; }
-#subtitle-bar { position: absolute; left: 120px; right: 120px; bottom: 20px; display: flex; justify-content: center; pointer-events: none; z-index: 900; }
+#subtitle-bar { position: absolute; left: 96px; right: 96px; bottom: 20px; display: flex; justify-content: center; pointer-events: none; z-index: 900; }
 #subtitle-pill {
-  max-width: 1560px; padding: 8px 22px; border-radius: 6px;
+  max-width: 1620px; padding: 8px 22px; border-radius: 6px;
   background: rgba(0, 0, 0, 0.86); color: var(--ink);
   font: 400 28px/1.34 var(--font-body); text-align: center;
   opacity: 0; transition: opacity 100ms ease;
@@ -71,28 +82,42 @@ body.no-subs #subtitle-bar, body.embed #subtitle-bar { display: none !important;
 .katex { color: inherit; font-size: 1em; }
 .katex-display { margin: 0; }
 #chrome {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000;
-  padding: 12px 24px 16px; background: #000000; border-top: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 10px;
+  flex: none; z-index: 1000;
+  padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: #000000; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
 }
 body.headless #chrome, body.embed #chrome { display: none !important; }
-.chrome-top { display: flex; align-items: center; gap: 12px; }
+body.fs #chapters { display: none; }
+body.fs #chrome { padding: 6px 14px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 4px; }
+body.fs.fs-rotate #chrome { padding: 6px calc(14px + env(safe-area-inset-top, 0px)) 8px calc(14px + env(safe-area-inset-bottom, 0px)); }
+body.fs.fs-hide #chrome { display: none; }
+.chrome-top { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
 .btn {
   appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--ink);
-  min-height: 36px; padding: 0 16px; font: 600 14px var(--font-display); cursor: pointer;
+  min-height: 36px; padding: 0 14px; font: 600 13px var(--font-display); cursor: pointer; flex: none;
+  white-space: nowrap; touch-action: manipulation;
 }
 .btn:hover { background: #30302d; }
 .btn.primary { background: var(--ink); color: #000000; }
 .btn.primary:hover { background: #ffffff; }
-#time-readout { font: 500 13px var(--font-mono); color: var(--muted); min-width: 112px; font-variant-numeric: tabular-nums; }
-#title-readout { font: 600 15px var(--font-display); color: var(--ink-2); margin-left: auto; }
-#scrub-wrap { position: relative; height: 20px; display: flex; align-items: center; cursor: pointer; }
-#scrub-track { position: relative; width: 100%; height: 3px; background: var(--line-2); overflow: visible; }
-#scrub-fill { height: 100%; width: 0%; background: var(--ink); }
-.chapter-tick { position: absolute; top: -4px; width: 1px; height: 11px; background: var(--muted); pointer-events: none; }
-#chapters { display: flex; gap: 18px; flex-wrap: wrap; }
+#time-readout { font: 500 12px var(--font-mono); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+#title-readout { font: 600 14px var(--font-display); color: var(--ink-2); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#fs-btn { margin-left: auto; }
+@media (min-width: 720px) { #fs-btn { margin-left: 4px; } }
+@media (max-width: 719px) { #title-readout { display: none; } .btn { min-height: 34px; padding: 0 12px; } }
+#scrub-wrap { position: relative; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+#scrub-track { position: relative; width: 100%; height: 4px; background: var(--line-2); overflow: visible; border-radius: 2px; }
+#scrub-fill { height: 100%; width: 0%; background: var(--ink); border-radius: 2px; }
+.chapter-tick { position: absolute; top: -4px; width: 1px; height: 12px; background: var(--muted); pointer-events: none; }
+#chapters {
+  display: flex; gap: 16px; flex-wrap: nowrap;
+  overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  padding-bottom: 2px;
+}
+#chapters::-webkit-scrollbar { display: none; }
 .chap-btn {
-  border: 0; background: transparent; padding: 2px 0; color: var(--muted);
+  border: 0; background: transparent; padding: 4px 0; color: var(--muted); flex: none; white-space: nowrap;
   font: 500 13px var(--font-display); cursor: pointer; border-bottom: 1.5px solid transparent;
 }
 .chap-btn:hover { color: var(--ink-2); }
@@ -232,11 +257,12 @@ function makeEnv(audioData, sceneId) {
 
 function fitStage() {
   const wrap = document.getElementById('stage-wrap');
-  const bare = document.body.classList.contains('headless') || document.body.classList.contains('embed');
-  const availH = bare ? window.innerHeight : window.innerHeight - 98;
-  const s = Math.min(window.innerWidth / 1920, availH / 1080);
-  wrap.style.transform = document.body.classList.contains('headless') ? 'none' : \`scale(\${Math.max(0.05, s)})\`;
-  if (!bare) wrap.style.marginBottom = '88px';
+  const vp = document.getElementById('viewport');
+  if (document.body.classList.contains('headless')) { wrap.style.transform = 'none'; return; }
+  const w = vp.clientWidth || window.innerWidth;
+  const h = vp.clientHeight || window.innerHeight;
+  const s = Math.min(w / 1920, h / 1080);
+  wrap.style.transform = \`scale(\${Math.max(0.05, s)})\`;
 }
 
 const fmtClock = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return \`\${Math.floor(s / 60)}:\${String(s % 60).padStart(2, '0')}\`; };
@@ -441,9 +467,10 @@ async function boot() {
 
   const audioEl = hasAudio && !headless ? new Audio('./voice.m4a') : null;
   let playing = false, raf = 0, lastWall = 0, rate = 1;
-  const playBtn = document.getElementById('play-btn'), rateBtn = document.getElementById('rate-btn'), subBtn = document.getElementById('sub-btn');
+  const playBtn = document.getElementById('play-btn'), rateBtn = document.getElementById('rate-btn'), subBtn = document.getElementById('sub-btn'), fsBtn = document.getElementById('fs-btn');
   const timeEl = document.getElementById('time-readout'), titleEl = document.getElementById('title-readout');
   const scrubFill = document.getElementById('scrub-fill'), scrubWrap = document.getElementById('scrub-wrap'), scrubTrack = document.getElementById('scrub-track'), chapBar = document.getElementById('chapters');
+  const vpEl = document.getElementById('viewport');
 
   titleEl.textContent = title;
   for (const [idx, e] of entries.entries()) {
@@ -474,16 +501,64 @@ async function boot() {
   function pause() { playing = false; cancelAnimationFrame(raf); if (audioEl) audioEl.pause(); playBtn.textContent = 'Play'; }
 
   if (!headless && !embed) {
+    let fsOn = false;
+    const nativeFsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const syncRotate = () => {
+      const portraitPhone = window.innerHeight > window.innerWidth && Math.min(window.innerWidth, window.innerHeight) < 640;
+      document.body.classList.toggle('fs-rotate', fsOn && !nativeFsEl() && portraitPhone);
+      requestAnimationFrame(fitStage);
+    };
+    const setFs = (on) => {
+      fsOn = on;
+      document.body.classList.toggle('fs', on);
+      if (!on) document.body.classList.remove('fs-hide', 'fs-rotate');
+      if (fsBtn) fsBtn.textContent = on ? 'Exit' : 'Full';
+      syncRotate();
+    };
+    const toggleFs = async () => {
+      const next = !fsOn;
+      setFs(next);
+      if (!next) {
+        try { if (nativeFsEl()) await (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); } catch {}
+        try { window.screen.orientation?.unlock?.(); } catch {}
+        return;
+      }
+      const root = document.documentElement;
+      try {
+        if (root.requestFullscreen || root.webkitRequestFullscreen) {
+          await (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+          await window.screen.orientation?.lock?.('landscape').catch(() => {});
+        }
+      } catch {}
+      syncRotate();
+    };
     playBtn.onclick = () => (playing ? pause() : play());
     const rates = [0.85, 1, 1.25, 1.5];
     rateBtn.onclick = () => { rate = rates[(rates.indexOf(rate) + 1) % rates.length]; rateBtn.textContent = \`\${rate}x\`; if (audioEl) audioEl.playbackRate = rate; };
     subBtn.onclick = () => { document.body.classList.toggle('no-subs'); subBtn.textContent = document.body.classList.contains('no-subs') ? 'CC Off' : 'CC On'; };
-    scrubWrap.onclick = (ev) => { const r = scrubTrack.getBoundingClientRect(); seekUser(clamp((ev.clientX - r.left) / r.width, 0, 1) * duration); };
+    if (fsBtn) fsBtn.onclick = toggleFs;
+    vpEl.onclick = () => { if (fsOn) { document.body.classList.toggle('fs-hide'); requestAnimationFrame(fitStage); } else { playing ? pause() : play(); } };
+    const scrubFrac = (ev) => {
+      const r = scrubTrack.getBoundingClientRect();
+      return document.body.classList.contains('fs-rotate')
+        ? clamp((ev.clientY - r.top) / Math.max(1, r.height), 0, 1)
+        : clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1);
+    };
+    let scrubbing = false;
+    scrubWrap.addEventListener('pointerdown', (ev) => { scrubbing = true; scrubWrap.setPointerCapture?.(ev.pointerId); seekUser(scrubFrac(ev) * duration); });
+    scrubWrap.addEventListener('pointermove', (ev) => { if (scrubbing) seekUser(scrubFrac(ev) * duration); });
+    scrubWrap.addEventListener('pointerup', () => { scrubbing = false; });
+    scrubWrap.addEventListener('pointercancel', () => { scrubbing = false; });
+    for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (!nativeFsEl() && fsOn && !document.body.classList.contains('fs-rotate')) setFs(false); syncRotate(); });
+    window.addEventListener('resize', syncRotate);
+    window.addEventListener('orientationchange', () => setTimeout(syncRotate, 120));
     window.addEventListener('keydown', (ev) => {
       if (ev.code === 'Space') { ev.preventDefault(); playing ? pause() : play(); }
       else if (ev.code === 'ArrowRight') seekUser(currentT + 5);
       else if (ev.code === 'ArrowLeft') seekUser(currentT - 5);
+      else if (ev.key === 'f' || ev.key === 'F') toggleFs();
     });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitStage).observe(vpEl);
   }
 
   // Sandboxed parent-iframe bridge (Grademaxx open-player.js)
@@ -536,14 +611,15 @@ const BODY_HTML = `  <div id="viewport">
     </div>
   </div>
   <div id="chrome">
+    <div id="scrub-wrap"><div id="scrub-track"><div id="scrub-fill"></div></div></div>
     <div class="chrome-top">
       <button id="play-btn" class="btn primary">Play</button>
       <span id="time-readout">0:00 / 0:00</span>
       <button id="rate-btn" class="btn">1x</button>
       <button id="sub-btn" class="btn">CC On</button>
       <span id="title-readout"></span>
+      <button id="fs-btn" class="btn">Full</button>
     </div>
-    <div id="scrub-wrap"><div id="scrub-track"><div id="scrub-fill"></div></div></div>
     <div id="chapters"></div>
   </div>`;
 
