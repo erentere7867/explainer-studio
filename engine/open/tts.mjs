@@ -1,4 +1,5 @@
 // Real per-scene ElevenLabs v4 turbo TTS + exact word-level timestamps & -16 LUFS broadcast mix.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spoken, soundtrack } from '../stage/voice.mjs';
@@ -107,7 +108,12 @@ export async function stitchLessonAudio(dir, scenes, voice, { gapBetweenScenes =
   }
 
   const totalDur = round3(Math.max(1, cursor - gapBetweenScenes + 0.4));
-  const speech = await spoken(allTexts, voice, { log, onUse });
-  await soundtrack({ dur: totalDur, says }, speech, join(dir, 'voice.m4a'));
+  const stitchKey = createHash('sha1').update(JSON.stringify({ voice, totalDur, says })).digest('hex');
+  const voicePath = join(dir, 'voice.m4a'), stampPath = join(dir, 'audio', '.stitch-key');
+  if (!existsSync(voicePath) || !existsSync(stampPath) || readFileSync(stampPath, 'utf8').trim() !== stitchKey) {
+    const speech = await spoken(allTexts, voice, { log, onUse });
+    await soundtrack({ dur: totalDur, says }, speech, voicePath);
+    writeFileSync(stampPath, stitchKey);
+  }
   return { dur: totalDur, scenes: sceneMeta, says };
 }

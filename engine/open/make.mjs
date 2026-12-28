@@ -15,7 +15,7 @@ import { fetchMedia, searchMedia } from './media.mjs';
 import { bundleStageHtml, initStage, writeManifest } from './stage.mjs';
 import { checkSpokenText, stitchLessonAudio, synthSceneAudio } from './tts.mjs';
 
-const SYSTEM_PROMPT = `You are a master STEM teacher and visual explainer—combining Grant Sanderson's (3Blue1Brown) geometric clarity, Sal Khan's patient warmth, and The Organic Chemistry Tutor's crystal-clear worked steps.
+export const SYSTEM_PROMPT = `You are a master STEM teacher and visual explainer—combining Grant Sanderson's (3Blue1Brown) geometric clarity, Sal Khan's patient warmth, and The Organic Chemistry Tutor's crystal-clear worked steps.
 
 ## 1. TEACHING FIRST (NEVER LET THE STUDENT GET LOST)
 - **Start from something anyone can picture immediately**—never open cold with raw coordinates, jargon, or textbook definitions.
@@ -44,7 +44,7 @@ You have **100% visual freedom** (HTML5 Canvas 2D, 3D projections, custom SVG, v
    - Inspect EVERY scene visually with \`render_inspect\` (checks both DOM and Canvas text overlaps, clipping, subtitle collisions, KaTeX/timing warnings, and stagnation).
 4. **Call \`finalize_lesson\`** with ordered scenes, title, goal, summary, takeaway, formulas, and a 4–6 question \`quiz\`. A fresh Visual + Theme Critic reviews all scenes before finishing.`;
 
-const PEDAGOGY_CRITIC_PROMPT = `You are an empathetic first-time STEM student + master teacher reviewing a lesson SCRIPT before audio is recorded or code is written.
+export const PEDAGOGY_CRITIC_PROMPT = `You are an empathetic first-time STEM student + master teacher reviewing a lesson SCRIPT before audio is recorded or code is written.
 
 Check strictly:
 1. **Gentle intuitive ramp-in:** Does Scene 1 start from something visual and familiar (never cold coordinates/definitions)?
@@ -56,7 +56,7 @@ Reply in plain text:
 - Start with \`VERDICT: APPROVED\` ONLY if a first-time student could follow every single step effortlessly and experience real "aha!" moments.
 - Otherwise start with \`VERDICT: REVISE\` with 2–6 sharp \`MUST_FIX\` notes naming exact scenes/lines.`;
 
-const VISUAL_CRITIC_PROMPT = `You are a brutally honest visual director reviewing a finished Grademaxx lesson across every scene's 6-panel filmstrip.
+export const VISUAL_CRITIC_PROMPT = `You are a brutally honest visual director reviewing a finished Grademaxx lesson across every scene's 6-panel filmstrip.
 
 Check strictly:
 1. **Grademaxx Signature Theme (Zero AI Slop):** Pure matte black board (\`#000\`), warm off-white chalk (\`#f4f4f1\`), purposeful chalk inks. Flag as MUST_FIX any glassmorphic boxes, rounded translucent cards, ALL-CAPS eyebrow pills, heavy neon glows, blue-slate gradients, or cluttered dashboard walls.
@@ -136,12 +136,30 @@ const cutShort = (thoughts) => [
   { role: 'user', content: '[You ran out of thinking tokens before calling a tool. Act now on what you decided.]' },
 ];
 
-export async function makeOpenLesson({
-  dir, topic, subject = '', goal = '', request = '',
+export function buildUserPrompt({ dir, topic, subject = '', goal = '', request = '' }) {
+  const existingScenes = existsSync(join(dir, 'scenes')) ? readdirSync(join(dir, 'scenes')).filter((f) => f.endsWith('.js')).sort() : [];
+  const existingAudio = existsSync(join(dir, 'audio')) ? readdirSync(join(dir, 'audio')).filter((f) => f.endsWith('.json')).sort() : [];
+  const resumeNote = existingScenes.length
+    ? `\nRESUMING WORKSPACE: audio/ has [${existingAudio.join(', ')}], scenes/ has [${existingScenes.join(', ')}]. Inspect existing files, finish any remaining scenes + render_inspect, then call finalize_lesson.`
+    : `\nStart by verifying key numbers in run_python (and optionally searching verified scientific SVGs with search_media for bio/chem/physics visuals), then submit your unhurried teaching script to submit_script FIRST. After approval, build & inspect every pure-black Grademaxx scene, then call finalize_lesson.`;
+  return [
+    `Create a deeply clear, YouTube-grade Grademaxx lesson on:`,
+    `Topic: ${topic}`,
+    subject ? `Subject: ${subject}` : '',
+    goal ? `Focus / Goal: ${goal}` : '',
+    request ? `Student request: ${request}` : '',
+    resumeNote,
+  ].filter(Boolean).join('\n');
+}
+
+/** Shared lesson runtime & toolset used by both Grademaxx's native loop and external harnesses (e.g. Pi). */
+export async function createLessonSession({
+  dir, topic, subject = '',
   model = 'deepseek:deepseek-flash',
   voice = { model: 'elevenlabs', name: 'lauren' },
-  maxSteps = 200, pedagogyRounds = 2, criticRounds = 2,
+  pedagogyRounds = 2, criticRounds = 2,
   allowMedia = true,
+  includeFsTools = true,
   log = console.log,
 }) {
   checkVoice(voice);
@@ -162,7 +180,6 @@ export async function makeOpenLesson({
 
   let scriptApproved = existsSync(join(dir, 'script-approved.json'));
   let pedagogyCount = 0, criticCount = 0;
-  const t0 = Date.now();
 
   const tools = [
     {
@@ -184,9 +201,17 @@ export async function makeOpenLesson({
       },
       {
         name: 'fetch_media',
-        description: 'Download a verified Wikimedia/PubChem URL into assets/ (automatically adapts black-on-white SVGs for the pure-black board and returns viewBox + layer IDs).',
+        description: 'Download a verified Wikimedia/PubChem URL into assets/ (automatically adapts black-on-white SVGs for the pure-black board and returns viewBox + measured layer bounding boxes).',
         parameters: obj({ url: str('Exact URL from search_media.'), saveAs: str('Filename, e.g. "heart.svg" or "glucose.svg".'), darkModeSvg: bool('Adapt black strokes/white backdrops for matte #000 board (default true).'), stripText: bool('Remove baked-in textbook <text> labels from Wikimedia SVGs so you can draw crisp Grademaxx labels yourself (default false).') }, ['url', 'saveAs']),
-        run: (a) => fetchMedia(dir, a),
+        async run(a) {
+          const msg = await fetchMedia(dir, a);
+          const cleanName = String(a.saveAs || '').replace(/[^a-z0-9._-]/gi, '-').replace(/^-+/, '');
+          if (cleanName.toLowerCase().endsWith('.svg')) {
+            const boxes = await inspector.measureSvgLayers(`assets/${cleanName}`);
+            if (boxes?.length) return `${msg}\nMeasured SVG layer boxes (in viewBox coords): ${boxes.join('; ')}`;
+          }
+          return msg;
+        },
       },
     ] : []),
     {
@@ -245,52 +270,54 @@ export async function makeOpenLesson({
         return `SCRIPT APPROVED (~${estMin} min, ${scenes.length} scenes)!\nCritic notes:\n${critique}${finalNote}\n\nNow synthesize audio per scene with tts_scene, build each pure-black Grademaxx scene module, and inspect every scene with render_inspect.`;
       },
     },
-    { name: 'list_files', description: 'List files in the lesson directory.', parameters: obj({}), run: () => listTree(dir).sort().join('\n') || '(empty)' },
-    {
-      name: 'read_file', description: 'Read a file in the lesson directory.', parameters: obj({ path: str('Relative path.') }, ['path']),
-      run({ path }) { const full = safePath(dir, path); if (!existsSync(full)) throw Object.assign(new Error(`Not found: ${path}`), { status: 400 }); return readFileSync(full, 'utf8').slice(0, 40000); },
-    },
-    {
-      name: 'write_file', exact: true,
-      description: 'Create or overwrite a file (e.g. scenes/01-hook.js, scenes/lib.js). Runs instant node --check on .js files.',
-      parameters: obj({ path: str('Relative path.'), content: str('Full file contents.') }, ['path', 'content']),
-      run({ path, content }) {
-        if (['index.html', 'runtime.js', 'runtime.css', 'stage.html'].includes(path)) throw Object.assign(new Error(`Do not overwrite shell file "${path}"`), { status: 400 });
-        const full = safePath(dir, path);
-        mkdirSync(dirname(full), { recursive: true });
-        writeFileSync(full, String(content));
-        return `Wrote ${path} (${Buffer.byteLength(String(content))} B).${checkJsSyntax(full, path)}`;
+    ...(includeFsTools ? [
+      { name: 'list_files', description: 'List files in the lesson directory.', parameters: obj({}), run: () => listTree(dir).sort().join('\n') || '(empty)' },
+      {
+        name: 'read_file', description: 'Read a file in the lesson directory.', parameters: obj({ path: str('Relative path.') }, ['path']),
+        run({ path }) { const full = safePath(dir, path); if (!existsSync(full)) throw Object.assign(new Error(`Not found: ${path}`), { status: 400 }); return readFileSync(full, 'utf8').slice(0, 40000); },
       },
-    },
-    {
-      name: 'edit_file', exact: true,
-      description: 'Make one or several batched search-and-replace edits in an existing file. Pass either { path, old_text, new_text } or { path, edits: [{ old_text, new_text }] }. Runs instant node --check on .js files.',
-      parameters: obj({
-        path: str('Relative path.'),
-        old_text: str('Single edit: exact existing text.'),
-        new_text: str('Single edit: replacement text.'),
-        edits: { type: 'array', items: obj({ old_text: str('Existing text.'), new_text: str('Replacement text.') }, ['old_text', 'new_text']) },
-      }, ['path']),
-      run({ path, old_text, new_text, edits }) {
-        const full = safePath(dir, path);
-        if (!existsSync(full)) throw Object.assign(new Error(`Not found: ${path}`), { status: 400 });
-        const list = Array.isArray(edits) && edits.length ? edits : (old_text != null ? [{ old_text, new_text: new_text ?? '' }] : []);
-        if (!list.length) throw Object.assign(new Error('Provide old_text/new_text or edits[]'), { status: 400 });
-        const next = applyEdits(readFileSync(full, 'utf8'), list, path);
-        writeFileSync(full, next);
-        return `Updated ${path} (${list.length} edit${list.length > 1 ? 's' : ''}).${checkJsSyntax(full, path)}`;
+      {
+        name: 'write_file', exact: true,
+        description: 'Create or overwrite a file (e.g. scenes/01-hook.js, scenes/lib.js). Runs instant node --check on .js files.',
+        parameters: obj({ path: str('Relative path.'), content: str('Full file contents.') }, ['path', 'content']),
+        run({ path, content }) {
+          if (['index.html', 'runtime.js', 'runtime.css', 'stage.html'].includes(path)) throw Object.assign(new Error(`Do not overwrite shell file "${path}"`), { status: 400 });
+          const full = safePath(dir, path);
+          mkdirSync(dirname(full), { recursive: true });
+          writeFileSync(full, String(content));
+          return `Wrote ${path} (${Buffer.byteLength(String(content))} B).${checkJsSyntax(full, path)}`;
+        },
       },
-    },
-    {
-      name: 'run_bash', exact: true,
-      description: 'Run a quick shell command confined to the lesson directory (clean env, no secrets).',
-      parameters: obj({ command: str('Bash command.') }, ['command']),
-      run({ command }) {
-        const res = spawnSync('bash', ['-lc', String(command || '')], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, LANG: 'C.UTF-8', NODE_NO_WARNINGS: '1' }, timeout: 20_000, encoding: 'utf8', maxBuffer: 256 * 1024 });
-        const out = `${res.stdout || ''}${res.stderr ? `\nSTDERR:\n${res.stderr}` : ''}`.trim();
-        return res.status !== 0 ? `Exit ${res.status}:\n${out.slice(0, 4000)}` : (out.slice(0, 6000) || '(ok)');
+      {
+        name: 'edit_file', exact: true,
+        description: 'Make one or several batched search-and-replace edits in an existing file. Pass either { path, old_text, new_text } or { path, edits: [{ old_text, new_text }] }. Runs instant node --check on .js files.',
+        parameters: obj({
+          path: str('Relative path.'),
+          old_text: str('Single edit: exact existing text.'),
+          new_text: str('Single edit: replacement text.'),
+          edits: { type: 'array', items: obj({ old_text: str('Existing text.'), new_text: str('Replacement text.') }, ['old_text', 'new_text']) },
+        }, ['path']),
+        run({ path, old_text, new_text, edits }) {
+          const full = safePath(dir, path);
+          if (!existsSync(full)) throw Object.assign(new Error(`Not found: ${path}`), { status: 400 });
+          const list = Array.isArray(edits) && edits.length ? edits : (old_text != null ? [{ old_text, new_text: new_text ?? '' }] : []);
+          if (!list.length) throw Object.assign(new Error('Provide old_text/new_text or edits[]'), { status: 400 });
+          const next = applyEdits(readFileSync(full, 'utf8'), list, path);
+          writeFileSync(full, next);
+          return `Updated ${path} (${list.length} edit${list.length > 1 ? 's' : ''}).${checkJsSyntax(full, path)}`;
+        },
       },
-    },
+      {
+        name: 'run_bash', exact: true,
+        description: 'Run a quick shell command confined to the lesson directory (clean env, no secrets).',
+        parameters: obj({ command: str('Bash command.') }, ['command']),
+        run({ command }) {
+          const res = spawnSync('bash', ['-lc', String(command || '')], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, LANG: 'C.UTF-8', NODE_NO_WARNINGS: '1' }, timeout: 20_000, encoding: 'utf8', maxBuffer: 256 * 1024 });
+          const out = `${res.stdout || ''}${res.stderr ? `\nSTDERR:\n${res.stderr}` : ''}`.trim();
+          return res.status !== 0 ? `Exit ${res.status}:\n${out.slice(0, 4000)}` : (out.slice(0, 6000) || '(ok)');
+        },
+      },
+    ] : []),
     {
       name: 'tts_scene',
       description: 'Synthesize real spoken audio for one approved scene (cached per sentence) and return exact word timestamps.',
@@ -316,7 +343,7 @@ export async function makeOpenLesson({
       async run({ scene, mode = 'filmstrip', times, panelCount = 6 }) {
         const res = await inspector.inspect({ scene: scene || null, mode, times, panelCount });
         if (!res.imageBase64) return res.report;
-        return { content: [{ type: 'text', text: res.report }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${res.imageBase64}` } }] };
+        return { content: [{ type: 'text', text: res.report }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${res.imageBase64}` } }], imageBase64: res.imageBase64, report: res.report };
       },
     },
     {
@@ -351,8 +378,9 @@ export async function makeOpenLesson({
 
         const criticParts = [];
         let hardErrors = 0;
-        for (const sc of stitched.scenes) {
-          const res = await inspector.inspect({ scene: sc.id, mode: 'filmstrip', panelCount: 6 });
+        const sceneResults = await inspector.inspectMany(stitched.scenes.map((sc) => sc.id), { mode: 'filmstrip', panelCount: 6, concurrency: 3 });
+        for (let i = 0; i < stitched.scenes.length; i++) {
+          const sc = stitched.scenes[i], res = sceneResults[i];
           if (!res.ok) hardErrors++;
           if (res.imageBase64) {
             criticParts.push({ type: 'text', text: `\n--- Scene "${sc.id}": ${sc.title} (${sc.dur.toFixed(1)}s) ---\n${res.report}` });
@@ -412,24 +440,26 @@ export async function makeOpenLesson({
     },
   ];
 
-  const existingScenes = existsSync(join(dir, 'scenes')) ? readdirSync(join(dir, 'scenes')).filter((f) => f.endsWith('.js')).sort() : [];
-  const existingAudio = existsSync(join(dir, 'audio')) ? readdirSync(join(dir, 'audio')).filter((f) => f.endsWith('.json')).sort() : [];
-  const resumeNote = existingScenes.length
-    ? `\nRESUMING WORKSPACE: audio/ has [${existingAudio.join(', ')}], scenes/ has [${existingScenes.join(', ')}]. Inspect existing files, finish any remaining scenes + render_inspect, then call finalize_lesson.`
-    : `\nStart by verifying key numbers in run_python (and optionally searching verified scientific SVGs with search_media for bio/chem/physics visuals), then submit your unhurried teaching script to submit_script FIRST. After approval, build & inspect every pure-black Grademaxx scene, then call finalize_lesson.`;
+  return {
+    tools, usage, inspector, recordCost,
+    counts: () => ({ pedagogyCount, criticCount }),
+    close: () => inspector.close(),
+  };
+}
 
+export async function makeOpenLesson({
+  dir, topic, subject = '', goal = '', request = '',
+  model = 'deepseek:deepseek-flash',
+  voice = { model: 'elevenlabs', name: 'lauren' },
+  maxSteps = 200, pedagogyRounds = 2, criticRounds = 2,
+  allowMedia = true,
+  log = console.log,
+}) {
+  const session = await createLessonSession({ dir, topic, subject, model, voice, pedagogyRounds, criticRounds, allowMedia, includeFsTools: true, log });
+  const { tools, usage, recordCost } = session;
+  const t0 = Date.now();
   const specs = toolSpecs(tools);
-  const messages = [{
-    role: 'user',
-    content: [
-      `Create a deeply clear, YouTube-grade Grademaxx lesson on:`,
-      `Topic: ${topic}`,
-      subject ? `Subject: ${subject}` : '',
-      goal ? `Focus / Goal: ${goal}` : '',
-      request ? `Student request: ${request}` : '',
-      resumeNote,
-    ].filter(Boolean).join('\n'),
-  }];
+  const messages = [{ role: 'user', content: buildUserPrompt({ dir, topic, subject, goal, request }) }];
 
   try {
     let decide = false, cuts = 0, idle = 0, same = 0, prevSig = '';
@@ -489,7 +519,7 @@ export async function makeOpenLesson({
       }
 
       messages.push(...results);
-      writeFileSync(join(dir, 'run-meta.json'), JSON.stringify({ step, usage, elapsedSec: Math.round((Date.now() - t0) / 1000), pedagogyCount, criticCount }, null, 2));
+      writeFileSync(join(dir, 'run-meta.json'), JSON.stringify({ step, usage, elapsedSec: Math.round((Date.now() - t0) / 1000), ...session.counts() }, null, 2));
 
       if (doneVal) {
         const totalUsd = (usage.cost || 0) + (usage.voiceCost || 0);
@@ -508,6 +538,6 @@ export async function makeOpenLesson({
     emit('failed', { error: e.message || String(e) });
     throw e;
   } finally {
-    await inspector.close();
+    await session.close();
   }
 }

@@ -1,4 +1,5 @@
 // 4-layer local Playwright Chromium inspector + sandboxed stage.html verifier + cover/still capturer.
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -49,23 +50,37 @@ export async function openInspector(lessonDir) {
   await sheetPage.setViewportSize({ width: 1800, height: 1120 });
 
   let seq = 0;
+  const cache = new Map();
 
-  async function inspect({ scene = null, times = null, mode = 'filmstrip', panelCount = 6 } = {}) {
+  function sceneFingerprint(scene, mode, times, panelCount) {
+    if (!scene) return null;
+    const h = createHash('sha1').update(`${scene}|${mode}|${JSON.stringify(times || null)}|${panelCount}`);
+    for (const rel of [join('scenes', `${scene}.js`), join('scenes', 'lib.js'), join('audio', `${scene}.json`)]) {
+      const p = join(lessonDir, rel);
+      if (existsSync(p)) { const st = statSync(p); h.update(`|${rel}:${st.size}:${st.mtimeMs}`); }
+    }
+    return h.digest('hex');
+  }
+
+  async function inspectOnPage(targetPage, { scene = null, times = null, mode = 'filmstrip', panelCount = 6 } = {}) {
+    const fp = sceneFingerprint(scene, mode, times, panelCount);
+    if (fp && cache.has(fp)) return cache.get(fp);
+
     const consoleErrors = [], pageErrors = [], failedRequests = [];
     const onConsole = (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); };
     const onPageErr = (e) => pageErrors.push(e.message || String(e));
     const onReqFail = (r) => failedRequests.push(`${r.url()} (${r.failure()?.errorText || 'failed'})`);
-    page.on('console', onConsole); page.on('pageerror', onPageErr); page.on('requestfailed', onReqFail);
+    targetPage.on('console', onConsole); targetPage.on('pageerror', onPageErr); targetPage.on('requestfailed', onReqFail);
 
     try {
       const targetUrl = `${url}/index.html?headless=1${scene ? `&scene=${encodeURIComponent(scene)}` : ''}&_=${Date.now()}`;
-      await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 30_000 });
-      await page.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+      await targetPage.goto(targetUrl, { waitUntil: 'load', timeout: 30_000 });
+      await targetPage.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
 
-      const bootErr = await page.evaluate(() => window.__LESSON_ERROR__ || null);
+      const bootErr = await targetPage.evaluate(() => window.__LESSON_ERROR__ || null);
       if (bootErr) return { ok: false, report: `BOOT ERROR in ${scene || 'lesson'}:\n${bootErr}`, imageBase64: null, imagePath: null };
 
-      const info = await page.evaluate(() => ({ duration: window.__LESSON__.duration, title: window.__LESSON__.title }));
+      const info = await targetPage.evaluate(() => ({ duration: window.__LESSON__.duration, title: window.__LESSON__.title }));
       const dur = Math.max(0.5, info.duration || 10);
 
       let sampleTimes = [];
@@ -85,17 +100,17 @@ export async function openInspector(lessonDir) {
       const frames = [], allIssues = [];
       let totalTargets = 0;
       for (const t of sampleTimes) {
-        const { caption, audit } = await page.evaluate((sec) => {
+        const { caption, audit } = await targetPage.evaluate((sec) => {
           window.__LESSON__.seek(sec);
           return { caption: window.__LESSON__.captionAt(sec), audit: window.__LESSON__.auditFrame() };
         }, t);
-        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
-        const buf = await page.screenshot({ type: 'jpeg', quality: mode === 'frame' ? 90 : 82 });
+        await targetPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+        const buf = await targetPage.screenshot({ type: 'jpeg', quality: mode === 'frame' ? 90 : 80, animations: 'disabled' });
         frames.push({ t, caption, b64: buf.toString('base64') });
         totalTargets = Math.max(totalTargets, audit.targetCount || 0);
         for (const iss of audit.issues || []) allIssues.push(`t=${t.toFixed(2)}s [${iss.kind}]: ${iss.msg}`);
       }
-      const warnings = await page.evaluate(() => window.__LESSON_WARNINGS__ || []);
+      const warnings = await targetPage.evaluate(() => window.__LESSON_WARNINGS__ || []);
 
       const { metrics, sheetB64 } = await sheetPage.evaluate(async ({ framesData, modeName }) => {
         const loadImg = (b64) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'data:image/jpeg;base64,' + b64; });
@@ -168,10 +183,68 @@ export async function openInspector(lessonDir) {
       if (metrics.staticPairs.length) lines.push(`STAGNATION WARNING (minimal visual change across >=8s): ${metrics.staticPairs.map((p) => `${p.t0}s..${p.t1}s`).join(', ')}`);
 
       const ok = !consoleErrors.length && !pageErrors.length && !failedRequests.length && !uniqIssues.length && !warnings.length && !metrics.blankAt.length;
-      return { ok, report: lines.join('\n'), imageBase64: sheetB64, imagePath };
+      const result = { ok, report: lines.join('\n'), imageBase64: sheetB64, imagePath };
+      if (fp) cache.set(fp, result);
+      return result;
     } finally {
-      page.off('console', onConsole); page.off('pageerror', onPageErr); page.off('requestfailed', onReqFail);
+      targetPage.off('console', onConsole); targetPage.off('pageerror', onPageErr); targetPage.off('requestfailed', onReqFail);
     }
+  }
+
+  const inspect = (opts = {}) => inspectOnPage(page, opts);
+
+  /** Inspects multiple scenes concurrently (reusing cached unchanged filmstrips in 0ms). */
+  async function inspectMany(sceneIds, { mode = 'filmstrip', panelCount = 6, concurrency = 3 } = {}) {
+    const results = new Array(sceneIds.length);
+    const pending = [];
+    for (let i = 0; i < sceneIds.length; i++) {
+      const fp = sceneFingerprint(sceneIds[i], mode, null, panelCount);
+      if (fp && cache.has(fp)) results[i] = cache.get(fp);
+      else pending.push(i);
+    }
+    if (!pending.length) return results;
+    const workers = Math.min(concurrency, pending.length);
+    const pages = [page];
+    for (let w = 1; w < workers; w++) pages.push(await context.newPage());
+    let cursor = 0;
+    try {
+      await Promise.all(pages.map(async (p) => {
+        while (cursor < pending.length) {
+          const idx = pending[cursor++];
+          results[idx] = await inspectOnPage(p, { scene: sceneIds[idx], mode, panelCount });
+        }
+      }));
+    } finally {
+      await Promise.all(pages.slice(1).map((p) => p.close().catch(() => {})));
+    }
+    return results;
+  }
+
+  /** Measures bounding boxes of named SVG layers in assets/<name> in 1 shot so agents never probe SVGs via bash. */
+  async function measureSvgLayers(relAssetPath) {
+    try {
+      const res = await sheetPage.evaluate(async (assetUrl) => {
+        const text = await fetch(assetUrl).then((r) => (r.ok ? r.text() : ''));
+        if (!text) return null;
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;left:-9999px;top:0;width:1000px;height:1000px;visibility:hidden';
+        host.innerHTML = text;
+        document.body.appendChild(host);
+        const svg = host.querySelector('svg');
+        if (!svg) { host.remove(); return null; }
+        const out = [];
+        for (const el of svg.querySelectorAll('g[id], path[id], circle[id], rect[id], ellipse[id], polygon[id]')) {
+          if (out.length >= 30) break;
+          try {
+            const b = el.getBBox();
+            if (b.width > 0.5 || b.height > 0.5) out.push(`${el.id} (${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)})`);
+          } catch {}
+        }
+        host.remove();
+        return out;
+      }, `${url}/${relAssetPath}`);
+      return res;
+    } catch { return null; }
   }
 
   /** Verifies bundled stage.html under real sandbox+CSP, writes cover.jpg (960x540), and captures one still per part. */
@@ -182,7 +255,7 @@ export async function openInspector(lessonDir) {
     page.on('console', onConsole); page.on('pageerror', onPageErr);
     try {
       // 1. Verify bundled stage.html boots inside <iframe sandbox="allow-scripts"> under Grademaxx's real CSP
-      await page.goto(`${url}/__sandbox-test.html`, { waitUntil: 'networkidle', timeout: 30_000 });
+      await page.goto(`${url}/__sandbox-test.html`, { waitUntil: 'load', timeout: 30_000 });
       await page.waitForFunction(() => Boolean(window.__READY__), { timeout: 15_000 });
       const snapOk = await page.evaluate(async () => {
         document.getElementById('f').contentWindow.postMessage({ type: 'snapshot', id: 1 }, '*');
@@ -192,7 +265,7 @@ export async function openInspector(lessonDir) {
       if (!snapOk) errors.push('Sandboxed iframe snapshot() did not return a JPEG dataUrl');
 
       // 2. Capture crisp 960x540 cover.jpg and per-part study-sheet stills from bundled stage.html
-      await page.goto(`${url}/stage.html?headless=1&embed=1`, { waitUntil: 'networkidle', timeout: 30_000 });
+      await page.goto(`${url}/stage.html?headless=1&embed=1`, { waitUntil: 'load', timeout: 30_000 });
       await page.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
 
       const stills = [];
@@ -226,5 +299,5 @@ export async function openInspector(lessonDir) {
     await new Promise((r) => server.close(r));
   }
 
-  return { inspect, verifyBundleAndStills, close, url };
+  return { inspect, inspectMany, measureSvgLayers, verifyBundleAndStills, close, url };
 }
