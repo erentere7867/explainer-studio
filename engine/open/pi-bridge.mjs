@@ -1,7 +1,7 @@
 // Lightweight Pi extension proxying Grademaxx lesson tools over localhost RPC,
 // with automatic JS syntax checks on write/edit, stale screenshot pruning, and soft turn nudges.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export default async function grademaxxPiBridge(pi) {
@@ -11,7 +11,7 @@ export default async function grademaxxPiBridge(pi) {
 
   const allowed = new Set((process.env.OPEN_TOOLS || '').split(',').map((s) => s.trim()).filter(Boolean));
   const nudgeTurn = Number(process.env.OPEN_NUDGE_TURN || 0);
-  const maxImages = Math.max(1, Number(process.env.OPEN_MAX_IMAGES || 2));
+  const maxImages = Math.max(1, Number(process.env.OPEN_MAX_IMAGES || 4));
   const res = await fetch(`${rpcUrl}/tools`, { headers: { 'x-open-token': token } });
   if (!res.ok) throw new Error(`RPC /tools failed: HTTP ${res.status}`);
   const { tools } = await res.json();
@@ -56,6 +56,13 @@ export default async function grademaxxPiBridge(pi) {
         if (existsSync(full)) {
           const chk = spawnSync(process.execPath, ['--check', full], { encoding: 'utf8', timeout: 5000 });
           extra.push(chk.status === 0 ? '[syntax ok]' : `SYNTAX ERROR in ${p}:\n${(chk.stderr || chk.stdout || '').trim().slice(0, 600)}`);
+          // Zero-token advisory lint for pure matte-black Grademaxx theme
+          if (chk.status === 0) {
+            const src = readFileSync(full, 'utf8');
+            const slop = [];
+            if (/create(?:Linear|Radial)Gradient|shadowBlur/.test(src)) slop.push('avoid gradients/shadowBlur (matte #000 board)');
+            if (slop.length) extra.push(`[theme note: ${slop.join('; ')}]`);
+          }
         }
       }
     }

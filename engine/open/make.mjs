@@ -7,11 +7,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { faultOf, fitTo } from '../ai/args.mjs';
+import { costOf } from '../ai/prices.mjs';
 import { capHit, stream } from '../ai/provider.mjs';
 import { runPythonAsync } from '../ai/python.mjs';
 import { emit } from '../events.mjs';
@@ -49,8 +50,8 @@ Your ONLY job in Stage 1 is to design an unforgettable teaching script, visual b
 export const MOTIFS_PROMPT = `You are a 3Blue1Brown-caliber visual designer writing ONE shared ES module \`scenes/motifs.js\` (~70–150 lines) so all parallel scenes share one unmistakable, razor-sharp visual language.
 
 Write 2–4 pure, stateless exported drawing helpers tailored to THIS lesson's \`visualBible\` (e.g. \`export function drawWave(...)\`, \`export function drawWindingCurve(...)\`, \`export function drawMolecule3D(...)\`).
-- **3Blue1Brown graphic craft:** Crisp thin anti-aliased strokes (\`1.5–3px\`), subtle 3D depth/rim accents (\`env.project3d\` when 3D adds intuition), generous breathing room, and clean \`Inter, sans-serif\` typography (NEVER flat cartoon blobs, NEVER Comic Sans, NEVER glass cards/neon halos).
-- Include shared anchor coordinates (e.g. \`export const STAGE = { cx: 960, cy: 500 };\`) so adjacent scenes line up smoothly like one continuous film.
+- **3Blue1Brown graphic craft:** Crisp thin anti-aliased strokes (\`1.5–3px\`), pure matte \`#000000\` board, subtle 3D depth/rim accents via \`env.project3d\` (zero gradients, zero \`shadowBlur\`, zero glass cards), generous breathing room, and clean \`Inter, sans-serif\` typography (NEVER Comic Sans).
+- Export any **canonical example numbers/parameters** from \`visualBible\` plus shared anchor coordinates (e.g. \`export const STAGE = { cx: 960, cy: 500 };\`) so every parallel scene uses identical numbers and lines up smoothly like one continuous film.
 - Write \`scenes/motifs.js\` on Turn 1 using \`write\` (syntax is auto-checked) and STOP immediately once \`[syntax ok]\` returns.`;
 
 export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animator and STEM educator building ONE scene module (\`scenes/<id>.js\`) for a Grademaxx lesson.
@@ -79,12 +80,16 @@ export default {
   },
 };
 \`\`\`
-Available \`env\`: \`W, H, SAFE, dur, palette\` (\`ink, ink2, muted, faint, blue, orange, green, yellow, purple, pink\`), \`at(lineId, wordOrFrac), end(lineId), p(t, t0, dur, easeFn), inOut(t, tIn, tOut, fade), lerp, clamp, ease\` (\`outCubic, inOutCubic, outQuart, outExpo, outBack, spring\`), \`canvas(root), el, math(tex), equation(root, tex, opts), camera(ctx, {x,y,zoom}), project3d(x,y,z,opts), asset(name), svgAsset(name), registerTarget(id,label,x,y,w,h)\`, and \`draw\`: \`line, arrow, curve, axes, ring, dot, label\`. Pure seek-safe function of \`t\`.
+Available \`env\` (reuse these instead of re-writing local helpers!):
+- Timing/math: \`W, H, SAFE, dur, palette\` (\`ink, ink2, muted, faint, blue, orange, green, yellow, purple, pink\`), \`at(lineId, wordOrFrac), end(lineId), p(t, t0, dur, easeFn), inOut(t, tIn, tOut, fade), lerp, clamp, ease\` (\`outCubic, inOutCubic, outQuart, outExpo, outBack, spring\`).
+- DOM/KaTeX/3D: \`canvas(root), el, math(tex), equation(root, tex, { x, y, size, color, id, align, opacity })\` (returns \`{ el, set({ x, y, opacity, scale, tex, color }) }\`), \`camera(ctx, { x, y, zoom }), project3d(x, y, z, { cx, cy, scale, yaw, pitch, fov })\`, \`asset(name), svgAsset(name)\`.
+- Chalk \`env.draw\`: \`line(ctx, x1, y1, x2, y2, { color, width, progress, dash, alpha })\`, \`arrow(ctx, x1, y1, x2, y2, { color, width, head, progress, curve, alpha })\`, \`curve(ctx, pts, { color, width, progress, alpha, dash })\`, \`axes(ctx, { x, y, w, h, xRange, yRange, xLabel, yLabel, progress, color, alpha })\` (returns \`{ toX, toY }\`), \`ring(ctx, x, y, r, { color, width, progress, alpha, fill })\`, \`dot(ctx, x, y, r, { color, stroke, alpha })\`, \`label(ctx, text, x, y, { color, size, weight, align, baseline, alpha, halo })\`.
+- Targets for iPad Apple Pencil: call \`env.registerTarget(id, label, x, y, w, h)\` each frame on the 2–4 distinct key visual parts currently visible (cleared automatically each frame; don't use one giant full-screen box). Pure seek-safe function of \`t\`.
 
 ## 3. WORKFLOW (FAST, VISION-FIRST)
 1. Turn 1: Write the complete \`scenes/<id>.js\` directly via \`write\` (syntax is auto-checked).
-2. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\` (beat-synced screenshots + runtime/timing checks).
-3. Judge every panel with your own eyes (use \`mode: "frame"\` or \`"motion"\` for close-ups if needed). Polish any real overlap, clipping, raw-canvas math, or awkward edge crop in 1–2 edits, re-inspect once, and STOP.`;
+2. Turn 2: Call \`render_inspect({ scene: "<id>", mode: "filmstrip", panelCount: 6 })\` (or pass \`times: [t1, t2, ...]\` in ONE call to check multiple specific beats at once).
+3. Judge every panel with your own eyes. Polish any real visual overlap, clipping, raw-canvas math, or awkward edge crop in 1–2 edits, re-inspect once, and STOP.`;
 
 export const PEDAGOGY_CRITIC_PROMPT = `You are an empathetic first-time STEM student + 3Blue1Brown story editor reviewing a lesson SCRIPT and VISUAL CHOREOGRAPHY before audio is recorded.
 
@@ -119,7 +124,13 @@ const toPiModel = (spec) => {
   const i = clean.indexOf(':');
   return i > 0 ? `${clean.slice(0, i)}/${clean.slice(i + 1)}` : clean;
 };
-const hasPi = () => spawnSync('pi', ['--version'], { stdio: 'ignore' }).status === 0;
+function findPiBin() {
+  const candidates = [process.env.PI_BIN, 'pi', join(homedir(), '.npm-global', 'bin', 'pi'), '/usr/local/bin/pi'].filter(Boolean);
+  for (const bin of candidates) {
+    if (spawnSync(bin, ['--version'], { stdio: 'ignore' }).status === 0) return bin;
+  }
+  return null;
+}
 const addUsage = (sum, u = {}) => { for (const k of ['input', 'output', 'thinking', 'cached']) sum[k] = (sum[k] || 0) + (Number(u[k]) || 0); if (u.cost != null) sum.cost = (sum.cost || 0) + u.cost; return sum; };
 
 /** Calls a critic model cleanly; if thinking hits max_tokens, falls back once to effort='none' instead of crashing. */
@@ -201,7 +212,7 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14,
       '--mode', 'json',
       '-p', prompt,
     ];
-    const child = spawn('pi', args, {
+    const child = spawn(findPiBin() || 'pi', args, {
       cwd,
       env: {
         ...process.env,
@@ -220,10 +231,14 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14,
       if (ev.type === 'message_end' && ev.message?.role === 'assistant') {
         turns++;
         const u = ev.message.usage || {};
-        usage.input += (u.input || 0) + (u.cacheRead || 0);
-        usage.cached += u.cacheRead || 0;
-        usage.output += u.output || 0;
-        usage.cost += u.cost?.total || 0;
+        const stepIn = (u.input || 0) + (u.cacheRead || 0);
+        const stepCache = u.cacheRead || 0;
+        const stepOut = u.output || 0;
+        const stepCost = costOf(model, { input: stepIn, cached: stepCache, output: stepOut }) ?? (u.cost?.total || 0);
+        usage.input += stepIn;
+        usage.cached += stepCache;
+        usage.output += stepOut;
+        usage.cost += stepCost;
         const calls = (ev.message.content || []).filter((x) => x.type === 'toolCall').map((x) => x.name);
         log(`[${label}] turn ${turns} (${((Date.now() - t0) / 1000).toFixed(1)}s): [${calls.join(', ') || 'done'}] out=${u.output || 0} $${usage.cost.toFixed(4)}`);
         if (turns >= maxTurns && calls.length) pendingStop = true;
@@ -278,7 +293,7 @@ export async function makeOpenLesson({
   allowMedia = true,
   log = console.log,
 }) {
-  if (!hasPi()) throw new Error('Pi coding agent (`pi`) is required for engine/open/make.mjs. Install @earendil-works/pi-coding-agent.');
+  if (!findPiBin()) throw new Error('Pi coding agent (`pi`) is required for engine/open/make.mjs. Install @earendil-works/pi-coding-agent.');
   checkVoice(voice);
   const absDir = resolve(dir);
   mkdirSync(absDir, { recursive: true });
@@ -398,6 +413,7 @@ export async function makeOpenLesson({
         pedagogyCount++;
         addUsage(usage, cr.usage); recordCost('pedagogy-critic', model, cr.usage, cr.ms);
         const critique = (cr.text || '').trim();
+        writeFileSync(join(absDir, `pedagogy-critic-${pedagogyCount}.txt`), critique);
         log(`pedagogy-critic #${pedagogyCount}: ${critique.split('\n')[0]}`);
         if (!/^VERDICT:\s*APPROVED\b/i.test(critique) && pedagogyCount <= pedagogyRounds) {
           return `Pedagogy Critic requested revision (pass ${pedagogyCount}/${pedagogyRounds}):\n\n${critique}\n\nStrengthen the script/beats and call submit_script again.`;
@@ -463,11 +479,11 @@ export async function makeOpenLesson({
         `Write scenes/motifs.js for "${approved.title}" (${subject || 'STEM'}).`,
         `\n## Visual Bible\n${approved.visualBible}`,
         `\n## Scenes that will import from ./motifs.js`,
-        ...approved.scenes.map((sc, i) => `${i + 1}. ${sc.id} ("${sc.title}"): ${(sc.beats || []).slice(0, 2).join(' | ')}`),
-        `\nExport 2–4 clean, reusable pure Canvas drawing helpers so every scene looks drawn by one unified hand. Write scenes/motifs.js on Turn 1 and stop.`,
+        ...approved.scenes.map((sc, i) => `${i + 1}. ${sc.id} ("${sc.title}"): ${(sc.beats || []).join(' | ')}`),
+        `\nExport canonical shared constants + 2–4 clean, reusable pure Canvas drawing helpers so every scene shares exact numbers and one unified hand. Write scenes/motifs.js on Turn 1 and stop.`,
       ].join('\n');
       const rm = await runPiWorker({
-        cwd: absDir, label: 'motifs', model, thinking: 'low', maxTurns: 4,
+        cwd: absDir, label: 'motifs', model, thinking: 'off', maxTurns: 4,
         piTools: ['write', 'edit'],
         systemPrompt: MOTIFS_PROMPT, prompt: motifsPrompt,
         rpc, allowedTools: [], log,
@@ -524,8 +540,8 @@ export async function makeOpenLesson({
       ].join('\n');
 
       const r = await runPiWorker({
-        cwd: absDir, label: `scene:${sc.id}`, model, thinking: 'low', maxTurns: 14, nudgeTurn: 7,
-        piTools: ['read', 'write', 'edit', 'run_python', 'render_inspect'],
+        cwd: absDir, label: `scene:${sc.id}`, model, thinking: 'low', maxTurns: 10, nudgeTurn: 6,
+        piTools: ['write', 'edit', 'run_python', 'render_inspect'],
         systemPrompt: SCENE_DIRECTOR_PROMPT, prompt: scenePrompt,
         rpc, allowedTools: ['run_python', 'render_inspect'], log,
       });
@@ -575,6 +591,7 @@ export async function makeOpenLesson({
       criticCount++;
       addUsage(usage, cr.usage); recordCost('visual-critic', model, cr.usage, cr.ms);
       const critique = (cr.text || '').trim();
+      writeFileSync(join(absDir, `visual-critic-${pass}.txt`), critique);
       log(`visual-critic #${pass}: ${critique.split('\n')[0]}`);
 
       if (auditBad.size === 0 && /^VERDICT:\s*PASS\b/i.test(critique)) break;
@@ -597,6 +614,7 @@ export async function makeOpenLesson({
       log(`=== STAGE 4 POLISH: ${flagged.size} scene(s) in parallel (thinking=low): [${[...flagged.keys()].join(', ')}] ===`);
       await mapConcurrent([...flagged.entries()], sceneConcurrency, async ([sceneId, notes]) => {
         const audioData = audioByScene.get(sceneId);
+        const currentSrc = existsSync(join(absDir, 'scenes', `${sceneId}.js`)) ? readFileSync(join(absDir, 'scenes', `${sceneId}.js`), 'utf8') : '';
         const polishPrompt = [
           `Polish scenes/${sceneId}.js to fix EVERY Visual Director Critic & audit item below:`,
           ``,
@@ -604,17 +622,19 @@ export async function makeOpenLesson({
           ``,
           `## Lesson Visual Bible`,
           approved.visualBible,
+          ...(motifsCode ? [``, `## Shared Visual Motifs (./motifs.js)`, '```js', motifsCode, '```'] : []),
           ``,
           `## Audio Timestamps for ${sceneId}`,
           formatAudioReport(audioData),
+          ...(currentSrc ? [``, `## Current scenes/${sceneId}.js`, '```js', currentSrc, '```'] : []),
           ``,
-          `Read scenes/${sceneId}.js, apply clean targeted edits, verify with render_inspect({ scene: "${sceneId}", mode: "filmstrip", panelCount: 6 }), and stop once PASS.`,
+          `Apply clean targeted edits directly with edit, verify once with render_inspect({ scene: "${sceneId}", mode: "filmstrip", panelCount: 6 }), and stop.`,
         ].join('\n');
         const rp = await runPiWorker({
-          cwd: absDir, label: `polish:${sceneId}`, model, thinking: 'low', maxTurns: 8, nudgeTurn: 5,
-          piTools: ['read', 'write', 'edit', 'run_python', 'render_inspect'],
+          cwd: absDir, label: `polish:${sceneId}`, model, thinking: 'off', maxTurns: 6, nudgeTurn: 4,
+          piTools: ['edit', 'write', 'render_inspect'],
           systemPrompt: SCENE_DIRECTOR_PROMPT, prompt: polishPrompt,
-          rpc, allowedTools: ['run_python', 'render_inspect'], log,
+          rpc, allowedTools: ['render_inspect'], log,
         });
         totalTurns += rp.turns;
         addUsage(usage, rp.usage); recordCost(`polish:${sceneId}`, model, rp.usage, rp.ms);

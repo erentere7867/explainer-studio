@@ -33,6 +33,7 @@ test('checkSpokenText enforces ElevenLabs plain speech and clean display caption
   assert.notEqual(checkSpokenText('So λ = 2 here.'), '');
   assert.notEqual(checkSpokenText('Row one is 2 comma 1.'), '');
   assert.notEqual(checkSpokenText('This [laughing] is not allowed.'), '');
+  assert.notEqual(checkSpokenText('Spin by [[e^{-i2πft}|e to the minus i two pi f t]].'), '');
 });
 
 test('adaptSvgForDarkBoard strips white backdrops and converts black ink to Grademaxx chalk white', () => {

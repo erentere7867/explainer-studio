@@ -124,6 +124,17 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
         }
       }
 
+      // Fast full-timeline 0.5s runtime sweep (no screenshots) to catch crashes between sampled panels.
+      const sweepErrs = await targetPage.evaluate((totalDur) => {
+        const errs = [];
+        for (let s = 0; s <= totalDur; s += 0.5) {
+          try { window.__LESSON__.seek(Math.min(s, totalDur)); }
+          catch (e) { errs.push(`t=${s.toFixed(1)}s: ${e.message || e}`); if (errs.length >= 5) break; }
+        }
+        return errs;
+      }, dur);
+      for (const e of sweepErrs) pageErrors.push(e);
+
       const frames = [];
       let totalTargets = 0;
       for (const t of sampleTimes) {

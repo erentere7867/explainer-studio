@@ -7,19 +7,20 @@ import { spoken, soundtrack } from '../stage/voice.mjs';
 const round3 = (n) => Math.round(n * 1000) / 1000;
 
 // ElevenLabs v4 spoken text must contain only plain English words and punctuation (docs/agents/voice.md).
-const BAD_SPOKEN = /[λμσθπΔΣΩ∞≈≠≤≥×÷±−→←⇒⇔²³⁴⁵⁶⁷⁸⁹⁰¹₀₁₂₃₄₅₆₇₈₉=\[\]\/\\<>]/;
-// Catch accidental spoken-word leaks like "2 − λ comma one" in the displayed caption side.
-const BAD_SHOWN = /\b(?:comma|equals|squared|cubed|lambda|theta|sigma|delta)\b/i;
+const BAD_SPOKEN = /[λμσθπΔΣΩ∞≈≠≤≥×÷±−→←⇒⇔²³⁴⁵⁶⁷⁸⁹⁰¹₀₁₂₃₄₅₆₇₈₉=\[\]\/\\<>^_{}]/;
+// Catch accidental spoken-word leaks or raw LaTeX braces/carets in displayed subtitles.
+const BAD_SHOWN_LATEX = /[\^{}\\]/;
 
 export function checkSpokenText(text) {
-  const spokenParts = [], shownPlain = [];
+  const spokenParts = [], shownParts = [];
   for (const piece of String(text || '').split(/(\[\[[^\]]*\]\])/)) {
     const m = /^\[\[([^|]*)\|([^\]]*)\]\]$/.exec(piece);
     if (m) {
+      shownParts.push(m[1]);
       spokenParts.push(m[2]);
     } else {
       spokenParts.push(piece);
-      shownPlain.push(piece);
+      shownParts.push(piece);
     }
   }
   const read = spokenParts.join('');
@@ -27,14 +28,13 @@ export function checkSpokenText(text) {
   if (hit) {
     return `Spoken text contains symbol "${hit[0]}" in "${read.slice(0, 90)}" — wrap with [[shown|spoken words]], e.g. [[λ = 2|lambda equals two]].`;
   }
-  const shown = shownPlain.join('');
-  const leak = /\bcomma\b/i.exec(shown);
-  if (leak) {
+  const shown = shownParts.join('');
+  if (/\bcomma\b/i.test(shown)) {
     return `Displayed caption contains literal word "comma" in "${shown.slice(0, 90)}" — write clean notation inside [[(2, 1)|two, one]].`;
   }
-  if (BAD_SHOWN.test(shown) && /\d/.test(shown)) {
-    const w = BAD_SHOWN.exec(shown)[0];
-    if (w.toLowerCase() === 'comma') return `Wrap coordinate/matrix notation using [[shown|spoken]], not literal "${w}".`;
+  const latex = BAD_SHOWN_LATEX.exec(shown);
+  if (latex) {
+    return `Displayed caption contains raw LaTeX "${latex[0]}" in "${shown.slice(0, 90)}" — use clean Unicode or plain text in the shown side (e.g. e⁻ⁱ²ᵖᶠᵗ or x²), never ^{...}.`;
   }
   return '';
 }

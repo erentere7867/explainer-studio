@@ -1,6 +1,7 @@
 // License-safe scientific media search & dark-board SVG adaptation (PubChem verified 2D SVG + Wikipedia/Wikimedia Commons).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
+import { writeAtomicSync } from '../shared/fs.mjs';
 
 const UA = 'GrademaxxLessonEngine/1.0 (https://grademaxx.com; educational STEM lessons)';
 const ALLOWED_HOSTS = new Set(['upload.wikimedia.org', 'commons.wikimedia.org', 'pubchem.ncbi.nlm.nih.gov']);
@@ -188,13 +189,13 @@ export async function fetchMedia(dir, { url, saveAs, darkModeSvg = true, stripTe
     }
   }
 
-  writeFileSync(join(assetsDir, cleanName), finalBuf);
+  writeAtomicSync(join(assetsDir, cleanName), finalBuf);
   const files = readdirSync(assetsDir).filter((f) => /\.(?:svg|png|jpg|jpeg|webp)$/i.test(f)).sort();
-  writeFileSync(join(assetsDir, 'manifest.json'), JSON.stringify(files, null, 2));
+  writeAtomicSync(join(assetsDir, 'manifest.json'), JSON.stringify(files, null, 2));
   const creditsPath = join(assetsDir, 'credits.json');
   const credits = existsSync(creditsPath) ? JSON.parse(readFileSync(creditsPath, 'utf8')) : {};
   credits[cleanName] = { url: parsed.href, host: parsed.hostname, fetchedAt: new Date().toISOString() };
-  writeFileSync(creditsPath, JSON.stringify(credits, null, 2));
+  writeAtomicSync(creditsPath, JSON.stringify(credits, null, 2));
 
   return `Saved assets/${cleanName} (${finalBuf.length} B${extraInfo}). Use env.svgAsset("${cleanName}") for inline SVG or env.asset("${cleanName}") for <img>.`;
 }

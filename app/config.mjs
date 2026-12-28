@@ -34,7 +34,7 @@ export function loadConfig(env = process.env) {
     REVENUECAT: env.REVENUECAT_WEBHOOK_SECRET && env.REVENUECAT_API_KEY ? { secret: env.REVENUECAT_WEBHOOK_SECRET, apiKey: env.REVENUECAT_API_KEY,
       keys: { ios: env.REVENUECAT_IOS_KEY || '', android: env.REVENUECAT_ANDROID_KEY || '' } } : null,
     TRUST_PROXY: env.TRUST_PROXY === '1',
-    ENGINE: env.APP_ENGINE || 'engine/lesson/cli.mjs',
+    ENGINE: env.APP_ENGINE || 'engine/open/cli.mjs',
     WATCHDOG_MS: (Number(env.APP_WATCHDOG_MINUTES) || 10) * 60e3,
 
     // One model for everything unless a variable says otherwise: the maker of lessons, the tutor (which also writes practice

@@ -164,10 +164,13 @@ function makeEnv(audioData, sceneId) {
     const line = byId.get(lineId);
     if (!line) { warnOnce(\`[\${sceneId}] at("\${lineId}"): unknown line id\`); return 0; }
     if (typeof wordOrFrac === 'number') return line.t0 + clamp(wordOrFrac, 0, 1) * line.dur;
-    const needle = normWord(wordOrFrac);
-    if (!needle) return line.t0;
+    const raw = String(wordOrFrac || '').trim().toLowerCase();
+    if (!raw) return line.t0;
+    const needle = normWord(raw);
     const words = line.words || [];
-    const hit = words.find(([w]) => normWord(w) === needle) || words.find(([w]) => normWord(w).includes(needle));
+    const hit = needle
+      ? (words.find(([w]) => normWord(w) === needle) || words.find(([w]) => normWord(w).includes(needle)))
+      : (words.find(([w]) => String(w).toLowerCase() === raw) || words.find(([w]) => String(w).toLowerCase().includes(raw)));
     if (hit) return hit[1];
     warnOnce(\`[\${sceneId}] at("\${lineId}", "\${wordOrFrac}"): word not found in line\`);
     return line.t0;
@@ -424,11 +427,18 @@ function captureSnapshot(sceneRoot) {
     if (r.width < 2 || r.height < 2) continue;
     const cs = getComputedStyle(node);
     const fs = Math.max(14, (parseFloat(cs.fontSize) || 24) * sx);
+    const txt = (isKatex
+      ? (node.querySelector('annotation[encoding="application/x-tex"]')?.textContent || node.querySelector('.katex-html')?.textContent || '')
+      : (node.textContent || '')
+    ).trim().replace(/\\s+/g, ' ').slice(0, 120);
+    if (!txt) continue;
     g.globalAlpha = op;
     g.fillStyle = cs.color || '#f4f4f1';
     g.font = \`\${cs.fontWeight || 400} \${Math.round(fs)}px \${cs.fontFamily || 'Inter, sans-serif'}\`;
     g.textBaseline = 'top';
-    g.fillText((node.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120), (r.left - wrapRect.left) * sx, (r.top - wrapRect.top) * sy);
+    g.textAlign = cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' ? 'right' : 'left';
+    const gx = g.textAlign === 'center' ? (r.left + r.width / 2 - wrapRect.left) * sx : g.textAlign === 'right' ? (r.right - wrapRect.left) * sx : (r.left - wrapRect.left) * sx;
+    g.fillText(txt, gx, (r.top - wrapRect.top) * sy);
   }
   g.globalAlpha = 1;
   return out.toDataURL('image/jpeg', 0.82);
@@ -522,6 +532,7 @@ async function boot() {
     if (!entry) return;
     const rec = ensureMounted(entry);
     const localT = clamp(currentT - entry.t0, 0, entry.dur);
+    rec.env._targets.clear();
     rec.render(localT);
     // Silky 0.25s scene boundary fade so chapter transitions never flash abruptly.
     const fade = entries.length > 1 ? Math.min(clamp(localT / 0.25, 0, 1), clamp((entry.dur - localT) / 0.25, 0, 1)) : 1;
@@ -551,7 +562,12 @@ async function boot() {
     playBtn.textContent = playing ? 'Pause' : 'Play';
     for (const b of chapBar.children) b.classList.toggle('active', b.dataset.sceneId === entry?.id);
   }
-  const seekUser = (t) => { seek(t); if (audioEl) audioEl.currentTime = currentT; };
+  const setAudioTime = (sec) => {
+    if (!audioEl) return;
+    if (audioEl.readyState >= 1) { try { audioEl.currentTime = sec; } catch {} }
+    else audioEl.addEventListener('loadedmetadata', () => { try { audioEl.currentTime = currentT; } catch {} }, { once: true });
+  };
+  const seekUser = (t) => { seek(t); setAudioTime(currentT); };
   function tick(now) {
     if (!playing) return;
     if (audioEl && !audioEl.paused) seek(audioEl.currentTime);
@@ -562,7 +578,7 @@ async function boot() {
   function play() {
     if (currentT >= duration - 0.05) seekUser(0);
     playing = true; lastWall = performance.now();
-    if (audioEl) { audioEl.playbackRate = rate; audioEl.currentTime = currentT; audioEl.play().catch(() => {}); }
+    if (audioEl) { audioEl.playbackRate = rate; setAudioTime(currentT); audioEl.play().catch(() => {}); }
     playBtn.textContent = 'Pause'; raf = requestAnimationFrame(tick);
   }
   function pause() { playing = false; cancelAnimationFrame(raf); if (audioEl) audioEl.pause(); playBtn.textContent = 'Play'; }
