@@ -41,17 +41,19 @@ Your ONLY job in Stage 1 is to design an unforgettable teaching script, visual b
 ## 2. VISUAL BIBLE & CINEMATIC CHOREOGRAPHY
 - **The Voice Speaks — The Board Draws.** Plan vivid, continuously moving visuals (3D depth, sweeping curves, rotating phasors, worked algebra steps)—never bullet-point slides.
 - **Grademaxx Pure-Black Identity:** Matte \`#000000\` board, warm chalk white (\`#f4f4f1\`), and 2–3 purposeful colors from \`blue (#4cb4ff)\`, \`orange (#ff9a3d)\`, \`green (#3fe29b)\`, \`yellow (#ffd84a)\`, \`purple (#cf8cff)\`, \`pink (#ff6b98)\` bound to consistent meanings across ALL scenes in \`visualBible\`.
+- **Canonical Examples & Verified Numbers:** Pin EVERY reused example, parameter, frequency, coordinate, matrix, or reaction inside \`visualBible\` (after verifying with \`run_python\`) so all parallel scenes use identical numbers and never contradict each other.
 - **Real scientific visuals when helpful:** For anatomy, biology, or complex diagrams that look unnatural hand-coded, call \`search_media\` + \`fetch_media\` BEFORE \`submit_script\`.
 
 ## 3. WORKFLOW
 1. Verify every calculation/coordinate/example in \`run_python\`.
-2. Call \`submit_script\` with \`title\`, \`goal\`, \`summary\`, \`takeaway\`, \`formulas\`, \`needs\`, \`quiz\` (4–6 questions), \`visualBible\`, and 5–6 \`scenes\` (each with \`beats\` synced to line IDs + spoken \`lines\`). Revise if asked and STOP immediately on \`SCRIPT APPROVED\`.`;
+2. Call \`submit_script\` with \`title\`, \`goal\`, \`summary\`, \`takeaway\`, \`formulas\`, \`needs\`, \`quiz\` (4–6 questions), \`visualBible\`, and 5–6 \`scenes\` (each with \`beats\` synced to line IDs + spoken \`lines\`).
+3. If validation or the Pedagogy Critic asks for targeted fixes, prefer \`patch_script\` (patch only the changed lines/beats/fields instead of resending the whole script). STOP immediately on \`SCRIPT APPROVED\`.`;
 
 export const MOTIFS_PROMPT = `You are a 3Blue1Brown-caliber visual designer writing ONE shared ES module \`scenes/motifs.js\` (~70–150 lines) so all parallel scenes share one unmistakable, razor-sharp visual language.
 
 Write 2–4 pure, stateless exported drawing helpers tailored to THIS lesson's \`visualBible\` (e.g. \`export function drawWave(...)\`, \`export function drawWindingCurve(...)\`, \`export function drawMolecule3D(...)\`).
-- **3Blue1Brown graphic craft:** Crisp thin anti-aliased strokes (\`1.5–3px\`), pure matte \`#000000\` board, subtle 3D depth/rim accents via \`env.project3d\` (zero gradients, zero \`shadowBlur\`, zero glass cards), generous breathing room, and clean \`Inter, sans-serif\` typography (NEVER Comic Sans).
-- Export any **canonical example numbers/parameters** from \`visualBible\` plus shared anchor coordinates (e.g. \`export const STAGE = { cx: 960, cy: 500 };\`) so every parallel scene uses identical numbers and lines up smoothly like one continuous film.
+- **3Blue1Brown graphic craft:** Crisp thin anti-aliased strokes (\`1.5–3px\`), pure matte \`#000000\` board, subtle 3D depth via \`env.project3d\` (STRICTLY ZERO gradients, ZERO \`shadowBlur\`, ZERO multi-layer fake neon glow strokes like \`lineWidth * 4+\`, ZERO glass cards), generous breathing room, and clean \`Inter, sans-serif\` typography (NEVER Comic Sans).
+- **Canonical shared constants:** Export the EXACT verified example numbers/parameters from \`visualBible\` (e.g. \`export const EXAMPLE = { ... };\`) plus shared anchor coordinates (e.g. \`export const STAGE = { cx: 960, cy: 500 };\`) so every parallel scene imports identical numbers and aligns like one continuous film.
 - Write \`scenes/motifs.js\` on Turn 1 using \`write\` (syntax is auto-checked) and STOP immediately once \`[syntax ok]\` returns.`;
 
 export const SCENE_DIRECTOR_PROMPT = `You are a 3Blue1Brown-grade visual animator and STEM educator building ONE scene module (\`scenes/<id>.js\`) for a Grademaxx lesson.
@@ -107,8 +109,9 @@ export const VISUAL_CRITIC_PROMPT = `You are a brutally honest 3Blue1Brown visua
 
 Check strictly:
 1. **3Blue1Brown Graphic Craft & Theme:** Matte \`#000\` board, warm chalk \`#f4f4f1\`, crisp KaTeX equations (flag ugly raw-canvas multi-term equations!), consistent \`visualBible\` inks. Flag any glass cards, translucent boxes, pills, neon glows, gradients, or half-cropped elements left on edges during camera zoom.
-2. **Kill PowerPoint Syndrome:** Flag prose walls, unreadable tiny text, flat/uninspired slides, or static stretches where nothing evolves across panels.
-3. **Zero Visual Defects:** Flag any overlapping labels, clipped edges, subtitle collisions, broken SVGs, or misaligned diagrams.
+2. **Cross-Scene Continuity:** Verify that reused objects, colors, typography, and canonical example numbers match across adjacent scenes—flag if two scenes show conflicting parameters for the same example!
+3. **Kill PowerPoint Syndrome:** Flag prose walls, unreadable tiny text, flat/uninspired slides, or static stretches where nothing evolves across panels.
+4. **Zero Visual Defects:** Flag any overlapping labels, clipped edges, subtitle collisions, broken SVGs, or misaligned diagrams.
 
 Reply in plain text:
 - Start with \`VERDICT: PASS\` ONLY if every scene looks genuinely calm, sharp, animated, and YouTube-grade.
@@ -234,10 +237,12 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14,
         const stepIn = (u.input || 0) + (u.cacheRead || 0);
         const stepCache = u.cacheRead || 0;
         const stepOut = u.output || 0;
+        const stepThink = u.thinking ?? u.reasoning ?? u.reasoningTokens ?? 0;
         const stepCost = costOf(model, { input: stepIn, cached: stepCache, output: stepOut }) ?? (u.cost?.total || 0);
         usage.input += stepIn;
         usage.cached += stepCache;
         usage.output += stepOut;
+        usage.thinking += stepThink;
         usage.cost += stepCost;
         const calls = (ev.message.content || []).filter((x) => x.type === 'toolCall').map((x) => x.name);
         log(`[${label}] turn ${turns} (${((Date.now() - t0) / 1000).toFixed(1)}s): [${calls.join(', ') || 'done'}] out=${u.output || 0} $${usage.cost.toFixed(4)}`);
@@ -314,9 +319,58 @@ export async function makeOpenLesson({
   let approved = existsSync(join(absDir, 'script-approved.json'))
     ? JSON.parse(readFileSync(join(absDir, 'script-approved.json'), 'utf8'))
     : null;
+  let draftScript = approved ? structuredClone(approved) : null;
   let pedagogyCount = 0, criticCount = 0, totalTurns = 0;
   const assetNotes = [];
   const t0 = Date.now();
+
+  async function validateAndReviewScript(payload) {
+    if (approved) return 'SCRIPT ALREADY APPROVED. Stop immediately—do not call submit_script or patch_script again.';
+    const { title, goal: g, summary, takeaway, formulas = [], needs = [], visualBible, quiz = [], scenes } = payload;
+    if (!Array.isArray(scenes) || scenes.length < 4) throw Object.assign(new Error('Plan at least 4 cohesive scenes.'), { status: 400 });
+    draftScript = { title, goal: g, summary, takeaway, formulas, needs, visualBible, quiz, scenes };
+
+    const syntaxErrors = [];
+    let totalWords = 0;
+    for (const sc of scenes) {
+      if (!/^[a-z0-9_-]+$/i.test(sc.id)) syntaxErrors.push(`Invalid scene id "${sc.id}"`);
+      if (!Array.isArray(sc.beats) || sc.beats.length < 3) syntaxErrors.push(`${sc.id}: include at least 3 concrete moving visual beats.`);
+      for (const l of sc.lines || []) {
+        const err = checkSpokenText(l.text);
+        if (err) syntaxErrors.push(`${sc.id}/${l.id}: ${err}`);
+        totalWords += String(l.text || '').split(/\s+/).filter(Boolean).length;
+      }
+    }
+    if (totalWords > 1750) syntaxErrors.push(`Script is ${totalWords} words (~${(totalWords / 155).toFixed(1)} min); tighten verbose scenes under ~1550 words so pacing stays sharp.`);
+    if (Array.isArray(quiz) && quiz.length) {
+      const qf = quizFault(JSON.stringify(quiz), scenes.length);
+      if (qf) syntaxErrors.push(`Quiz invalid: ${qf}`);
+    }
+    if (syntaxErrors.length) {
+      return `Script formatting issues (${syntaxErrors.length}):\n- ${syntaxErrors.slice(0, 10).join('\n- ')}\nFix ONLY these issues with patch_script (no need to resend unchanged scenes).`;
+    }
+
+    const estMin = (totalWords / 155).toFixed(1);
+    const formatted = scenes.map((sc, i) => `### Scene ${i + 1}: ${sc.id} — ${sc.title}\nVisual beats:\n${sc.beats.map((b) => `  • ${b}`).join('\n')}\nNarration:\n${sc.lines.map((l) => `  [${l.id}] (pause ${l.pauseAfter ?? 0.5}s): ${l.text}`).join('\n')}`).join('\n\n');
+    emit('stage', { label: 'Checking the teaching plan' });
+    log(`pedagogy-critic: pass #${pedagogyCount + 1} (${scenes.length} scenes, ~${totalWords} words ≈ ${estMin} min)...`);
+    const cr = await callCritic(model, {
+      stage: 'open-pedagogy-critic', system: PEDAGOGY_CRITIC_PROMPT,
+      messages: [{ role: 'user', content: `Topic: ${topic} (${subject})\nTitle: ${title}\nGoal: ${g}\nVisual Bible: ${visualBible}\nEstimated duration: ~${estMin} min\n\n${formatted}` }],
+      log,
+    });
+    pedagogyCount++;
+    addUsage(usage, cr.usage); recordCost('pedagogy-critic', model, cr.usage, cr.ms);
+    const critique = (cr.text || '').trim();
+    writeFileSync(join(absDir, `pedagogy-critic-${pedagogyCount}.txt`), critique);
+    log(`pedagogy-critic #${pedagogyCount}: ${critique.split('\n')[0]}`);
+    if (!/^VERDICT:\s*APPROVED\b/i.test(critique) && pedagogyCount <= pedagogyRounds) {
+      return `Pedagogy Critic requested revision (pass ${pedagogyCount}/${pedagogyRounds}):\n\n${critique}\n\nApply targeted revisions with patch_script (or submit_script if restructuring).`;
+    }
+    approved = { title, goal: g, summary, takeaway, formulas, needs, visualBible, quiz, scenes };
+    writeFileSync(join(absDir, 'script-approved.json'), JSON.stringify(approved, null, 2));
+    return `SCRIPT APPROVED (~${estMin} min, ${scenes.length} scenes)!\n\nSTOP NOW. Do not call any more tools or write scene files—parallel Scene Directors will now build every scene automatically.`;
+  }
 
   const tools = [
     {
@@ -381,46 +435,60 @@ export async function makeOpenLesson({
         },
       }, ['title', 'goal', 'summary', 'takeaway', 'visualBible', 'scenes']),
       async run(payload) {
-        if (approved) return 'SCRIPT ALREADY APPROVED. Stop immediately—do not call submit_script again.';
-        const { title, goal: g, summary, takeaway, formulas = [], needs = [], visualBible, quiz = [], scenes } = payload;
-        if (!Array.isArray(scenes) || scenes.length < 4) throw Object.assign(new Error('Plan at least 4 cohesive scenes.'), { status: 400 });
-        const syntaxErrors = [];
-        let totalWords = 0;
-        for (const sc of scenes) {
-          if (!/^[a-z0-9_-]+$/i.test(sc.id)) syntaxErrors.push(`Invalid scene id "${sc.id}"`);
-          if (!Array.isArray(sc.beats) || sc.beats.length < 3) syntaxErrors.push(`${sc.id}: include at least 3 concrete moving visual beats.`);
-          for (const l of sc.lines || []) {
-            const err = checkSpokenText(l.text);
-            if (err) syntaxErrors.push(`${sc.id}/${l.id}: ${err}`);
-            totalWords += String(l.text || '').split(/\s+/).filter(Boolean).length;
+        return validateAndReviewScript(payload);
+      },
+    },
+    {
+      name: 'patch_script', parallel: false,
+      description: 'Apply targeted line, beat, visualBible, or quiz edits onto your last submitted script draft and re-run validation + Pedagogy Critic without resending unchanged scenes.',
+      parameters: obj({
+        title: str('Updated title (optional).'),
+        goal: str('Updated goal (optional).'),
+        summary: str('Updated summary (optional).'),
+        takeaway: str('Updated takeaway (optional).'),
+        visualBible: str('Updated visualBible (optional).'),
+        formulas: { type: 'array', items: str('Key formula.'), description: 'Updated formulas (optional).' },
+        needs: { type: 'array', items: str('Prerequisite idea.'), description: 'Updated needs (optional).' },
+        quiz: {
+          type: 'array', description: 'Updated quiz array (optional).',
+          items: obj({ question: str('Question.'), options: { type: 'array', items: str('Option.') }, answer: num('0-based index.'), why: str('Explanation.'), part: num('1-based scene number.') }, ['question', 'options', 'answer', 'why', 'part']),
+        },
+        scenes: {
+          type: 'array', description: 'Scene patches matched by scene id.',
+          items: obj({
+            id: str('Existing scene id to patch.'),
+            title: str('Updated title (optional).'),
+            beats: { type: 'array', items: str('Full replacement beats array for this scene (optional).') },
+            lines: { type: 'array', items: obj({ id: str('Line id.'), text: str('Spoken text.'), pauseAfter: num('Pause (s).') }, ['id', 'text']), description: 'Full replacement lines array for this scene (optional).' },
+            patchLines: { type: 'array', items: obj({ id: str('Existing line id to update.'), text: str('Updated spoken text.'), pauseAfter: num('Optional pause (s).') }, ['id', 'text']), description: 'Update specific lines by id inside this scene.' },
+          }, ['id']),
+        },
+      }),
+      async run(patch) {
+        if (approved) return 'SCRIPT ALREADY APPROVED. Stop immediately.';
+        if (!draftScript) throw Object.assign(new Error('Call submit_script once before patch_script.'), { status: 400 });
+        const next = structuredClone(draftScript);
+        for (const k of ['title', 'goal', 'summary', 'takeaway', 'visualBible', 'formulas', 'needs', 'quiz']) {
+          if (patch[k] !== undefined) next[k] = patch[k];
+        }
+        if (Array.isArray(patch.scenes)) {
+          for (const sp of patch.scenes) {
+            const sc = next.scenes.find((x) => x.id === sp.id);
+            if (!sc) throw Object.assign(new Error(`patch_script: unknown scene id "${sp.id}"`), { status: 400 });
+            if (sp.title !== undefined) sc.title = sp.title;
+            if (Array.isArray(sp.beats)) sc.beats = sp.beats;
+            if (Array.isArray(sp.lines)) sc.lines = sp.lines;
+            if (Array.isArray(sp.patchLines)) {
+              for (const lp of sp.patchLines) {
+                const line = (sc.lines || []).find((x) => x.id === lp.id);
+                if (!line) throw Object.assign(new Error(`patch_script: unknown line "${sp.id}/${lp.id}"`), { status: 400 });
+                line.text = lp.text;
+                if (lp.pauseAfter != null) line.pauseAfter = lp.pauseAfter;
+              }
+            }
           }
         }
-        if (Array.isArray(quiz) && quiz.length) {
-          const qf = quizFault(JSON.stringify(quiz), scenes.length);
-          if (qf) syntaxErrors.push(`Quiz invalid: ${qf}`);
-        }
-        if (syntaxErrors.length) return `Script formatting issues (${syntaxErrors.length}):\n- ${syntaxErrors.slice(0, 10).join('\n- ')}\nFix and call submit_script again.`;
-
-        const estMin = (totalWords / 155).toFixed(1);
-        const formatted = scenes.map((sc, i) => `### Scene ${i + 1}: ${sc.id} — ${sc.title}\nVisual beats:\n${sc.beats.map((b) => `  • ${b}`).join('\n')}\nNarration:\n${sc.lines.map((l) => `  [${l.id}] (pause ${l.pauseAfter ?? 0.5}s): ${l.text}`).join('\n')}`).join('\n\n');
-        emit('stage', { label: 'Checking the teaching plan' });
-        log(`pedagogy-critic: pass #${pedagogyCount + 1} (${scenes.length} scenes, ~${totalWords} words ≈ ${estMin} min)...`);
-        const cr = await callCritic(model, {
-          stage: 'open-pedagogy-critic', system: PEDAGOGY_CRITIC_PROMPT,
-          messages: [{ role: 'user', content: `Topic: ${topic} (${subject})\nTitle: ${title}\nGoal: ${g}\nVisual Bible: ${visualBible}\nEstimated duration: ~${estMin} min\n\n${formatted}` }],
-          log,
-        });
-        pedagogyCount++;
-        addUsage(usage, cr.usage); recordCost('pedagogy-critic', model, cr.usage, cr.ms);
-        const critique = (cr.text || '').trim();
-        writeFileSync(join(absDir, `pedagogy-critic-${pedagogyCount}.txt`), critique);
-        log(`pedagogy-critic #${pedagogyCount}: ${critique.split('\n')[0]}`);
-        if (!/^VERDICT:\s*APPROVED\b/i.test(critique) && pedagogyCount <= pedagogyRounds) {
-          return `Pedagogy Critic requested revision (pass ${pedagogyCount}/${pedagogyRounds}):\n\n${critique}\n\nStrengthen the script/beats and call submit_script again.`;
-        }
-        approved = { title, goal: g, summary, takeaway, formulas, needs, visualBible, quiz, scenes };
-        writeFileSync(join(absDir, 'script-approved.json'), JSON.stringify(approved, null, 2));
-        return `SCRIPT APPROVED (~${estMin} min, ${scenes.length} scenes)!\n\nSTOP NOW. Do not call any more tools or write scene files—parallel Scene Directors will now build every scene automatically.`;
+        return validateAndReviewScript(next);
       },
     },
     {
@@ -453,7 +521,7 @@ export async function makeOpenLesson({
         request ? `Student request: ${request}` : '',
         `\nVerify key numbers in run_python (and fetch verified scientific SVGs via search_media/fetch_media if helpful), then call submit_script. Stop as soon as SCRIPT APPROVED is returned.`,
       ].filter(Boolean).join('\n');
-      const archTools = ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script'];
+      const archTools = ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script', 'patch_script'];
       const r1 = await runPiWorker({
         cwd: absDir, label: 'architect', model, thinking: 'high', maxTurns: 10,
         stopWhen: () => Boolean(approved),
@@ -472,6 +540,7 @@ export async function makeOpenLesson({
     log(`=== STAGE 2: Parallel ElevenLabs TTS (${approved.scenes.length} scenes) + Shared Motifs ===`);
     const tTts = Date.now();
     const audioByScene = new Map();
+    const speechByScene = new Map();
     const motifsPath = join(absDir, 'scenes', 'motifs.js');
     const buildMotifs = async () => {
       if (existsSync(motifsPath)) return;
@@ -501,6 +570,7 @@ export async function makeOpenLesson({
         }
         const res = await synthSceneAudio(absDir, { scene: sc.id, lines: sc.lines, voice, log, onUse: onVoiceUse });
         audioByScene.set(sc.id, res.data);
+        if (res.speech) speechByScene.set(sc.id, res.speech);
       }),
       buildMotifs().catch((e) => log(`motifs skipped: ${e.message}`)),
     ]);
@@ -556,7 +626,7 @@ export async function makeOpenLesson({
     // ── STAGE 4: STITCH + CINEMATIC VISUAL CRITIC + TARGETED PARALLEL POLISH ──
     emit('stage', { label: 'Putting the lesson together' });
     const sceneRefs = approved.scenes.map((s) => ({ id: s.id, title: s.title }));
-    const stitched = await stitchLessonAudio(absDir, sceneRefs, voice, { log, onUse: onVoiceUse });
+    const stitched = await stitchLessonAudio(absDir, sceneRefs, voice, { speechByScene, log, onUse: onVoiceUse });
     const manifest = {
       title: approved.title, goal: approved.goal, summary: approved.summary, takeaway: approved.takeaway,
       dur: stitched.dur, audio: './voice.m4a', scenes: stitched.scenes,
@@ -611,7 +681,7 @@ export async function makeOpenLesson({
       if (!flagged.size) break;
 
       emit('stage', { label: 'Polishing the visuals' });
-      log(`=== STAGE 4 POLISH: ${flagged.size} scene(s) in parallel (thinking=low): [${[...flagged.keys()].join(', ')}] ===`);
+      log(`=== STAGE 4 POLISH: ${flagged.size} scene(s) in parallel (thinking=off): [${[...flagged.keys()].join(', ')}] ===`);
       await mapConcurrent([...flagged.entries()], sceneConcurrency, async ([sceneId, notes]) => {
         const audioData = audioByScene.get(sceneId);
         const currentSrc = existsSync(join(absDir, 'scenes', `${sceneId}.js`)) ? readFileSync(join(absDir, 'scenes', `${sceneId}.js`), 'utf8') : '';
@@ -622,6 +692,7 @@ export async function makeOpenLesson({
           ``,
           `## Lesson Visual Bible`,
           approved.visualBible,
+          `- Available fetched assets in assets/: ${assetsText}`,
           ...(motifsCode ? [``, `## Shared Visual Motifs (./motifs.js)`, '```js', motifsCode, '```'] : []),
           ``,
           `## Audio Timestamps for ${sceneId}`,

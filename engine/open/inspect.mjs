@@ -67,10 +67,11 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
 
   let seq = 0;
   const cache = new Map();
+  const loadedFileKey = new WeakMap();
 
-  function sceneFingerprint(scene, mode, times, panelCount) {
+  function sceneFileKey(scene) {
     if (!scene) return null;
-    const h = createHash('sha1').update(`${scene}|${mode}|${JSON.stringify(times || null)}|${panelCount}`);
+    const h = createHash('sha1').update(String(scene));
     for (const rel of [join('scenes', `${scene}.js`), join('scenes', 'motifs.js'), join('scenes', 'lib.js'), join('audio', `${scene}.json`)]) {
       const p = join(lessonDir, rel);
       if (existsSync(p)) { const st = statSync(p); h.update(`|${rel}:${st.size}:${st.mtimeMs}`); }
@@ -78,8 +79,14 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
     return h.digest('hex');
   }
 
+  function sceneFingerprint(fileKey, mode, times, panelCount) {
+    if (!fileKey) return null;
+    return createHash('sha1').update(`${fileKey}|${mode}|${JSON.stringify(times || null)}|${panelCount}`).digest('hex');
+  }
+
   async function inspectOnPage(targetPage, { scene = null, times = null, mode = 'filmstrip', panelCount = 6 } = {}) {
-    const fp = sceneFingerprint(scene, mode, times, panelCount);
+    const fileKey = sceneFileKey(scene);
+    const fp = sceneFingerprint(fileKey, mode, times, panelCount);
     if (fp && cache.has(fp)) return cache.get(fp);
 
     const consoleErrors = [], pageErrors = [], failedRequests = [];
@@ -89,9 +96,15 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
     targetPage.on('console', onConsole); targetPage.on('pageerror', onPageErr); targetPage.on('requestfailed', onReqFail);
 
     try {
-      const targetUrl = `${url}/index.html?headless=1${scene ? `&scene=${encodeURIComponent(scene)}` : ''}&_=${Date.now()}`;
-      await targetPage.goto(targetUrl, { waitUntil: 'load', timeout: 30_000 });
-      await targetPage.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+      const reused = Boolean(fileKey && loadedFileKey.get(targetPage) === fileKey);
+      if (!reused) {
+        loadedFileKey.delete(targetPage);
+        const targetUrl = `${url}/index.html?headless=1${scene ? `&scene=${encodeURIComponent(scene)}` : ''}&_=${Date.now()}`;
+        await targetPage.goto(targetUrl, { waitUntil: 'load', timeout: 30_000 });
+        await targetPage.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+      } else {
+        await targetPage.evaluate(() => { if (Array.isArray(window.__LESSON_WARNINGS__)) window.__LESSON_WARNINGS__.length = 0; });
+      }
 
       const bootErr = await targetPage.evaluate(() => window.__LESSON_ERROR__ || null);
       if (bootErr) return { ok: false, report: `BOOT ERROR in ${scene || 'lesson'}:\n${bootErr}`, imageBase64: null, imagePath: null };
@@ -124,16 +137,19 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
         }
       }
 
-      // Fast full-timeline 0.5s runtime sweep (no screenshots) to catch crashes between sampled panels.
-      const sweepErrs = await targetPage.evaluate((totalDur) => {
-        const errs = [];
-        for (let s = 0; s <= totalDur; s += 0.5) {
-          try { window.__LESSON__.seek(Math.min(s, totalDur)); }
-          catch (e) { errs.push(`t=${s.toFixed(1)}s: ${e.message || e}`); if (errs.length >= 5) break; }
-        }
-        return errs;
-      }, dur);
-      for (const e of sweepErrs) pageErrors.push(e);
+      // Fast full-timeline 0.5s runtime sweep (no screenshots) on every fresh load to catch crashes between sampled panels.
+      if (!reused) {
+        const sweepErrs = await targetPage.evaluate((totalDur) => {
+          const errs = [];
+          for (let s = 0; s <= totalDur; s += 0.5) {
+            try { window.__LESSON__.seek(Math.min(s, totalDur)); }
+            catch (e) { errs.push(`t=${s.toFixed(1)}s: ${e.message || e}`); if (errs.length >= 5) break; }
+          }
+          return errs;
+        }, dur);
+        for (const e of sweepErrs) pageErrors.push(e);
+        if (fileKey && !sweepErrs.length && !pageErrors.length && !consoleErrors.length) loadedFileKey.set(targetPage, fileKey);
+      }
 
       const frames = [];
       let totalTargets = 0;
@@ -185,7 +201,7 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
           ctx.fillStyle = '#f4f4f1'; ctx.font = '500 17px sans-serif'; ctx.fillText((framesData[0].caption || '(visual beat)').slice(0, 120), 150, 836);
         } else {
           const cols = modeName === 'motion' ? 3 : imgs.length <= 4 ? 2 : 3, rows = Math.ceil(imgs.length / cols);
-          const pad = 12, labelH = 38, cellW = Math.floor((1800 - pad * (cols + 1)) / cols), cellH = Math.round(cellW * (9 / 16));
+          const pad = 12, labelH = 38, cellW = Math.floor((1600 - pad * (cols + 1)) / cols), cellH = Math.round(cellW * (9 / 16));
           out.width = pad + cols * (cellW + pad); out.height = pad + rows * (cellH + labelH + pad);
           ctx.fillStyle = '#070707'; ctx.fillRect(0, 0, out.width, out.height);
           imgs.forEach((im, idx) => {
@@ -194,10 +210,10 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
             ctx.strokeStyle = 'rgba(255,255,250,0.22)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
             ctx.fillStyle = '#121211'; ctx.fillRect(x, y + cellH, cellW, labelH);
             ctx.fillStyle = '#4cb4ff'; ctx.font = '600 15px monospace'; ctx.fillText(`t=${framesData[idx].t.toFixed(1)}s`, x + 8, y + cellH + 24);
-            ctx.fillStyle = '#f4f4f1'; ctx.font = '500 13px sans-serif'; ctx.fillText((framesData[idx].caption || '(visual beat)').slice(0, 58), x + 92, y + cellH + 24);
+            ctx.fillStyle = '#f4f4f1'; ctx.font = '500 13px sans-serif'; ctx.fillText((framesData[idx].caption || '(visual beat)').slice(0, 52), x + 92, y + cellH + 24);
           });
         }
-        return { metrics: { blankAt, staticPairs }, sheetB64: out.toDataURL('image/jpeg', 0.86).split(',')[1] };
+        return { metrics: { blankAt, staticPairs }, sheetB64: out.toDataURL('image/jpeg', 0.80).split(',')[1] };
       }, { framesData: frames, modeName: mode }));
 
       mkdirSync(join(lessonDir, 'inspect'), { recursive: true });
@@ -282,9 +298,19 @@ export async function openInspector(lessonDir, { poolSize = 4 } = {}) {
       });
       if (!snapOk) errors.push('Sandboxed iframe snapshot() did not return a JPEG dataUrl');
 
-      // 2. Capture crisp 960x540 cover.jpg and per-part study-sheet stills from bundled stage.html
+      // 2. Full-timeline 0.5s crash sweep + crisp 960x540 cover.jpg and per-part study-sheet stills from bundled stage.html
+      loadedFileKey.delete(page);
       await page.goto(`${url}/stage.html?headless=1&embed=1`, { waitUntil: 'load', timeout: 30_000 });
       await page.waitForFunction(() => window.__LESSON_READY__ === true, { timeout: 20_000 });
+      const bundleSweep = await page.evaluate((totalDur) => {
+        const errs = [];
+        for (let s = 0; s <= totalDur; s += 0.5) {
+          try { window.__LESSON__.seek(Math.min(s, totalDur)); }
+          catch (e) { errs.push(`Bundled stage.html threw at t=${s.toFixed(1)}s: ${e.message || e}`); if (errs.length >= 6) break; }
+        }
+        return errs;
+      }, Math.max(0.5, manifest.dur || 10));
+      for (const e of bundleSweep) errors.push(e);
 
       const stills = [];
       let coverBuf = null, bestScore = -1;

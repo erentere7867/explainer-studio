@@ -8,23 +8,42 @@ import { adaptSvgForDarkBoard, pubchem2dToSvg } from './media.mjs';
 import { bundleStageHtml, initStage, transpileSceneEsm, writeManifest } from './stage.mjs';
 import { checkSpokenText, stitchLessonAudio, synthSceneAudio } from './tts.mjs';
 
-test('transpileSceneEsm rewrites ESM imports and exports for inline CSP-safe bundling', () => {
+test('transpileSceneEsm rewrites ESM imports and exports cleanly without touching strings/comments', () => {
   const src = [
+    "import './side.js';",
     "import { drawGrid, vec as arrow } from './lib.js';",
     "import helper from './helper.js';",
-    'export const SCALE = 2;',
+    "export * from './re.js';",
+    'export const SCALE = 2, OFFSET = 5;',
+    'export const { alpha, beta: gamma } = { alpha: 10, beta: 20 };',
     'export let count = 0;',
-    'export function norm(x) { return x * SCALE; }',
-    'export default { id: "01", mount() { return () => [drawGrid, arrow, helper]; } };',
+    'export function norm(x) { return x * SCALE + OFFSET; }',
+    'const literal = `line1\nexport const fake = 999;\nimport bad from "x";`;',
+    '// export const commented = 1;',
+    'export default { id: "01", literal, mount() { return () => [drawGrid, arrow, helper]; } };',
   ].join('\n');
   const out = transpileSceneEsm(src);
-  assert.match(out, /const \{ drawGrid, vec : arrow \} = __require\("\.\/lib\.js"\);/);
-  assert.match(out, /const helper = __require\("\.\/helper\.js"\)\.default;/);
-  assert.match(out, /const SCALE = __exports\.SCALE = 2;/);
-  assert.match(out, /let count = __exports\.count = 0;/);
-  assert.match(out, /function norm\(x\) \{ return x \* SCALE; \}/);
-  assert.match(out, /__exports\.norm = norm;/);
-  assert.match(out, /__exports\.default = \{/);
+  const loaded = [];
+  const stubs = {
+    './side.js': {},
+    './lib.js': { drawGrid: 'G', vec: 'V' },
+    './helper.js': { default: 'H' },
+    './re.js': { RE_EXPORTED: 42 },
+  };
+  const exp = {};
+  new Function('__require', '__exports', out)((s) => { loaded.push(s); return stubs[s]; }, exp);
+  assert.deepEqual(loaded, ['./side.js', './lib.js', './helper.js', './re.js']);
+  assert.equal(exp.RE_EXPORTED, 42);
+  assert.equal(exp.SCALE, 2);
+  assert.equal(exp.OFFSET, 5);
+  assert.equal(exp.alpha, 10);
+  assert.equal(exp.gamma, 20);
+  assert.equal(exp.count, 0);
+  assert.equal(exp.norm(3), 11);
+  assert.equal(exp.fake, undefined);
+  assert.equal(exp.commented, undefined);
+  assert.match(exp.default.literal, /export const fake = 999;/);
+  assert.deepEqual(exp.default.mount()(), ['G', 'V', 'H']);
 });
 
 test('checkSpokenText enforces ElevenLabs plain speech and clean display captions', () => {
@@ -36,11 +55,13 @@ test('checkSpokenText enforces ElevenLabs plain speech and clean display caption
   assert.notEqual(checkSpokenText('Spin by [[e^{-i2πft}|e to the minus i two pi f t]].'), '');
 });
 
-test('adaptSvgForDarkBoard strips white backdrops and converts black ink to Grademaxx chalk white', () => {
-  const raw = '<svg viewBox="0 0 100 100"><rect width="100%" height="100%" fill="#ffffff"/><path d="M0 0L10 10" stroke="#000000" fill="none"/><text fill="black">C</text></svg>';
+test('adaptSvgForDarkBoard strips white backdrops and lifts black/dark-gray ink to Grademaxx chalk white', () => {
+  const raw = '<svg viewBox="0 0 100 100"><rect width="100%" height="100%" style="fill:#ffffff"/><path d="M0 0L10 10" stroke="#222" fill="none"/><path d="M1 1L9 9" style="stroke:rgba(15,15,15,0.6);fill:#4cb4ff"/><text fill="black">C</text></svg>';
   const dark = adaptSvgForDarkBoard(raw);
-  assert.ok(!dark.includes('#ffffff'), 'white full-canvas backdrop removed');
+  assert.ok(!dark.includes('#ffffff'), 'white style backdrop removed');
   assert.match(dark, /stroke="#f4f4f1"/);
+  assert.match(dark, /stroke:rgba\(244,244,241,0\.6\)/);
+  assert.match(dark, /fill:#4cb4ff/);
   assert.match(dark, /fill="#f4f4f1"/);
 });
 
@@ -64,8 +85,8 @@ test('open-stage bundle boots inside sandboxed iframe under strict CSP and catch
   try {
     initStage(dir, { title: 'Sandbox Proof' });
     const voice = { model: 'fake', name: 'fake' };
-    await synthSceneAudio(dir, { scene: '01-demo', lines: [{ id: 'l1', text: 'Watch [[(2, 1)|two, one]] stretch smoothly.', pauseAfter: 0.5 }], voice });
-    writeFileSync(join(dir, 'scenes', 'lib.js'), 'export const ACCENT = "#4cb4ff"; export function drawBox(ctx, x, y) { ctx.fillStyle = ACCENT; ctx.fillRect(x, y, 80, 80); }');
+    const synth = await synthSceneAudio(dir, { scene: '01-demo', lines: [{ id: 'l1', text: 'Watch [[(2, 1)|two, one]] stretch smoothly.', pauseAfter: 0.5 }], voice });
+    writeFileSync(join(dir, 'scenes', 'lib.js'), 'export const ACCENT = "#4cb4ff", SIZE = 80; export function drawBox(ctx, x, y) { ctx.fillStyle = ACCENT; ctx.fillRect(x, y, SIZE, SIZE); }');
     writeFileSync(join(dir, 'scenes', '01-demo.js'), `import { drawBox } from './lib.js';
 export default {
   id: '01-demo', title: 'Demo scene',
@@ -92,8 +113,11 @@ export default {
     try {
       const check = await ins.inspect({ scene: '01-demo', mode: 'filmstrip', panelCount: 3 });
       assert.equal(check.ok, true, check.report);
+      // Follow-up frame inspect reuses loaded page without reloading
+      const closeUp = await ins.inspect({ scene: '01-demo', mode: 'frame', times: [1.0] });
+      assert.equal(closeUp.ok, true, closeUp.report);
 
-      const stitched = await stitchLessonAudio(dir, [{ id: '01-demo', title: 'Demo scene' }], voice);
+      const stitched = await stitchLessonAudio(dir, [{ id: '01-demo', title: 'Demo scene' }], voice, { speechByScene: new Map([['01-demo', synth.speech]]) });
       const manifest = { title: 'Sandbox Proof', dur: stitched.dur, audio: './voice.m4a', scenes: stitched.scenes };
       writeManifest(dir, manifest);
       const htmlPath = bundleStageHtml(dir, manifest);
@@ -104,6 +128,13 @@ export default {
       assert.ok(existsSync(join(dir, 'cover.jpg')), 'cover.jpg captured');
       assert.equal(verified.stills.length, 1);
       assert.ok(verified.stills[0].startsWith('data:image/jpeg;base64,'));
+
+      // Full-timeline 0.5s sweep in verifyBundleAndStills must catch mid-scene crashes outside the still timestamp
+      writeFileSync(join(dir, 'scenes', '01-demo.js'), `export default { id: '01-demo', title: 'Crash test', mount(root, env) { const { clear } = env.canvas(root); return (t) => { clear(); if (t >= 0.4 && t <= 0.7) return undeclaredCrashVar; }; } };`);
+      bundleStageHtml(dir, manifest);
+      const crashed = await ins.verifyBundleAndStills(manifest);
+      assert.equal(crashed.ok, false, 'full-timeline bundle sweep catches mid-scene ReferenceError');
+      assert.match(crashed.errors.join('\n'), /undeclaredCrashVar/);
     } finally {
       await ins.close();
     }

@@ -87,12 +87,12 @@ export async function synthSceneAudio(dir, { scene, lines, leadIn = 0.45, tailOu
   writeFileSync(join(dir, 'audio', `${scene}.json`), JSON.stringify(data, null, 2));
 
   const summary = timedLines.map((l) => `  ${l.id} [${l.t0.toFixed(2)}s..${l.t1.toFixed(2)}s, pause ${l.pauseAfter.toFixed(2)}s]: "${l.shown}"\n      words: ${l.words.map(([w, a]) => `${w}@${a.toFixed(2)}`).join(' ')}`);
-  return { data, report: `Synthesized audio for "${scene}" (dur=${dur.toFixed(2)}s, ${timedLines.length} lines):\n${summary.join('\n')}` };
+  return { data, speech, report: `Synthesized audio for "${scene}" (dur=${dur.toFixed(2)}s, ${timedLines.length} lines):\n${summary.join('\n')}` };
 }
 
-export async function stitchLessonAudio(dir, scenes, voice, { gapBetweenScenes = 0.65, log = console.log, onUse = () => {} } = {}) {
-  const sceneMeta = [], allTexts = [], says = [];
-  let cursor = 0;
+export async function stitchLessonAudio(dir, scenes, voice, { gapBetweenScenes = 0.65, speechByScene = null, log = console.log, onUse = () => {} } = {}) {
+  const sceneMeta = [], allTexts = [], says = [], cachedSpeech = [];
+  let cursor = 0, haveAllSpeech = Boolean(speechByScene);
 
   for (const s of scenes) {
     const audioPath = join(dir, 'audio', `${s.id}.json`);
@@ -100,6 +100,9 @@ export async function stitchLessonAudio(dir, scenes, voice, { gapBetweenScenes =
     const data = JSON.parse(readFileSync(audioPath, 'utf8'));
     const t0 = round3(cursor), t1 = round3(cursor + data.dur);
     sceneMeta.push({ id: s.id, title: s.title, t0, t1, dur: data.dur, lineCount: data.lines.length });
+    const scSpeech = speechByScene?.get(s.id);
+    if (!Array.isArray(scSpeech) || scSpeech.length !== data.lines.length) haveAllSpeech = false;
+    else cachedSpeech.push(...scSpeech);
     for (const l of data.lines) {
       allTexts.push(l.text);
       says.push({ t0: round3(t0 + l.t0), t1: round3(t0 + l.t1), text: l.shown || l.text, scene: s.id, id: l.id });
@@ -111,7 +114,7 @@ export async function stitchLessonAudio(dir, scenes, voice, { gapBetweenScenes =
   const stitchKey = createHash('sha1').update(JSON.stringify({ voice, totalDur, says })).digest('hex');
   const voicePath = join(dir, 'voice.m4a'), stampPath = join(dir, 'audio', '.stitch-key');
   if (!existsSync(voicePath) || !existsSync(stampPath) || readFileSync(stampPath, 'utf8').trim() !== stitchKey) {
-    const speech = await spoken(allTexts, voice, { log, onUse });
+    const speech = haveAllSpeech ? cachedSpeech : await spoken(allTexts, voice, { log, onUse });
     await soundtrack({ dur: totalDur, says }, speech, voicePath);
     writeFileSync(stampPath, stitchKey);
   }

@@ -11,9 +11,18 @@ export const RATE = 44100;
 /** The voices by the name APP_VOICE gives them. Lauren and Mike are American, İrem and Hasan Yasin Turkish. */
 const VOICES = { lauren: 'DODLEQrClDo8wCz460ld', mike: 'cBTYF7NiJbR8Bvmdeuse', irem: 'uvU9jrgGLWNPeNA4NgNT', 'hasan-yasin': 'tILIOdKERNNbBHVEXk7I' };
 const MODEL = 'eleven_v4_turbo', SETTINGS = { stability: 0.5, similarity_boost: 0.75, clone_strength: 0 }, USD_PER_CHARACTER = 0.04 / 1000;
-const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url)), TRIES = 4, AT_ONCE = 2;
+const CACHE = fileURLToPath(new URL('../cache/tts/', import.meta.url)), TRIES = 4, GLOBAL_AT_ONCE = 4;
 /** Characters spoken in one go: sentences spoken together sound like one person talking. */
 const TOGETHER = 1000;
+// Module-level semaphore so parallel scene TTS calls never burst past ElevenLabs' concurrency comfort zone.
+let activeTts = 0;
+const ttsWaiters = [];
+async function withTtsSlot(fn) {
+  if (activeTts >= GLOBAL_AT_ONCE) await new Promise((r) => ttsWaiters.push(r));
+  activeTts++;
+  try { return await fn(); }
+  finally { activeTts--; if (ttsWaiters.length) ttsWaiters.shift()(); }
+}
 
 /** Throws when this voice cannot speak: found out before a lesson is written, not after it is paid for. */
 export function checkVoice({ model, name }) {
@@ -83,14 +92,12 @@ export async function synthAll(texts, voice, { log = console.log, onUse = () => 
     else todo.push([t]);
   }
   if (todo.length) log(`voice: speaking ${todo.flat().length} of ${texts.length} sentences`);
-  await withHeartbeat(() => Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let group; (group = todo.shift());) {
-      const text = group.join('\n\n'), t0 = Date.now(), r = await request(text, voice);
-      onUse({ model: `elevenlabs:${MODEL}`, usage: { cost: text.length * USD_PER_CHARACTER }, ms: Date.now() - t0 });
-      const pcm = await ffmpegPipe(['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], Buffer.from(r.audio_base64, 'base64'), { stdout: true });
-      cut(group, pcm, r.alignment).forEach((clip, i) => { writeAtomicSync(`${file(group[i])}.words.json`, JSON.stringify(clip.words)); writeAtomicSync(file(group[i]), clip.pcm); });
-    }
-  })), { stage: 'voice' });
+  await withHeartbeat(() => Promise.all(todo.map((group) => withTtsSlot(async () => {
+    const text = group.join('\n\n'), t0 = Date.now(), r = await request(text, voice);
+    onUse({ model: `elevenlabs:${MODEL}`, usage: { cost: text.length * USD_PER_CHARACTER }, ms: Date.now() - t0 });
+    const pcm = await ffmpegPipe(['-v', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ar', String(RATE), '-ac', '1', 'pipe:1'], Buffer.from(r.audio_base64, 'base64'), { stdout: true });
+    cut(group, pcm, r.alignment).forEach((clip, i) => { writeAtomicSync(`${file(group[i])}.words.json`, JSON.stringify(clip.words)); writeAtomicSync(file(group[i]), clip.pcm); });
+  }))), { stage: 'voice' });
   return texts.map(file);
 }
 

@@ -56,12 +56,31 @@ export default async function grademaxxPiBridge(pi) {
         if (existsSync(full)) {
           const chk = spawnSync(process.execPath, ['--check', full], { encoding: 'utf8', timeout: 5000 });
           extra.push(chk.status === 0 ? '[syntax ok]' : `SYNTAX ERROR in ${p}:\n${(chk.stderr || chk.stdout || '').trim().slice(0, 600)}`);
-          // Zero-token advisory lint for pure matte-black Grademaxx theme
+          // Zero-token advisory lint for matte-black Grademaxx craft, audio sync, and iPad targets
           if (chk.status === 0) {
             const src = readFileSync(full, 'utf8');
-            const slop = [];
-            if (/create(?:Linear|Radial)Gradient|shadowBlur/.test(src)) slop.push('avoid gradients/shadowBlur (matte #000 board)');
-            if (slop.length) extra.push(`[theme note: ${slop.join('; ')}]`);
+            const notes = [];
+            if (/create(?:Linear|Radial)Gradient|shadowBlur/.test(src)) notes.push('avoid gradients/shadowBlur (matte #000 board)');
+            const isScene = /(?:^|\/)scenes\/(?!motifs\.js$|lib\.js$)[^/]+\.js$/i.test(p.replace(/\\/g, '/'));
+            if (isScene) {
+              const fillCalls = [...src.matchAll(/\.fillText\(\s*(['"`])([^'"`]*)\1/g)];
+              const rawFillCount = (src.match(/\.fillText\s*\(/g) || []).length;
+              if (rawFillCount >= 6 || fillCalls.some((m) => m[2].length > 38)) {
+                notes.push('use env.equation() for math and crisp 1-5 word labels via env.draw.label() instead of heavy raw fillText');
+              }
+              const hardcoded = [...src.matchAll(/(?:env\.p\(\s*t\s*,\s*(\d+(?:\.\d+)?)|\bt\s*(?:>=?|<=?)\s*(\d+(?:\.\d+)?))/g)]
+                .map((m) => Number(m[1] ?? m[2])).filter((n) => n >= 3);
+              if (hardcoded.length >= 3) {
+                notes.push(`found ${hardcoded.length} hardcoded numeric timestamps (${hardcoded.slice(0, 3).join(', ')}s) — use env.at(lineId, 'word') so visuals stay audio-synced`);
+              }
+              const targetCalls = [...src.matchAll(/registerTarget\s*\([^)]*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)/g)];
+              if (!src.includes('registerTarget')) {
+                notes.push('call env.registerTarget(id, label, x, y, w, h) on 2-4 visible hero parts for Apple Pencil');
+              } else if (targetCalls.length === 1 && Number(targetCalls[0][1]) >= 1200 && Number(targetCalls[0][2]) >= 600) {
+                notes.push('replace the single full-screen registerTarget box with 2-4 compact hero-part targets');
+              }
+            }
+            if (notes.length) extra.push(`[craft note: ${notes.join('; ')}]`);
           }
         }
       }

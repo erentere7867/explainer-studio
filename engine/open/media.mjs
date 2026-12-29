@@ -6,6 +6,13 @@ import { writeAtomicSync } from '../shared/fs.mjs';
 const UA = 'GrademaxxLessonEngine/1.0 (https://grademaxx.com; educational STEM lessons)';
 const ALLOWED_HOSTS = new Set(['upload.wikimedia.org', 'commons.wikimedia.org', 'pubchem.ncbi.nlm.nih.gov']);
 const SAFE_LICENSE = /^(?:cc0|public domain|pd|cc[- ]by(?:\s|$|-)|gfdl)/i;
+const metaQueues = new Map();
+const withMetaLock = (dir, fn) => {
+  const prev = metaQueues.get(dir) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  metaQueues.set(dir, next.catch(() => {}));
+  return next;
+};
 
 const SYMBOLS = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 9: 'F', 11: 'Na', 12: 'Mg', 15: 'P', 16: 'S', 17: 'Cl', 19: 'K', 20: 'Ca', 26: 'Fe', 35: 'Br', 53: 'I' };
 const ATOM_COLOR = { O: '#ff6b98', N: '#4cb4ff', S: '#ffd84a', P: '#ff9a3d', F: '#3fe29b', Cl: '#3fe29b', Br: '#cf8cff', I: '#cf8cff' };
@@ -136,14 +143,32 @@ export async function searchMedia({ query, source = 'wikimedia', limit = 6 }) {
   ).join('\n');
 }
 
+const isDarkHex = (hex) => {
+  const h = hex.replace('#', '');
+  const [r, g, b] = h.length === 3 ? [...h].map((c) => parseInt(c + c, 16)) : [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return r <= 56 && g <= 56 && b <= 56;
+};
+
 /** Adapts black-on-white scientific SVGs to sit cleanly on Grademaxx's pure matte #000 board. */
 export function adaptSvgForDarkBoard(svg, { stripText = false } = {}) {
   let out = String(svg);
-  out = out.replace(/<rect\b[^>]*(?:width=["']100%["'][^>]*fill=["'](?:#fff(?:fff)?|white|rgb\(255,\s*255,\s*255\))["']|fill=["'](?:#fff(?:fff)?|white|rgb\(255,\s*255,\s*255\))["'][^>]*width=["']100%["'])[^>]*\/?>/gi, '');
+  // Strip full-canvas white backdrop rects whether fill is an attribute or inside style="..."
+  out = out.replace(/<rect\b[^>]*>/gi, (tag) => (
+    /width=["']100%["']/i.test(tag) && /(?:fill=["'](?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))["']|style=["'][^"']*fill\s*:\s*(?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)))/i.test(tag)
+      ? '' : tag
+  ));
   if (stripText) out = out.replace(/<text\b[\s\S]*?<\/text>/gi, '');
+  const liftColor = (val) => {
+    const v = val.trim();
+    if (/^black$/i.test(v)) return '#f4f4f1';
+    if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) && isDarkHex(v)) return '#f4f4f1';
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i.exec(v);
+    if (m && +m[1] <= 56 && +m[2] <= 56 && +m[3] <= 56) return m[4] != null ? `rgba(244,244,241,${m[4]})` : '#f4f4f1';
+    return val;
+  };
   out = out
-    .replace(/\b(stroke|fill)=(["'])(?:#000(?:000)?|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))\2/gi, '$1=$2#f4f4f1$2')
-    .replace(/(stroke|fill)\s*:\s*(?:#000(?:000)?|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))/gi, '$1:#f4f4f1');
+    .replace(/\b(stroke|fill)=(["'])([^"']+)\2/gi, (all, k, q, val) => `${k}=${q}${liftColor(val)}${q}`)
+    .replace(/(stroke|fill)\s*:\s*([^;}"']+)/gi, (all, k, val) => `${k}:${liftColor(val)}`);
   return out;
 }
 
@@ -190,12 +215,14 @@ export async function fetchMedia(dir, { url, saveAs, darkModeSvg = true, stripTe
   }
 
   writeAtomicSync(join(assetsDir, cleanName), finalBuf);
-  const files = readdirSync(assetsDir).filter((f) => /\.(?:svg|png|jpg|jpeg|webp)$/i.test(f)).sort();
-  writeAtomicSync(join(assetsDir, 'manifest.json'), JSON.stringify(files, null, 2));
-  const creditsPath = join(assetsDir, 'credits.json');
-  const credits = existsSync(creditsPath) ? JSON.parse(readFileSync(creditsPath, 'utf8')) : {};
-  credits[cleanName] = { url: parsed.href, host: parsed.hostname, fetchedAt: new Date().toISOString() };
-  writeAtomicSync(creditsPath, JSON.stringify(credits, null, 2));
+  await withMetaLock(assetsDir, () => {
+    const files = readdirSync(assetsDir).filter((f) => /\.(?:svg|png|jpg|jpeg|webp)$/i.test(f)).sort();
+    writeAtomicSync(join(assetsDir, 'manifest.json'), JSON.stringify(files, null, 2));
+    const creditsPath = join(assetsDir, 'credits.json');
+    const credits = existsSync(creditsPath) ? JSON.parse(readFileSync(creditsPath, 'utf8')) : {};
+    credits[cleanName] = { url: parsed.href, host: parsed.hostname, fetchedAt: new Date().toISOString() };
+    writeAtomicSync(creditsPath, JSON.stringify(credits, null, 2));
+  });
 
   return `Saved assets/${cleanName} (${finalBuf.length} B${extraInfo}). Use env.svgAsset("${cleanName}") for inline SVG or env.asset("${cleanName}") for <img>.`;
 }

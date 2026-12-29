@@ -724,22 +724,95 @@ ${BODY_HTML}
 </html>
 `;
 
+/** Masks JS comments and string/template literals so ESM import/export rewrites never touch string content. */
+function maskJsLiterals(src) {
+  const saved = [];
+  const hold = (s) => `\u0000M${saved.push(s) - 1}\u0000`;
+  let out = '', i = 0;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (c === '/' && n === '/') {
+      const end = src.indexOf('\n', i + 2);
+      const stop = end < 0 ? src.length : end;
+      out += hold(src.slice(i, stop)); i = stop; continue;
+    }
+    if (c === '/' && n === '*') {
+      const end = src.indexOf('*/', i + 2);
+      const stop = end < 0 ? src.length : end + 2;
+      out += hold(src.slice(i, stop)); i = stop; continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1, depth = 0;
+      while (j < src.length) {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (c === '`' && src[j] === '$' && src[j + 1] === '{') { depth++; j += 2; continue; }
+        if (c === '`' && depth > 0 && src[j] === '}') { depth--; j++; continue; }
+        if (depth === 0 && src[j] === c) { j++; break; }
+        j++;
+      }
+      out += hold(src.slice(i, j)); i = j; continue;
+    }
+    out += c; i++;
+  }
+  return { masked: out, unmask: (s) => s.replace(/\u0000M(\d+)\u0000/g, (_, k) => saved[+k]) };
+}
+
+/** Extracts top-level declared identifier names from a const/let/var declarator list (handles multi-var & destructuring). */
+function declaredNames(decl) {
+  const names = [];
+  let depth = 0, part = '';
+  const flush = (seg) => {
+    const lhs = seg.split('=')[0].trim();
+    if (!lhs) return;
+    if (/^[A-Za-z_$][\w$]*$/.test(lhs)) { names.push(lhs); return; }
+    // Destructuring: { a, b: alias } or [x, y]
+    for (const m of lhs.matchAll(/(?:(?::\s*)|(?:^|[[{,]\s*(?:\.\.\.)?))([A-Za-z_$][\w$]*)\s*(?=[,}\]=]|$)/g)) {
+      if (m[1]) names.push(m[1]);
+    }
+  };
+  for (let i = 0; i < decl.length; i++) {
+    const c = decl[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth = Math.max(0, depth - 1);
+    if (c === ',' && depth === 0) { flush(part); part = ''; }
+    else part += c;
+  }
+  flush(part);
+  return names;
+}
+
 /** Lightweight ESM-to-CJS transform for local scenes/*.js so bundled stage.html runs inline under strict CSP. */
 export function transpileSceneEsm(code) {
+  const { masked, unmask } = maskJsLiterals(String(code));
   const hoisted = [];
-  const body = String(code)
-    .replace(/(?:^|(?<=;))\s*import\s+\*\s+as\s+(\w+)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, ns, spec) => `const ${ns} = __require(${JSON.stringify(spec)});`)
-    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s*,\s*\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, def, named, spec) => `const __m_${def} = __require(${JSON.stringify(spec)}); const ${def} = __m_${def}.default; const { ${named.trim().replace(/\bas\b/g, ':')} } = __m_${def};`)
-    .replace(/(?:^|(?<=;))\s*import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, named, spec) => `const { ${named.trim().replace(/\bas\b/g, ':')} } = __require(${JSON.stringify(spec)});`)
-    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, def, spec) => `const ${def} = __require(${JSON.stringify(spec)}).default;`)
+  const resolveLit = (tok) => unmask(tok).slice(1, -1);
+  const body = masked
+    .replace(/(?:^|(?<=;))\s*import\s+\*\s+as\s+(\w+)\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, ns, spec) => `const ${ns} = __require(${JSON.stringify(resolveLit(spec))});`)
+    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s*,\s*\{([^}]+)\}\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, def, named, spec) => `const __m_${def} = __require(${JSON.stringify(resolveLit(spec))}); const ${def} = __m_${def}.default; const { ${named.trim().replace(/\bas\b/g, ':')} } = __m_${def};`)
+    .replace(/(?:^|(?<=;))\s*import\s+\{([^}]+)\}\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, named, spec) => `const { ${named.trim().replace(/\bas\b/g, ':')} } = __require(${JSON.stringify(resolveLit(spec))});`)
+    .replace(/(?:^|(?<=;))\s*import\s+(\w+)\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, def, spec) => `const ${def} = __require(${JSON.stringify(resolveLit(spec))}).default;`)
+    .replace(/(?:^|(?<=;))\s*import\s+(\u0000M\d+\u0000)\s*;?/gm, (_, spec) => `__require(${JSON.stringify(resolveLit(spec))});`)
+    .replace(/(?:^|(?<=;))\s*export\s+\*\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, spec) => `Object.assign(__exports, __require(${JSON.stringify(resolveLit(spec))}));`)
+    .replace(/(?:^|(?<=;))\s*export\s+\{([^}]+)\}\s+from\s+(\u0000M\d+\u0000)\s*;?/gm, (_, list, spec) => {
+      const ref = `__re_${hoisted.length}`;
+      const copies = list.split(',').map((item) => {
+        const [local, alias] = item.trim().split(/\s+as\s+/);
+        return local ? `__exports[${JSON.stringify(alias || local)}] = ${ref}[${JSON.stringify(local)}];` : '';
+      }).join(' ');
+      return `{ const ${ref} = __require(${JSON.stringify(resolveLit(spec))}); ${copies} }`;
+    })
     .replace(/(?:^|(?<=;))\s*export\s+default\s+/gm, ' __exports.default = ')
     .replace(/(?:^|(?<=;))\s*export\s+(async\s+function|function|class)\s+(\w+)/gm, (_, kw, name) => { hoisted.push(name); return ` ${kw} ${name}`; })
-    .replace(/(?:^|(?<=;))\s*export\s+(const|let|var)\s+(\w+)\s*=/gm, ' $1 $2 = __exports.$2 =')
+    .replace(/(?:^|(?<=;))\s*export\s+(const|let|var)\s+([^;\n]+)/gm, (_, kw, rest) => {
+      for (const n of declaredNames(rest)) hoisted.push(n);
+      return ` ${kw} ${rest}`;
+    })
     .replace(/(?:^|(?<=;))\s*export\s+\{([^}]+)\}\s*;?/gm, (_, list) => list.split(',').map((item) => {
       const [local, alias] = item.trim().split(/\s+as\s+/);
       return local ? `__exports[${JSON.stringify(alias || local)}] = ${local};` : '';
     }).join(' '));
-  return hoisted.length ? `${body}\n${hoisted.map((n) => `__exports.${n} = ${n};`).join(' ')}` : body;
+  const finalBody = unmask(body);
+  return hoisted.length ? `${finalBody}\n${[...new Set(hoisted)].map((n) => `__exports.${n} = ${n};`).join(' ')}` : finalBody;
 }
 
 const escapeScript = (s) => String(s).replace(/<\/script/gi, '<\\/script');
