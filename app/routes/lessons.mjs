@@ -31,6 +31,8 @@ export function createLessonsRoutes({ db, auth, lessons, jobs, learner, ideas, n
       if (!FILES[file] || !lessons.canSee(uid, lessons.get(fid))) return reply(res, 404, { error: 'no such lesson' });
       const path = join(lessons.dirOf(fid), file);
       if (file === 'thumb.jpg') await madeOnce(path, (tmp) => jobs.makeCover(join(lessons.dirOf(fid), 'cover.jpg'), tmp, 640)); // the cover as a list shows it
+      // Its code was written by a model: opened by its own address, too, it must not act as the student who is signed in.
+      if (file === 'stage.html') res.setHeader('Content-Security-Policy', `${res.getHeader('Content-Security-Policy')}; sandbox allow-scripts`);
       await serveFile(req, res, path, { cacheControl: FILES[file] });
       return true;
     }

@@ -10,16 +10,14 @@ const noMedia = args.includes('--no-media');
 const positional = args.filter((a) => !a.startsWith('--'));
 const dir = resolve(positional[0] || '/tmp/es-open-lesson');
 const briefPath = join(dir, 'brief.json');
-const brief = existsSync(briefPath) ? JSON.parse(readFileSync(briefPath, 'utf8')) : {};
+const { model: asked, voice: speaks, library, ...job } = existsSync(briefPath) ? JSON.parse(readFileSync(briefPath, 'utf8')) : {};
 
-const topic = positional[1] || brief.topic || brief.question?.text?.slice(0, 120) || 'Eigenvalues and Eigenvectors';
-const subject = positional[2] || brief.subject || '';
-const goal = positional[3] || '';
-const model = brief.model || process.env.APP_LESSON || process.env.APP_MODEL || 'deepseek:deepseek-flash';
-const voice = brief.voice || { model: process.env.APP_TTS_MODEL === 'fake' ? 'fake' : 'elevenlabs', name: process.env.APP_VOICE || 'lauren' };
+const brief = { ...job, topic: positional[1] || job.topic || 'Eigenvalues and Eigenvectors', subject: positional[2] || job.subject || '', goal: positional[3] || '' };
+const model = asked || process.env.APP_LESSON || process.env.APP_MODEL || 'deepseek:deepseek-flash';
+const voice = speaks || { model: process.env.APP_TTS_MODEL === 'fake' ? 'fake' : 'elevenlabs', name: process.env.APP_VOICE || 'lauren' };
 
 try {
-  const res = await makeOpenLesson({ dir, topic, subject, goal, request: brief.request || '', model, voice, allowMedia: !noMedia });
+  const res = await makeOpenLesson({ dir, brief, library, model, voice, allowMedia: !noMedia });
   console.log('SUMMARY:', JSON.stringify({
     title: res.title, dur: res.dur, steps: res.steps,
     llmCost: res.usage?.cost, ttsCost: res.usage?.voiceCost,

@@ -7,7 +7,7 @@ const address = (l) => (l.id ? ` [lessons/${l.id}]` : ''), summary = (l) => (l.s
 
 const WAITING = 'One student is waiting for this one: get each part right at once, and do not polish what already works.';
 
-const problemText = (q) => [
+export const problemText = (q) => [
   q.text,
   q.options?.length && `Options: ${formatOptions(q.options)}`,
   q.constants && `Given on the sheet: ${q.constants}`,
@@ -27,7 +27,7 @@ export function briefText(b) {
   return [
     `TOPIC: ${b.topic}`, b.subject && `SUBJECT: ${b.subject}`, b.zero && ZERO,
     b.notebook && `THE SUBJECT'S NOTEBOOK (what all its lessons share)\n${b.notebook}`,
-    lessons.length && `THE LESSONS OF THE SUBJECT, in order. Before this one the student has seen those above it; what comes below is not known yet. You can read the ones with an address; the others are not made yet.\n${lessons.join('\n')}`,
+    lessons.length && `THE LESSONS OF THE SUBJECT, in order. Before this one the student has seen those above it; what comes below is not known yet.${lessons.some((l) => l.includes(' [lessons/')) ? ' You can read the ones with an address; the others are not made yet.' : ''}\n${lessons.join('\n')}`,
     b.needs?.length && `WHAT IT BUILDS ON\n${b.needs.map((n) => `- ${n.name}${summary(n)}`).join('\n')}`,
     b.source && `THERE IS A LESSON ON THIS ALREADY, for ${b.source.subject}: lessons/${b.source.id}. Read it and make yours out of it, for the students of ${b.subject}: keep what explains well, leave out what they do not need, take their cases, notation and colours, and go only as deep as ${b.subject} asks. A short lesson is not a long one with pieces missing, so build it anew where that is better. The files of that lesson already stand in your folder.`,
     b.question && `THE LESSON IS ABOUT ONE PROBLEM a student has to solve. Teach them to see through it, so that they could solve the next one like it: what it asks, the idea that cracks it, the way there with a reason for every step, the answer and whether it makes sense, and how to recognise its kind. As long as it needs, usually 3 to 6 minutes. The situation in the problem is your picture: draw it as big as the stage allows, let it do what it does, and keep it there while you work beside it with \`working\`. The voice gives the thought behind a step and what a result means; it does not read out the numbers that stand on the stage. Go to the step where most students go wrong, and show why it is tempting and what it breaks.\n${problemText(b.question)}\nSolve it first, with \`python\`, and then once more another way: the lesson is worth nothing if its answer is wrong.${b.question.key ? ' If the key is wrong, say so in the lesson and show why.' : ''} When you finish, give the result as \`answer\`.\n${WAITING}`,

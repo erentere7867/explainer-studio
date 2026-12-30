@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { faultOf, fitTo } from '../ai/args.mjs';
@@ -16,6 +16,7 @@ import { costOf } from '../ai/prices.mjs';
 import { capHit, stream } from '../ai/provider.mjs';
 import { runPythonAsync } from '../ai/python.mjs';
 import { emit } from '../events.mjs';
+import { aboutText, briefText, knownText, problemText } from '../lesson/brief.mjs';
 import { quizFault } from '../lesson/workshop.mjs';
 import { writeAtomicSync } from '../shared/fs.mjs';
 import { checkVoice } from '../tts.mjs';
@@ -196,7 +197,7 @@ function startToolRpc(tools) {
 }
 
 /** Spawns one isolated, ephemeral Pi worker connected to the parent's tool RPC bridge. */
-async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14, nudgeTurn = 0, stopWhen = null, piTools = null, systemPrompt, prompt, rpc, allowedTools = [], log = console.log }) {
+async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14, nudgeTurn = 0, stopWhen = null, piTools = null, systemPrompt, prompt, image = null, rpc, allowedTools = [], log = console.log }) {
   const sysPath = join(tmpdir(), `grademaxx-pi-${randomBytes(6).toString('hex')}.txt`);
   writeFileSync(sysPath, systemPrompt, 'utf8');
   const t0 = Date.now();
@@ -213,6 +214,7 @@ async function runPiWorker({ cwd, label, model, thinking = 'low', maxTurns = 14,
       ...(piTools ? ['--tools', piTools.join(',')] : []),
       '--append-system-prompt', sysPath,
       '--mode', 'json',
+      ...(image ? [`@${image}`] : []),
       '-p', prompt,
     ];
     const child = spawn(findPiBin() || 'pi', args, {
@@ -289,8 +291,22 @@ function listAssetsSummary(dir) {
   return files.length ? files.join(', ') : '(none)';
 }
 
+/** What the architect is told: the app's brief. It cannot open other lessons, so the one it works from (`had`) is written out. */
+function openBrief({ question, request, source, goal, lessons = [], needs = [], ...b }, had) {
+  const noAddress = ({ id, ...l }) => l;
+  return [
+    briefText({ ...b, lessons: lessons.map(noAddress), needs: needs.map(noAddress) }),
+    goal && `FOCUS: ${goal}`,
+    question && `THE LESSON IS ABOUT ONE PROBLEM a student has to solve. Teach them to see through it, so that they could solve the next one like it: what it asks, the idea that cracks it, the way there with a reason for every step, the answer and whether it makes sense. The situation in the problem is the picture. Use its numbers exactly as given.\n${problemText(question)}\nSolve it first, with run_python, and then once more another way: the lesson is worth nothing if its answer is wrong.${question.key ? ' If the key is wrong, say so in the lesson and show why.' : ''}`,
+    source && had && `THERE IS A LESSON ON THIS ALREADY, for ${source.subject}. Make yours out of it, for the students of ${b.subject}: keep what explains well, leave out what they do not need, and go only as deep as ${b.subject} asks.`,
+    request && `A STUDENT ASKED FOR THEIR OWN VERSION of the lesson: "${request}". Change it so that it is what they asked for, and leave the rest as it is.`,
+    had && `THE LESSON THERE IS\n${had}`,
+  ].filter(Boolean).join('\n\n');
+}
+
+/** Makes the lesson of `brief` (app/lessons.mjs writes it) in `dir`. `library`: the folder the other lessons stand in. */
 export async function makeOpenLesson({
-  dir, topic, subject = '', goal = '', request = '',
+  dir, brief, library = '',
   model = 'deepseek:deepseek-flash',
   voice = { model: 'elevenlabs', name: 'lauren' },
   pedagogyRounds = 1, criticRounds = 1,
@@ -300,7 +316,7 @@ export async function makeOpenLesson({
 }) {
   if (!findPiBin()) throw new Error('Pi coding agent (`pi`) is required for engine/open/make.mjs. Install @earendil-works/pi-coding-agent.');
   checkVoice(voice);
-  const absDir = resolve(dir);
+  const absDir = resolve(dir), { topic, subject = '' } = brief;
   mkdirSync(absDir, { recursive: true });
   initStage(absDir, { title: topic });
   emit('stage', { label: 'Planning the lesson' });
@@ -356,7 +372,7 @@ export async function makeOpenLesson({
     log(`pedagogy-critic: pass #${pedagogyCount + 1} (${scenes.length} scenes, ~${totalWords} words ≈ ${estMin} min)...`);
     const cr = await callCritic(model, {
       stage: 'open-pedagogy-critic', system: PEDAGOGY_CRITIC_PROMPT,
-      messages: [{ role: 'user', content: `Topic: ${topic} (${subject})\nTitle: ${title}\nGoal: ${g}\nVisual Bible: ${visualBible}\nEstimated duration: ~${estMin} min\n\n${formatted}` }],
+      messages: [{ role: 'user', content: `What it is about: ${aboutText(brief)} (${subject})\nWhat the student knows before it: ${knownText(brief) || 'not said'}\nTitle: ${title}\nGoal: ${g}\nVisual Bible: ${visualBible}\nEstimated duration: ~${estMin} min\n\n${formatted}` }],
       log,
     });
     pedagogyCount++;
@@ -513,20 +529,18 @@ export async function makeOpenLesson({
     // ── STAGE 1: ARCHITECT + PEDAGOGY GATE ──
     if (!approved) {
       log('=== STAGE 1: Architect (Pi, thinking=high) ===');
+      const from = brief.of || brief.source?.id, had = library && from && join(library, from, 'lesson.md'), photo = brief.question?.file;
       const archPrompt = [
         `Design an extraordinary, deeply intuitive Grademaxx STEM lesson on:`,
-        `Topic: ${topic}`,
-        subject ? `Subject: ${subject}` : '',
-        goal ? `Focus / Goal: ${goal}` : '',
-        request ? `Student request: ${request}` : '',
+        openBrief(brief, had && existsSync(had) ? readFileSync(had, 'utf8') : ''),
         `\nVerify key numbers in run_python (and fetch verified scientific SVGs via search_media/fetch_media if helpful), then call submit_script. Stop as soon as SCRIPT APPROVED is returned.`,
-      ].filter(Boolean).join('\n');
+      ].join('\n');
       const archTools = ['run_python', ...(allowMedia ? ['search_media', 'fetch_media'] : []), 'submit_script', 'patch_script'];
       const r1 = await runPiWorker({
         cwd: absDir, label: 'architect', model, thinking: 'high', maxTurns: 10,
         stopWhen: () => Boolean(approved),
         piTools: archTools,
-        systemPrompt: ARCHITECT_PROMPT, prompt: archPrompt,
+        systemPrompt: ARCHITECT_PROMPT, prompt: archPrompt, image: photo && /^\.(?:jpe?g|png|webp)$/i.test(extname(photo)) && photo,
         rpc, allowedTools: archTools,
         log,
       });

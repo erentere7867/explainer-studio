@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { openInspector } from './inspect.mjs';
 import { adaptSvgForDarkBoard, pubchem2dToSvg } from './media.mjs';
+import grademaxxPiBridge from './pi-bridge.mjs';
 import { bundleStageHtml, initStage, transpileSceneEsm, writeManifest } from './stage.mjs';
 import { checkSpokenText, stitchLessonAudio, synthSceneAudio } from './tts.mjs';
 
@@ -76,6 +80,42 @@ test('pubchem2dToSvg turns verified 2D atom coordinates into Grademaxx chalk SVG
   assert.match(svg, /id="atom-o-2"/);
   assert.match(svg, />OH</);
   assert.match(svg, /fill="#ff6b98"/);
+});
+
+test('the architect is told the whole brief: a problem word for word with its picture, and the lesson a version is made from', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'grademaxx-open-brief-')), saw = join(dir, 'saw.json'), pi = join(dir, 'pi');
+  try {
+    // Stands in for Pi: writes down what it was started with, and stops.
+    writeFileSync(pi, `#!/usr/bin/env node\nif (!process.argv.includes('--version')) require('node:fs').writeFileSync(${JSON.stringify(saw)}, JSON.stringify(process.argv));\n`, { mode: 0o755 });
+    const told = (brief) => {
+      const at = join(dir, 'lesson');
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, 'brief.json'), JSON.stringify({ voice: { model: 'fake', name: 'fake' }, library: dir, subject: 'Physics', ...brief }));
+      spawnSync(process.execPath, [fileURLToPath(new URL('./cli.mjs', import.meta.url)), at], { env: { ...process.env, PI_BIN: pi }, timeout: 60_000 });
+      const argv = JSON.parse(readFileSync(saw, 'utf8'));
+      return { argv, prompt: argv[argv.indexOf('-p') + 1] };
+    };
+    const problem = told({ topic: 'A block slides down.', question: { text: 'A block slides down.\nThe friction coefficient is 0.21.', options: ['2 m/s', '3 m/s'], constants: 'g = 9.81', file: '/tmp/photo.jpg' }, notebook: 'Forces are red.', needs: [{ id: 'aaaaaaaaaaaa', name: 'Friction' }] });
+    for (const part of [/friction coefficient is 0\.21/, /B\) 3 m\/s/, /g = 9\.81/, /Forces are red/, /- Friction$/m]) assert.match(problem.prompt, part);
+    assert.ok(problem.argv.includes('@/tmp/photo.jpg'));
+    mkdirSync(join(dir, 'bbbbbbbbbbbb'));
+    writeFileSync(join(dir, 'bbbbbbbbbbbb', 'lesson.md'), 'What the first lesson said.');
+    const version = told({ topic: 'Friction', of: 'bbbbbbbbbbbb', request: 'slower' }).prompt;
+    assert.match(version, /"slower"/);
+    assert.match(version, /What the first lesson said\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Pi reads and writes scene files only', async () => {
+  const on = {}, server = createServer((_, res) => res.end('{"tools":[]}')).listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  process.env.OPEN_RPC_URL = `http://127.0.0.1:${server.address().port}`;
+  try { await grademaxxPiBridge({ on: (name, fn) => { on[name] = fn; }, registerTool() {} }); }
+  finally { delete process.env.OPEN_RPC_URL; server.close(); }
+  const blocked = (toolName, path) => Boolean(on.tool_call({ toolName, input: { path } })?.block);
+  for (const path of ['scenes/01-hook.js', './scenes/motifs.js', join(process.cwd(), 'scenes', 'motifs.js')]) assert.equal(blocked('write', path), false, path);
+  for (const path of ['/etc/passwd', '~/.bashrc', '~/scenes/a.js', '@/etc/passwd', '../scenes/a.js', 'scenes/../../a.js', 'scenes/a.sh', undefined]) for (const tool of ['read', 'write', 'edit']) assert.equal(blocked(tool, path), true, `${tool} ${path}`);
+  assert.equal(blocked('render_inspect'), false);
 });
 
 test('open-stage bundle boots inside sandboxed iframe under strict CSP and catches canvas overlaps', async () => {

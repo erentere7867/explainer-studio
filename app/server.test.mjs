@@ -12,6 +12,7 @@ import test, { after, before } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { readJsonSafeSync } from '../engine/shared/fs.mjs';
 import { browserOptions } from '../engine/stage/studio.mjs';
 import { DAY } from './learner.mjs';
 import { startStubModel } from './stub-model.mjs';
@@ -93,6 +94,7 @@ step('a topic has one lesson, made once for everyone; whoever waits for it is to
   assert.equal((await get('/api/account', 'other')).usage.lessonsMonth, 0); // one that is there costs nothing
   for (const f of ['lesson.json', 'voice.m4a', 'cover.jpg']) assert.equal((await call(`/lesson/${gauss}/${f}`, { who: 'other' })).status, 200);
   assert.equal((await call(`/lesson/${gauss}/stage.html`, { who: 'nobody' })).status, 401);
+  assert.match((await call(`/lesson/${gauss}/stage.html`, { who: 'other' })).headers.get('content-security-policy'), /; sandbox allow-scripts$/); // a model wrote its code
   assert.equal((await call(`/lesson/${gauss}/session.json`, { who: 'other' })).status, 404);
   assert.equal((await call(`/lesson/${gauss}/lesson.json`, { who: 'nobody' })).status, 401);
 });
@@ -124,6 +126,7 @@ step('a problem gets a lesson of its own, and so does a student who wants one to
   const bad = await post('/api/lessons', { job: await upload('What is 2 + 2?'), qid: 'q01' }), failed = await over(bad.lesson.id);
   assert.deepEqual([failed.status, failed.error], ['failed', 'the stub was told to fail']);
   const { lesson: mine } = await post(`/api/lessons/${gauss}/version`, { request: 'slower, with a cube' }, 'student');
+  assert.equal((await until(() => readJsonSafeSync(join(data, 'lessons', mine.id, 'brief.json'), null))).of, gauss); // the maker is told which lesson to change
   assert.deepEqual([mine.of, mine.request, (await over(mine.id, 'student')).status], [gauss, 'slower, with a cube', 'ready']);
   assert.equal((await call(`/api/lessons/${mine.id}`, { who: 'other' })).status, 404);
   assert.equal((await post('/api/lessons', { topic: 'Gauss law' }, 'student')).lesson.id, gauss); // the topic's lesson is still everyone's

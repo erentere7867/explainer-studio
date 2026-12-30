@@ -2,7 +2,7 @@
 // with automatic JS syntax checks on write/edit, stale screenshot pruning, and soft turn nudges.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 
 export default async function grademaxxPiBridge(pi) {
   const rpcUrl = process.env.OPEN_RPC_URL;
@@ -40,6 +40,13 @@ export default async function grademaxxPiBridge(pi) {
       },
     });
   }
+
+  // What a student typed reaches these prompts, and Pi's own file tools take any path on the machine: only scene files are theirs.
+  pi.on?.('tool_call', (ev) => {
+    if (!['read', 'write', 'edit'].includes(ev.toolName)) return;
+    const path = relative('.', resolve(String(ev.input?.path ?? '')));
+    if (!/^scenes[/\\][\w-]+\.js$/.test(path)) return { block: true, reason: `"${ev.toolName}" works on scenes/<name>.js only.` };
+  });
 
   let turns = 0;
   pi.on?.('message_end', (ev) => {
