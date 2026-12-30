@@ -10,7 +10,8 @@ Every number in a lesson, a tutor's reply or a practice question is worked out b
 npm install                     # KaTeX, perfect-freehand, fonts, playwright
 export DEEPSEEK_API_KEY=...     # the model for every stage
 export ELEVENLABS_API_KEY=...   # the voice of the lessons
-# System tools: ffmpeg, poppler-utils (pdftoppm), bubblewrap or Docker, Chromium
+npm install -g @earendil-works/pi-coding-agent   # `pi`, which makes the lessons (engine/open)
+# System tools: ffmpeg, poppler-utils (pdftoppm), bubblewrap or Docker, Chromium. The tests need bubblewrap and a .venv with sympy and numpy
 ```
 
 ## Commands

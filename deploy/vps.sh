@@ -25,6 +25,7 @@ fi
 echo "== node packages and chromium"
 npm install --no-audit --no-fund --loglevel=error
 npx playwright install --with-deps chromium >/dev/null
+need pi || $SUDO npm install -g --ignore-scripts --no-audit --no-fund --loglevel=error @earendil-works/pi-coding-agent@1.12.0 # makes the lessons (engine/open)
 
 echo "== python packages (.venv)"
 [ -x .venv/bin/python ] || python3 -m venv .venv
